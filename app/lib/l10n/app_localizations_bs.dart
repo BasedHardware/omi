@@ -15631,9 +15631,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get playRestoreSupport => 'Kontaktiraj podršku';
 
   @override
-  String get playRestoreRetry => 'Pokušajte ponovo';
-
-  @override
   String get playPurchaseOtherAccount => 'Ova kupovina na Google Playu pripada drugom Omi računu.';
 
   @override

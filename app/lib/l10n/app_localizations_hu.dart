@@ -15661,9 +15661,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get playRestoreSupport => 'Kapcsolatfelvétel az ügyfélszolgálattal';
 
   @override
-  String get playRestoreRetry => 'Próbáld újra';
-
-  @override
   String get playPurchaseOtherAccount => 'Ez a Google Play-vásárlás egy másik Omi-fiókhoz tartozik.';
 
   @override

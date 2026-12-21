@@ -15354,9 +15354,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playRestoreSupport => '联系支持';
 
   @override
-  String get playRestoreRetry => '重试';
-
-  @override
   String get playPurchaseOtherAccount => '此 Google Play 购买属于另一个 Omi 账户。';
 
   @override

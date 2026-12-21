@@ -15600,9 +15600,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get playRestoreSupport => 'Kontaktovať podporu';
 
   @override
-  String get playRestoreRetry => 'Skúsiť znova';
-
-  @override
   String get playPurchaseOtherAccount => 'Tento nákup v Google Play patrí inému účtu Omi.';
 
   @override

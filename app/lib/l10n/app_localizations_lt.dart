@@ -15626,9 +15626,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get playRestoreSupport => 'Susisiekti su pagalba';
 
   @override
-  String get playRestoreRetry => 'Bandyti dar kartą';
-
-  @override
   String get playPurchaseOtherAccount => 'Šis Google Play pirkinys priklauso kitai Omi paskyrai.';
 
   @override

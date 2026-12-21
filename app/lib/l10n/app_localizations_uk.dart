@@ -15635,9 +15635,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get playRestoreSupport => 'Звернутися до підтримки';
 
   @override
-  String get playRestoreRetry => 'Спробувати ще раз';
-
-  @override
   String get playPurchaseOtherAccount => 'Ця покупка в Google Play належить іншому акаунту Omi.';
 
   @override

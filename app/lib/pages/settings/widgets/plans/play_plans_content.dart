@@ -69,27 +69,50 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
     });
   }
 
+  // The Restore result: a quiet inline status (icon, one message, two small actions), never a
+  // second call to action competing with Subscribe.
   Widget _notice(BuildContext context, bool otherAccount) {
     final l10n = context.l10n;
     return Container(
       key: _noticeKey,
-      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: BorderRadius.circular(OmiRadius.lg)),
-      padding: const EdgeInsets.all(OmiSpacing.md),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Semantics(
-            liveRegion: true,
-            child: Text(
-              otherAccount ? l10n.playRestoreOtherSignIn : l10n.playRestoreUnavailable,
-              style: OmiType.subhead.copyWith(color: OmiColors.textPrimary),
-            )),
-        const SizedBox(height: OmiSpacing.md),
-        OmiButton.secondary(
-          label: otherAccount ? l10n.playRestoreSwitch : l10n.playRestoreRetry,
-          onPressed: otherAccount
-              ? () => confirmAndSignOut(context, onSignedOut: PlayRestoreFlow.instance.beginSwitch)
-              : _restore,
-        ),
-        TextButton(onPressed: () => openSupportMessenger(context), child: Text(l10n.playRestoreSupport)),
+      margin: const EdgeInsets.only(top: OmiSpacing.xs),
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.sm),
+      decoration: BoxDecoration(border: Border.all(color: OmiColors.border), borderRadius: OmiRadius.mdAll),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(otherAccount ? Icons.account_circle_outlined : Icons.error_outline_rounded,
+                size: 20, color: OmiColors.textSecondary),
+          ),
+          const SizedBox(width: OmiSpacing.sm),
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Text(otherAccount ? l10n.playRestoreOtherSignIn : l10n.playRestoreUnavailable,
+                  style: OmiType.subhead),
+            ),
+          ),
+        ]),
+        const SizedBox(height: OmiSpacing.sm),
+        Wrap(spacing: OmiSpacing.xs, runSpacing: OmiSpacing.xs, children: [
+          OmiButton.secondary(
+            key: const Key('play_restore_notice_action'),
+            label: otherAccount ? l10n.playRestoreSwitch : l10n.tryAgain,
+            size: OmiButtonSize.compact,
+            pill: true,
+            onPressed: otherAccount
+                ? () => confirmAndSignOut(context, onSignedOut: PlayRestoreFlow.instance.beginSwitch)
+                : _restore,
+          ),
+          OmiButton.tertiary(
+            key: const Key('play_restore_notice_support'),
+            label: l10n.playRestoreSupport,
+            size: OmiButtonSize.compact,
+            pill: true,
+            onPressed: () => openSupportMessenger(context),
+          ),
+        ]),
       ]),
     );
   }

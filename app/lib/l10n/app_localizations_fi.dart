@@ -15609,9 +15609,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get playRestoreSupport => 'Ota yhteyttä tukeen';
 
   @override
-  String get playRestoreRetry => 'Yritä uudelleen';
-
-  @override
   String get playPurchaseOtherAccount => 'Tämä Google Play -osto kuuluu toiselle Omi-tilille.';
 
   @override

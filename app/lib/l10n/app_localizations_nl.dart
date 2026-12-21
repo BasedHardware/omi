@@ -15648,9 +15648,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get playRestoreSupport => 'Contact opnemen met support';
 
   @override
-  String get playRestoreRetry => 'Opnieuw proberen';
-
-  @override
   String get playPurchaseOtherAccount => 'Deze Google Play-aankoop hoort bij een ander Omi-account.';
 
   @override

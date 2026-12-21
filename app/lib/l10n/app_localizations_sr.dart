@@ -15611,9 +15611,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get playRestoreSupport => 'Контактирај подршку';
 
   @override
-  String get playRestoreRetry => 'Покушај поново';
-
-  @override
   String get playPurchaseOtherAccount => 'Ова куповина на Google Play-у припада другом Omi налогу.';
 
   @override

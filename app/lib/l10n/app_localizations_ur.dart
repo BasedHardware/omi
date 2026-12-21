@@ -15619,9 +15619,6 @@ class AppLocalizationsUr extends AppLocalizations {
   String get playRestoreSupport => 'سپورٹ سے رابطہ کریں';
 
   @override
-  String get playRestoreRetry => 'دوبارہ کوشش کریں';
-
-  @override
   String get playPurchaseOtherAccount => 'یہ Google Play خریداری کسی دوسرے Omi اکاؤنٹ کی ہے۔';
 
   @override

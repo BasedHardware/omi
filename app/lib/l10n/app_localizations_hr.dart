@@ -15638,9 +15638,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String get playRestoreSupport => 'Kontaktiraj podršku';
 
   @override
-  String get playRestoreRetry => 'Pokušaj Ponovno';
-
-  @override
   String get playPurchaseOtherAccount => 'Ova kupnja na Google Playu pripada drugom Omi računu.';
 
   @override

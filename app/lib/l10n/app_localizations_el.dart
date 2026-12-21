@@ -15707,9 +15707,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get playRestoreSupport => 'Επικοινωνία με την υποστήριξη';
 
   @override
-  String get playRestoreRetry => 'Δοκιμάστε Ξανά';
-
-  @override
   String get playPurchaseOtherAccount => 'Αυτή η αγορά Google Play ανήκει σε άλλο λογαριασμό Omi.';
 
   @override

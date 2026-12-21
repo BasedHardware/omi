@@ -15711,9 +15711,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get playRestoreSupport => 'ஆதரவைத் தொடர்புகொள்';
 
   @override
-  String get playRestoreRetry => 'மீண்டும் முயற்சி செய்யவும்';
-
-  @override
   String get playPurchaseOtherAccount => 'இந்த Google Play வாங்குதல் வேறொரு Omi கணக்கைச் சேர்ந்தது.';
 
   @override

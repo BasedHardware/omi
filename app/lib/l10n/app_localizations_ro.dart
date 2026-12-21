@@ -15668,9 +15668,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get playRestoreSupport => 'Contactează asistența';
 
   @override
-  String get playRestoreRetry => 'Încearcă din nou';
-
-  @override
   String get playPurchaseOtherAccount => 'Această achiziție Google Play aparține altui cont Omi.';
 
   @override

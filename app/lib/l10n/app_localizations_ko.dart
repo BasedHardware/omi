@@ -15385,9 +15385,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get playRestoreSupport => '지원팀에 문의';
 
   @override
-  String get playRestoreRetry => '다시 시도';
-
-  @override
   String get playPurchaseOtherAccount => '이 Google Play 구매는 다른 Omi 계정에 속해 있습니다.';
 
   @override

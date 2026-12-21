@@ -19166,16 +19166,12 @@
     "@playRestoreUnavailable": {
         "description": "Android Google Play restore result on the Plans sheet"
     },
-    "playRestoreSwitch": "Switch account",
+    "playRestoreSwitch": "Switch Account",
     "@playRestoreSwitch": {
         "description": "Android Google Play restore result on the Plans sheet"
     },
-    "playRestoreSupport": "Contact support",
+    "playRestoreSupport": "Contact Support",
     "@playRestoreSupport": {
-        "description": "Android Google Play restore result on the Plans sheet"
-    },
-    "playRestoreRetry": "Try again",
-    "@playRestoreRetry": {
         "description": "Android Google Play restore result on the Plans sheet"
     },
     "playPurchaseOtherAccount": "This Google Play purchase belongs to another Omi account.",

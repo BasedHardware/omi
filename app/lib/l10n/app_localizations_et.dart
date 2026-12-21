@@ -15599,9 +15599,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get playRestoreSupport => 'Võta toega ühendust';
 
   @override
-  String get playRestoreRetry => 'Proovi uuesti';
-
-  @override
   String get playPurchaseOtherAccount => 'See Google Play ost kuulub teisele Omi kontole.';
 
   @override

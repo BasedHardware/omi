@@ -15597,9 +15597,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get playRestoreSupport => 'Kontakt support';
 
   @override
-  String get playRestoreRetry => 'Prøv igen';
-
-  @override
   String get playPurchaseOtherAccount => 'Dette Google Play-køb tilhører en anden Omi-konto.';
 
   @override

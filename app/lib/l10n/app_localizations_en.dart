@@ -15583,13 +15583,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playRestoreUnavailable => 'We couldn’t verify your purchase. Try again or contact support.';
 
   @override
-  String get playRestoreSwitch => 'Switch account';
+  String get playRestoreSwitch => 'Switch Account';
 
   @override
-  String get playRestoreSupport => 'Contact support';
-
-  @override
-  String get playRestoreRetry => 'Try again';
+  String get playRestoreSupport => 'Contact Support';
 
   @override
   String get playPurchaseOtherAccount => 'This Google Play purchase belongs to another Omi account.';

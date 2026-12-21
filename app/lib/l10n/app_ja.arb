@@ -4711,7 +4711,6 @@
     "playRestoreUnavailable": "購入を確認できませんでした。もう一度試すか、サポートにお問い合わせください。",
     "playRestoreSwitch": "アカウントを切り替える",
     "playRestoreSupport": "サポートに問い合わせる",
-    "playRestoreRetry": "再試行",
     "playPurchaseOtherAccount": "この Google Play の購入は別の Omi アカウントのものです。",
     "playPurchaseNotConfirmed": "購入をまだ確認できませんでした。自動的に再試行します。",
     "playRenewalTerms": "解約するまで表示価格で自動更新されます。Google Play でいつでも管理・解約できます。",

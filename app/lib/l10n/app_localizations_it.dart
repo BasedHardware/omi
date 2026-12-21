@@ -15680,9 +15680,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get playRestoreSupport => 'Contatta l\'assistenza';
 
   @override
-  String get playRestoreRetry => 'Riprova';
-
-  @override
   String get playPurchaseOtherAccount => 'Questo acquisto su Google Play appartiene a un altro account Omi.';
 
   @override

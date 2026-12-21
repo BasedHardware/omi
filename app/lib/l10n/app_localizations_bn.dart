@@ -15598,9 +15598,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get playRestoreSupport => 'সাপোর্টে যোগাযোগ করুন';
 
   @override
-  String get playRestoreRetry => 'আবার চেষ্টা করুন';
-
-  @override
   String get playPurchaseOtherAccount => 'এই Google Play কেনাকাটা অন্য একটি Omi অ্যাকাউন্টের।';
 
   @override

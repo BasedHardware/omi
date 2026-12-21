@@ -27504,20 +27504,14 @@ abstract class AppLocalizations {
   /// Android Google Play restore result on the Plans sheet
   ///
   /// In en, this message translates to:
-  /// **'Switch account'**
+  /// **'Switch Account'**
   String get playRestoreSwitch;
 
   /// Android Google Play restore result on the Plans sheet
   ///
   /// In en, this message translates to:
-  /// **'Contact support'**
+  /// **'Contact Support'**
   String get playRestoreSupport;
-
-  /// Android Google Play restore result on the Plans sheet
-  ///
-  /// In en, this message translates to:
-  /// **'Try again'**
-  String get playRestoreRetry;
 
   /// Google Play Billing (Android): playPurchaseOtherAccount
   ///

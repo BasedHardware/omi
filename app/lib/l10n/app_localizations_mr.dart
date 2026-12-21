@@ -15610,9 +15610,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get playRestoreSupport => 'सपोर्टशी संपर्क साधा';
 
   @override
-  String get playRestoreRetry => 'पुन्हा प्रयत्न करा';
-
-  @override
   String get playPurchaseOtherAccount => 'ही Google Play खरेदी दुसऱ्या Omi खात्याची आहे.';
 
   @override

@@ -15655,9 +15655,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get playRestoreSupport => 'ಬೆಂಬಲವನ್ನು ಸಂಪರ್ಕಿಸಿ';
 
   @override
-  String get playRestoreRetry => 'ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ';
-
-  @override
   String get playPurchaseOtherAccount => 'ಈ Google Play ಖರೀದಿ ಬೇರೆ Omi ಖಾತೆಗೆ ಸೇರಿದೆ.';
 
   @override

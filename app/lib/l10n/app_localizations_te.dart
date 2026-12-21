@@ -15667,9 +15667,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get playRestoreSupport => 'సపోర్ట్‌ను సంప్రదించండి';
 
   @override
-  String get playRestoreRetry => 'మళ్లీ ప్రయత్నించండి';
-
-  @override
   String get playPurchaseOtherAccount => 'ఈ Google Play కొనుగోలు మరో Omi ఖాతాకు చెందినది.';
 
   @override

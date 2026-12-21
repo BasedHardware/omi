@@ -15669,9 +15669,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get playRestoreSupport => 'Контактирај поддршка';
 
   @override
-  String get playRestoreRetry => 'Пробај повторно';
-
-  @override
   String get playPurchaseOtherAccount => 'Ова купување на Google Play припаѓа на друга Omi сметка.';
 
   @override

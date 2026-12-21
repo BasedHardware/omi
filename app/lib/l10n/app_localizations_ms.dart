@@ -15642,9 +15642,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get playRestoreSupport => 'Hubungi Sokongan';
 
   @override
-  String get playRestoreRetry => 'Cuba Lagi';
-
-  @override
   String get playPurchaseOtherAccount => 'Pembelian Google Play ini milik akaun Omi lain.';
 
   @override

@@ -1496,22 +1496,22 @@ void main() {
       await tester.ensureVisible(restore);
       await tester.tap(restore);
       await tester.pumpAndSettle();
-      expect(find.text('Switch account'), findsOneWidget);
-      expect(find.text('Contact support'), findsOneWidget);
-      expect(tester.getTopLeft(find.text('Switch account')).dy, lessThan(tester.getTopLeft(restore).dy));
+      expect(find.text('Switch Account'), findsOneWidget);
+      expect(find.text('Contact Support'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Switch Account')).dy, lessThan(tester.getTopLeft(restore).dy));
       await captureRenderFrame(tester, 'other-${brightness.name}');
       world.server.answer = (_, __) => const PlayVerifyResult('error', code: 'purchase_owned_elsewhere');
       await tester.ensureVisible(restore);
       await tester.tap(restore);
       await tester.pumpAndSettle();
-      expect(find.text('Switch account'), findsNothing);
-      expect(find.text('Try again'), findsOneWidget);
+      expect(find.text('Switch Account'), findsNothing);
+      expect(find.text('Try Again'), findsOneWidget);
       await captureRenderFrame(tester, 'unavailable-${brightness.name}');
       world.responses[0] = _response(plan: PlanType.unlimitedV2, provider: 'play');
       world.server.answer = (_, __) => const PlayVerifyResult('active');
-      await tester.tap(find.text('Try again'));
+      await tester.tap(find.text('Try Again'));
       await tester.pumpAndSettle();
-      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Try Again'), findsNothing);
       expect(find.byKey(const Key('play_manage_subscription')), findsOneWidget);
       await captureRenderFrame(tester, 'paid-${brightness.name}');
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -1525,7 +1525,7 @@ void main() {
     world.platform.owned = [playPurchase(PurchaseStatus.restored, token: 'theirs')];
     await tester.tap(find.byKey(const Key('play_restore')));
     await tester.pumpAndSettle();
-    expect(find.text('Switch account'), findsOneWidget);
+    expect(find.text('Switch Account'), findsOneWidget);
     world.usage.debugSetSubscription(_response(
         play: const PlayBillingConfig(
             productId: 'omi_pro',
@@ -1533,7 +1533,7 @@ void main() {
             trialOfferId: 'trial-7d',
             obfuscatedAccountId: 'other-hash')));
     await tester.pumpAndSettle();
-    expect(find.text('Switch account'), findsNothing);
+    expect(find.text('Switch Account'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('Restore says when the purchase belongs to another Omi account', (tester) async {

@@ -15618,9 +15618,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get playRestoreSupport => 'Hubungi Dukungan';
 
   @override
-  String get playRestoreRetry => 'Coba Lagi';
-
-  @override
   String get playPurchaseOtherAccount => 'Pembelian Google Play ini milik akun Omi lain.';
 
   @override

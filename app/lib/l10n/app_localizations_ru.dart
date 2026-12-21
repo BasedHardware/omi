@@ -15652,9 +15652,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get playRestoreSupport => 'Связаться с поддержкой';
 
   @override
-  String get playRestoreRetry => 'Попробовать снова';
-
-  @override
   String get playPurchaseOtherAccount => 'Эта покупка в Google Play принадлежит другому аккаунту Omi.';
 
   @override

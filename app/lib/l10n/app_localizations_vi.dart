@@ -15605,9 +15605,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get playRestoreSupport => 'Liên hệ hỗ trợ';
 
   @override
-  String get playRestoreRetry => 'Thử lại';
-
-  @override
   String get playPurchaseOtherAccount => 'Giao dịch Google Play này thuộc về một tài khoản Omi khác.';
 
   @override

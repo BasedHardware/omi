@@ -15519,9 +15519,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get playRestoreSupport => 'التواصل مع الدعم';
 
   @override
-  String get playRestoreRetry => 'حاول مرة أخرى';
-
-  @override
   String get playPurchaseOtherAccount => 'هذا الشراء من Google Play يخص حساب Omi آخر.';
 
   @override

@@ -15729,9 +15729,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get playRestoreSupport => 'Makipag-ugnayan sa Suporta';
 
   @override
-  String get playRestoreRetry => 'Subukan Muli';
-
-  @override
   String get playPurchaseOtherAccount => 'Ang pagbiling ito sa Google Play ay pag-aari ng ibang Omi account.';
 
   @override

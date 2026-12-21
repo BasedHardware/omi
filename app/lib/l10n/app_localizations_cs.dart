@@ -15605,9 +15605,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get playRestoreSupport => 'Kontaktovat podporu';
 
   @override
-  String get playRestoreRetry => 'Zkusit znovu';
-
-  @override
   String get playPurchaseOtherAccount => 'Tento nákup v Google Play patří jinému účtu Omi.';
 
   @override

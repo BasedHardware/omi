@@ -15602,9 +15602,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get playRestoreSupport => 'تماس با پشتیبانی';
 
   @override
-  String get playRestoreRetry => 'دوباره تلاش کنید';
-
-  @override
   String get playPurchaseOtherAccount => 'این خرید Google Play متعلق به حساب Omi دیگری است.';
 
   @override

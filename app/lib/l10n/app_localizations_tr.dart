@@ -15621,9 +15621,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get playRestoreSupport => 'Destekle İletişime Geç';
 
   @override
-  String get playRestoreRetry => 'Tekrar Dene';
-
-  @override
   String get playPurchaseOtherAccount => 'Bu Google Play satın alımı başka bir Omi hesabına ait.';
 
   @override
