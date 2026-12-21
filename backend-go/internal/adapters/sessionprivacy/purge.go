@@ -252,6 +252,9 @@ func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error
 	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE "+matchesPurge, uid, conversation); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM session_record_retention WHERE uid=$1 AND ($2='' OR conversation_id=$2)`, uid, conversation); err != nil {
+		return err
+	}
 	if conversation == "" {
 		if _, err := tx.Exec(ctx, "DELETE FROM session_chunks WHERE uid=$1", uid); err != nil {
 			return err

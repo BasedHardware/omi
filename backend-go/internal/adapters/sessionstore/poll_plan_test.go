@@ -60,6 +60,9 @@ func TestSessionPollPlans(t *testing.T) {
      CASE WHEN n%10=3 AND n%7=0 AND k=0 THEN '{}'::jsonb END,
      CASE WHEN n%10>=4 THEN now() END
  FROM generate_series(1,12500) n CROSS JOIN generate_series(0,3) k;
+ UPDATE sessions SET target_conversation_id=session_id;
+ INSERT INTO session_record_retention(uid,conversation_id,blocked) SELECT uid,session_id,false FROM sessions;
+ ANALYZE session_record_retention;
  ANALYZE session_chunks; ANALYZE sessions; ANALYZE queue_tenants;`)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +82,7 @@ func TestSessionPollPlans(t *testing.T) {
 	// Session 63 has an authorized Soniox reservation for owner 64.
 	pgtest.CheckPlan(t, s.pool, "settle", settleSQL, "64", "63-0", "1", session.Complete, []byte("{}"), 1.0, true, false)
 	pgtest.CheckPlan(t, s.pool, "expiry", expireAuthorizedSQL)
-	pgtest.CheckPlan(t, s.pool, "promotion", promotionTargetsSQL, 32, time.Time{}, "", "")
+	pgtest.CheckPlan(t, s.pool, "promotion", promotionTargetsSQL, 32)
 	pgtest.CheckPlan(t, s.pool, "summary", summaryTargetsSQL, now.Add(-rules.SummaryIdle), now, 32)
 	pgtest.CheckPlan(t, s.pool, "publication", publicationTargetsSQL, now, 32)
 }

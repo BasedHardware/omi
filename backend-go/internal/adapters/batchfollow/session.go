@@ -64,7 +64,10 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		}
 		// Only the same session or the finalization owner keeps dormancy
 		// closed. A new session can reopen an ordinary Python settlement.
-		if parkSessionSummary(row, current, old, replay) {
+		if row.Kind == session.NativeRecord && (session.RetainedCapture(current) || current["record_lane_owner"] != session.RecordLaneOwner) {
+			return nil // Deferred. Go still owes this revision after handback.
+		}
+		if outboxParked(old) || (old["dormant"] == true && (replay || old["finalization_owner_parked"] == true)) {
 			settled = session.SummaryParked
 			return nil
 		}
@@ -210,11 +213,4 @@ func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore
 		path = "summary_replay"
 	}
 	return current, old, nil
-}
-
-func parkSessionSummary(row session.Session, current, old document, replay bool) bool {
-	if row.Kind == session.NativeRecord && session.RetainedCapture(current) {
-		return true
-	}
-	return outboxParked(old) || (old["dormant"] == true && (replay || old["finalization_owner_parked"] == true))
 }

@@ -41,8 +41,6 @@ type sessionRuntime struct {
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord bool
 	// Only the single promotion ticker advances the scan. A restart rechecks from the beginning.
-	promotionAfter    sessionstore.PromotionCursor
-	promotionRetry    time.Time
 	outbox            batchfollow.SessionOutbox
 	gpu               sessionGPU
 	vendors           map[session.Route]sessionVendor
@@ -119,9 +117,11 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	edge.mount(mux)
 	mux.Handle(batchComputePath, compute.routes())
-	registerSessionPrivacy(mux, batchComputeEndpoint{
+	privacyAuth := batchComputeEndpoint{
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
-	}, privacy)
+	}
+	registerSessionPrivacy(mux, privacyAuth, privacy)
+	registerRecordRetention(mux, privacyAuth, store)
 	purger := sessionPurger{store: privacy, queue: q, docs: docs,
 		objects: objects,
 		age: prometheus.NewGauge(prometheus.GaugeOpts{

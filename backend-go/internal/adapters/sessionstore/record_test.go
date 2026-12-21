@@ -26,6 +26,12 @@ func recordChunk(start float64, clip, target string) session.Chunk {
 
 func admitRecord(t *testing.T, s *Store, q *queue.Store, details session.UploadDetails, chunks ...session.Chunk) ([]session.Chunk, error) {
 	t.Helper()
+	// These SQL-only fixtures have no Firestore. Seed their known open targets.
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO queue_tenants(uid) VALUES ('record-owner') ON CONFLICT DO NOTHING;
+ INSERT INTO session_record_retention(uid,conversation_id,blocked)
+ SELECT 'record-owner',cid,false FROM unnest(ARRAY['recording','finished-recording','open-recording']) cid ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
 	var rows []session.Chunk
 	err := q.Tenant(t.Context(), recordOwner, func(sc *queue.Scope) error {
 		var err error

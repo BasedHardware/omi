@@ -21,7 +21,7 @@ const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL 
  AND NOT EXISTS (SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
    AND c.state IN ('pending','reserved'))`
 
-const summaryTargetsSQL = `SELECT s.uid,s.session_id FROM sessions s WHERE ` + summaryEligible +
+const summaryTargetsSQL = `SELECT s.uid,s.session_id FROM sessions s WHERE ` + summaryEligible + " AND " + recordEligible +
 	` ORDER BY COALESCE(s.summary_retry_at,s.last_chunk_at),s.uid,s.session_id LIMIT $3`
 
 // SummaryTargets lists sessions that are ready for summary dispatch.
@@ -51,7 +51,7 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now
 	}
 	var ready bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions s WHERE `+summaryEligible+
-		` AND s.uid=$3 AND s.session_id=$4)`, now.Add(-rules.SummaryIdle), now, a.Tenant(), id).Scan(&ready)
+		` AND s.uid=$3 AND s.session_id=$4 AND `+recordPermission+`)`, now.Add(-rules.SummaryIdle), now, a.Tenant(), id).Scan(&ready)
 	if err != nil || !ready {
 		return err
 	}

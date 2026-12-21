@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -22,21 +24,28 @@ import (
 // the GPU plane and published by the session runtime against the emulator.
 type recordFixture struct {
 	recordBench
-	runtime *sessionRuntime
-	db      docstoretest.Bench
-	ops     map[string]int
-	codec   crypt.Codec
-	uid     string
-	sid     string
-	audio   []byte
-	ranges  []session.RecordRange
-	finish  session.Finish
+	traceR, traceW *atomic.Int64
+	operation      time.Time
+	runtime        *sessionRuntime
+	db             docstoretest.Bench
+	ops            map[string]int
+	codec          crypt.Codec
+	uid            string
+	sid            string
+	audio          []byte
+	ranges         []session.RecordRange
+	finish         session.Finish
 }
 
 func openRecordFixture(t *testing.T, storedBytes func(string, rules.AssignmentRow, rules.AssignmentWrite) int) *recordFixture {
 	t.Helper()
-	db := docstoretest.Open(t)
-	f := &recordFixture{recordBench: openRecordBench(t, true), db: db, ops: map[string]int{}, uid: "record-owner",
+	var r, w atomic.Int64
+	db := docstoretest.OpenAccounted(t, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(_, _, _ string, n int) { r.Add(int64(n)) },
+		Write:   func(_, _, _ string) { w.Add(1) },
+	})
+	f := &recordFixture{traceR: &r, traceW: &w, recordBench: openRecordBench(t, true), db: db, ops: map[string]int{}, uid: "record-owner",
 		codec: crypt.New("0123456789abcdef0123456789abcdef"), audio: speechSessionWAV(6),
 		ranges: []session.RecordRange{{Start: recordCapture, End: recordCapture + 60, Revision: 1}},
 		finish: session.Finish{JobID: "job", Revision: 1, UploadRevision: 1, SealedAt: recordCapture + 60}}

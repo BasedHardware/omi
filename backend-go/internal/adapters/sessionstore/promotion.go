@@ -3,7 +3,6 @@ package sessionstore
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -20,31 +19,24 @@ const promotionDue = `s.kind='native_record' AND s.finish IS NOT NULL AND s.fini
 // PromotionTarget is a finished recording due for promotion, with the Finish
 // it was listed under.
 type PromotionTarget struct {
-	PromotionCursor
-	Finish session.Finish
+	UID, ID string
+	Finish  session.Finish
 }
 
-// PromotionCursor follows the promotion index, including ties across tenants.
-type PromotionCursor struct {
-	LastChunk time.Time
-	UID, ID   string
-}
-
-const promotionTargetsSQL = `SELECT uid,session_id,finish,last_chunk_at FROM sessions s WHERE ` + promotionDue + `
- AND (last_chunk_at,uid,session_id) > ($2,$3,$4)
+const promotionTargetsSQL = `SELECT uid,session_id,finish FROM sessions s WHERE ` + promotionDue + " AND " + recordEligible + `
 		ORDER BY last_chunk_at,uid,session_id LIMIT $1`
 
 // PromotionTargets lists finished, drained and published native recordings
 // whose Finish has not been promoted.
-func (s *Store) PromotionTargets(ctx context.Context, limit int, after PromotionCursor) ([]PromotionTarget, error) {
-	rows, err := s.pool.Query(ctx, promotionTargetsSQL, limit, after.LastChunk, after.UID, after.ID)
+func (s *Store) PromotionTargets(ctx context.Context, limit int) ([]PromotionTarget, error) {
+	rows, err := s.pool.Query(ctx, promotionTargetsSQL, limit)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (PromotionTarget, error) {
 		var out PromotionTarget
 		var raw []byte
-		if err := row.Scan(&out.UID, &out.ID, &raw, &out.LastChunk); err != nil {
+		if err := row.Scan(&out.UID, &out.ID, &raw); err != nil {
 			return out, err
 		}
 		if json.Unmarshal(raw, &out.Finish) != nil {
@@ -65,10 +57,7 @@ func (s *Store) PromoteFinished(ctx context.Context, a queue.Admitting, id strin
 	if err != nil {
 		return false, err
 	}
-	if allowed, readErr := s.finishAllowed(ctx, a, id, string(raw)); readErr != nil || !allowed {
-		return false, readErr
-	}
 	tag, err := s.pool.Exec(ctx, `UPDATE sessions s SET finished_at=clock_timestamp()
-		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND `+promotionDue, a.Tenant(), id, string(raw))
+		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND `+promotionDue+` AND `+recordPermission, a.Tenant(), id, string(raw))
 	return tag.RowsAffected() == 1, err
 }

@@ -15,14 +15,28 @@ import (
 
 func (f *recordFixture) setRetention(present bool, marker any) {
 	f.t.Helper()
-	row := f.recording()
+	ctx := f.t.Context()
+	ref := f.db.Raw.Doc("users/" + f.uid + "/conversations/recording")
+	snap, err := ref.Get(ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	row := snap.Data()
 	const field = "retained_without_transcription_at"
 	if present {
+		f.operation = time.Now().UTC().Truncate(time.Microsecond)
+		if err = f.store.RecordRetention(ctx, f.uid, "recording", f.operation, snap.UpdateTime, false); err != nil {
+			f.t.Fatal(err)
+		}
 		row[field] = marker
 	} else {
 		delete(row, field)
 	}
-	if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording").Set(f.t.Context(), row); err != nil {
+	result, err := ref.Set(ctx, row)
+	if err == nil && !present {
+		err = f.store.RecordRetention(ctx, f.uid, "recording", f.operation, result.UpdateTime, true)
+	}
+	if err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -60,13 +74,13 @@ func TestRetainedNativePublicationAndPromotion(t *testing.T) {
 	f.scope(func(a queue.Admitting) error {
 		outbox := batchfollow.SessionOutbox{Docs: f.db.Store}
 		got, err := outbox.EnqueueSession(ctx, a, session.Session{Kind: session.NativeRecord, UID: f.uid, ID: f.sid, ConversationID: "recording"}, time.Now())
-		if got != session.SummaryParked {
+		if got != session.SummaryDeferred {
 			t.Fatalf("summary: %v", got)
 		}
 		return err
 	})
 	f.setRetention(false, nil)
-	f.runtime.promotionRetry = time.Now().Add(-time.Second)
+
 	if err := f.runtime.promote(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +116,10 @@ func TestFinishPromotionSkipsRetainedPageAndRetries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO session_record_retention(uid,conversation_id,blocked)
+ SELECT uid,session_id,session_id<>'r32' FROM sessions`); err != nil {
+		t.Fatal(err)
+	}
 	for i := 1; i <= 5; i++ {
 		err := f.runtime.promote(ctx)
 		if err != nil {
@@ -119,10 +137,10 @@ func TestFinishPromotionSkipsRetainedPageAndRetries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := f.pool.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE session_id='r01'"); err != nil {
+	if _, err := f.pool.Exec(ctx, "UPDATE session_record_retention SET blocked=false WHERE conversation_id IN ('r00','r01'); UPDATE sessions SET deleted_at=clock_timestamp() WHERE session_id='r01'"); err != nil {
 		t.Fatal(err)
 	}
-	f.runtime.promotionRetry = time.Now().Add(-time.Second)
+
 	for range 2 {
 		if err := f.runtime.promote(ctx); err != nil {
 			t.Fatal(err)

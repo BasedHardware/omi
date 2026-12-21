@@ -84,11 +84,8 @@ func (s *Store) RecordFinished(ctx context.Context, a queue.Admitting, id string
 	if err != nil {
 		return false, err
 	}
-	if allowed, readErr := s.finishAllowed(ctx, a, id, string(raw)); readErr != nil || !allowed {
-		return false, readErr
-	}
-	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET finished_at=clock_timestamp()
-		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND finished_at IS NULL AND deleted_at IS NULL`,
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions s SET finished_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND finished_at IS NULL AND deleted_at IS NULL AND `+recordPermission,
 		a.Tenant(), id, string(raw))
 	return tag.RowsAffected() == 1, err
 }
