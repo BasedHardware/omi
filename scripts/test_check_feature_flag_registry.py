@@ -359,11 +359,15 @@ class RegistryFixture(unittest.TestCase):
         )
         active = self.delta_errors("2026-12-12")
         self.assertIn("review overdue beyond the 7-day grace: OTHER_ENABLED", active)
-        self.assertNotIn("EXAMPLE_ENABLED", active)
+        self.assertNotIn("review overdue beyond the 7-day grace: EXAMPLE_ENABLED", active)
+        self.assertIn("retire EXAMPLE_ENABLED", active)
         self.write("config/feature-flags.yaml", self.yaml([dict(row, summary="Changed ramp behavior")]))
         self.write("backend/service.py", source)
-        self.assertEqual("", self.delta_errors("2026-12-12"))
-        self.assertEqual("", self.delta_errors("2026-12-19"))
+        # The ruling defers the old deadline check, but never waives the edit ratchet.
+        for day in ("2026-12-12", "2026-12-19"):
+            errors = self.delta_errors(day)
+            self.assertIn("retire EXAMPLE_ENABLED", errors)
+            self.assertNotIn("overdue beyond", errors)
         errors = self.delta_errors("2026-12-20")
         self.assertIn("review overdue beyond the 7-day grace: EXAMPLE_ENABLED", errors)
         self.assertIn("ramp overdue beyond the 7-day grace: EXAMPLE_ENABLED", errors)
