@@ -317,6 +317,7 @@ class _StubRedis:
         self.listener = socket.create_server(('127.0.0.1', 0))
         self.port = self.listener.getsockname()[1]
         self.commands: list[bytes] = []
+        self.calls: list[list[bytes]] = []
         self.tls_versions: list[str | None] = []
         threading.Thread(target=self._accept, daemon=True).start()
 
@@ -340,6 +341,7 @@ class _StubRedis:
                     size = int(stream.readline()[1:])
                     args.append(stream.read(size + 2)[:-2])
                 self.commands.append(args[0].upper())
+                self.calls.append(args)
                 conn.sendall(b'+PONG\r\n' if args[0].upper() == b'PING' else b'+OK\r\n')
         except (OSError, ValueError, ssl.SSLError):
             pass
@@ -486,6 +488,30 @@ def test_probe_ping_over_tls(monkeypatch, certs, tls_stub, tmp_path, ca):
     monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', value)
     assert _probe().ping(time.monotonic() + 5) is (ca != 'other')
     assert (b'PING' in tls_stub.commands) is (ca != 'other')
+
+
+@pytest.mark.parametrize(
+    'username, auth',
+    [
+        (None, [b'AUTH', b'synthetic']),
+        ('', [b'AUTH', b'synthetic']),
+        ('  ', [b'AUTH', b'synthetic']),
+        ('probe', [b'AUTH', b'probe', b'synthetic']),
+    ],
+)
+def test_probe_authenticates_with_instance_auth_or_named_user(monkeypatch, certs, tls_stub, tmp_path, username, auth):
+    # Memorystore Standard HA: one instance AUTH string, no ACL users. A named
+    # user still works for Redis endpoints that have ACL users.
+    password = tmp_path / 'password'
+    password.write_text('synthetic')
+    monkeypatch.delenv('REDIS_PROBE_USERNAME', raising=False)
+    _set(monkeypatch, 'REDIS_PROBE_USERNAME', username)
+    monkeypatch.setenv('REDIS_PROBE_PASSWORD_FILE', str(password))
+    monkeypatch.setenv('REDIS_DB_TLS', 'true')
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', str(certs[0]))
+    assert _probe().ping(time.monotonic() + 5) is True
+    assert [call for call in tls_stub.calls if call[0].upper() == b'AUTH'] == [auth]
+    assert tls_stub.commands[-1] == b'PING'
 
 
 @pytest.mark.parametrize('ca', ['other', 'system'])

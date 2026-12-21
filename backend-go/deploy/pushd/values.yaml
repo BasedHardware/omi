@@ -62,9 +62,15 @@ appIntegrations:
 shadowSettings:
   audioApps: false
   webhookSeconds: ""
-# The Secret holding REDIS_DB_PASSWORD, required for live settings. The host comes from the
-# <env>-omi-backend-config ConfigMap and the port is 13151, as for the Python pusher.
+# The Secret holding the Redis password (and optional TLS CA cert), required for live settings.
+# When redisHost is empty, the host comes from the <env>-omi-backend-config ConfigMap (dev);
+# values-prod.yaml sets literal redisHost/port/TLS for Memorystore Standard HA.
+redisHost: ""
 redisSecret: ""
+redisPort: "13151"
+redisPasswordKey: "REDIS_DB_PASSWORD"
+redisTLS: false
+redisCACertKey: ""
 # Workload Identity GSA for live settings when custody is off.
 firestoreServiceAccount: ""
 # Empty uses the default database. Set a verified named database in prod only.

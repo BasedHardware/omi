@@ -60,9 +60,19 @@ def _load_yaml(path: Path) -> ConfigDict:
     return cast(ConfigDict, loaded)
 
 
+_BINDING_SOURCE_KEYS = frozenset({'value', 'config_map', 'secret'})
+
+
 def _deep_merge(base: object, overlay: object) -> object:
     if isinstance(base, dict) and isinstance(overlay, dict):
-        merged = deepcopy(base)
+        # Switching an env binding's source kind (e.g. config_map -> literal value) replaces
+        # the prior source key so a composed entry never carries two conflicting sources.
+        base_sources = _BINDING_SOURCE_KEYS.intersection(base)
+        overlay_sources = _BINDING_SOURCE_KEYS.intersection(overlay)
+        if base_sources and overlay_sources and base_sources != overlay_sources:
+            merged = {k: deepcopy(v) for k, v in base.items() if k not in _BINDING_SOURCE_KEYS}
+        else:
+            merged = deepcopy(base)
         for key, value in overlay.items():
             if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
                 merged[key] = _deep_merge(merged[key], value)

@@ -1334,8 +1334,6 @@ def test_isolated_canary_render_uses_one_proposed_config_map_for_every_reference
         # The speaker-pass kill switch must follow the isolated canary config,
         # just like the pre-existing Pusher references below.
         "BATCH_FINAL_PASS_ENABLED": config_name,
-        "PROACTIVITY_REDIS_HOST": config_name,
-        "REDIS_DB_HOST": config_name,
         "TYPESENSE_HOST": config_name,
         "RECORD_TOKEN_LEASE_MODE": config_name,
         "RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT": config_name,
@@ -1344,6 +1342,16 @@ def test_isolated_canary_render_uses_one_proposed_config_map_for_every_reference
         # The conversations v3 stage moves with the canary config like every other rollout key.
         "CONVERSATIONS_V3_STAGE": config_name,
         "CONVERSATIONS_V3_FIRST_APP_BUILD": config_name,
+    }
+    # Prod Memorystore Redis hosts are literal IPs and must not depend on the ConfigMap.
+    redis_hosts = {
+        entry["name"]: entry
+        for entry in container["env"]
+        if entry["name"] in {"PROACTIVITY_REDIS_HOST", "REDIS_DB_HOST"}
+    }
+    assert redis_hosts == {
+        "PROACTIVITY_REDIS_HOST": {"name": "PROACTIVITY_REDIS_HOST", "value": "172.25.30.4"},
+        "REDIS_DB_HOST": {"name": "REDIS_DB_HOST", "value": "172.25.30.4"},
     }
 
 

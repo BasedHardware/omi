@@ -63,8 +63,10 @@ intake_render="$(render "${erase[@]}" "${intake[@]}")"
 for fragment in 'name: prod-omi-workerd-intake' 'loadBalancerIP: "172.16.160.90"' 'targetPort: intake' 'targetPort: erase' \
     'secretName: "prod-omi-workerd-intake-tls"' 'name: "prod-omi-workerd-batch-edge"' 'key: GO_BATCH_SESSION_EDGE_KEY' \
     'name: INTAKE_PORT, value: "10443"' 'name: GO_BATCH_SESSION_NAMESPACE, value: "batch_pipeline_prod"' \
-    'configMapKeyRef: {name: prod-omi-backend-config, key: REDIS_DB_HOST}' 'name: REDIS_DB_PORT, value: "13151"' \
-    'secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}' 'name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"' \
+    'name: REDIS_DB_HOST, value: "172.25.30.4"' 'name: REDIS_DB_PORT, value: "6378"' \
+    'secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_MEMORYSTORE_AUTH}' 'name: REDIS_DB_TLS, value: "true"' \
+    'secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_MEMORYSTORE_CA_CERT}' \
+    'name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"' \
     'name: WORKER_FINALIZATION_GATEWAY_ENABLED, value: "true"' \
     'name: OMI_LLM_GATEWAY_URL, value: "http://prod-omi-llm-gateway.prod-omi-backend.svc.cluster.local:8080"' \
     'secretKeyRef: {name: prod-omi-backend-secrets, key: OMI_LLM_GATEWAY_SERVICE_TOKEN}' \
@@ -132,7 +134,14 @@ pod() {
   jq -n --argjson extra "$1" '{spec:{replicas:2,template:{spec:{serviceAccountName:"prod-omi-workerd",containers:[{
     name:"workerd", image:"gcr.io/based-hardware/workerd@sha256:0", env:([
       {name:"DATABASE_URL",valueFrom:{secretKeyRef:{name:"prod-omi-workerd-runtime",key:"DATABASE_URL"}}},
-      {name:"WORKERS",value:"4"},{name:"INTAKE_PORT",value:"10443"}] + $extra)}]}}}}'
+      {name:"WORKERS",value:"4"},{name:"INTAKE_PORT",value:"10443"},
+      {name:"REDIS_DB_HOST",value:"172.25.30.4"},
+      {name:"REDIS_DB_PORT",value:"6378"},
+      {name:"REDIS_DB_PASSWORD",valueFrom:{secretKeyRef:{name:"prod-omi-backend-secrets",key:"REDIS_MEMORYSTORE_AUTH"}}},
+      {name:"REDIS_DB_TLS",value:"true"},
+      {name:"REDIS_DB_TLS_CA_CERT",valueFrom:{secretKeyRef:{name:"prod-omi-backend-secrets",key:"REDIS_MEMORYSTORE_CA_CERT"}}},
+      {name:"OMI_FLAGS_FIRESTORE_PROJECT",value:"based-hardware"},
+      {name:"OMI_FLAGS_FIRESTORE_DATABASE",value:"omi-flags"}] + $extra)}]}}}}'
 }
 claims_ok() {
   jq -e --slurpfile target <(pod "$2") --arg image "gcr.io/based-hardware/workerd@sha256:0" --arg admission "" \
