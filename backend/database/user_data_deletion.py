@@ -1,7 +1,7 @@
 """Account-data erasure across top-level batch stores and recursive user data."""
 
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from itertools import islice
 
 from config.refactor_modes import default_on
@@ -47,6 +47,21 @@ from utils.observability import speaker_evidence_erasure as metrics
 SPEAKER_EVIDENCE_ERASURE_CHECK_ENV = 'SPEAKER_EVIDENCE_ERASURE_CHECK_ENABLED'
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _log_erasure_substep(substep: str, collection_family: str):
+    try:
+        yield
+    except Exception as exc:
+        logger.warning(
+            'event=account_erasure_firestore_substep_failed substep=%s collection_family=%s error_type=%s revision=%s',
+            substep,
+            collection_family,
+            type(exc).__name__,
+            os.getenv('K_REVISION') or 'unknown',
+        )
+        raise
 
 
 def purge_selfheal_pilot_rows(uid: str, client: Any) -> None:
@@ -140,7 +155,8 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     # before deleting the last references needed for retryable object erasure.
     from database.batch_pipeline_purge import purge_batch_owner
 
-    purge_batch_owner(uid)
+    with _log_erasure_substep('purge_batch_owner', 'batch_pipeline'):
+        purge_batch_owner(uid)
     # Membership is user data outside the recursive users/{uid} subtree, and it
     # lives in the customer data plane (which can differ from this compute
     # client's project). A failed delete must propagate so the account wipe
@@ -206,8 +222,9 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     # messages, pipeline_ledger, and any future additions).
     for sub in user_ref.collections():
         logger.info(f"Deleting subcollection {sub.id} for user {uid}")
-        with fenced_action_item_commit(uid) if sub.id == 'action_items' else nullcontext():
-            delete_collection(sub, client=client)
+        with _log_erasure_substep(f'delete_subcollection:{sub.id}', f'users/{sub.id}'):
+            with fenced_action_item_commit(uid) if sub.id == 'action_items' else nullcontext():
+                delete_collection(sub, client=client)
     # A historical-source-index bump or build (database/memories.py) can land
     # after memory_state was walked; the doc holds only hashes, but drop it too.
     user_ref.collection('memory_state').document('historical_source_index').delete()
@@ -232,10 +249,12 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
             if snapshot.exists:
                 mutate_account_authority(transaction, user_ref, operation_id, None, client=client, preimage=snapshot)
 
-        run_transactional(client, delete_root, transient=True)
+        with _log_erasure_substep('delete_user_root', 'users'):
+            run_transactional(client, delete_root, transient=True)
     elif root_exists:
         logger.info(f"Deleting user document: {uid}")
-        user_ref.delete()
+        with _log_erasure_substep('delete_user_root', 'users'):
+            user_ref.delete()
     _sweep_speaker_evidence(uid, data_plane, delete_collection)
     purge_selfheal_pilot_rows(uid, data_plane)
     purge_finalization_jobs(uid, client)
