@@ -18,7 +18,6 @@ import (
 type FreshPolicy struct {
 	Stage, V3Stage              string
 	MobilePercent, BatchPercent float64
-	BatchOwners, V3Owners       map[string]bool
 	Holdout                     bool
 	FirstWeek                   time.Duration
 }
@@ -129,13 +128,6 @@ func number(raw any) float64 {
 	}
 }
 
-func member(m row, key string, fallback bool) bool {
-	if _, ok := m[key]; ok {
-		return m[key] == true
-	}
-	return fallback
-}
-
 func (f *FreshPolicy) resolve(tx *docstore.Tx, uid string, capable bool) (bool, error) {
 	bucket := mobileBucket(uid)
 	if strings.HasPrefix(uid, "_ramp") || bucket >= f.MobilePercent {
@@ -149,12 +141,12 @@ func (f *FreshPolicy) resolve(tx *docstore.Tx, uid string, capable bool) (bool, 
 	if err != nil {
 		return false, err
 	}
-	if bucket >= pct && !member(members, "batch-pipeline", f.BatchOwners[uid]) {
+	if bucket >= pct && members["batch-pipeline"] != true {
 		return false, listen.ErrBatchFenced
 	}
 	// utils.conversations.v3.triggers.mark_new. The stored marker controls
 	// downstream processing even if a cohort changes after the create.
-	v3 := f.V3Stage != "off" && (capable || member(members, "conversations-v3", f.V3Owners[uid]))
+	v3 := f.V3Stage != "off" && (capable || members["conversations-v3"] == true)
 	return v3 && (!f.Holdout || members["conversations-v3-holdout"] != true), nil
 }
 

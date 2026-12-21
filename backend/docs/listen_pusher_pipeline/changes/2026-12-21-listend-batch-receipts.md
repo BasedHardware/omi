@@ -6,7 +6,9 @@ now has production adapters. Release must supply the same owner and flag
 databases, Redis, archive buckets, encryption key reference, shared pusher
 secret and routing settings as listen. Keep the legacy external write fence
 and Cloud Tasks finalization. Model loading is independent of the edge
-percentage. An incomplete configuration leaves the proxy in charge.
+percentage. A positive percentage requires a deployment-bound, unexpired policy snapshot.
+Missing or incompatible policy keeps the proxy in charge and fails positive
+readiness. At zero, no snapshot is needed.
 
 Before upgrade, listend verifies the Firebase identity, shared receipt rule,
 device, original recording pointer, batch policy and prior disconnect. After

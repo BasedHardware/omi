@@ -45,6 +45,7 @@ type vadModel interface {
 type server struct {
 	census        [classCount]occupancy
 	directPercent float64
+	policy        policyPin
 	// Installed only when custody, policy and pusher are configured together.
 	prepareBatch   batchFactory
 	upstream       url.URL

@@ -183,7 +183,19 @@ func TestCensusReadinessAndRollback(t *testing.T) {
 		t.Fatal("readiness invoked admission")
 		return listen.Batch{}, false
 	}
+	check(503, "0")
+	t.Setenv("OMI_ENV_STAGE", "prod")
+	t.Setenv("OMI_DEPLOYMENT", "")
+	wall := &clock.Fixed{T: policyNow()}
+	s.wall = wall
+	pin, ok := loadPolicy(policyFixture(t, validPolicy), "based-hardware", "omi-uc1", wall.Now())
+	if !ok {
+		t.Fatal("snapshot rejected")
+	}
+	s.policy = pin
 	check(200, "1")
+	wall.T = wall.T.Add(time.Hour)
+	check(503, "0")
 	s.directPercent = 0
 	check(200, "0")
 	s.startDrain()

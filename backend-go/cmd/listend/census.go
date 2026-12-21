@@ -100,10 +100,6 @@ func (s *server) track(mode string, class socketClass) func() {
 	}
 }
 
-func (s *server) directAvailable() bool {
-	return s.directPercent > 0 && s.prepareBatch != nil && s.verifier != nil && s.model != nil
-}
-
 func (s *server) registerCensus(registry *prometheus.Registry) {
 	for i, name := range classNames {
 		labels := prometheus.Labels{"class": name}
@@ -115,7 +111,7 @@ func (s *server) registerCensus(registry *prometheus.Registry) {
 	s.active.WithLabelValues("direct_batch").Set(0)
 	registry.MustRegister(
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "omi_listend_direct_percent", Help: "Configured percent of owners considered for direct admission."}, func() float64 { return s.directPercent }),
-		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "omi_listend_direct_ready", Help: "One when direct admission is enabled and local adapters are installed."}, func() float64 {
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "omi_listend_direct_ready", Help: "One when direct admission is enabled and local adapters and deployment policy are ready."}, func() float64 {
 			if s.directAvailable() && !s.draining.Load() {
 				return 1
 			}

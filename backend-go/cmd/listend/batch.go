@@ -70,7 +70,7 @@ func (s *server) tryBatch(w http.ResponseWriter, r *http.Request, token string) 
 	}
 	defer closeQuietly(decoder)
 	b, ok := s.prepareBatch(ctx, uid, r)
-	if !ok || b.Producer == nil || b.Sink == nil || len(b.Opening) == 0 {
+	if !ok || b.Producer == nil || b.Sink == nil || len(b.Opening) == 0 || !s.directAvailable() {
 		return false
 	}
 	client, err := upgrade(w, r, "")

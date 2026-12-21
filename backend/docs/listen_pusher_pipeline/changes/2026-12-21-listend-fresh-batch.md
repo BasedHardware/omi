@@ -1,8 +1,9 @@
 # Fresh mobile batch sessions in Go
 
 The [direct percentage](../live-listen.md#go-batch-session-admission) stays
-at zero. Release must also mirror the environment stage, mobile batch,
-pipeline, Conversations V3 and first-week settings used by listen.
+at zero. Positive readiness requires the version 2 [deployment policy](../../../../backend-go/internal/adapters/listenbatch/README.md#deployment-policy)
+and matching first-week settings. Owner overrides must live in Firestore.
+The runtime ramp still supersedes the snapshot fallback.
 A positive percentage samples owners. It never grants batch eligibility.
 
 An absent recording pointer selects read-only discovery. Defer to the

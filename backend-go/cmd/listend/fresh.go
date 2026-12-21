@@ -5,47 +5,39 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/listenbatch"
 )
 
-// These are Python's existing fresh-capture controls. A missing batch
-// configuration must not disable reconnects to recordings already owned.
-func freshSettings(project string) *listenbatch.FreshPolicy {
-	stage := os.Getenv("OMI_ENV_STAGE")
-	if !slices.Contains([]string{"dev", "prod", "local", "offline"}, stage) ||
-		(project == "based-hardware" && stage != "prod") ||
-		(os.Getenv("OMI_DEPLOYMENT") != "" && os.Getenv("OMI_DEPLOYMENT") != stage) ||
-		os.Getenv("BATCH_PIPELINE_ENABLED") != "true" ||
-		!slices.Contains([]string{"", "true", "on", "1"}, os.Getenv("SERVER_BATCH_ONLY_ENABLED")) {
+// Only effective, deployment-wide values belong here. The runtime ramp,
+// owner membership, holdout and capability are still resolved per capture.
+type freshSnapshot struct {
+	Intake        string   `json:"intake"`
+	MobilePercent float64  `json:"mobile_percent"`
+	BatchFallback *float64 `json:"batch_fallback_percent"`
+	Overrides     string   `json:"owner_overrides"`
+	V3Stage       string   `json:"v3_stage"`
+	Holdout       *bool    `json:"v3_holdout"`
+}
+
+func (f freshSnapshot) compatible() bool {
+	return f.Intake == "mobile_batch" && f.Overrides == "firestore_only" &&
+		f.MobilePercent > 0 && f.MobilePercent <= 100 &&
+		f.BatchFallback != nil && *f.BatchFallback >= 0 && *f.BatchFallback <= 100 &&
+		f.Holdout != nil && slices.Contains([]string{"off", "beta", "all"}, f.V3Stage)
+}
+
+func freshSettings(doc directPolicy) *listenbatch.FreshPolicy {
+	f := doc.Fresh
+	if !f.compatible() || !slices.Contains([]string{"", "true", "on", "1"}, os.Getenv("SERVER_BATCH_ONLY_ENABLED")) ||
+		(os.Getenv("CONVERSATIONS_V3") == "off" && f.V3Stage != "off") {
 		return nil
 	}
-	mobile, ok := configuredPercent(os.Getenv("SERVER_BATCH_ONLY_MOBILE_PERCENT"))
-	if !ok || mobile == 0 {
-		return nil
-	}
-	batch, ok := configuredPercent(os.Getenv("BATCH_PIPELINE_PERCENT"))
-	if !ok {
-		return nil
-	}
-	policy := &listenbatch.FreshPolicy{
-		Stage: stage, MobilePercent: mobile, BatchPercent: batch,
-		BatchOwners: ownerSet(os.Getenv("BATCH_PIPELINE_UID_ALLOWLIST")),
-		V3Owners:    ownerSet(os.Getenv("CONVERSATIONS_V3_UID_ALLOWLIST")),
-		V3Stage:     os.Getenv("CONVERSATIONS_V3_STAGE"),
-		Holdout:     !slices.Contains([]string{"0", "off", "false", "no"}, strings.ToLower(strings.TrimSpace(os.Getenv("CONVERSATIONS_V3_HOLDOUT")))),
-	}
-	if os.Getenv("CONVERSATIONS_V3") == "off" {
-		policy.V3Stage = "off"
-	} else if policy.V3Stage == "" {
-		policy.V3Stage = "beta"
-	}
-	if !slices.Contains([]string{"off", "beta", "all"}, policy.V3Stage) {
-		return nil
-	}
-	return configureFirstWeek(policy)
+	return configureFirstWeek(&listenbatch.FreshPolicy{
+		Stage: doc.Stage, MobilePercent: f.MobilePercent, BatchPercent: *f.BatchFallback,
+		V3Stage: f.V3Stage, Holdout: *f.Holdout,
+	})
 }
 
 func configureFirstWeek(policy *listenbatch.FreshPolicy) *listenbatch.FreshPolicy {
@@ -62,22 +54,4 @@ func configureFirstWeek(policy *listenbatch.FreshPolicy) *listenbatch.FreshPolic
 		return nil
 	}
 	return policy
-}
-
-func configuredPercent(value string) (float64, bool) {
-	if value == "" {
-		return 0, true
-	}
-	pct, err := strconv.ParseFloat(value, 64)
-	return pct, err == nil && pct >= 0 && pct <= 100
-}
-
-func ownerSet(value string) map[string]bool {
-	owners := map[string]bool{}
-	for raw := range strings.SplitSeq(value, ",") {
-		if uid := strings.TrimSpace(raw); uid != "" {
-			owners[uid] = true
-		}
-	}
-	return owners
 }
