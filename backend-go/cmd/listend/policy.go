@@ -8,22 +8,25 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/soniox"
 )
 
 // A read-only deployment artifact. It carries no credentials or account IDs.
 const policyPath = "/etc/listend/direct-policy.json"
 
 type directPolicy struct {
-	Fresh             freshSnapshot `json:"fresh"`
-	Version           int           `json:"version"`
-	Project           string        `json:"project"`
-	Database          string        `json:"database"`
-	Stage             string        `json:"stage"`
-	IssuedAt          time.Time     `json:"issued_at"`
-	ExpiresAt         time.Time     `json:"expires_at"`
-	ProducerReconnect bool          `json:"producer_reconnect"`
-	DirectoryRouting  string        `json:"directory_routing"`
-	AccountCutover    string        `json:"account_cutover"`
+	SonioxReplay      *soniox.Policy `json:"soniox_replay"`
+	Fresh             freshSnapshot  `json:"fresh"`
+	Version           int            `json:"version"`
+	Project           string         `json:"project"`
+	Database          string         `json:"database"`
+	Stage             string         `json:"stage"`
+	IssuedAt          time.Time      `json:"issued_at"`
+	ExpiresAt         time.Time      `json:"expires_at"`
+	ProducerReconnect bool           `json:"producer_reconnect"`
+	DirectoryRouting  string         `json:"directory_routing"`
+	AccountCutover    string         `json:"account_cutover"`
 }
 
 type policyPin struct {
@@ -51,6 +54,7 @@ func loadPolicy(name string, storeProject, database string, now time.Time) (poli
 	var doc directPolicy
 	data, ok := policyBytes(name)
 	if !ok || jsonv2.Unmarshal(data, &doc, jsonv2.RejectUnknownMembers(true)) != nil ||
+		(doc.SonioxReplay != nil && !doc.SonioxReplay.Valid()) ||
 		doc.Version != 2 || !doc.Fresh.compatible() || !doc.validAt(now) || !doc.ProducerReconnect ||
 		doc.DirectoryRouting != "off" || doc.AccountCutover != "off" ||
 		storeProject == "" || doc.Project != storeProject || database == "" || doc.Database != database ||

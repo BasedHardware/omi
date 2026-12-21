@@ -16,6 +16,9 @@ creates the indexed check. Unsupported requests retain the existing proxy or LEP
 [Passive socket measurements](changes/2026-12-21-listend-direct-readiness.md)
 separate local handshake candidates from actual direct upgrades.
 
+[Offline Soniox replay](changes/2026-12-21-listend-soniox-replay.md)
+accepts only an explicit zero replay percentage. It has no serving route.
+
 ## Windowed live transcription deadlines
 
 Prod listen explicitly sets `PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED=false`
