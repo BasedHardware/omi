@@ -415,3 +415,79 @@ func TestUntrustedPrePairingLegalHoldOmitsExpiryAndRespectsAnchorPrecedence(t *t
 		t.Fatalf("capture inside skew margin must not quarantine: %#v", postSnap.Data())
 	}
 }
+
+func TestNewUploadSyncSnapshot(t *testing.T) {
+	ctx := t.Context()
+	db := docstoretest.Open(t)
+	user := db.Raw.Collection("users").Doc(testSessionOwner)
+	writer := testSessionWriter(t, db, map[string]int{})
+	a := queuetest.Admitting(t, testSessionOwner)
+	const syncField = "private_cloud_sync_enabled"
+	for _, tc := range []struct {
+		name              string
+		policy            map[string]any
+		kind              session.Kind
+		metadata          session.Metadata
+		refused, snapshot bool
+	}{
+		{name: "default", policy: map[string]any{"data_protection_level": "enhanced"}, snapshot: true},
+		{name: "enabled", policy: map[string]any{"data_protection_level": "standard", syncField: true}, snapshot: true},
+		{name: "wal", policy: map[string]any{syncField: true}, kind: session.WAL},
+		{name: "untrusted", policy: map[string]any{syncField: true}, metadata: session.Metadata{UntrustedCapture: true}},
+		{name: "held", policy: map[string]any{syncField: true}, metadata: session.Metadata{HoldContent: "content"}},
+		{name: "disabled", policy: map[string]any{syncField: false}, refused: true},
+		{name: "malformed", policy: map[string]any{syncField: "true"}, refused: true},
+		{name: "migrating", policy: map[string]any{"migration_status": "pending"}, refused: true},
+		{name: "private", policy: map[string]any{"data_protection_level": "private"}, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := user.Set(ctx, tc.policy); err != nil {
+				t.Fatal(err)
+			}
+			kind, _ := tc.kind.Normalize()
+			row := session.Session{UID: testSessionOwner, ID: "bss_" + tc.name, Kind: kind, Metadata: tc.metadata,
+				CaptureStart: 100, CaptureEnd: 101, Revision: 1}
+			target, err := writer.Initialize(ctx, a, row)
+			if tc.refused {
+				if !errors.Is(err, ErrPrivacy) {
+					t.Fatalf("expected privacy refusal, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := user.Collection("conversations").Doc(row.ID)
+			snap, err := ref.Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := snap.Data()
+			if !tc.snapshot {
+				if _, ok := fields[syncField]; ok {
+					t.Fatal("overrode policy for a separate capture path")
+				}
+				return
+			}
+			if fields[syncField] != true || fields["audio_files"] != nil {
+				t.Fatalf("new upload sync = %v, audio_files = %v", fields[syncField], fields["audio_files"])
+			}
+			fields[syncField] = false
+			if _, err := ref.Set(ctx, fields); err != nil {
+				t.Fatal(err)
+			}
+			row.ConversationID, row.Protection, row.ConversationVersion = target.ID, target.Protection, target.Version
+			row.FirstFlush = true
+			for range 2 {
+				if err := writer.Flush(ctx, a, row, []session.Chunk{sessionResult(row, 100, "speech")}); err != nil {
+					t.Fatal(err)
+				}
+				row.FirstFlush = false
+			}
+			after, err := ref.Get(ctx)
+			if err != nil || after.Data()[syncField] != false || after.Data()["has_content"] != true {
+				t.Fatalf("lost opt-out or transcript on replay: %v", err)
+			}
+		})
+	}
+}

@@ -151,6 +151,12 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 		"transcript_segments": []any{}, "is_locked": row.Metadata.Locked,
 		"client_device_id": row.Metadata.ClientDeviceID, "language": row.Metadata.Language,
 	}
+	// Missing sync settings deserialize as false on recordings. Snapshot the
+	// checked policy only on creation, never over a later recording opt-out.
+	if row.Kind == session.ExternalUpload && row.Metadata.ConversationID == "" &&
+		row.Metadata.JournalGeneration == nil && row.Metadata.HoldContent == "" && !row.Metadata.UntrustedCapture {
+		fields["private_cloud_sync_enabled"] = true
+	}
 	if row.Metadata.UntrustedCapture {
 		fields["capture_time_trust"] = "untrusted"
 		if shouldQuarantineUntrustedCapture(row, policy) {
