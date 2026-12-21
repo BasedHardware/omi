@@ -23,7 +23,7 @@
       "source": "screencapture"
     },
     {
-      "file": "004-mobile-ios-offline-sync-card-sole-parked-before-after.png",
+      "file": "004-mobile-ios-sync-card-sole-parked-before-after.png",
       "platform": "mobile-ios",
       "description": "Round 2. One recording, its only file parked by a typed 409 (one failed try recorded, no cooldown). Head 4683f87 (left) says 1m ready to sync with Sync. This change (right) says Needs attention, 1 recording, with no action; the row keeps Couldn't upload, Only on this phone and its chevron.",
       "captured_by": "agent",
@@ -37,7 +37,7 @@
       "source": "screencapture"
     },
     {
-      "file": "006-mobile-ios-offline-sync-card-after-retry-before-after.png",
+      "file": "006-mobile-ios-sync-card-after-retry-before-after.png",
       "platform": "mobile-ios",
       "description": "Round 2. After tapping the card Try Again. Left turns the parked minute into 2m ready to sync with Sync. Right keeps Needs attention, 1 recording, with no action; only the healthy recording is waiting to sync.",
       "captured_by": "agent",
