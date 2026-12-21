@@ -40,6 +40,7 @@ type sessionRuntime struct {
 	records *recordPublisher
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord      bool
+	nativeSummary     *batchEnrichment
 	outbox            batchfollow.SessionOutbox
 	gpu               sessionGPU
 	vendors           map[session.Route]sessionVendor
@@ -80,7 +81,6 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	custody := newCustodyCollector(store, clock.System{})
-	registry.MustRegister(custody)
 	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_custody_failures_total",
 		Help: "External Go Batch custody failures observed by workerd.",
@@ -88,7 +88,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	for _, reason := range []string{"epoch_sealed", "receipt_conflict", "seal_error", "sealed_receipts_error"} {
 		custodyFailures.WithLabelValues(reason)
 	}
-	registry.MustRegister(custodyFailures)
+	registry.MustRegister(custody, custodyFailures)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
 	ambientText := prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",
@@ -132,6 +132,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
+	outbox.Observe = registerBatchCandidates(registry)
 	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
 		closeRuntime()
@@ -316,6 +317,15 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 	}
 }
 
+// Only a runtime with a matching handler and a managed profile resolver can
+// opt in. Production construction leaves nativeSummary nil.
+func (s *sessionRuntime) summaryOutbox(enqueue func(queue.NewJob) (queue.Job, error)) batchfollow.SessionOutbox {
+	if s.nativeSummary != nil {
+		return s.nativeSummary.producer(enqueue)
+	}
+	return s.outbox
+}
+
 func (s *sessionRuntime) summarize(ctx context.Context) error {
 	now := time.Now()
 	targets, err := s.store.SummaryTargets(ctx, now, 32)
@@ -326,7 +336,9 @@ func (s *sessionRuntime) summarize(ctx context.Context) error {
 	for _, target := range targets {
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
-			return s.store.Summarize(work, scope.Admitting(), target.ID, now, s.outbox)
+			return scope.WithEnqueue(work, func(a queue.Admitting, enqueue func(queue.NewJob) (queue.Job, error)) error {
+				return s.store.Summarize(work, a, target.ID, now, s.summaryOutbox(enqueue))
+			})
 		})
 		cancel()
 		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {

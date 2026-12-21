@@ -33,6 +33,8 @@ type SessionDelivery struct {
 // from the caller, independent of any model-generated action fields.
 type DeferredEffects struct {
 	Language, Queue, Handler, Audience, InvokerSA string
+	// A positive revision requests eager sync effects through the existing effects consumer.
+	EagerRevision int64
 }
 
 // SessionWake is a post-commit delivery hint for the existing named-task sender.
@@ -150,7 +152,11 @@ func (e DeferredEffects) stage(tx *docstore.Tx, ref finalization.Ref, now time.T
 	}
 	target := ref
 	target.ID += "\x00effects"
-	wake, err := newSessionWake(target, now.Add(3540*time.Second))
+	dueAt := now.Add(3540 * time.Second)
+	if e.EagerRevision > 0 {
+		dueAt = now
+	}
+	wake, err := newSessionWake(target, dueAt)
 	if err != nil {
 		return SessionWake{}, err
 	}
@@ -169,10 +175,18 @@ func (e DeferredEffects) stage(tx *docstore.Tx, ref finalization.Ref, now time.T
 		return SessionWake{}, ErrUnsupported
 	}
 	due := unix(wake.Due)
-	return wake, tx.Merge(path, document{"uid": ref.Owner, "conversation_id": ref.ID, "document_id": wake.DocumentID,
-		"language": e.Language, "effects_only": true, "summary_lane": "batch", "deferred_reason": nil, "immediate": false,
+	patch := document{"uid": ref.Owner, "conversation_id": ref.ID, "document_id": wake.DocumentID,
+		"language": e.Language, "effects_only": true, "summary_lane": "batch", "deferred_reason": nil, "immediate": e.EagerRevision > 0,
 		"task_token": wake.Token, "due_at": due, "task_due_at": due, "version": version + 1,
-		"dispatch": document{"queue": e.Queue, "handler": e.Handler, "audience": e.Audience, "invoker_sa": e.InvokerSA}})
+		"dispatch": document{"queue": e.Queue, "handler": e.Handler, "audience": e.Audience, "invoker_sa": e.InvokerSA}}
+	if e.EagerRevision > 0 {
+		if current["dormant"] == true || current["age_gate_parked"] == true || current["finalization_owner_parked"] == true {
+			return SessionWake{}, ErrUnsupported
+		}
+		patch["go_eager_version"] = version + 1
+		patch["go_eager_revision"] = e.EagerRevision
+	}
+	return wake, tx.Merge(path, patch)
 }
 
 func ordinarySessionSummary(row document) bool {

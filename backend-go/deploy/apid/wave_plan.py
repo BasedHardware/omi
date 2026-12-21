@@ -105,6 +105,8 @@ def route_key(route: dict) -> str:
 def url_path(route: dict) -> str:
     """The URL-map path for a route: the exact pattern, or a reviewed `prefix/*` for a templated one."""
     path = route.get('urlPath', route['pattern'])
+    if route.get('unit') == 'synchttp-held-manifest' and (route['method'], path) != ('GET', '/v2/sync-local-files/held-audio'):
+        raise ValueError('held-manifest requires the exact GET list path')
     if route.get('unit') == 'developer-cards' and (route['method'], path) != ('GET', '/v1/dev/user/conversations'):
         raise ValueError('developer cards require the exact conversation GET')
     if route.get('unit') == 'synchttp-status-poll' and (route['method'] != 'GET' or path != urlmap.STATUS_POLL):

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -15,10 +16,17 @@ import (
 
 // SessionOutbox reuses the Python sync reprocessing row and wake protocol.
 type SessionOutbox struct {
-	Docs   *docstore.Store
-	Policy EnrichmentPolicy
-	Tasks  *NamedTasks
-	Count  func(path, operation string, n int)
+	// Submit is set only when an authorized, registered native consumer exists.
+	// Nil retains the Cloud Tasks producer, including every deployed worker.
+	Submit func(session.Session, string, int64) error
+	// Admission controls new SQL jobs only. A nil gate keeps Python dispatch.
+	Admit func(string) bool
+	// Observe runs once after a successful transaction, never on a retried read.
+	Observe func(session.Session, map[string]any, map[string]any, time.Time, bool)
+	Docs    *docstore.Store
+	Policy  EnrichmentPolicy
+	Tasks   *NamedTasks
+	Count   func(path, operation string, n int)
 }
 
 func (s SessionOutbox) count(operation string) {
@@ -46,6 +54,8 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		return session.SummaryDeferred, err
 	}
 	token := digest("session\x00" + row.ID + "\x00" + rowID)[:32]
+	var version int64
+	var source, obligation document
 	var task *EnrichmentTask
 	var replay bool
 	var settled session.SummaryDisposition
@@ -72,6 +82,8 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		if patchErr != nil {
 			return patchErr
 		}
+		source, obligation = current, patch
+		version = field[int64](patch, "version")
 		task, patchErr = summaryWake(patch, rowID)
 		return patchErr
 	})
@@ -86,7 +98,28 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	if task == nil {
 		return settled, nil
 	}
+	s.observeSummary(row, source, obligation, now, task, replay)
+	return s.submitSummary(ctx, a, row, task, version, replay)
+}
+
+func (s SessionOutbox) observeSummary(row session.Session, source, obligation document, now time.Time, task *EnrichmentTask, replay bool) {
+	if s.Observe != nil && !replay {
+		s.Observe(row, source, obligation, now, s.nativeRoute(row, task))
+	}
+}
+
+func (s SessionOutbox) submitSummary(ctx context.Context, a queue.Admitting, row session.Session, task *EnrichmentTask, version int64, replay bool) (session.SummaryDisposition, error) {
+	if s.Submit != nil && s.Admit != nil && s.nativeRoute(row, task) && s.Admit(row.UID) {
+		if err := s.Submit(row, task.Token, version); err != nil {
+			return session.SummaryDeferred, err
+		}
+		return session.SummaryAccepted, nil
+	}
 	return s.dispatchSummary(ctx, a, task, replay)
+}
+
+func (s SessionOutbox) nativeRoute(row session.Session, task *EnrichmentTask) bool {
+	return row.Revision > 0 && row.Flushed == row.Revision && task.Dispatch == s.Policy.Default && task.Dispatch.valid() && strings.HasSuffix(task.Dispatch.Handler, "/v2/enrichment/run")
 }
 
 // Repair can rotate the token before the SQL receipt commits. Confirm the
@@ -96,14 +129,19 @@ func summaryWake(patch document, rowID string) (*EnrichmentTask, error) {
 	if token == "" {
 		return nil, session.ErrInvalid
 	}
+	name := sessionWakeName(rowID, token, field[int64](patch, "wake_generation"))
+	due := time.Unix(int64(math.Ceil(number(patch["due_at"]))), 0).UTC()
+	return &EnrichmentTask{Dispatch: dispatchOf(patch), Name: name, RowID: rowID, Token: token, DueAt: due}, nil
+}
+
+func sessionWakeName(rowID, token string, generation int64) string {
 	name := "sr-" + rowID + "-" + token
 	// Repair can advance the generation without rotating the token. An old
 	// task name can still return a conflict after that task was deleted.
-	if generation := field[int64](patch, "wake_generation"); generation > 0 {
+	if generation > 0 {
 		name += "-repair-" + strconv.FormatInt(generation, 10)
 	}
-	due := time.Unix(int64(math.Ceil(number(patch["due_at"]))), 0).UTC()
-	return &EnrichmentTask{Dispatch: dispatchOf(patch), Name: name, RowID: rowID, Token: token, DueAt: due}, nil
+	return name
 }
 
 func warnSummary(ctx context.Context, err error) {
@@ -210,4 +248,13 @@ func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore
 		path = "summary_replay"
 	}
 	return current, old, nil
+}
+
+// SendSessionWake sends a post-commit hint through the existing trusted
+// configuration. Never route using a caller-supplied URL or service account.
+func (s SessionOutbox) SendSessionWake(ctx context.Context, g queue.Guarded, id, token string, due time.Time, generation int64) error {
+	if s.Tasks == nil || !s.Policy.Default.valid() || len(id) != 64 || len(token) != 32 {
+		return ErrConfiguration
+	}
+	return s.Tasks.send(ctx, g, s.Policy.Default, sessionWakeName(id, token, generation), due, taskPayload{Kind: "sync_reprocess", Key: id, Token: token})
 }

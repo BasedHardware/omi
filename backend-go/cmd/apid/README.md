@@ -136,6 +136,7 @@ allowlist before any client opens.
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
+| synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
 | synchttp-upload | 3 | 1 | 0 | 0 | 0 |

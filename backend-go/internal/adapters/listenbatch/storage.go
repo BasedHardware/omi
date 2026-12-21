@@ -31,7 +31,8 @@ type route struct {
 
 func (a *archive) fenced(ctx context.Context, fn func(*docstore.Tx, *snapshot, time.Time) error) error {
 	return a.p.transaction(ctx, false, func(tx *docstore.Tx, s *snapshot, now time.Time) error {
-		if !s.hasAudio() || !a.p.owns(s, now) || !get[time.Time](s.producer, "boundary_at").After(now) {
+		first := a.p.fresh() != nil && s.noBounds() && s.capture["server_batch_audio_received"] == true
+		if (!s.hasAudio() && !first) || !a.p.owns(s, now) || !get[time.Time](s.producer, "boundary_at").After(now) {
 			return listen.ErrBatchFenced
 		}
 		return fn(tx, s, now)
@@ -188,12 +189,37 @@ func (a *archive) publish(ctx context.Context, r route, w pack, receipt row) err
 		if len(w.pcm) == 0 {
 			return nil
 		}
-		first := math.Min(w.start, get[float64](s.capture, "server_batch_audio_start"))
-		last := math.Max(w.end, get[float64](s.capture, "server_batch_audio_end"))
-		return tx.Update(s.conversation, row{"server_batch_audio_start": first, "server_batch_audio_end": last,
-			"started_at": time.UnixMicro(int64(math.Round(first * 1e6))).UTC(), "finished_at": time.UnixMicro(int64(math.Round(last * 1e6))).UTC(),
-			"has_content": true, "server_batch_audio_received": true})
+		return tx.Update(s.conversation, a.bounds(s, w))
 	})
+}
+
+func (a *archive) bounds(s *snapshot, w pack) row {
+	first, last := w.start, w.end
+	if s.hasAudio() {
+		first = math.Min(first, get[float64](s.capture, "server_batch_audio_start"))
+		last = math.Max(last, get[float64](s.capture, "server_batch_audio_end"))
+	}
+	start, end := frameTime(first), frameTime(last)
+	patch := row{"server_batch_audio_start": first, "server_batch_audio_end": last,
+		"started_at": start, "finished_at": end, "has_content": true, "server_batch_audio_received": true}
+	// Replace the creation point only with committed frame evidence.
+	// A later Go producer may extend that exact frame span. Never move
+	// a separately stamped transcript or device clock on reconnect.
+	if (a.p.fresh() != nil && s.noBounds()) || s.frameSpan() {
+		patch["recorded_start"], patch["recorded_end"], patch["clock"] = start, end, "frame"
+	}
+	return patch
+}
+
+func frameTime(seconds float64) time.Time {
+	return time.UnixMicro(int64(math.Round(seconds * 1e6))).UTC()
+}
+
+func (s *snapshot) frameSpan() bool {
+	c := s.capture
+	return c["clock"] == "frame" && s.hasAudio() &&
+		get[time.Time](c, "recorded_start").Equal(frameTime(get[float64](c, "server_batch_audio_start"))) &&
+		get[time.Time](c, "recorded_end").Equal(frameTime(get[float64](c, "server_batch_audio_end")))
 }
 
 func publishRoute(tx *docstore.Tx, r route, existing, receipt row, cid string) error {

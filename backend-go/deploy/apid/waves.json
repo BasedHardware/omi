@@ -10,6 +10,12 @@
     }
   },
   "routePreconditions": {
+    "held-manifest": {
+      "why": "The held metadata page needs the same account plane, stage and UID limit as the backend. Download and commit remain on Python.",
+      "routes": ["GET /v2/sync-local-files/held-audio"],
+      "backendEnv": {"emptyOrUnset": ["CORS_ALLOWED_ORIGINS"], "unset": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"]},
+      "byHand": ["Verify matching prod batch namespace, Firestore database and Redis UID bucket, the stage index and other Python activity recording routes for replay clients."]
+    },
     "developer-cards": {
       "blocked": "Firestore read budget needs owner acceptance or a safety-preserving fix. The page snapshot costs one extra deletion read, and a cold credential stamp costs one more.",
       "why": "Use the same single account plane, no daily caps, and presentation-gated cards without the legacy external list response cache.",
@@ -695,10 +701,58 @@
       ]
     },
     {
+      "name": "held-manifest",
+      "incumbentBackendService": "custom-domains-api-omi-me-backend-49a4-be",
+      "dailyRequests": {"count": 188252, "successes": 188186, "throttled": 0, "source": "Cloud Run BigQuery request sink, backend api.omi.me exact GET, 2026-12-20T06:40Z to 2026-12-21T06:40Z, ro-prod. 320925.66 request-seconds."},
+      "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait", "synchttp-status-poll", "user-migration", "folders", "memories", "synchttp-upload", "mcp-hosted", "synchttp-held-manifest"],
+      "secretEnv": [
+        {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"},
+        {"name": "ADMIN_KEY", "secret": "prod-omi-backend-secrets", "key": "ADMIN_KEY"},
+        {"name": "GOOGLE_MAPS_API_KEY", "secret": "prod-omi-backend-secrets", "key": "GOOGLE_MAPS_API_KEY"},
+        {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"},
+        {"name": "GO_BATCH_SESSION_UID_ALLOWLIST", "secret": "prod-omi-backend-secrets", "key": "GO_BATCH_SESSION_UID_ALLOWLIST"}
+      ],
+      "env": [
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
+        {"name": "REVIEW_SURFACE_MODE", "value": "on"},
+        {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
+        {"name": "APID_DATABASE_IAM_AUTH", "value": "true"},
+        {"name": "FIRESTORE_READ_LEVERS", "value": "{\"conversation_list_cursor\":100,\"conversation_list_bookmark\":100,\"deletion_marker_cache\":100}"},
+        {"name": "FSR_DELETION_NEGATIVE_TTL_SECONDS", "value": "30"},
+        {"name": "HTTP_GET_TIMEOUT", "value": "30"},
+        {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
+        {"name": "OMI_INDEXED_LIST_READS_ENABLED", "value": "true"},
+        {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
+        {"name": "HOME_TRANSCRIPTION_DEADLINE_SECONDS", "value": "7200"},
+        {"name": "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "value": "true"},
+        {"name": "HOME_TRANSCRIPTION_MAX_AGE_SECONDS", "value": "86400"},
+        {"name": "HOME_PROCESSING_MAX_AGE_SECONDS", "value": "21600"},
+        {"name": "ENRICHMENT_MAX_AGE_HOURS", "value": "72"},
+        {"name": "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED", "value": "true"},
+        {"name": "CONVERSATIONS_V3", "value": "on"},
+        {"name": "CONVERSATIONS_V3_STAGE", "value": "all"},
+        {"name": "OMI_HOME_VISIBILITY_INDEX_STAGE", "value": "beta"},
+        {"name": "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT", "value": "2026-12-02T05:15:00Z"},
+        {"name": "GO_BATCH_SESSION_BUCKET", "value": "based-hardware-batch-pipeline-staging"},
+        {"name": "GO_BATCH_SESSION_NAMESPACE", "value": "batch_pipeline_prod"},
+        {"name": "FAIR_USE_ENABLED", "value": "true"},
+        {"name": "BATCH_PIPELINE_ENABLED", "value": "true"},
+        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},
+        {"name": "SYNC_BACKFILL_ENABLED", "value": "true"},
+        {"name": "SYNC_LEDGER_FENCE_MODE", "value": "legacy"},
+        {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED", "value": "true"}
+      ],
+      "iam": [],
+      "routes": [
+        {"unit": "synchttp-held-manifest", "method": "GET", "pattern": "/v2/sync-local-files/held-audio", "boostedRateLimit": "sync:held_local_replay"}
+      ]
+    },
+    {
       "name": "developer-cards",
       "incumbentBackendService": "custom-domains-api-omi-me-backend-49a4-be",
       "dailyRequests": {"count": 17694, "successes": 16998, "throttled": 0, "source": "Cloud Run BigQuery aggregate, backend api.omi.me exact GET excluding include_transcript, folder_id, starred and offset by presence. 2026-12-20T06:40Z to 2026-12-21T06:40Z ro-prod. 13455.2 of 194184.1 request-seconds, 17694 of 172023 requests."},
-      "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait", "synchttp-status-poll", "user-migration", "folders", "memories", "synchttp-upload", "mcp-hosted", "developer-cards"],
+      "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait", "synchttp-status-poll", "user-migration", "folders", "memories", "synchttp-upload", "mcp-hosted", "synchttp-held-manifest", "developer-cards"],
       "secretEnv": [
         {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"},
         {"name": "ADMIN_KEY", "secret": "prod-omi-backend-secrets", "key": "ADMIN_KEY"},

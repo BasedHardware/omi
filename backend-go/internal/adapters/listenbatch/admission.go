@@ -22,6 +22,7 @@ import (
 
 // Service shares only process-lifetime clients. Each Prepare creates one socket owner.
 type Service struct {
+	Fresh            *FreshPolicy
 	Docs             *docstore.Store
 	Redis            *redisx.Client
 	Objects          *gcs.ObjectsService
@@ -38,12 +39,13 @@ type Service struct {
 
 // Request contains the verified subject and the supported mobile handshake.
 type Request struct {
-	UID, Origin, Platform, DeviceHash, Source string
-	Timeout                                   time.Duration
-	Shared                                    bool
+	UID, Origin, Platform, DeviceHash, Source, AppVersion string
+	Timeout                                               time.Duration
+	Shared                                                bool
 }
 
 type proof struct {
+	fresh             *initial
 	previous          string
 	encrypted         bool
 	version, sequence int64
@@ -58,7 +60,7 @@ func cohort(uid, salt string, percent float64) bool {
 }
 
 // Prepare has no writes, allocations in remote services or network sessions to undo.
-// Only the previously appointed recording and origin can pass the later claim.
+// The write transaction revalidates either the missing root or the prior appointment.
 func (svc *Service) Prepare(ctx context.Context, req Request) (listen.Batch, bool) {
 	hash, err := hex.DecodeString(req.DeviceHash)
 	if svc.CheckCommitted == nil || err != nil || len(hash) != 4 || !uuid.MatchString(req.Origin) || !req.Shared || !ownerID.MatchString(req.UID) {
@@ -70,30 +72,19 @@ func (svc *Service) Prepare(ctx context.Context, req Request) (listen.Batch, boo
 		return listen.Batch{}, false
 	}
 	err = svc.Docs.FencedRead(ctx, owner(req.UID), req.UID, func(tx *docstore.Tx) error {
-		_, root, readErr := load(tx, true, "users", req.UID, "recording_sessions", req.Origin)
+		ref, readErr := docstore.Doc("users", req.UID, "recording_sessions", req.Origin)
 		if readErr != nil {
 			return readErr
 		}
-		chosen := get[row](root, "live_continuation")
-		if chosen == nil && root["live_continuation"] == nil {
-			chosen = root
-		}
-		b.Conversation, b.Recording = get[string](chosen, "conversation_id"), get[string](chosen, "recording_session_id")
-		if !uuid.MatchString(b.Conversation) || !uuid.MatchString(b.Recording) || !matches(root, b) {
-			return listen.ErrBatchFenced
-		}
-		b.Generation, b.proof = -1, nil // discovery only, New requires a concrete generation
-		var s snapshot
-		if readErr = s.read(tx, b, svc.Clock.Now()); readErr != nil {
+		var root row
+		exists, readErr := tx.Get(ref, &root)
+		if readErr != nil {
 			return readErr
 		}
-		b.Generation = s.generation
-		b.proof = &proof{previous: get[string](s.producer, "token"), encrypted: s.user["data_protection_level"] != "standard",
-			version: get[int64](s.session, "lifecycle_version"), sequence: get[int64](s.session, "lifecycle_sequence")}
-		if !s.policyMatches(b) || !s.claimable(b, svc.Clock.Now()) {
-			return listen.ErrBatchFenced
+		if !exists {
+			return svc.prepareFresh(ctx, tx, &b, req.AppVersion)
 		}
-		return nil
+		return svc.prepareReconnect(tx, &b, root)
 	})
 	if err != nil {
 		return listen.Batch{}, false
@@ -109,6 +100,29 @@ func (svc *Service) Prepare(ctx context.Context, req Request) (listen.Batch, boo
 	}
 	sink := &archive{svc: svc, p: producer, root: randomID(), shared: req.Shared}
 	return listen.Batch{Producer: producer, Sink: sink, Opening: opening}, true
+}
+
+func (svc *Service) prepareReconnect(tx *docstore.Tx, b *Binding, root row) error {
+	chosen := get[row](root, "live_continuation")
+	if chosen == nil && root["live_continuation"] == nil {
+		chosen = root
+	}
+	b.Conversation, b.Recording = get[string](chosen, "conversation_id"), get[string](chosen, "recording_session_id")
+	if !uuid.MatchString(b.Conversation) || !uuid.MatchString(b.Recording) || !matches(root, *b) {
+		return listen.ErrBatchFenced
+	}
+	b.Generation, b.proof = -1, nil // discovery only, New requires a concrete generation
+	var s snapshot
+	if readErr := s.read(tx, *b, svc.Clock.Now()); readErr != nil {
+		return readErr
+	}
+	b.Generation = s.generation
+	b.proof = &proof{previous: get[string](s.producer, "token"), encrypted: s.user["data_protection_level"] != "standard",
+		version: get[int64](s.session, "lifecycle_version"), sequence: get[int64](s.session, "lifecycle_sequence")}
+	if !s.policyMatches(*b) || !s.claimable(*b, svc.Clock.Now()) {
+		return listen.ErrBatchFenced
+	}
+	return nil
 }
 
 func matches(root row, b Binding) bool {
@@ -141,6 +155,9 @@ func (s *snapshot) revalidate(tx *docstore.Tx, b Binding) error {
 // adjust the quiet policy negotiated by the existing recording.
 func (s *snapshot) policyMatches(b Binding) bool {
 	proof := b.proof
+	if first := proof.fresh; first != nil && (!freshProfile(s.user, b.Policy.Platform, first.appVersion) || (s.capture["recording"] == true) != first.recording) {
+		return false
+	}
 	seconds := b.Timeout.Seconds()
 	return proof.version == 1 && proof.sequence >= 0 && s.session["lifecycle_sequence"] == proof.sequence &&
 		s.session["lifecycle_version"] == proof.version && (s.user["data_protection_level"] != "standard") == proof.encrypted &&

@@ -404,8 +404,9 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on Go Batch handles](#status-poll) |
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
 | sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
-| developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, blocked at zero pending read budget |
 | mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
+| held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), weight zero |
+| developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, blocked at zero pending read budget |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -667,6 +668,19 @@ Firebase ID tokens need nothing new. Every unit except desktop opens Firestore, 
 the Firebase verifier for `FIRESTORE_PROJECT` against Google's published keys. The production
 build reads no fixture JWKS. Each authenticated request also reads its `account_deletions`
 marker, a get.
+
+### Held replay manifest
+
+The cumulative release includes the `held-manifest` wave at weight zero.
+Only GET on the exact `/v2/sync-local-files/held-audio` path is eligible. The status
+poll regex matches a different set of handles. Return this wave to zero independently
+to restore Python. WAV downloads, commit, preflight and all other methods stay there.
+
+Check the prod batch namespace and index, shared Redis UID counter and boost, deletion
+marker cache, CORS and activity coverage before shifting traffic. The read-only snapshot
+projects N matching jobs and checks the deletion marker once for nonempty pages,
+versus Python's N query hits and N job rereads. Both incur the same empty-query minimum
+and share admission. The manifest writes no documents and never opens audio objects.
 
 ### Developer conversation cards
 
