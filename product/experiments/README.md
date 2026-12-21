@@ -12,6 +12,8 @@ this table enrolls nobody.
 - Every new arm shows a yearly price per month first (for example "US$16.58/mo, US$199 billed
   yearly"). Nik, Dec 9 2026.
 - The baseline arm reports `control` in its exposure, so PostHog compares every arm against it.
+- A copy test carried by the `mobile-remote-copy` payload is a test like any other: its `test` name is the
+  Key in this table ([runbook](../../app/docs/remote-copy.md)).
 
 ## Tests
 

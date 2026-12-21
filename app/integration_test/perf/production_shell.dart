@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 64a5159c7da696e9e564d097f27ba90c217879aaacfae11fb460037514a0c67e
+// Extracted shell SHA256 (imports, telemetry field, builder chain): e67a35c5dd410955013ce227f196deecfba871ef78286b170d4dd1bef3b9d55d
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/app_update/patch_updates.dart';
@@ -23,6 +23,7 @@ import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/remote_copy/remote_copy_store.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -183,7 +184,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
               navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
               locale: context.watch<LocaleProvider>().locale,
               localizationsDelegates: const [
-                AppLocalizations.delegate,
+                RemoteCopyLocalizationsDelegate(),
                 GlobalMaterialLocalizations.delegate,
                 GlobalWidgetsLocalizations.delegate,
                 GlobalCupertinoLocalizations.delegate,
