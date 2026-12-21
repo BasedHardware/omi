@@ -1457,8 +1457,11 @@ def test_owner_lab_reproduce_does_not_change_default_registry(prod_shaped, monke
         monkeypatch.setattr(batch, 'load_reference', lambda *a, **kw: None)
 
     def snapshot():
+        # A gauge another test file of the process left at NaN must compare equal to itself.
         return {
-            (metric.name, sample.name, tuple(sorted(sample.labels.items()))): sample.value
+            (metric.name, sample.name, tuple(sorted(sample.labels.items()))): (
+                sample.value if sample.value == sample.value else 'nan'
+            )
             for metric in REGISTRY.collect()
             if not metric.name.startswith(('process_', 'python_gc_'))
             for sample in metric.samples
