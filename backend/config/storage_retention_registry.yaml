@@ -30,6 +30,7 @@ firestore_collections:
   processing_retry_claims: {"retention_class": "internal_ttl:7d", "notes": "Retry claim leases"}
   processing_attention_items: {"retention_class": "internal_ttl:30d", "notes": "Attention queue bookkeeping"}
   hourly_usage: {"retention_class": "internal_ttl:90d", "notes": "Hourly usage counters"}
+  play_restore_totals: {"retention_class": "internal_ttl:90d", "notes": "Daily aggregate Play restore counters, expires_at 90 days after the last increment"}
   llm_usage: {"retention_class": "internal_ttl:90d", "notes": "LLM usage metering"}
   mcp_oauth_grants: {"retention_class": "user_data", "notes": "User OAuth grants"}
   mcp_oauth_authorization_codes: {"retention_class": "internal_ttl:1d", "notes": "Short-lived OAuth auth codes"}

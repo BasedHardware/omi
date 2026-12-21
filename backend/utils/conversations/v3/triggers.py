@@ -20,7 +20,7 @@ from config.conversations_v3 import (
     late_follow_up_presence_skip_enabled,
     settle_older_enabled,
     v3_intake_held_out,
-    wake_coalesce_enabled,
+    wake_coalesce_cohort,
 )
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
@@ -152,6 +152,7 @@ def enqueue(
     settlement=False,
     finish_wake=None,
     owed_since=None,
+    c1_cohort=None,
     continuation=None,
     outline_open_id=None,
 ):
@@ -168,7 +169,10 @@ def enqueue(
     minute = scheduled // 60
     prefix = 'conversations-v3-' + hashlib.sha256(uid.encode()).hexdigest()[:32]
     task_id = f'{prefix}-{minute}'
-    payload = {'uid': uid, **card_trace.wake_clock(uid, scheduled)}
+    # Preserve the producer's assignment across retries and percentage changes. A refused
+    # wake's slot-end task measures from the same write, including time spent waiting for the slot.
+    attribution = {'c1_cohort': c1_cohort, 'c1_wake_ms': time.time_ns() // 1_000_000} if c1_cohort else {}
+    payload = {'uid': uid, **attribution, **card_trace.wake_clock(uid, scheduled)}
     if finish_wake is not None:
         cut_key, landed_at = finish_wake
         # Name by cut across minutes. Re-arming a stale hold, repeated projection or a lost queue
@@ -280,7 +284,7 @@ def enqueue(
                 builder_queue,
                 url,
                 follow_up_id or f'{task_id}-late-{follow_up_at}',
-                {'uid': uid, **card_trace.wake_clock(uid, follow_up_at)},
+                {'uid': uid, **attribution, **card_trace.wake_clock(uid, follow_up_at)},
                 schedule_at=follow_up_at,
             )
         except Exception:
@@ -452,11 +456,9 @@ def _wake_held_finish(uid, cid, landed_at):
 def changed(uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_key=None):
     """``wake_key`` names a wake that must not share this minute's task name with an earlier one.
     ``source`` attributes the wake (``enqueue``); a held End's own wake is ``finish_landed``."""
-    owed = (
-        {}
-        if source in OWED_COALESCE_SOURCES and not manual_end and not wake_key and wake_coalesce_enabled(cid)
-        else None
-    )
+    eligible = source in OWED_COALESCE_SOURCES and not manual_end and not wake_key
+    cohort = wake_coalesce_cohort(cid) if eligible else None
+    owed = {} if cohort == 'on' else None
     if store.mark_pending(uid, cid, manual_end=manual_end, **({'owed': owed} if owed is not None else {})):
         owed_since = (owed or {}).get('since')
         if batch_landed_at is not None and _wake_held_finish(uid, cid, batch_landed_at):
@@ -465,6 +467,7 @@ def changed(uid, cid, *, source, manual_end=False, batch_landed_at=None, wake_ke
             uid,
             source=source,
             manual_end_id=cid if manual_end else None,
+            **({'c1_cohort': cohort} if cohort else {}),
             **({'wake_key': wake_key} if wake_key else {}),
             **({'owed_since': owed_since} if _owed(owed_since) else {}),
         )
@@ -476,7 +479,7 @@ def _owed(since):
     return since is not None and since <= datetime.now(timezone.utc) - OWED_AFTER  # a datetime (store.mark_pending)
 
 
-def enqueue_pending(uid, *, source, manual_end_id=None, wake_key=None, owed_since=None):
+def enqueue_pending(uid, *, source, manual_end_id=None, wake_key=None, owed_since=None, c1_cohort=None):
     try:
         enqueue(
             uid,
@@ -484,6 +487,7 @@ def enqueue_pending(uid, *, source, manual_end_id=None, wake_key=None, owed_sinc
             **({'manual_end_id': manual_end_id} if manual_end_id else {}),
             **({'wake_key': wake_key} if wake_key else {}),
             **({'owed_since': owed_since} if owed_since is not None else {}),
+            **({'c1_cohort': c1_cohort} if c1_cohort else {}),
         )
     except Exception as error:
         metrics.RECONCILES.labels('dispatch_error').inc()
