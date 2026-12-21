@@ -54,14 +54,15 @@ def test_off_is_the_kill_and_unknown_values_stay_on(monkeypatch):
         assert dream_reuse.start(UID) is not None
 
 
-def test_live_disagreement_wins_and_snapshot_is_private(runtime, monkeypatch):
-    monkeypatch.setenv(MODE, 'shadow')
-    monkeypatch.setenv(PERCENT, '100')
+@pytest.mark.parametrize('mode,percent', [('shadow', '100'), ('off', '100'), ('shadow', '0')])
+def test_live_disagreement_wins_and_snapshot_is_private(runtime, monkeypatch, mode, percent):
+    monkeypatch.setenv(MODE, mode)
+    monkeypatch.setenv(PERCENT, percent)
     load = dream_seed.load
     live = scripted([False, False])
     observed = []
 
-    def seed(uid, caps, *, shadow):
+    def seed(uid, caps, *, shadow=None):
         observed.append(shadow)
         return load(uid, caps)
 
@@ -88,7 +89,14 @@ def test_live_disagreement_wins_and_snapshot_is_private(runtime, monkeypatch):
     raw = runtime.rows['users', UID, 'dream_runs', report['run_id']]
     assert 'reuse_v1' not in raw
     source = review_store.require_doc(UID, raw)['source']
-    assert list(source['reuse_v1']['votes'].values()) == [[False, False]]
+    if mode == 'off' or percent == '0':
+        assert observed == [None]
+        assert 'reuse_v1' not in source
+        return
+    snapshot = source['reuse_v1']
+    assert set(snapshot) == {'evidence', 'inputs', 'window', 'verification'}
+    assert all(len(value) == 64 and int(value, 16) >= 0 for value in snapshot.values())
+    assert dream_reuse.supported(source) == set()
     assert len(set(observed[0].verify)) == 2
 
 
@@ -143,11 +151,35 @@ def test_both_denominators_and_direction_of_differences(window, group):
 
     first = replay()
     second = replay(window=window, votes=(False, False))
-    second.previous = first.snapshot
+    assert first.snapshot == replay(votes=(False, False)).snapshot
+    accepted = {
+        'proposed': {'edits': [{'key': 'one', 'policy': 'suggest'}]},
+        'verifier_outcomes': {'split': 1},
+        'outcomes': [],
+    }
+    rejected = {
+        **accepted,
+        'verifier_outcomes': {'disagree': 1},
+        'outcomes': [{'key': 'one', 'status': 'verifier_disagree'}],
+    }
+    raw = {'success': True, 'expires_at': datetime.now(timezone.utc) + timedelta(days=1)}
+    second.prior(raw, {**accepted, 'reuse_v1': first.snapshot})
     start = counts()
-    second.record()
+    second.record(rejected)
     middle = counts()
     assert [a - b for a, b in zip(middle, start)] == [0, 1, 0, 1]
-    first.previous = second.snapshot
-    first.record()
+    first.prior(raw, {**rejected, 'reuse_v1': second.snapshot})
+    first.record(accepted)
     assert [a - b for a, b in zip(counts(), middle)] == [1, 0, 1, 0]
+    end = counts()
+    first.prior(raw, {**rejected, 'outcomes': [], 'reuse_v1': second.snapshot})
+    first.record(accepted)
+    assert counts() == end
+
+
+def test_ineligible_owner_never_sampled(runtime, monkeypatch):
+    monkeypatch.setenv(MODE, 'shadow')
+    monkeypatch.setattr(dream_agent, 'may_be_eligible', lambda uid: False)
+    monkeypatch.setattr(dream_reuse, 'start', lambda uid: pytest.fail('sampled before admission'))
+    monkeypatch.setattr(dream_agent.dream_scheduler, 'remove_due', lambda uid: None)
+    assert asyncio.run(dream_agent.run_pass(UID))['reason'] == 'ineligible'

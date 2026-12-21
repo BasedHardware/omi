@@ -459,7 +459,7 @@ Measurement only. Live reasoning, validation, votes and effect fences remain
 authoritative and nothing user-visible changes. No model call is skipped and
 no savings are claimed.
 
-1. Scheduled Dream passes compare live evidence and votes with the prior run
+1. Scheduled Dream passes compare evidence and supported proposals with the prior run
    of the same owner for a stable share of Dream-eligible owners. An owner is
    sampled when the first four bytes of `sha256("dream-evidence-reuse:" + uid)`
    read as an integer, mod 100, are below `DREAM_EVIDENCE_REUSE_PERCENT`:
@@ -481,13 +481,19 @@ no savings are claimed.
    then roll out. Verify the counter stops increasing on subsequent scheduled
    passes.
 
-The next pass reads the previous unexpired successful run alongside previous
-notes. The lease transaction stores one `reuse_v1` object in the existing
-encrypted source (30-day expiry, owner deletion): four fingerprints (evidence,
-inputs, window, verification) and up to 25 proposal digests, each with its two
-ordered vote booleans. It stores no proposal text, record content, tool result
-or model output. No extra query, prompt injection or effect path. Searches
-and reads always run fresh. Both verifiers always use live responses.
+The next pass checks the newest run alongside previous notes. It must be
+successful and unexpired. The lease transaction adds only four evidence
+fingerprints (evidence, inputs, window, verification) under `reuse_v1` in
+the encrypted source (30-day expiry, owner deletion). Searches, reads and
+both verifiers always run fresh.
+
+For complete default-policy pairs, reconstruct each supported set from the
+existing `proposed` entries excluding `verifier_disagree` keys in `outcomes`.
+Even low-ranked proposals with no offer count. Check these sets against
+`verifier_outcomes` agree, split and disagree counts. Skip both item counts
+if either report cannot be reconciled. Compare operations including their
+key but excluding the downstream policy. No proposal digests or votes are
+added to storage.
 
 Group increases in `omi_dream_reuse_shadow_total` by result. Compare
 `omi_dream_reuse_shadow_items_total` within each group. A proposal with at

@@ -1126,7 +1126,7 @@ async def run_pass(
                 reuse_snapshot=shadow.snapshot if shadow is not None else None,
             )
             if shadow is not None:
-                shadow.record()
+                shadow.record(report)
         if report.get('reason') == 'idle':
             report.pop('run_id', None)
         report['timing']['total_ms'] = int(1000 * (asyncio.get_running_loop().time() - pass_started))

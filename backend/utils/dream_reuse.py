@@ -4,7 +4,6 @@ from collections import Counter as Counts
 from datetime import datetime, timezone
 import logging
 import os
-from typing import Any
 import time
 
 from prometheus_client import Counter, Histogram
@@ -49,11 +48,32 @@ def start(uid):
     return None
 
 
+def supported(report):
+    """Only default-policy, complete pairs qualify. Every double no has an explicit outcome."""
+    totals = report['verifier_outcomes']
+    proposals = [row for rows in report['proposed'].values() for row in rows]
+    rejected = {row['key'] for row in report['outcomes'] if row['status'] == 'verifier_disagree'}
+    keys = {row['key'] for row in proposals}
+    if (
+        len(keys) != len(proposals)
+        or not rejected <= keys
+        or len(rejected) != totals.get('disagree', 0)
+        or len(keys - rejected) != totals.get('agree', 0) + totals.get('split', 0)
+        or totals.get('unverified')
+    ):
+        return None
+    # Policy is downstream of verification. Compare the actual proposed operation.
+    return {
+        fingerprint({k: v for k, v in row.items() if k != 'policy'}) for row in proposals if row['key'] not in rejected
+    }
+
+
 class Shadow:
     def __init__(self, uid):
         self.uid = uid
         self.previous = None
-        self.snapshot: dict[str, Any] | None = None
+        self.previous_report = None
+        self.snapshot: dict[str, str] | None = None
         self.complete = True
         self.tools = []
         self.main = []
@@ -69,6 +89,7 @@ class Shadow:
             self.previous = None
             if raw.get('success') and raw['expires_at'] > datetime.now(timezone.utc):
                 self.previous = source.get('reuse_v1')
+                self.previous_report = source
         except Exception:
             self.previous = None
 
@@ -136,7 +157,6 @@ class Shadow:
                 or len(session.staged) > 25
             ):
                 return
-            votes = {}
             fences = {}
             for item in session.staged.values():
                 pair = support[item.id]
@@ -148,9 +168,8 @@ class Shadow:
                 ):
                     return
                 key = fingerprint(item.payload())
-                votes[key] = list(pair)
                 fences[key] = item.fences
-            if bool(votes) != bool(self.verify) or len(self.verify) % 2:
+            if bool(fences) != bool(self.verify) or len(self.verify) % 2:
                 return
             evidence = fingerprint(
                 [
@@ -171,14 +190,13 @@ class Shadow:
                 'inputs': fingerprint(self.inputs),
                 'window': fingerprint(session.context_window.describe()),
                 'verification': fingerprint([self.verify, fences]),
-                'votes': votes,
             }
         except Exception as exc:
             logger.warning('Dream shadow skipped exc=%s', type(exc).__name__)
         finally:
             self.elapsed += time.monotonic() - started
 
-    def record(self):
+    def record(self, report):
         # Only after lease-fenced settlement. Nothing here can change a live effect.
         try:
             current, previous = self.snapshot, self.previous
@@ -193,15 +211,6 @@ class Shadow:
                     result = 'history_changed'
                 else:
                     result = 'exact'
-                live = {key for key, pair in current['votes'].items() if any(pair)}
-                candidate = {key for key, pair in previous['votes'].items() if any(pair)}
-                for item, count in (
-                    ('live', len(live)),
-                    ('candidate', len(candidate)),
-                    ('missed', len(live - candidate)),
-                    ('stale', len(candidate - live)),
-                ):
-                    QUALITY.labels(result, item).inc(count)
             PASSES.labels(result).inc()
             for lane, micro in self.cost.items():
                 outcome = result
@@ -215,5 +224,17 @@ class Shadow:
                     outcome = 'miss'
                 COST.labels(lane, outcome).inc(micro)
             OVERHEAD.observe(self.elapsed)
+            if result in ('exact', 'window_shift', 'history_changed'):
+                live = supported(report)
+                candidate = supported(self.previous_report)
+                if live is None or candidate is None:
+                    return
+                for item, count in (
+                    ('live', len(live)),
+                    ('candidate', len(candidate)),
+                    ('missed', len(live - candidate)),
+                    ('stale', len(candidate - live)),
+                ):
+                    QUALITY.labels(result, item).inc(count)
         except Exception as exc:
             logger.warning('Dream shadow comparison skipped exc=%s', type(exc).__name__)
