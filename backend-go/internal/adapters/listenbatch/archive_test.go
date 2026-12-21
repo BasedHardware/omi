@@ -238,6 +238,11 @@ func (m mobile) prepare(t *testing.T) listen.Batch {
 
 func runMobile(t *testing.T, b listen.Batch) *socket {
 	t.Helper()
+	return runPacket(t, b, true)
+}
+
+func runPacket(t *testing.T, b listen.Batch, stop bool) *socket {
+	t.Helper()
 	data, err := os.ReadFile("../opusdec/testdata/silence_16k_20ms.json")
 	var golden struct {
 		Frames []struct {
@@ -251,6 +256,9 @@ func runMobile(t *testing.T, b listen.Batch) *socket {
 	raw := golden.Frames[0].In
 	claim := `{"type":"capture_evidence_frame","version":1,"capture_root":"` + sourceID + `","clock_epoch":4,"source_frame":27,"byte_length":8}`
 	s := &socket{pcm: golden.Frames[0].Out, messages: []listen.Message{{Text: true, Data: []byte(claim)}, {Data: raw}, {Text: true, Data: []byte(`{"type":"finalization_reason","reason":"user_stop"}`)}}}
+	if !stop {
+		s.messages[2].Data = []byte(`{"type":"end_checkpoint","end_id":"` + sourceID + `"}`)
+	}
 	b.Audio = listen.EdgeAudio{Rate: rate, Decoder: s}
 	b.Run(t.Context(), frozen{clock.Fixed{T: now}}, s)
 	return s

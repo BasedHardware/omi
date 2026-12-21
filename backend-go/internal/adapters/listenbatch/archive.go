@@ -77,6 +77,13 @@ type archive struct {
 	relay             pusher
 }
 
+func (a *archive) markFirst(ctx context.Context) error {
+	if a.accepted == 0 && a.p.fresh() != nil {
+		return a.p.received(ctx)
+	}
+	return nil
+}
+
 // Accept owns a bounded prefix. Do not split a packet or a source claim.
 // The socket reader supplies monotonic arrival time independently of wall time.
 func (a *archive) Accept(ctx context.Context, session listen.Session, in listen.BatchFrame) error {
@@ -86,6 +93,9 @@ func (a *archive) Accept(ctx context.Context, session listen.Session, in listen.
 	}
 	if in.Sequence != a.accepted || in.StartSample != a.samples || len(in.PCM)%2 != 0 {
 		return errCustody
+	}
+	if err := a.markFirst(ctx); err != nil {
+		return err
 	}
 	samples := len(in.PCM) / 2
 	arrival := float64(in.RecvUnixNano) / 1e9
