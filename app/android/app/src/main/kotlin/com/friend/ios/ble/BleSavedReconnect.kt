@@ -55,7 +55,7 @@ internal fun matchesManagedDevice(address: String, saved: String?): Boolean =
 
 /**
  * The saved pendant (address, requiresBond) a start with no UI may reconnect. The service
- * outlives the app only in Background Mode or Transcribe Later, so only then is it restored.
+ * outlives the app only in persistent mode (Background Mode), so only then is it restored.
  */
 internal fun savedDeviceToRestore(
     persistentMode: Boolean,
