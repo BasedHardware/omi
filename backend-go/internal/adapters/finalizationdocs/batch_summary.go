@@ -119,6 +119,26 @@ func batchFirstSummary(r, row document, now time.Time) bool {
 	return !created.IsZero() && !pending.IsZero() && now.Sub(created) < 72*time.Hour && now.Sub(pending) < 72*time.Hour
 }
 
+func (b batchSnapshot) admit(w finalization.BatchWake, jobID string, now time.Time, reserved bool) error {
+	if reserved {
+		// A newer revision must never replace an unresolved paid key.
+		// A repair may rotate task_token, but cannot transfer the lease.
+		if b.row["go_batch_job"] != jobID || b.row["go_batch_lease"] != b.row["owner"] || field[string](b.row, "owner") == "" ||
+			!field[time.Time](b.row, "go_batch_source_at").Equal(b.version) || b.row["go_batch_notes_generation"] != b.generation || !b.eligible(w, now) {
+			return finalization.ErrSourceChanged
+		}
+	} else {
+		if b.row["go_session_summary"] != w.Session || b.row["version"] != w.Version || b.row["task_token"] != w.Token ||
+			b.source["sync_batch_session_id"] != w.Session || b.source["sync_batch_session_revision"] != w.Revision || b.row["owner"] != nil && b.row["owner"] != "" || seconds(b.row, "lease_until").After(now) {
+			return finalization.ErrStale
+		}
+		if !b.eligible(w, now) || seconds(b.row, "due_at").IsZero() || seconds(b.row, "due_at").After(now) {
+			return ErrReturnSessionWake
+		}
+	}
+	return nil
+}
+
 // ClaimBatchSummary runs only local decoding and prompt construction in prepare.
 // The claim and request digest commit together. A retry must recover that
 // exact turn before resubmitting. A rotated, unclaimed wake stays with Python.
@@ -131,20 +151,24 @@ func (s Store) ClaimBatchSummary(ctx context.Context, g queue.Guarded, claim fin
 	written, err := s.Docs.FencedCommitTime(ctx, g, in.Ref.Owner, func(tx *docstore.Tx) error {
 		now := s.Clock.Now().UTC()
 		b, err := readBatchSnapshot(tx, in.Ref, now)
+		reserved := b.row["go_batch_version"] == w.Version && b.row["version"] == w.Version && b.row["go_batch_notes_key"] != nil
 		if err != nil {
+			if reserved && errors.Is(err, finalization.ErrStale) {
+				return finalization.ErrSourceChanged
+			}
 			return err
 		}
-		if !b.eligible(w, now) || b.row["task_token"] != w.Token || seconds(b.row, "due_at").IsZero() || seconds(b.row, "due_at").After(now) {
-			return finalization.ErrStale
+		if err = b.admit(w, in.JobID, now, reserved); err != nil {
+			return err
 		}
 		input, err := prepare(b.source, b.user)
 		if err != nil {
-			if b.row["go_batch_notes_key"] == nil && (errors.Is(err, ErrUnsupported) || errors.Is(err, finalization.ErrInvalid)) {
+			if !reserved && (errors.Is(err, ErrUnsupported) || errors.Is(err, finalization.ErrInvalid)) {
 				return ErrReturnSessionWake
 			}
 			return err
 		}
-		lease, err = b.claim(tx, in, w, input, now)
+		lease, err = b.claim(tx, in, w, input, now, reserved)
 		return err
 	})
 	if err != nil {
@@ -154,17 +178,14 @@ func (s Store) ClaimBatchSummary(ctx context.Context, g queue.Guarded, claim fin
 	return lease, nil
 }
 
-func (b batchSnapshot) claim(tx *docstore.Tx, in finalization.Intent, w finalization.BatchWake, input string, now time.Time) (BatchLease, error) {
+func (b batchSnapshot) claim(tx *docstore.Tx, in finalization.Intent, w finalization.BatchWake, input string, now time.Time, reserved bool) (BatchLease, error) {
 	rev := field[int64](b.source, "sync_content_revision")
 	// Stable across task repairs. Keep the key disjoint from ordinary sync.
 	op := finalization.NotesV2OperationID(queue.OperationID(finalization.JobID(in.Ref, w.Revision), "session:"+w.Session), rev)
 	l := BatchLease{snapshot: b, expires: now.Add(120 * time.Second), Wake: w, Revision: rev, Generation: b.generation, SourceVersion: b.version, Operation: op, InputHash: input}
-	l.Recover = b.row["go_batch_notes_key"] == op
-	if l.Recover && (b.row["go_batch_notes_hash"] != input || b.row["go_batch_notes_generation"] != b.generation || !field[time.Time](b.row, "go_batch_source_at").Equal(b.version)) {
+	l.Recover = reserved
+	if reserved && (b.row["go_batch_notes_key"] != op || b.row["go_batch_notes_hash"] != input) {
 		return l, finalization.ErrSourceChanged
-	}
-	if seconds(b.row, "lease_until").After(now) && (!l.Recover || b.row["go_batch_job"] != in.JobID || field[string](b.row, "go_batch_lease") == "" || b.row["go_batch_lease"] != b.row["owner"]) {
-		return l, finalization.ErrStale
 	}
 	attempts := field[int64](b.row, "claim_attempts")
 	if attempts < 0 || attempts == math.MaxInt64 || input == "" {
@@ -212,6 +233,9 @@ func (s Store) CommitBatchSummary(ctx context.Context, g queue.Guarded, l BatchL
 		return tx.UpdateAtVersion(b.outbox, receipt, l.claimedAt)
 	})
 	if err != nil {
+		if errors.Is(err, finalization.ErrStale) {
+			return SessionWake{}, finalization.ErrSourceChanged
+		}
 		var failed *docstore.CallError
 		if errors.Is(err, docstore.ErrMissing) || errors.As(err, &failed) && failed.Code == "FailedPrecondition" {
 			return SessionWake{}, finalization.ErrSourceChanged

@@ -128,7 +128,7 @@ func TestBatchEnrichment(t *testing.T) {
 	if (&sessionRuntime{}).summaryOutbox(nil).Submit != nil {
 		t.Fatal("installed native session route")
 	}
-	for _, name := range []string{"batch_live_v1", "batch_sync_v1", "session", "lost", "edit", "privacy", "lease", "custom_stt", "other_session", "named_speaker"} {
+	for _, name := range []string{"batch_live_v1", "batch_sync_v1", "session", "lost", "repair", "edit", "privacy", "lease", "custom_stt", "other_session", "named_speaker"} {
 		t.Run(name, func(t *testing.T) { runBatchProof(t, name) })
 	}
 }
@@ -201,6 +201,19 @@ func runBatchProof(t *testing.T, name string) {
 		t.Fatal(err)
 	}
 	switch name {
+	case "repair":
+		p.race = func() {
+			current, readErr := db.Raw.Doc(outbox).Get(ctx)
+			if readErr != nil {
+				t.Error(readErr)
+				return
+			}
+			row := current.Data()
+			row["task_token"] = strings.Repeat("a", 32)
+			if _, e := db.Raw.Doc(outbox).Set(ctx, row); e != nil {
+				t.Error(e)
+			}
+		}
 	case "edit":
 		p.race = func() {
 			seed["sync_content_revision"] = int64(2)
@@ -236,13 +249,18 @@ func runBatchProof(t *testing.T, name string) {
 		t.Fatal(err)
 	}
 	t.Logf("result=%v reason=%v posts=%d gets=%d hints=%d reads=%d writes=%d", *result.Outcome, result.Reason, p.posts.Load(), p.gets.Load(), p.hints.Load(), reads.Load(), writes.Load())
-	if name == "named_speaker" {
+	if name == "named_speaker" || name == "custom_stt" {
 		if p.posts.Load() != 0 || p.hints.Load() != 1 || p.hint.Load() != fmt.Sprint(wakeDoc.Ref.ID, ":", wake.Token) || writes.Load() != 0 || *result.Outcome != queue.TerminalSuccess {
 			t.Fatal("unsupported profile must reissue the original unpaid wake")
 		}
 		return
 	}
-	if p.race != nil || name == "custom_stt" || name == "other_session" {
+	if name == "edit" || name == "privacy" {
+		if result.State != queue.StateParked || receipt.Data()["go_batch_notes_key"] != p.key.Load() {
+			t.Fatal("reserved operation needs a keyed redrive")
+		}
+	}
+	if p.race != nil && name != "repair" || name == "other_session" {
 		var want int32
 		if p.race != nil {
 			want = 1
@@ -252,13 +270,13 @@ func runBatchProof(t *testing.T, name string) {
 		}
 		return
 	}
-	if *result.Outcome != queue.TerminalSuccess || p.posts.Load() != 1 || p.hints.Load() != 1 || (p.gets.Load() == 1) != p.lost {
+	if *result.Outcome != queue.TerminalSuccess || p.posts.Load() != 1 || p.hints.Load() != 1 || (p.gets.Load() == 1) != (p.lost || name == "repair") {
 		t.Fatalf("delivery failed, receipt=%+v", receipt.Data())
 	}
 	if src.Data()["summary_completed_at"] == nil || src.Data()["status"] != "completed" || src.Data()["finalization_engine"] != nil || receipt.Data()["summary_seen"] != true || receipt.Data()["dormant"] != true || receipt.Data()["go_batch_notes_key"] != nil {
 		t.Fatal("incomplete atomic settlement")
 	}
-	if !p.lost {
+	if !p.lost && name != "repair" {
 		checkBatchBudget(t, src.Data(), reads.Load(), writes.Load())
 	}
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(s.UID+"\x00"+s.ConversationID+"\x00effects")))

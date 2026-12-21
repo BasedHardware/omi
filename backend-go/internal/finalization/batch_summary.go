@@ -69,7 +69,11 @@ func (h BatchHandler) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 	switch {
 	case err == nil:
 		return queue.Done()
-	case errors.Is(err, ErrStale), errors.Is(err, ErrSourceChanged):
+	case errors.Is(err, ErrSourceChanged):
+		// A same-version paid reservation blocks Python. Preserve a redrive
+		// path if the source or privacy fence no longer permits publication.
+		return queue.Fail(CauseStale)
+	case errors.Is(err, ErrStale):
 		return queue.Fence(CauseStale)
 	case errors.Is(err, ErrInvalid):
 		return queue.Fail(CauseInvalid)
