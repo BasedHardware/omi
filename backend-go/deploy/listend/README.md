@@ -5,6 +5,48 @@ zero edge audio. The protected first-install workflow still pins the relay and
 paired receiver, and its inverse only removes the untouched dark revision.
 This chart never writes a URL map. No external writer or activation is enabled here.
 
+## Direct admission remains at zero
+
+The chart only accepts `directPercent: 0`. It omits the environment variable
+so image-only upgrades keep the pinned manifest and the binary defaults to
+zero. It provisions no identity, credentials, deployment policy or direct
+clients. Image and LEP1 operations reject positive, indirect or ambiguous
+direct settings on the Deployment and pods. Neither operation can authorize
+a direct canary. They keep the external route and their existing inverses.
+
+For a full 24-hour window after all ready replicas expose the new counters,
+compare successful starts with elapsed socket minutes using the same scrape
+targets and window. Exclude web and live words for the relay's mobile
+`/v4/listen` denominator. Include failed local handshake classes in that
+denominator. A rejected upstream upgrade contributes neither counter.
+
+```promql
+sum by (class) (increase(omi_listend_socket_starts_total{job="prod-omi-listend",class!~"web|live_words"}[24h]))
+sum by (class) (increase(omi_listend_socket_seconds_total{job="prod-omi-listend",class!~"web|live_words"}[24h])) / 60
+```
+
+Each successful upgrade has one class. `candidate` passes the local mobile
+wire checks using an unverified subject. `custom_stt`, `unsupported`,
+`no_receipt`, `subject` and `mobile_shape` explain local exclusions.
+`direct_batch` counts actual direct upgrades. The counters include active
+sockets through the last scrape and restart with the process. The candidate
+fraction at zero is an upper bound among observed relay sockets. It cannot
+prove Firebase, cohort, account, policy or custody eligibility. It excludes
+traffic bypassing this relay. Do not use STT decisions as socket minutes.
+
+Require fresh, complete scrapes and successful readiness on every expected
+replica. At zero, `omi_listend_direct_percent`, `omi_listend_direct_ready`
+and `omi_listend_active_sessions{admission="direct_batch"}` must all be
+zero, with zero new direct starts. Missing samples are unknown. A positive
+percentage requires installed adapters and the current
+[policy snapshot](../../internal/adapters/listenbatch/README.md#deployment-policy).
+Local readiness alone cannot prove remote permissions or a successful write.
+If evidence is missing or mismatched, stop promotion. For an image regression
+use the previous pinned digest through the existing image inverse. Verify
+the old pods drain, the route and LEP1 percentage are unchanged and the
+proxy serves new sockets. A future direct rollout needs its own protected
+return to zero and confirmation that existing direct sockets have drained.
+
 ## Prepare, advance and reverse the relay canary
 
 1. Save the deployed Helm revision and image, then prepare the candidate with a

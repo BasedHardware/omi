@@ -47,11 +47,11 @@ func (s *Store) mcpSegments(uid string, row storedDetail) ([]mcpDoc, error) {
 }
 
 func cursorContext(uid string, q mcpoauth.ReadQuery) []byte {
-	view := mcpDoc{"conversation_id": q.ID, "max_segments": q.MaxSegments, "max_chars": q.MaxChars, "fields": q.Fields, "summary_only": q.Summary, "include_participants": q.Participants}
+	view := mcpDoc{"conversation_id": q.ID, "max_segments": q.MaxSegments, "max_chars": q.MaxChars, "fields": q.FieldSelection, "summary_only": q.Summary, "include_participants": q.Participants}
 	if q.Format != "segments" {
 		view["format"] = q.Format
 	}
-	raw, err := json.Marshal(mcpDoc{"owner": uid, "view": view})
+	raw, err := mcpoauth.CursorJSON(mcpDoc{"owner": uid, "view": view})
 	if err != nil {
 		return nil
 	}
@@ -59,9 +59,11 @@ func cursorContext(uid string, q mcpoauth.ReadQuery) []byte {
 }
 
 type transcriptPosition struct {
-	V      int `json:"v"`
-	Offset int `json:"offset"`
-	Char   int `json:"char_offset"`
+	V          int    `json:"v"`
+	Revision   string `json:"revision,omitempty"`
+	Correction string `json:"correction,omitempty"`
+	Offset     int    `json:"offset"`
+	Char       int    `json:"char_offset"`
 }
 
 func (s *Store) mcpTranscript(uid string, row storedDetail, card mcpDoc, q mcpoauth.ReadQuery) (mcpDoc, error) {
@@ -69,13 +71,20 @@ func (s *Store) mcpTranscript(uid string, row storedDetail, card mcpDoc, q mcpoa
 	if err != nil {
 		return nil, err
 	}
-	pos := transcriptPosition{V: 1, Offset: q.Offset}
+	pos := transcriptPosition{V: 1, Offset: q.Offset, Correction: row.mcpCorrection}
+	if row.mcpRevision != "" {
+		pos.V = 2
+		pos.Revision = row.mcpRevision
+	}
 	aad := cursorContext(uid, q)
 	if q.Cursor != "" {
 		raw, e := s.codec.MCPCursor(q.Cursor, nil, aad)
-		if e != nil || json.Unmarshal(raw, &pos) != nil || pos.V != 1 || pos.Offset < 0 || pos.Char < 0 {
+		var decoded transcriptPosition
+		if e != nil || json.Unmarshal(raw, &decoded) != nil || decoded.V != pos.V || decoded.Revision != pos.Revision || decoded.Correction != "" && decoded.Correction != pos.Correction || decoded.Offset < 0 || decoded.Char < 0 {
 			return nil, mcpoauth.ReadError(400, "Invalid transcript cursor. Restart without cursor.")
 		}
+		pos = decoded
+		pos.Correction = row.mcpCorrection
 	}
 	if pos.Offset > len(segments) || pos.Offset == len(segments) && pos.Char != 0 {
 		return nil, mcpoauth.ReadError(400, "Invalid transcript offset")
@@ -84,6 +93,29 @@ func (s *Store) mcpTranscript(uid string, row storedDetail, card mcpDoc, q mcpoa
 		card["duration_seconds"] = mcpDuration(row, segments)
 	}
 	speakers := mcpSpeakers(segments, card, q.Participants && segments != nil)
+	if q.Outline {
+		return mcpOutline(row, card, segments, q.Fields)
+	}
+	return s.mcpFit(card, segments, speakers, q, pos, aad)
+}
+
+func (s *Store) mcpFit(card mcpDoc, segments []mcpDoc, speakers []speakerDisplay, q mcpoauth.ReadQuery, pos transcriptPosition, aad []byte) (mcpDoc, error) {
+	for {
+		result, err := s.mcpPart(card, segments, speakers, q, pos, aad)
+		if err != nil {
+			return nil, err
+		}
+		if mcpSize(result) <= 53000 {
+			return result, nil
+		}
+		if q.Summary || q.MaxSegments == 1 && q.MaxChars == 1 {
+			return nil, mcpoauth.ReadError(400, "Response too large. Request fewer fields.")
+		}
+		q.MaxSegments = max(1, q.MaxSegments/2)
+		q.MaxChars = max(1, q.MaxChars/2)
+	}
+}
+func (s *Store) mcpPart(card mcpDoc, segments []mcpDoc, speakers []speakerDisplay, q mcpoauth.ReadQuery, pos transcriptPosition, aad []byte) (mcpDoc, error) {
 	var next any
 	if !q.Summary {
 		page, end, e := mcpSlice(segments, speakers, q, pos)
@@ -92,7 +124,7 @@ func (s *Store) mcpTranscript(uid string, row storedDetail, card mcpDoc, q mcpoa
 		}
 		setMCPTranscript(card, page, q)
 		if end.Offset < len(segments) {
-			next, e = s.mcpContinuation(row, end, aad)
+			next, e = s.mcpContinuation(end, aad)
 			if e != nil {
 				return nil, e
 			}
@@ -242,10 +274,7 @@ func copyMCPMetadata(item, seg mcpDoc) {
 	}
 }
 
-func (s *Store) mcpContinuation(row storedDetail, end transcriptPosition, aad []byte) (any, error) {
-	if _, multipart := row.Transcript.(openedEnhancedParts); multipart {
-		return nil, ErrUnsupported
-	}
+func (s *Store) mcpContinuation(end transcriptPosition, aad []byte) (any, error) {
 	raw, err := json.Marshal(end)
 	if err != nil {
 		return nil, err

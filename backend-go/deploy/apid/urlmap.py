@@ -527,6 +527,15 @@ def managed_rules(matcher: dict, description: str, url_paths: set[str], fallback
         # holds query or header predicates: those select a subset of the path's requests and
         # belong to whoever described them; the fall-through check refuses any that intercept.
         on_path = preds & {next(iter(match_for(p).items())) for p in url_paths}
+        # The transport-probe wave owns only GET/HEAD/DELETE. Its rule
+        # can coexist with the later tool POST split on the same two paths.
+        if (description == 'apid wave mcp-read-post' and r.get('description') == 'apid wave mcp-hosted'
+                and all(_methods(m) and 'POST' not in _methods(m) for m in r['matchRules'])):
+            continue
+        if (description == 'apid wave mcp-hosted' and r.get('description') == 'apid wave mcp-read-post'
+                and all(_methods(m) == {'POST'} and match_path(m) in ('/v1/mcp', '/v1/mcp/sse')
+                        and 'fullPathMatch' in m for m in r['matchRules'])):
+            continue
         if fallback and r.get('service') == fallback and r.get('description') != description:
             continue  # Keep the incumbent's own exact rule underneath a method-only split.
         if r.get('description', '').endswith(GUARDS):
@@ -667,6 +676,11 @@ def managed_plan(matcher: dict, routes: list[tuple[str, str]], priority: int, de
     moved = {s for _, s in route_requests(routes)}
     samples = rule_samples(matcher) + rule_samples(out) + predicate_edges(matcher) + predicate_edges(out)
     for method, s, a, b in changes(matcher, out, samples):
+        url, headers = _request(s)
+        # Another wave may sample a header on a plain route. That route
+        # already owns every header variant of its exact method and URL.
+        if headers and any((method, url) == (m, p) and not (extra and extra[0]) for m, p, *extra in routes):
+            continue
         if s not in moved and not _edge_of(s, routes):
             raise ValueError(f'{description}: the change would also move {method} {show(s)}: {_name(a)} -> {_name(b)}')
     return out

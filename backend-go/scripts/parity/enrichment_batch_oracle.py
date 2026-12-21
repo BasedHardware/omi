@@ -24,7 +24,7 @@ CID = 'fixture-sync'
 TOKEN = 'b' * 32
 
 
-def replay(db, eager):
+def replay(db, eager, *, authority=None):
     user = db.collection('users').document(OWNER)
     user.set(dict(data_protection_level='standard', private_cloud_sync_enabled=True))
     source = user.collection('conversations').document(CID)
@@ -61,6 +61,8 @@ def replay(db, eager):
     notes = dict(title='Amber sample', overview='Ship on Tuesday.', action_items=[dict(description='Ship sample')])
     if eager:
         row.update(structured=notes, summary_completed_at=now)
+    if authority:
+        authority.seed(user, row)
     source.set(row)
     task = db.collection(outbox.COLLECTION).document(key(OWNER, CID + ('\0effects' if eager else '')))
     wake = dict(
@@ -121,7 +123,12 @@ def replay(db, eager):
         replace(demand, 'enabled', lambda *a: False)
         replace(demand_processing, 'lazy_enrichment_enabled', lambda uid: False)
         replace(conversations, 'db', db)
-        replace(pc, '_get_structured', lambda *a, **kw: (Structured(**notes), False))
+        if authority:
+            authority.install(stack, db)
+        else:
+            replace(pc, '_get_structured', lambda *a, **kw: (Structured(**notes), False))
+            replace(pc, '_enrich_meeting_context', lambda *a: None)
+            replace(pc, 'resolve_speakers_for_processing', lambda *a, **kw: False)
         replace(pc, 'trigger_conversation_apps', apps)
         replace(pc, '_save_action_items', observe('tasks'))
         replace(pc, 'extract_memories', observe('memories'))
@@ -129,8 +136,6 @@ def replay(db, eager):
         replace(pc.ai_profile_refresh, 'schedule_refresh', observe('profile'))
         replace(pc.ai_profile_refresh, 'refresh_for_finalization', observe('profile'))
         replace(pc, 'submit_with_context', lambda pool, fn, *a, **kw: fn(*a, **kw))
-        replace(pc, '_enrich_meeting_context', lambda *a: None)
-        replace(pc, 'resolve_speakers_for_processing', lambda *a, **kw: False)
         for name in (
             'record_usage',
             'link_duplicate_captures',
@@ -159,7 +164,7 @@ def replay(db, eager):
 
         replace(db._firestore_api, 'run_query', query)
         payload = dict(kind='sync_reprocess', key=task.id, task_token=TOKEN)
-        if not eager:
+        if not eager and not authority:
             # Compare the same two wake-only stops as workerd. The queue
             # handoff is external. Firestore still commits the rotated wake.
             with TestClient(app) as http, patch.object(FirestoreEnrichmentOutbox, '_rearmed') as rearm:

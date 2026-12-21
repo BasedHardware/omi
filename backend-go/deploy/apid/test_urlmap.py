@@ -351,7 +351,7 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name, car
     st = wave_plan.stages(wave_plan.wave(name))  # receipts-wait has its own stages
     for before, after in zip(st, st[1:]):
         snap = apply(snap, wave_plan.plan(snap, name, before, after,
-                                          apid_manifest=upload_manifest(name) if name in ("sync-upload", "developer-cards") else None))
+                                          apid_timeout_seconds=130, apid_manifest=upload_manifest(name) if name in ("sync-upload", "developer-cards") else None))
         assert wave_plan.current_weight(snap, name) == after
         assert apply(snap, wave_plan.plan(snap, name, after, 0))["pathMatchers"] == start["pathMatchers"]
     w = wave_plan.wave(name)
@@ -362,10 +362,11 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name, car
         probe = urlmap.sample(wave_plan.url_path(r))
         if wave_plan.predicates(r):
             # A predicated route moves only the requests its predicates select; its bare path stays.
-            assert urlmap.resolve(m, r["method"], probe) == {"service": canary.INCUMBENT}
+            assert urlmap.resolve(m, r["method"], probe) == {"service": wave_plan.incumbent(w)}
             (match,) = urlmap.native_matches([(r["method"], wave_plan.url_path(r), wave_plan.predicates(r))])
             probe = urlmap.predicate_sample(urlmap.match_path(match), match)
-        assert urlmap.resolve(m, r["method"], probe) == {"service": canary.TARGET}
+        probe, headers = (probe, ()) if isinstance(probe, str) else probe
+        assert urlmap.resolve(m, r["method"], probe, headers) == {"service": canary.TARGET}
         own = {x["method"] for x in w["routes"] if wave_plan.url_path(x) == wave_plan.url_path(r)}
         for method in {"POST", "PATCH", "DELETE", "OPTIONS"} - own:  # 2D and receipts-wait move POSTs
             assert urlmap.resolve(m, method, probe) == {"service": wave_plan.incumbent(w)}
@@ -502,7 +503,7 @@ def test_every_stage_and_inverse_keeps_every_test_true(cards_budget_accepted):
         st = wave_plan.stages(wave_plan.wave(name))
         for before, after in zip(st, st[1:]):
             snap = apply(snap, wave_plan.plan(snap, name, before, after,
-                                              apid_manifest=upload_manifest(name) if name in ("sync-upload", "developer-cards") else None))
+                                              apid_timeout_seconds=130, apid_manifest=upload_manifest(name) if name in ("sync-upload", "developer-cards") else None))
             assert_tests_hold(snap)
             assert_tests_hold(apply(snap, wave_plan.plan(snap, name, after, 0)))
             seen += 2
@@ -1158,6 +1159,36 @@ def test_held_manifest_only_moves_exact_get_and_rolls_back_independently():
     assert wave_plan.current_weight(alone, name) == 10
     assert urlmap.resolve(api(alone), "GET", poll) == {"service": canary.INCUMBENT}
     assert apply(alone, wave_plan.plan(alone, name, 10, 0))["pathMatchers"] == start["pathMatchers"]
+
+
+def test_mcp_read_post_routes_plain_and_annotated_calls_and_rolls_back_independently():
+    start = converted(live())
+    name = "mcp-read-post"
+    assert wave_plan.current_weight(start, name) == 0
+    wave = wave_plan.wave(name)
+    assert len(wave["routes"]) == 2
+    assert any(e["name"] == e["key"] == "MEMORY_V3_CURSOR_SECRET" for e in wave["secretEnv"])
+    probes = apply(start, wave_plan.plan(start, "mcp-hosted", 0, 10))
+    for seconds in (None, 30, 129):
+        with pytest.raises(ValueError, match="--apid-timeout-seconds"):
+            wave_plan.plan(probes, name, 0, 10, apid_timeout_seconds=seconds)
+    snap = apply(probes, wave_plan.plan(probes, name, 0, 10, apid_timeout_seconds=130))
+    with pytest.raises(ValueError, match="--apid-timeout-seconds"):
+        wave_plan.plan(snap, name, 10, 100)
+    assert wave_plan.current_weight(snap, name) == 10
+    assert wave_plan.current_weight(snap, "mcp-hosted") == 10
+    for path in ("/v1/mcp", "/v1/mcp/sse"):
+        for headers in ((), (("Mcp-Method", "tools/list"),),
+                        (("Mcp-Method", "tools/call"), ("Mcp-Name", "create_memory")),
+                        (("Mcp-Method", "tools/call"), ("Mcp-Name", "get_conversations"))):
+            assert urlmap.resolve(api(start), "POST", path, headers) == {"service": INTEGRATION}
+            assert urlmap.resolve(api(snap), "POST", path, headers) != {"service": INTEGRATION}
+        for method in ("GET", "HEAD", "OPTIONS", "DELETE", "PATCH"):
+            assert urlmap.resolve(api(snap), method, path) == urlmap.resolve(api(probes), method, path)
+    assert urlmap.resolve(api(snap), "POST", "/v1/mcp/") == {"service": INTEGRATION}
+    assert apply(snap, wave_plan.plan(snap, name, 10, 0))["pathMatchers"] == probes["pathMatchers"]
+    post_only = apply(snap, wave_plan.plan(snap, "mcp-hosted", 10, 0))
+    assert wave_plan.current_weight(post_only, name) == 10
 
 
 def test_developer_cards_budget_blocks_only_forward_plans(monkeypatch):

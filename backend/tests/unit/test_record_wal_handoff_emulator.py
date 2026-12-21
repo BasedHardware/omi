@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from database import batch_pipeline_privacy as privacy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from database.batch_pipeline_store import FirestoreStore
-from utils.batch_pipeline import live_upload, intake, record_wal_erasure, record_wal_sample
+from utils.batch_pipeline import live_upload, intake, record_lease_append, record_wal_erasure, record_wal_sample
 from utils.batch_pipeline import record_wal_handoff as record_wal_handoff_flow
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.other import storage, local_storage
@@ -1147,10 +1147,53 @@ async def test_duplicate_replay_route_never_calls_legacy_status_or_archive(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('rotate_privacy', [False, True])
+async def test_expired_alias_race_revalidates_the_winning_receipt(duplicate_world, monkeypatch, rotate_privacy):
+    case = duplicate_world
+    request = case.request('expired-race')
+    prepared = case.attempt(request, files=case.files)
+    key = f'{request.uid}/{request.content_id}'
+    winner = []
+
+    def settle_during_coverage(*args):
+        assert case.attempt(request, files=case.files, expected=prepared.scope, placements=['a', 'b'], commit=True)
+        winner.append(case.store.run(lambda tx: tx.get('content', key)))
+        if rotate_privacy:
+            case.store.client.collection('batch_pipeline_privacy').document(privacy_owner_key(request.uid)).set(
+                {'generation': 1, 'blocked': False, 'purging': False}
+            )
+        return True
+
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: case.store)
+    monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: False)
+    monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(live_upload, '_covered', settle_during_coverage)
+    legacy = Mock(side_effect=AssertionError('legacy status must not redrive the winner'))
+    monkeypatch.setattr(live_upload, 'durable_status', legacy)
+    response = await live_upload.registered_record_response(
+        uid=request.uid,
+        conversation_id=request.cid,
+        content_id=request.content_id,
+        paths=['synthetic'],
+        source=request.source,
+        client_device_id=request.device,
+        loaded_conversation=case.conversation.get().to_dict(),
+        audio_end_seconds=1700000060,
+    )
+    assert winner == [case.store.run(lambda tx: tx.get('content', key))]
+    assert response.status_code == (409 if rotate_privacy else 202)
+    if not rotate_privacy:
+        assert json.loads(response.body)['job_id'] == case.canonical
+        assert json.loads(response.body)['status'] == 'completed'
+    legacy.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_legacy_alias_transaction_retries_after_settlement_wins(duplicate_world, monkeypatch):
     from config.record_wal_duplicate import RECEIPT_FIELD
     from database.batch_pipeline_store import FirestoreTransaction
-    from utils.batch_pipeline import record_lease_append
     from utils.sync.stage import collection_name
 
     case = duplicate_world
@@ -1447,7 +1490,7 @@ async def test_external_replay_checks_exact_receipt_without_admission(duplicate_
     else:
         assert response.status_code == 503
         assert json.loads(response.body)['code'] == 'record_capture_pending'
-        assert 'Retry-After' not in response.headers
+        assert response.headers['retry-after'].endswith(' GMT')
     unexpected.assert_not_called()
     assert owner.get().to_dict() == {**pin, 'batch_engine_epoch': 4 if change == 'repin' else 3}
 
@@ -1479,7 +1522,7 @@ async def test_external_replay_requires_every_accepted_original(world, monkeypat
         replay_pin=EnginePin('go', 2),
     )
     if partial:
-        assert response.status_code == 503 and 'Retry-After' not in response.headers
+        assert response.status_code == 503 and response.headers['retry-after'].endswith(' GMT')
     else:
         assert response.status_code == 202
         assert json.loads(response.body)['job_id'] == committed['job_id']
@@ -1540,7 +1583,7 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
         assert response.status_code == 202
         assert json.loads(response.body)['job_id'] == (handle if kind == 'go' else case.canonical)
     else:
-        assert response.status_code == 503 and 'Retry-After' not in response.headers
+        assert response.status_code == 503 and response.headers['retry-after'].endswith(' GMT')
     if kind == 'recovery':
         grant.assert_called_once_with('grant', uid, request.device, cid, 'original')
         assert response.coverage_wait_conversation == cid

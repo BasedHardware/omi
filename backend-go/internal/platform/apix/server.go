@@ -22,6 +22,9 @@ import (
 type Config struct {
 	// UploadProxy keeps excluded multipart requests on their incumbent service.
 	UploadProxy *UploadProxy
+	// MCPFallback selects the incumbent before native admission on the
+	// mounted hosted MCP POST routes. A nil handler keeps the request local.
+	MCPFallback func(body []byte) http.Handler
 	// Addr is the API listener's address; OpsAddr serves /healthz, /readyz and /metrics on
 	// a second listener, so metrics are never on the public one. Serve needs both; one
 	// address for both fails at the second listen.

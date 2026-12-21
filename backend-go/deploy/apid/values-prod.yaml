@@ -68,8 +68,10 @@ canary:
     - {name: ADMIN_KEY, secret: prod-omi-backend-secrets, key: ADMIN_KEY}
     - {name: GOOGLE_MAPS_API_KEY, secret: prod-omi-backend-secrets, key: GOOGLE_MAPS_API_KEY}
     - {name: ENCRYPTION_SECRET, secret: prod-omi-backend-secrets, key: ENCRYPTION_SECRET}
+    - {name: MEMORY_V3_CURSOR_SECRET, secret: prod-omi-backend-secrets, key: MEMORY_V3_CURSOR_SECRET}
     - {name: GO_BATCH_SESSION_UID_ALLOWLIST, secret: prod-omi-backend-secrets, key: GO_BATCH_SESSION_UID_ALLOWLIST}
   env:
+    - {name: APID_MCP_FALLBACK_ORIGIN, value: "https://backend-integration-hhibjajaja-uc.a.run.app"}
     - {name: ADMIN_KEY_AUTH_ENABLED, value: "true"}
     - {name: MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, value: "1683"}
     - {name: REVIEW_SURFACE_MODE, value: "on"}

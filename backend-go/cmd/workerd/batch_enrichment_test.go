@@ -20,7 +20,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncfinalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -36,8 +35,10 @@ type batchProof struct {
 	posts, gets, hints atomic.Int32
 	key, hint          atomic.Value
 	suffix             string
-	lost               bool
+	fixture            string
+	lost, transient    bool
 	race               func()
+	start              time.Time
 }
 
 func (p *batchProof) serve(t *testing.T) http.HandlerFunc {
@@ -68,6 +69,7 @@ func (p *batchProof) serve(t *testing.T) http.HandlerFunc {
 			if key == "" || key != r.Header.Get("Idempotency-Key") || r.Header.Get("X-Omi-Notes-Daily-Usage") != "gateway" {
 				t.Error("unkeyed or unaccounted notes")
 			}
+			checkFundedPrompt(t, r, p.start, p.fixture)
 			p.posts.Add(1)
 			p.key.Store(key)
 			if p.race != nil {
@@ -76,6 +78,14 @@ func (p *batchProof) serve(t *testing.T) http.HandlerFunc {
 			if p.lost {
 				panic(http.ErrAbortHandler)
 			}
+		case r.Method == http.MethodGet && r.URL.Path == endpoint+"/"+key && key != "" && p.posts.Load() == 0:
+			p.gets.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			if _, err := w.Write([]byte(`{"error":{"code":"idempotency_not_found","message":"absent"}}`)); err != nil {
+				t.Error(err)
+			}
+			return
 		case r.Method == http.MethodGet && r.URL.Path == endpoint+"/"+key && key == p.key.Load():
 			p.gets.Add(1)
 		default:
@@ -109,8 +119,8 @@ func batchWorker(t *testing.T, db docstoretest.Bench, p *batchProof, now time.Ti
 	return runtime, batchProfile(batchFixtureProfile).bind(runtime, finalizationRuntime{gateway: client}, 500)
 }
 
-func batchFixtureProfile(_, _ map[string]any) (syncfinalization.TextNotes, error) {
-	return syncfinalization.TextNotes{Profile: syncfinalization.TextProfile, Timezone: "UTC", Language: "en", ResponseLanguage: "en"}, nil
+func batchFixtureProfile(context.Context, queue.Guarded, finalization.Ref) (string, error) {
+	return "Alex", nil
 }
 
 func batchSource(now time.Time, lane string) map[string]any {
@@ -157,6 +167,13 @@ func runBatchProof(t *testing.T, name string) {
 	}
 	seed := batchSource(now, lane)
 	seed["id"] = s.ConversationID
+	seed["client_platform"], seed["has_photos"] = "ios", false
+	segments, ok := seed["transcript_segments"].([]map[string]any)
+	if !ok {
+		t.Fatal("bad source fixture")
+	}
+	segment := segments[0]
+	segment["text"], segment["end"] = "Remind me to ship the amber sample on Tuesday and send the final report to our design team.", 35
 	if name == "named_speaker" {
 		seed["transcript_segments"] = []map[string]any{{"id": "s0", "text": "Hello", "person_id": "fixture", "speaker_id": 3}}
 	}
@@ -166,7 +183,8 @@ func runBatchProof(t *testing.T, name string) {
 	if name == "other_session" {
 		seed["sync_batch_session_id"] = "other"
 	}
-	account := map[string]any{"data_protection_level": "standard", "private_cloud_sync_enabled": true}
+	account := fundedUser(now)
+	refused := seedBatchAuthority(t, name, db, s, account, seed, segment)
 	switch name {
 	case "byok":
 		account["byok"] = map[string]any{"active": true, "last_seen_at": now}
@@ -186,11 +204,18 @@ func runBatchProof(t *testing.T, name string) {
 	if _, err := source.Set(ctx, seed); err != nil {
 		t.Fatal(err)
 	}
-	p := &batchProof{lost: name == "lost"}
+	p := &batchProof{lost: name == "lost" || strings.HasPrefix(name, "authority_cached"), transient: name == "authority_transient", start: now.Add(-time.Minute)}
+	p.fixture = "python"
+	if name == "authority_substantial" {
+		p.fixture = "substantial"
+	}
 	if name == "named_speaker" {
 		p.suffix = "-repair-3"
 	}
 	runtime, handlers := batchWorker(t, db, p, now)
+	if strings.HasPrefix(name, "authority_") {
+		runtime.nativeSummary.resolve = testBatchAuthorities(t, name, s, db, account).resolve
+	}
 	err := h.Store.Tenant(ctx, s.UID, func(scope *queue.Scope) error {
 		return scope.WithEnqueue(ctx, func(a queue.Admitting, enqueue func(queue.NewJob) (queue.Job, error)) error {
 			_, submitErr := runtime.summaryOutbox(enqueue).EnqueueSession(ctx, a, s, now)
@@ -231,6 +256,23 @@ func runBatchProof(t *testing.T, name string) {
 		}
 	case "rollback":
 		runtime.nativeSummary.basisPoints = 0
+	case "authority_cached_renewal", "authority_cached_consent":
+		p.race = func() {
+			if name == "authority_cached_renewal" {
+				account["stripe_renewal_state"] = map[string]any{"cancel_at_period_end": true}
+			} else {
+				account["private_cloud_sync_enabled"] = false
+			}
+			if _, updateErr := db.Raw.Doc("users/"+s.UID).Set(ctx, account); updateErr != nil {
+				t.Error(updateErr)
+			}
+		}
+	case "authority_cached":
+		p.race = func() {
+			if _, meetingErr := db.Raw.Doc("users/"+s.UID+"/meetings/new").Set(ctx, map[string]any{"id": "new"}); meetingErr != nil {
+				t.Error(meetingErr)
+			}
+		}
 	case "repair":
 		p.race = func() {
 			current, readErr := db.Raw.Doc(outbox).Get(ctx)
@@ -306,18 +348,27 @@ func runBatchProof(t *testing.T, name string) {
 			t.Fatal("account refusal must precede the protected source read")
 		}
 	}
-	if name == "named_speaker" || name == "custom_stt" || name == "byok" || name == "restricted" || name == "migrating" {
+	if refused || name == "named_speaker" || name == "custom_stt" || name == "byok" || name == "restricted" || name == "migrating" {
 		if p.posts.Load() != 0 || p.hints.Load() != 1 || p.hint.Load() != fmt.Sprint(wakeDoc.Ref.ID, ":", wake.Token) || writes.Load() != 0 || *result.Outcome != queue.TerminalSuccess {
 			t.Fatal("unsupported profile must reissue the original unpaid wake")
 		}
 		return
 	}
-	if name == "edit" || name == "privacy" {
+	if strings.HasPrefix(name, "authority_revoked_") {
+		if result.State != queue.StateParked || p.posts.Load() != 0 || p.hints.Load() != 0 || receipt.Data()["go_batch_notes_key"] == nil {
+			t.Fatal("revoked reservation escaped its keyed recovery fence")
+		}
+		return
+	}
+	if name == "authority_cached_renewal" && p.gets.Load() == 0 || name == "authority_cached_consent" && p.gets.Load() != 0 {
+		t.Fatal("keyed lookup must precede billing but follow cloud consent")
+	}
+	if name == "edit" || name == "privacy" || name == "authority_cached_renewal" || name == "authority_cached_consent" {
 		if result.State != queue.StateParked || receipt.Data()["go_batch_notes_key"] != p.key.Load() {
 			t.Fatal("reserved operation needs a keyed redrive")
 		}
 	}
-	if p.race != nil && name != "repair" || name == "other_session" {
+	if p.race != nil && name != "repair" && name != "authority_cached" || name == "other_session" {
 		var want int32
 		if p.race != nil {
 			want = 1
@@ -327,14 +378,17 @@ func runBatchProof(t *testing.T, name string) {
 		}
 		return
 	}
+	if p.transient && p.gets.Load() < 2 {
+		t.Fatal("authority lookup failure did not retry the keyed operation")
+	}
 	if *result.Outcome != queue.TerminalSuccess || p.posts.Load() != 1 || p.hints.Load() != 1 || (p.gets.Load() == 1) != (p.lost || name == "repair") {
 		t.Fatalf("delivery failed, receipt=%+v", receipt.Data())
 	}
 	if src.Data()["summary_completed_at"] == nil || src.Data()["status"] != "completed" || src.Data()["finalization_engine"] != nil || receipt.Data()["summary_seen"] != true || receipt.Data()["dormant"] != true || receipt.Data()["go_batch_notes_key"] != nil {
 		t.Fatal("incomplete atomic settlement")
 	}
-	if !p.lost && name != "repair" {
-		checkBatchBudget(t, src.Data(), reads.Load(), writes.Load())
+	if !p.lost && !p.transient && name != "repair" {
+		checkBatchBudget(t, src.Data(), reads.Load(), writes.Load(), p.fixture)
 	}
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(s.UID+"\x00"+s.ConversationID+"\x00effects")))
 	effect, err := db.Raw.Doc("sync_reprocess_outbox/" + id).Get(ctx)
@@ -347,7 +401,7 @@ func runBatchProof(t *testing.T, name string) {
 	}
 }
 
-func checkBatchBudget(t *testing.T, source map[string]any, reads, writes int32) {
+func checkBatchBudget(t *testing.T, source map[string]any, reads, writes int32, fixture string) {
 	t.Helper()
 	type cost struct {
 		Reads    int32  `json:"reads"`
@@ -356,7 +410,7 @@ func checkBatchBudget(t *testing.T, source map[string]any, reads, writes int32) 
 		Overview string `json:"overview"`
 	}
 	var batch, gateway map[string]cost
-	for name, dst := range map[string]*map[string]cost{"batch": &batch, "gateway": &gateway} {
+	for name, dst := range map[string]*map[string]cost{"authority": &batch, "gateway": &gateway} {
 		data, err := os.ReadFile("../../internal/adapters/finalizationdocs/testdata/enrichment_" + name + ".json")
 		if err != nil {
 			t.Fatal(err)
@@ -365,14 +419,19 @@ func checkBatchBudget(t *testing.T, source map[string]any, reads, writes int32) 
 			t.Fatal(err)
 		}
 	}
-	python, effects := batch["python"], batch["effects"]
+	python, effects := batch[fixture], batch["effects"]
+	wantReads := int32(28)
+	if fixture == "substantial" {
+		effects = batch["substantial_effects"]
+		wantReads++ // No has_photos marker. Prove the subcollection is empty.
+	}
 	structured, ok := source["structured"].(map[string]any)
 	if !ok || structured["title"] != python.Title || structured["overview"] != python.Overview || source["summary_title_provenance"] != "generated" || source["summary_output_present"] != true {
 		t.Fatalf("notes differ from Python: %+v", structured)
 	}
 	gotR, gotW := reads+gateway["v2"].Reads+effects.Reads, writes+gateway["v2"].Writes+effects.Writes
 	maxR, maxW := python.Reads+gateway["python"].Reads, python.Writes+gateway["python"].Writes
-	if reads != 11 || writes != 6 || gotR > maxR || gotW > maxW {
+	if reads != wantReads || writes != 6 || gotR > maxR || gotW > maxW {
 		t.Fatalf("batch %dR/%dW, Python %dR/%dW", gotR, gotW, maxR, maxW)
 	}
 }

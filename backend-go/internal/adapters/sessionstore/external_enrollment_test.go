@@ -33,7 +33,11 @@ type externalFixture struct {
 
 func newExternalFixture(t *testing.T) externalFixture {
 	t.Helper()
-	db := docstoretest.Open(t)
+	return externalFixtureWithDB(t, docstoretest.Open(t))
+}
+
+func externalFixtureWithDB(t *testing.T, db docstoretest.Bench) externalFixture {
+	t.Helper()
 	store, _ := testStore(t)
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(externalUID)))
 	user := "users/" + string(externalUID)

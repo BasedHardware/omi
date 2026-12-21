@@ -44,6 +44,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (has .Values.mode (list "shadow" "mirror" "serve")) -}}
 {{- fail "mode must be shadow, mirror or serve" -}}
 {{- end -}}
+{{- if and (eq .Values.mode "serve") $service.enabled (ne .Values.sharedSecretName "prod-omi-backend-secrets") -}}
+{{- fail "serve Service requires the pusher shared secret" -}}
+{{- end -}}
 {{- if eq .Values.mode "mirror" -}}
 {{- if ne .Values.firestoreServiceAccount "omi-pushd@based-hardware.iam.gserviceaccount.com" -}}
 {{- fail "mirror requires the dedicated read-only identity" -}}

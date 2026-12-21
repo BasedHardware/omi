@@ -171,12 +171,14 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 			return nil, err
 		}
 	}
-	salt := make([]byte, 32)
-	if _, err = rand.Read(salt); err != nil {
+	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
+	// crypto/rand.Read always fills its buffer or terminates the process.
+	_, _ = rand.Read(cfg.LogSalt)
+	if err = configureMCPProxy(&cfg, opt, b.metrics, mcpTransport()); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
-		LogSalt: salt, QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
+	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -194,10 +196,8 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	return server, nil
 }
 
-// quietSuccess drops the request line for successful requests (SCA-3664): they were
-// about 7 GiB/day of Cloud Logging, and the request counter and latency histogram already
-// carry them. 4xx, 5xx, panics and undeclared reasons still log.
-// APID_LOG_SUCCESS_REQUESTS=on restores every line.
+// quietSuccess drops successful request lines (SCA-3664). Counts and latency
+// remain in metrics. Errors and undeclared reasons still log.
 func quietSuccess(getenv func(string) string) bool {
 	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
 }

@@ -43,9 +43,11 @@ type vadModel interface {
 }
 
 type server struct {
+	census        [classCount]occupancy
 	directPercent float64
 	policy        policyPin
 	// Installed only when custody, policy and pusher are configured together.
+	localLive      *localReplay // Injected by loopback tests only.
 	prepareBatch   batchFactory
 	upstream       url.URL
 	percent        float64
@@ -86,7 +88,7 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 	defer s.sessions.Done()
 
 	token := bearer(r.Header.Get("Authorization"))
-	if s.tryBatch(w, r, token) {
+	if s.tryLocalReplay(w, r, token) || s.tryBatch(w, r, token) {
 		return
 	}
 	admission, q := s.admit(r, token)
@@ -134,12 +136,10 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 		closeQuietly(upstream)
 		return
 	}
+	defer s.track(mode, proxyClass(r, token))()
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
 	go s.drainSession(ctx, stop, s.drain)
-	gauge := s.active.WithLabelValues(mode)
-	gauge.Inc()
-	defer gauge.Dec()
 	listen.Relay(ctx, s.wall, listenws.New(client, s.wall, s.closeErrors.Inc),
 		listenws.New(upstream, s.wall, s.closeErrors.Inc),
 		audio, s.refusedControl.Inc)
