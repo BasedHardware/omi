@@ -18,6 +18,8 @@ from google.cloud.exceptions import NotFound
 import pytest
 
 from config import batch_pipeline_record_wal_handoff as config
+from config.record_audio import record_identity
+from config.record_wal_duplicate import RECEIPT_FIELD
 from database import record_wal_handoff as database
 from database import record_wal_capacity as capacity
 from utils.batch_pipeline import intake
@@ -26,7 +28,8 @@ from database.batch_pipeline_privacy import privacy_owner_key, BatchPrivacyBlock
 from database.batch_pipeline_store import FirestoreStore
 from models.sync_job_status import SyncJobStartResponse, SyncJobStatusResponse
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils.batch_pipeline import live_upload, record_wal_handoff as handoff, record_wal_metrics as metrics
+from utils.batch_pipeline import live_upload, record_lease_append, record_wal_duplicate as duplicate
+from utils.batch_pipeline import record_wal_handoff as handoff, record_wal_metrics as metrics
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.intake import durable_status
 from utils.other import storage
@@ -160,9 +163,6 @@ def world(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('percent', [None, '0'])
 async def test_zero_position_cohort_uses_ordinary_coverage(world, monkeypatch, percent):
-    from config.record_audio import record_identity
-    from utils.batch_pipeline import record_lease_append, record_wal_duplicate as duplicate
-
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
     monkeypatch.delenv('RECORD_WAL_DUPLICATE_SHADOW_EPOCH', raising=False)
@@ -212,9 +212,6 @@ async def test_zero_position_cohort_uses_ordinary_coverage(world, monkeypatch, p
     ],
 )
 async def test_duplicate_settlement_only_falls_back_before_commit(world, monkeypatch, failure_at, failure):
-    from config.record_audio import record_identity
-    from utils.batch_pipeline import record_wal_duplicate as duplicate
-
     job = 'bp_' + record_identity(UID, CID)[0]
     world.client.rows[(f'{NS}_intakes', job)] = {'segment_ids': ['segment']}
     world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
@@ -282,11 +279,10 @@ async def test_duplicate_settlement_only_falls_back_before_commit(world, monkeyp
                 late_dispatch[0]()
 
 
-async def test_legacy_coverage_cannot_replace_a_concurrently_settled_alias(world, monkeypatch):
-    from config.record_audio import record_identity
-    from config.record_wal_duplicate import RECEIPT_FIELD
-    from utils.batch_pipeline import record_lease_append
-
+@pytest.mark.parametrize(
+    'case, expected', [('recent', 503), ('expired', 202), ('other_job', 409), ('unverified', 409), ('read_error', 503)]
+)
+async def test_legacy_coverage_cannot_replace_a_concurrently_settled_alias(world, monkeypatch, case, expected):
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: False)
     monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
@@ -301,15 +297,32 @@ async def test_legacy_coverage_cannot_replace_a_concurrently_settled_alias(world
     world.store.run(lambda tx: tx.put('content', f'{UID}/{canonical}', original))
     alias_key = f'{UID}/synthetic-upload'
     winner = {**original, 'record_content_id': canonical, RECEIPT_FIELD: {'scope': 'synthetic'}}
+    if case == 'other_job':
+        winner['job_id'] = 'another-job'
+    status = dict(original, total_files=2, total_segments=1, lane='fresh', poll_after_ms=0)
+    replay = AsyncMock(return_value=None if case == 'unverified' else status)
+    if case == 'read_error':
+        replay.side_effect = OSError('transient receipt read')
+    monkeypatch.setattr(live_upload.record_wal_duplicate, 'replay', replay)
 
     def covered(*args):
         world.store.run(lambda tx: tx.put('content', alias_key, winner))
         return True
 
     monkeypatch.setattr(live_upload, '_covered', covered)
-    response = await world.upload()
-    assert response.status_code == 503
+    jobs = world.rows('jobs').copy()
+    response = await world.upload(audio_end_seconds=None if case == 'recent' else 1700000060)
+    assert response.status_code == expected
+    if case in ('recent', 'other_job'):
+        replay.assert_not_awaited()
+    else:
+        replay.assert_awaited_once_with(world.store, UID, CID, 'omi', 'synthetic-device', 'synthetic-upload', None, {})
+    if expected == 202:
+        assert json.loads(response.body)['job_id'] == job
+    elif expected == 503:
+        assert response.headers['retry-after'].endswith(' GMT')
     assert world.store.run(lambda tx: tx.get('content', alias_key)) == winner
+    assert world.rows('jobs') == jobs and not world.rows('queues') and not world.rows('wal_handoffs')
     legacy.assert_not_called()
 
 

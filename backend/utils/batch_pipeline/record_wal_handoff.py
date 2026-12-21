@@ -17,6 +17,7 @@ from utils.other.audio_opus import opus_packet_samples
 from utils.other.storage import archive_record_wal_bytes, delete_record_wal_original
 from utils.batch_pipeline import record_wal_metrics as metrics
 from utils.batch_pipeline import record_wal_settle
+from utils.sync.content_id import compute_sync_content_id, sync_content_id_from_claims
 
 logger = logging.getLogger(__name__)
 SETTLEMENT_METHOD = 'record_envelope_v2'
@@ -110,17 +111,35 @@ def retain_original(uid, cid, entry, path, protection, client, namespace, fence)
     return receipt
 
 
-async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=False, content_id=None):
+def _check_replay_identity(uid, content_id, paths, files):
+    # Reuse exact digests when available. Other layouts need a full file read.
+    actual = (
+        compute_sync_content_id(uid, paths)
+        if files is None
+        else sync_content_id_from_claims(uid, ((f['name'], f['sha256']) for f in files))
+    )
+    if content_id != actual:
+        raise HandoffConflict('WAL content identity mismatch')
+
+
+async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=False, content_id=None, replay_only=False):
     # Even rollback must discover accepted receipts. Identity is server-derived
     # from every basename and original byte, never a caller-supplied content id.
     files = await run_blocking(sync_executor, inspect_files, paths)
     if files is None:
+        if replay_only:
+            await run_blocking(sync_executor, _check_replay_identity, uid, content_id, paths, files)
         return None
     job_id = await run_blocking(sync_executor, receipts.bundle_id, uid, cid, files)
     old = await run_blocking(db_executor, receipts.read_status, store.client, store.namespace, uid, job_id)
     if old is not None:
         metrics.answers.labels('replayed').inc()
         return old
+    if replay_only:
+        # Only a distinct, correctly identified bundle can seek independent
+        # native coverage after a miss.
+        await run_blocking(sync_executor, _check_replay_identity, uid, content_id, paths, files)
+        return None
     if not admit_recovery and not handoff_enabled():
         return None
     try:
