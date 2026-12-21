@@ -1,4 +1,4 @@
-"""Route a sealed native recording to the Go session log (Go Batch Phase 2a, SCA-4373).
+"""Route a sealed native recording or an independently fenced partial page to the Go session log (Go Batch Phase 2a, SCA-4373).
 
 Protected and external owners have separate default-off switches. An external
 live-only owner can start a handoff atomically with the first native claim.
@@ -349,7 +349,7 @@ def _declared_server_batch_eligible(pending, current) -> bool:
     return True
 
 
-def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
+def ineligible(pending, current, units, *, untrusted_pin=False, page=None) -> str | None:
     """Anything the Go record path does not carry yet stays on Python."""
     from config.server_batch import AUTO_LANGUAGES, UNSUPPORTED
     from config.stt_provider_policy import normalized_stt_language
@@ -357,7 +357,10 @@ def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
     revision = current.get('record_upload_revision')
     if current.get('record_lane_owner') != 'batch_live_v1':
         return 'not_native'
-    if current.get('record_audio_partial') or pending.get('partial_coordinator'):
+    if page is None and (
+        current.get('record_audio_partial')
+        or (pending.get('partial_coordinator') and not (pending.get('partial_run') or {}).get('complete'))
+    ):
         return 'partial'
     # A discarded target has a restore obligation workerd cannot honor yet.
     if current.get('deleted') or current.get('discarded'):
@@ -370,7 +373,7 @@ def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
     # WAL custody stays on Python; never mix lanes for one recording.
     if current.get('record_wal_handoff_present'):
         return 'wal_present'
-    if type(revision) is not int or revision < 1:
+    if type(revision) is not int or revision < (0 if page is not None else 1):
         return 'revision'
     # Profile distrust forces multi. Otherwise Python proves the snapshot's auto language only.
     if untrusted_pin:
@@ -570,6 +573,7 @@ def _claim(
     external_evidence=None,
     enroll=False,
     declared_server_batch=False,
+    page=None,
 ):
     """Write the Go fence with a durable job marker before workerd sees audio.
 
@@ -589,6 +593,8 @@ def _claim(
     def body(tx):
         latest = tx.get('jobs', segment)
         fence = tx.get('content', _fence_key(uid, content))
+        if latest.get('go_partial_page'):
+            return 'live'
         if latest.get('state') != 'record_pending' or (fence and not go_owned(fence)):
             return 'python'
         if go_owned(fence) and (prior_handle is None or not _same_fence(fence, prior_handle, prior_token)):
@@ -617,9 +623,13 @@ def _claim(
         if (
             not cid
             or latest.get('owner_id') != uid
-            or latest.get('partial_coordinator')
-            or latest.get('record_content_id') != content
-            or record_identity(uid, cid) != (content, segment)
+            or (
+                page is None
+                and latest.get('partial_coordinator')
+                and not (latest.get('partial_run') or {}).get('complete')
+            )
+            or record_identity(uid, cid) != (latest.get('record_content_id'), segment)
+            or (page is None and latest.get('record_content_id') != content)
         ):
             return 'stale'
         lookup = (
@@ -637,10 +647,17 @@ def _claim(
             return 'retained'
         admission_time = _admission_time(fence, marker['upload_revision'], now, row.get('finished_at'))
         barrier = require_record_audio_barrier(row)
+        if page is not None:
+            from utils.batch_pipeline.go_partial_record import valid_claim
+
+            if not (
+                external and (enroll or EXTERNAL_PIN in owner) and valid_claim(tx, latest, row, page, content, barrier)
+            ):
+                return 'stale'
         if (
             barrier['record_upload_revision'] != marker['upload_revision']
             or barrier['record_lane_owner'] != 'batch_live_v1'
-            or barrier['record_audio_partial']
+            or (page is None and barrier['record_audio_partial'])
             or row.get('record_wal_handoff_present')
             or row.get('deleted')
             or row.get('discarded')
@@ -679,7 +696,10 @@ def _claim(
                 or row.get('language') != language
                 or (not byok and (latest.get('policy') or {}).get('provider_reason') == 'byok')
                 or not row.get('private_cloud_sync_enabled')
-                or record_intake_priority(barrier['finished_at'], admission_time, gpu=True) != Priority.FRESH
+                or (
+                    page is None
+                    and record_intake_priority(barrier['finished_at'], admission_time, gpu=True) != Priority.FRESH
+                )
             ):
                 return 'stale'
             if enroll:
@@ -716,6 +736,7 @@ def _claim(
                 'engine': 'go',
                 'kind': KIND,
                 **({'server_batch_only': True, 'byok': bool(marker.get('byok'))} if declared_server_batch else {}),
+                **({'partial_content': content, 'page_keys': marker['page_keys']} if page is not None else {}),
                 'engine_epoch': marker['engine_epoch'],
                 'job_id': marker['handle'],
                 'claim_token': marker['claim_token'],
@@ -730,7 +751,10 @@ def _claim(
             if custody.exposed(row):
                 latest[custody.EXPOSED] = True
             latest.pop('native_record_reseal', None)
-            latest[MARKER] = marker
+            if page is None:
+                latest[MARKER] = marker
+            else:
+                latest['go_partial_page'] = content
             latest['available_at'] = now + POLL_SECONDS
             tx.put('jobs', segment, latest)
         return 'claimed'
@@ -1062,6 +1086,21 @@ async def _terminal(uid, fence, now):
     return state in ('completed', 'partial_failure', 'failed') or (state is None and absence_terminal(fence)), status
 
 
+async def settle_page(store, pending, now):
+    from utils.batch_pipeline.go_partial_record import release
+
+    uid, content = pending['owner_id'], pending['go_partial_page']
+    fence = await _read_fence(store, uid, content)
+    if not go_owned(fence) or fence.get('partial_content') != content:
+        return
+    state, status = await _status(uid, fence['job_id'])
+    if state not in {'completed', 'failed', 'partial_failure'}:
+        _observe('stalled' if _stalled(fence, now) else 'pending', content)
+        return
+    if await run_blocking(db_executor, release, store, pending, content, fence['claim_token'], now, status=status):
+        _observe('completed_partial' if status.get('failed_page_keys') else 'completed', content)
+
+
 async def resume(store, pending, current, *, now=None, python_admission=False):
     """Settle a recording the Go lane already owns, before any Python listing or download.
 
@@ -1071,6 +1110,9 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
     may replace exactly the named terminal fence; otherwise the Go outcome.
     """
     uid = pending['owner_id']
+    if pending.get('go_partial_page'):
+        await settle_page(store, pending, time.time() if now is None else now)
+        return {'outcome': 'partial'}
     if not pending.get(MARKER) and not native_record_owner_listed(uid):
         return None
     now = time.time() if now is None else now
@@ -1132,6 +1174,7 @@ async def route(
     *,
     untrusted_pin=False,
     provider_finish=False,
+    page=None,
     verified_terminal_handle=None,
     verified_terminal_token=None,
     now=None,
@@ -1149,7 +1192,11 @@ async def route(
     now = time.time() if now is None else now
     observe_serving_effect(now, completed=False)
     content, segment = pending['record_content_id'], pending['segment_id']
+    if page is not None:
+        content = page.content
     fence = await _read_fence(store, uid, content)
+    if page is not None and fence:
+        return {'outcome': 'partial'}
     if fence and not go_owned(fence):
         _observe('python_owned', content)
         return None
@@ -1175,17 +1222,23 @@ async def route(
         return {'outcome': 'go_held'}
 
     byok = pending.get('record_validated_byok') is True
+    fresh = record_intake_priority(current.get('finished_at'), now, gpu=True) == Priority.FRESH
     external_evidence = None
     admission_time = _admission_time(fence, current.get('record_upload_revision'), now, current.get('finished_at'))
     if (
         external_native_record_enabled(uid)
         and not provider_finish
-        and record_intake_priority(current.get('finished_at'), admission_time, gpu=True) == Priority.FRESH
+        and (
+            page is not None
+            or record_intake_priority(current.get('finished_at'), admission_time, gpu=True) == Priority.FRESH
+        )
     ):
         external_evidence = (pending['privacy_generation'], current.get('language'), byok)
     if external_evidence is None and (byok or not protected_native_record_enabled(uid)):
         return await decline('ineligible', 'external_route')
-    reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin)
+    if page is not None and (byok or external_evidence is None or _server_batch_marked(pending, current)):
+        return None
+    reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin, page=page)
     if reason is not None:
         return await decline('ineligible', reason)
     if not session_log_configured():
@@ -1199,7 +1252,12 @@ async def route(
     pin = await run_blocking(db_executor, owner_pin, uid, store)
     enroll = external_evidence is not None and not fence and pin.engine == 'python' and pin.epoch < 2**63 - 1
     declared_server_batch = _server_batch_marked(pending, current)
-    if declared_server_batch:
+    if page is not None:
+        if not (enroll or pin.admits_go) or not await run_blocking(
+            sync_executor, go_session.native_record_ready, uid, partial=True
+        ):
+            return None
+    elif declared_server_batch:
         if not (enroll or pin.admits_go):
             return await decline('pin_not_go')
         if not await run_blocking(sync_executor, go_session.native_record_ready, uid, declared_server_batch=True):
@@ -1232,15 +1290,21 @@ async def route(
                         'client_device_id': current.get('client_device_id') or '',
                         'conversation_id': pending['conversation_id'],
                         'is_locked': False,
-                        'fresh': True,
+                        'fresh': fresh if page is not None else True,
+                        **({'partial_content': content} if page is not None else {}),
                         'untrusted_capture': False,
                     },
                 )
         except Exception as error:
             return await decline('audio_unavailable', type(error).__name__)
         # finish_evidence is pure, but it lives beside Firestore code: keep it off the event loop.
-        finish = await run_blocking(sync_executor, finish_evidence, current, revision)
-        record = {'ranges': record_ranges(units, frames, revision), 'finish': finish, 'byok': byok}
+        if page is None:
+            finish = await run_blocking(sync_executor, finish_evidence, current, revision)
+            record = {'ranges': record_ranges(units, frames, revision), 'finish': finish, 'byok': byok}
+        else:
+            record = {}
+            if len(set(upload.ordered_keys())) != len(units):
+                return None
         handle = upload.handle()
         token = uuid.uuid4().hex
         # Minted from the clock now, after audio preparation; never earlier than ``now``.
@@ -1253,6 +1317,8 @@ async def route(
             'routed_at': admission_time,
             **({'server_batch_only': True, 'byok': byok} if declared_server_batch else {}),
         }
+        if page is not None:
+            marker['page_keys'] = upload.ordered_keys()
         claimed = await run_blocking(
             db_executor,
             _claim,
@@ -1268,6 +1334,7 @@ async def route(
             external_evidence=external_evidence,
             enroll=enroll,
             declared_server_batch=declared_server_batch,
+            page=page,
         )
         if claimed == 'retained':
             _observe('held_retained', content)
@@ -1286,12 +1353,18 @@ async def route(
                 sync_executor,
                 upload.submit,
                 len(units),
-                'fresh',
+                'backfill' if page is not None and not fresh else 'fresh',
                 record=record,
                 send_by=send_deadline(lease_until),
             )
         except (GoAdmissionRefused, go_session.AdmissionEpochSealed):
             # Definitive: workerd refused it or it was never sent. The owner hands back at once.
+            if page is not None:
+                from utils.batch_pipeline.go_partial_record import release
+
+                if await run_blocking(db_executor, release, store, pending, content, token, now, refused=True):
+                    _observe('fallback_refused', content)
+                return {'outcome': 'partial'}
             result = await run_blocking(
                 db_executor, _handback, store, uid, content, segment, handle, token, now, owner=True
             )

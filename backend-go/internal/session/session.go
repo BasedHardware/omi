@@ -175,6 +175,7 @@ type Metadata struct {
 	HoldContent       string       `json:"hold_content,omitempty"`
 	HoldPeriod        string       `json:"hold_period,omitempty"`
 	HoldRelease       string       `json:"hold_release,omitempty"`
+	PartialContent    string       `json:"partial_content,omitempty"`
 	EngineEpoch       int64        `json:"engine_epoch"`
 	PrivacyGeneration int64        `json:"privacy_generation"`
 	Language          string       `json:"language"`
