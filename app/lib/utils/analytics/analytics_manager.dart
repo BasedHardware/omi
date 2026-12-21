@@ -23,6 +23,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/env/physical_qualification.dart';
+import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
@@ -275,12 +276,16 @@ class AnalyticsManager {
     if (_adapter == null && Env.posthogApiKey != null) {
       _adapter = PostHogAnalyticsAdapter(
         apiKey: Env.posthogApiKey!,
-        omiFlags: () async => switch (await const OmiFlagsApi().getClientFlags()) {
-          ApiSuccess(:final data) => {
-              for (final f in data) f.key: (enabled: f.enabled, variant: f.variant, payloadJson: f.payloadJson),
-            },
-          // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
-          ApiFailure() => null,
+        omiFlags: () async {
+          // Loading the flags is also when the app asks for its server-assigned experiment arms.
+          ServerExperiments.instance.refreshIfDue();
+          return switch (await const OmiFlagsApi().getClientFlags()) {
+            ApiSuccess(:final data) => {
+                for (final f in data) f.key: (enabled: f.enabled, variant: f.variant, payloadJson: f.payloadJson),
+              },
+            // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
+            ApiFailure() => null,
+          };
         },
         exposedFlags: ReliabilityFlags.keys.values.toSet(),
       );
