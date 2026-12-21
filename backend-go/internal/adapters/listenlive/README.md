@@ -28,12 +28,17 @@ the deletion marker, profile, generation, legal gate, conversation tombstone,
 session and conversation. Bind writes at most two documents. A new word
 updates one. A duplicate does neither a write nor a send. Neither transition
 changes a watched lifecycle field. No Redis writer or production read is added.
+The differential compares the recording session, conversation and socket frames.
+It checks Home version changes on the conversation. Python's separate
+`episode_links` dirty and control writes are outside this emulator adapter.
+Serving would also require those Home feed receipts.
 
 | Rule | Test |
 | --- | --- |
 | Only local demo stores and current zero policy | TestLiveEmulatorOnly, TestLivePolicyAndLease |
 | Recovery lease, phase, deletion, privacy, ownership, schema and encryption fences | TestLiveTransactionFences |
 | Ordered accepted audio, no recovered proof, duplicate after lost reply | TestLiveProofAndRetry |
+| A lost commit acknowledgement cannot bridge another speaker | TestLiveAmbiguousCommitCannotProveBehindTail |
 | Cross-owner envelope rejection | TestLiveProtectedJSON |
 | Python binding, Redis epoch, decrypted state, Home version, receipt and actual client text frames | TestSonioxPythonDurableReplay |
 

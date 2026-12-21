@@ -180,7 +180,9 @@ func (t *transcript) absorb(anchor int, fresh segment, tail proof) (Delta, proof
 	}
 	// A single acknowledged run covers both words only when the committed
 	// tail still matches our last receiver-side proof. No proof from disk.
-	if a.CaptureStart != nil && tail == (proof{a.ID, *a.CaptureStart, *a.CaptureEnd}) {
+	// An ambiguous commit can leave an older proof in memory, even after a
+	// duplicate retry. The transaction's actual last line must corroborate it.
+	if anchor == len(t.lines)-1 && a.CaptureStart != nil && tail == (proof{a.ID, *a.CaptureStart, *a.CaptureEnd}) {
 		a.CaptureEnd = fresh.CaptureEnd
 		p = proof{a.ID, *a.CaptureStart, *a.CaptureEnd}
 	} else {

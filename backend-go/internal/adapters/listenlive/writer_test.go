@@ -204,3 +204,28 @@ func TestLiveEmulatorOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveAmbiguousCommitCannotProveBehindTail(t *testing.T) {
+	f := setup(t)
+	old := f.tail
+	second := word("Hi!", .2, .4)
+	second.Speaker = "SPEAKER_01"
+	if _, err := f.Append(t.Context(), "second", second); err != nil {
+		t.Fatal(err)
+	}
+	// Firestore accepted the second speaker but its acknowledgement was
+	// lost. The receiver still has the first speaker's proof on retry.
+	f.tail = old
+	retry, err := f.Append(t.Context(), "second", second)
+	if err != nil || len(retry.Segments) != 0 {
+		t.Fatal("duplicate delivered")
+	}
+	if _, err = f.Append(t.Context(), "third", word("again", .5, .6)); err != nil {
+		t.Fatal(err)
+	}
+	tr, err := f.decode(f.read(t, convPath))
+	if err != nil || len(tr.lines) != 2 || tr.lines[0].Text != "Hello again" ||
+		tr.lines[0].CaptureStart != nil || tr.lines[0].CaptureEnd != nil {
+		t.Fatal("stale proof bridged another speaker")
+	}
+}

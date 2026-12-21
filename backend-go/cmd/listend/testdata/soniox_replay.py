@@ -191,6 +191,8 @@ def persist(client, owner, batches):
         step = native['steps'][index]
         actual = normalize(step['row'], uid)
         expected = normalize(stored, owner)
+        # Conversation version only. The separate Home episode_links
+        # dirty/control documents are outside this replay writer.
         versions = (actual.pop('home_source_version'), expected.pop('home_source_version'))
         assert all(re.fullmatch('[a-f0-9]{32}', version) for version in versions)
         assert (versions[0] == previous_versions[0]) == (versions[1] == previous_versions[1])
