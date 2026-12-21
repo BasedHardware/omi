@@ -296,6 +296,8 @@ func (a *readArgs) conversation(q *ReadQuery, loc *time.Location) {
 	if q.Ingested != nil {
 		t := q.Ingested.UTC()
 		q.Ingested = &t
+		// Python parses Z via DatetimeWithNanoseconds and +00:00 via
+		// datetime.fromisoformat. The distinct wire spellings are authenticated.
 		if strings.HasSuffix(a.text("ingested_since", ""), "Z") {
 			q.IngestedWire = t.Format(time.RFC3339Nano)
 			if t.Nanosecond() == 0 {

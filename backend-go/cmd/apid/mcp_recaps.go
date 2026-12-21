@@ -93,6 +93,9 @@ func recapScan(q mcpoauth.ReadQuery, days []string, include bool) docstore.Group
 			return docstore.GroupScan{}
 		}
 		end = newest.AddDate(0, 0, 8).Format(time.DateOnly)
+		// Date-bounded pages are assembled by calendar day below. Read dates
+		// and document IDs ascending to select the first document on ties.
+		scan.Orders[0].Descending = false
 		scan.DocumentIDDescending = false
 	}
 	if start != "" {
@@ -220,7 +223,7 @@ func missingRecap(date, now time.Time, status string, count int, byDay map[strin
 		for i := 1; i <= 8; i++ {
 			next := date.AddDate(0, 0, i).Format(time.DateOnly)
 			r := byDay[next]
-			start, ok := r["window_start"].(time.Time)
+			start, ok := usercontentstore.RecapTime(r["window_start"])
 			if ok && (r["status"] == nil || r["status"] == "generated") && start.Before(date.AddDate(0, 0, 1).Add(-time.Microsecond)) {
 				row["status"] = "covered_by_later_recap"
 				row["covered_by_date"] = next

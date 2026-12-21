@@ -392,19 +392,30 @@ func validRecapValue(name string, value any) bool {
 	if value == nil {
 		return true
 	}
-	text, isText := value.(string)
+	_, isText := value.(string)
 	if name != "created_at" && !strings.HasPrefix(name, "window_") {
 		return isText
 	}
-	if _, ok := value.(time.Time); ok {
-		return true
+	_, ok := RecapTime(value)
+	return ok
+}
+
+// RecapTime accepts both Firestore timestamps and the ISO strings written by
+// the recap window producer. Legacy dates without an offset are UTC.
+func RecapTime(value any) (time.Time, bool) {
+	if stamp, ok := value.(time.Time); ok {
+		return stamp, true
+	}
+	text, ok := value.(string)
+	if !ok {
+		return time.Time{}, false
 	}
 	for _, layout := range []string{time.RFC3339Nano, time.DateOnly, "2006-01-02T15:04:05", time.DateTime} {
-		if _, err := time.Parse(layout, text); err == nil {
-			return true
+		if stamp, err := time.Parse(layout, text); err == nil {
+			return stamp, true
 		}
 	}
-	return false
+	return time.Time{}, false
 }
 
 // MCPRecap projects a read-masked recap. Memory fields require both the

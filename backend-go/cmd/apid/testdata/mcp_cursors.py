@@ -44,8 +44,9 @@ def reissue(uid, kind, token):
                     summary_only=False, include_participants=True)
         pos = detail_cursors.decode_detail_cursor(token, uid=uid, filters=view)
         return detail_cursors.encode_detail_cursor(uid=uid, filters=view, position=pos, revision=pos.pop("revision", None))
-    if kind == "ingest":
-        since, _ = cursors.timestamp_keyset_position({"ts": "2025-01-01T00:00:00Z", "id": "timestamp"})
+    if kind in ("ingest", "ingest_utc"):
+        suffix = "Z" if kind == "ingest" else "+00:00"
+        since, _ = cursors.timestamp_keyset_position({"ts": "2025-01-01T00:00:00" + suffix, "id": "timestamp"})
         view = dict(ingested_since=cursors.serialize_timestamp(since), shown_only=True)
         pos = detail_cursors.open_mcp_cursor(token, uid=uid, filters=view, invalid=ToolExecutionError("bad ingest cursor"))
         assert pos["v"] == 1 and pos["query_started"]

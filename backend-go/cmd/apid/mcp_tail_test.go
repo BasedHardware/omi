@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 )
 
 func TestMCPRPCTailAccess(t *testing.T) {
@@ -107,6 +109,7 @@ func TestMCPRPCPythonCursors(t *testing.T) {
 		{"get_memories", "get_memories", `"limit":1,"sort":"updated_desc"`, "memory d"},
 		{"window", "get_memories", `"limit":1`, "memory d"},
 		{"get_conversation_by_id", "get_conversation_by_id", `"conversation_id":"c","format":"segments","max_chars":4`, "en c"},
+		{"ingest_utc", "get_conversations", `"limit":1,"ingested_since":"2025-01-01T00:00:00+00:00"`, "Local c"},
 		{"ingest", "get_conversations", `"limit":1,"ingested_since":"2025-01-01T00:00:00Z"`, "Local c"},
 		{"search_transcripts", "search_transcripts", `"query":"spoken","limit":1`, "Local d"},
 	}
@@ -144,5 +147,22 @@ func TestMCPRPCDeletionAndScope(t *testing.T) {
 	checkMCPView(t, next, []string{"deleted-c", `"has_more":false`}, []string{"deleted-d", "private"})
 	for name := range strings.FieldsSeq("create_memory create_memories edit_memory delete_memory create_action_item complete_action_item update_action_item delete_action_item rename_person dismiss_person process_recent_conversations") {
 		checkMCPView(t, f.call(f.key, name, "{}"), []string{"Unknown tool"}, nil)
+	}
+}
+
+func TestMCPRecapWindow(t *testing.T) {
+	date := time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC)
+	for _, days := range [][]string{nil, {"2026-07-02"}} {
+		scan := recapScan(mcpoauth.ReadQuery{}, days, false)
+		if scan.Orders[0].Descending != scan.DocumentIDDescending {
+			t.Fatal("recap scan requires a non-default index")
+		}
+	}
+	for _, start := range []any{date, "2026-07-02T00:00:00+00:00", "2026-07-02T00:00:00.123456Z"} {
+		later := map[string]mcpRow{"2026-07-03": {"window_start": start}}
+		got := missingRecap(date, date.AddDate(0, 0, 10), "", 1, later)
+		if got["status"] != "covered_by_later_recap" || got["covered_by_date"] != "2026-07-03" {
+			t.Fatalf("start=%v: %v", start, got)
+		}
 	}
 }
