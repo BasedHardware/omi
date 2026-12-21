@@ -95,6 +95,16 @@ String? syncUploadServerWaitReasonCode(http.Response response) {
   return null;
 }
 
+/// Only these explicit ownership and privacy conflicts permanently retain a WAL.
+bool syncUploadRetainsLocalAudio(http.Response response) =>
+    response.statusCode == 409 &&
+    const {
+      'record_capture_privacy_blocked',
+      'sync_batch_privacy_blocked',
+      'record_capture_conflict',
+      'record_capture_byok_conflict',
+    }.contains(syncUploadServerWaitReasonCode(response));
+
 /// The server's per-recording pacing for a recording-scoped 5xx wait, else null.
 int? syncUploadServerWaitSeconds(http.Response response) {
   try {

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/conversations.dart' show SyncRateLimitedException, SyncRateLimitKind;
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
@@ -1398,6 +1399,22 @@ void main() {
 
       await expectLater(restarted.syncWal(wal: restored), throwsA(isA<SyncUploadHttpException>()));
       expect(posts, hasLength(5));
+    });
+
+    test('manual retry honors the account cooldown before a persisted file 503 wait', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      answer = () => SyncRateLimitedException(
+          kind: SyncRateLimitKind.backendCapacity,
+          statusCode: 503,
+          retryAfterSeconds: 1800,
+          reasonCode: 'backfill_capacity');
+      await sync.syncWal(wal: copy);
+      expect(SyncRateLimiter.instance.isLimited, isTrue);
+      await sync.syncWal(wal: copy);
+      expect(posts, hasLength(1));
+      expect(copy.status, WalStatus.miss);
+      expect(copy.retryCount, 0);
     });
 
     test('repeated bare 503s park only refused files across restart without acknowledging or deleting', () async {

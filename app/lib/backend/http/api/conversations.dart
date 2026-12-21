@@ -1721,11 +1721,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     throw SyncUploadHttpException(
       response.statusCode,
       'Upload failed unexpectedly',
-      reasonCode: response.statusCode == 409 &&
-              const {'record_capture_privacy_blocked', 'sync_batch_privacy_blocked', 'record_capture_conflict'}
-                  .contains(syncUploadServerWaitReasonCode(response))
-          ? 'retain_local_audio'
-          : null,
+      reasonCode: syncUploadRetainsLocalAudio(response) ? 'retain_local_audio' : null,
       serverCode: syncUploadRefusalServerCode(response),
     );
   } finally {

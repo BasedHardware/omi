@@ -5143,7 +5143,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final walToSync = matches.first;
     await syncWalCoverageReady();
     if (!_isCurrent(generation)) return null;
-    if (_isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
+    if (!SyncRateLimiter.instance.isLimited && _isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
     // A deliberate single-recording retry is a fresh start, so it restores the
     // auto-upload budget a previous failure spent. It costs at most one extra
     // upload for a permanently refused recording: the reconciler spends the
