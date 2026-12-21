@@ -148,12 +148,14 @@ void main() {
     answer = () => pending.future;
     arm();
     await pumpEventQueue();
-    sessionChanges.add(2);
     session = const AuthSessionSnapshot(ownerUid: 'b', generation: 2);
+    answer = () async => const ApiSuccess([]);
+    sessionChanges.add(2);
     await pumpEventQueue();
     pending.complete(served('test'));
     await pumpEventQueue();
     expect(experiments.listenable.value, isEmpty);
+    expect(asked, hasLength(2), reason: 'the new session asks for its own arms at sign-in');
   });
 
   test('the request posts the keys and reads the assignments', () async {

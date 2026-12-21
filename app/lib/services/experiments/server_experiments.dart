@@ -72,10 +72,14 @@ final class ServerExperiments {
   }
 
   /// Ask for this session's arms unless they were asked for within [refreshEvery] or a request is
-  /// running. Called when the app loads its flags and by every read.
+  /// running. Called when the app starts, when it returns to the foreground, on sign-in and by
+  /// every read, so an account joins when it opens the app, not when one screen is drawn.
   void refreshIfDue() {
     if (_keys.isEmpty) return;
-    _sessionEvents ??= _sessionChanges().listen((_) => _retire());
+    _sessionEvents ??= _sessionChanges().listen((_) {
+      _retire();
+      refreshIfDue();
+    });
     final session = _capture();
     if (session == null) return _retire();
     if (_owner != null && _owner != session.ownerUid) _retire();
