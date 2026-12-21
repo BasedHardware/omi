@@ -36,14 +36,20 @@ resources:
   limits:
     cpu: "1"
     memory: 1Gi
-# The backend's existing Redis, wired as the other prod-omi-backend pods wire it.
+# The backend's existing Redis (Memorystore over TLS), wired with a literal IP so cutover
+# does not depend on mutating shared prod-omi-backend-config[REDIS_DB_HOST].
+redisHost: "172.25.30.4"
 redisHostConfigMap:
-  name: prod-omi-backend-config
-  key: REDIS_DB_HOST
+  name: ""
+  key: ""
 redisPasswordSecret:
   name: prod-omi-backend-secrets
-  key: REDIS_DB_PASSWORD
-redisPort: "13151"
+  key: REDIS_MEMORYSTORE_AUTH
+redisPort: "6378"
+redisTLS: true
+redisCACertSecret:
+  name: prod-omi-backend-secrets
+  key: REDIS_MEMORYSTORE_CA_CERT
 canary:
   enabled: true
   weight: 0
