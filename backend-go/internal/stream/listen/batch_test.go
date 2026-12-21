@@ -1,0 +1,160 @@
+package listen
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/rules"
+)
+
+type batchProbe struct {
+	in                           chan incoming
+	frames                       []BatchFrame
+	events, sent                 []string
+	side                         rules.Side
+	checkErr, sealErr, acceptErr error
+	watermark                    uint64
+	terminal, stale              bool
+}
+
+func (p *batchProbe) Receive(Session) (Message, *rules.Peer) { m := <-p.in; return m.Message, m.peer }
+func (p *batchProbe) Send(_ Session, m Message) error {
+	p.sent = append(p.sent, string(m.Data))
+	return nil
+}
+func (p *batchProbe) End(_ Session, side rules.Side) { p.side = side }
+func (p *batchProbe) Abort(Session) {
+	p.events = append(p.events, "abort")
+	if len(p.events) > 1 && p.events[len(p.events)-2] == "abort" {
+		close(p.in)
+	}
+}
+func (*batchProbe) Token(Session) string { return "current" }
+func (p *batchProbe) Claim(context.Context, Session) error {
+	p.events = append(p.events, "claim")
+	return nil
+}
+func (p *batchProbe) Check(_ context.Context, _ Session, renew bool) error {
+	if renew {
+		p.events = append(p.events, "renew")
+	} else {
+		p.events = append(p.events, "check")
+	}
+	return p.checkErr
+}
+func (p *batchProbe) Disconnect(_ context.Context, _ Session, _ time.Time, terminal bool) error {
+	p.events = append(p.events, "disconnect")
+	p.terminal = terminal
+	return nil
+}
+func (p *batchProbe) Accept(_ context.Context, _ Session, f BatchFrame) error {
+	p.frames = append(p.frames, f)
+	p.events = append(p.events, "accept")
+	return p.acceptErr
+}
+func (p *batchProbe) Control(context.Context, Session, []byte) error {
+	p.events = append(p.events, "control")
+	return nil
+}
+func (p *batchProbe) Seal(context.Context, Session) (BatchSeal, error) {
+	p.events = append(p.events, "seal")
+	token := "current"
+	if p.stale {
+		token = "previous"
+	}
+	return BatchSeal{ProducerToken: token, Frames: p.watermark, Samples: 2}, p.sealErr
+}
+func (*batchProbe) Decode(_, raw []byte) ([]byte, error) {
+	if string(raw) == "bad" {
+		return nil, errors.New("decode")
+	}
+	return raw, nil
+}
+func (*batchProbe) Append(_ []float32, _ []byte) (uint64, []float32, error) {
+	return 0, []float32{0.65}, nil
+}
+
+func (p *batchProbe) batch() Batch {
+	return Batch{Producer: p, Sink: p, Audio: EdgeAudio{Rate: 16000, Decoder: p, VAD: p}, Opening: []byte("binding")}
+}
+
+func (p *batchProbe) message(data string, text bool) {
+	msg := Message{Text: text, Data: []byte(data)}
+	p.in <- incoming{Message: msg}
+}
+func (p *batchProbe) close() {
+	p.in <- incoming{peer: &rules.Peer{Ending: rules.EndedWithCode, Code: 1000}}
+}
+
+func TestBatchOriginalsAndControlsPrecedeDisconnect(t *testing.T) {
+	p := &batchProbe{in: make(chan incoming, 8), watermark: 3}
+	const claim = `{"type":"capture_evidence_frame","source_frame":7}`
+	p.message(claim, true)
+	p.message("abcd", false)
+	p.message("bad", false)
+	p.message("x", false)
+	p.message(`{"type":"finalization_reason","reason":"user_stop"}`, true)
+	p.close()
+	p.batch().Run(t.Context(), clock.System{}, p)
+	want := []string{"claim", "accept", "accept", "accept", "control", "check", "seal", "disconnect", "abort", "abort"}
+	if !slices.Equal(p.events, want) || !p.terminal || p.side.Code != 1000 {
+		t.Fatalf("%v %+v", p.events, p.side)
+	}
+	if !slices.Equal(p.sent, []string{"binding", readyBatch, "ping"}) {
+		t.Fatal(p.sent)
+	}
+	a, b, c := p.frames[0], p.frames[1], p.frames[2]
+	if string(a.Claim) != claim || len(a.VAD.Probs) != 1 || string(b.Raw) != "bad" || b.PCM != nil || b.Claim != nil || b.StartSample != 2 ||
+		c.Sequence != 2 || string(c.Raw) != "x" || c.StartSample != 2 || c.PCM != nil {
+		t.Fatal("original, clock, VAD or claim lost")
+	}
+}
+
+func TestBatchNeverReleasesAnUncommittedOrFencedTail(t *testing.T) {
+	failure := errors.New("storage refused")
+	for _, tc := range []struct {
+		name                string
+		accept, check, seal error
+		through             uint64
+		code                uint16
+		wantSeal            bool
+	}{
+		{"other_producer", nil, nil, nil, 1, 1013, true}, {"short", nil, nil, nil, 0, 1013, true}, {"ahead", nil, nil, nil, 2, 1013, true}, {"storage", nil, nil, failure, 1, 1013, true},
+		{"deleting", nil, ErrOwnerDeleting, nil, 1, 4005, false}, {"stale", nil, ErrBatchFenced, nil, 1, 1008, false},
+		{"unavailable", nil, failure, nil, 1, 1013, false}, {"overflow", failure, nil, nil, 1, 1013, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &batchProbe{in: make(chan incoming, 2), watermark: tc.through, stale: tc.name == "other_producer", acceptErr: tc.accept, checkErr: tc.check, sealErr: tc.seal}
+			p.message("abcd", false)
+			p.close()
+			p.batch().Run(t.Context(), clock.System{}, p)
+			if p.side.Code != tc.code || slices.Contains(p.events, "disconnect") || slices.Contains(p.events, "seal") != tc.wantSeal {
+				t.Fatalf("%v %+v", p.events, p.side)
+			}
+		})
+	}
+}
+
+func TestBatchKeepaliveRenewAndRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &batchProbe{in: make(chan incoming, 1), watermark: 1}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); p.batch().Run(ctx, clock.System{}, p) }()
+		synctest.Wait()
+		time.Sleep(65 * time.Second)
+		p.message("abcd", false)
+		time.Sleep(60 * time.Second)
+		cancel()
+		<-done
+		if len(p.sent) != 15 || !slices.Contains(p.events, "renew") || !slices.Contains(p.events, "disconnect") ||
+			p.side.Code != 1012 || p.terminal {
+			t.Fatalf("%v %+v sent %d", p.events, p.side, len(p.sent))
+		}
+	})
+}

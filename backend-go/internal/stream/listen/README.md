@@ -28,3 +28,17 @@ coalescer deadlines, and Python's control frames. Each direction has a single
 reader and at most one unconsumed message. The WebSocket adapter bounds each
 write to two seconds. The `cmd/listend` tests exercise forwarding, batching,
 the text barrier, refusal fallback, and drain against an HTTP/WebSocket peer.
+
+## Batch-only session engine
+
+`Batch.Run` owns one authenticated client. The binary does not yet install
+a production batch factory. The [producer](../../adapters/listenbatch/README.md)
+can resume a mobile capture on the emulator. The archive port must retain raw
+frames even on decode failure. A matching seal releases the producer, never
+a device WAL. Production needs a separate immutable receipt for that.
+
+| Rule | Test |
+| --- | --- |
+| Original bytes, one-shot claim, VAD, sample cursor and text barriers stay ordered through close. | `TestBatchOriginalsAndControlsPrecedeDisconnect` |
+| Never release an unsealed tail or persist after fence refusal. | `TestBatchNeverReleasesAnUncommittedOrFencedTail` |
+| Keepalive, lease renewal and restart flush use the same session. | `TestBatchKeepaliveRenewAndRestart` |
