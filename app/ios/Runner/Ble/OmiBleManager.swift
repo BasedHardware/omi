@@ -12,6 +12,17 @@ final class OmiBleManager: NSObject {
     static let shared = OmiBleManager()
     private let healthStore = OmiDeviceHealthStore()
     private let ringReadDiagnostics = OmiRingReadDiagnostics()
+    /// CoreBluetooth callbacks run on the main thread (the central is created
+    /// with queue: nil). The diagnostics log, lifecycle log, permission log and
+    /// reconnect backfill each do a read-modify-write of a property-list array
+    /// in UserDefaults. On a degraded link that reconnects constantly these run
+    /// on every connect/disconnect, and the synchronous bridge + disk write can
+    /// block the main thread long enough to trip the 30 s scene-update watchdog
+    /// (seen as a 0x8BADF00D kill inside didConnect). None of this bookkeeping is
+    /// read on the GATT or audio hot path, so it is serialized onto this
+    /// background queue instead. Order is preserved and timestamps are captured
+    /// before dispatch, so the recorded history is unchanged.
+    private let diagnosticsQueue = DispatchQueue(label: "com.omi.ble.diagnostics", qos: .utility)
     func setDeviceHealthPolicy(enabled: Bool, epoch: Int64, retire: Bool) {
         let changed = healthStore.epoch != epoch
         // Drain the prior identity before retirement can erase its history.
@@ -1492,23 +1503,35 @@ final class OmiBleManager: NSObject {
 
     private func appendLifecycleEvent(_ name: String) {
         guard healthStore.enabled else { return }
-        let defaults = UserDefaults.standard
-        var events = defaults.array(forKey: "ble_diagnostics_lifecycle") as? [[String: Any]] ?? []
         let now = CheckedIntegerConversion.epochMs()
-        events.append(["ts": now, "event": name])
-        events.removeAll { ($0["ts"] as? Int64 ?? 0) < now - Self.disconnectRetentionMs }
-        persistPropertyListRecords(Array(events.suffix(500)), forKey: "ble_diagnostics_lifecycle", in: defaults)
+        // Same reasoning as logBle: keep the property-list rewrite off the main
+        // thread. name/now captured by value; the serial queue preserves order.
+        diagnosticsQueue.async { [weak self] in
+            guard let self = self else { return }
+            let defaults = UserDefaults.standard
+            var events = defaults.array(forKey: "ble_diagnostics_lifecycle") as? [[String: Any]] ?? []
+            events.append(["ts": now, "event": name])
+            events.removeAll { ($0["ts"] as? Int64 ?? 0) < now - Self.disconnectRetentionMs }
+            self.persistPropertyListRecords(Array(events.suffix(500)), forKey: "ble_diagnostics_lifecycle", in: defaults)
+        }
     }
 
     private func logBle(uuid: String, event: String, detail: String) {
         guard healthStore.enabled else { return }
-        let defaults = UserDefaults.standard
-        let key = "ble_diagnostics_log_\(uuid)"
-        var entries = defaults.array(forKey: key) as? [[String: Any]] ?? []
         let now = CheckedIntegerConversion.epochMs()
-        entries.append(["ts": now, "event": event, "detail": detail])
-        entries.removeAll { ($0["ts"] as? Int64 ?? 0) < now - 24 * 3600 * 1000 }
-        persistPropertyListRecords(Array(entries.suffix(500)), forKey: key, in: defaults)
+        // Off the main thread: the read-modify-write below bridges and rewrites
+        // a property-list array in UserDefaults and must not block a CoreBluetooth
+        // callback. now/uuid/event/detail are captured by value so order (serial
+        // queue) and timestamps match what a synchronous call would have recorded.
+        diagnosticsQueue.async { [weak self] in
+            guard let self = self else { return }
+            let defaults = UserDefaults.standard
+            let key = "ble_diagnostics_log_\(uuid)"
+            var entries = defaults.array(forKey: key) as? [[String: Any]] ?? []
+            entries.append(["ts": now, "event": event, "detail": detail])
+            entries.removeAll { ($0["ts"] as? Int64 ?? 0) < now - 24 * 3600 * 1000 }
+            self.persistPropertyListRecords(Array(entries.suffix(500)), forKey: key, in: defaults)
+        }
     }
 
     private func recordAudioPacket(uuid: String, value: Data) {
@@ -1841,26 +1864,37 @@ final class OmiBleManager: NSObject {
     /// On successful didConnect, attribute the recovery interval to the event
     /// that started it, even when later connection attempts failed.
     private func backfillTimeToReconnect(uuid: String) {
-        let defaults = UserDefaults.standard
-        var pending = reconnectDiagnostics.removeValue(forKey: uuid) ?? OmiBleReconnectDiagnostics()
-        if let start = healthStore.reconnectEvent(uuid) ?? (defaults.object(forKey: "ble_audio_outage_\(uuid)") as? Int64) {
-            pending.recordEvent(timestampMs: start, eventType: "disconnect", isManual: false)
-        }
-        let key = OmiBleManager.historyKey(uuid)
-        let history = defaults.array(forKey: key) as? [[String: Any]] ?? []
-        if let updated = pending.backfilledHistory(
-            history, nowMs: CheckedIntegerConversion.epochMs(), hadConnection: hasEverConnected(uuid) || defaults.object(forKey: "ble_audio_outage_\(uuid)") != nil,
-            timestampOf: OmiBleReconnectDiagnostics.eventTimestamp,
-            resolvedAtOf: { $0["lostAudioResolvedAt"] as? Int64 },
-            onLookupMiss: { start in
-                self.logBle(uuid: uuid, event: "reconnect_history_lookup_miss", detail: "start=\(start)")
-            },
-            withDuration: { event, duration in
-                var updated = event
-                updated["timeToReconnectMs"] = duration
-                return updated
+        // Remove the in-memory reconnect struct and read the main-owned
+        // everConnected set here, on the main thread, then copy both into the
+        // background work by value so nothing shared is touched off-main.
+        let pending = reconnectDiagnostics.removeValue(forKey: uuid) ?? OmiBleReconnectDiagnostics()
+        let everConnectedMain = hasEverConnected(uuid)
+        let nowMs = CheckedIntegerConversion.epochMs()
+        // The disconnect-history read, backfill and rewrite are a property-list
+        // round-trip in UserDefaults and must not block the didConnect callback.
+        diagnosticsQueue.async { [weak self] in
+            guard let self = self else { return }
+            let defaults = UserDefaults.standard
+            var reconnect = pending
+            if let start = self.healthStore.reconnectEvent(uuid) ?? (defaults.object(forKey: "ble_audio_outage_\(uuid)") as? Int64) {
+                reconnect.recordEvent(timestampMs: start, eventType: "disconnect", isManual: false)
             }
-        ) { persistPropertyListRecords(updated, forKey: key, in: defaults) }
+            let key = OmiBleManager.historyKey(uuid)
+            let history = defaults.array(forKey: key) as? [[String: Any]] ?? []
+            if let updated = reconnect.backfilledHistory(
+                history, nowMs: nowMs, hadConnection: everConnectedMain || defaults.object(forKey: "ble_audio_outage_\(uuid)") != nil,
+                timestampOf: OmiBleReconnectDiagnostics.eventTimestamp,
+                resolvedAtOf: { $0["lostAudioResolvedAt"] as? Int64 },
+                onLookupMiss: { start in
+                    self.logBle(uuid: uuid, event: "reconnect_history_lookup_miss", detail: "start=\(start)")
+                },
+                withDuration: { event, duration in
+                    var updated = event
+                    updated["timeToReconnectMs"] = duration
+                    return updated
+                }
+            ) { self.persistPropertyListRecords(updated, forKey: key, in: defaults) }
+        }
     }
 
     private func incrementReconnectionCount(uuid: String) {
