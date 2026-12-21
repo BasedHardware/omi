@@ -121,10 +121,11 @@ class SyncUploadGate {
 
   bool isFileParked(String? filePath) => _recordingWaits.isParked(RecordingWaitDeferrals.key(filePath: filePath));
 
-  /// [isFileParked] for builds: false until the signed-in owner's waits are loaded off the frame,
-  /// and [parkRevision] ticks then and on every park change.
-  bool isFileParkedLoaded(String? filePath) =>
-      _recordingWaits.loadedParked(RecordingWaitDeferrals.key(filePath: filePath)) ?? false;
+  /// [isFileParked] for builds: null (unknown) until the signed-in owner's waits are loaded off the
+  /// frame; [parkRevision] ticks then and whenever the parked set changes.
+  bool? isFileParkedLoaded(String? filePath) =>
+      _recordingWaits.loadedParked(RecordingWaitDeferrals.key(filePath: filePath));
+  bool get parksResolved => _recordingWaits.loadedParked(null) != null;
   ValueListenable<int> get parkRevision => _recordingWaits.parkRevision;
 
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {

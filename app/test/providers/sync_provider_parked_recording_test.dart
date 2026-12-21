@@ -268,6 +268,20 @@ void main() {
     });
   }
 
+  test('a direct Try Again on a parked file with a spent budget keeps the budget', () async {
+    final parked = await diskWal('audio_parked.bin');
+    final gate = newGate();
+    final provider = await launch(gate, [parked]);
+    uploadFailure = _refusal(409, {'code': 'record_capture_conflict'});
+    await provider.syncWal(parked);
+    parked.retryCount = 3;
+
+    uploadFailure = null;
+    await provider.syncWal(parked);
+    expect(parked.retryCount, 3);
+    expect(uploads.length, 1);
+  });
+
   test('negative controls: generic 409, 503 and 400 never park the file', () async {
     final generic = await diskWal('audio_generic.bin');
     final transient = await diskWal('audio_transient.bin');

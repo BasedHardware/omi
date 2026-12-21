@@ -89,6 +89,10 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   Future<void> retryNeedsAttentionWals() async => bulkRetries++;
   @override
   Future<void> retrySync() async => errorRetries++;
+  int manualSyncs = 0;
+  @override
+  Future<void> syncWalsAfterConfirmation() async => manualSyncs++;
+  void changed() => notifyListeners();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -169,9 +173,14 @@ Future<void> _answer(String file, int status, Map<String, Object?> body) async {
 var _owners = 0;
 
 Future<void> _pump(WidgetTester tester, _Sync sync,
-    {Map<String, (int, Map<String, Object?>)> answers = const {}}) async {
+    {Map<String, (int, Map<String, Object?>)> answers = const {},
+    bool autoSync = true,
+    Map<String, Object> prefs = const {},
+    VoidCallback? afterFirstFrame,
+    bool firstFrameOnly = false}) async {
   // A new owner per test: the production gate loads each owner's parks once.
-  SharedPreferences.setMockInitialValues({'autoSyncOfflineRecordings': true, 'uid': 'owner-${_owners++}'});
+  SharedPreferences.setMockInitialValues(
+      {'autoSyncOfflineRecordings': autoSync, 'uid': 'owner-${_owners++}', ...prefs});
   await SharedPreferencesUtil.init();
   SyncRateLimiter.instance.clear();
   await tester.runAsync(() async {
@@ -187,6 +196,7 @@ Future<void> _pump(WidgetTester tester, _Sync sync,
   addTearDown(device.dispose);
   addTearDown(user.dispose);
   addTearDown(sync.dispose);
+  if (afterFirstFrame != null) WidgetsBinding.instance.addPostFrameCallback((_) => afterFirstFrame());
   await tester.pumpWidget(MultiProvider(
       providers: [
         ChangeNotifierProvider<SyncProvider>.value(value: sync),
@@ -199,6 +209,7 @@ Future<void> _pump(WidgetTester tester, _Sync sync,
         theme: buildOmiTheme(),
         home: const AutoSyncPage(),
       )));
+  if (firstFrameOnly) return;
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
 }
@@ -292,13 +303,86 @@ void main() {
     testWidgets('a parked file at $tries tries next to a waiting recording: only the sibling is ready', (tester) async {
       final parked = _phone(0, 'audio_parked.bin', tries: tries);
       final waiting = _phone(30, 'audio_waiting.bin', tries: 0);
-      await _pump(tester, _Sync([parked, waiting]), answers: {'audio_parked.bin': _conflict});
+      final sync = _Sync([parked, waiting]);
+      await _pump(tester, sync, answers: {'audio_parked.bin': _conflict});
       expect(find.text(parkedLabel), findsOneWidget);
       expect(find.byKey(_headerRetry), findsNothing);
-      expect(find.text('All recordings synced'), findsNothing);
+      expect(find.text('1m ready to sync'), findsOneWidget, reason: 'only the healthy minute is ready');
+      await tester.tap(find.text('Sync'));
+      await tester.pump();
+      expect(sync.manualSyncs, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Auto-Sync off, parked at $tries tries plus a waiting recording: Sync sends the healthy one',
+        (tester) async {
+      final parked = _phone(0, 'audio_parked.bin', tries: tries);
+      final waiting = _phone(30, 'audio_waiting.bin', tries: 0);
+      final sync = _Sync([parked, waiting]);
+      await _pump(tester, sync, autoSync: false, answers: {'audio_parked.bin': _conflict});
+      expect(find.text('1m ready to sync'), findsOneWidget);
+      expect(find.byKey(const Key('offline_sync_auto_upload_off')), findsOneWidget);
+      expect(find.text(parkedLabel), findsOneWidget);
+      expect(find.byKey(_headerRetry), findsNothing);
+      await tester.tap(find.text('Sync'));
+      await tester.pump();
+      expect(sync.manualSyncs, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Auto-Sync off, sole parked file at $tries tries: no Sync and no Sync promise', (tester) async {
+      final parked = _phone(0, 'audio_parked.bin', tries: tries);
+      await _pump(tester, _Sync([parked]), autoSync: false, answers: {'audio_parked.bin': _conflict});
+      expect(find.text('Needs attention · 1 recording'), findsOneWidget);
+      _expectNoClaim();
+      expect(find.byKey(const Key('offline_sync_auto_upload_off')), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('custom transcription: Sync for the healthy recording still asks first', (tester) async {
+    final parked = _phone(0, 'audio_parked.bin', tries: 1);
+    final waiting = _phone(30, 'audio_waiting.bin', tries: 0);
+    final sync = _Sync([parked, waiting]);
+    await _pump(tester, sync,
+        autoSync: false,
+        prefs: {'customSttConfig': '{"provider":"deepgramLive"}'},
+        answers: {'audio_parked.bin': _conflict});
+    await tester.tap(find.text('Sync'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sync uses Omi transcription'), findsOneWidget);
+    expect(sync.manualSyncs, 0);
+    await tester.tap(find.text('Sync').last);
+    await tester.pumpAndSettle();
+    expect(sync.manualSyncs, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the gate loading the owner in line during the first frame still updates the page', (tester) async {
+    final parked = _phone(0, 'audio_parked.bin', tries: 1);
+    var gateRead = false;
+    await _pump(tester, _Sync([parked]),
+        answers: {'audio_parked.bin': _conflict},
+        afterFirstFrame: () => gateRead = SyncUploadGate.instance.hasActiveRecordingWaits);
+    await tester.pumpAndSettle();
+    expect(gateRead, isTrue, reason: 'the gate read the park in line after the first frame');
+    expect(find.text('Needs attention · 1 recording'), findsOneWidget);
+    _expectNoClaim();
+    expect(find.text(tryAgain), findsNothing);
+    expect(find.text(parkedLabel), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a temporary wait is not a park: the row and card keep their own state', (tester) async {
+    final waiting = _phone(0, 'audio_wait.bin', tries: 1);
+    await _pump(tester, _Sync([waiting]), answers: {
+      'audio_wait.bin': (503, {'code': 'record_capture_pending', 'retry_after_seconds': 30})
+    });
+    expect(SyncUploadGate.instance.isFileParked(waiting.filePath), isFalse);
+    expect(find.text(parkedLabel), findsNothing);
+    expect(find.textContaining('ready to sync'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('the first 409 on screen: no "tap Retry" and no Retry for the parked file', (tester) async {
     final parked = _phone(0, 'audio_parked.bin', tries: 0);
@@ -331,4 +415,58 @@ void main() {
     expect(find.text('Failed — tap Retry'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('before the parks are read, no row or card offers Try Again or Sync', (tester) async {
+    final parked = _phone(0, 'audio_parked.bin', tries: 1);
+    final healthy = _phone(30, 'audio_healthy.bin', tries: 1);
+    await _pump(tester, _Sync([parked, healthy]), answers: {'audio_parked.bin': _conflict}, firstFrameOnly: true);
+    expect(find.text(tryAgain), findsNothing);
+    expect(find.text('Sync'), findsNothing);
+    await tester.pump();
+    expect(find.text(parkedLabel), findsOneWidget);
+    expect(find.text(tryAgain), findsOneWidget, reason: 'the healthy row gets its Try Again once resolved');
+    expect(find.text('Sync'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final autoSync in [true, false]) {
+    testWidgets('a spent parked file joined to a waiting one (Auto-Sync ${autoSync ? 'on' : 'off'}): Sync sends it',
+        (tester) async {
+      final parked = _phone(0, 'audio_parked.bin', tries: walMaxAutoRetries);
+      final joined = _phone(1, 'audio_joined.bin', tries: 0);
+      final sync = _Sync([parked, joined]);
+      await _pump(tester, sync, autoSync: autoSync, answers: {'audio_parked.bin': _conflict});
+      expect(find.text('1m ready to sync'), findsOneWidget);
+      expect(find.byKey(_headerRetry), findsNothing);
+      expect(find.byKey(const Key('offline_sync_auto_upload_off')), autoSync ? findsNothing : findsOneWidget);
+      await tester.tap(find.text('Sync'));
+      await tester.pump();
+      expect(sync.manualSyncs, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final tries in [0, 1, walMaxAutoRetries]) {
+      testWidgets(
+          'parked at $tries tries, Auto-Sync ${autoSync ? 'on' : 'off'}: after the card Try Again, Sync sends the rest',
+          (tester) async {
+        final parked = _phone(0, 'audio_parked.bin', tries: tries);
+        final spent = _phone(30, 'audio_spent.bin', tries: walMaxAutoRetries);
+        final sync = _Sync([parked, spent]);
+        await _pump(tester, sync, autoSync: autoSync, answers: {'audio_parked.bin': _conflict});
+        await tester.tap(find.byKey(_headerRetry));
+        await tester.pump();
+        expect(sync.bulkRetries, 1);
+        // As the provider leaves it: the spent file has a fresh budget, the parked one keeps its own.
+        spent.retryCount = 0;
+        sync.changed();
+        await tester.pump();
+        expect(find.text('1m ready to sync'), findsOneWidget);
+        expect(find.text(parkedLabel), findsOneWidget);
+        await tester.tap(find.text('Sync'));
+        await tester.pump();
+        expect(sync.manualSyncs, 1);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 }

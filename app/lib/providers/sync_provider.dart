@@ -1298,7 +1298,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     }
     if (wal.status == WalStatus.uploadRejected) return;
     final generation = _sessionGeneration;
-    wal.prepareManualRetry();
+    if (!_uploadGate.isFileParked(wal.filePath)) wal.prepareManualRetry(); // Parked: budget kept.
     // UI Sync/Auto Sync still call syncWal for a single row, but must not
     // race a coordinator drain (or device download) on the same WAL stack.
     if (_startBackgroundSync && _isTransferSeamBusy()) {

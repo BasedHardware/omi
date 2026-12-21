@@ -170,5 +170,83 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(waits.loadedParked(key), isTrue);
     });
+
+    test('a gate read during the load still tells the build, and newer state is never overwritten', () async {
+      await saveParks('owner-race', ['a.bin']);
+      final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+      final key = RecordingWaitDeferrals.key(filePath: 'a.bin');
+      final revision = waits.parkRevision.value;
+      final tick = nextTick(waits);
+      expect(waits.loadedParked(key), isNull);
+      // The gate loads the owner in line, then the park is cleared: newer than the pending load.
+      expect(waits.hasActiveWaits, isTrue);
+      await waits.clear({key!});
+      await tick;
+      expect(waits.parkRevision.value, greaterThan(revision));
+      await Future<void>.delayed(Duration.zero);
+      expect(waits.loadedParked(key), isFalse, reason: 'the stale load never restores the cleared park');
+      expect(waits.isParked(key), isFalse);
+    });
+
+    test('the build hears the load finish even when the gate loaded the owner in line first', () async {
+      await saveParks('owner-inline', ['a.bin']);
+      final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+      final key = RecordingWaitDeferrals.key(filePath: 'a.bin');
+      final tick = nextTick(waits);
+      expect(waits.loadedParked(key), isNull);
+      expect(waits.hasActiveWaits, isTrue);
+      await tick;
+      expect(waits.loadedParked(key), isTrue);
+    });
+
+    test('a load finishing after an account switch never answers for the new account', () async {
+      await saveParks('owner-a', ['a.bin']);
+      final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+      final key = RecordingWaitDeferrals.key(filePath: 'a.bin');
+      expect(waits.loadedParked(key), isNull);
+      SharedPreferencesUtil().uid = 'owner-b';
+      expect(waits.isParked(key), isFalse, reason: 'the gate loads owner-b in line');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(waits.loadedParked(key), isFalse);
+    });
+
+    for (final size in [1, 800]) {
+      test('A to B to A with a park written between: a stale load never replaces newer state ($size saved)', () async {
+        final files = [for (var i = 0; i < size; i++) 'old_$i.bin'];
+        await saveParks('owner-a', files);
+        final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+        final fresh = RecordingWaitDeferrals.key(filePath: 'new.bin')!;
+        final tick = nextTick(waits);
+        expect(waits.loadedParked(fresh), isNull, reason: 'a cold build read starts a load of the old snapshot');
+        // In one synchronous run: the gate loads A and parks another file, loads B, and A returns.
+        final write = waits.defer({fresh}, null, park: true);
+        SharedPreferencesUtil().uid = 'owner-b';
+        expect(waits.isParked(fresh), isFalse);
+        SharedPreferencesUtil().uid = 'owner-a';
+        // The stale load (microtask, or compute for the large map) finishes now and must stand down.
+        await tick;
+        await write;
+        expect(waits.isParked(fresh), isTrue, reason: 'the gate reloads A with the newer park');
+        expect(waits.loadedParked(fresh), isTrue);
+        expect(waits.loadedParked(RecordingWaitDeferrals.key(filePath: files.last)), isTrue);
+        // A second reader built from the same preferences agrees with the live gate.
+        final reader = RecordingWaitDeferrals(DateTime.now, persist: true);
+        expect(reader.isParked(fresh), isTrue);
+      });
+    }
+
+    test('a temporary wait coming and going never ticks the park revision', () async {
+      await saveParks('owner-quiet', ['a.bin']);
+      final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+      expect(waits.isParked(RecordingWaitDeferrals.key(filePath: 'a.bin')), isTrue);
+      final revision = waits.parkRevision.value;
+      await waits.defer({'group:session-1'}, 30);
+      await waits.clear({'group:session-1'});
+      await waits.defer({RecordingWaitDeferrals.key(filePath: 'b.bin')!}, 30);
+      expect(waits.parkRevision.value, revision);
+      await waits.defer({RecordingWaitDeferrals.key(filePath: 'b.bin')!}, null, park: true);
+      expect(waits.parkRevision.value, revision + 1);
+    });
   });
 }

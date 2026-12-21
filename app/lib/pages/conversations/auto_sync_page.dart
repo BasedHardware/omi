@@ -136,7 +136,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     const SizedBox(height: 8),
                     _buildOverallStatusCard(syncProvider, syncState, ringFirmware: ringFirmware),
                     AutoUploadOffLine(
-                        wals: syncProvider.derivedWals.pendingWork,
+                        // A parked file never goes, so it never promises "Sync sends these recordings".
+                        wals: syncProvider.derivedWals.pendingWork.where((w) => !_uploadParked(w)),
                         off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
                     PhoneRecordings(syncProvider),
                     const OnDeviceChargerWaitLine(),
@@ -191,13 +192,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         .toList();
     // Backup copies of conversations the server already has are not ready to sync and never headline
     // the card (ruling David 2026-12-14); only the sync details support export counts them.
-    // A file the gate parked for good is not ready and never uploads by itself: it needs the user,
-    // and the card offers it no Sync or Retry (its row still opens the local copy).
-    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w) && !_uploadParked(w)).toList();
-    // As its row: a recording counts once every file in it is parked and none is already a failure.
-    final parked = waitingWals.where(_uploadParked).toSet();
-    final attentionCount = _pending.attentionCount +
-        (parked.isEmpty ? 0 : _pending.rows.where((r) => r.wals.every(parked.contains)).length);
+    // A file the gate parked for good never uploads by itself: it is not ready, the card offers it no
+    // Sync or Retry (its row still opens the local copy), and it never holds back Sync for the others.
+    final (:parked, :parkedCount, :otherAttention, :resolved) = _parksOf(p);
+    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w) && !parked.contains(w)).toList();
     final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     final isActive = s.isSyncing || s.isFetchingConversations;
@@ -277,11 +275,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
       }
       if (isActive) action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
-    } else if (attentionCount > 0) {
-      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(attentionCount)}';
+    } else if (otherAttention > 0) {
+      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(otherAttention + parkedCount)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files, parked files and permanent audio/lookback verdicts stay excluded.
-      if (p.retryableAttentionWals.any((w) => !_uploadParked(w))) {
+      if (resolved && p.retryableAttentionWals.any((w) => !parked.contains(w))) {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
           child: pill(l.retry, OmiColors.accent, () async {
@@ -293,7 +291,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
       subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
-      action = pill(l.sync, OmiColors.accent, startSync);
+      if (resolved) action = pill(l.sync, OmiColors.accent, startSync);
     } else if (readyWals.isNotEmpty || unlistedRingSeconds > 0) {
       final seconds = walSeconds(readyWals) + unlistedRingSeconds;
       title = seconds > 0
@@ -302,7 +300,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // Recordings kept for the owner are not in the ready amount; name them once, apart.
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
-      action = pill(l.sync, OmiColors.accent, startSync);
+      // Until this account's parks are read, no file is offered as something Sync can send.
+      if (resolved) action = pill(l.sync, OmiColors.accent, startSync);
+    } else if (parkedCount > 0) {
+      // Nothing else can go: the parked recordings are counted, with no action.
+      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(parkedCount)}';
     } else if (heldOnly) {
       // Only after every action the user can take: held audio needs nothing from them here.
       title = heldTitle;
@@ -446,9 +448,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     // A failure on a file the gate parked for good: no "tap Retry", and Retry only for other work.
     final failed = syncState.failedWal;
     final parkedFailure = failed != null && _uploadParked(failed);
-    final canRetry = !parkedFailure ||
-        syncProvider.retryableAttentionWals.any((w) => !_uploadParked(w)) ||
-        syncProvider.derivedWals.syncing.any((w) => !_uploadParked(w));
+    final unknown = failed != null && failed.status == WalStatus.miss && !SyncUploadGate.instance.parksResolved;
+    final canRetry = !unknown &&
+        (!parkedFailure ||
+            syncProvider.retryableAttentionWals.any((w) => !_uploadParked(w)) ||
+            syncProvider.derivedWals.syncing.any((w) => !_uploadParked(w)));
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -1081,12 +1085,33 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       !wal.onDeviceOnly &&
       wal.uploadRejectionReason != WalUploadRejection.tooLarge &&
       (isRetryableSyncState(wal.syncDisplayState) || wal.syncDisplayState == WalSyncDisplayState.retrying) &&
-      !_uploadParked(wal);
+      (wal.status != WalStatus.miss || SyncUploadGate.instance.isFileParkedLoaded(wal.filePath) == false);
 
   /// A typed 409 kept this file on the phone and the upload gate never sends it again, so no
-  /// Retry can move it. Reads the gate's in-memory park, no disk.
+  /// Retry can move it. Reads the gate's loaded parks, no disk; unknown until they are loaded.
   static bool _uploadParked(Wal wal) =>
-      wal.status == WalStatus.miss && SyncUploadGate.instance.isFileParkedLoaded(wal.filePath);
+      wal.status == WalStatus.miss && SyncUploadGate.instance.isFileParkedLoaded(wal.filePath) == true;
+
+  // Parked files and the counts derived from them, kept until the rows, the parks or the account change.
+  Object? _parksKey;
+  ({Set<Wal> parked, int parkedCount, int otherAttention, bool resolved}) _parks =
+      (parked: const {}, parkedCount: 0, otherAttention: 0, resolved: false);
+
+  ({Set<Wal> parked, int parkedCount, int otherAttention, bool resolved}) _parksOf(SyncProvider p) {
+    final gate = SyncUploadGate.instance;
+    final views = p.derivedWals;
+    final key = (views, views.recordingRevision, gate.parkRevision.value, SharedPreferencesUtil().uid, _pending.rows);
+    if (key == _parksKey) return _parks;
+    final resolved = gate.parksResolved;
+    final parked = resolved ? _pending.rows.expand((r) => r.wals).where(_uploadParked).toSet() : const <Wal>{};
+    // As its row: a recording counts as parked once every file in it is parked.
+    final parkedCount = parked.isEmpty ? 0 : _pending.rows.where((r) => r.wals.every(parked.contains)).length;
+    final otherAttention = parked.isEmpty
+        ? _pending.attentionCount
+        : groupRecordingBlocks(views.attention.where((w) => !parked.contains(w)).toList()).length;
+    _parksKey = resolved ? key : null;
+    return _parks = (parked: parked, parkedCount: parkedCount, otherAttention: otherAttention, resolved: resolved);
+  }
 
   /// Confirmed audio/window verdicts no upload can resolve, plus the
   /// deterministic too-large refusal. Spent budgets and other request
