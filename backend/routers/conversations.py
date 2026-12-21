@@ -1929,13 +1929,13 @@ def get_conversation_by_id(
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)
-        if conversation.get('v3_unopened'):
-            if background_tasks is not None:
-                background_tasks.add_task(v3_unopened.promote, uid, conversation)
-            else:
-                v3_unopened.promote(uid, conversation)
-            # The V3 detail widget starts its foreground stream on writing, even for completed cards.
-            conversation = {**conversation, 'tile_state': 'writing'}
+    if conversation.get('v3_unopened') and not polling and v3_unopened.opened_by(request):
+        if background_tasks is not None:
+            background_tasks.add_task(v3_unopened.promote, uid, conversation)
+        else:
+            v3_unopened.promote(uid, conversation)
+        # The V3 detail widget starts its foreground stream on writing, even for completed cards.
+        conversation = {**conversation, 'tile_state': 'writing'}
     if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
         enrichment_owed_log.note(explicit_open)
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
@@ -3857,6 +3857,8 @@ async def conversation_summary_stream(
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
     detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
     gated = conversation.get('v3_unopened') is True
+    if gated and detail_intent is None and v3_unopened.opened_by(request):
+        detail_intent = '1'
     if gated and request is not None and getattr(request, 'query_params', {}).get('status_poll') == '1':
         detail_intent = '0'
     if detail_intent == '1':
