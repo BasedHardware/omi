@@ -48,6 +48,12 @@ class RecordingWaitDeferrals {
     return _hasParked || _now().millisecondsSinceEpoch < _maxDeadlineMs;
   }
 
+  bool isParked(String? key) {
+    if (key == null) return false;
+    _loadOwner();
+    return _hasParked && _waits[_storageKey(key)]?.deadlineMs == _parked;
+  }
+
   bool isWaiting(String? key) {
     if (key == null) return false;
     _loadOwner();

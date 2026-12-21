@@ -788,9 +788,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final name = coverageWaits ? _coverageName(wal) : '';
     if (coverageWaits && coverage.isPaced(name)) return true;
     if (!recordingWaits) return false;
-    // A recovery grant can bypass a sibling's wait, never this file's own park.
+    // Daily coverage recovery bypasses transient waits, never a file's park.
+    if (coverageWaits && coverage.recoveryDue(name)) return _uploadGate.isFileParked(wal.filePath);
     if (_uploadGate.isRecordingWaiting(filePath: wal.filePath)) return true;
-    if (coverageWaits && coverage.recoveryDue(name)) return false;
     final group = recordingWaitGroupKey(wal);
     if (group == null) return false;
     if (groupWaits == null) {

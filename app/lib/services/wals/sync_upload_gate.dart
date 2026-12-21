@@ -118,6 +118,8 @@ class SyncUploadGate {
 
   bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
 
+  bool isFileParked(String? filePath) => _recordingWaits.isParked(RecordingWaitDeferrals.key(filePath: filePath));
+
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
     if (!_recordingWaits.hasActiveWaits) return false;
     return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
@@ -252,7 +254,9 @@ class SyncUploadGate {
       };
       final coverageRecovery = files.length == 1 && syncWalCoverageRecoveryDue(files.single.path);
       final attemptWaitKeys = {...fileKeys, if (!coverageRecovery && recordingKey != null) recordingKey};
-      if (attemptWaitKeys.any(_recordingWaits.isWaiting)) throw const SyncRecordingWaitException();
+      if (attemptWaitKeys.any(coverageRecovery ? _recordingWaits.isParked : _recordingWaits.isWaiting)) {
+        throw const SyncRecordingWaitException();
+      }
 
       final owner = SharedPreferencesUtil().uid;
       final attemptId = _attemptIdFactory();

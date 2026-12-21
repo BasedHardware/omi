@@ -471,7 +471,7 @@ void main() {
         null,
         30);
     final recordingWaits = RecordingWaitDeferrals(() => now);
-    await recordingWaits.defer({'group:shared'}, 90);
+    await recordingWaits.defer({'group:shared', 'wal:due.bin'}, 16 * 3600);
     final gate = SyncUploadGate(
       limiter: limiter,
       fairUseStatusLoader: () async => null,
@@ -489,6 +489,8 @@ void main() {
     );
 
     expect((await gate.upload([file], recordingGroup: 'shared')).jobId, 'recovery-receipt');
+    await recordingWaits.defer({'wal:due.bin'}, null, park: true);
+    await expectLater(gate.upload([file], recordingGroup: 'shared'), throwsA(isA<SyncRecordingWaitException>()));
     await expectLater(
       gate.upload([File('sibling.bin')], recordingGroup: 'shared'),
       throwsA(isA<SyncRecordingWaitException>()),
