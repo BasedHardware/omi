@@ -55,7 +55,7 @@ canary:
   firestoreDatabase: omi-uc1
   flagsFirestoreProject: based-hardware
   flagsFirestoreDatabase: omi-flags
-  # Load through held-manifest ahead of routing (wave_plan.py values --wave held-manifest).
+  # Load through the MCP POST wave ahead of routing (wave_plan.py values --wave mcp-read-post).
   # Loading a unit routes nothing. Only wave_plan.py plan moves URL-map
   # traffic (0 -> 10 -> 100, instant rollback 100 -> 0). Every secret is an existing
   # prod-omi-backend-secrets key; the literals match the incumbent Cloud Run services.
@@ -68,8 +68,10 @@ canary:
     - {name: ADMIN_KEY, secret: prod-omi-backend-secrets, key: ADMIN_KEY}
     - {name: GOOGLE_MAPS_API_KEY, secret: prod-omi-backend-secrets, key: GOOGLE_MAPS_API_KEY}
     - {name: ENCRYPTION_SECRET, secret: prod-omi-backend-secrets, key: ENCRYPTION_SECRET}
+    - {name: MEMORY_V3_CURSOR_SECRET, secret: prod-omi-backend-secrets, key: MEMORY_V3_CURSOR_SECRET}
     - {name: GO_BATCH_SESSION_UID_ALLOWLIST, secret: prod-omi-backend-secrets, key: GO_BATCH_SESSION_UID_ALLOWLIST}
   env:
+    - {name: APID_MCP_FALLBACK_ORIGIN, value: "https://backend-integration-hhibjajaja-uc.a.run.app"}
     - {name: ADMIN_KEY_AUTH_ENABLED, value: "true"}
     - {name: MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, value: "1683"}
     - {name: REVIEW_SURFACE_MODE, value: "on"}

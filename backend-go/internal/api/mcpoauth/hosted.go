@@ -16,22 +16,30 @@ type HostedProduct interface {
 	apix.Limiter
 }
 
-func (r *routes) hostedRPC(product HostedProduct, issuer string) {
+// nativeRead is shared by discovery, request routing and the read-only
+// execution boundary. A new registry entry stays on Python by default.
+func nativeRead(name string) bool {
+	switch name {
+	case "get_conversations", "get_conversation_by_id", "get_memories", "search_memories",
+		"get_user_profile", "get_people", "get_goals", "get_deleted_conversations", "get_screen_activity", "get_daily_summaries",
+		"search_action_items", "get_x_posts", "search_x_posts",
+		"get_chat_messages", "get_action_items", "search_transcripts", "search_conversations", "get_conversations_by_ids":
+		return true
+	}
+	return false
+}
+
+func (r *routes) hostedRPC(product HostedProduct, issuer string, fallback bool) {
 	reg, err := loadRegistry(registryGen)
 	if err != nil {
 		reg = registry{}
 	}
-	reg.Tools = slices.DeleteFunc(reg.Tools, func(t ToolSpec) bool {
-		switch t.Name {
-		case "get_conversations", "get_conversation_by_id", "get_memories", "search_memories",
-			"get_user_profile", "get_people", "get_goals", "get_deleted_conversations", "get_screen_activity", "get_daily_summaries",
-			"search_action_items", "get_x_posts", "search_x_posts",
-			"get_chat_messages", "get_action_items", "search_transcripts", "search_conversations", "get_conversations_by_ids":
-			return false
-		}
-		return true
-	})
-	reg.Instructions = "Use only the read tools listed for this credential. Follow next_cursor with the same filters. Search results describe their coverage. A partial scan does not establish absence."
+	// In routed mode discovery must retain scope-visible Python tools. Only
+	// the incumbent executes those calls, with its own admission and grants.
+	if !fallback {
+		reg.Tools = slices.DeleteFunc(reg.Tools, func(t ToolSpec) bool { return !nativeRead(t.Name) })
+		reg.Instructions = "Use only the read tools listed for this credential. Follow next_cursor with the same filters. Search results describe their coverage. A partial scan does not establish absence."
+	}
 	p := Ports{Issuer: issuer, registry: reg, Product: product, hosted: product}
 	for _, path := range []string{"/v1/mcp", "/v1/mcp/sse"} {
 		r.add("POST", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, p.rpc(path))

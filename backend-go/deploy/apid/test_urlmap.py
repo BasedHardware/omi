@@ -345,7 +345,7 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
     st = wave_plan.stages(wave_plan.wave(name))  # receipts-wait has its own stages
     for before, after in zip(st, st[1:]):
         snap = apply(snap, wave_plan.plan(snap, name, before, after,
-                                          apid_manifest=upload_manifest() if name == "sync-upload" else None))
+                                          apid_timeout_seconds=130, apid_manifest=upload_manifest() if name == "sync-upload" else None))
         assert wave_plan.current_weight(snap, name) == after
         assert apply(snap, wave_plan.plan(snap, name, after, 0))["pathMatchers"] == start["pathMatchers"]
     w = wave_plan.wave(name)
@@ -497,7 +497,7 @@ def test_every_stage_and_inverse_keeps_every_test_true():
         st = wave_plan.stages(wave_plan.wave(name))
         for before, after in zip(st, st[1:]):
             snap = apply(snap, wave_plan.plan(snap, name, before, after,
-                                              apid_manifest=upload_manifest() if name == "sync-upload" else None))
+                                              apid_timeout_seconds=130, apid_manifest=upload_manifest() if name == "sync-upload" else None))
             assert_tests_hold(snap)
             assert_tests_hold(apply(snap, wave_plan.plan(snap, name, after, 0)))
             seen += 2
@@ -1155,30 +1155,31 @@ def test_held_manifest_only_moves_exact_get_and_rolls_back_independently():
     assert apply(alone, wave_plan.plan(alone, name, 10, 0))["pathMatchers"] == start["pathMatchers"]
 
 
-def test_mcp_read_post_routes_only_explicit_known_calls_and_rolls_back_independently():
+def test_mcp_read_post_routes_plain_and_annotated_calls_and_rolls_back_independently():
     start = converted(live())
     name = "mcp-read-post"
-    headers = (("Mcp-Method", "tools/call"), ("Mcp-Name", "get_conversations"))
     assert wave_plan.current_weight(start, name) == 0
     wave = wave_plan.wave(name)
-    assert len(wave["routes"]) == 36
+    assert len(wave["routes"]) == 2
     assert any(e["name"] == e["key"] == "MEMORY_V3_CURSOR_SECRET" for e in wave["secretEnv"])
     probes = apply(start, wave_plan.plan(start, "mcp-hosted", 0, 10))
-    snap = apply(probes, wave_plan.plan(probes, name, 0, 10))
+    for seconds in (None, 30, 129):
+        with pytest.raises(ValueError, match="--apid-timeout-seconds"):
+            wave_plan.plan(probes, name, 0, 10, apid_timeout_seconds=seconds)
+    snap = apply(probes, wave_plan.plan(probes, name, 0, 10, apid_timeout_seconds=130))
+    with pytest.raises(ValueError, match="--apid-timeout-seconds"):
+        wave_plan.plan(snap, name, 10, 100)
     assert wave_plan.current_weight(snap, name) == 10
     assert wave_plan.current_weight(snap, "mcp-hosted") == 10
     for path in ("/v1/mcp", "/v1/mcp/sse"):
-        assert urlmap.resolve(api(start), "POST", path, headers) == {"service": INTEGRATION}
-        assert urlmap.resolve(api(snap), "POST", path, headers) != {"service": INTEGRATION}
-        for tool in ("get_screen_activity", "get_daily_summaries", "get_deleted_conversations",
-                     "get_goals", "search_action_items", "get_people", "get_user_profile", "get_x_posts", "search_x_posts"):
-            match = (headers[0], ("Mcp-Name", tool))
-            assert urlmap.resolve(api(snap), "POST", path, match) != {"service": INTEGRATION}
-        for other in ((), headers[:1], headers[1:], (headers[0], ("Mcp-Name", "create_memory")),
-                      (headers[0], ("Mcp-Name", "process_recent_conversations")),
-                      (("Mcp-Method", "tools/list"), headers[1])):
-            assert urlmap.resolve(api(snap), "POST", path, other) == {"service": INTEGRATION}
-    assert urlmap.resolve(api(snap), "POST", "/v1/mcp/", headers) == {"service": INTEGRATION}
+        for headers in ((), (("Mcp-Method", "tools/list"),),
+                        (("Mcp-Method", "tools/call"), ("Mcp-Name", "create_memory")),
+                        (("Mcp-Method", "tools/call"), ("Mcp-Name", "get_conversations"))):
+            assert urlmap.resolve(api(start), "POST", path, headers) == {"service": INTEGRATION}
+            assert urlmap.resolve(api(snap), "POST", path, headers) != {"service": INTEGRATION}
+        for method in ("GET", "HEAD", "OPTIONS", "DELETE", "PATCH"):
+            assert urlmap.resolve(api(snap), method, path) == urlmap.resolve(api(probes), method, path)
+    assert urlmap.resolve(api(snap), "POST", "/v1/mcp/") == {"service": INTEGRATION}
     assert apply(snap, wave_plan.plan(snap, name, 10, 0))["pathMatchers"] == probes["pathMatchers"]
     post_only = apply(snap, wave_plan.plan(snap, "mcp-hosted", 10, 0))
     assert wave_plan.current_weight(post_only, name) == 10
