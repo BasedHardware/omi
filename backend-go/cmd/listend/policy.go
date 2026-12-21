@@ -14,15 +14,16 @@ import (
 const policyPath = "/etc/listend/direct-policy.json"
 
 type directPolicy struct {
-	Version           int       `json:"version"`
-	Project           string    `json:"project"`
-	Database          string    `json:"database"`
-	Stage             string    `json:"stage"`
-	IssuedAt          time.Time `json:"issued_at"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	ProducerReconnect bool      `json:"producer_reconnect"`
-	DirectoryRouting  string    `json:"directory_routing"`
-	AccountCutover    string    `json:"account_cutover"`
+	Fresh             freshSnapshot `json:"fresh"`
+	Version           int           `json:"version"`
+	Project           string        `json:"project"`
+	Database          string        `json:"database"`
+	Stage             string        `json:"stage"`
+	IssuedAt          time.Time     `json:"issued_at"`
+	ExpiresAt         time.Time     `json:"expires_at"`
+	ProducerReconnect bool          `json:"producer_reconnect"`
+	DirectoryRouting  string        `json:"directory_routing"`
+	AccountCutover    string        `json:"account_cutover"`
 }
 
 type policyPin struct {
@@ -50,7 +51,7 @@ func loadPolicy(name string, storeProject, database string, now time.Time) (poli
 	var doc directPolicy
 	data, ok := policyBytes(name)
 	if !ok || jsonv2.Unmarshal(data, &doc, jsonv2.RejectUnknownMembers(true)) != nil ||
-		doc.Version != 1 || !doc.validAt(now) || !doc.ProducerReconnect ||
+		doc.Version != 2 || !doc.Fresh.compatible() || !doc.validAt(now) || !doc.ProducerReconnect ||
 		doc.DirectoryRouting != "off" || doc.AccountCutover != "off" ||
 		storeProject == "" || doc.Project != storeProject || database == "" || doc.Database != database ||
 		!slices.Contains([]string{"prod", "dev", "local", "offline"}, doc.Stage) ||

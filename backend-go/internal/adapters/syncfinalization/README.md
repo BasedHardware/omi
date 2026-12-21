@@ -91,6 +91,7 @@ virtual environment. Add `--write` to regenerate fixtures.
 scripts/with-firestore.sh ../backend/.venv/bin/python scripts/parity/enrichment_receipt_oracle.py
 scripts/with-firestore.sh ../backend/.venv/bin/python scripts/parity/enrichment_gateway_oracle.py
 scripts/with-firestore.sh ../backend/.venv/bin/python scripts/parity/enrichment_batch_oracle.py
+scripts/with-redis.sh scripts/with-firestore.sh ../backend/.venv/bin/python scripts/parity/enrichment_authority_oracle.py
 ```
 
 `TestEnrichmentResolvedPythonParity` compares prompt bytes and action fields.
@@ -113,8 +114,74 @@ transport and Firestore transactions. The paired HTTP oracle covers the age
 preflight, claim, source, processing, settlement and effects-only route. It
 counts empty queries and committed Home writes. Model output, meeting and
 speaker resolution, external effect implementations and telemetry are synthetic.
-On a fresh first summary without contention, the Go worker uses 11 reads and
-6 writes, v2 uses 3 and 4, and the queued effects route uses 11 and 5. The
-Python route uses 21 and 14 plus 4 and 3 at the gateway. Both total 25 reads.
-Go uses 15 writes versus 17. These exclude shared intake and retries. The
-oracles measure the eligible fixture only. No live coverage is implied.
+The older synthetic fixture totals 25 reads and 17 writes including the
+Python gateway. It omits the context readers needed for admission.
+
+### Funded mobile notes
+
+Admission is zero and the production resolver is unbound. The emulator uses
+an active, unexpired unlimited_v2 account with explicit standard cloud consent,
+English and UTC. This paid allocation needs no usage or credit lookup. The
+separate allowance probe verifies this against the Python catalog and resolver.
+Its one read is outside the HTTP budget because batch enforcement is inactive.
+
+Only first summaries with one inline, unbound mobile turn and deterministic
+relevance qualify. The resolver requires explicit serving modes, a Firebase
+name, two successful Redis misses (preferred app and meeting mapping), and
+empty meeting, integration, screen activity, speaker, task and vocabulary collections. Unsupported unpaid
+work returns its original wake. An absent photo marker needs an additional
+empty photo query. A reserved operation checks the gateway before resolving
+mutable prompt preferences or billing. Cloud consent, privacy, BYOK, source
+and owner checks still precede lookup. A cache miss requires the original
+digest and fresh authorization. Publication always rechecks funding. Temporary lookup errors retry that same operation. Neither Firebase nor Redis runs inside a
+Firestore transaction. Those services cannot share a snapshot with Firestore.
+
+`TestBatchAuthorities` checks normalized prompt bytes against the HTTP oracle
+using the Python projection model, compressed storage, and real summary,
+speaker and meeting code. The worker uses 5 reads before lookup, 12 or 13
+at claim, 6 before payment, 5 at settlement and 6 writes. Each empty collection query counts as one read.
+
+| First delivery | Go worker + v2 gateway + Python effects | Python route + gateway |
+| --- | --- | --- |
+| Explicit reminder | 28/6 + 3/4 + 10/5 = 41R/15W | 38/14 + 4/3 = 42R/17W |
+| Substantial speech, no photo marker | 29/6 + 3/4 + 11/5 = 43R/15W | 39/14 + 4/3 = 43R/17W |
+
+Totals combine emulator measurements. Firebase and model responses, task
+authentication, external effects and telemetry use fixtures. Shared intake,
+retries and writes inside downstream apps are excluded. Unpaid handback adds
+the reads already spent on evidence to the eventual Python delivery. No
+traffic share or production savings follow from these two examples.
+
+### Measuring batch summary admission
+
+Use matching windows and keep the two denominators separate. In the integration
+service, group authenticated attempts by source and path. Substitute
+`wall_seconds` and `thread_cpu_seconds` for `attempts` to compare the clocks.
+
+```promql
+sum by (source, path) (increase(omi_enrichment_obligation_route_attempts_total{service_name="backend-integration"}[24h]))
+sum by (decision) (increase(omi_go_batch_summary_sources_total{job="prod-omi-workerd"}[24h]))
+max(omi_go_batch_summary_admission_basis_points{job="prod-omi-workerd"})
+sum by (decision) (increase(omi_go_batch_summary_claims_total{job="prod-omi-workerd"}[24h]))
+```
+
+The route counts HTTP retries and final passes. A late worker can contribute
+consumer thread CPU after the HTTP response ends at `consumer_pending`.
+Thread CPU excludes child threads, preflight and platform overhead. Early
+wakes, demand parking, lease loss and deferred callbacks are separate outcomes.
+A session text source passes a metadata screen only. Neither the HTTP source
+nor the producer's first committed obligation proves a funded profile.
+Only `reserved` on a live worker claim counts a new admission. Count recovered
+attempts separately. At zero, there is no paid eligibility measurement.
+
+The shipped configuration binds no funded resolver and no cohort. A future
+binding must supply both to admit new jobs. A stable owner cohort accepts
+1–500 basis points. Zero or out-of-range values close admission. On rollback,
+return the cohort to zero while keeping the same resolver and worker alive.
+Unpaid jobs return their original wake to Python. Drain or redrive reserved
+jobs by their existing gateway key before removing the worker.
+
+On the emulator, a stale token uses two reads and no writes on either path.
+An unleased, early SQL wake before the historical cutoff yields until due
+with two reads and no writes. Python's corresponding wake takes eight reads
+and one write to rearm. Both measurements exclude the next delivery.

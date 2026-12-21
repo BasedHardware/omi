@@ -38,6 +38,12 @@ def render(values, *args, env=None):
 
 @unittest.skipUnless(shutil.which("helm"), "requires Helm")
 class Upgrade(unittest.TestCase):
+    def test_zero_direct_preserves_legacy_manifest_and_refuses_activation(self):
+        self.assertEqual(render(VALUES), render(VALUES | {"directPercent": 0}))
+        for bad in (1, 0.5, False, "0", -1, None):
+            with self.subTest(bad=bad), self.assertRaises(subprocess.CalledProcessError):
+                render(VALUES | {"directPercent": bad})
+
     def test_both_directions_through_helm_post_renderer(self):
         cases = [(VALUES | {"edgePercent": start}, mode, IMAGE, VALUES | {"edgePercent": 1 - start})
                  for start, mode in enumerate(("listend-edge-one", "listend-edge-zero"))]
@@ -138,6 +144,37 @@ class Guards(unittest.TestCase):
         rules[0]["routeAction"] = {"weightedBackendServices": []}
         with patch.object(edge, "read", return_value=json.dumps(snapshot)), self.assertRaises(ValueError):
             edge.route()
+
+    def test_image_and_edge_modes_refuse_direct_drift(self):
+        name = "LISTEND_DIRECT_PERCENT"
+        zero = {"name": name, "value": "0"}
+        edge.require_proxy({"env": [zero]})
+        edge.require_proxy({})
+        for relay in ({"envFrom": [{"configMapRef": {"name": "unknown"}}]},
+                      {"env": [zero, zero]}, {"env": [{"name": name, "valueFrom": {}}]},
+                      {"env": [{"name": name, "value": "1"}]}):
+            with self.subTest(relay=relay), self.assertRaisesRegex(ValueError, "direct admission disabled"):
+                edge.require_proxy(relay)
+        for bad in (True, 1, "0", None):
+            with patch.object(edge, "revision"), patch.object(edge, "route"), \
+                    patch.object(edge, "read", return_value=json.dumps(VALUES | {"directPercent": bad})), \
+                    patch.object(edge, "run_upgrade") as upgrade, self.assertRaisesRegex(ValueError, "direct admission"):
+                edge.change("listend-image", NEXT, 7)
+            upgrade.assert_not_called()
+
+    def test_indirect_direct_setting_refused_on_deployment_old_and_new_pods(self):
+        pod = dict(metadata=dict(uid="old"), spec=dict(containers=[dict(name="listend", image=IMAGE)]))
+        expected = {"Deployment": {"spec": {"template": deepcopy(pod)}}}
+        edge.container(pod, "listend")["envFrom"] = [{"configMapRef": {"name": "unknown"}}]
+        with patch.object(edge, "get", return_value={"spec": {"template": pod}}), self.assertRaisesRegex(
+                ValueError, "direct admission disabled"):
+            edge.check_live(expected)
+        with patch.object(edge, "get", return_value={"items": [pod]}), self.assertRaisesRegex(
+                ValueError, "direct admission disabled"):
+            edge.pod_uids({"app": "listend"})
+        with patch.object(edge, "pod_uids", return_value={"new"}), patch.object(edge, "ready_pods", return_value=[pod]), \
+                self.assertRaisesRegex(ValueError, "direct admission disabled"):
+            edge.drained({"app": "listend"}, {"old"}, IMAGE)
 
     def test_only_opposite_live_revision(self):
         for version, status in ((8, "deployed"), (7, "pending-upgrade")):
