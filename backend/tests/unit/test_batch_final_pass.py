@@ -1467,13 +1467,21 @@ def test_owner_lab_reproduce_does_not_change_default_registry(prod_shaped, monke
             for sample in metric.samples
         }
 
-    before = snapshot()
+    # Reading the registry can move it: a callback gauge that reads a counted flag adds to
+    # omi_flag_evaluations_total on every collect. Those series are the snapshot's, not the replay's.
+    first = snapshot()
+    own = {key for key, value in snapshot().items() if first.get(key) != value}
+
+    def settled():
+        return {key: value for key, value in snapshot().items() if key not in own}
+
+    before = settled()
     result = lab.reproduce(UID, prod_shaped.conversation, {}, load_prints=lambda *a, **kw: {})
     assert result['outcome'] == outcome
-    assert snapshot() == before
+    assert settled() == before
     # Restored production objects still observe future admitted invocations.
     batch.OUTCOMES.labels(lane='batch', outcome='success').inc()
-    assert snapshot() != before
+    assert settled() != before
 
 
 def test_enrichment_resolver_passes_retry_custody_to_batch(lane, retry_state):
