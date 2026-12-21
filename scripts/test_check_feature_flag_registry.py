@@ -21,6 +21,8 @@ from check_feature_flag_registry import (
     RULINGS_PATH,
     check,
     check_fast,
+    check_expiry,
+    check_record_route,
     check_go_batch_cap,
     normalize_owner,
     owner_backlog,
@@ -357,11 +359,16 @@ class RegistryFixture(unittest.TestCase):
         )
         active = self.delta_errors("2026-12-12")
         self.assertIn("review overdue beyond the 7-day grace: OTHER_ENABLED", active)
-        self.assertNotIn("EXAMPLE_ENABLED", active)
+        self.assertNotIn("review overdue beyond the 7-day grace: EXAMPLE_ENABLED", active)
+        self.assertNotIn("retire EXAMPLE_ENABLED", active)
         self.write("config/feature-flags.yaml", self.yaml([dict(row, summary="Changed ramp behavior")]))
         self.write("backend/service.py", source)
+        # While the ruling is current (on/before done_by), editing the row passes; once past done_by,
+        # the expiry ratchet fires even during the 7-day grace window.
         self.assertEqual("", self.delta_errors("2026-12-12"))
-        self.assertEqual("", self.delta_errors("2026-12-19"))
+        grace_errors = self.delta_errors("2026-12-19")
+        self.assertIn("retire EXAMPLE_ENABLED", grace_errors)
+        self.assertNotIn("overdue beyond", grace_errors)
         errors = self.delta_errors("2026-12-20")
         self.assertIn("review overdue beyond the 7-day grace: EXAMPLE_ENABLED", errors)
         self.assertIn("ramp overdue beyond the 7-day grace: EXAMPLE_ENABLED", errors)
@@ -2138,6 +2145,77 @@ class AdmissionGate(unittest.TestCase):
                 )
             ),
         )
+
+
+class StructuralFenceTests(unittest.TestCase):
+    def test_expired_rows(self):
+        row = {"key": "OLD", "review_by": "2026-12-18"}
+        extended = {"key": "EXT", "review_by": "2026-11-30", "extension": {"until": "2026-12-31"}}
+        expired_ext = {"key": "EXT_PAST", "review_by": "2026-11-30", "extension": {"until": "2026-12-19"}}
+        for before, after, fail in [
+            ([], [row], True),
+            ([row], [dict(row, owner="new")], True),
+            ([row], [row], False),
+            ([row], [], False),
+            ([], [{"key": "NEW", "delete_after": "2026-12-19"}], True),
+            ([], [dict(row, review_by="2026-12-20")], False),
+            ([extended], [dict(extended, owner="new")], False),
+            ([], [expired_ext], True),
+        ]:
+            errors = []
+            check_expiry({"flags": before}, {"flags": after}, date(2026, 12, 20), errors)
+            self.assertEqual(bool(errors), fail, after)
+            if fail:
+                self.assertIn("config/feature-flags.yaml", errors[0])
+                self.assertIn("+d", errors[0])
+        # Active ruling extends review_by; expired ruling still fails.
+        ruling_row = {"key": "LIVE_PRIVACY_LEASE", "review_by": "2026-12-10"}
+        errors = []
+        check_expiry(
+            {"flags": [ruling_row]},
+            {"flags": [dict(ruling_row, owner="new")]},
+            date(2026, 12, 21),
+            errors,
+            rulings={"LIVE_PRIVACY_LEASE": ("R-20261210-01", date(2026, 12, 24))},
+        )
+        self.assertEqual(errors, [])
+        check_expiry(
+            {"flags": [ruling_row]},
+            {"flags": [dict(ruling_row, owner="new")]},
+            date(2026, 12, 26),
+            errors,
+            rulings={"LIVE_PRIVACY_LEASE": ("R-20261210-01", date(2026, 12, 24))},
+        )
+        self.assertTrue(errors)
+        self.assertIn("LIVE_PRIVACY_LEASE", errors[0])
+
+    def test_untouched_calendar_rollover_does_not_break_unrelated_prs(self):
+        rows = {"flags": [{"key": str(i), "review_by": "2026-12-21"} for i in range(205)]}
+        errors = []
+        check_expiry(rows, rows, date(2026, 12, 22), errors)
+        self.assertEqual(errors, [])
+        # Adding one expired row on top of grandfathered debt still fails.
+        after = {"flags": [*rows["flags"], {"key": "NEW_EXPIRED", "review_by": "2026-12-21"}]}
+        check_expiry(rows, after, date(2026, 12, 22), errors)
+        self.assertTrue(errors)
+        self.assertIn("NEW_EXPIRED", errors[0])
+
+    def test_wal_route_requires_external_settlement(self):
+        root = Path(__file__).resolve().parents[1]
+        errors = []
+        check_record_route(root, errors)
+        self.assertEqual(errors, [])
+        # Before #29401 the route was on and the default-off settlement binding absent.
+        with mock.patch.object(Path, "read_text", return_value="""
+overlay:
+  cloud_run:
+    services:
+      backend-sync:
+        env:
+          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on'}
+"""):
+            check_record_route(root, errors)
+        self.assertIn("backend-sync must enable", errors[0])
 
 
 if __name__ == "__main__":

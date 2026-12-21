@@ -317,16 +317,27 @@ def deferred_route(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('entry', ['detail', 'stream'])
 @pytest.mark.parametrize(
-    'intent,poll,opens', [(None, False, False), ('0', False, False), ('1', True, False), ('1', False, True)]
+    'intent,platform,poll,opens',
+    [
+        (None, 'ios', False, False),
+        (None, 'Android', False, False),
+        ('0', None, False, False),
+        ('1', 'ios', True, False),
+        ('1', 'ios', False, True),
+        # SCA-3655 F1: only iOS/Android mark opens; any other client's read releases, so none strands a row.
+        (None, None, False, True),
+        (None, 'macos', False, True),
+        (None, 'windows', False, True),
+        (None, None, True, False),
+    ],
 )
 async def test_only_explicit_gui_detail_and_stream_promote(
-    deferred_route, strict, enqueue_summary, entry, intent, poll, opens
+    deferred_route, strict, enqueue_summary, entry, intent, platform, poll, opens
 ):
     row, prepare = deferred_route
     strict.rows[PATH] = row.copy()
-    request = SimpleNamespace(
-        headers={'X-Omi-Recording-Detail': intent}, query_params={'status_poll': '1' if poll else '0'}
-    )
+    headers = {k: v for k, v in {'X-Omi-Recording-Detail': intent, 'X-App-Platform': platform}.items() if v}
+    request = SimpleNamespace(headers=headers, query_params={'status_poll': '1' if poll else '0'})
     if entry == 'detail':
         tasks = routes.BackgroundTasks()
         detail = routes.get_conversation_by_id('c', source=None, uid='u', request=request, background_tasks=tasks)
