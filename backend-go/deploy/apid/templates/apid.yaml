@@ -247,6 +247,14 @@ spec:
             - {name: FIRESTORE_DATABASE_ID, value: {{ $canary.firestoreDatabase | quote }}}
             - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ $canary.flagsFirestoreProject | quote }}}
             - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: {{ $canary.flagsFirestoreDatabase | quote }}}
+            {{- if has "mcp-hosted" $allowlist }}
+            - name: TYPESENSE_HOST
+              valueFrom:
+                configMapKeyRef: {name: prod-omi-backend-config, key: TYPESENSE_HOST}
+            - name: TYPESENSE_API_KEY
+              valueFrom:
+                secretKeyRef: {name: prod-omi-backend-secrets, key: TYPESENSE_API_KEY}
+            {{- end }}
             {{- range $canary.secretEnv }}
             - name: {{ .name }}
               valueFrom:

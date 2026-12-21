@@ -298,7 +298,16 @@ class EnrichmentConsumer:
 
             with _beating(heartbeat, self.heartbeat_seconds, None) as lost:
                 try:
-                    enrich_settled(uid, conversation_id, language)
+                    if 'go_eager_revision' in row:
+                        enrich_settled(
+                            uid,
+                            conversation_id,
+                            language,
+                            eager_revision=row['go_eager_revision'],
+                            source_snapshot=getattr(claim, 'held_source', None),
+                        )
+                    else:
+                        enrich_settled(uid, conversation_id, language)
                 except processing_hold.ProcessingDeferred as error:
                     if error.reason == rows.FINALIZATION_OWNER_REFUSAL:
                         return Result(

@@ -127,6 +127,16 @@ class _VersionedClaim(_HeldClaim):
     held_source: DocumentSnapshot | None = dataclasses.field(default=None, repr=False, compare=False)
 
 
+def _batch_eager(row: Mapping[str, Any]) -> bool:
+    return (
+        row.get('effects_only') is True
+        and type(row.get('go_eager_version')) is int
+        and row['go_eager_version'] == row.get('version')
+        and type(row.get('go_eager_revision')) is int
+        and row['go_eager_revision'] > 0
+    )
+
+
 def _claim(
     row: Mapping[str, Any],
     row_id: str,
@@ -139,6 +149,10 @@ def _claim(
         if record_notes_eager_enabled()
         else tuple(name for name in _PAYLOAD_FIELDS if name not in {'merge_hold', 'sync_hold_requested'})
     )
+    # A merge can retain old metadata. Only the exact effects version staged
+    # with the summary may request eager work.
+    if _batch_eager(row):
+        fields = (*fields, 'go_eager_revision')
     claim = Claim(
         kind=OutboxKind.ENRICHMENT,
         row_id=row_id,
@@ -562,7 +576,7 @@ class FirestoreEnrichmentOutbox:
             stamps.clear()
             if old is None or old.get('dormant') or old.get('task_token') != wake_token:
                 return old, (Outcome.STALE, None)
-            if old.get('lease_until', 0) > now:
+            if old.get('lease_until', 0) > now or outbox.batch_notes_reserved(old):
                 return old, (Outcome.BUSY, None)
             park = None
             if not demand_enabled or old.get(held_backlog.FIELD) is True:
@@ -623,6 +637,8 @@ class FirestoreEnrichmentOutbox:
                 and not source.get('sync_merged_into')
             ):
                 # callback_source releases this durable pending pin before Python runs.
+                held_source = source_snapshot
+            if _batch_eager(row):
                 held_source = source_snapshot
             if park:
                 charged_at = max(now, time.time())
@@ -718,6 +734,18 @@ class FirestoreEnrichmentOutbox:
         # an unreadable transcript is not evidence that the summary was delivered (SCA-4178).
         retained_hold = custody_conflict or outbox.terminal_hold(reason)
         observed: dict[str, int] = {}
+
+        # The exact claim version proves both lease and producer ownership.
+        # Fall back to the normal transaction on heartbeat, edit or supersession.
+        if isinstance(claim, _VersionedClaim) and claim.payload.get('go_eager_revision') and reason == 'processed':
+            ref, written_at = claim.write_version
+            if ref == self._client().collection(outbox.COLLECTION).document(claim.row_id):
+                try:
+                    ref.delete(option=firestore.LastUpdateOption(written_at))
+                    record_queue_rows('enrichment_outbox', 'done')
+                    return True
+                except (FailedPrecondition, NotFound):
+                    pass
 
         def finish(old):
             observed.clear()

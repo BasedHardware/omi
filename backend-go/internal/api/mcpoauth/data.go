@@ -167,8 +167,7 @@ func conversationDefaults(args object, app string) {
 func (p Ports) runProduct(ctx context.Context, c apix.Call, op Operation) (Result, error) {
 	scope := p.registry.scope(op.Name)
 	if op.AppID == "" && strings.HasPrefix(scope, "memories.") {
-		principal := c.Principal()
-		allowed, err := p.Store(ctx, c, c.Tenant()).MemoryAccess(principal.RateKey, principal.Class == apix.AuthMCPOAuth, scope == "memories.write")
+		allowed, err := p.memoryAccess(ctx, c, scope == "memories.write")
 		if err != nil {
 			return Result{}, err
 		}
