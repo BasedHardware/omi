@@ -11,6 +11,7 @@ backend/docs/storing-conversations.md).
 from utils.conversations import phase_shadow
 
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
+from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import home_feed_writer, home_visibility_index, pipeline_ledger
@@ -371,7 +372,14 @@ def _merge_owner_diagnostics(payload: dict, current: dict, path=None) -> None:
         )
 
 
-def update_owner_recognition_diagnostics(uid: str, conversation_id: str, diagnostics: dict, *, firestore_client=None):
+def update_owner_recognition_diagnostics(
+    uid: str,
+    conversation_id: str,
+    diagnostics: dict,
+    *,
+    firestore_client=None,
+    live_producer: LiveProducer | None = None,
+):
     """Metadata-only terminal flush, including generations that never produced an identity map."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
@@ -382,6 +390,8 @@ def update_owner_recognition_diagnostics(uid: str, conversation_id: str, diagnos
         if not snapshot.exists:
             return False
         current = snapshot.to_dict() or {}
+        if not permits_flush(client, transaction, uid, conversation_id, current, live_producer):
+            return False
         if any(current.get(k) for k in ('deleted', 'is_locked')):
             return False
         patch = {owner_diagnostics.FIELD: diagnostics}
@@ -5481,6 +5491,7 @@ def update_conversation_segments(
     return_segments: bool = False,
     preserve_unseen: bool = False,
     live_segments: Optional[List[dict]] = None,
+    live_producer: LiveProducer | None = None,
     live_capture_reasons: Optional[Dict[str, str]] = None,
     live_capture_proofs: Optional[Dict[str, CaptureWindowProof]] = None,
     segment_update_fields: Optional[tuple[str, ...]] = None,
@@ -5529,6 +5540,8 @@ def update_conversation_segments(
         if current.get('record_projection_revision') and segment_update_fields is None:
             # The durable record owns the finalized capture. A delayed socket
             # flush cannot append its provisional twin after projection.
+            return False
+        if not permits_flush(client, transaction, uid, conversation_id, current, live_producer):
             return False
         if require_row is not None and not require_row(current):
             return False
@@ -5826,6 +5839,7 @@ def materialize_translation(
     admission_kind: str = 'live',
     reservation: TranslationReservation | None = None,
     firestore_client: Any = None,
+    live_producer: LiveProducer | None = None,
 ) -> Optional[Dict[str, Any]]:
     """Fence a display translation against the current source and merge one target."""
     if not segment_id or not source_text or not target or not translated_text:
@@ -5851,6 +5865,10 @@ def materialize_translation(
         if not getattr(snapshot, 'exists', False):
             return None
         current = snapshot.to_dict() or {}
+        if admission_kind == 'live' and not permits_flush(
+            client, transaction, uid, conversation_id, current, live_producer
+        ):
+            return None
         if is_soft_deleted(current) or current.get('is_locked'):
             return None
         segments = _decode_transcript_segments_strict(

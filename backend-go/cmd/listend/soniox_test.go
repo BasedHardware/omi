@@ -2,16 +2,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,16 +133,55 @@ func TestSonioxPythonDurableReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), python, "testdata/soniox_replay.py", project)
-	cmd.Stdin = bytes.NewReader(payload)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "testdata/soniox_replay.py", project)
+	ready, signal, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuietly(ready)
+	cmd.ExtraFiles = []*os.File{signal}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuietly(in)
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "FIRESTORE_EMULATOR_HOST=" + os.Getenv("FIRESTORE_EMULATOR_HOST"), "REDIS_TEST_ADDR=" + os.Getenv("REDIS_TEST_ADDR"), "REDIS_TEST_PASSWORD=" + os.Getenv("REDIS_TEST_PASSWORD"), "PYTHONDONTWRITEBYTECODE=1"}
-	if output, runErr := cmd.CombinedOutput(); runErr != nil {
-		t.Fatalf("Python replay: %v\n%s", runErr, output)
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	closeQuietly(signal)
+	waited := false
+	defer func() {
+		if !waited {
+			cancel()
+			if waitErr := cmd.Wait(); waitErr != nil {
+				t.Errorf("Python replay: %v\n%s", waitErr, output.String())
+			}
+		}
+	}()
+	if _, err = in.Write(append(payload, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	var ack [1]byte
+	if _, err = io.ReadFull(ready, ack[:]); err != nil || ack[0] != 'R' {
+		t.Fatal("Python setup failed")
+	}
+	session, err := store.Raw.Doc("users/python/recording_sessions/resumed").Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	predecessor, ok := session.Data()["live_producer_token"].(string)
+	if !ok || predecessor == "" {
+		t.Fatal("missing predecessor")
 	}
 	// Reverse direction: decrypt a Python-authored transcript and receipt
 	// before applying the next speaker. A restarted receiver owns no old proof.
 	cfg := docstore.Config{Project: project, Emulator: os.Getenv("FIRESTORE_EMULATOR_HOST")}
-	binding := listenlive.Binding{Owner: "python", Conversation: "resume", Recording: "resumed", Connection: "replay", Origin: now}
+	binding := listenlive.Binding{Predecessor: predecessor, Owner: "python", Conversation: "resume", Recording: "resumed", Connection: "replay", Origin: now}
 	resumed, err := listenlive.OpenReplay(t.Context(), cfg, binding, secret, clock.Fixed{T: now.Add(time.Second)}, *p.policy.SonioxReplay, p.current)
 	if err != nil {
 		t.Fatal(err)
@@ -154,9 +196,25 @@ func TestSonioxPythonDurableReplay(t *testing.T) {
 	if dup, e := resumed.Append(t.Context(), "word-1-0", batches[1][0]); e != nil || len(dup.Segments) != 0 {
 		t.Fatal("Python receipt lost")
 	}
+	if _, err = io.WriteString(in, "race\n"); err != nil {
+		t.Fatal(err)
+	}
 	delta, err := resumed.Append(t.Context(), "word-2-0", batches[2][0])
 	if err != nil || len(delta.Segments) != 2 || delta.Segments[0]["text"] != "Hello world" || delta.Segments[1]["text"] != "Nice!" {
 		t.Fatal("Python encrypted resume failed")
+	}
+	if _, err = io.WriteString(in, "takeover\n"); err != nil {
+		t.Fatal(err)
+	}
+	waited = true
+	if err = cmd.Wait(); err != nil {
+		t.Fatalf("Python replay: %v\n%s", err, output.String())
+	}
+	if err = resumed.Bind(t.Context()); !errors.Is(err, listenlive.ErrFenced) {
+		t.Fatal("stale Go predecessor accepted")
+	}
+	if _, err = resumed.Append(t.Context(), "stale", batches[3][0]); !errors.Is(err, listenlive.ErrFenced) {
+		t.Fatal("stale Go writer accepted")
 	}
 }
 
@@ -174,11 +232,22 @@ func nativeReplay(t *testing.T, store docstoretest.Bench, project, secret string
 	if _, err := user.Set(ctx, map[string]any{"data_protection_level": "enhanced", "private_cloud_sync_enabled": true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ref.Set(ctx, map[string]any{"id": "replay", "status": "in_progress", "started_at": origin, "arrival_at": origin, "data_protection_level": "enhanced", "client_processing": map[string]any{"stale": true}}); err != nil {
+	if _, err := ref.Set(ctx, map[string]any{"live_producer_version": 1, "id": "replay", "status": "in_progress", "started_at": origin, "arrival_at": origin, "data_protection_level": "enhanced", "client_processing": map[string]any{"stale": true}}); err != nil {
 		t.Fatal(err)
 	}
 	wall := &clock.Fixed{T: origin}
-	live, err := listenlive.OpenReplay(ctx, docstore.Config{Project: project, Emulator: os.Getenv("FIRESTORE_EMULATOR_HOST")}, listenlive.Binding{Owner: uid, Recording: "recording", Conversation: "replay", Connection: "replay", Origin: origin}, secret, wall, *p.policy.SonioxReplay, p.current)
+	var reads, writes atomic.Int64
+	accounting := docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
+		Write:   func(_, _, _ string) { writes.Add(1) },
+	}
+	// The SDK's environment shortcut drops interceptors. Use the same
+	// explicit emulator endpoint as docstoretest.OpenAccounted.
+	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
+	live, err := listenlive.OpenReplay(ctx, docstore.Config{Project: project, Emulator: host}, listenlive.Binding{Owner: uid, Recording: "recording", Conversation: "replay", Connection: "replay", Origin: origin}, secret, wall, *p.policy.SonioxReplay, p.current, accounting)
+	t.Setenv("FIRESTORE_EMULATOR_HOST", host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +293,16 @@ func nativeReplay(t *testing.T, store docstoretest.Bench, project, secret string
 		if len(batch) != 1 {
 			t.Fatal("unexpected callback width")
 		}
+		link := user.Collection("episode_links").Doc("replay")
+		control := user.Collection("episode_links").Doc("home_feed_control")
+		if _, err = link.Set(ctx, map[string]any{"home_dirty": false, "episode_id": "retained"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = control.Set(ctx, map[string]any{"ready": true, "generation": fmt.Sprint(i), "policy_epoch": "kept", "policy_dirty": true}); err != nil {
+			t.Fatal(err)
+		}
+		reads.Store(0)
+		writes.Store(0)
 		id := fmt.Sprintf("word-%d-0", i)
 		delta, writeErr := live.Deliver(ctx, sender, id, batch[0])
 		if writeErr != nil || len(delta.Segments) == 0 {
@@ -237,7 +316,25 @@ func nativeReplay(t *testing.T, store docstoretest.Bench, project, secret string
 		if getErr != nil {
 			t.Fatal(getErr)
 		}
-		steps = append(steps, map[string]any{"row": snap.Data(), "frame": json.RawMessage(data), "removed": delta.Removed})
+		expected := int64(3)
+		if i == 2 {
+			expected = 1
+		}
+		if reads.Load() != 7 || writes.Load() != expected {
+			t.Fatalf("step %d: %d reads, %d writes", i, reads.Load(), writes.Load())
+		}
+		receipt, e := link.Get(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		generation, e := control.Get(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if expected == 3 && (!receipt.UpdateTime.Equal(snap.UpdateTime) || !generation.UpdateTime.Equal(snap.UpdateTime)) {
+			t.Fatal("Home receipts outside transcript commit")
+		}
+		steps = append(steps, map[string]any{"replay": receipt.Data(), "home_feed_control": generation.Data(), "row": snap.Data(), "frame": json.RawMessage(data), "removed": delta.Removed})
 		if i == 1 {
 			retry, retryErr := live.Deliver(ctx, sender, id, batch[0])
 			if retryErr != nil || len(retry.Segments) != 0 {

@@ -17,7 +17,7 @@ import (
 // migration, and sync/recovery state outside this deliberately narrow writer.
 func (b Binding) supported(d row) bool {
 	origin, ok := d["started_at"].(time.Time)
-	if !ok || !origin.Equal(b.Origin) || d["id"] != b.Conversation || d["status"] != "in_progress" || d["data_protection_level"] != "enhanced" {
+	if d["live_producer_version"] != int64(1) || !ok || !origin.Equal(b.Origin) || d["id"] != b.Conversation || d["status"] != "in_progress" || d["data_protection_level"] != "enhanced" {
 		return false
 	}
 	for key, value := range d {
@@ -33,7 +33,7 @@ func (b Binding) supported(d row) bool {
 
 func (b Binding) accepts(key string, value any) bool {
 	switch key {
-	case "id", "status", "started_at", "data_protection_level", "client_processing":
+	case "live_producer_version", "id", "status", "started_at", "data_protection_level", "client_processing":
 		return true
 	case "external_data":
 		marker, ok := value.(row)
@@ -152,11 +152,7 @@ func (r *Replay) patch(d row, t *transcript, absorbed bool) (row, error) {
 	if prev, ok := d["recorded_start"].(time.Time); ok && prev.Equal(start) && !absorbed {
 		update["home_append_only"] = true
 	} else {
-		var version [16]byte
-		if _, err = rand.Read(version[:]); err != nil {
-			return nil, err
-		}
-		update["home_source_version"] = hex.EncodeToString(version[:])
+		update["home_source_version"] = newID()
 		update["home_content_invalidated"] = true
 	}
 	if absorbed {
@@ -166,6 +162,32 @@ func (r *Replay) patch(d row, t *transcript, absorbed bool) (row, error) {
 		}
 	}
 	return update, nil
+}
+
+// Python Home recognizes canonical UUID4 hex generations only.
+func newID() string {
+	var id [16]byte
+	rand.Read(id[:])
+	id[6] = id[6]&15 | 64
+	id[8] = id[8]&63 | 128
+	return hex.EncodeToString(id[:])
+}
+
+// Mirror home_feed_writer.augment_home_writes. Merge without a read so
+// unrelated episode ownership and policy fields survive this same commit.
+func (b Binding) dirtyHome(tx *docstore.Tx) error {
+	link, err := docstore.Doc("users", b.Owner, "episode_links", b.Conversation)
+	if err != nil {
+		return err
+	}
+	control, err := docstore.Doc("users", b.Owner, "episode_links", "home_feed_control")
+	if err != nil {
+		return err
+	}
+	if err = tx.Merge(link, row{"home_dirty": true}); err != nil {
+		return err
+	}
+	return tx.Merge(control, row{"ready": false, "generation": newID()})
 }
 
 // Append re-reads the binding, lease, privacy and full encrypted state on
@@ -187,7 +209,13 @@ func (r *Replay) Append(ctx context.Context, id string, word soniox.Segment) (De
 		if patchErr != nil {
 			return patchErr
 		}
-		return tx.Update(ref, patch)
+		if updateErr := tx.Update(ref, patch); updateErr != nil {
+			return updateErr
+		}
+		if patch["home_append_only"] == true {
+			return nil
+		}
+		return r.b.dirtyHome(tx)
 	})
 	if err != nil {
 		return Delta{}, err
