@@ -1290,4 +1290,4 @@ Drain procedure (configuration/deployment requires operator authorization):
 
 The page ledger and coordinator marker commit before submission. On rollback keep status and publication serving. Terminal counts and `failed_page_keys` return only failed indices to the original Python reservation. A missing reply cannot release custody. Only a completed page advances actual frame coverage. Complete sealing still requires independent proof.
 
-See [page rollout and replay tests](changes/2026-12-18-workerd-partial-pages.md) and the [Go session admission fences](changes/2026-12-04-go-session-admission-fences.md) for deletion and expired paid reservations.
+See [page rollout and replay tests](changes/2026-12-18-workerd-partial-pages.md) and the [Go session admission fences](../../../backend-go/internal/adapters/sessionstore/README.md) for deletion and expired paid reservations.
