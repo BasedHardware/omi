@@ -106,30 +106,31 @@ async def run_shaped_chat_stream(
             params['extra_body'] = {'prompt_cache_options': options}
         model = base_model.bind(**params)
         last_history: list[Any] = []
-        last_pending_calls: tuple[Any, ...] = ()
 
         async def model_turn(shape, history):
-            nonlocal last_history, last_pending_calls
+            nonlocal last_history
             last_history = list(history)
             chunks, text_parts = [], []
-            hold_unverified_recall = transcript_recall_unverified(configurable)
+            # A later chunk can request transcript evidence even if text arrived first.
+            # run_loop may stop before execute_tools, so guard both output paths here.
             async for chunk in model.astream(history):
                 chunks.append(chunk)
                 text = a.openai_content_text(getattr(chunk, 'content', ''))
                 if text:
-                    if hold_unverified_recall:
-                        text_parts.append(text)
-                        continue
-                    if not text_parts and full_response:
-                        await a.put_answer_text(callback, full_response, '\n\n')
                     text_parts.append(text)
-                    await a.put_answer_text(callback, full_response, text)
             calls = a.openai_tool_calls(chunks)
-            last_pending_calls = tuple(calls)
-            if not calls and hold_unverified_recall:
-                text_parts = [UNVERIFIED_TRANSCRIPT_ANSWER]
-                prefix = '\n\n' if full_response else ''
-                await a.put_answer_text(callback, full_response, prefix + UNVERIFIED_TRANSCRIPT_ANSWER)
+            if any(
+                call['name'] == 'search_conversations_tool'
+                and call['input'].get('transcript_query') is not None
+                for call in calls
+            ):
+                begin_transcript_recall(configurable)
+            if transcript_recall_unverified(configurable):
+                text_parts = [] if calls else [UNVERIFIED_TRANSCRIPT_ANSWER]
+            if text_parts and full_response:
+                await a.put_answer_text(callback, full_response, '\n\n')
+            for text in text_parts:
+                await a.put_answer_text(callback, full_response, text)
             assistant = {
                 'role': 'assistant',
                 'content': ''.join(text_parts),
@@ -180,17 +181,6 @@ async def run_shaped_chat_stream(
                     outcome='deadline',
                 ).inc()
                 return False
-            # Arm the transcript-recall guard for any unexecuted transcript search
-            # requested on the budget-exhausting turn (mirroring agentic.py).
-            for call in last_pending_calls:
-                call_input = call.get('input') if isinstance(call, dict) else None
-                if (
-                    isinstance(call, dict)
-                    and call.get('name') == 'search_conversations_tool'
-                    and isinstance(call_input, dict)
-                    and call_input.get('transcript_query') is not None
-                ):
-                    begin_transcript_recall(configurable)
             synth_params: dict[str, Any] = {'max_completion_tokens': BUDGET_SYNTHESIS_MAX_COMPLETION_TOKENS}
             if mount.tools:
                 synth_params['tools'] = list(mount.tools)

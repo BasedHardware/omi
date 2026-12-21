@@ -84,7 +84,11 @@ class _FakeModel:
                 idx = parent._loop_index
                 parent._loop_index += 1
                 chunk = parent.loop_turns[min(idx, len(parent.loop_turns) - 1)]
-                yield chunk
+                if isinstance(chunk, list):
+                    for part in chunk:
+                        yield part
+                else:
+                    yield chunk
 
         return _Bound()
 
@@ -209,7 +213,12 @@ async def test_turn_budget_synthesis_preserves_unverified_transcript_recall_guar
     assert ''.join(output) == UNVERIFIED_TRANSCRIPT_ANSWER
 
 
-async def test_turn_budget_synthesis_arms_recall_guard_for_unexecuted_final_transcript_call(monkeypatch):
+@pytest.mark.parametrize(('turns', 'tools', 'reason'), [(2, 10, 'turn_budget'), (5, 1, 'tool_budget')])
+@pytest.mark.parametrize('synthesis_fails', [False, True])
+async def test_pending_transcript_call_withholds_earlier_text_on_budget_stop(
+    monkeypatch, turns, tools, reason, synthesis_fails
+):
+    quote = SimpleNamespace(content='Unverified invoice quote.', tool_call_chunks=[])
     final_transcript_call = SimpleNamespace(
         content='',
         tool_call_chunks=[
@@ -222,8 +231,9 @@ async def test_turn_budget_synthesis_arms_recall_guard_for_unexecuted_final_tran
         ],
     )
     model = _FakeModel(
-        loop_turns=[_tool_call_chunk('c1', 'overview'), final_transcript_call],
+        loop_turns=[_tool_call_chunk('c1', 'overview'), [quote, final_transcript_call]],
         synth_response='Unverified quote from summary only.',
+        synth_error=RuntimeError('provider down') if synthesis_fails else None,
     )
 
     async def execute(_name, _tool_input, _registry, _configurable):
@@ -232,7 +242,7 @@ async def test_turn_budget_synthesis_arms_recall_guard_for_unexecuted_final_tran
 
     _setup_shaped_env(
         monkeypatch,
-        budget=Budget(turns=2, tool_calls=10, deadline_seconds=60.0),
+        budget=Budget(turns=turns, tool_calls=tools, deadline_seconds=60.0),
         model=model,
         execute_fn=execute,
     )
@@ -250,8 +260,15 @@ async def test_turn_budget_synthesis_arms_recall_guard_for_unexecuted_final_tran
         {'user_id': 'u-unexec-recall', 'chat_session_id': 's-unexec-recall'},
     )
 
-    assert result is None
-    assert ''.join(output) == UNVERIFIED_TRANSCRIPT_ANSWER
+    assert result == (reason if synthesis_fails else None)
+    expected = agentic.AGENT_EMPTY_ANSWER_MESSAGE if synthesis_fails else UNVERIFIED_TRANSCRIPT_ANSWER
+    assert ''.join(output) == expected
+    streamed = []
+    while not callback.queue.empty():
+        event = callback.queue.get_nowait()
+        if isinstance(event, str) and event.startswith('data: '):
+            streamed.append(event[6:])
+    assert ''.join(streamed) == expected
 
 
 async def test_turn_budget_synthesis_midstream_error_does_not_leak_partial_answer(monkeypatch):
