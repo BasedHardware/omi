@@ -9,8 +9,9 @@ Existing parks stay in place.
 
 The first eligible probe is still due at the earlier of 24 hours after the
 first server wait and capture day 28. Flutter checkpoints before prepare.
-A lost 503, missed grant, clock skew or transient storage failure therefore
-gets at most 72 hours of grace from that deadline. Redis SET NX preserves
+Unsigned retries get at most 72 hours of grace from that deadline.
+A valid grant can still arrive later. Transient failures on a signed upload
+stay retryable until the capture cutoff for an eligible record. Redis SET NX preserves
 first waits across rebundling. The earliest deadline wins. Both extended waits
 and new signed canary admissions stop when the oldest WAL file or committed
 record unit reaches 29 days, whichever comes first. This leaves a staging
@@ -26,7 +27,10 @@ pins, position conflicts, invalid grants and competing receipts cannot use
 the exception. A conversation handoff marker triggers exact bundle lookup.
 An accepted copy follows its own receipt. A distinct file can still recover
 with its own signed grant after a strict miss. A grant cannot bypass the
-cutoff, even for the first file. Exact accepted receipts still replay after it.
+cutoff for an eligible record, even for the first file. Exact accepted
+receipts still replay after it. Listing an owner does not restrict ordinary
+first-file grants outside the extension, including coalesced records,
+records with more than four units and an incomplete canonical ledger.
 Exhausted Firestore transaction retries and full owner or global capacity
 return paced 503s during grace. Failed writes keep phone custody. A confirmed
 uncovered held file stays parked. Privacy refusals and invalid originals

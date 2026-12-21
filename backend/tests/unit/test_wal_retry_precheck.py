@@ -894,15 +894,57 @@ def test_canary_admission_stops_at_oldest_capture_day_29(
     assert record_wal_capacity.sample(wal.firestore)['files'] == 0
 
 
-def test_canary_grant_cannot_reopen_elapsed_grace(poll_client, poll_redis, expired_wal):
+@pytest.mark.parametrize('listed', [False, True])
+@pytest.mark.parametrize('case', ['five_units', 'coalesced', 'unfinished_ledger', 'elapsed_grace'])
+def test_first_file_grant_survives_extension_exclusions(
+    case, listed, poll_client, poll_redis, expired_wal, monkeypatch
+):
     wal = expired_wal
-    grant = _due_grant(poll_client, poll_redis, wal)
+    _due_grant(poll_client, poll_redis, wal)
+    if not listed:
+        monkeypatch.delenv(CANARY)
+    intake_row = wal.rows['batch_pipeline_dev_intakes', 'bp_' + wal.record]
+    ledger = wal.rows['users', 'owner', 'sync_content_ledger_dev', wal.record]
+    if case == 'five_units':
+        job = wal.rows['batch_pipeline_dev_jobs', wal.segment]
+        for i in range(1, 5):
+            sid = f'{wal.segment}_{i}'
+            wal.rows['batch_pipeline_dev_jobs', sid] = dict(job, segment_id=sid, capture_at=wal.stamp + i * 60)
+            intake_row['segment_ids'].append(sid)
+        ledger['result']['total_segments'] = 5
+    elif case == 'coalesced':
+        intake_row['coalesce_group'] = 'group'
+    elif case == 'unfinished_ledger':
+        ledger['status'] = 'processing'
+    else:
+        (key,) = poll_redis.keys('sync:record_recovery_wait:*')
+        poll_redis.decrby(key, 4 * 86400)
+    assert poll_client.post(wal.url, headers=wal.headers, files=wal.files).status_code == 409
+    grant = _prepare(poll_client, wal, wal.claim)
+    assert grant
     headers = {**wal.headers, capture_manifest.RECOVERY_HEADER: grant}
+    assert poll_client.post(wal.url, headers=headers, files=wal.files).status_code == 200
+    assert wal.bucket.attempts == 1
+    assert record_wal_capacity.sample(wal.firestore)['files'] == 0
+
+
+@pytest.mark.parametrize('sibling', [False, True])
+def test_signed_transient_after_unsigned_grace_keeps_retry(sibling, poll_client, poll_redis, expired_wal):
+    wal = expired_wal
+    _due_grant(poll_client, poll_redis, wal)
     (key,) = poll_redis.keys('sync:record_recovery_wait:*')
-    poll_redis.decrby(key, 3 * 86400)
-    assert poll_client.post(wal.url, headers=headers, files=wal.files).status_code == 409
-    wal.handoff.assert_not_awaited()
+    poll_redis.decrby(key, 4 * 86400)
+    if sibling:
+        wal.rows['users', 'owner', 'conversations', 'target']['record_wal_handoff_present'] = True
+    grant = _prepare(poll_client, wal, wal.claim)
+    assert grant
+    headers = {**wal.headers, capture_manifest.RECOVERY_HEADER: grant}
+    wal.bucket.fail_at = 1
+    _wait(poll_client.post(wal.url, headers=headers, files=wal.files))
     assert not wal.bucket.rows
+    assert poll_client.post(wal.url, headers=headers, files=wal.files).status_code == 200
+    assert len(wal.bucket.rows) == 1
+    assert record_wal_capacity.sample(wal.firestore)['files'] == 0
 
 
 def test_exact_receipt_survives_canary_capture_cutoff(poll_client, poll_redis, expired_wal, monkeypatch):

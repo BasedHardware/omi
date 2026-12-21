@@ -905,16 +905,16 @@ async def _registered_record_response(
         generation = tx.check_privacy(uid, (conversation_id,))
         prior = tx.get('content', f'{uid}/{content_id}')
         if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
-            return prior, [], None, False, False, False
+            return prior, [], None, False, False
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
         coalesced = bool(intake.get('coalesce_group'))
         # Reuse the canonical receipt check for committed, same-owner units in
         # this privacy generation. It proves readiness, never these WAL bytes.
         owner_key = privacy_owner_key(uid) if consider_recovery else None
-        canary = bool(owner_key and coverage_recovery_canary(owner_key))
         can_defer = (
-            canary
+            owner_key
+            and coverage_recovery_canary(owner_key)
             and recovery_file_ids
             and row.get('record_audio_closed') is True
             and row.get('private_cloud_sync_enabled') is True
@@ -927,10 +927,10 @@ async def _registered_record_response(
             and tx.get('content', f'{uid}/{content}').get('engine') != 'go'
             and duplicate_ledger.completed_alias_status(tx, uid, conversation_id, content, intake, generation)
         )
-        return prior, jobs, _current_attestation(intake, row), coalesced, canary, bool(can_defer)
+        return prior, jobs, _current_attestation(intake, row), coalesced, bool(can_defer)
 
     try:
-        prior, jobs, attestation, coalesced, canary, can_defer = await run_blocking(db_executor, store.run, read)
+        prior, jobs, attestation, coalesced, can_defer = await run_blocking(db_executor, store.run, read)
     except BatchPrivacyBlocked:
         return _privacy_blocked()
     claims = capture_claims or {}
@@ -1072,11 +1072,11 @@ async def _registered_record_response(
         )
         if isinstance(response, _WaitResponse) and response.coverage_wait:
             response.coverage_wait_conversation = conversation_id
-            now = time()
             if (
-                oldest_capture is not None
+                not coverage_recovery
+                and oldest_capture is not None
                 and not response.handoff_held
-                and now < coverage_recovery_park_at(None, oldest_capture)
+                and time() < coverage_recovery_park_at(None, oldest_capture)
             ):
                 first = await run_blocking(
                     db_executor,
@@ -1084,23 +1084,27 @@ async def _registered_record_response(
                     client_device_id,
                     conversation_id,
                     recovery_file_ids,
-                    int(now),
+                    int(time()),
                     read_first=True,
                 )
                 # A missing observation can delay parking, never issue a grant.
                 response.awaiting_recovery = time() < coverage_recovery_park_at(first, oldest_capture)
         handoff_held = getattr(response, 'handoff_held', False)
         if coverage_recovery and getattr(response, 'coverage_wait', False) and not handoff_held:
+            # A valid grant still works after the unsigned retry window. Only
+            # extension-eligible records get the capture cutoff and paced retries.
+            if can_defer:
+                if oldest_capture is None or time() >= coverage_recovery_park_at(None, oldest_capture):
+                    return _custody_conflict()
+                response.awaiting_recovery = True
             if expired and (
-                (canary and not response.awaiting_recovery)
-                or not sibling_allowed
+                not sibling_allowed
                 or not envelope_allowed
                 or not row.get('record_audio_closed')
                 or not jobs
                 or any(job.get('state') != 'committed' for job in jobs)
             ):
-                # Exact replay already ran. A grant cannot admit a new canary
-                # original after grace or turn an unready record into a receipt.
+                # Exact replay already ran. A grant cannot turn an unready record into a receipt.
                 return _custody_conflict()
             if recovery_settle_ready:
                 try:
