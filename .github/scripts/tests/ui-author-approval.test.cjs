@@ -2401,12 +2401,21 @@ test('a complete patch changing rendered copy still needs UI approval',async () 
   assert.equal(f.comments[1].length,1);
 });
 
-test('paging bookkeeping can move from the load handler into a helper',async () => {
-  const f = plumbingFixture();
-  const old = '  _truncated = result.truncated;\n  _hasMore = !result.truncated && result.items.length >= _limit;';
-  f.files[0].patch = '@@ -1,2 +0,0 @@\n-' + old.replace('\n','\n-');
-  f.source[f.p.head.sha] = '  Widget build(BuildContext context) => Text("Day");';
-  f.source[f.p.base.sha] = old+'\n'+f.source[f.p.head.sha];
-  await run(f);
-  assert.equal(f.statuses.at(-1).state,'success');
+test('unchanged render code cannot exempt changed control state or displayed paging inputs',async () => {
+  for (const [web,old,next,render] of [
+    [false,'_hasMore = !result.truncated && result.items.length >= _limit;', '_hasMore = true;',
+      'Widget build(BuildContext context) => _hasMore ? Text("Show more") : Container();'],
+    [false,'_truncated = page.truncated;', '_truncated = false;',
+      'Widget build(BuildContext context) => _truncated ? Text("Retry") : Container();'],
+    [false,'_offset = page.length;', '_offset = 0;', 'Widget build(BuildContext context) => Text("$_offset");'],
+    [true,'const offset = page.length;', 'const offset = 0;', 'export function Page() {return <div>{offset}</div>;}'],
+  ]) {
+    const f = plumbingFixture(web);
+    f.files[0].patch = '@@ -1 +1 @@\n-'+old+'\n+'+next;
+    f.source[f.p.base.sha] = old+'\n'+render;
+    f.source[f.p.head.sha] = next+'\n'+render;
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'failure');
+    assert.equal(f.comments[1].length,1);
+  }
 });

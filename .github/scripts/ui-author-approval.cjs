@@ -1011,14 +1011,13 @@ const noScreenshots = body => (body?.match(/^UI-Evidence:/gim) || []).length ===
   && /^UI-Evidence: none(?: -- \S[^\r\n]*)?\r?$/m.test(body);
 // Positive vocabulary for paging requests and results. Rendering, copy, styling,
 // control callbacks and arbitrary new calls do not qualify.
+const SYNTAX = new Set((
+  '0 async await bool const false final function get if int late null required return super switch this true typedef var void'
+).split(' '));
 const PAGING_WORDS = new Set((
-  '0 async await bool const false final function get if int late null required return super switch this true typedef var void widget ' +
-  'ApiFailure ApiSuccess ConversationApi ConversationPageHeaders DateTime DayConversationsFetcher DayConversationsPage ' +
-  'Env Future List ServerConversation String _DayPage _advancePage _api _cursor _failedPage _fetch _fetchDayPage _hasMore ' +
-  '_limit _offset _page _pageDeadline _truncated api apiBaseUrl baseUrl cursor cursorEnabled data date dayCursor ' +
-  'dayCursorEnabled end endDate fetch fetchConversations fetchDayConversations headers includeDiscarded items key length ' +
-  'limit list more nextCursor offset ok onPageHeaders onStorageCount page pageSize rejectedRows result start startDate ' +
-  'storageCount timeout truncated value fetchPage loadPage hasMore nextOffset response request'
+  'Future List String _api _cursor _fetch _limit _offset _page api cursor cursorEnabled data end endDate fetch ' +
+  'fetchPage fetchConversations headers includeDiscarded items length limit list loadPage nextCursor nextOffset offset ' +
+  'onPageHeaders onStorageCount page pageSize request response result start startDate storageCount timeout value'
 ).split(' '));
 function pagingOnly(file, before, after, mobile) {
   if (!before || !after || typeof file.patch !== 'string' || file.previous_filename || file.status !== 'modified'
@@ -1026,14 +1025,17 @@ function pagingOnly(file, before, after, mobile) {
   const render = mobile ? /^\s*Widget\s+\w+\s*\(/m : /^(?:export\s+)?(?:default\s+)?(?:function|const)\s+[A-Z]/m;
   const start = before.search(render), end = after.search(render);
   if (start < 0 || end < 0 || before.slice(start) !== after.slice(end)) return false;
+  // A changed flag can show a control without editing the widget or JSX.
+  // Keep every identifier consumed in the render section on human review.
+  const rendered = new Set(before.slice(start).match(/\w+/g));
   const prefix = before.slice(0,start) + '\n' + after.slice(0,end);
   if (/'''|"""|\/\*|\x60|\b(?:Text|Container|Icon|Scaffold|Row|Column|Padding|SizedBox|Color|TextStyle|Alignment|showDialog|SnackBar|RichText)\s*\(/.test(prefix)
       || (!mobile && /<[A-Za-z]|<>|createElement/.test(prefix))) return false;
   return parsePatchOps(file.patch).every(({delLines,addLines}) => {
     const lines = [...delLines,...addLines].join('\n').replaceAll("''",'');
-    return /cursor|offset|fetch|storageCount|headers|page|hasMore|api\b/i.test(lines)
+    return /cursor|offset|fetch|storageCount|headers|page|api\b/i.test(lines)
       && !/[^a-zA-Z0-9_ \t\n.,:;?<>!=+&|(){}\[\]]/.test(lines)
-      && (lines.match(/\w+/g) || []).every(word => PAGING_WORDS.has(word));
+      && (lines.match(/\w+/g) || []).every(word => SYNTAX.has(word) || (PAGING_WORDS.has(word) && !rendered.has(word)));
   });
 }
 
