@@ -76,6 +76,11 @@ func (p *mcpReads) Execute(ctx context.Context, c apix.Call, op mcpoauth.Operati
 		return mcpoauth.Result{}, err
 	}
 	q.Now = time.Now()
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MEMORY_UNDECIDED_VISIBLE"))) {
+	case "0", "false", "off", "no":
+	default:
+		q.ReviewArchive = true
+	}
 	var body map[string]any
 	switch op.Name {
 	case "get_conversations":
@@ -89,5 +94,26 @@ func (p *mcpReads) Execute(ctx context.Context, c apix.Call, op mcpoauth.Operati
 	default:
 		return mcpoauth.Result{}, errors.New("unknown MCP read")
 	}
+	if err == nil {
+		if rows, ok := body["memories"].([]map[string]any); ok {
+			localizeMemoryPage(rows, q.Zone)
+		}
+	}
 	return mcpoauth.Result{Body: body}, err
+}
+
+// ParseRead validates IANA zones. Localize after filtering and ordering so
+// display time cannot change a page boundary or the cursor fingerprint.
+func localizeMemoryPage(rows []map[string]any, zone string) {
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return
+	}
+	for _, row := range rows {
+		for _, key := range []string{"source_at", "extracted_at", "created_at", "updated_at"} {
+			if stamp, ok := row[key].(time.Time); ok {
+				row[key] = stamp.In(loc)
+			}
+		}
+	}
 }

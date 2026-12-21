@@ -208,7 +208,7 @@ func TestMCPRPCConversations(t *testing.T) {
 	if strings.Contains(out, "Private transcript") || strings.Contains(out, "private-event") || !strings.Contains(out, "next_cursor") || !strings.Contains(out, "Paris") {
 		t.Fatal(out)
 	}
-	if out = f.call(f.oauth, "get_conversation_by_id", `{"conversation_id":"a"}`); !strings.Contains(out, "Private transcript") || strings.Contains(out, "never") {
+	if out = f.call(f.oauth, "get_conversation_by_id", `{"conversation_id":"a"}`); !strings.Contains(out, "Private transcript") || !strings.Contains(out, `"duration_seconds":3`) || strings.Contains(out, "never") {
 		t.Fatal(out)
 	}
 	if out = f.call(f.key, "get_conversation_by_id", `{"conversation_id":"b"}`); !strings.Contains(out, "paid_plan_required") || strings.Contains(out, "Private transcript") {
@@ -248,7 +248,7 @@ func TestMCPRPCPaging(t *testing.T) {
 		t.Fatal(first)
 	}
 	cursor := rpcCursor(t, first)
-	args := `{"conversation_id":"c","format":"segments","max_chars":%d,"cursor":%q}`
+	args := `{"conversation_id":"c","format":"segments","max_chars":%d,"cursor":%q,"offset":20}`
 	if out := f.call(f.key, tool, fmt.Sprintf(args, 4, cursor)); !strings.Contains(out, "EFGH") || strings.Contains(out, "🌍bcd") {
 		t.Fatal(out)
 	}
@@ -270,7 +270,7 @@ func TestMCPRPCMemoryPolicyAndPaging(t *testing.T) {
 	f := newRPC(t)
 	f.grant("app", "key")
 	now := time.Now().UTC()
-	for i, key := range []string{"a", "b", "hidden", "restricted", "rejected", "quarantine"} {
+	for i, key := range []string{"a", "b", "hidden", "restricted", "rejected", "quarantine", "locked"} {
 		row := rpcDoc{"memory_id": key, "uid": f.uid, "visibility": "private", "version": 1, "tier": "short_term", "status": "active",
 			"processing_state": "processed", "content": "allowed " + key, "source_state": "active", "user_asserted": true,
 			"sensitivity_labels": []string{}, "captured_at": now, "updated_at": now.Add(-time.Duration(i) * time.Second), "expires_at": now.Add(time.Hour)}
@@ -279,6 +279,8 @@ func TestMCPRPCMemoryPolicyAndPaging(t *testing.T) {
 			row["content"] = "forbidden value"
 		}
 		switch key {
+		case "locked":
+			row["promotion"] = rpcDoc{"is_locked": true}
 		case "hidden":
 			row["promotion"] = rpcDoc{"chat_deleted": true}
 		case "restricted":
@@ -302,5 +304,50 @@ func TestMCPRPCMemoryPolicyAndPaging(t *testing.T) {
 	next := f.call(f.key, "get_memories", fmt.Sprintf(`{"sort":"updated_desc","limit":1,"cursor":%q}`, rpcCursor(t, first)))
 	if !strings.Contains(next, "allowed b") || strings.Contains(next, "allowed a") {
 		t.Fatal(next)
+	}
+}
+
+func TestMCPRPCTombstoneAndProtection(t *testing.T) {
+	f := newRPC(t)
+	root := "users/" + f.uid + "/"
+	now := time.Now().UTC()
+	for i, id := range []string{"deleted", "protected", "live"} {
+		row := rpcDoc{"id": id, "created_at": now.Add(-time.Duration(i) * time.Second), "status": "completed", "discarded": false, "structured": rpcDoc{"title": "title-" + id}, "transcript_segments": []rpcDoc{{"text": "private text"}}}
+		if id == "protected" {
+			row["data_protection_level"] = "e2ee"
+		}
+		f.write(root+"conversations/"+id, row)
+	}
+	f.write(root+"deleted_conversations/deleted", rpcDoc{"deleted_at": now})
+	out := f.call(f.key, "get_conversations", `{"limit":1}`)
+	if !strings.Contains(out, "title-live") || strings.Contains(out, "title-deleted") || strings.Contains(out, "title-protected") {
+		t.Fatal(out)
+	}
+	for id, code := range map[string]string{"deleted": "not_found", "protected": "unavailable"} {
+		out = f.call(f.oauth, "get_conversation_by_id", fmt.Sprintf(`{"conversation_id":%q}`, id))
+		if !strings.Contains(out, code) || strings.Contains(out, "private text") {
+			t.Fatal(out)
+		}
+	}
+}
+
+func TestMCPRPCReviewArchive(t *testing.T) {
+	f := newRPC(t)
+	f.grant("app", "key")
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, id := range []string{"review", "archive"} {
+		f.write("users/"+f.uid+"/memory_items/"+id, rpcDoc{"memory_id": id, "uid": f.uid, "visibility": "private", "version": 1, "tier": "archive", "status": "active", "processing_state": "processed", "content": "decision " + id, "source_state": "active", "user_asserted": true, "sensitivity_labels": []string{}, "captured_at": now, "updated_at": now, "promotion": rpcDoc{"route": id}})
+	}
+	args := fmt.Sprintf(`{"updated_after":%q}`, now.Format(time.RFC3339))
+	for _, flag := range []string{"true", "off"} {
+		t.Setenv("MEMORY_UNDECIDED_VISIBLE", flag)
+		for _, out := range []string{f.call(f.key, "get_memories", args), f.call(f.key, "search_memories", `{"query":"decision"}`)} {
+			if strings.Contains(out, "decision archive") || strings.Contains(out, "isError") || strings.Contains(out, "decision review") != (flag == "true") {
+				t.Fatal(flag, out)
+			}
+			if flag == "true" && strings.Contains(out, "returned_count") && !strings.Contains(out, `"memory_tier":"short_term"`) {
+				t.Fatal(out)
+			}
+		}
 	}
 }

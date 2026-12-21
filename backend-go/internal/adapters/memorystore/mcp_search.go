@@ -159,7 +159,7 @@ func hydrateMCP(tx docstore.TenantReadTx, uid string, candidates []string, loade
 				continue
 			}
 		}
-		row, ok := mcpMemory(uid, id, raw, q.Now)
+		row, ok := mcpMemory(uid, id, raw, q)
 		if !ok {
 			continue
 		}

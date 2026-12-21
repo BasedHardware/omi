@@ -21,6 +21,7 @@ type ReadQuery struct {
 	Limit, Offset, MaxSegments, MaxChars               int
 	Categories, Fields                                 []string
 	Hidden, Summary, Participants, Activity, Sensitive bool
+	ReviewArchive                                      bool
 	Manual, Reviewed                                   *bool
 	Start, End, Updated                                *time.Time
 }
@@ -119,7 +120,12 @@ func (a *readArgs) stamp(k string) *time.Time {
 // ParseRead refuses unported views instead of returning a different projection.
 func ParseRead(op Operation) (ReadQuery, error) {
 	a := readArgs{a: op.Arguments}
-	q := ReadQuery{Zone: a.text("timezone", ""), Cursor: a.text("cursor", ""), Fields: a.list("fields"), Categories: a.list("categories"), Offset: a.number("offset", 0, 0, 100000)}
+	q := ReadQuery{Zone: a.text("timezone", ""), Cursor: a.text("cursor", ""), Fields: a.list("fields"), Categories: a.list("categories")}
+	// A detail continuation is authoritative even when a client resends
+	// its original starting offset. Lists still reject mixed pagination.
+	if op.Name != "get_conversation_by_id" || q.Cursor == "" {
+		q.Offset = a.number("offset", 0, 0, 100000)
+	}
 	if q.Zone == "" {
 		q.Zone = "UTC"
 	}

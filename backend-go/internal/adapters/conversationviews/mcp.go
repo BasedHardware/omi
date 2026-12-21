@@ -76,7 +76,7 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 	if err != nil {
 		return nil, err
 	}
-	if q.Offset+q.Limit >= 500 {
+	if q.Offset+q.Limit >= 250 {
 		return nil, mcpoauth.ReadError(400, "Use a smaller limit and page with cursor instead of offset.")
 	}
 	var result mcpDoc
@@ -109,16 +109,18 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 func mcpPage(tx docstore.TenantReadTx, scan docstore.GroupScan, q mcpoauth.ReadQuery) ([]docstore.ScanRow, mcpDoc, error) {
 	var rows []docstore.ScanRow
 	skip := q.Offset
-	for left := 500; left > 0; {
+	// Reserve one tombstone lookup per scanned candidate within the 500-read ceiling.
+	for left := 250; left > 0; {
 		scan.Limit = min(left, skip+q.Limit+1-len(rows))
 		window, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, r := range window {
-			if !listedMCP(r, q) {
-				continue
-			}
+		visible, err := visibleMCPCards(tx, window, q)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, r := range visible {
 			if skip > 0 {
 				skip--
 				continue
@@ -144,6 +146,30 @@ func mcpPage(tx docstore.TenantReadTx, scan docstore.GroupScan, q mcpoauth.ReadQ
 	return rows, nil, nil
 }
 
+// A live parent may survive an interrupted deletion. Read its tombstone
+// in the same snapshot and before counting it toward the visible offset.
+func visibleMCPCards(tx docstore.TenantReadTx, window []docstore.ScanRow, q mcpoauth.ReadQuery) ([]docstore.ScanRow, error) {
+	var ids []string
+	var candidates []docstore.ScanRow
+	for _, r := range window {
+		if listedMCP(r, q) {
+			ids = append(ids, r.Path[strings.LastIndexByte(r.Path, '/')+1:])
+			candidates = append(candidates, r)
+		}
+	}
+	markers, err := tx.GetMany("deleted_conversations", ids)
+	if err != nil {
+		return nil, err
+	}
+	out := candidates[:0]
+	for i, marker := range markers {
+		if !marker.Exists {
+			out = append(out, candidates[i])
+		}
+	}
+	return out, nil
+}
+
 func listedMCP(r docstore.ScanRow, q mcpoauth.ReadQuery) bool {
 	f := r.Fields
 	kind := mcpValue[string](f["kind"])
@@ -154,7 +180,7 @@ func listedMCP(r docstore.ScanRow, q mcpoauth.ReadQuery) bool {
 		return false
 	}
 	row, err := storedProjection(f)
-	return err == nil && !playback.Quarantined(f) && mcpVisibleRow(row, q.Now)
+	return err == nil && mcpProtection(row.Protection) && !playback.Quarantined(f) && mcpVisibleRow(row, q.Now)
 }
 
 func mcpVisibleRow(row storedDetail, now time.Time) bool {
@@ -206,7 +232,12 @@ func mcpCard(r docstore.ScanRow, zone string) (mcpDoc, error) {
 	if kind == "" {
 		kind = "conversation"
 	}
-	card["kind"] = kind
+	if slices.Contains([]string{"conversation", "media", "background", "voice_work"}, kind) {
+		card["kind"] = kind
+	}
+	if t, ok := f["summary_covers_through"].(time.Time); ok {
+		card["summary_covers_through"] = t
+	}
 	for _, k := range []string{"created_at", "started_at", "finished_at"} {
 		card[k] = f[k]
 	}
@@ -270,7 +301,7 @@ func selectMCPFields(card mcpDoc, fields []string) (mcpDoc, error) {
 			nested[name] = val
 			continue
 		}
-		if key != "summary_covers_through" {
+		if key != "summary_covers_through" && key != "kind" {
 			return nil, mcpoauth.ReadError(400, "Unknown card field: "+key)
 		}
 	}
@@ -343,11 +374,18 @@ func (s *Store) readMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.R
 	if row.ID != "" && row.ID != q.ID || !mcpVisibleRow(row, q.Now) {
 		return storedDetail{}, nil, ErrMissing
 	}
+	deleted, err := hasTombstone(tx, q.ID)
+	if err != nil {
+		return storedDetail{}, nil, err
+	}
+	if deleted {
+		return storedDetail{}, nil, ErrMissing
+	}
 	if row.Locked {
 		return storedDetail{}, nil, ErrLocked
 	}
 	if rows[0].Fields["has_transcript_corrections"] == true || !mcpProtection(row.Protection) {
-		return storedDetail{}, nil, ErrUnsupported
+		return storedDetail{}, nil, mcpoauth.ReadError(503, "This transcript is unavailable.")
 	}
 	if e = s.hydrateDetailMultipart(tx, uid, q.ID, &row, false, budget); e != nil {
 		return storedDetail{}, nil, e

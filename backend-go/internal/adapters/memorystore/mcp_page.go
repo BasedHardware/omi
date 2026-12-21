@@ -52,7 +52,7 @@ func naturalMemoryRows(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuer
 		scanned += len(page)
 		for _, r := range page {
 			id := r.Path[strings.LastIndexByte(r.Path, '/')+1:]
-			if row, ok := mcpMemory(uid, id, r.Fields, q.Now); ok && mcpMatches(q, row, r.Fields) {
+			if row, ok := mcpMemory(uid, id, r.Fields, q); ok && mcpMatches(q, row, r.Fields) {
 				rows = append(rows, row)
 			}
 		}
@@ -72,6 +72,8 @@ func naturalMemoryRows(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuer
 		return nil, mcpoauth.ReadError(503, "Memory scan incomplete. Narrow the request.")
 	}
 	out := productRow{"memories": rows, "returned_count": len(rows), "has_more": next != nil, "scanned_count": scanned, "offset": q.Offset, "limit": q.Limit, "sort": q.Sort, "include_activity": q.Activity, "include_sensitive": q.Sensitive}
+	out["more_in_window"], out["more_in_window_known"] = false, next == nil
+	out["scan_truncated"] = next != nil && len(rows) < q.Limit
 	if next != nil {
 		out["next_cursor"] = mcpoauth.ListCursor(uid, "get_memories", mcpFilters(q), next)
 	}

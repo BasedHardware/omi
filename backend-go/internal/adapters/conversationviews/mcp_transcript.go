@@ -3,6 +3,7 @@ package conversationviews
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -79,7 +80,10 @@ func (s *Store) mcpTranscript(uid string, row storedDetail, card mcpDoc, q mcpoa
 	if pos.Offset > len(segments) || pos.Offset == len(segments) && pos.Char != 0 {
 		return nil, mcpoauth.ReadError(400, "Invalid transcript offset")
 	}
-	speakers := mcpSpeakers(segments, card, q.Participants)
+	if segments != nil {
+		card["duration_seconds"] = mcpDuration(row, segments)
+	}
+	speakers := mcpSpeakers(segments, card, q.Participants && segments != nil)
 	var next any
 	if !q.Summary {
 		page, end, e := mcpSlice(segments, speakers, q, pos)
@@ -251,4 +255,32 @@ func (s *Store) mcpContinuation(row storedDetail, end transcriptPosition, aad []
 		return nil, e
 	}
 	return string(sealed), nil
+}
+
+func mcpDuration(row storedDetail, segments []mcpDoc) any {
+	span := -1.0
+	for _, seg := range segments {
+		start, okStart := mcpSeconds(seg["start"])
+		end, okEnd := mcpSeconds(seg["end"])
+		if okStart && okEnd && end >= start && strings.TrimSpace(mcpValue[string](seg["text"])) != "" {
+			span = max(span, end)
+		}
+	}
+	if span >= 0 {
+		return math.RoundToEven(span)
+	}
+	if row.StartedAt != nil && row.FinishedAt != nil {
+		return math.RoundToEven(max(0, row.FinishedAt.Sub(*row.StartedAt).Seconds()))
+	}
+	return nil
+}
+
+func mcpSeconds(v any) (float64, bool) {
+	switch value := v.(type) {
+	case int64:
+		return float64(value), true
+	case float64:
+		return value, !math.IsNaN(value) && !math.IsInf(value, 0)
+	}
+	return 0, false
 }
