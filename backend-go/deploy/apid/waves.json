@@ -706,6 +706,7 @@
         {"name": "GO_BATCH_SESSION_UID_ALLOWLIST", "secret": "prod-omi-backend-secrets", "key": "GO_BATCH_SESSION_UID_ALLOWLIST"}
       ],
       "env": [
+        {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"},
         {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},

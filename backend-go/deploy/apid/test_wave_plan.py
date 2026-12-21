@@ -169,15 +169,14 @@ def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weig
     upload = wave_plan.values("sync-upload")
     assert "synchttp-upload" not in before["allowlist"]
     assert upload["allowlist"] == [*before["allowlist"], "synchttp-upload"]
-    expected = wave_plan.values("mcp-hosted")
-    assert expected == {**upload, "allowlist": [*upload["allowlist"], "mcp-hosted"]}
+    hosted = wave_plan.values("mcp-hosted")
+    origin = {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"}
+    assert hosted == {**upload, "allowlist": [*upload["allowlist"], "mcp-hosted"], "env": [origin, *upload["env"]]}
     held = wave_plan.values("held-manifest")
-    assert held == {**expected, "allowlist": [*expected["allowlist"], "synchttp-held-manifest"]}
+    assert held == {**hosted, "allowlist": [*hosted["allowlist"], "synchttp-held-manifest"]}
     expected = wave_plan.values("mcp-read-post")
     assert expected["allowlist"] == held["allowlist"]
-    assert expected["env"][0] == {"name": "APID_MCP_FALLBACK_ORIGIN",
-                                 "value": "https://backend-integration-hhibjajaja-uc.a.run.app"}
-    assert expected["env"][1:] == held["env"]
+    assert expected["env"] == held["env"]
     cursor = {"name": "MEMORY_V3_CURSOR_SECRET", "secret": "prod-omi-backend-secrets", "key": "MEMORY_V3_CURSOR_SECRET"}
     assert expected["secretEnv"].count(cursor) == 1
     assert [e for e in expected["secretEnv"] if e != cursor] == held["secretEnv"]
