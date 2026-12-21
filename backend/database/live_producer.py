@@ -43,9 +43,15 @@ class LiveProducer:
             )
         )
 
-    def bound(self, session: dict) -> bool:
+    def bound(self, session: dict[str, object]) -> bool:
+        uid = session.get('uid')
+        cid = session.get('conversation_id')
+        rid = session.get('recording_session_id')
         return (
-            self.matches(session.get('uid'), session.get('conversation_id'), session.get('recording_session_id'))
+            isinstance(uid, str)
+            and isinstance(cid, str)
+            and isinstance(rid, str)
+            and self.matches(uid, cid, rid)
             and session.get('lifecycle_phase') == 'in_progress'
             and 'listen_producer_token' not in session
             and type(session.get('schema_version')) is int
