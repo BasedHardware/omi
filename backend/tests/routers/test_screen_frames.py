@@ -711,8 +711,8 @@ def _ordered_pass(deps, monkeypatch, *, build):
     fake_conversations_db, _fake_users_db, _fake_redis_db = deps
     fake_conversations_db.get_conversation.return_value = _live_meeting(ConversationStatus.in_progress.value)
     order = []
-    fake_conversations_db.mark_conversation_screen_frames_adjudicated.side_effect = lambda *a, **k: order.append(
-        "stamp"
+    fake_conversations_db.mark_conversation_screen_frames_adjudicated.side_effect = lambda *a, **k: (
+        order.append("stamp") or datetime(2026, 1, 1, tzinfo=timezone.utc)
     )
 
     def persist(*_args):
@@ -758,3 +758,18 @@ def test_a_response_failure_after_persistence_still_leaves_the_pass_marked(_stub
         screen_frames_mod.adjudicate_screen_frames(_request(candidates=[]), background_tasks=BackgroundTasks(), uid=UID)
 
     assert order == ["persist", "stamp", "respond"]
+
+
+def test_a_conversation_deleted_during_the_pass_is_not_marked_or_answered(_stub_admission_dependencies, monkeypatch):
+    """The marker write refuses a deleted parent; the route must not answer as if the pass landed."""
+    order = _ordered_pass(_stub_admission_dependencies, monkeypatch, build=lambda: screen_frames_mod.EMPTY_FRAME_SET)
+    fake_conversations_db = _stub_admission_dependencies[0]
+    fake_conversations_db.mark_conversation_screen_frames_adjudicated.side_effect = lambda *a, **k: (
+        order.append("stamp") or None
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        screen_frames_mod.adjudicate_screen_frames(_request(candidates=[]), background_tasks=BackgroundTasks(), uid=UID)
+
+    assert exc_info.value.status_code == 404
+    assert order == ["persist", "stamp"]

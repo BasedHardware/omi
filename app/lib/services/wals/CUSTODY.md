@@ -271,7 +271,7 @@ retention applies (ruling David 2026-11-29):
   copies also stay through the server recovery window. Playback leases, exports, live receipts,
   user holds, local results and shared basenames block removal. True, absent or unreadable
   restores legacy behavior. Neither switch restores bytes already deleted.
-  The SQLite sweep uses the confirmation index and checks the generation under the ledger
+  The SQLite sweep uses the confirmation index and checks the generation under the SQLite
   writer lock. It needs no directory walk. After unlink the row keeps its metadata with
   `file_path=null` and `audio_reclaimed=true`. On interruption a later eligible sweep can
   finish a missing file. An unexplained missing path still blocks the orphan census.
@@ -280,9 +280,16 @@ retention applies (ruling David 2026-11-29):
   clamped, and anything malformed keeps the defaults.
 - **Cost.** Retention runs after the ready gate, never before it. Sizes come from the index
   (`storageTotalBytes`, else the codec rate). A file is statted only when the cap or low disk is in
-  play, and then only for rows the age rule keeps. Deletes run in one batch: one reference census,
-  concurrent batches of 32 with a yield between them, one list rebuild and one index save. 20k rows
-  take a few seconds of file I/O (`local_audio_retention_test`).
+  play, and then only for rows the age rule keeps. With SQLite, retention and account purge send
+  the writer a snapshot of warm names and keys. It counts these and all other stored paths once,
+  including other owners, then releases at most 25 rows per request. The ledger checks leases
+  and pending writes before dispatch. A changed memory snapshot permits up to three recounts.
+  A changed SQLite generation stops the batch before unlink. Only acknowledged rows leave the
+  ledger in the ordinary delta save. Missing files can be completed on retry.
+- **Cleanup rollback.** A cached true for `wal_worker_mutations_off` restores the previous
+  retention and account deletion paths. Missing or unreadable values keep worker cleanup on.
+  The JSON store retains its original deletion path. This switch changes where cleanup runs
+  and leaves all retention windows and account ownership rules intact.
 - **Uploads with speech and no recovered text** keep their synced phone audio for 60 days after
   server confirmation under either age policy. A positive job verdict protects all member WALs.
   Under the recent-audio cap or low disk, those copies are evicted after other eligible copies.
@@ -439,11 +446,13 @@ both go there; the server erases a legacy upload's cap holds.
 HTTP 503 `record_capture_pending` asks the app to retain the submitted WALs.
 The upload gate applies the response body's `retry_after_seconds` to that recording,
 using the WAL upload group (conversation, session, batch family, location).
-The body can defer that recording for up to 30 minutes. Local backoff and the
-legacy Retry-After header fallback stay bounded to five minutes. WALs without a session
-ID are paced by the submitted file names. The wait survives an app restart for
-the signed-in account. Automatic and single-file
-uploads both respect it. A compatible server can include an exact-bundle
+Each refused file uses the larger of Retry-After and the body hint, doubling
+on repeated refusals up to 24 hours. The signed-in account's waits survive
+restart. A fresh 503 at least 72 hours after the first refusal parks only the
+submitted file. A typed privacy, BYOK or record custody conflict (409) parks it
+immediately. Parking blocks automatic and manual posts while leaving the audio
+pending on disk. The account limiter still takes precedence for manual retries.
+Daily coverage recovery can bypass transient waits but never a park. A compatible server can include an exact-bundle
 coverage ticket. The phone checkpoints the first wait and next due time per
 account and sealed filename and digest. On the next due pass it sends a
 metadata-only PUT when the bundle still matches, and defers the multipart

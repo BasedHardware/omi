@@ -6,6 +6,7 @@
 // device/account switches were the recurring capture-corruption incidents. The
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/capture_speaker_assignment.dart';
@@ -411,7 +412,7 @@ class CaptureController extends ChangeNotifier
 
   /// One closure per controller, so an unpark clears only the hold this controller installed.
   late final bool Function() _parkedUplinkBacklogHold = _parkHoldsHistoricalUploads;
-  late final void Function(String deviceId) _ringCustodyListener = _onRingCustodyProgress;
+  late final void Function() _removeRingCustodyListeners;
   bool _ringCustodyCheckQueued = false;
   _NativeParkRetryKey? _nativeParkRetryKey;
 
@@ -799,6 +800,10 @@ class CaptureController extends ChangeNotifier
     if (state == AppLifecycleState.paused) _lockedPark.appPaused();
     if (!_appSuspended) {
       _appSuspended = true;
+      if (LockedParkV2.enabled) {
+        _metrics.setAppActive(false);
+        if (_recordingDevice != null) _syncContinuityWatch();
+      }
       _syncCalendarGapTimer();
       _deferInProgressConversationRefresh();
     }
@@ -806,7 +811,11 @@ class CaptureController extends ChangeNotifier
 
   void onAppResumed() {
     if (_captureControllerDisposed) return;
-    _appSuspended = false;
+    if (_appSuspended) {
+      _appSuspended = false;
+      _metrics.setAppActive(true);
+      if (_recordingDevice != null) _syncContinuityWatch();
+    }
     _lockedPark.appResumed();
     _syncCalendarGapTimer();
     _resumeInProgressConversationRefresh();
@@ -2099,7 +2108,8 @@ class CaptureController extends ChangeNotifier
     if (refusal != null) _localPreview.preview?.clientRefused(refusal.wireName, midSession: false);
     _localPreview.language = language;
 
-    if (_fenceUplinkForSync()) return null;
+    // A connect admitted in front can outlive the debounce while STT or preview flags load.
+    if (_fenceUplinkForSync() || (LockedParkV2.enabled && _lockedPark.holdsUplink())) return null;
     final socket = await openConversationSocket(
       codec: codec,
       sampleRate: sampleRate,
@@ -2640,6 +2650,7 @@ class CaptureController extends ChangeNotifier
     _startMetricsTracking();
     _bleBytesStream = lifetime.takeSubscription(_bleBytesStream, subscription);
     _observePendantSubscription();
+    if (_appSuspended) _syncContinuityWatch();
     notifyListeners();
     return true;
   }
@@ -2939,6 +2950,7 @@ class CaptureController extends ChangeNotifier
       final installed = _bleBytesStream;
       if (installed != null && !identical(installed, priorBytesStream)) {
         _bleBytesStream = null;
+        if (_appSuspended) _syncContinuityWatch();
         CaptureIntervals.active?.listen(_preferences.uid, false);
         await installed.cancel();
       }
@@ -3320,6 +3332,9 @@ class CaptureController extends ChangeNotifier
     _metrics.stop();
   }
 
+  @visibleForTesting
+  bool get metricsSamplingForTesting => _metrics.isSampling;
+
   /// Triggers a metrics calculation for testing.
   /// This allows verifying that notifyListeners is gated by _metricsNotifyEnabled.
   @visibleForTesting
@@ -3405,7 +3420,7 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
     _lockedPark.close();
-    PendantRingCustody.shared.removeProgressListener(_ringCustodyListener);
+    _removeRingCustodyListeners();
     final coordinator = RecordingTransferCoordinator.instance;
     if (identical(coordinator.holdsBacklogForParkedUplink, _parkedUplinkBacklogHold)) {
       coordinator.holdsBacklogForParkedUplink = null;

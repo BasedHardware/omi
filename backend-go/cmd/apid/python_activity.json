@@ -130,6 +130,15 @@
 {"method": "GET", "path": "/v1/messaging/links", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/x/connection-status", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/x/posts", "python": "served", "records": "get_current_user_uid"}
+{"method": "DELETE", "path": "/v1/mcp", "python": "served", "records": null}
+{"method": "DELETE", "path": "/v1/mcp/sse", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/mcp", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/mcp/chat/wait", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/mcp/sse", "python": "served", "records": null}
+{"method": "HEAD", "path": "/v1/mcp", "python": "served", "records": null}
+{"method": "HEAD", "path": "/v1/mcp/sse", "python": "served", "records": null}
+{"method": "POST", "path": "/v1/mcp", "python": "served", "records": null}
+{"method": "POST", "path": "/v1/mcp/sse", "python": "served", "records": null}
 {"method": "GET", "path": "/.well-known/oauth-authorization-server", "python": "served", "records": null}
 {"method": "GET", "path": "/.well-known/oauth-protected-resource", "python": "served", "records": null}
 {"method": "GET", "path": "/.well-known/oauth-protected-resource/v1/mcp", "python": "served", "records": null}
@@ -179,6 +188,7 @@
 {"method": "POST", "path": "/v1/candidates/{candidate_id}/reject", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/staged-tasks/migrate", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/staged-tasks/migrate-conversation-items", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v2/sync-local-files/held-audio", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
 {"method": "POST", "path": "/v2/sync-local-files/receipts/wait", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v2/sync-local-files/{job_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/sync-local-files", "python": "served", "records": "get_current_user_uid"}

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "SQLite now handles recording cleanup in bounded batches. Retention and account deletion keep their existing policies."
+}

@@ -732,3 +732,24 @@ def test_disabled_unattached_upload_and_authenticated_recovery(monkeypatch):
     # Enabled recovery of legacy metadata has neither a bind nor a disabled candidate.
     assert store.recover_result(work, token) == (uri, payload)
     assert candidates('recover') == recover + 1
+
+
+@pytest.mark.parametrize('revoke', ['register', 'before', 'during'])
+def test_handback_manifest_rechecks_generation_around_upload(revoke):
+    store, client, state = setup()
+
+    def register(work, uri, kind, context, **kwargs):
+        assert context is None
+        if revoke == 'register':
+            raise PermissionError('privacy revoked')
+        registered = state.context
+        if revoke == 'before':
+            state.context = ProtectionContext('enhanced', 1)
+        return registered
+
+    store.register_artifact = register
+    client.after_upload = lambda: setattr(state, 'context', ProtectionContext('enhanced', 1))
+    with pytest.raises(PermissionError):
+        store.stage_audio(item(), b'manifest', record_origin=True, handback=True)
+    assert not client.objects
+    assert client.uploads == int(revoke == 'during')

@@ -450,6 +450,8 @@ class RingStorageSyncImpl implements RingStorageSync {
 
   PendantRingCustody _custody = PendantRingCustody.shared;
 
+  bool get liveTailOnly => _device != null && _wals.isEmpty && _custody.liveTailOnly(_device!.id);
+
   @visibleForTesting
   set testCustody(PendantRingCustody custody) => _custody = custody;
 

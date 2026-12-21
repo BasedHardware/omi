@@ -11,17 +11,18 @@ class RecordingWaitDeferrals {
   RecordingWaitDeferrals(this._now, {bool persist = false}) : _prefs = persist ? SharedPreferencesUtil() : null;
 
   static const defaultWaitSeconds = 30;
-  static const _maxLocalWaitSeconds = 300;
   static const maxServerWaitSeconds = 1800;
-  static const _maxBaseSeconds = 240; // Leave room for jitter even at the cap.
-  static const _streakRetention = Duration(minutes: 30);
+  static const _maxBaseSeconds = 24 * 60 * 60;
+  static const _parkAfter = Duration(hours: 72);
+  static const _parked = -1;
   static const _prefKey = 'recordingCustodyWaitsV2';
 
   final DateTime Function() _now;
   final SharedPreferencesUtil? _prefs;
   final _random = Random();
-  final Map<String, ({int deadlineMs, int baseSeconds})> _waits = {};
+  final Map<String, ({int deadlineMs, int baseSeconds, int firstMs})> _waits = {};
   int _maxDeadlineMs = 0;
+  bool _hasParked = false;
   String? _owner;
 
   static final _storageKeys = <String, String>{};
@@ -44,7 +45,13 @@ class RecordingWaitDeferrals {
 
   bool get hasActiveWaits {
     _loadOwner();
-    return _waits.isNotEmpty && _now().millisecondsSinceEpoch < _maxDeadlineMs;
+    return _hasParked || _now().millisecondsSinceEpoch < _maxDeadlineMs;
+  }
+
+  bool isParked(String? key) {
+    if (key == null) return false;
+    _loadOwner();
+    return _hasParked && _waits[_storageKey(key)]?.deadlineMs == _parked;
   }
 
   bool isWaiting(String? key) {
@@ -52,27 +59,31 @@ class RecordingWaitDeferrals {
     _loadOwner();
     if (_waits.isEmpty) return false;
     final now = _now().millisecondsSinceEpoch;
-    if (now >= _maxDeadlineMs) return false;
-    final wait = _waits[_storageKey(key)];
-    return wait != null && wait.deadlineMs > now && _validDeadline(wait.deadlineMs, wait.baseSeconds, now);
+    if (!_hasParked && now >= _maxDeadlineMs) return false;
+    final deadline = _waits[_storageKey(key)]?.deadlineMs;
+    return deadline != null && (deadline == _parked || deadline > now && deadline - now <= _maxBaseSeconds * 1000);
   }
 
-  Future<void> defer(Set<String> keys, int? retryAfterSeconds, {int? recordingWaitSeconds}) async {
+  /// Only a fresh refusal after 72 hours parks a file. Time spent offline
+  /// alone must never strand a WAL. A group hold never parks unsent siblings.
+  Future<void> defer(Set<String> keys, int? retryAfterSeconds, {int? recordingWaitSeconds, bool park = false}) async {
     if (keys.isEmpty) return;
     _loadOwner();
     final now = _now().millisecondsSinceEpoch;
-    _waits.removeWhere((_, wait) => !_validDeadline(wait.deadlineMs, wait.baseSeconds, now));
-    final seconds = recordingWaitSeconds ?? retryAfterSeconds;
-    final hintLimit = recordingWaitSeconds != null ? maxServerWaitSeconds : _maxLocalWaitSeconds;
-    final hint = (seconds == null || seconds <= 0) ? defaultWaitSeconds : min(seconds, hintLimit);
-    final storageKeys = keys.map(_storageKey).toList();
-    final previousBase = storageKeys.fold(0, (base, key) => max(base, _waits[key]?.baseSeconds ?? 0));
-    final base = max(hint, min(_maxBaseSeconds, previousBase * 2));
-    // A long server hint is already above the local backoff and jitter window.
-    final jitter = min(max(_maxLocalWaitSeconds, hint) - base, max(1, base ~/ 4));
-    final deadline = now + (base + _random.nextInt(jitter + 1)) * 1000;
-    for (final key in storageKeys) {
-      _waits[key] = (deadlineMs: deadline, baseSeconds: base);
+    final seconds = max(retryAfterSeconds ?? 0, recordingWaitSeconds ?? 0);
+    final hint = seconds <= 0 ? defaultWaitSeconds : min(seconds, _maxBaseSeconds);
+    for (final key in keys) {
+      final id = _storageKey(key);
+      final previous = _waits[id];
+      final first = min(now, previous?.firstMs ?? now);
+      final base = min(_maxBaseSeconds, max(hint, (previous?.baseSeconds ?? 0) * 2));
+      final jitter = base >= maxServerWaitSeconds ? 0 : min(_maxBaseSeconds - base, base ~/ 4);
+      final parked = !key.startsWith('group:') && (park || now - first >= _parkAfter.inMilliseconds);
+      _waits[id] = (
+        deadlineMs: parked ? _parked : now + (base + _random.nextInt(jitter + 1)) * 1000,
+        baseSeconds: base,
+        firstMs: first,
+      );
     }
     _recomputeMaxDeadline();
     await _save();
@@ -98,10 +109,10 @@ class RecordingWaitDeferrals {
       if (wait.deadlineMs > maxDeadline) maxDeadline = wait.deadlineMs;
     }
     _maxDeadlineMs = maxDeadline;
+    _hasParked = _waits.values.any((wait) => wait.deadlineMs == _parked);
   }
 
-  bool _validDeadline(int deadline, int base, int now) =>
-      deadline >= now - _streakRetention.inMilliseconds && deadline - now <= max(_maxLocalWaitSeconds, base) * 1000;
+  String _ownerKey(String owner) => '$_prefKey.${_storageKey(owner)}';
 
   void _loadOwner() {
     final prefs = _prefs;
@@ -111,8 +122,10 @@ class RecordingWaitDeferrals {
     _owner = owner;
     _waits.clear();
     _maxDeadlineMs = 0;
+    _hasParked = false;
     if (owner.isEmpty) return;
-    final raw = prefs.getString(_prefKey);
+    final saved = prefs.getString(_ownerKey(owner));
+    final raw = saved.isEmpty ? prefs.getString(_prefKey) : saved;
     if (raw.isEmpty) return;
     try {
       final decoded = jsonDecode(raw);
@@ -122,11 +135,17 @@ class RecordingWaitDeferrals {
       final now = _now().millisecondsSinceEpoch;
       for (final entry in waits.entries) {
         final value = entry.value;
-        if (value is List && value.length == 2 && value[0] is int && value[1] is int) {
+        if (value is List && (value.length == 2 || value.length == 3) && value.every((v) => v is int)) {
           final deadline = value[0] as int;
           final base = value[1] as int;
-          if (base > 0 && base <= maxServerWaitSeconds && _validDeadline(deadline, base, now)) {
-            _waits[entry.key] = (deadlineMs: deadline, baseSeconds: base);
+          final first = value.length == 3 ? value[2] as int : now;
+          if (base > 0 &&
+              base <= _maxBaseSeconds &&
+              first > 0 &&
+              first <= now &&
+              (deadline == _parked || deadline > 0 && deadline - now <= _maxBaseSeconds * 1000)) {
+            _waits[entry.key] = (deadlineMs: deadline, baseSeconds: base, firstMs: first);
+            if (deadline == _parked) _hasParked = true;
             if (deadline > _maxDeadlineMs) _maxDeadlineMs = deadline;
           }
         }
@@ -142,11 +161,12 @@ class RecordingWaitDeferrals {
     if (prefs == null || owner == null || owner.isEmpty) return;
     try {
       await prefs.saveString(
-        _prefKey,
+        _ownerKey(owner),
         jsonEncode({
           'owner': owner,
           'waits': {
-            for (final entry in _waits.entries) entry.key: [entry.value.deadlineMs, entry.value.baseSeconds]
+            for (final entry in _waits.entries)
+              entry.key: [entry.value.deadlineMs, entry.value.baseSeconds, entry.value.firstMs]
           },
         }),
       );

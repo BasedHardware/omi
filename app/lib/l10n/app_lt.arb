@@ -4707,6 +4707,10 @@
     "playManageSubscription": "Tvarkyti prenumeratą",
     "playBilledByGoogle": "Mokestis per Google Play",
     "playPurchasePending": "Mokėjimas laukia. Omi Pro prasidės, kai Google Play jį patvirtins.",
+    "playRestoreOtherSignIn": "„Omi Pro“ yra kitoje paskyroje. Prisijunkite prie paskyros, su kuria pirkote, arba kreipkitės į pagalbos tarnybą.",
+    "playRestoreUnavailable": "Nepavyko patvirtinti pirkimo. Bandykite dar kartą arba kreipkitės į pagalbos tarnybą.",
+    "playRestoreSwitch": "Keisti paskyrą",
+    "playRestoreSupport": "Susisiekti su pagalba",
     "playPurchaseOtherAccount": "Šis Google Play pirkinys priklauso kitai Omi paskyrai.",
     "playPurchaseNotConfirmed": "Pirkinio dar nepavyko patvirtinti. Bandysime dar kartą automatiškai.",
     "playRenewalTerms": "Automatiškai atnaujinama nurodyta kaina, kol atšauksite. Tvarkykite ar atšaukite bet kada Google Play.",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "Šis pasiūlymas nebeprieinamas.",
     "shopifyClaimInvalid": "Ši nuoroda negalioja. Originalią nuorodą rasite užsakymo el. laiške.",
     "shopifyClaimFailed": "Nepavyko panaudoti Omi Pro. Bandykite dar kartą.",
-    "shopifyClaimSuccess": "Omi Pro aktyvus iki {date}."
+    "shopifyClaimSuccess": "Omi Pro aktyvus iki {date}.",
+    "playRestoreOtherSignInTitle": "Radome jūsų Omi Pro",
+    "playRestoreUnavailableTitle": "Atkūrimas nebuvo baigtas"
 }

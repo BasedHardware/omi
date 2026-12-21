@@ -507,6 +507,9 @@ private struct ChatFirstMemoryHubHost: View {
         destinationRawValue = MemoryHubDestination.conversations.rawValue
         navigation.open(conversation: conversation, destination: .memories)
       },
+      onOpenActivityConversation: { conversation in
+        Task { await navigation.openSpineConversation(conversation) }
+      },
       initialConversation: navigation.pendingConversation ?? captureRepository.selectedCapture,
       initialCaptureMomentTimestamp: captureMoment,
       onCaptureFocusResolved: acknowledgeCaptureFocus,

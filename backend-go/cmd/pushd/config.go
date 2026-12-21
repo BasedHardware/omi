@@ -17,7 +17,8 @@ type config struct {
 	addr string
 	// mode is "shadow" or "serve". serve starts only when every port has a production
 	// adapter and its gates pass (adapters.go checkServe); README.md has the gate.
-	mode string
+	mode       string
+	mirrorOnly bool
 	// maxSessions bounds concurrent sockets; excess sockets are accepted and closed 1013.
 	maxSessions int
 	// maxFrameBytes bounds one inbound WebSocket message (read limit).
@@ -65,9 +66,15 @@ func readConfig(lookup lookupEnv) (config, error) {
 		cfg.mode = v
 	}
 	switch cfg.mode {
+	case "mirror":
+		// Reuse every shadow adapter gate. Only the authenticated mirror route is mounted.
+		cfg.mode, cfg.mirrorOnly = modeShadow, true
+		if strings.TrimSpace(string(cfg.sharedSecret)) == "" {
+			return config{}, errors.New("mirror needs PUSHER_SHARED_SECRET")
+		}
 	case modeShadow, modeServe:
 	default:
-		return config{}, fmt.Errorf("PUSHD_MODE must be %q or %q", modeShadow, modeServe)
+		return config{}, fmt.Errorf("PUSHD_MODE must be mirror, %q or %q", modeShadow, modeServe)
 	}
 	var err error
 	if cfg.maxSessions, err = intEnv(lookup, "PUSHD_MAX_SESSIONS", cfg.maxSessions, 1); err != nil {
@@ -78,6 +85,9 @@ func readConfig(lookup lookupEnv) (config, error) {
 	// serve is also refused when maxSessions sockets could exceed the pod's memory.
 	if cfg.adapters, err = readAdapterConfig(lookup, cfg.mode, cfg.maxSessions); err != nil {
 		return config{}, err
+	}
+	if cfg.mirrorOnly && cfg.adapters.settings != adapterLive {
+		return config{}, errors.New("mirror needs live private-cloud settings")
 	}
 	frame, err := intEnv(lookup, "PUSHD_MAX_FRAME_BYTES", int(cfg.maxFrameBytes), 1024)
 	if err != nil {

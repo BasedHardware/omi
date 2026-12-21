@@ -153,6 +153,7 @@ _stubs = [
     'google.cloud.firestore_v1.base_document',
     'google.cloud.firestore_v1.document',
     'google.cloud.firestore_v1.base_query',  # database.omi_flags (sync intake reads the tail-priority rule)
+    'google.cloud.firestore_v1.query_profile',  # database.batch_census_export imports ExplainOptions
     'langchain_core',
     'langchain_core.callbacks',
     'langchain_core.language_models',

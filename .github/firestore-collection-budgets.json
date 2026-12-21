@@ -326,6 +326,17 @@
       "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7386 reads and 1383 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
       "reviewed": "2026-12-03",
       "writes_per_unit_budget": 1383
+    },
+    {
+      "collection": "selfheal_pilot_runs",
+      "owner": "Goal: Pipeline / SCA-6701",
+      "unit": "one scheduled conversation-selfheal pilot invocation",
+      "reads_per_unit_budget": 6000,
+      "reads_per_day_budget": 500000,
+      "basis": "planning-bound",
+      "source": "backend/services/selfheal_pilot.py: one invocation reads at most 5,000 cohort rows, admits at most 10 rows, and performs state/row reservation transactions; preparation renews one state lease per 2,000 scanned conversations (at most 750 for the 1.5M scan ceiling). Planning uses the documented 15-minute operator schedule (96 invocations/day), up to 5,000 rows per invocation until admission/readback settles, and rounds 480,000 row reads/day plus state transactions to 500,000. The cohort itself is one-time and capped at 5,000; no production read or schedule is added by this PR.",
+      "retention": "Retain aggregate run state to prevent a second cohort. Account erasure removes each owned manifest row and nested cost events. No TTL cleanup.",
+      "reviewed": "2026-12-17"
     }
   ],
   "dynamic": [

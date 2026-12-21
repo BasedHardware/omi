@@ -362,6 +362,17 @@ def apply_repair(store, plan, approved_digest, storage_client, artifacts):
                     or disposition(fresh, entry['proof']) != action
                 ):
                     raise RepairRefused('state_changed')
+                # The row hash cannot see storage: an upload that landed after the
+                # pre-check leaves the document unchanged, so list again here.
+                if action == 'delete_empty':
+                    try:
+                        late = list_audio_chunks(
+                            uid, cid, max_count=1, require_archive=True, include_raw=True, client=storage_client
+                        )
+                    except TimeoutError:
+                        late = True  # More than one object exceeds the one-object budget.
+                    if late:
+                        raise RepairRefused('state_changed')
                 return tx
 
             if action == 'delete_empty':

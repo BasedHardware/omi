@@ -479,8 +479,9 @@ def rules() -> list[dict]:
         mute_time_intervals=['omi-tier-silent'],
     )
     rendered.append(snapshot_blind)
-    # Join both operands to the same completed pass. An ungrouped count
-    # can't subtract from a labeled gauge. Missing inputs must reach Alerting.
+    # Join both operands to the same completed pass, then use max to drop
+    # replica labels before subtracting the unlabeled count. A missing
+    # registry must reach Grafana's Alerting state, never a zero fallback.
     newest = f'topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds{CENSUS})'
     # A partial export can have a current clock without a usable stock.
     # publish() retains a failed stock's previous readings on the same
@@ -496,7 +497,7 @@ def rules() -> list[dict]:
         _blind_rule(
             BLIND_UID,
             'Batch stuck-state census is missing stocks',
-            f'sum((omi_batch_pipeline_census_registered_stocks{CENSUS} > 0) and {newest}) '
+            f'max((omi_batch_pipeline_census_registered_stocks{CENSUS} > 0) and {newest}) '
             f'- count(count by (machine, state) ({complete}))',
             'One or more registered stocks has no fresh observation; its count and age are unmeasured.',
         )

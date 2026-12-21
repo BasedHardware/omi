@@ -1,7 +1,8 @@
 """Daily MCP activity rollup: one PostHog snapshot per uid/client/UTC day (SCA-3665).
 
-``MCP Tool Use Succeeded`` sends one PostHog event per successful call
-(about 71k a day, 80% from a few always-on streams). The Omi TV MCP
+The server no longer emits ``MCP Tool Use Succeeded`` (one PostHog event per
+successful call, about 71k a day, 80% from a few always-on streams); historical
+rows remain, and this rollup is the record. The Omi TV MCP
 DAU/WAU/MAU only needs, per uid/client/UTC day, the qualifying call count and
 the cadence statistics ``web/admin/lib/wall-mcp.ts`` uses to exclude
 unattended streams. This module keeps those statistics in Redis and emits a
@@ -12,8 +13,7 @@ reader stays exact for complete days and at most one flush behind for today.
 Writes per successful call: one atomic Lua call on the key's hash, its TTL and
 the day's dirty set. ``plan_tier`` is passed in by the caller from the plan the
 daily-cap admission already resolved; this module never reads a subscription. Kill switch: ``MCP_DAILY_ROLLUP_ENABLED`` (on unless set
-to a false value). Every failure is fail-open; the raw per-call event is
-emitted independently and never depends on Redis.
+to a false value). Every failure is fail-open.
 """
 
 from __future__ import annotations

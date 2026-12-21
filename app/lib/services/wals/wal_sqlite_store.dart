@@ -608,6 +608,15 @@ class WalSqliteStore {
     });
   }
 
+  /// Paths outside a cleanup's memory snapshot. Include every owner and
+  /// resident status, even rows committed by another engine after load.
+  Iterable<String> unloadedFilePaths(List<String> shadow) {
+    final (where, args) = _notExcluded(shadow);
+    return _db
+        .select('SELECT file_path FROM wals WHERE file_path IS NOT NULL$where', args)
+        .map((row) => row['file_path'] as String);
+  }
+
   /// Cold rows naming each of [basenames] (keyed by [walStoredFileKey] with [foldCase]), counted per name.
   /// [exclude] row keys (rows the caller already holds) do not count.
   Map<String, int> coldFileReferences(int coldBefore, Set<String> basenames,

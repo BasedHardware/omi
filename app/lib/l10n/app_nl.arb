@@ -4707,6 +4707,10 @@
     "playManageSubscription": "Abonnement beheren",
     "playBilledByGoogle": "Gefactureerd via Google Play",
     "playPurchasePending": "Je betaling is in behandeling. Omi Pro start zodra Google Play die bevestigt.",
+    "playRestoreOtherSignIn": "Je Omi Pro staat op een ander account. Log in met het account waarmee je het hebt gekocht of neem contact op met support.",
+    "playRestoreUnavailable": "We konden je aankoop niet verifiëren. Probeer het opnieuw of neem contact op met support.",
+    "playRestoreSwitch": "Van account wisselen",
+    "playRestoreSupport": "Contact opnemen met support",
     "playPurchaseOtherAccount": "Deze Google Play-aankoop hoort bij een ander Omi-account.",
     "playPurchaseNotConfirmed": "We konden je aankoop nog niet bevestigen. We proberen het automatisch opnieuw.",
     "playRenewalTerms": "Wordt automatisch verlengd tegen de getoonde prijs tot je opzegt. Beheer of zeg op wanneer je wilt in Google Play.",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "Dit aanbod is niet meer beschikbaar.",
     "shopifyClaimInvalid": "Deze link is ongeldig. Kijk in je bestel-e-mail voor de originele link.",
     "shopifyClaimFailed": "Het activeren van Omi Pro is niet gelukt. Probeer het opnieuw.",
-    "shopifyClaimSuccess": "Omi Pro is actief tot {date}."
+    "shopifyClaimSuccess": "Omi Pro is actief tot {date}.",
+    "playRestoreOtherSignInTitle": "We hebben je Omi Pro gevonden",
+    "playRestoreUnavailableTitle": "Herstellen is niet voltooid"
 }

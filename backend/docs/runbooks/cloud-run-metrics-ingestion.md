@@ -166,8 +166,11 @@ and record the incident separately. A definition match cannot prove delivery.
 
 For `omi-census-stocks-blind`, keep the unmuted critical human page, 30s wait,
 5m grouping and 4h repeat. The accepted same-pass count correction changes
-input A only. Keep `$A > 0` for 15m and Alerting on missing input. Verify
-the stocks page with an independent human delivery receipt.
+input A only. Check that `max` removes replica labels after selecting the
+newest pass. With 61 registered stocks, 59 complete readings must return 2
+and 61 must return 0. A missing registry, snapshot or all readings must
+produce NoData. Keep `$A > 0` for 15m and Alerting on NoData. Verify the
+stocks page with an independent human delivery receipt.
 
 Both worker deployments and Cloud Run `backend-integration` had
 `BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off` on Dec 19. The promotion scan

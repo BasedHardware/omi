@@ -139,7 +139,6 @@ surfaces:
   - utils/sync/minimal_redrive.py::feature:sync_redrive_title
   - utils/llm/conversation_processing.py::feature:conv_structure
   - utils/llm/conversation_processing.py::feature:conv_app_result
-  - utils/llm/conversation_processing.py::feature:conv_app_select
   - utils/llm/conversation_processing.py::feature:daily_summary
   - utils/llm/followup.py::feature:followup
   - utils/llm/goals.py::feature:goals
@@ -148,11 +147,9 @@ surfaces:
   - utils/llm/openglass.py::feature:openglass
   - utils/llm/persona.py::feature:<dynamic>
   - utils/llm/persona.py::feature:persona_clone
-  - utils/llm/proactive_notification.py::feature:proactive_notification
   - utils/llm/wake_word_adjudication.py::feature:wake_word_adjudication
   - utils/llm/working_observations.py::feature:memory_l1
   - utils/memory/canonical_consolidation.py::feature:memory_l2
-  - utils/retrieval/graph.py::feature:chat_graph
   - utils/screen_frames/judge.py::feature:<dynamic>
   - utils/translation_core/providers.py::feature:translation
   - utils/llm/clients.py::host:openrouter.ai
@@ -401,7 +398,6 @@ surfaces:
   fallback_on_deny: none_unwired
   call_sites:
   - utils/llm/memories.py::feature:memories
-  - utils/llm/memories.py::feature:learnings
   - utils/llm/memories.py::feature:memory_category
   current_provider_model: openai/gpt-x-luna memories feature
   request_shape: return-only memory-log JSON (memories + profile)
@@ -633,7 +629,6 @@ surfaces:
   fallback_on_deny: none_unwired
   call_sites:
   - utils/llm/external_integrations.py::feature:external_structure
-  - utils/llm/external_integrations.py::feature:daily_summary_simple
   - utils/llm/external_integrations.py::feature:daily_summary
   - utils/conversations/v3/daily_synthesis.py::feature:daily_summary
   current_provider_model: get_llm('external_structure') / daily_summary*

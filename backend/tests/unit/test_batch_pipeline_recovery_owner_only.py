@@ -274,3 +274,49 @@ async def test_owner_scope_with_no_priority_defers_owed_discovery_to_periodic_pa
     )
     projector.start_followups.assert_not_awaited()
     projector.sweep.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_periodic_pass_drains_pending_followup_queued_while_targeted_slots_were_full(monkeypatch):
+    """A row queued in ``pending`` (e.g. a closing retry) while targeted wakes hold every slot
+    must not stay stranded in memory once those targeted tasks exit and Firestore has no rows left."""
+    projector = projector_for(ResultLog())
+    runner = projection_followup.ProjectionFollowups(projector)
+    projector.followups = runner
+    runner.candidates = Mock(side_effect=AssertionError('queued pending row should launch without discovery'))
+    monkeypatch.setattr(projection_followup, 'MAX_FOLLOWUPS', 1)
+    release = asyncio.Event()
+    started = []
+
+    async def run(segment, *, source=None):
+        started.append((segment, source))
+        if source == 'targeted':
+            await release.wait()
+
+    monkeypatch.setattr(runner, 'run', run)
+    service = Serving(MemoryStore(), projector=projector)
+    service._maintain = Mock()
+    try:
+        await projector.start_followups(['targeted-unit'], discover=False)
+        assert list(runner.tasks) == ['targeted-unit']
+        assert runner.relaunch('retry-unit') is True
+        assert list(runner.pending) == ['retry-unit']
+        release.set()
+        while runner.tasks:
+            await asyncio.gather(*list(runner.tasks.values()))
+        # Targeted completion kept owner-scoped isolation and left the queued retry in pending.
+        assert list(runner.pending) == ['retry-unit']
+        assert not runner.tasks
+        # The next periodic sweep sees no async rows in Firestore, yet still drains the queued retry.
+        await service.reconcile_async(periodic=True)
+        while runner.tasks:
+            await asyncio.gather(*list(runner.tasks.values()))
+        assert started == [('targeted-unit', 'targeted'), ('retry-unit', projection_followup.RETRIED)]
+        assert not runner.pending and not runner.targeted_pending and not runner.owed
+        assert not projector.owes_followups
+    finally:
+        release.set()
+        tasks = list(runner.tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

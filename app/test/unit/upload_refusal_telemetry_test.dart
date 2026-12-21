@@ -165,7 +165,7 @@ void main() {
       fail('the upload was not refused');
     }
 
-    test('a 409 the app has no branch for carries the code, and nothing else about it changes', () async {
+    test('a privacy 409 retains local audio and carries the server code', () async {
       status = 409;
       body = '{"code":"sync_batch_privacy_blocked","detail":"Capture is unavailable for server processing"}';
       headers = {'Retry-After': '60'};
@@ -173,10 +173,24 @@ void main() {
       expect(error.statusCode, 409);
       expect(error.serverCode, 'sync_batch_privacy_blocked');
       expect(error.message, 'Upload failed unexpectedly');
-      expect(error.reasonCode, isNull);
+      expect(error.reasonCode, 'retain_local_audio');
       expect(error.retryAfterSeconds, isNull, reason: 'a 4xx Retry-After is not read');
       expect(error.recordingWaitSeconds, isNull);
       expect(error.toString(), isNot(contains('Capture is unavailable')));
+    });
+
+    test('409 retention is limited to permanent custody conflicts', () async {
+      status = 409;
+      for (final code in [
+        'record_capture_conflict',
+        'record_capture_byok_conflict',
+        'record_capture_privacy_blocked'
+      ]) {
+        body = '{"code":"$code"}';
+        expect((await refusal()).reasonCode, 'retain_local_audio');
+      }
+      body = '{"code":"sync_repair_bundle_changed"}';
+      expect((await refusal()).reasonCode, isNull);
     });
 
     test('a code outside the list is dropped', () async {

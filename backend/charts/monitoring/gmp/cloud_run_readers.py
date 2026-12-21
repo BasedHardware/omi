@@ -53,6 +53,17 @@ def census():
             metric('state_oldest_age_seconds', -1, **labels),
         ]
 
+    # SCA-10164: the labeled registry and the unlabeled count must produce
+    # one deficit. Use the actual GMP selectors and require all three fields.
+    registry = [metric('snapshot_timestamp_seconds', 900), metric('registered_stocks', 61)]
+    for fresh, deficit in [(59, 2), (61, 0)]:
+        yield {
+            'name': f'61 registered, {fresh} fresh',
+            'input_series': registry + [row for i in range(fresh) for row in readings(f's{i}')],
+            'promql_expr_test': [check(query(STOCKS), deficit)],
+            'alert_rule_test': [page(STOCKS, '14m'), page(STOCKS, '15m', {} if deficit else None)],
+        }
+
     base = [metric('snapshot_timestamp_seconds', 900), metric('registered_stocks', 2)] + readings('committed')
     second = readings('ready_runnable')
     other = [metric('snapshot_timestamp_seconds', 800, 'b')] + readings('ready_runnable', 'b')
@@ -65,6 +76,8 @@ def census():
         ('retained from preceding pass', base + readings('ready_runnable', clock=300), 1),
         ('expired at 1800s', base + readings('ready_runnable', clock=0), 1),
         ('missing registry', base[:1] + base[2:], None),
+        ('missing snapshot', base[1:] + second, None),
+        ('no stock readings', registry, None),
         ('silent publisher', [], None),
     ]:
         case = {'name': name, 'input_series': rows, 'promql_expr_test': [check(query(STOCKS), value)]}

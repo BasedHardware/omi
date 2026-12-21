@@ -4707,6 +4707,10 @@
     "playManageSubscription": "Управление на абонамента",
     "playBilledByGoogle": "Таксува се чрез Google Play",
     "playPurchasePending": "Плащането чака. Omi Pro започва, щом Google Play го потвърди.",
+    "playRestoreOtherSignIn": "Вашият Omi Pro е в друг акаунт. Влезте с акаунта, с който сте го купили, или се свържете с поддръжката.",
+    "playRestoreUnavailable": "Не успяхме да потвърдим покупката. Опитайте пак или се свържете с поддръжката.",
+    "playRestoreSwitch": "Смяна на акаунт",
+    "playRestoreSupport": "Свържете се с поддръжката",
     "playPurchaseOtherAccount": "Тази покупка в Google Play принадлежи на друг акаунт в Omi.",
     "playPurchaseNotConfirmed": "Не успяхме да потвърдим покупката. Ще опитаме отново автоматично.",
     "playRenewalTerms": "Подновява се автоматично на показаната цена, докато не го откажете. Управлявайте или отказвайте по всяко време в Google Play.",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "Тази оферта вече не е налична.",
     "shopifyClaimInvalid": "Тази връзка е невалидна. Проверете имейла с поръчката за оригиналната връзка.",
     "shopifyClaimFailed": "Неуспешно активиране на Omi Pro. Моля, опитайте отново.",
-    "shopifyClaimSuccess": "Omi Pro е активен до {date}."
+    "shopifyClaimSuccess": "Omi Pro е активен до {date}.",
+    "playRestoreOtherSignInTitle": "Намерихме вашия Omi Pro",
+    "playRestoreUnavailableTitle": "Възстановяването не завърши"
 }

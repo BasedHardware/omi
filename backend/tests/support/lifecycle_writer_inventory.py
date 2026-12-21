@@ -99,7 +99,7 @@ FIELD_SITES = {
     # Go admission returns the released sync receipt after the workerd accepts the upload.
     'utils/batch_pipeline/go_session_intake.py': [
         (
-            'admit_session_upload',
+            'queued_response',
             'status',
             "'queued'",
             ('job_id', 'lane', 'poll_after_ms', 'status', 'total_files', 'total_segments'),
@@ -592,12 +592,13 @@ FIELD_SITES = {
             ('record_transcription_empty',),
         )
     ],
-    # Home visibility defaults and response metadata only; no lifecycle writes.
+    # The compact card and its age classifier project a waiting End as processing.
+    # Both maps are read-only and leave the stored conversation untouched.
     'database/home_feed.py': [
         (
             'feed.project',
             'status',
-            "row.get('home_status') or 'completed'",
+            "status; literal aliases=[('status', ('processing',))]",
             (
                 'detail_id',
                 'emoji',
@@ -619,6 +620,32 @@ FIELD_SITES = {
                 'title',
             ),
         ),
+        ('feed.project', 'status', "status; literal aliases=[('status', ('processing',))]", ('finished_at', 'status')),
+    ],
+    # The decoded Home/detail copy withholds live-only notes until stored speech arrives.
+    'utils/conversations/home_titles.py': [
+        (
+            'project_home',
+            'status',
+            "'processing'",
+            (
+                'home_step',
+                'status',
+                'structured',
+                'summary_covers_through',
+                'summary_output_present',
+                'tile_state',
+                'v3_notes_written',
+            ),
+        ),
+    ],
+    # The one-time pilot's halt markers are control-state documents, not conversation lifecycle writes.
+    'database/llm_gateway_accounting.py': [
+        ('halt_selfheal_pilot_cost_meter', 'status', "'halted'", ('halt_reason', 'status', 'updated_at')),
+        ('record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status')),
+        ('record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status')),
+        ('record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status', 'updated_at')),
+        ('record_selfheal_pilot_cost.record', 'status', "'halted'", ('halt_reason', 'status', 'updated_at')),
     ],
     # Close acceptance wire response only; no lifecycle document write.
     'utils/pusher_record_close.py': [
@@ -1758,6 +1785,7 @@ FIELD_SITES = {
                 'updated_at',
             ),
         ),
+        ('_mark_finalization_fenced_txn', 'status', "'failed'", ('finalization_failure_code', 'status')),
         (
             '_mark_finalization_retryable_txn',
             'status',
@@ -3368,6 +3396,12 @@ FIELD_SITES = {
         ('get_durable_job_status', 'status', "'processing'", ('poll_after_ms', 'status')),
     ],
     'utils/batch_pipeline/live.py': [
+        (
+            'drain_recordings.admit_and_defer.defer',
+            'state',
+            "'dead'",
+            ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'state'),
+        ),
         (
             'drain_recordings.admit_and_defer.defer',
             'state',
@@ -5046,13 +5080,16 @@ KNOWN_TERMINAL_WRITERS = {
             'utils/conversations/v3/service.py',
             'recording_short_path.guarded',
         ): 'in-memory completion projection after lifecycle.complete',
+        (
+            'database/conversation_finalization_jobs.py',
+            '_mark_finalization_fenced_txn',
+        ): 'known_extra_writer: privacy refusal except account deletion, fenced by lease and bound revision',
         ('database/conversation_finalization_jobs.py', '_apply_snapshot_bound_projection'): 'unclassified',
         ('database/conversation_recorded_time.py', 'create_if_absent.create'): 'unclassified',
         ('database/conversations.py', 'release_share_email_recipients'): 'unclassified',
         ('database/review_transcript_changes.py', 'record_change.build.write'): 'unclassified',
         ('database/review_transcript_changes.py', 'set_undone.build.write'): 'unclassified',
-        ('database/screen_frames.py', 'bump_conversation_screen_frames_revision'): 'unclassified',
-        ('database/screen_frames.py', 'mark_conversation_screen_frames_adjudicated'): 'unclassified',
+        ('database/screen_frames.py', '_merge_state_if_live._merge'): 'unclassified',
         ('database/stuck_backfill.py', '_restore_txn'): 'unclassified',
         ('database/no_speech_terminal.py', '_restore_txn'): 'unclassified',
         ('utils/sync/assignment.py', 'assign_in_transaction'): 'unclassified',

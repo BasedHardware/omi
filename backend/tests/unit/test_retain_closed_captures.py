@@ -79,3 +79,32 @@ def test_equal_finish_cursor_round_trips_all_nanos(tmp_path, monkeypatch):
     assert stamp.timestamp_pb() == finish.timestamp_pb()
     client.document.assert_called_once_with(doc.reference.path)
     assert ref is client.document.return_value
+
+
+def test_retention_requires_existing_privacy_channel_and_positive_ack(monkeypatch):
+    from database import batch_go_privacy as privacy
+
+    send = Mock()
+    monkeypatch.setattr(privacy, '_send', send)
+    monkeypatch.setattr(privacy, '_target', lambda: None)
+    path = 'users/synthetic/conversations/recording'
+    with pytest.raises(RuntimeError):
+        migration.fence(path, migration.CUTOFF, 'before', action='block')
+    send.assert_not_called()
+    url = 'https://workerd.example/internal/batch/privacy'
+    monkeypatch.setattr(privacy, '_target', lambda: (url, 'audience'))
+    migration.fence(path, migration.CUTOFF, 'before', action='block')
+    send.assert_called_once_with(
+        (url + '/record-retention', 'audience'),
+        dict(
+            uid='synthetic',
+            conversation_id='recording',
+            operation_at=migration.CUTOFF.isoformat(),
+            document_version='before',
+            action='block',
+        ),
+    )
+    send.side_effect = RuntimeError('unconfirmed')
+    with pytest.raises(RuntimeError):
+        migration.fence(path, migration.CUTOFF, 'after', action='undo')
+    assert send.call_args.args[1]['action'] == 'undo'

@@ -1638,12 +1638,10 @@ class TestPrerecordedProviderFactory(unittest.TestCase):
 
     def test_providers_implement_abc(self):
         from utils.stt.pre_recorded import (
-            DeepgramPrerecordedProvider,
             ModulatePrerecordedProvider,
             PrerecordedSTTProvider,
         )
 
-        self.assertTrue(issubclass(DeepgramPrerecordedProvider, PrerecordedSTTProvider))
         self.assertTrue(issubclass(ModulatePrerecordedProvider, PrerecordedSTTProvider))
 
     def test_modulate_provider_normalizes_locale(self):

@@ -2,8 +2,10 @@
 
 One pass over ``config.batch_census.ENTRIES``: each stock costs one non-retrying
 ``count()`` aggregation, except for the three approved large stocks, which use
-four bounded ranges in one read-only snapshot. Each clocked stock has at most
-one oldest-row projection read of that clock field. No document content,
+stock-specific bounded ranges at one Firestore read time. Two of those, the
+terminal ``HOURLY_COUNT_STOCKS``, are counted once per UTC hour; the scheduler
+samples only their oldest row on the other passes (``sample_oldest``). Each
+clocked stock has at most one oldest-row projection read of that clock field. No document content,
 transcript, audio reference, uid or email is read: the oldest read selects only
 the clock path.
 
@@ -21,6 +23,7 @@ import logging
 import math
 import os
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
@@ -37,14 +40,37 @@ from config.batch_census import (
     AgeCutoff,
     CensusEntry,
 )
+from database.firestore_document_probe import record_raw_count_aggregation
 
 logger = logging.getLogger(__name__)
 DEFAULT_RPC_TIMEOUT_SECONDS = 60.0
 MAX_RPC_TIMEOUT_SECONDS = 300.0
 MAX_WORKERS = 4
 PARTITIONED_COUNT_STOCKS = frozenset({'batch:ready_runnable', 'batch:committed', 'batch_projection:completed'})
-COUNT_PARTITION_RANGES = ((None, '4'), ('4', '8'), ('8', 'c'), ('c', None))
-COUNT_PARTITION_CAP = len(COUNT_PARTITION_RANGES)
+# The scheduled evidence shows repeated timeouts in old ranges 1 and 2 for
+# committed/completed, and old ranges 2, 3, and 4 for ready_runnable. Split only
+# those observed intervals. Every range remains disjoint and exhaustive, and
+# all ranges for one stock use one Firestore read time.
+# Explain (Dec 21) measured ~7M index entries per hex-eighth for the two
+# terminal stocks below at ~1.5 us/entry, about 11 s and at most 16.6 s, so each
+# range stays under the 20 s per-range deadline.
+_EIGHTHS = ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', 'e'), ('e', None))
+COUNT_PARTITION_RANGES_BY_KEY = {
+    'batch:committed': _EIGHTHS,
+    'batch:ready_runnable': ((None, '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', 'e'), ('e', None)),
+    'batch_projection:completed': _EIGHTHS,
+}
+COUNT_PARTITION_CAP = max(map(len, COUNT_PARTITION_RANGES_BY_KEY.values()))
+# Terminal stocks of ~55M rows each. Their exact count costs ~55K billed reads
+# and ~90 s, so the scheduler runs it once per UTC hour (~2.7M reads/day for
+# both) and republishes that hour's exact count with a fresh oldest-row age on
+# the other passes. See utils.sync.batch_census.
+HOURLY_COUNT_STOCKS = frozenset({'batch:committed', 'batch_projection:completed'})
+# Query Explain is enabled on the existing aggregate RPC for the two remaining
+# failing stocks. Analyze returns the same count together with server execution
+# stats, so this does not add a count request or change the per-stock budget.
+COUNT_EXPLAIN_STOCKS = frozenset({'batch:committed', 'batch_projection:completed'})
+MAX_EXPLAIN_COUNTER_DECIMAL_DIGITS = 20
 PARTITIONED_COUNT_TIMEOUT_SECONDS = 20.0
 PARTITIONED_TRANSACTION_TIMEOUT_SECONDS = 5.0
 _NO_COUNT_RETRY = Retry(predicate=lambda _error: False)
@@ -89,6 +115,26 @@ class StockSample:
 
     units: int
     oldest_at: float | None
+
+
+@dataclass(frozen=True)
+class ExplainCounters:
+    """Content-free Query Explain counters from one completed range."""
+
+    indexes_used: int
+    index_entries_scanned: int
+    documents_scanned: int
+    read_operations: int
+    execution_ms: int
+
+
+@dataclass(frozen=True)
+class PriorExplainSummary:
+    """Bounded summary of successful ranges preceding a failed range."""
+
+    elapsed_ms: int
+    available_ranges: int
+    counters: ExplainCounters | None
 
 
 def enabled() -> bool:
@@ -177,15 +223,37 @@ def _safe_partition_status(error: BaseException) -> str:
     return 'ERROR'
 
 
-def _log_partition(*, key: str, ordinal: int, outcome: str, elapsed_ms: int, attempted: bool, status: str) -> None:
+def _log_partition(
+    *,
+    key: str,
+    ordinal: int,
+    outcome: str,
+    elapsed_ms: int,
+    attempted: bool,
+    status: str,
+    prior_explain_summary: PriorExplainSummary | None = None,
+) -> None:
+    message = 'event=batch_census_range outcome=%s key=%s range_ordinal=%d elapsed_ms=%d attempted=%s status=%s'
+    values: tuple[object, ...] = (outcome, key, ordinal, elapsed_ms, str(attempted).lower(), status)
+    if prior_explain_summary is not None:
+        counters = prior_explain_summary.counters or ExplainCounters(-1, -1, -1, -1, -1)
+        message += (
+            ' prior_success_elapsed_ms=%d prior_explain_ranges=%d prior_indexes_used=%d'
+            ' prior_index_entries_scanned=%d prior_documents_scanned=%d prior_read_operations=%d'
+            ' prior_execution_ms=%d'
+        )
+        values += (
+            prior_explain_summary.elapsed_ms,
+            prior_explain_summary.available_ranges,
+            counters.indexes_used,
+            counters.index_entries_scanned,
+            counters.documents_scanned,
+            counters.read_operations,
+            counters.execution_ms,
+        )
     logger.info(
-        'event=batch_census_range outcome=%s key=%s range_ordinal=%d elapsed_ms=%d attempted=%s status=%s',
-        outcome,
-        key,
-        ordinal,
-        elapsed_ms,
-        str(attempted).lower(),
-        status,
+        message,
+        *values,
     )
 
 
@@ -200,17 +268,178 @@ def _log_snapshot_transaction(*, key: str, phase: str, outcome: str, started: fl
     )
 
 
-def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, timeout: float) -> int:
-    """Count the approved large stocks in fixed, exhaustive ID ranges.
+def _safe_explain_count(value: object) -> int:
+    """Accept only bounded nonnegative counters from Firestore's changing debug map."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, str):
+        if len(value) <= MAX_EXPLAIN_COUNTER_DECIMAL_DIGITS and value.isascii() and value.isdecimal():
+            return int(value)
+    return -1
 
-    One read-only transaction pins every range to the same Firestore snapshot.
-    Each aggregation disables retries, so one stock can issue at most the four
-    declared count requests, including transport failures.
+
+def _log_query_explain(*, key: str, ordinal: int, explain: Any) -> ExplainCounters | None:
+    """Log a small allowlist of content-free execution counters from Query Explain."""
+    try:
+        indexes_used = explain.plan_summary.indexes_used
+        stats = explain.execution_stats
+        debug_stats = stats.debug_stats
+        if not isinstance(debug_stats, Mapping):
+            debug_stats = {}
+        index_entries_scanned = debug_stats.get('index_entries_scanned', debug_stats.get('indexes_entries_scanned'))
+        duration = stats.execution_duration
+        execution_ms = max(0, int(duration.total_seconds() * 1000))
+        index_count = len(indexes_used) if isinstance(indexes_used, Sequence) else -1
+        read_operations = _safe_explain_count(stats.read_operations)
+    except Exception as error:
+        # Explain is supplemental. A missing or changed metrics shape must not
+        # discard an otherwise successful exact count.
+        logger.info(
+            'event=batch_census_query_explain outcome=unavailable key=%s range_ordinal=%d exception_type=%s',
+            key,
+            ordinal,
+            type(error).__name__,
+        )
+        return None
+    counters = ExplainCounters(
+        indexes_used=index_count,
+        index_entries_scanned=_safe_explain_count(index_entries_scanned),
+        documents_scanned=_safe_explain_count(debug_stats.get('documents_scanned')),
+        read_operations=read_operations,
+        execution_ms=execution_ms,
+    )
+    logger.info(
+        'event=batch_census_query_explain outcome=ok key=%s range_ordinal=%d indexes_used=%d '
+        'index_entries_scanned=%d documents_scanned=%d read_operations=%d execution_ms=%d',
+        key,
+        ordinal,
+        counters.indexes_used,
+        counters.index_entries_scanned,
+        counters.documents_scanned,
+        counters.read_operations,
+        counters.execution_ms,
+    )
+    return counters
+
+
+def _run_count_request(
+    api: Any,
+    aggregation: Any,
+    *,
+    metadata: Any,
+    timeout: float,
+    transaction_id: bytes | None = None,
+    read_time: Any = None,
+    analyze: bool,
+) -> tuple[int, Any, Any]:
+    """Run one count RPC and return its count, snapshot time, and Explain metrics."""
+    parent, _ = aggregation._collection_ref._parent_info()
+    request = {
+        'parent': parent,
+        'structured_aggregation_query': aggregation._to_protobuf(),
+    }
+    if transaction_id is not None:
+        request['transaction'] = transaction_id
+    elif read_time is not None:
+        request['read_time'] = read_time
+    if analyze:
+        # The SDK's ExplainOptions(analyze=True) serializes to exactly this request field.
+        request['explain_options'] = {'analyze': True}
+
+    count: int | None = None
+    stream_read_time = None
+    result_read_time = None
+    explain_metrics = None
+    try:
+        for response in api.run_aggregation_query(request=request, metadata=metadata, retry=None, timeout=timeout):
+            has_result = response._pb.HasField('result')
+            frame_read_time = response.read_time if response._pb.HasField('read_time') else None
+            if frame_read_time is not None:
+                if stream_read_time is not None and frame_read_time != stream_read_time:
+                    raise ValueError('count aggregation returned conflicting snapshot read times')
+                stream_read_time = frame_read_time
+            if has_result:
+                fields = response.result.aggregate_fields
+                if len(fields) != 1 or count is not None:
+                    raise ValueError('count aggregation returned an unexpected result shape')
+                count_value = next(iter(fields.values()))
+                value_pb = getattr(count_value, '_pb', count_value)
+                if not hasattr(value_pb, 'WhichOneof') or value_pb.WhichOneof('value_type') != 'integer_value':
+                    raise ValueError('count aggregation returned a noninteger count')
+                count = count_value.integer_value
+                if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                    raise ValueError('count aggregation returned an invalid count')
+                if frame_read_time is None:
+                    raise ValueError('count aggregation result omitted its snapshot read time')
+                result_read_time = frame_read_time
+            if response._pb.HasField('explain_metrics'):
+                explain_metrics = response.explain_metrics
+        if count is None:
+            raise ValueError('count aggregation returned no result')
+        return count, result_read_time, explain_metrics
+    finally:
+        record_raw_count_aggregation(aggregation, count)
+
+
+def _rollback_snapshot_transaction(transaction: Any, api: Any, database: str, metadata: Any, key: str) -> bool:
+    """Attempt one bounded rollback and report whether Firestore accepted it."""
+    if not transaction.in_progress:
+        return True
+    rollback_started = time.monotonic()
+    try:
+        api.rollback(
+            request={'database': database, 'transaction': transaction.id},
+            metadata=metadata,
+            retry=None,
+            timeout=PARTITIONED_TRANSACTION_TIMEOUT_SECONDS,
+        )
+    except Exception as error:
+        _log_snapshot_transaction(
+            key=key,
+            phase='rollback',
+            outcome='error',
+            started=rollback_started,
+            status=_safe_partition_status(error),
+        )
+        return False
+    else:
+        _log_snapshot_transaction(key=key, phase='rollback', outcome='ok', started=rollback_started, status='OK')
+        return True
+    finally:
+        transaction._id = None
+
+
+def _sum_explain_counters(previous: ExplainCounters | None, current: ExplainCounters) -> ExplainCounters:
+    if previous is None:
+        return current
+
+    def add(left: int, right: int) -> int:
+        return left + right if left >= 0 and right >= 0 else -1
+
+    return ExplainCounters(
+        indexes_used=add(previous.indexes_used, current.indexes_used),
+        index_entries_scanned=add(previous.index_entries_scanned, current.index_entries_scanned),
+        documents_scanned=add(previous.documents_scanned, current.documents_scanned),
+        read_operations=add(previous.read_operations, current.read_operations),
+        execution_ms=add(previous.execution_ms, current.execution_ms),
+    )
+
+
+def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, timeout: float) -> int:
+    """Count an approved large stock at one fixed Firestore read time.
+
+    The first range runs in a read-only transaction and yields Firestore's
+    snapshot timestamp. That transaction is rolled back before each remaining
+    range uses the timestamp directly, avoiding cumulative transaction age.
+    Each aggregation disables retries, so one stock can issue at most the
+    number of count requests declared for its ranges, including transport failures.
     """
 
+    ranges = COUNT_PARTITION_RANGES_BY_KEY[key]
+    partition_cap = len(ranges)
     transaction = client.transaction(max_attempts=1, read_only=True)
-    database = client._database_string
     api = client._firestore_api
+    database = client._database_string
     metadata = client._rpc_metadata
     begin_started = time.monotonic()
     try:
@@ -224,7 +453,7 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
         _log_snapshot_transaction(
             key=key, phase='begin', outcome='error', started=begin_started, status=_safe_partition_status(error)
         )
-        for ordinal in range(1, COUNT_PARTITION_CAP + 1):
+        for ordinal in range(1, partition_cap + 1):
             _log_partition(
                 key=key,
                 ordinal=ordinal,
@@ -236,87 +465,85 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
         raise
     _log_snapshot_transaction(key=key, phase='begin', outcome='ok', started=begin_started, status='OK')
     transaction._id = response.transaction
-    try:
-        units = 0
-        partition_timeout = min(timeout, PARTITIONED_COUNT_TIMEOUT_SECONDS)
-        for ordinal, (lower, upper) in enumerate(COUNT_PARTITION_RANGES, start=1):
-            partition = query
-            if lower is not None:
-                partition = partition.where(filter=FieldFilter('__name__', '>=', collection.document(lower)))
-            if upper is not None:
-                partition = partition.where(filter=FieldFilter('__name__', '<', collection.document(upper)))
-            range_started = time.monotonic()
-            try:
-                result = partition.count().get(
-                    transaction=transaction,
-                    retry=_NO_COUNT_RETRY,
-                    timeout=partition_timeout,
+    units = 0
+    read_time = None
+    prior_success_elapsed_seconds = 0.0
+    prior_explain_ranges = 0
+    prior_explain_counters: ExplainCounters | None = None
+    partition_timeout = min(timeout, PARTITIONED_COUNT_TIMEOUT_SECONDS)
+    for ordinal, (lower, upper) in enumerate(ranges, start=1):
+        partition = query
+        if lower is not None:
+            partition = partition.where(filter=FieldFilter('__name__', '>=', collection.document(lower)))
+        if upper is not None:
+            partition = partition.where(filter=FieldFilter('__name__', '<', collection.document(upper)))
+        range_started = time.monotonic()
+        try:
+            aggregation = partition.count()
+            count, response_read_time, explain_metrics = _run_count_request(
+                api,
+                aggregation,
+                metadata=metadata,
+                timeout=partition_timeout,
+                transaction_id=transaction.id if read_time is None else None,
+                read_time=read_time,
+                analyze=key in COUNT_EXPLAIN_STOCKS,
+            )
+            if read_time is None:
+                if response_read_time is None:
+                    raise ValueError('initial count response omitted its snapshot read time')
+                read_time = response_read_time
+                if not _rollback_snapshot_transaction(transaction, api, database, metadata, key):
+                    raise RuntimeError('snapshot transaction rollback failed')
+            elif response_read_time != read_time:
+                raise ValueError('partition count response did not match its pinned snapshot read time')
+            explain_counters = None
+            if key in COUNT_EXPLAIN_STOCKS:
+                explain_counters = _log_query_explain(key=key, ordinal=ordinal, explain=explain_metrics)
+            units += count
+            range_elapsed_seconds = time.monotonic() - range_started
+        except BaseException as error:
+            prior_explain_summary = None
+            if key in COUNT_EXPLAIN_STOCKS:
+                prior_explain_summary = PriorExplainSummary(
+                    elapsed_ms=int(prior_success_elapsed_seconds * 1000),
+                    available_ranges=prior_explain_ranges,
+                    counters=prior_explain_counters,
                 )
-                units += int(result[0][0].value)
-            except BaseException as error:
-                _log_partition(
-                    key=key,
-                    ordinal=ordinal,
-                    outcome='error',
-                    elapsed_ms=int((time.monotonic() - range_started) * 1000),
-                    attempted=True,
-                    status=_safe_partition_status(error),
-                )
-                for skipped_ordinal in range(ordinal + 1, COUNT_PARTITION_CAP + 1):
-                    _log_partition(
-                        key=key,
-                        ordinal=skipped_ordinal,
-                        outcome='skipped',
-                        elapsed_ms=0,
-                        attempted=False,
-                        status='NOT_ATTEMPTED',
-                    )
-                raise
             _log_partition(
                 key=key,
                 ordinal=ordinal,
-                outcome='ok',
+                outcome='error',
                 elapsed_ms=int((time.monotonic() - range_started) * 1000),
                 attempted=True,
-                status='OK',
+                status=_safe_partition_status(error),
+                prior_explain_summary=prior_explain_summary,
             )
-        commit_started = time.monotonic()
-        try:
-            api.commit(
-                request={'database': database, 'writes': [], 'transaction': transaction.id},
-                metadata=metadata,
-                retry=None,
-                timeout=PARTITIONED_TRANSACTION_TIMEOUT_SECONDS,
-            )
-        except BaseException as error:
-            _log_snapshot_transaction(
-                key=key, phase='commit', outcome='error', started=commit_started, status=_safe_partition_status(error)
-            )
+            for skipped_ordinal in range(ordinal + 1, partition_cap + 1):
+                _log_partition(
+                    key=key,
+                    ordinal=skipped_ordinal,
+                    outcome='skipped',
+                    elapsed_ms=0,
+                    attempted=False,
+                    status='NOT_ATTEMPTED',
+                )
+            if transaction.in_progress:
+                _rollback_snapshot_transaction(transaction, api, database, metadata, key)
             raise
-        _log_snapshot_transaction(key=key, phase='commit', outcome='ok', started=commit_started, status='OK')
-        transaction._id = None
-        return units
-    except BaseException:
-        if transaction.in_progress:
-            rollback_started = time.monotonic()
-            try:
-                api.rollback(
-                    request={'database': database, 'transaction': transaction.id},
-                    metadata=metadata,
-                    retry=None,
-                    timeout=PARTITIONED_TRANSACTION_TIMEOUT_SECONDS,
-                )
-            except Exception:
-                # The read-only transaction expires server-side if cleanup cannot reach Firestore.
-                _log_snapshot_transaction(
-                    key=key, phase='rollback', outcome='error', started=rollback_started, status='ERROR'
-                )
-            else:
-                _log_snapshot_transaction(
-                    key=key, phase='rollback', outcome='ok', started=rollback_started, status='OK'
-                )
-            transaction._id = None
-        raise
+        _log_partition(
+            key=key,
+            ordinal=ordinal,
+            outcome='ok',
+            elapsed_ms=int((time.monotonic() - range_started) * 1000),
+            attempted=True,
+            status='OK',
+        )
+        prior_success_elapsed_seconds += range_elapsed_seconds
+        if explain_counters is not None:
+            prior_explain_counters = _sum_explain_counters(prior_explain_counters, explain_counters)
+            prior_explain_ranges += 1
+    return units
 
 
 def sample_entry(client: Any, entry: CensusEntry, *, now: float, timeout: float) -> StockSample:
@@ -335,24 +562,42 @@ def sample_entry(client: Any, entry: CensusEntry, *, now: float, timeout: float)
                 units += int(query.count().get(retry=_NO_COUNT_RETRY, timeout=timeout)[0][0].value)
         except Exception as error:
             raise CensusOperationError(COUNT_AGGREGATION) from error
-        if not entry.clock:
-            continue
-        # Projection read: the clock field only, never document content.
-        try:
-            rows = list(query.select([entry.clock]).order_by(entry.clock).limit(1).stream(timeout=timeout))
-        except Exception as error:
-            raise CensusOperationError(OLDEST_CLOCK_PROJECTION) from error
-        if not rows:
-            continue
-        # A Firestore field mask retains the nested map, e.g. provider_intent.settled_at.
-        value = rows[0].to_dict() or {}
-        for part in entry.clock.split('.'):
-            value = value.get(part) if isinstance(value, dict) else None
-        moment = _epoch(value)
-        # A malformed clock is not a measured age; the sentinel covers it.
-        if moment is not None:
-            oldest = moment if oldest is None else min(oldest, moment)
+        oldest = _earlier(oldest, _oldest_clock(query, entry, timeout=timeout))
     return StockSample(units=max(0, units), oldest_at=oldest)
+
+
+def _earlier(left: float | None, right: float | None) -> float | None:
+    if left is None:
+        return right
+    return left if right is None else min(left, right)
+
+
+def _oldest_clock(query: Any, entry: CensusEntry, *, timeout: float) -> float | None:
+    if not entry.clock:
+        return None
+    # Projection read: the clock field only, never document content.
+    try:
+        rows = list(query.select([entry.clock]).order_by(entry.clock).limit(1).stream(timeout=timeout))
+    except Exception as error:
+        raise CensusOperationError(OLDEST_CLOCK_PROJECTION) from error
+    if not rows:
+        return None
+    # A Firestore field mask retains the nested map, e.g. provider_intent.settled_at.
+    value = rows[0].to_dict() or {}
+    for part in entry.clock.split('.'):
+        value = value.get(part) if isinstance(value, dict) else None
+    # A malformed clock is not a measured age; the sentinel covers it.
+    return _epoch(value)
+
+
+def sample_oldest(client: Any, entry: CensusEntry, *, now: float, timeout: float) -> float | None:
+    """The one oldest-row clock read of ``sample_entry``, without its count."""
+    oldest: float | None = None
+    for name in collection_names(entry):
+        oldest = _earlier(
+            oldest, _oldest_clock(_filtered(_scope(client, entry, name), entry, now), entry, timeout=timeout)
+        )
+    return oldest
 
 
 def sample_waiting_ages(client: Any, entry: CensusEntry, *, now: float, timeout: float) -> dict[int, int]:
@@ -391,6 +636,7 @@ __all__ = [
     'collection_names',
     'enabled',
     'rpc_timeout_seconds',
+    'sample_oldest',
     'sample_entry',
     'sample_waiting_ages',
 ]
