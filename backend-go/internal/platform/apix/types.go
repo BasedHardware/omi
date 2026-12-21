@@ -109,6 +109,8 @@ type Input struct {
 	Path func(name string) string
 	// Query returns every value of a query parameter.
 	Query func(name string) []string
+	// QueryNames enumerates decoded parameter names, including empty values.
+	QueryNames func() ([]string, error)
 	// Header returns a request header. A handler sees only the headers its Policy.Headers
 	// lists. Authenticators and fences see all of them.
 	Header func(name string) string
