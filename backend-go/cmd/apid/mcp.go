@@ -27,17 +27,17 @@ type mcpScopeKey struct{}
 // Only a digest survives the wait. The first admission shares one deadline
 // across the credential, Redis revocation marker and uncached deletion read.
 type mcpAdmission struct {
-	deadline time.Time
-	keyHash  string
-	wait     bool
-	oauth    *apix.Principal
+	started time.Time
+	keyHash string
+	wait    bool
+	oauth   *apix.Principal
 }
 
 func mcpScope(next func(context.Context, string, string) (context.Context, func(int))) func(context.Context, string, string) (context.Context, func(int)) {
 	return func(ctx context.Context, method, pattern string) (context.Context, func(int)) {
 		ctx, done := next(ctx, method, pattern)
 		if pattern == "/v1/mcp" || pattern == "/v1/mcp/sse" || pattern == mcpoauth.WaitPath {
-			ctx = context.WithValue(ctx, mcpScopeKey{}, &mcpAdmission{deadline: time.Now().Add(mcpBudget), wait: pattern == mcpoauth.WaitPath})
+			ctx = context.WithValue(ctx, mcpScopeKey{}, &mcpAdmission{started: time.Now(), wait: pattern == mcpoauth.WaitPath})
 		}
 		return ctx, done
 	}
@@ -110,7 +110,7 @@ func (a mcpAuth) Authenticate(ctx context.Context, class apix.AuthClass, in apix
 	if state.wait && (!bearer || !key) {
 		return zero, a.refused(in)
 	}
-	check, cancel := context.WithDeadline(ctx, state.deadline)
+	check, cancel := context.WithDeadline(ctx, state.started.Add(mcpBudget))
 	defer cancel()
 	id, err := a.store(check).Identify(token, a.resource)
 	if err != nil || check.Err() != nil {
@@ -172,7 +172,7 @@ func (v *voiceWait) Recheck(ctx context.Context, c apix.Call) *apix.Error {
 // has an entry. Redis activity hints match agent_reader.py and feature_activity.py
 // and never grant access. Their failure must not turn into a credential denial.
 func (b *batch) mcpGate(ctx context.Context, tenant string, state *mcpAdmission) (apix.Marker, error) {
-	check, cancel := context.WithDeadline(ctx, state.deadline)
+	check, cancel := context.WithDeadline(ctx, state.started.Add(mcpBudget))
 	defer cancel()
 	fields, err := b.docs.ReadDeletionMarker(check, tenant)
 	marker := apix.Marker{Exists: fields != nil, Status: fields["wipe_status"]}

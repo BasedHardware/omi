@@ -17,11 +17,26 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
+func TestMCPVoiceDeadline(t *testing.T) {
+	start := time.Now()
+	for _, tc := range []struct{ admission, requested, end time.Duration }{
+		{500 * time.Millisecond, 20 * time.Second, 20500 * time.Millisecond},
+		{5 * time.Second, 20 * time.Second, 21 * time.Second},
+		{6 * time.Second, 20 * time.Second, 21 * time.Second},
+		{5 * time.Second, 50 * time.Second, 55 * time.Second},
+	} {
+		end := voiceDeadline(start, start.Add(tc.admission), tc.requested)
+		if got := end.Sub(start); got != tc.end {
+			t.Fatalf("admission %s, requested %s: ends at %s, want %s", tc.admission, tc.requested, got, tc.end)
+		}
+	}
+}
+
 func TestMCPAuthBudget(t *testing.T) {
-	state := &mcpAdmission{deadline: time.Now().Add(mcpBudget)}
+	state := &mcpAdmission{started: time.Now()}
 	ctx := context.WithValue(t.Context(), mcpScopeKey{}, state)
 	auth := mcpAuth{resource: "https://api.omi.me/v1/mcp", lookup: func(ctx context.Context, _, _, _ string) ([]map[string]any, error) {
-		if d, ok := ctx.Deadline(); !ok || !d.Equal(state.deadline) || time.Until(d) > 5*time.Second {
+		if d, ok := ctx.Deadline(); !ok || !d.Equal(state.started.Add(mcpBudget)) || time.Until(d) > 5*time.Second {
 			t.Fatal("unbounded authority read")
 		}
 		return nil, context.DeadlineExceeded

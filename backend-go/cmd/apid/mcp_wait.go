@@ -22,6 +22,21 @@ end
 redis.call('EXPIRE',KEYS[1],120)
 return 1`
 const voiceCapacity = 4
+const voiceRedisGrace = 2 * time.Second
+
+// Only the default wait crosses the 30s apid load balancer. Charge slow
+// admission and rate limiting against the wait, preserving the full recheck
+// budget and two seconds for response delivery. Explicit waits stay on Python.
+func voiceDeadline(start, now time.Time, d time.Duration) time.Time {
+	deadline := now.Add(d)
+	if d == 20*time.Second {
+		limit := start.Add(30*time.Second - voiceRedisGrace - mcpBudget - 2*time.Second)
+		if deadline.After(limit) {
+			return limit
+		}
+	}
+	return deadline
+}
 
 type voiceWait struct {
 	batch  *batch
@@ -45,8 +60,12 @@ func (v *voiceWait) Wait(ctx context.Context, c apix.Call, after string, d time.
 	v.mu.Unlock()
 	defer func() { v.mu.Lock(); delete(v.active, uid); v.mu.Unlock() }()
 
-	deadline := time.Now().Add(d)
-	ctx, cancel := context.WithDeadline(ctx, deadline.Add(2*time.Second))
+	state, ok := ctx.Value(mcpScopeKey{}).(*mcpAdmission)
+	if !ok {
+		return "", nil, errors.New("missing voice admission")
+	}
+	deadline := voiceDeadline(state.started, time.Now(), d)
+	ctx, cancel := context.WithDeadline(ctx, deadline.Add(voiceRedisGrace))
 	defer cancel()
 	go func() {
 		select {
