@@ -139,10 +139,11 @@ lead's December 19 decision for this readback, even if other SQL access exists.
    timeout or failure. Never retry, poll the report or delete the window's
    uniquely named Job to repeat it. No interactive database or pod access.
 4. The step summary contains one JSON array, published only when the same
-   snapshot's `deleted_in_window` count is zero. The workflow's summary filter
-   admits the row array alone, so the count itself is not printed: a nonzero
-   count, or a missing counter, exits nonzero with no summary and the job
-   reports `Cohort unknown`. Use the array's common `cutoff` (database
+   snapshot's `deleted_in_window` count is zero. Only then does workerd set
+   `deletion_check_passed` to boolean `true` on every row. The workflow rejects
+   the entire report if any row lacks that value, including output from older
+   images. The count stays private. A nonzero count or missing counter stops
+   the job without a summary. Use the array's common `cutoff` (database
    statement time). Repeat the pins at cutoff and check ramp history, pod
    rollouts and traffic changes throughout [S, cutoff], including moves that
    reverted between readings. Attach the JSON unchanged and both sets of pins

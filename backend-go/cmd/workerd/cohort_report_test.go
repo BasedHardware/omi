@@ -180,7 +180,10 @@ func TestCohortReport(t *testing.T) {
 		t.Fatalf("invalid output %s", &out)
 	}
 	for _, r := range rows {
-		fields := strings.Fields("cutoff kind revision eligible on_time late pending terminal unobserved committed_attempts committed_retries delivery_seconds_p50_p90")
+		if r["deletion_check_passed"] != true {
+			t.Fatal("missing deletion check evidence")
+		}
+		fields := strings.Fields("cutoff kind revision eligible on_time late pending terminal unobserved committed_attempts committed_retries delivery_seconds_p50_p90 deletion_check_passed")
 		if len(r) != len(fields) {
 			t.Fatal("unexpected columns")
 		}

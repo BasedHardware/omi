@@ -86,7 +86,8 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
         self.status = {"observedGeneration": 1, "updatedReplicas": 2, "replicas": 2, "readyReplicas": 2}
         self.row = dict(cutoff="2026-01-01T00:18:01.45Z", kind="external_upload", revision="a" * 40,
                         eligible=1, on_time=1, late=0, pending=0, terminal=0, unobserved=0,
-                        committed_attempts=1, committed_retries=0, delivery_seconds_p50_p90=[2, 2])
+                        committed_attempts=1, committed_retries=0, delivery_seconds_p50_p90=[2, 2],
+                        deletion_check_passed=True)
 
     def execute(self, *, attempt="1", logs=None, wait="0"):
         deployment = {"metadata": {"generation": 1}, "status": self.status,
@@ -157,6 +158,16 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
             self.assertNotEqual(self.execute(logs=logs), 0)
         self.assertNotEqual(self.execute(wait="1"), 0)
         self.assertEqual(self.calls, ["get", "create", "wait"])
+
+    def test_requires_deletion_check_on_every_row(self):
+        legacy = self.row.copy()
+        del legacy["deletion_check_passed"]
+        for rows in ([legacy], [self.row, legacy]):
+            self.assertNotEqual(self.execute(logs=json.dumps(rows)), 0)
+        for marker in (False, None, 1, "true"):
+            with self.subTest(marker=marker):
+                rows = [self.row, dict(self.row, deletion_check_passed=marker)]
+                self.assertNotEqual(self.execute(logs=json.dumps(rows)), 0)
 
     @unittest.skipUnless(shutil.which("helm"), "requires Helm for the real Deployment template")
     def test_serving_chart_requires_enabled_measurement(self):
