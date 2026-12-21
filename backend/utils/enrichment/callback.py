@@ -67,6 +67,9 @@ def enrich_conversation(
 
     force = user_selected or first_week_forced
     conversation_data, go_completed, render_title = go_finalization.hold_source(uid, conversation_id, force=force)
+    from utils.observability import enrichment_route
+
+    enrichment_route.source_profile(conversation_data)
     context = PROCESS_CONTEXT.get()
     if go_completed and conversation_data is not None:
         return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))

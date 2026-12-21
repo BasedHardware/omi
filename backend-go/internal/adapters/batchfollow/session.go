@@ -19,10 +19,14 @@ type SessionOutbox struct {
 	// Submit is set only when an authorized, registered native consumer exists.
 	// Nil retains the Cloud Tasks producer, including every deployed worker.
 	Submit func(session.Session, string, int64) error
-	Docs   *docstore.Store
-	Policy EnrichmentPolicy
-	Tasks  *NamedTasks
-	Count  func(path, operation string, n int)
+	// Admission controls new SQL jobs only. A nil gate keeps Python dispatch.
+	Admit func(string) bool
+	// Observe runs once after a successful transaction, never on a retried read.
+	Observe func(session.Session, map[string]any, map[string]any, time.Time, bool)
+	Docs    *docstore.Store
+	Policy  EnrichmentPolicy
+	Tasks   *NamedTasks
+	Count   func(path, operation string, n int)
 }
 
 func (s SessionOutbox) count(operation string) {
@@ -51,6 +55,7 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	}
 	token := digest("session\x00" + row.ID + "\x00" + rowID)[:32]
 	var version int64
+	var source, obligation document
 	var task *EnrichmentTask
 	var replay bool
 	var settled session.SummaryDisposition
@@ -77,6 +82,7 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		if patchErr != nil {
 			return patchErr
 		}
+		source, obligation = current, patch
 		version = field[int64](patch, "version")
 		task, patchErr = summaryWake(patch, rowID)
 		return patchErr
@@ -92,11 +98,18 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	if task == nil {
 		return settled, nil
 	}
+	s.observeSummary(row, source, obligation, now, task, replay)
 	return s.submitSummary(ctx, a, row, task, version, replay)
 }
 
+func (s SessionOutbox) observeSummary(row session.Session, source, obligation document, now time.Time, task *EnrichmentTask, replay bool) {
+	if s.Observe != nil && !replay {
+		s.Observe(row, source, obligation, now, s.nativeRoute(row, task))
+	}
+}
+
 func (s SessionOutbox) submitSummary(ctx context.Context, a queue.Admitting, row session.Session, task *EnrichmentTask, version int64, replay bool) (session.SummaryDisposition, error) {
-	if s.nativeEligible(row, task) {
+	if s.Submit != nil && s.Admit != nil && s.nativeRoute(row, task) && s.Admit(row.UID) {
 		if err := s.Submit(row, task.Token, version); err != nil {
 			return session.SummaryDeferred, err
 		}
@@ -105,8 +118,8 @@ func (s SessionOutbox) submitSummary(ctx context.Context, a queue.Admitting, row
 	return s.dispatchSummary(ctx, a, task, replay)
 }
 
-func (s SessionOutbox) nativeEligible(row session.Session, task *EnrichmentTask) bool {
-	return s.Submit != nil && row.Revision > 0 && row.Flushed == row.Revision && task.Dispatch == s.Policy.Default && task.Dispatch.valid() && strings.HasSuffix(task.Dispatch.Handler, "/v2/enrichment/run")
+func (s SessionOutbox) nativeRoute(row session.Session, task *EnrichmentTask) bool {
+	return row.Revision > 0 && row.Flushed == row.Revision && task.Dispatch == s.Policy.Default && task.Dispatch.valid() && strings.HasSuffix(task.Dispatch.Handler, "/v2/enrichment/run")
 }
 
 // Repair can rotate the token before the SQL receipt commits. Confirm the
