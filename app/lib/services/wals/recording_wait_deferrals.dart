@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -93,7 +92,9 @@ class RecordingWaitDeferrals {
   }
 
   static Future<Map<String, _Wait>?> _decodeOff(String raw, String owner, int now) =>
-      Isolate.run(() => _decode(raw, owner, now));
+      compute(_decodeMessage, (raw: raw, owner: owner, now: now));
+
+  static Map<String, _Wait>? _decodeMessage(({String raw, String owner, int now}) m) => _decode(m.raw, m.owner, m.now);
 
   bool isWaiting(String? key) {
     if (key == null) return false;
