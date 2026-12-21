@@ -873,7 +873,10 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
                 problems.append(f'{name}: OPTIONS stays on backend')
         for p in paths(w):
             # D1 catches only the non-poll remainder below P2 and the status_poll guard.
-            if p in seen and (seen[p], name, p) != ('P2', 'D1', '/v1/conversations/{conversation_id}'):
+            mcp_post = (seen.get(p), name) == ('mcp-hosted', 'mcp-read-post') and p in ('/v1/mcp', '/v1/mcp/sse')
+            if mcp_post and any(r['method'] != 'POST' or not r.get('headerMatches') for r in w['routes']):
+                problems.append(f'{name}: require explicit tool headers on POST')
+            if p in seen and not mcp_post and (seen[p], name, p) != ('P2', 'D1', '/v1/conversations/{conversation_id}'):
                 problems.append(f'{name}: {p} is already in wave {seen[p]}')
             seen[p] = name
             if p == canary.PATH or (p.endswith('*') and canary.PATH.startswith(p[:-1])):

@@ -1,13 +1,11 @@
 package memorystore
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -171,7 +169,7 @@ func protectedMemory(f fields) bool {
 
 func mcpActivity(f fields) bool {
 	p := f.object("promotion")
-	if p["is_activity"] == true || p["category"] == "activity" {
+	if p["is_activity"] == true || p["category"] == "activity" || f["is_activity"] == true || f["category"] == "activity" {
 		return true
 	}
 	tags, ok := p["tags"].([]any)
@@ -206,109 +204,4 @@ func mcpOrder(rows []productRow, sort string) {
 	})
 }
 
-func memoryWindow(q mcpoauth.ReadQuery, uid string) (int, int, int, error) {
-	start, size, offset := 0, min(200, max(100, 3*q.Limit)), q.Offset
-	if q.Cursor == "" {
-		return start, size, offset, nil
-	}
-	p, err := mcpoauth.Position(q.Cursor, uid, "get_memories", mcpFilters(q))
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	integer := func(k string, ceiling int) int {
-		v, ok := p[k].(float64)
-		if !ok || v < 0 || v > float64(ceiling) || v != float64(int(v)) {
-			return -1
-		}
-		return int(v)
-	}
-	offset = integer("offset", 100000)
-	if p["window"] != nil {
-		start, size = integer("window", 4999), integer("window_limit", 200)
-	}
-	if offset < 0 || start < 0 || size <= 0 || p["uml"] != nil {
-		return 0, 0, 0, mcpoauth.ReadError(400, "Invalid cursor")
-	}
-	return start, size, offset, nil
-}
-
-// MCPList reads bounded newest-updated source windows. A full raw window
-// always permits continuation, even when filtering removed its last row.
-func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) (map[string]any, error) {
-	if (q.Sort == "updated_desc" || q.Sort == "scoring_desc") && q.Updated == nil && q.Reviewed == nil && q.Manual == nil && len(q.Categories) == 0 {
-		return s.mcpNaturalPage(ctx, c, q)
-	}
-	uid := c.Tenant()
-	start, size, offset, err := memoryWindow(q, uid)
-	if err != nil {
-		return nil, err
-	}
-	size = min(size, 5000-start)
-	var matches []productRow
-	var count int
-	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		var e error
-		matches, count, e = readMCPWindow(tx, uid, q, start, size)
-		return e
-	})
-	if err != nil {
-		return nil, err
-	}
-	mcpOrder(matches, q.Sort)
-	end := min(len(matches), offset+q.Limit)
-	page := append([]productRow{}, matches[min(offset, end):end]...)
-	more := end < len(matches)
-	older := count == size && start+size < 5000
-	out := productRow{"memories": page, "returned_count": len(page), "has_more": more || older, "offset": offset, "limit": q.Limit,
-		"more_in_window": more, "more_in_window_known": true, "sort": q.Sort, "scanned_count": count, "matched_count": len(matches),
-		"source_window_start": start, "source_window_limit": size, "scan_truncated": older, "include_activity": q.Activity, "include_sensitive": q.Sensitive}
-	out["coverage"] = "Canonical memories ordered within a bounded newest-updated source window. Global ordering and exhaustion are unknown."
-	if more || older {
-		pos := productRow{"offset": end}
-		if !more {
-			start += size
-			pos["offset"] = 0
-		}
-		if start != 0 {
-			pos["window"] = start
-			pos["window_limit"] = size
-		}
-		out["next_cursor"] = mcpoauth.ListCursor(uid, "get_memories", mcpFilters(q), pos)
-	}
-	return out, nil
-}
-
 func memoryTime(r productRow, k string) time.Time { t, _ := date(r[k]); return t }
-
-func readMCPWindow(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, start, size int) ([]productRow, int, error) {
-	var matches []productRow
-	count := 0
-	scan := docstore.GroupScan{Collection: "memory_items", Orders: []docstore.ScanOrder{{Field: "updated_at", Descending: true}}, FullDocument: true}
-
-	for left := start + size; left > 0; {
-		scan.Limit = min(500, left)
-		rows, e := tx.ScanChildren(nil, scan)
-		if e != nil {
-			return nil, 0, e
-		}
-		for i, r := range rows {
-			if start+size-left+i < start {
-				continue
-			}
-			count++
-			id := r.Path[strings.LastIndexByte(r.Path, '/')+1:]
-			if row, ok := mcpMemory(uid, id, r.Fields, q); ok && mcpMatches(q, row, r.Fields) {
-				matches = append(matches, row)
-			}
-		}
-		left -= len(rows)
-		if len(rows) < scan.Limit || left == 0 {
-			break
-		}
-		scan, e = scan.AfterRow(rows[len(rows)-1])
-		if e != nil {
-			return nil, 0, e
-		}
-	}
-	return matches, count, nil
-}

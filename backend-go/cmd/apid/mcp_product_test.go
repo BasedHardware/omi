@@ -58,8 +58,17 @@ func newRPC(t *testing.T) *rpcFixture {
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls.Add(1)
 		raw, e := io.ReadAll(r.Body)
-		if e != nil || r.URL.Path != "/multi_search" || r.Header.Get("X-TYPESENSE-API-KEY") != "test-index" || !strings.Contains(string(raw), f.uid) || !strings.Contains(string(raw), "canonical_memory_atoms") {
+		if e != nil || r.URL.Path != "/multi_search" || r.Header.Get("X-TYPESENSE-API-KEY") != "test-index" || !strings.Contains(string(raw), f.uid) {
 			t.Error("bad tenant search")
+		}
+		if strings.Contains(string(raw), `"collection":"conversations"`) {
+			if _, e = fmt.Fprintf(w, `{"results":[{"hits":[{"document":{"id":"c","userId":%q,"title":"index-secret"}},{"document":{"id":"gone","userId":%q}},{"document":{"id":"foreign","userId":"wrong"}}]}]}`, f.uid, f.uid); e != nil {
+				t.Error(e)
+			}
+			return
+		}
+		if !strings.Contains(string(raw), "canonical_memory_atoms") {
+			t.Error("bad collection")
 		}
 		if _, e = fmt.Fprintf(w, `{"results":[{"hits":[{"document":{"memory_id":"m1","userId":%q,"content":"index-secret"}},{"document":{"memory_id":"gone","userId":%q}},{"document":{"memory_id":"locked","userId":%q}},{"document":{"memory_id":"m2","userId":"foreign"}}]}]}`, f.uid, f.uid, f.uid); e != nil {
 			t.Error(e)
@@ -83,7 +92,7 @@ func newRPC(t *testing.T) *rpcFixture {
 	f.h = server.Handler()
 	secret := fmt.Sprintf("%x", sha256.Sum256([]byte(f.uid)))[:32]
 	f.key = "omi_mcp_" + secret
-	scopes := []string{"conversations.read", "memories.read"}
+	scopes := []string{"conversations.read", "memories.read", "chat.read", "action_items.read"}
 	f.write("mcp_api_keys/key", rpcDoc{"user_id": f.uid, "app_id": "app", "hashed_key": fmt.Sprintf("%x", sha256.Sum256([]byte(secret))), "explicit_scopes": true, "scopes": scopes})
 	f.oauth = "omi_oat_" + f.uid
 	grant := rpcDoc{"uid": f.uid, "client_id": "client", "id": f.uid, "resource": "https://api.omi.me/v1/mcp", "scopes": scopes, "status": "active", "revoked_at": nil}
@@ -125,7 +134,7 @@ func TestMCPRPCTransport(t *testing.T) {
 			Tools []json.RawMessage `json:"tools"`
 		} `json:"result"`
 	}
-	if json.Unmarshal([]byte(out), &tools) != nil || len(tools.Result.Tools) != 4 {
+	if json.Unmarshal([]byte(out), &tools) != nil || len(tools.Result.Tools) != 9 {
 		t.Fatalf("registry: %s", out)
 	}
 	out = f.post(f.oauth, "/v1/mcp/sse", `{"jsonrpc":"2.0","id":"x","method":"initialize","params":{"protocolVersion":"2025-06-18"}}`, "text/event-stream", 200)

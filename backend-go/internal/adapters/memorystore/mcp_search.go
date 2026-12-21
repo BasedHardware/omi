@@ -2,7 +2,9 @@ package memorystore
 
 import (
 	"context"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -40,6 +42,11 @@ func (k KeywordIndex) ids(ctx context.Context, uid, query string, limit int) ([]
 	search := productRow{"collection": "canonical_memory_atoms", "q": query, "query_by": "content,entity_terms,predicate",
 		"filter_by": "userId:=`" + quoted + "` && layer:=long_term && status:=active && schema_version:=1",
 		"sort_by":   "created_at:desc", "per_page": limit, "page": 1, "include_fields": "userId,memory_id,id"}
+	return k.candidates(ctx, uid, search, limit)
+}
+
+func (k KeywordIndex) candidates(ctx context.Context, uid string, search productRow, limit int) ([]string, error) {
+	unavailable := mcpoauth.ReadError(503, "Search is temporarily unavailable.")
 	var out keywordResults
 	fault := k.Client.Do(ctx, httpx.Request{Method: "POST", Path: "/multi_search", Header: map[string]string{"X-TYPESENSE-API-KEY": k.Key},
 		Body: productRow{"searches": []productRow{search}}, Out: &out})
@@ -52,7 +59,7 @@ func (k KeywordIndex) ids(ctx context.Context, uid, query string, limit int) ([]
 		if id == "" {
 			id = hit.Document.LegacyID
 		}
-		if hit.Document.Owner == uid && mcpoauth.ValidID(id) {
+		if hit.Document.Owner == uid && mcpoauth.ValidID(id) && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 		if len(ids) >= limit {
@@ -170,4 +177,21 @@ func hydrateMCP(tx docstore.TenantReadTx, uid string, candidates []string, loade
 		}
 	}
 	return rows, nil
+}
+
+// ConversationIDs restricts the index response to owner and document id.
+// The returned ids have no authority until hydrated from the owner snapshot.
+func (k KeywordIndex) ConversationIDs(ctx context.Context, uid string, q mcpoauth.ReadQuery) ([]string, error) {
+	if k.Client == nil || k.Key == "" {
+		return nil, mcpoauth.ReadError(503, "Search is temporarily unavailable.")
+	}
+	quoted := strings.NewReplacer("\\", "\\\\", "`", "\\`").Replace(uid)
+	filter := "userId:=`" + quoted + "` && discarded:=false"
+	if q.Start != nil {
+		filter += fmt.Sprintf(" && created_at:>=%d", q.Start.Unix())
+	}
+	if q.End != nil {
+		filter += fmt.Sprintf(" && created_at:<=%d", q.End.Unix())
+	}
+	return k.candidates(ctx, uid, productRow{"collection": "conversations", "q": q.Query, "query_by": "structured.overview, structured.title", "filter_by": filter, "sort_by": "created_at:desc", "per_page": q.Limit, "page": 1, "include_fields": "userId,id"}, q.Limit)
 }

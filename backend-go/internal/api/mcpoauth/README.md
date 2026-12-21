@@ -2,10 +2,21 @@
 
 `apid` registers `MetadataUnit` and `HostedReads`. The latter serves GET, HEAD
 and stateless DELETE on `/v1/mcp` and `/v1/mcp/sse`, plus the API-key-only
-`GET /v1/mcp/chat/wait`. Its two POST handlers support JSON-RPC and SSE for
-`get_conversations`, `get_conversation_by_id`, `get_memories` and `search_memories`.
-Only these four tools are advertised. The full `Unit` stays unmounted. The URL map
-keeps POST, the trailing-slash alias, interactive OAuth, issuance and writes on Python. See [the design](../../../docs/ports/mcpoauth/DESIGN.md)
+`GET /v1/mcp/chat/wait`. Its two POST handlers support JSON-RPC and SSE for nine scope-filtered reads.
+
+* `get_conversations`, `get_conversation_by_id` and `get_conversations_by_ids` support
+  bounded transcript pages. Detail also exposes section outlines. Corrected and multipart
+  continuations are bound to the prepared transcript revision.
+* `search_transcripts` scans literal speech. `search_conversations` reports keyword-only
+  coverage and hydrates index candidates from the owner snapshot.
+* `get_memories` merges canonical and historical pages after suppression checks.
+  Both this tool and `search_memories` require an active app/key memory grant.
+* `get_chat_messages` returns visible history. `get_action_items` supports list and sync pages.
+
+The full `Unit` stays unmounted. The independent `mcp-read-post` wave starts at zero
+and matches only explicit tool headers. Unannotated calls, the trailing-slash alias,
+interactive OAuth, issuance, discovery and writes stay on Python.
+See [the design](../../../docs/ports/mcpoauth/DESIGN.md)
 for the route inventory, required verifier contracts and storage bindings.
 
 | Rule | Tests |
