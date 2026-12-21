@@ -70,5 +70,11 @@ def coverage_precheck_enabled(uid: str) -> bool:
     return _in_cohort(uid, 'sync-record-coverage-precheck', os.getenv('SYNC_RECORD_COVERAGE_PRECHECK_PERCENT', '0'))
 
 
+def coverage_recovery_due_at(first_wait: int | None, capture_at: float) -> float:
+    """Before the first observation, capture age alone bounds the wait."""
+    capture_deadline = capture_at + 28 * 86400
+    return capture_deadline if first_wait is None else min(first_wait + 86400, capture_deadline)
+
+
 def coverage_recovery_enabled(uid: str) -> bool:
     return _in_cohort(uid, 'sync-record-coverage-recovery', os.getenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '0'))

@@ -1411,7 +1411,7 @@ async def sync_local_files_v2(
             OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL.labels(protocol='coverage_v1' if compatible else 'legacy').inc()
             recovery_target = getattr(response, 'coverage_wait_conversation', None)
             recovery_wait_observed = bool(recovery_file_ids and recovery_target and recovery_target != '-')
-            if recovery_device and recovery_wait_observed:
+            if recovery_device and recovery_wait_observed and not getattr(response, 'awaiting_recovery', False):
                 await run_blocking(
                     db_executor,
                     remember_recovery_waits,
@@ -1488,6 +1488,16 @@ async def sync_local_files_v2(
             capture_claims=capture_claims,
             legacy_mode=legacy_mode,
             **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
+            # Only an exact, addressable upload can later prepare a grant. Never
+            # treat a rejected recovery header as a fresh wait.
+            recovery_file_ids=(
+                recovery_file_ids
+                if recovery_file_ids
+                and x_omi_wal_coverage_recovery is None
+                and routing_pin.engine == 'python'
+                and (supplied_conversation_id or recording_session_id)
+                else None
+            ),
         )
         owner = record_snapshot.get('record_lane_owner')
         # Repair was bound to an original Python job before archive. Recheck it in intake.

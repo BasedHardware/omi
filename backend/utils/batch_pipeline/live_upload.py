@@ -34,9 +34,10 @@ from config.go_batch import record_wal_route_enabled
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
 from config.record_wal_packet_diff import packet_diff_mode
 from config.batch_pipeline_coverage_wait import (
+    coverage_recovery_due_at,
     coverage_wait_memo_enabled,
     coverage_wait_retry_after_seconds,
     record_wait_memo_first_enabled,
@@ -57,6 +58,7 @@ from database.sync_record_wait_cache import (
     remember_record_wait,
     cached_coverage_wait,
     remember_coverage_wait,
+    remember_recovery_waits,
 )
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.intake import durable_status, start_response
@@ -74,6 +76,7 @@ from utils.executors import db_executor, storage_executor, run_blocking, sync_ex
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
 from utils.sync import capture_receipt_telemetry, designed_refusal
+from utils.sync.files import get_timestamp_from_path
 from utils.sync.stage import current_stage
 from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
 from utils.sync.record_token_lease import handoff_committed, receipt_replayed
@@ -149,6 +152,7 @@ class _WaitResponse(JSONResponse):
     coverage_wait: bool = False
     coverage_wait_conversation: str | None = None
     handoff_held: bool = False
+    awaiting_recovery: bool = False
 
 
 # A failed read or write is not an intentional wait, even though it shares the same
@@ -698,7 +702,12 @@ async def registered_record_response(
     response = await _registered_record_response(
         uid=uid, policy=policy, replay_pin=replay_pin, expired=expired, **kwargs
     )
-    if expired and isinstance(response, _WaitResponse) and response.wait_reason in _BOUNDED_WAITS:
+    if (
+        expired
+        and isinstance(response, _WaitResponse)
+        and response.wait_reason in _BOUNDED_WAITS
+        and not response.awaiting_recovery
+    ):
         # An unresolved Go replay, immutable prior receipt, or wrong device
         # must never fall through to an unrelated Python/Go dispatcher.
         return _custody_conflict()
@@ -722,6 +731,7 @@ async def _registered_record_response(
     before_coverage=None,
     capture_claims=None,
     coverage_recovery_handle: str | None = None,
+    recovery_file_ids: list[str] | None = None,
     replay_pin=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
@@ -876,17 +886,44 @@ async def _registered_record_response(
         return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
     content, _ = record_identity(uid, conversation_id)
 
+    consider_recovery = (
+        expired
+        and recovery_file_ids
+        and client_device_id
+        and conversation_id != '-'
+        and replay_pin is None
+        and coverage_recovery_handle is None
+        and not record_wal_handoff.handoff_enabled()
+        and record_wal_settle_enabled()
+        and row.get('record_audio_closed') is True
+        and not row.get('record_wal_handoff_present')
+        and not has_retained_custody(row)
+    )
+
     def read(tx):
-        tx.check_privacy(uid, (conversation_id,))
+        generation = tx.check_privacy(uid, (conversation_id,))
         prior = tx.get('content', f'{uid}/{content_id}')
         if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
-            return prior, [], None, False
+            return prior, [], None, False, False
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
-        return prior, jobs, _current_attestation(intake, row), bool(intake.get('coalesce_group'))
+        coalesced = bool(intake.get('coalesce_group'))
+        # Reuse the canonical receipt check for committed, same-owner units in
+        # this privacy generation. It proves readiness, never these WAL bytes.
+        can_defer = (
+            consider_recovery
+            and not prior
+            and not coalesced
+            and intake.get('total_files')
+            and intake.get('lane')
+            and read_pin(tx.get('owners', privacy_owner_key(uid))).engine == 'python'
+            and tx.get('content', f'{uid}/{content}').get('engine') != 'go'
+            and duplicate_ledger.completed_alias_status(tx, uid, conversation_id, content, intake, generation)
+        )
+        return prior, jobs, _current_attestation(intake, row), coalesced, bool(can_defer)
 
     try:
-        prior, jobs, attestation, coalesced = await run_blocking(db_executor, store.run, read)
+        prior, jobs, attestation, coalesced, can_defer = await run_blocking(db_executor, store.run, read)
     except BatchPrivacyBlocked:
         return _privacy_blocked()
     claims = capture_claims or {}
@@ -975,6 +1012,15 @@ async def _registered_record_response(
         and all(job.get('state') == 'committed' for job in jobs)
         and not (expired and row.get('record_wal_handoff_present'))
     )
+    # Strict coverage may unlink the staged paths. Verify eligibility for
+    # exact-original handoff before decode, including on a negative memo hit.
+    oldest_capture = None
+    if can_defer and envelope_allowed:
+        try:
+            if await run_blocking(sync_executor, record_wal_handoff.inspect_files, paths):
+                oldest_capture = min(get_timestamp_from_path(str(path)) for path in paths)
+        except (ValueError, OSError):
+            pass
     recovery_paths = paths
     recovery_tmpdir = None
     if recovery_settle_ready:
@@ -1009,6 +1055,24 @@ async def _registered_record_response(
         )
         if isinstance(response, _WaitResponse) and response.coverage_wait:
             response.coverage_wait_conversation = conversation_id
+            now = time()
+            if (
+                oldest_capture is not None
+                and not response.handoff_held
+                and now < coverage_recovery_due_at(None, oldest_capture)
+            ):
+                first = await run_blocking(
+                    db_executor,
+                    remember_recovery_waits,
+                    client_device_id,
+                    conversation_id,
+                    recovery_file_ids,
+                    int(now),
+                    read_first=True,
+                )
+                # A bundle parks every member. Stop at the earliest file deadline,
+                # even after rebundling or a repeat negative comparison.
+                response.awaiting_recovery = first is not None and now < coverage_recovery_due_at(first, oldest_capture)
         handoff_held = getattr(response, 'handoff_held', False)
         if coverage_recovery and getattr(response, 'coverage_wait', False) and not handoff_held:
             if expired and (
