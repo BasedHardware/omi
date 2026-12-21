@@ -24,6 +24,48 @@
     "reads": 0,
     "writes": 1
   },
+  "privacy": {
+    "deleted": {
+      "allowed": false,
+      "reads": 1,
+      "writes": 0
+    },
+    "e2ee": {
+      "allowed": false,
+      "reads": 2,
+      "writes": 0
+    },
+    "generation": {
+      "allowed": false,
+      "reads": 3,
+      "writes": 0
+    },
+    "live": {
+      "allowed": true,
+      "reads": 5,
+      "writes": 0
+    },
+    "migrating": {
+      "allowed": false,
+      "reads": 2,
+      "writes": 0
+    },
+    "missing_user": {
+      "allowed": false,
+      "reads": 2,
+      "writes": 0
+    },
+    "purging": {
+      "allowed": false,
+      "reads": 3,
+      "writes": 0
+    },
+    "tombstone": {
+      "allowed": false,
+      "reads": 4,
+      "writes": 0
+    }
+  },
   "python": {
     "lookup_reads": 0,
     "operation": null,

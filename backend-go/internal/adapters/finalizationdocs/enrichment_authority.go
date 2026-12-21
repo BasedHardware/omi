@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
@@ -12,28 +11,74 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-// CheckFoldedNotes rechecks the source and its current account authority in
-// the same deletion-fenced transaction immediately before a paid v2 POST.
-// The admission pin alone cannot authorize a later provider call.
-func (s Store) CheckFoldedNotes(ctx context.Context, g queue.Guarded, in finalization.Intent, revision int64) error {
-	if !in.FoldedSync() || in.Trigger != rules.SyncUpdate || in.RequiresBYOK || revision <= 0 {
+// FoldedPrivacyGeneration reads only the pin already observed by BeginSync.
+// It cannot grant authority without the independent live preflight.
+func FoldedPrivacyGeneration(row map[string]any) *int64 {
+	job := field[map[string]any](row, foldedCustodyField)
+	pin := field[map[string]any](job, pinAuthorityField)
+	generation, valid := pin["generation"].(int64)
+	if !valid || generation < 0 || (pin["protection"] != "standard" && pin["protection"] != "enhanced") {
+		return nil
+	}
+	return &generation
+}
+
+// CheckFoldedNotes follows Python's live privacy walk order. Missing or
+// restricted accounts must not cause a transcript read.
+func (s Store) CheckFoldedNotes(ctx context.Context, g queue.Guarded, claim finalization.Claim, revision int64, generation *int64) error {
+	in := claim.Intent
+	if !s.SyncOnly || !in.FoldedSync() || in.Trigger != rules.SyncUpdate || in.RequiresBYOK || revision <= 0 || claim.Epoch <= 0 {
 		return finalization.ErrInvalid
 	}
-	return s.foldedAdmissionTxn(ctx, g, in.Ref, "notes_preflight", func(tx *docstore.Tx, _ docstore.Ref, row document, _ time.Time) error {
-		job := field[map[string]any](row, foldedCustodyField)
-		if !matchesFoldedJob(in, row, job) || row["finalization_job_id"] != in.JobID || row["finalization_revision"] != in.Revision ||
-			(row["status"] != "processing" && row["status"] != "completed") || !eligibleNotesSource(row) {
+	if generation == nil {
+		return finalization.ErrStale
+	}
+	path, err := conversationRef(in.Ref)
+	if err != nil {
+		return err
+	}
+	attempts, err := s.Docs.FencedLimited(ctx, g, in.Ref.Owner, foldedTxnAttempts, func(tx *docstore.Tx) error {
+		if checkErr := liveNotesAuthority(tx, in.Ref.Owner, *generation); checkErr != nil {
+			return checkErr
+		}
+		deleted, readErr := conversationTombstoned(tx, in.Ref)
+		if readErr != nil {
+			return readErr
+		}
+		if deleted {
 			return finalization.ErrStale
 		}
-		if row["sync_content_revision"] != revision {
-			return finalization.ErrSourceChanged
+		var row document
+		if _, readErr = tx.Get(path, &row); readErr != nil {
+			return readErr
 		}
-		pin := field[map[string]any](job, pinAuthorityField)
-		return liveNotesAuthority(tx, in.Ref.Owner, pin)
+		return checkNotesBinding(claim, row, revision, *generation)
 	})
+	if s.ObserveFoldedAttempts != nil {
+		s.ObserveFoldedAttempts("notes_preflight", attempts)
+	}
+	return classify(err)
+}
+
+func checkNotesBinding(claim finalization.Claim, row document, revision, generation int64) error {
+	in := claim.Intent
+	job := field[map[string]any](row, foldedCustodyField)
+	pin := FoldedPrivacyGeneration(row)
+	if pin == nil || *pin != generation || !matchesFoldedJob(in, row, job) || !owns(job, claim) || row["finalization_job_id"] != in.JobID || row["finalization_revision"] != in.Revision ||
+		(row["status"] != "processing" && row["status"] != "completed") || !eligibleNotesSource(row) {
+		return finalization.ErrStale
+	}
+	if row["sync_content_revision"] != revision {
+		return finalization.ErrSourceChanged
+	}
+	return nil
 }
 
 func eligibleNotesSource(row document) bool {
+	// A formerly ordinary source can move under a batch owner after admission.
+	if row["record_lane_owner"] == "batch_live_v1" || row["record_lane_owner"] == "batch_sync_v1" || field[string](row, "capture_group") != "" {
+		return false
+	}
 	if field[string](row, "sync_merged_into") != "" || row["home_hidden_reason"] == "pre_account_untrusted_capture" || !notesProtection(row) {
 		return false
 	}
@@ -51,11 +96,7 @@ func notesProtection(row document) bool {
 	return !present || level == "standard" || level == "enhanced"
 }
 
-func liveNotesAuthority(tx *docstore.Tx, uid string, pin document) error {
-	generation, valid := pin["generation"].(int64)
-	if !valid || generation < 0 || (pin["protection"] != "standard" && pin["protection"] != "enhanced") {
-		return finalization.ErrStale
-	}
+func liveNotesAuthority(tx *docstore.Tx, uid string, generation int64) error {
 	account, err := docstore.Doc("users", uid)
 	if err != nil {
 		return err

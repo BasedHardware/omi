@@ -20,7 +20,7 @@ from enrichment_receipt_oracle import (
     key,
 )
 from database.conversation_finalization_jobs import _job_id
-from database import _client, llm_gateway_accounting, llm_usage
+from database import _client, batch_pipeline_privacy as privacy, llm_gateway_accounting, llm_usage
 from fastapi.testclient import TestClient
 from llm_gateway.gateway import idempotency, idempotency_store
 from llm_gateway.gateway.accounting import build_accounting_event
@@ -194,6 +194,38 @@ def delivery(db):
     return dict(rearm=dict(after=pending, **rearm), effects=dict(after=marked, reads=0, writes=1))
 
 
+def privacy_walk(db, case):
+    uid, cid = OWNER, 'fixture-conversation'
+    user = db.collection('users').document(uid)
+    if case != 'missing_user':
+        fields = {'data_protection_level': 'e2ee' if case == 'e2ee' else 'enhanced'}
+        if case == 'migrating':
+            fields['migration_status'] = {}
+        user.set(fields)
+    user.collection('conversations').document(cid).set({'status': 'completed'})
+    if case == 'tombstone':
+        user.collection('deleted_conversations').document(cid).set({'deleted': True})
+    if case == 'deleted':
+        db.collection('account_deletions').document(uid).set({'wipe_status': 'running'})
+    if case in ('generation', 'purging'):
+        db.collection(privacy.PRIVACY_COLLECTION).document(privacy.privacy_owner_key(uid)).set(
+            {'generation': 4 if case == 'generation' else 0, 'purging': case == 'purging', 'blocked': False}
+        )
+
+    @firestore.transactional
+    def check(tx):
+        return privacy._assert_batch_write_allowed_live(db, tx, uid, conversation_ids=[cid], expected_generation=0)
+
+    with patch.object(privacy, 'lever_enabled', return_value=False), measure(db) as counts:
+        try:
+            assert check(db.transaction()) == 0
+            allowed = True
+        except privacy.BatchPrivacyBlocked:
+            allowed = False
+    assert allowed == (case == 'live')
+    return dict(allowed=allowed, reads=counts['reads'], writes=counts['writes'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--write', action='store_true')
@@ -211,6 +243,14 @@ def main():
         'Python and v2 gateway + usage, first summary supersession and deferred effects:',
         {k: (v['reads'], v['writes']) for k, v in result.items()},
     )
+    result['privacy'] = {}
+    for case in ('live', 'deleted', 'tombstone', 'missing_user', 'e2ee', 'migrating', 'generation', 'purging'):
+        db = firestore.Client(project='demo-' + uuid4().hex[:12], credentials=AnonymousCredentials())
+        try:
+            result['privacy'][case] = privacy_walk(db, case)
+        finally:
+            db.close()
+    print('Python live privacy walk:', result['privacy']['live'])
     dest = ROOT / 'internal/adapters/finalizationdocs/testdata/enrichment_gateway.json'
     text = json.dumps(result, sort_keys=True, indent=2) + '\n'
     if args.write:
