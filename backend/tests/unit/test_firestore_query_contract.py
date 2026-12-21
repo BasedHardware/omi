@@ -468,7 +468,7 @@ class _StreamRecordingQuery:
     def limit(self, _n):
         return self
 
-    def stream(self):
+    def stream(self, **kwargs):
         self._recorder.append((self._filters, self._orders))
         return []
 
