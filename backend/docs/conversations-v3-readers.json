@@ -1166,5 +1166,9 @@
   "backend/scripts/regenerate_quarantined_mixed_daily_summaries.py:get_conversations_by_id": {
     "policy": "operator",
     "reason": "Operator mixed daily-summary regeneration script: inspects carried conversation IDs solely to strip pre_pairing_quarantined IDs from preserved recap window metadata; never prints or exposes conversation content."
+  },
+  "backend/utils/screen_frames/writer.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Deletion fence: the screen-frame writer refuses a conversation that is missing, soft-deleted or tombstoned before writing bytes; reads only the deleted field, scoped to its owner."
   }
 }

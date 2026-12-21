@@ -191,3 +191,80 @@ describe('PTT stream lane', () => {
     expect(isListenSessionOwnedBy('dropped-lane', 41)).toBe(false)
   })
 })
+
+// WIN-AUDIO-002: a conversation socket that drops keeps its session and buffers PCM
+// until the renderer reopens the same id; PTT and transcribe still end on close.
+describe('conversation reconnect keeps PCM', () => {
+  const feedMarked = (sessionId: string, marker: number, bytes: number, ownerId = 1): void => {
+    const buf = new ArrayBuffer(bytes)
+    new Uint8Array(buf)[0] = marker
+    h.ipcHandlers.get('omi-listen:feed')!({ sender: { id: ownerId } }, sessionId, buf)
+  }
+  const markers = (ws: InstanceType<typeof h.FakeWebSocket>): number[] =>
+    // OPEN sends the ArrayBuffer as fed; a flushed chunk is a Buffer.
+    ws.sent.map((m) => new Uint8Array(m instanceof ArrayBuffer ? m : (m as Buffer))[0])
+
+  it('flushes audio fed after a drop, in order, on the reopened socket', () => {
+    ipc.start('conv-1', 1, 'conversation')
+    const first = lastWs()
+    first.simulateOpen()
+    feedMarked('conv-1', 1, 100)
+    feedMarked('conv-1', 2, 200)
+    expect(first.sent.map((m) => (m as ArrayBuffer).byteLength)).toEqual([100, 200])
+
+    first.simulateClose(1006)
+    feedMarked('conv-1', 3, 300)
+    feedMarked('conv-1', 4, 400)
+
+    ipc.start('conv-1', 1, 'conversation')
+    const second = lastWs()
+    expect(second).not.toBe(first)
+    second.simulateOpen()
+    expect(markers(second)).toEqual([3, 4])
+
+    // The old socket closing again must not touch the replacement.
+    first.simulateClose(1006)
+    expect(second.readyState).toBe(h.FakeWebSocket.OPEN)
+    feedMarked('conv-1', 5, 10)
+    expect(markers(second)).toEqual([3, 4, 5])
+    ipc.stop('conv-1')
+  })
+
+  it('caps the buffered PCM by dropping the oldest chunk', () => {
+    ipc.start('conv-cap', 1, 'conversation')
+    const first = lastWs()
+    first.simulateOpen()
+    first.simulateClose(1006)
+    feedMarked('conv-cap', 1, 80000)
+    feedMarked('conv-cap', 2, 80000)
+    feedMarked('conv-cap', 3, 80000)
+    ipc.start('conv-cap', 1, 'conversation')
+    lastWs().simulateOpen()
+    expect(markers(lastWs())).toEqual([2, 3])
+    ipc.stop('conv-cap')
+  })
+
+  it('a transcribe lane still drops its session on close', () => {
+    ipc.start('tr-1', 1, 'transcribe')
+    lastWs().simulateOpen()
+    lastWs().simulateClose(1006)
+    feedMarked('tr-1', 1, 100)
+    ipc.start('tr-1', 1, 'transcribe')
+    lastWs().simulateOpen()
+    expect(lastWs().sent).toHaveLength(0)
+    ipc.stop('tr-1')
+  })
+
+  it('stop after a drop discards the buffer and the ownership', () => {
+    ipc.start('conv-stop', 1, 'conversation')
+    lastWs().simulateOpen()
+    lastWs().simulateClose(1006)
+    ipc.stop('conv-stop')
+    feedMarked('conv-stop', 1, 100)
+    expect(isListenSessionOwnedBy('conv-stop', 1)).toBe(false)
+    ipc.start('conv-stop', 1, 'conversation')
+    lastWs().simulateOpen()
+    expect(lastWs().sent).toHaveLength(0)
+    ipc.stop('conv-stop')
+  })
+})

@@ -37,9 +37,11 @@ from database.apps import (
     invalidate_popular_apps_cache_db,
     invalidate_public_approved_apps_cache,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
+    delete_reviews_by_uid,
+    reviewed_app_ids_by_uid,
     search_apps_db,
 )
-from database.redis_db import delete_app_cache_by_id, delete_generic_cache
+from database.redis_db import delete_app_cache_by_id, delete_generic_cache, remove_app_review_uid
 from utils.observability import speaker_evidence_erasure as metrics
 
 SPEAKER_EVIDENCE_ERASURE_CHECK_ENV = 'SPEAKER_EVIDENCE_ERASURE_CHECK_ENABLED'
@@ -170,6 +172,16 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
             delete_collection(subcollection, client=client)
         app_ref.delete()
         delete_app_cache_by_id(app_id)
+    # This user's reviews of other creators' apps (plugins_data/{app_id}/reviews/{uid}) and their
+    # entry in each app's cached review set. Redis goes first so a failure (which fails the wipe)
+    # retries while Firestore still lists the apps; it goes again after, for a reader that
+    # refilled the cache from Firestore in between.
+    reviewed_app_ids = reviewed_app_ids_by_uid(uid, client)
+    for reviewed_app_id in reviewed_app_ids:
+        remove_app_review_uid(reviewed_app_id, uid)
+    delete_reviews_by_uid(uid, reviewed_app_ids, client)
+    for reviewed_app_id in reviewed_app_ids:
+        remove_app_review_uid(reviewed_app_id, uid)
     # After the deletes, so a concurrent reader cannot refill a catalog that still lists these apps.
     # The shared invalidator also drops process copies here and on every other instance; the legacy
     # key is for revisions that predate the compressed copy. Cache trouble never fails the wipe:

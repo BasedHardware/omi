@@ -592,12 +592,13 @@ FIELD_SITES = {
             ('record_transcription_empty',),
         )
     ],
-    # Home visibility defaults and response metadata only; no lifecycle writes.
+    # The compact card and its age classifier project a waiting End as processing.
+    # Both maps are read-only and leave the stored conversation untouched.
     'database/home_feed.py': [
         (
             'feed.project',
             'status',
-            "row.get('home_status') or 'completed'",
+            "status; literal aliases=[('status', ('processing',))]",
             (
                 'detail_id',
                 'emoji',
@@ -617,6 +618,24 @@ FIELD_SITES = {
                 'status',
                 'summary_available',
                 'title',
+            ),
+        ),
+        ('feed.project', 'status', "status; literal aliases=[('status', ('processing',))]", ('finished_at', 'status')),
+    ],
+    # The decoded Home/detail copy withholds live-only notes until stored speech arrives.
+    'utils/conversations/home_titles.py': [
+        (
+            'project_home',
+            'status',
+            "'processing'",
+            (
+                'home_step',
+                'status',
+                'structured',
+                'summary_covers_through',
+                'summary_output_present',
+                'tile_state',
+                'v3_notes_written',
             ),
         ),
     ],
@@ -3384,6 +3403,12 @@ FIELD_SITES = {
             ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'state'),
         ),
         (
+            'drain_recordings.admit_and_defer.defer',
+            'state',
+            "'dead'",
+            ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'state'),
+        ),
+        (
             'register_recording.commit',
             'state',
             "'record_pending'",
@@ -5064,8 +5089,7 @@ KNOWN_TERMINAL_WRITERS = {
         ('database/conversations.py', 'release_share_email_recipients'): 'unclassified',
         ('database/review_transcript_changes.py', 'record_change.build.write'): 'unclassified',
         ('database/review_transcript_changes.py', 'set_undone.build.write'): 'unclassified',
-        ('database/screen_frames.py', 'bump_conversation_screen_frames_revision'): 'unclassified',
-        ('database/screen_frames.py', 'mark_conversation_screen_frames_adjudicated'): 'unclassified',
+        ('database/screen_frames.py', '_merge_state_if_live._merge'): 'unclassified',
         ('database/stuck_backfill.py', '_restore_txn'): 'unclassified',
         ('database/no_speech_terminal.py', '_restore_txn'): 'unclassified',
         ('utils/sync/assignment.py', 'assign_in_transaction'): 'unclassified',

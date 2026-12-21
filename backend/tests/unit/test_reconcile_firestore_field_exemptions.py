@@ -83,6 +83,17 @@ def test_expected_exemptions_are_the_manifest_empty_index_overrides():
     )
 
 
+def test_gateway_expiry_exemption_leaves_ttl_to_release():
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    override = {'collectionGroup': 'llm_gateway_attempts', 'fieldPath': 'ledger_expires_at', 'indexes': []}
+    assert override in manifest['fieldOverrides']
+    (exemption,) = field_reconciler.expected_field_exemptions({'fieldOverrides': [override]})
+    command = field_reconciler.gcloud_disable_command(project='test', database='test', exemption=exemption)
+    assert command[1:5] == ['firestore', 'indexes', 'fields', 'update']
+    assert '--disable-indexes' in command
+    assert not any('ttl' in arg for arg in command)
+
+
 @pytest.mark.parametrize(
     'override',
     [

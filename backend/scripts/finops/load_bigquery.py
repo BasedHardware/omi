@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from contextlib import ExitStack, contextmanager
 import csv
 import datetime as dt
 from decimal import Decimal, InvalidOperation
@@ -886,6 +887,31 @@ def remove_stage(stage_ref: str) -> None:
         sys.stderr.write(f"WARNING: FinOps stage cleanup failed for {stage_ref} ({error})\n")
 
 
+@contextmanager
+def loaded_stage(name: str, rows: list[dict], schema: list[tuple[str, str]], bq_fn):
+    """Create with a TTL so even a kill during the load leaves only an expiring table."""
+    stage = "_stage_%s_%s" % (name, uuid.uuid4().hex[:12])
+    stage_ref = "%s:%s.%s" % (PROJECT, DATASET, stage)
+    columns = ", ".join(f"`{column}` {kind}" for column, kind in schema)
+    bq_fn(
+        ["query", "--use_legacy_sql=false", "--format=none"],
+        stdin=(
+            f"CREATE TABLE `{PROJECT}.{DATASET}.{stage}` ({columns}) "
+            "OPTIONS (expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR));"
+        ),
+    )
+    try:
+        # Append to the empty table using its schema. Never replace the table or its expiration.
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as fh:
+            for row in rows:
+                fh.write(json.dumps({c: row.get(c) for c, _ in schema}) + "\n")
+            fh.flush()
+            bq_fn(["load", "--source_format=NEWLINE_DELIMITED_JSON", "--noautodetect", stage_ref, fh.name])
+        yield stage
+    finally:
+        remove_stage(stage_ref)
+
+
 def load_replace(
     name: str,
     rows: list[dict],
@@ -907,8 +933,8 @@ def load_replace(
     if related is not None:
         table, detail_rows, detail_dates = related
         batches.append((table, detail_rows, detail_dates, ""))
-    stages, statements = [], []
-    try:
+    statements = []
+    with ExitStack() as stages:
         for table, batch, window, extra in batches:
             in_list = ", ".join("DATE('%s')" % dt.date.fromisoformat(d).isoformat() for d in window)
             statements.append(
@@ -916,31 +942,14 @@ def load_replace(
             )
             if not batch:
                 continue  # a known empty window deletes stale rows without fake zeros
-            cols = [c for c, _ in SCHEMAS[table]]
-            stage = "_stage_%s_%s" % (table, uuid.uuid4().hex[:12])
-            stage_ref = "%s:%s.%s" % (PROJECT, DATASET, stage)
-            stages.append(stage_ref)
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
-                for row in batch:
-                    fh.write(json.dumps({c: row.get(c) for c in cols}) + "\n")
-                path = pathlib.Path(fh.name)
-            schema = ",".join(
-                "%s:%s" % (c, t.replace("FLOAT64", "FLOAT").replace("BOOL", "BOOLEAN")) for c, t in SCHEMAS[table]
-            )
-            try:
-                bq(["load", "--source_format=NEWLINE_DELIMITED_JSON", "--replace", stage_ref, str(path), schema])
-            finally:
-                path.unlink(missing_ok=True)
-            columns = ", ".join(cols)
+            stage = stages.enter_context(loaded_stage(table, batch, SCHEMAS[table], bq))
+            columns = ", ".join(c for c, _ in SCHEMAS[table])
             statements.append(
                 "INSERT INTO `%s.%s.%s` (%s) SELECT %s FROM `%s.%s.%s`;"
                 % (PROJECT, DATASET, table, columns, columns, PROJECT, DATASET, stage)
             )
         sql = "BEGIN TRANSACTION;\n" + "\n".join(statements) + "\n" + after_insert + "\nCOMMIT TRANSACTION;"
         bq(["query", "--use_legacy_sql=false", "--format=none"], stdin=sql)
-    finally:
-        for stage_ref in stages:
-            remove_stage(stage_ref)
     sys.stderr.write("  %s: replaced %d dates, inserted %d rows\n" % (name, len(dates), len(rows)))
     return len(rows)
 
@@ -1183,8 +1192,6 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
     if not rows:
         return {}
     ensure_table_fn("plan_revenue_daily")
-    stage = "_stage_trial_conv_%s" % uuid.uuid4().hex[:12]
-    stage_ref = "%s:%s.%s" % (PROJECT, DATASET, stage)
     cols = [
         ("date", "DATE"),
         ("standard_trialing_subs", "INT64"),
@@ -1193,16 +1200,7 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
         ("trial_credit_usd_day", "FLOAT64"),
         *((c, "FLOAT64") for c in PREPAID_BASIS_COLUMNS),
     ]
-    schema = ",".join("%s:%s" % (c, t.replace("FLOAT64", "FLOAT")) for c, t in cols)
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
-        for r in rows:
-            fh.write(json.dumps({c: r.get(c) for c, _ in cols}) + "\n")
-        path = pathlib.Path(fh.name)
-    try:
-        try:
-            bq_fn(["load", "--source_format=NEWLINE_DELIMITED_JSON", "--replace", stage_ref, str(path), schema])
-        finally:
-            path.unlink(missing_ok=True)
+    with loaded_stage("trial_conv", rows, cols, bq_fn) as stage:
         sql = (
             "UPDATE `{p}.{ds}.plan_revenue_daily` AS t "
             "SET standard_trialing_subs = s.standard_trialing_subs, "
@@ -1227,8 +1225,6 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
         bq_fn(["query", "--use_legacy_sql=false", "--format=none"], stdin=sql)
         sys.stderr.write("  plan_revenue_daily: updated trial columns for %d days\n" % len(rows))
         return {"plan_revenue_daily_trials": len(rows)}
-    finally:
-        remove_stage(stage_ref)
 
 
 def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -> dict[str, int]:

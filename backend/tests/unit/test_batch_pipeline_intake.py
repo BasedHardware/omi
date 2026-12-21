@@ -1185,8 +1185,38 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'engine,step0,enabled,enroll',
+    [
+        ('python', False, False, False),
+        ('python', False, True, True),
+        ('python', True, True, False),
+        ('go', False, False, False),
+        ('to_go', False, False, False),
+        ('to_python', False, False, False),
+    ],
+)
+async def test_external_enrollment_requires_record_settlement(monkeypatch, engine, step0, enabled, enroll):
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', str(enabled).lower())
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: step0)
+    monkeypatch.setattr(go_session_intake, 'external_session_cohort_contains', lambda uid: True)
+    handoff = Mock(return_value=EnginePin('to_go', 5))
+    monkeypatch.setattr(go_session_intake, 'begin_go_handoff', handoff)
+    pin = EnginePin(engine, 4)
+    policy = SimpleNamespace(batch_enabled=True, policy_id='test')
+    result, cause = await go_session_intake.enroll_external_owner(
+        'uid', None, 'content', pin, None, LegacySyncMode.DARK, policy, exclusions=()
+    )
+    assert cause is None
+    assert result is (handoff.return_value if enroll else pin)
+    assert handoff.call_count == int(enroll)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('generation', [None, 0, 17])
 async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_intake, monkeypatch, generation):
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
     from utils.batch_pipeline import go_backfill
 
     store, *_ = vad_intake
@@ -1255,6 +1285,7 @@ def test_backfill_default_closed_and_send_time_rollback(monkeypatch, flag):
 
 @pytest.mark.parametrize('cause', list(batch_rollout.RefusalCause))
 async def test_fresh_refusal_preserves_python_receipt_and_counts_once(vad_intake, monkeypatch, cause):
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PYTHON_INTAKE_REFUSE', 'true')
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)

@@ -114,6 +114,10 @@ privateSecretEnv:
     - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
+  - name: CONVERSATIONS_V3_WAKE_COALESCE
+    value: "passes"
+  - name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT
+    value: "0"
   # listend receiver admission uses the prod-omi-gke pod CIDR.
   - name: LISTEN_EDGE_ENABLED
     value: "1"
@@ -377,7 +381,7 @@ env:
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "1"
+    value: "25"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
     value: "true"
   - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED

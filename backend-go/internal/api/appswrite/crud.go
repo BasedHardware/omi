@@ -161,6 +161,9 @@ func (a action) clone(ctx context.Context, c apix.Call) error {
 	if err != nil {
 		return err
 	}
+	if username == "" {
+		return refuse(409, "Username is already taken")
+	}
 	d["username"] = username
 	prompt, desc, err := a.Media.Generate(ctx, c, d, true, a.op == "persona")
 	if err != nil {
@@ -282,8 +285,12 @@ func toolModels(v any) []data {
 func (a action) editClone(ctx context.Context, c apix.Call) error {
 	d := a.body
 	if name := str(d, "username"); name != "" && name != a.app["username"] {
-		if _, err := a.Username(name, false); err != nil {
+		claimed, err := a.Username(name, false)
+		if err != nil {
 			return err
+		}
+		if claimed == "" {
+			return refuse(409, "Username is already taken")
 		}
 	}
 	_, supplied := d["description"]

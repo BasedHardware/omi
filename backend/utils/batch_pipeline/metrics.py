@@ -497,7 +497,7 @@ class QueueMetrics:
         )
         self.record_dead_letter = Counter(
             'omi_batch_record_dead_letter_total',
-            'Committed record barrier aged dead letters; custody retained',
+            'Committed record dead letters for aged barriers and admission refusals',
             registry=registry,
         )
         # Cause counters (RECORD_BARRIER_CAUSE_METRICS). Attempts repeat per
@@ -516,7 +516,7 @@ class QueueMetrics:
         )
         self.record_dead_letter_stock = Gauge(
             'omi_batch_record_dead_letter_units',
-            'Retained record_barrier_aged job stock',
+            'Retained record_barrier_aged and record_admission_refused job stock',
             registry=registry,
         )
         self.record_dead_letter_observed_at = Gauge(
