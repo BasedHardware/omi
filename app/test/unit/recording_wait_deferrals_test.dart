@@ -19,17 +19,20 @@ void main() {
     expect(waits.isWaiting('stuck-conversation'), isFalse);
   });
 
-  test('recording and header hints are bounded independently', () async {
+  test('the larger server hint wins up to one day', () async {
     var now = DateTime.utc(2026, 11, 7, 12);
     final waits = RecordingWaitDeferrals(() => now);
 
     await waits.defer({'header'}, 999999);
-    await waits.defer({'recording'}, 30, recordingWaitSeconds: 999999);
+    await waits.defer({'recording'}, 3600, recordingWaitSeconds: 30);
     now = now.add(const Duration(minutes: 5));
 
-    expect(waits.isWaiting('header'), isFalse);
+    expect(waits.isWaiting('header'), isTrue);
     expect(waits.isWaiting('recording'), isTrue);
-    now = now.add(const Duration(minutes: 25));
+    now = now.add(const Duration(minutes: 55));
+    expect(waits.isWaiting('header'), isTrue);
+    now = now.add(const Duration(hours: 23));
+    expect(waits.isWaiting('header'), isFalse);
     expect(waits.isWaiting('recording'), isFalse);
   });
 
@@ -55,7 +58,7 @@ void main() {
     final waits = RecordingWaitDeferrals(() => now);
     const keys = {'recording'};
 
-    for (final base in [30, 60, 120, 240, 240]) {
+    for (final base in [30, 60, 120, 240, 480, 960]) {
       await waits.defer(keys, 30);
       now = now.add(Duration(seconds: base - 1));
       expect(waits.isWaiting(keys.single), isTrue);
@@ -67,6 +70,26 @@ void main() {
     await waits.defer(keys, 30);
     now = now.add(const Duration(seconds: 37));
     expect(waits.isWaiting(keys.single), isFalse);
+  });
+
+  test('a long offline gap preserves the streak but only another refusal parks the file', () async {
+    var now = DateTime.utc(2026, 12, 1);
+    final waits = RecordingWaitDeferrals(() => now);
+    const keys = {'wal:one', 'group:session'};
+    await waits.defer(keys, 30);
+    now = now.add(const Duration(hours: 2));
+    await waits.defer(keys, 30);
+    now = now.add(const Duration(seconds: 59));
+    expect(waits.isWaiting('wal:one'), isTrue);
+    now = DateTime.utc(2026, 12, 4);
+    expect(waits.isWaiting('wal:one'), isFalse);
+    await waits.defer(keys, 30);
+    now = now.add(const Duration(days: 30));
+    expect(waits.isWaiting('wal:one'), isTrue);
+    expect(waits.isWaiting('group:session'), isFalse);
+    expect(waits.isWaiting('wal:two'), isFalse);
+    await waits.clear(keys);
+    expect(waits.hasActiveWaits, isFalse);
   });
 
   test('only a record_capture_pending body carries recording pacing', () {
