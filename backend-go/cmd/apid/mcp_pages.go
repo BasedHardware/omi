@@ -139,13 +139,6 @@ func taskItem(id string, r mcpRow, zone *time.Location) mcpRow {
 	return item
 }
 
-func displayStamp(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-	return t.UTC().Format("2006-01-02T15:04:05.999999-07:00")
-}
-
 func (p *mcpReads) taskPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) (mcpRow, error) {
 	const tool = "get_action_items"
 	zone, err := time.LoadLocation(q.Zone)
@@ -155,7 +148,7 @@ func (p *mcpReads) taskPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 	if q.Since != nil {
 		return p.taskSync(ctx, c, q, zone)
 	}
-	filters := mcpRow{"completed": q.Completed, "due_start": displayStamp(q.Start), "due_end": displayStamp(q.End)}
+	filters := mcpRow{"completed": q.Completed, "due_start": mcpoauth.ISOStamp(q.Start), "due_end": mcpoauth.ISOStamp(q.End)}
 	offset, err := mcpoauth.Offset(q, c.Tenant(), tool, filters)
 	if err != nil {
 		return nil, err
@@ -210,7 +203,7 @@ func taskSources(tx docstore.TenantReadTx, rows []mcpRow, zone *time.Location) e
 func (p *mcpReads) taskSync(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery, zone *time.Location) (mcpRow, error) {
 	const tool = "get_action_items"
 	uid := c.Tenant()
-	filters := mcpRow{"updated_since": displayStamp(q.Since)}
+	filters := mcpRow{"updated_since": mcpoauth.ISOStamp(q.Since)}
 	scan := docstore.GroupScan{Collection: "action_items", FullDocument: true, Orders: []docstore.ScanOrder{{Field: "updated_at"}}, Filters: []docstore.Filter{{Field: "updated_at", Operator: ">=", Value: *q.Since}}, Limit: q.Limit + 1}
 	if q.Cursor != "" {
 		pos, err := mcpoauth.Position(q.Cursor, uid, tool, filters)

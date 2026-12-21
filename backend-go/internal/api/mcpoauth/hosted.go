@@ -24,12 +24,14 @@ func (r *routes) hostedRPC(product HostedProduct, issuer string) {
 	reg.Tools = slices.DeleteFunc(reg.Tools, func(t ToolSpec) bool {
 		switch t.Name {
 		case "get_conversations", "get_conversation_by_id", "get_memories", "search_memories",
+			"get_user_profile", "get_people", "get_goals", "get_deleted_conversations", "get_screen_activity", "get_daily_summaries",
+			"search_action_items", "get_x_posts", "search_x_posts",
 			"get_chat_messages", "get_action_items", "search_transcripts", "search_conversations", "get_conversations_by_ids":
 			return false
 		}
 		return true
 	})
-	reg.Instructions = "Read conversations, transcripts, chat messages, action items and memories using the available tools. Follow next_cursor when present."
+	reg.Instructions = "Use only the read tools listed for this credential. Follow next_cursor with the same filters. Search results describe their coverage. A partial scan does not establish absence."
 	p := Ports{Issuer: issuer, registry: reg, Product: product, hosted: product}
 	for _, path := range []string{"/v1/mcp", "/v1/mcp/sse"} {
 		r.add("POST", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, p.rpc(path))

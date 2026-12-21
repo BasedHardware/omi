@@ -139,7 +139,7 @@ func mcpWindow(tx docstore.TenantReadTx, n int) ([]docstore.ScanRow, error) {
 func mcpFilters(q mcpoauth.ReadQuery) productRow {
 	cats := append([]string{}, q.Categories...)
 	slices.Sort(cats)
-	f := productRow{"categories": cats, "sort": q.Sort, "reviewed": q.Reviewed, "manually_added": q.Manual, "updated_after": q.Updated, "include_activity": q.Activity, "include_sensitive": q.Sensitive}
+	f := productRow{"categories": cats, "sort": q.Sort, "reviewed": q.Reviewed, "manually_added": q.Manual, "updated_after": mcpoauth.ISOStamp(q.Updated), "include_activity": q.Activity, "include_sensitive": q.Sensitive}
 	return f
 }
 

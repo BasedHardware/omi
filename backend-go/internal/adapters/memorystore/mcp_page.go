@@ -18,12 +18,6 @@ type memoryPoint struct {
 	Stamp time.Time `json:"ts"`
 	ID    string    `json:"id"`
 }
-type memoryResume struct {
-	After   memoryPoint `json:"after"`
-	Offset  int         `json:"offset"`
-	Size    int         `json:"size"`
-	Scanned int         `json:"scanned"`
-}
 
 func (a memoryPoint) compare(b memoryPoint) int {
 	if n := b.Stamp.Compare(a.Stamp); n != 0 {
@@ -32,41 +26,25 @@ func (a memoryPoint) compare(b memoryPoint) int {
 	return strings.Compare(a.ID, b.ID)
 }
 
-func memoryPosition(q mcpoauth.ReadQuery, uid string, codec *crypt.Codec) (memoryResume, []byte, error) {
-	pos := memoryResume{Size: min(200, max(100, 3*q.Limit)), Offset: q.Offset}
-	if q.Sort == "updated_desc" || q.Sort == "scoring_desc" {
-		pos.Size = min(200, max(10, q.Limit+q.Offset))
-	}
-	aad, err := json.Marshal(productRow{"owner": uid, "tool": "get_memories", "filters": mcpFilters(q), "review": q.ReviewArchive})
-	if err != nil || q.Cursor == "" {
-		return pos, aad, err
-	}
-	raw, e := codec.MCPCursor(q.Cursor, nil, aad)
-	if e != nil || json.Unmarshal(raw, &pos) != nil || pos.Size <= 0 || pos.Size > 200 || pos.Offset < 0 || pos.Scanned < 0 || pos.Scanned >= 5000 {
-		return pos, nil, mcpoauth.ReadError(400, "Invalid memory cursor. Restart without cursor.")
-	}
-	return pos, aad, nil
-}
-
 // MCPList merges canonical and historical streams inside one read snapshot.
 // Audience, filters and the source boundary are sealed in the continuation.
 // Never fall back to legacy content when status or deletion authority fails.
-func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery, codec *crypt.Codec) (map[string]any, error) {
+func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery, codec *crypt.Codec, cursors MCPCursors) (map[string]any, error) {
 	if codec == nil {
 		return nil, mcpoauth.ReadError(503, "Memory privacy checks unavailable.")
 	}
 	uid := c.Tenant()
-	pos, aad, err := memoryPosition(q, uid, codec)
+	pos, err := cursors.position(q, uid)
 	if err != nil {
 		return nil, err
 	}
 	var out productRow
 	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		rows, end, older, scanned, e := mixedMemoryWindow(tx, uid, q, pos, codec)
+		page, e := mixedMemoryWindow(tx, uid, q, pos, codec)
 		if e != nil {
 			return e
 		}
-		out, e = presentMemoryWindow(rows, end, older, scanned, q, pos, codec, aad)
+		out, e = cursors.present(uid, page, q, pos)
 		return e
 	})
 	return out, err
@@ -81,23 +59,25 @@ type sourceRow struct {
 // Each stream is ordered by descending timestamp and ascending document id.
 // An early legacy record without updated_at participates only in created_at.
 // Stop at the newest full stream's tail so no unseen row can precede a cursor.
-func memoryStreams(tx docstore.TenantReadTx, uid string, pos memoryResume) ([]sourceRow, memoryPoint, bool, error) {
+func memoryStreams(tx docstore.TenantReadTx, uid string, pos memoryResume, size int, budget *int) ([]sourceRow, memoryPoint, bool, error) {
 	var rows []sourceRow
 	var end memoryPoint
-	size := min(pos.Size, 5000-pos.Scanned)
-	for _, src := range []struct{ collection, field string }{{"memory_items", "updated_at"}, {"memories", "updated_at"}, {"memories", "created_at"}} {
-		scan := docstore.GroupScan{Collection: src.collection, FullDocument: true, Limit: size, Orders: []docstore.ScanOrder{{Field: src.field, Descending: true}}}
-		if pos.After.ID != "" {
-			scan.After, scan.AfterPath = []any{pos.After.Stamp}, "users/"+uid+"/"+src.collection+"/"+pos.After.ID
+	for i, src := range []struct{ collection, field string }{{"memory_items", "updated_at"}, {"memories", "updated_at"}, {"memories", "created_at"}} {
+		if pos.Done[i] {
+			continue
 		}
+		after := pos.After[i]
+		scan := docstore.GroupScan{Collection: src.collection, FullDocument: true, Limit: size, Orders: []docstore.ScanOrder{{Field: src.field, Descending: true}}}
+		scan = memoryAfter(scan, uid, after)
 		page, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return nil, end, false, err
 		}
+		*budget -= max(1, len(page))
 		for i, r := range page {
 			stamp, ok := date(r.Fields[src.field])
 			if !ok {
-				continue
+				return nil, end, false, mcpoauth.ReadError(503, "Memory timestamp unavailable.")
 			}
 			point := memoryPoint{stamp, r.Path[strings.LastIndexByte(r.Path, '/')+1:]}
 			if i+1 == size && (end.ID == "" || point.compare(end) < 0) {
@@ -113,44 +93,90 @@ func memoryStreams(tx docstore.TenantReadTx, uid string, pos memoryResume) ([]so
 	return rows, end, end.ID != "", nil
 }
 
-func mixedMemoryWindow(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, pos memoryResume, codec *crypt.Codec) ([]productRow, memoryPoint, bool, int, error) {
-	rows, end, older, err := memoryStreams(tx, uid, pos)
-	if err != nil {
-		return nil, end, false, 0, err
+type memoryPage struct {
+	rows    []productRow
+	end     memoryPoint
+	older   bool
+	scanned int
+}
+
+// Window offsets count visible source records before MCP activity and sensitivity
+// filters. Sparse ordering needs a complete bounded result, never a sorted prefix.
+func mixedMemoryWindow(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, pos memoryResume, codec *crypt.Codec) (memoryPage, error) {
+	page := memoryPage{rows: []productRow{}}
+	budget := 5000
+	target := min(5000, pos.Window+pos.Size)
+	if pos.Sparse {
+		target = 5000
 	}
-	if older {
-		rows = slices.DeleteFunc(rows, func(r sourceRow) bool { return r.point.compare(end) > 0 })
+	for page.scanned < target {
+		size := min(200, target-page.scanned, budget/6)
+		if size == 0 {
+			return page, mcpoauth.ReadError(503, "Memory read budget exhausted. Narrow the query.")
+		}
+		rows, end, older, err := memoryStreams(tx, uid, pos, size, &budget)
+		if err != nil {
+			return page, err
+		}
+		if older {
+			rows = slices.DeleteFunc(rows, func(r sourceRow) bool { return r.point.compare(end) > 0 })
+		}
+		if len(rows) > size {
+			rows = rows[:size]
+			end = rows[len(rows)-1].point
+			older = true
+		}
+		if err = page.collect(tx, uid, q, pos.Window, rows, codec, &budget); err != nil {
+			return page, err
+		}
+		page.end, page.older = end, older
+		if !older || pos.Natural {
+			break
+		}
+		pos.advance(end)
 	}
-	if len(rows) > pos.Size {
-		rows = rows[:pos.Size]
-		end = rows[len(rows)-1].point
-		older = true
+	mcpOrder(page.rows, q.Sort)
+	return page, nil
+}
+
+func (pos *memoryResume) advance(end memoryPoint) {
+	for i, p := range pos.After {
+		if !pos.Done[i] && (p.ID == "" || p.compare(end) < 0) {
+			pos.After[i] = end
+		}
 	}
+}
+
+func (page *memoryPage) collect(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, skip int, rows []sourceRow, codec *crypt.Codec, budget *int) error {
 	var ids []string
 	for _, r := range rows {
 		if r.legacy {
 			ids = append(ids, r.point.ID)
 		}
 	}
+	*budget -= 3 * len(ids)
 	excluded, err := historicalExclusions(tx, codec, uid, ids)
 	if err != nil {
-		return nil, end, false, 0, err
+		return err
 	}
-	matches := []productRow{}
 	for _, r := range rows {
 		if r.legacy && excluded[r.point.ID] {
 			continue
 		}
 		item, ok := projectMemory(uid, r, q, codec)
-		if ok && mcpMatches(q, item, r.raw) {
-			matches = append(matches, item)
+		if !ok {
+			continue
+		}
+		page.scanned++
+		if page.scanned > skip && mcpMatches(q, item, r.raw) {
+			page.rows = append(page.rows, item)
 		}
 	}
-	mcpOrder(matches, q.Sort)
-	return matches, end, older, len(rows), nil
+	return nil
 }
 
-func presentMemoryWindow(rows []productRow, end memoryPoint, older bool, scanned int, q mcpoauth.ReadQuery, pos memoryResume, codec *crypt.Codec, aad []byte) (productRow, error) {
+func (c MCPCursors) present(uid string, page memoryPage, q mcpoauth.ReadQuery, pos memoryResume) (productRow, error) {
+	rows := page.rows
 	start := min(pos.Offset, len(rows))
 	stop := start
 	for left := 52000; stop < len(rows) && stop-start < q.Limit; stop++ {
@@ -158,7 +184,7 @@ func presentMemoryWindow(rows []productRow, end memoryPoint, older bool, scanned
 		if err != nil {
 			return nil, err
 		}
-		left -= len(b) + strings.Count(string(b), "\"") + 2
+		left -= len(b) + strings.Count(string(b), "\"") + strings.Count(string(b), "\\") + 2
 		if left < 0 {
 			break
 		}
@@ -167,34 +193,50 @@ func presentMemoryWindow(rows []productRow, end memoryPoint, older bool, scanned
 		return nil, mcpoauth.ReadError(400, "Memory exceeds the serialized response budget.")
 	}
 	more := stop < len(rows)
-	older = older && pos.Scanned+max(scanned, 1) < 5000
-	out := productRow{"memories": rows[start:stop], "returned_count": stop - start, "has_more": more || older, "offset": pos.Offset, "limit": q.Limit, "more_in_window": more, "more_in_window_known": true, "sort": q.Sort, "scanned_count": scanned, "matched_count": len(rows), "source_window_start": pos.Scanned, "source_window_limit": pos.Size, "scan_truncated": older, "include_activity": q.Activity, "include_sensitive": q.Sensitive, "coverage": "Bounded newest-updated source window. Follow next_cursor for older records."}
+	older := page.older && page.scanned < 5000
+	out := productRow{"memories": rows[start:stop], "returned_count": stop - start, "has_more": more || older, "offset": pos.Offset, "limit": q.Limit, "more_in_window": more, "more_in_window_known": true, "sort": q.Sort, "scanned_count": max(0, page.scanned-pos.Window), "matched_count": len(rows), "source_window_start": pos.Window, "source_window_limit": pos.Size, "scan_truncated": older, "include_activity": q.Activity, "include_sensitive": q.Sensitive, "coverage": "Bounded newest-updated source window. Follow next_cursor for older records."}
 	if !more && !older {
 		return out, nil
 	}
-	switch {
-	case more && (q.Sort == "updated_desc" || q.Sort == "scoring_desc"):
-		last := rows[stop-1]
-		pos.After = memoryPoint{memoryTime(last, "updated_at"), fields(last).text("id")}
-		pos.Scanned += stop
-		pos.Offset = 0
-	case more:
-		pos.Offset = stop
-	default:
-		pos.After = end
-		pos.Offset = max(0, pos.Offset-len(rows))
-		pos.Scanned += max(scanned, 1)
-	}
-	encoded, err := json.Marshal(pos)
+	next, err := c.next(uid, page, q, pos, stop)
 	if err != nil {
 		return nil, err
 	}
-	token, err := codec.MCPCursor("", encoded, aad)
-	if err != nil {
-		return nil, err
+	token := mcpoauth.ListCursor(uid, "get_memories", mcpFilters(q), next)
+	if token == "" || len(token) > 4096 {
+		return nil, mcpoauth.ReadError(503, "Memory continuation unavailable.")
 	}
-	out["next_cursor"] = string(token)
+	out["next_cursor"] = token
 	return out, nil
+}
+
+func (c MCPCursors) next(uid string, page memoryPage, q mcpoauth.ReadQuery, pos memoryResume, stop int) (productRow, error) {
+	if !pos.Natural {
+		next := productRow{"offset": stop}
+		if stop == len(page.rows) {
+			next["offset"] = 0
+			pos.Window = page.scanned
+		}
+		if pos.Window > 0 {
+			next["window"], next["window_limit"] = pos.Window, pos.Size
+		}
+		return next, nil
+	}
+	end := page.end
+	if stop < len(page.rows) {
+		last := page.rows[stop-1]
+		end = memoryPoint{memoryTime(last, "updated_at"), fields(last).text("id")}
+	}
+	pos.advance(end)
+	token, err := c.seal(uid, pos, q.Now)
+	if err != nil {
+		return nil, err
+	}
+	next := productRow{"uml": token}
+	if pos.Offset > stop {
+		next["offset"] = pos.Offset - stop
+	}
+	return next, nil
 }
 
 func historicalExclusions(tx docstore.TenantReadTx, codec *crypt.Codec, uid string, ids []string) (map[string]bool, error) {
@@ -268,4 +310,11 @@ func legacyVisible(uid, id string, f fields) bool {
 		return false
 	}
 	return f["home_hidden_reason"] != "pre_account_untrusted_capture" && f["user_review"] != false && f["invalid_at"] == nil && f["superseded_by"] == nil
+}
+
+func memoryAfter(scan docstore.GroupScan, uid string, after memoryPoint) docstore.GroupScan {
+	if after.ID != "" {
+		scan.After, scan.AfterPath = []any{after.Stamp}, "users/"+uid+"/"+scan.Collection+"/"+after.ID
+	}
+	return scan
 }
