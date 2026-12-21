@@ -1,22 +1,10 @@
 """The module-stub checker must see helper calls, imported helpers, and patch.dict."""
 
 import ast
-import importlib.util
-from pathlib import Path
-
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_module_stub_pollution.py"
-
-
-def _load():
-    spec = importlib.util.spec_from_file_location("check_module_stub_pollution", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from scripts import check_module_stub_pollution as checker
 
 
 def test_module_level_helper_call_is_an_import_time_offender():
-    checker = _load()
     tree = ast.parse(
         "import sys\n"
         "def _inner(name):\n"
@@ -30,7 +18,6 @@ def test_module_level_helper_call_is_an_import_time_offender():
 
 
 def test_class_method_calling_helper_is_not_flagged_as_import_time():
-    checker = _load()
     tree = ast.parse(
         "import sys\n"
         "def _mod(name):\n"
@@ -43,7 +30,6 @@ def test_class_method_calling_helper_is_not_flagged_as_import_time():
 
 
 def test_patch_dict_sys_modules_is_an_import_time_offender():
-    checker = _load()
     tree = ast.parse(
         "import sys\n"
         "from unittest.mock import patch\n"
@@ -58,14 +44,12 @@ def test_patch_dict_sys_modules_is_an_import_time_offender():
 
 
 def test_module_level_firestore_emulator_env_is_isolated():
-    checker = _load()
     tree = ast.parse("import os\n" "os.environ.setdefault('FIRESTORE_EMULATOR_HOST', 'localhost:8787')\n")
     assert checker._import_time_offender_lines(tree)
     assert checker._module_level_offenders(tree) == []
 
 
 def test_imported_local_helper_call_is_an_import_time_offender(tmp_path, monkeypatch, capsys):
-    checker = _load()
     root = tmp_path / "repo"
     tests = root / "backend" / "tests" / "unit"
     tests.mkdir(parents=True)
@@ -90,7 +74,6 @@ def test_imported_local_helper_call_is_an_import_time_offender(tmp_path, monkeyp
 
 
 def test_print_isolate_set_exits_zero_and_names_offenders(tmp_path, monkeypatch, capsys):
-    checker = _load()
     root = tmp_path / "repo"
     tests = root / "backend" / "tests" / "unit"
     tests.mkdir(parents=True)
@@ -118,7 +101,6 @@ def test_print_isolate_set_exits_zero_and_names_offenders(tmp_path, monkeypatch,
 
 
 def test_print_isolate_set_is_quiet_enough_for_wc(tmp_path, monkeypatch, capsys):
-    checker = _load()
     root = tmp_path / "repo"
     (root / "backend" / "tests").mkdir(parents=True)
     monkeypatch.setattr(checker, "REPO_ROOT", root)
@@ -130,7 +112,6 @@ def test_print_isolate_set_is_quiet_enough_for_wc(tmp_path, monkeypatch, capsys)
 
 
 def test_top_level_import_main_and_clean_slate_sys_modules_probes_are_isolated(tmp_path, monkeypatch, capsys):
-    checker = _load()
     root = tmp_path / "repo"
     tests = root / "backend" / "tests" / "unit"
     tests.mkdir(parents=True)

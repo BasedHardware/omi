@@ -26,6 +26,9 @@ def test_first_stubs_database_client_without_cleanup():
 def test_second_does_not_see_leaked_stubs_or_stale_parent_attr():
     assert "_omi_ephemeral_per_test_stub" not in sys.modules
 
+    import database
+
+    assert not getattr(getattr(database, "_client", None), "_per_test_restore_marker", False)
     current = sys.modules.get("database._client", _SENTINEL)
     assert not getattr(current, "_per_test_restore_marker", False)
     if _PRIOR_CLIENT is _SENTINEL:

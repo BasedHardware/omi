@@ -1,5 +1,6 @@
 """Protobuf collection guard fails chunk collection by name instead of letting upb abort."""
 
+import sys
 from types import ModuleType
 
 import pytest
@@ -76,3 +77,15 @@ def test_guard_pins_late_loaded_upb_and_catches_subsequent_eviction():
     assert "google._upb._message" in msg
     assert "evicted" in msg
     assert "google._upb._message" not in fake_modules
+
+
+def test_guard_detects_eviction_of_the_backend_firestore_client_package():
+    from database._client import firestore
+
+    package = firestore.Client.__module__.rsplit(".", 1)[0]
+    modules = {package: sys.modules[package]}
+    guard = ProtobufCollectionGuard(modules=modules)
+    guard.before_collect("test_stub.py")
+    del modules[package]
+    with pytest.raises(ProtobufModuleEvictionError, match="test_stub.py"):
+        guard.before_collect("test_next.py")
