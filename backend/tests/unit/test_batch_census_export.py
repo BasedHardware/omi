@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from google.cloud.firestore_v1.types import document as firestore_document
+from google.cloud.firestore_v1.types import firestore as firestore_types
+from google.cloud.firestore_v1.types import query_profile
 
 from config.batch_census import (
     COLLECTION,
@@ -32,6 +35,49 @@ REPO = Path(__file__).resolve().parents[3]
 MONITORING = REPO / 'backend/charts/monitoring'
 GENERATOR = REPO / 'backend/scripts/generate_batch_census_alerts.py'
 SCHEDULER = REPO / 'backend/deploy/scheduler/jobs.yaml'
+DEFAULT_READ_TIME = datetime(2027, 1, 15, 8, 0, 0, 123_456, tzinfo=timezone.utc)
+CONFLICTING_READ_TIME = datetime(2027, 1, 15, 8, 0, 1, 123_456, tzinfo=timezone.utc)
+
+
+def _sdk_explain_metrics(
+    *,
+    index_count=1,
+    debug_stats=None,
+    read_operations=32,
+    execution_ms=789,
+):
+    """Build Query Explain using the pinned Firestore proto-plus message types."""
+    metrics = query_profile.ExplainMetrics()
+    pb = metrics._pb
+    for _ in range(index_count):
+        pb.plan_summary.indexes_used.add().update({'properties': 'private index label'})
+    pb.execution_stats.debug_stats.update(
+        debug_stats if debug_stats is not None else {'index_entries_scanned': '31415', 'documents_scanned': '27182'}
+    )
+    pb.execution_stats.read_operations = read_operations
+    pb.execution_stats.execution_duration.seconds, milliseconds = divmod(execution_ms, 1000)
+    pb.execution_stats.execution_duration.nanos = milliseconds * 1_000_000
+    return metrics
+
+
+def _sdk_count_response(
+    value=0,
+    *,
+    value_arm='integer_value',
+    read_time=DEFAULT_READ_TIME,
+    include_result=True,
+    explain_metrics=None,
+):
+    """Build one actual pinned-SDK RunAggregationQueryResponse frame."""
+    response = firestore_types.RunAggregationQueryResponse()
+    if include_result:
+        aggregate_value = firestore_document.Value(**{value_arm: value})
+        response._pb.result.aggregate_fields['count'].CopyFrom(aggregate_value._pb)
+    if read_time is not None:
+        response._pb.read_time.FromDatetime(read_time)
+    if explain_metrics is not None:
+        response._pb.explain_metrics.CopyFrom(explain_metrics._pb)
+    return response
 
 
 class FakeSnapshot:
@@ -160,6 +206,7 @@ class FakeClient:
         rollback_error=None,
         explain_metrics=None,
         read_time=None,
+        response_frames=None,
     ):
         self.counts = counts or {}
         self.oldest = oldest or {}
@@ -167,18 +214,13 @@ class FakeClient:
         self.clock_errors = clock_errors or {}
         self.partition_counts = {name: list(values) for name, values in (partition_counts or {}).items()}
         self.rollback_error = rollback_error
-        self.read_time = read_time or SimpleNamespace(seconds=1_800_000_000, nanos=123_456_000)
-        self.explain_metrics = explain_metrics or SimpleNamespace(
-            plan_summary=SimpleNamespace(indexes_used=[{'properties': '(state ASC, __name__ ASC)'}]),
-            execution_stats=SimpleNamespace(
-                debug_stats={'index_entries_scanned': '31415', 'documents_scanned': '27182'},
-                read_operations=32,
-                execution_duration=timedelta(milliseconds=789),
-            ),
-        )
+        self.read_time = read_time or DEFAULT_READ_TIME
+        self.explain_metrics = explain_metrics or _sdk_explain_metrics()
+        self.response_frames = list(response_frames or [])
         self.calls = []
         self.transaction_events = []
         self.transaction_rpc_calls = []
+        self.transactions = []
         self._database_string = 'projects/test-project/databases/(default)'
         self._rpc_metadata = ()
         self._firestore_api = FakeFirestoreApi(self)
@@ -191,7 +233,9 @@ class FakeClient:
 
     def transaction(self, *, max_attempts, read_only):
         assert max_attempts == 1 and read_only
-        return FakeTransaction(self)
+        transaction = FakeTransaction(self)
+        self.transactions.append(transaction)
+        return transaction
 
 
 class FakeFirestoreApi:
@@ -225,13 +269,14 @@ class FakeFirestoreApi:
             )
         else:
             value = self.store.counts.get(query.name, 0)
-        response = SimpleNamespace(
-            result=SimpleNamespace(aggregate_fields={'count': SimpleNamespace(integer_value=value)}),
+        if self.store.response_frames:
+            yield from self.store.response_frames.pop(0)
+            return
+        yield _sdk_count_response(
+            value,
             read_time=self.store.read_time,
             explain_metrics=self.store.explain_metrics if explain_options is not None else None,
         )
-        response._pb = SimpleNamespace(HasField=lambda field: getattr(response, field) is not None)
-        yield response
 
     def rollback(self, *, request, metadata, retry, timeout):
         self.store.transaction_events.append('rollback')
@@ -389,17 +434,14 @@ def test_query_explain_logs_only_allowlisted_counts_and_does_not_change_request_
     ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
     client = FakeClient(
         partition_counts={name: [1] * len(ranges)},
-        explain_metrics=SimpleNamespace(
-            plan_summary=SimpleNamespace(indexes_used=[{'properties': 'private index label'}]),
-            execution_stats=SimpleNamespace(
-                debug_stats={
-                    'index_entries_scanned': '1234',
-                    'documents_scanned': '5',
-                    'private_debug_field': 'private query payload',
-                },
-                read_operations=6,
-                execution_duration=timedelta(milliseconds=321),
-            ),
+        explain_metrics=_sdk_explain_metrics(
+            debug_stats={
+                'index_entries_scanned': '1234',
+                'documents_scanned': '5',
+                'private_debug_field': 'private query payload',
+            },
+            read_operations=6,
+            execution_ms=321,
         ),
     )
 
@@ -438,13 +480,11 @@ def test_invalid_query_explain_counter_preserves_exact_total_and_rpc_budget(debu
     debug_stats[debug_field] = invalid_value
     client = FakeClient(
         partition_counts={name: partition_totals},
-        explain_metrics=SimpleNamespace(
-            plan_summary=SimpleNamespace(indexes_used=[]),
-            execution_stats=SimpleNamespace(
-                debug_stats=debug_stats,
-                read_operations=6,
-                execution_duration=timedelta(milliseconds=321),
-            ),
+        explain_metrics=_sdk_explain_metrics(
+            index_count=0,
+            debug_stats=debug_stats,
+            read_operations=6,
+            execution_ms=321,
         ),
     )
 
@@ -549,6 +589,134 @@ def test_explained_range_failure_summarizes_prior_successes_without_extra_calls(
     assert 'prior_execution_ms=1578' in failed_range
     assert 'private query detail' not in failed_range
     assert all('prior_success_elapsed_ms=' not in message for message in range_messages if message != failed_range)
+
+
+@pytest.mark.parametrize(
+    ('value_arm', 'value'),
+    [('string_value', '0'), ('integer_value', -1)],
+)
+def test_partitioned_count_rejects_noninteger_and_negative_sdk_values(value_arm, value):
+    from database.batch_census_export import CensusOperationError
+
+    client = FakeClient(response_frames=[[_sdk_count_response(value, value_arm=value_arm)]])
+
+    with pytest.raises(CensusOperationError) as caught:
+        sample_entry(client, BY_KEY['batch:ready_runnable'], now=1_000.0, timeout=20.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    assert isinstance(caught.value.__cause__, ValueError)
+    assert len([call for call in client.calls if call[0] == 'count']) == 1
+    assert client.transaction_events == ['begin', 'rollback']
+    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
+    assert len(client.transactions) == 1 and not client.transactions[0].in_progress
+
+
+def test_partitioned_count_accepts_legitimate_zero_sdk_counts():
+    key = 'batch:ready_runnable'
+    name = batch_census_export.collection_names(BY_KEY[key])[0]
+    ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
+    client = FakeClient(partition_counts={name: [0] * len(ranges)})
+
+    sample = sample_entry(client, BY_KEY[key], now=1_000.0, timeout=20.0)
+
+    assert sample.units == 0
+    assert len([call for call in client.calls if call[0] == 'count']) == len(ranges)
+    assert client.transaction_events == ['begin', 'rollback']
+    assert len(client.transactions) == 1 and not client.transactions[0].in_progress
+
+
+def test_seed_read_time_must_be_attached_to_its_result_frame():
+    from database.batch_census_export import CensusOperationError
+
+    key = 'batch:ready_runnable'
+    client = FakeClient(
+        response_frames=[
+            [
+                _sdk_count_response(2, read_time=None),
+                _sdk_count_response(include_result=False, read_time=DEFAULT_READ_TIME),
+            ]
+        ]
+    )
+
+    with pytest.raises(CensusOperationError) as caught:
+        sample_entry(client, BY_KEY[key], now=1_000.0, timeout=20.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    assert isinstance(caught.value.__cause__, ValueError)
+    assert len([call for call in client.calls if call[0] == 'count']) == 1
+    assert client.transaction_events == ['begin', 'rollback']
+    assert len(client.transactions) == 1 and not client.transactions[0].in_progress
+
+
+def test_conflicting_stream_read_time_fails_closed_and_rolls_back_seed():
+    from database.batch_census_export import CensusOperationError
+
+    key = 'batch:ready_runnable'
+    client = FakeClient(
+        response_frames=[
+            [
+                _sdk_count_response(2),
+                _sdk_count_response(include_result=False, read_time=CONFLICTING_READ_TIME),
+            ]
+        ]
+    )
+
+    with pytest.raises(CensusOperationError) as caught:
+        sample_entry(client, BY_KEY[key], now=1_000.0, timeout=20.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    assert isinstance(caught.value.__cause__, ValueError)
+    assert len([call for call in client.calls if call[0] == 'count']) == 1
+    assert client.transaction_events == ['begin', 'rollback']
+    assert len(client.transactions) == 1 and not client.transactions[0].in_progress
+
+
+@pytest.mark.parametrize('later_read_time', [None, CONFLICTING_READ_TIME])
+def test_later_partition_must_match_seed_read_time(later_read_time):
+    from database.batch_census_export import CensusOperationError
+
+    key = 'batch:ready_runnable'
+    name = batch_census_export.collection_names(BY_KEY[key])[0]
+    client = FakeClient(
+        partition_counts={name: [2, 3]},
+        response_frames=[
+            [_sdk_count_response(2)],
+            [_sdk_count_response(3, read_time=later_read_time)],
+        ],
+    )
+
+    with pytest.raises(CensusOperationError) as caught:
+        sample_entry(client, BY_KEY[key], now=1_000.0, timeout=20.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    assert isinstance(caught.value.__cause__, ValueError)
+    assert len([call for call in client.calls if call[0] == 'count']) == 2
+    assert client.transaction_events == ['begin', 'rollback']
+    assert len(client.transactions) == 1 and not client.transactions[0].in_progress
+
+
+def test_snapshot_rollback_cleans_up_the_pinned_sdk_transaction_object():
+    from google.cloud.firestore_v1.transaction import Transaction
+
+    transaction = Transaction(SimpleNamespace(), max_attempts=1, read_only=True)
+    transaction._id = b'pinned-sdk-transaction'
+    calls = []
+
+    def rollback(**kwargs):
+        calls.append(kwargs)
+
+    assert transaction.in_progress
+    assert batch_census_export._rollback_snapshot_transaction(
+        transaction,
+        SimpleNamespace(rollback=rollback),
+        'projects/test-project/databases/(default)',
+        (),
+        'batch:ready_runnable',
+    )
+
+    assert len(calls) == 1
+    assert calls[0]['request']['transaction'] == b'pinned-sdk-transaction'
+    assert not transaction.in_progress
 
 
 def test_missing_seed_read_time_discards_total_and_rolls_back_transaction():

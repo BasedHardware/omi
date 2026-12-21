@@ -805,20 +805,17 @@ class RecordingFirestore:
 
     def run_aggregation_query(self, request: Any = None, metadata: Any = None, **kwargs: Any) -> Iterator:
         """Record the SDK's low-level count RPC while returning neutral data."""
+        from google.cloud.firestore_v1.types import firestore as firestore_types
+
         query = request['structured_aggregation_query']
         if not isinstance(query, RecordingQuery):
             raise TypeError('aggregation request does not contain a recording query')
         query._record()
-        response = SimpleNamespace(
-            result=SimpleNamespace(aggregate_fields={'count': SimpleNamespace(integer_value=0)}),
-            read_time=SimpleNamespace(seconds=1_700_000_000, nanos=0),
-            explain_metrics=(
-                RecordingAggregationResults([]).get_explain_metrics()
-                if request.get('explain_options') is not None
-                else None
-            ),
-        )
-        response._pb = SimpleNamespace(HasField=lambda field: getattr(response, field) is not None)
+        response = firestore_types.RunAggregationQueryResponse()
+        response._pb.result.aggregate_fields['count'].integer_value = 0
+        response._pb.read_time.seconds = 1_700_000_000
+        if request.get('explain_options') is not None:
+            response._pb.explain_metrics.execution_stats.read_operations = 0
         return iter((response,))
 
 

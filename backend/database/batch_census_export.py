@@ -21,6 +21,7 @@ import logging
 import math
 import os
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
@@ -272,12 +273,12 @@ def _log_query_explain(*, key: str, ordinal: int, explain: Any) -> ExplainCounte
         indexes_used = explain.plan_summary.indexes_used
         stats = explain.execution_stats
         debug_stats = stats.debug_stats
-        if not isinstance(debug_stats, dict):
+        if not isinstance(debug_stats, Mapping):
             debug_stats = {}
         index_entries_scanned = debug_stats.get('index_entries_scanned', debug_stats.get('indexes_entries_scanned'))
         duration = stats.execution_duration
         execution_ms = max(0, int(duration.total_seconds() * 1000))
-        index_count = len(indexes_used) if isinstance(indexes_used, (list, tuple)) else -1
+        index_count = len(indexes_used) if isinstance(indexes_used, Sequence) else -1
         read_operations = _safe_explain_count(stats.read_operations)
     except Exception as error:
         # Explain is supplemental. A missing or changed metrics shape must not
@@ -334,21 +335,35 @@ def _run_count_request(
         request['explain_options'] = ExplainOptions(analyze=True)._to_dict()
 
     count: int | None = None
-    response_read_time = None
+    stream_read_time = None
+    result_read_time = None
     explain_metrics = None
     for response in api.run_aggregation_query(request=request, metadata=metadata, retry=None, timeout=timeout):
-        if response._pb.HasField('result'):
+        has_result = response._pb.HasField('result')
+        frame_read_time = response.read_time if response._pb.HasField('read_time') else None
+        if frame_read_time is not None:
+            if stream_read_time is not None and frame_read_time != stream_read_time:
+                raise ValueError('count aggregation returned conflicting snapshot read times')
+            stream_read_time = frame_read_time
+        if has_result:
             fields = response.result.aggregate_fields
             if len(fields) != 1 or count is not None:
                 raise ValueError('count aggregation returned an unexpected result shape')
-            count = int(next(iter(fields.values())).integer_value)
-        if response._pb.HasField('read_time'):
-            response_read_time = response.read_time
+            count_value = next(iter(fields.values()))
+            value_pb = getattr(count_value, '_pb', count_value)
+            if not hasattr(value_pb, 'WhichOneof') or value_pb.WhichOneof('value_type') != 'integer_value':
+                raise ValueError('count aggregation returned a noninteger count')
+            count = count_value.integer_value
+            if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                raise ValueError('count aggregation returned an invalid count')
+            if frame_read_time is None:
+                raise ValueError('count aggregation result omitted its snapshot read time')
+            result_read_time = frame_read_time
         if response._pb.HasField('explain_metrics'):
             explain_metrics = response.explain_metrics
     if count is None:
         raise ValueError('count aggregation returned no result')
-    return count, response_read_time, explain_metrics
+    return count, result_read_time, explain_metrics
 
 
 def _rollback_snapshot_transaction(transaction: Any, api: Any, database: str, metadata: Any, key: str) -> bool:
@@ -465,6 +480,8 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
                 read_time = response_read_time
                 if not _rollback_snapshot_transaction(transaction, api, database, metadata, key):
                     raise RuntimeError('snapshot transaction rollback failed')
+            elif response_read_time != read_time:
+                raise ValueError('partition count response did not match its pinned snapshot read time')
             explain_counters = None
             if key in COUNT_EXPLAIN_STOCKS:
                 explain_counters = _log_query_explain(key=key, ordinal=ordinal, explain=explain_metrics)
