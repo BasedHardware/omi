@@ -25,7 +25,7 @@ from utils import cloud_tasks
 from utils.conversations import deletion_batch_purge as dispatch
 
 pytestmark = pytest.mark.integration
-ROLLBACK = '7d26c1444cb60be56d984b1ef7571f85f96a8be2'
+ROLLBACK = 'b4881eb826635c634785cc68dd68969be2faacc7'
 
 
 def _load(path):
@@ -39,7 +39,7 @@ def _load(path):
 
 @pytest.fixture
 def versions(monkeypatch, world):
-    # The four changed runtime modules must bind to each other during import.
+    # Pin the four purge modules together. Other dependencies come from the forward checkout.
     rollback_jobs = _load('database/conversation_batch_purge_jobs')
     rollback_tasks = _load('utils/cloud_tasks')
     with monkeypatch.context() as bind:
@@ -224,6 +224,29 @@ def test_rollback_handback_honors_existing_group_cooldown(monkeypatch, world, ve
     assert key == leader and next_generation > generation
     assert rollback.run(key, next_generation) == 'purged'
     _assert_erased(world, ['one', 'two'])
+
+
+@pytest.mark.parametrize('start,finish,delay', [('forward', 'rollback', 60), ('rollback', 'forward', 600)])
+def test_spent_name_redrives_across_releases(monkeypatch, world, versions, start, finish, delay):
+    writer, reader = versions[start], versions[finish]
+    job = world.arm('one')
+    _seed(world, ['one'])
+    now = datetime.now(timezone.utc)
+    _advance(monkeypatch, versions, now)
+    writer.create.return_value = False  # AlreadyExists, with no live task for the next probe.
+    counts = writer.reconcile()
+    assert counts['enqueue_failed'] == 0
+    assert counts['dispatched'] == int(start == 'rollback')
+    assert counts.get('enqueue_duplicate', 0) == int(start == 'forward')
+    saved = _row(world, job)
+    assert saved['due_at'] == now + timedelta(seconds=delay)
+    assert reader.reconcile() == {}
+    _advance(monkeypatch, versions, saved['due_at'])
+    key, generation = reader.send()
+    assert key == job and generation > saved['generation']
+    _reject_stale(versions, world, job, saved['generation'])
+    assert reader.run(job, generation) == 'purged'
+    _assert_erased(world, ['one'])
 
 
 @pytest.mark.parametrize('release,delay', [('forward', 120), ('rollback', 60)])

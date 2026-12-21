@@ -1,7 +1,7 @@
 # Conversation purge redrive
 
-[PR #29260](https://github.com/BasedHardware/omi/pull/29260) fences recreated
-obligations using Firestore update time during dispatch and follower sealing.
+[PR #29260](https://github.com/BasedHardware/omi/pull/29260) retains the
+Firestore update-time fence from #29289 during dispatch and follower sealing.
 Typed throttles can hand off after a durable checkpoint. A reserved task name
 requires another queue probe. Task payloads and deletion eligibility stay
 unchanged. Coalescing stays off.
