@@ -4,6 +4,7 @@ Every case runs the real ``outline.stretches`` on synthetic recordings: a live r
 sync row whose lines carry the ``sync:`` scope the sync pipeline stamps.
 """
 
+import gc
 from copy import deepcopy
 from typing import Any
 from datetime import datetime, timedelta, timezone
@@ -471,6 +472,9 @@ def test_a_two_hour_copy_beside_two_hours_of_live_stays_fast():
         for a, b, text in copies
     ]  # fmt: skip
     covering = [sync_repeats.Cover(T0 + timedelta(seconds=a), T0 + timedelta(seconds=b), text) for a, b, text in lines]
+    # In a shared CI process, settle garbage from earlier tests before timing hide.
+    # Automatic collection stays enabled throughout the workload.
+    gc.collect()
     began = time.process_time()
     kept = sync_repeats.hide(projected, covering)
     # Measured 0.03 s CPU here; scanning every nearby covering line per phrase took about 7.5 s on a two-hour stream.
