@@ -40,7 +40,7 @@ func directQuery(r *http.Request) (rules.Query, bool) {
 			return q, false
 		}
 		switch key {
-		case "language", "sample_rate", "codec", "channels", "source", "client_conversation_id", "uid",
+		case "stt_service", "vad_gate", "language", "sample_rate", "codec", "channels", "source", "client_conversation_id", "uid",
 			"include_speech_profile", "conversation_timeout", "speaker_auto_assign", "create_speakers", "audio_custody", "capture_receipts":
 		default:
 			return q, false
@@ -50,7 +50,7 @@ func directQuery(r *http.Request) (rules.Query, bool) {
 }
 
 func (s *server) tryBatch(w http.ResponseWriter, r *http.Request, token string) bool {
-	if s.directPercent == 0 || s.prepareBatch == nil || s.verifier == nil || s.model == nil {
+	if !s.directAvailable() {
 		return false
 	}
 	q, ok := directQuery(r)
@@ -70,7 +70,7 @@ func (s *server) tryBatch(w http.ResponseWriter, r *http.Request, token string) 
 	}
 	defer closeQuietly(decoder)
 	b, ok := s.prepareBatch(ctx, uid, r)
-	if !ok || b.Producer == nil || b.Sink == nil || len(b.Opening) == 0 {
+	if !ok || b.Producer == nil || b.Sink == nil || len(b.Opening) == 0 || !s.directAvailable() {
 		return false
 	}
 	client, err := upgrade(w, r, "")
@@ -80,7 +80,7 @@ func (s *server) tryBatch(w http.ResponseWriter, r *http.Request, token string) 
 	b.Audio = listen.EdgeAudio{Decoder: decoder, Rate: q.SampleRate, VAD: s.model.Stream()}
 	lifetime, stop := context.WithCancel(r.Context())
 	defer stop()
-	go s.drainSession(lifetime, stop)
+	go s.drainSession(lifetime, stop, s.directDrain)
 	gauge := s.active.WithLabelValues("direct_batch")
 	gauge.Inc()
 	defer gauge.Dec()

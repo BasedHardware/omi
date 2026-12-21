@@ -1,5 +1,5 @@
 // Package listenbatch resumes one already-bound mobile batch producer. It
-// never creates a conversation, admits a vendor or acknowledges audio.
+// never creates a conversation or admits a vendor.
 package listenbatch
 
 import (
@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -24,6 +25,7 @@ type Binding struct {
 	Policy                                         rules.BatchPolicy
 	Generation                                     int64
 	Grace, Timeout                                 time.Duration
+	proof                                          *proof
 }
 
 // Producer is private to a single authenticated socket. The caller must
@@ -57,6 +59,8 @@ func (owner) Err() error       { return nil }
 type row = map[string]any
 
 type snapshot struct {
+	user                             row
+	generation                       int64
 	conversation, recording, job     docstore.Ref
 	capture, session, producer, wake row
 	zone                             *time.Location
@@ -88,7 +92,7 @@ func protected(r row) bool {
 	return !ok || level == "enhanced" || level == "standard"
 }
 
-func (s *snapshot) privacy(tx *docstore.Tx, b Binding) error {
+func (s *snapshot) privacy(tx *docstore.Tx, b Binding, now time.Time) error {
 	_, user, err := load(tx, true, "users", b.Owner)
 	if err != nil {
 		return err
@@ -96,6 +100,7 @@ func (s *snapshot) privacy(tx *docstore.Tx, b Binding) error {
 	if !protected(user) || user["migration_status"] != nil || user["private_cloud_sync_enabled"] != true {
 		return listen.ErrBatchFenced
 	}
+	s.user = user
 	zone, ok := user["time_zone"].(string)
 	if !ok || zone == "" || zone == "Local" {
 		return listen.ErrBatchFenced
@@ -119,11 +124,51 @@ func (s *snapshot) privacy(tx *docstore.Tx, b Binding) error {
 	if !present {
 		generation = int64(0)
 	}
-	if generation != b.Generation || !clearFields(policy, "blocked", "purging") {
+	s.generation, ok = generation.(int64)
+	if !ok || s.generation < 0 || (b.Generation >= 0 && s.generation != b.Generation) || !clearFields(policy, "blocked", "purging") {
 		return listen.ErrBatchFenced
+	}
+	if err = checkDeletionGate(tx, b.Owner, now); err != nil {
+		return err
 	}
 	_, _, err = load(tx, false, "users", b.Owner, "deleted_conversations", b.Conversation)
 	return err
+}
+
+// The legal-hold collection retains historical operation receipts. Mirror
+// legal_holds._validated_gate and _gate_blocks in the very same transaction.
+func checkDeletionGate(tx *docstore.Tx, uid string, now time.Time) error {
+	ref, err := docstore.Doc("legal_hold_deletion_gates", uid)
+	if err != nil {
+		return err
+	}
+	var g row
+	exists, err := tx.Get(ref, &g)
+	if err != nil || !exists {
+		return err
+	}
+	started, valid := g["started_at"].(time.Time)
+	expires, hasExpiry := g["expires_at"].(time.Time)
+	if !valid || g["schema_version"] != "legal_hold_deletion_gate.v1" || g["uid"] != uid ||
+		strings.TrimSpace(get[string](g, "kind")) == "" || strings.TrimSpace(get[string](g, "token")) == "" ||
+		(g["expires_at"] != nil && !hasExpiry) {
+		return listen.ErrBatchFenced
+	}
+	switch g["state"] {
+	case "completed", "failed":
+		return nil
+	case "running":
+		if g["kind"] == "external_data_write" {
+			return nil
+		}
+		if g["remote_inflight"] != nil && g["remote_inflight"] != false {
+			return listen.ErrBatchFenced
+		}
+		if hasExpiry && !now.Before(expires) || now.Sub(started) >= 6*time.Hour {
+			return nil
+		}
+	}
+	return listen.ErrBatchFenced
 }
 
 func clearFields(r row, fields ...string) bool {
@@ -135,8 +180,8 @@ func clearFields(r row, fields ...string) bool {
 	return true
 }
 
-func (s *snapshot) read(tx *docstore.Tx, b Binding) error {
-	if err := s.privacy(tx, b); err != nil {
+func (s *snapshot) read(tx *docstore.Tx, b Binding, now time.Time) error {
+	if err := s.privacy(tx, b, now); err != nil {
 		return err
 	}
 	var err error
@@ -154,6 +199,11 @@ func (s *snapshot) read(tx *docstore.Tx, b Binding) error {
 		return err
 	}
 	s.producer = get[row](s.capture, field)
+	if b.proof != nil {
+		if err := s.revalidate(tx, b); err != nil {
+			return err
+		}
+	}
 	if !s.valid(b) {
 		return listen.ErrBatchFenced
 	}
@@ -183,7 +233,7 @@ func (p *Producer) transaction(ctx context.Context, watched bool, apply func(*do
 	commit := func() error {
 		return p.docs.Fenced(ctx, owner(b.Owner), b.Owner, func(tx *docstore.Tx) error {
 			var s snapshot
-			if err := s.read(tx, b); err != nil {
+			if err := s.read(tx, b, p.clock.Now()); err != nil {
 				return err
 			}
 			return apply(tx, &s, p.clock.Now().UTC())
@@ -211,14 +261,11 @@ func (p *Producer) Claim(ctx context.Context, _ listen.Session) error {
 }
 
 func (p *Producer) claim(tx *docstore.Tx, s *snapshot, now time.Time) error {
-	b, prev := p.binding, s.producer
-	end := s.speechClock()
-	boundary := get[time.Time](prev, "boundary_at")
-	if prev["phase"] != "disconnected" || prev["drained"] != true || !get[time.Time](prev, "deadline_at").After(now) ||
-		!boundary.After(now) || end.IsZero() || end.After(now) || !s.hasAudio() ||
-		!s.recordingWindow(now, end, b.Timeout, boundary) {
+	b := p.binding
+	if !s.claimable(b, now) {
 		return listen.ErrBatchFenced
 	}
+	boundary := get[time.Time](s.producer, "boundary_at")
 	lease := now.Add(300 * time.Second)
 	next := row{"version": int64(1), "token": p.token, "origin_id": b.Origin, "recording_session_id": b.Recording,
 		"phase": "active", "lease_expires_at": lease, "boundary_at": boundary, "drained": false}
@@ -226,6 +273,18 @@ func (p *Producer) claim(tx *docstore.Tx, s *snapshot, now time.Time) error {
 		return err
 	}
 	return tx.Update(s.recording, row{"lease_expires_at": lease, "listen_producer_token": p.token, "updated_at": now})
+}
+
+func (s *snapshot) claimable(b Binding, now time.Time) bool {
+	prev := s.producer
+	end := s.speechClock()
+	boundary := get[time.Time](prev, "boundary_at")
+	if prev["phase"] != "disconnected" || prev["drained"] != true || !get[time.Time](prev, "deadline_at").After(now) ||
+		!boundary.After(now) || end.IsZero() || end.After(now) || !s.hasAudio() ||
+		!s.recordingWindow(now, end, b.Timeout, boundary) {
+		return false
+	}
+	return b.proof == nil || b.proof.previous == prev["token"]
 }
 
 // Python uses the typed span even for a point stamped at creation.
@@ -285,6 +344,21 @@ func (p *Producer) Check(ctx context.Context, _ listen.Session, renew bool) erro
 			return err
 		}
 		return tx.Update(s.recording, row{"lease_expires_at": lease, "updated_at": now})
+	})
+}
+
+// Expire relinquishes only this socket's two lease clocks on failure.
+// Python may retry an expired active producer. Neither an expiry nor a
+// partial upload is proof of drain, so leave phase, wake and WAL untouched.
+func (p *Producer) Expire(ctx context.Context, _ listen.Session) error {
+	return p.transaction(ctx, false, func(tx *docstore.Tx, s *snapshot, now time.Time) error {
+		if !p.owns(s, now) {
+			return listen.ErrBatchFenced
+		}
+		if err := tx.Update(s.conversation, row{field + ".lease_expires_at": now}); err != nil {
+			return err
+		}
+		return tx.Update(s.recording, row{"lease_expires_at": now, "updated_at": now})
 	})
 }
 

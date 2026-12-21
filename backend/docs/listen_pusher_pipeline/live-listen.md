@@ -5,9 +5,12 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 ## Go batch session admission
 
 `LISTEND_DIRECT_PERCENT` is a per-owner percentage in [0, 100] with default
-zero. Its independent salt is `listend_direct_v1`. The production binary
-does not install the batch factory yet, so **all** percentages preserve
-the existing proxy and LEP1 selection. See the [batch engine change](changes/2026-12-20-listend-batch-engine.md).
+zero. Its independent salt is `listend_direct_v1`. At zero, no direct clients
+open. At a positive setting, listend can resume a verified owner's drained
+English mono Opus batch recording without a Python listen socket. The
+[receipt adapter](changes/2026-12-21-listend-batch-receipts.md) requires
+mobile shared-receipt enrollment, matching device and an indexed quiet
+check. Unsupported requests retain the existing proxy or LEP1 selection.
 
 ## Windowed live transcription deadlines
 

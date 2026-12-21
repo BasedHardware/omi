@@ -49,7 +49,7 @@ func TestDirectProxyWithoutProductionAdapters(t *testing.T) {
 			t.Fatal(err)
 		}
 		if s.prepareBatch != nil {
-			t.Fatal("production authority installed before custody parity")
+			t.Fatal("production authority installed without configuration")
 		}
 		server := httptest.NewServer(http.HandlerFunc(s.listen))
 		c := dialRelay(t, server.URL+batchPath, http.Header{"Authorization": {"Bearer token"}})
