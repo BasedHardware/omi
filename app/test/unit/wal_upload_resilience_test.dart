@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:omi/backend/http/api/conversations.dart' show SyncRateLimitedException, SyncRateLimitKind;
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
