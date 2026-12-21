@@ -1037,6 +1037,26 @@ Rollback: set `LISTEN_STT_ESCAPE_BEST_RATE_PRIMARY_ENABLED`,
 `LISTEN_STT_FAILOVER_SURGE_CENSOR_ENABLED` to `false` to restore that guard's
 previous behavior. No routing-state reset is required.
 
+## Pushd writer routing
+
+Production Listen keeps `LISTEN_PUSHD_ROUTE_MODE=shadow` and
+`LISTEN_PUSHD_MIRROR_PERCENT=0` during a writer canary. Zero disables the
+mirror. It does **not** close a writer cohort. With Cloud Tasks, listen-local
+BYOK finalization, external close notices and `PUSHER_SHARED_SECRET` enabled,
+Listen reads `/var/run/omi-pushd/route` from the optional
+`prod-omi-pushd-route` ConfigMap when opening a pusher session.
+
+Only `serve:N` with one to three ASCII digits in the range 1–100 selects a
+stable percentage of users for `prod-omi-pushd-serve`. The legacy environment
+allowlist and percentage do not apply. Missing, unreadable, malformed and
+`off` routes keep new sessions on Python. Each session uses one destination
+across reconnects. Never point the mirror at the writer or activate the
+legacy direct-serve mode in production.
+
+Release uses `pushd-python` to publish `off`. Projection is asynchronous.
+Confirm new sessions reach Python on both live Listen slots and drain latched
+sessions before writer teardown. See the [routing change](changes/2026-12-21-pushd-writer-route.md).
+
 ## Pushd realtime app integrations
 
 Go pushd delegates realtime transcript dispatch to the private backend-sync route

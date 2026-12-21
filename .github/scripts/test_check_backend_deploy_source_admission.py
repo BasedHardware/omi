@@ -1219,6 +1219,13 @@ class WorkflowContractTests(unittest.TestCase):
                 self.mutate(root, CHECKER.AUTO_WORKFLOW_PATH, old, new)
                 self.assertIn(expected, CHECKER.validate(root))
 
+    def test_manual_indexes_exempt_only_the_route_stop(self) -> None:
+        for guard in ("", "        if: inputs.mode != 'pushd-serve'", "        continue-on-error: true"):
+            with self.subTest(guard=guard):
+                root = self.fixture_root()
+                self.mutate(root, CHECKER.MANUAL_WORKFLOW_PATH, "        if: inputs.mode != 'pushd-python'", guard)
+                self.assertIn("manual Firestore readiness may exclude only pushd-python", CHECKER.validate(root))
+
     def test_auto_workflow_rejects_steps_outside_the_source_admission_sequence(self) -> None:
         cases = (
             (

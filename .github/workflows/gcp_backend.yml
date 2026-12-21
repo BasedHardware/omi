@@ -1001,7 +1001,9 @@ jobs:
             backend/database
             backend/deploy
 
+      # Closing the cohort only writes route=off. Keep source admission above.
       - name: Verify serving Firestore indexes
+        if: inputs.mode != 'pushd-python'
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
         with:
           source_sha: ${{ steps.admitted_source.outputs.admitted_sha }}
