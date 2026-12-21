@@ -5481,6 +5481,9 @@ environments:
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_PACKET_DIFF_MODE: {value: enforce, category: rollout}
+            RECORD_WAL_PACKET_DIFF_PERCENT: {value: '10', category: rollout}
+            SYNC_RECORD_COVERAGE_RECOVERY_PERCENT: {value: '5', category: rollout}
             BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}

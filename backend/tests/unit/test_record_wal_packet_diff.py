@@ -1826,12 +1826,33 @@ def test_unframed_zero_sample_diagnostic_rows_and_empty_run_and_reason_logs(monk
             ).state
             == 'check_failed'
         )
-        assert any('reason=frame_table' in rec.message for rec in caplog.records)
+        # A FRAMED pack with samples == 0 trips the frame-field rule, not the generic frame-table bucket.
+        assert any('reason=frame_field' in rec.message for rec in caplog.records)
+        assert not any('reason=frame_table' in rec.message for rec in caplog.records)
 
     # Static reason helper never leaks arbitrary exception text.
     assert pd._check_failed_reason(ValueError('secret user pii string')) == 'other'
     assert pd._check_failed_reason(KeyError('raw-live/secret-uid/secret-cid/pack')) == 'manifest_missing'
     assert pd._check_failed_reason(ValueError('conflicting live manifests')) == 'manifest_conflict'
+
+
+def test_check_failed_reason_splits_former_frame_table_bucket():
+    """Each of the eight former ``frame_table`` violations gets its own static label."""
+    expectations = {
+        'invalid capture frame table': 'frame_table_shape',
+        'invalid capture frame': 'frame_field',
+        'capture frames overlap': 'frame_overlap',
+        'capture gap marker differs from frame positions': 'frame_gap_marker',
+        'invalid packet proof': 'packet_proof',
+        'invalid packet offset': 'packet_offset',
+        'invalid frame duration': 'frame_duration',
+        'PCM manifest byte length differs from sample count': 'pcm_byte_length',
+    }
+    assert len(set(expectations.values())) == len(expectations)
+    for message, reason in expectations.items():
+        assert pd._check_failed_reason(ValueError(message)) == reason
+    # The bucket name itself no longer answers for any message.
+    assert 'frame_table' not in set(expectations.values())
 
 
 def test_thread_safe_budget_and_bounded_parallel_inventory_and_slice_derivation(monkeypatch):

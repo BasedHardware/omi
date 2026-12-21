@@ -67,15 +67,18 @@ _slot = threading.BoundedSemaphore(1)
 _SHADOW_TASKS: set[asyncio.Task[Any]] = set()
 
 # Static allowlisted reasons for check_failed logs; never log raw exception strings or user data.
+# The former single ``frame_table`` bucket mixed eight unrelated writer/reader violations
+# under one label, so prod could not say which rule tripped. The names below stay static
+# and carry no raw bytes or exception text, satisfying the same safety contract.
 _CHECK_FAILED_REASONS = {
-    'invalid capture frame table': 'frame_table',
-    'invalid capture frame': 'frame_table',
-    'capture frames overlap': 'frame_table',
-    'capture gap marker differs from frame positions': 'frame_table',
-    'invalid packet proof': 'frame_table',
-    'invalid packet offset': 'frame_table',
-    'invalid frame duration': 'frame_table',
-    'PCM manifest byte length differs from sample count': 'frame_table',
+    'invalid capture frame table': 'frame_table_shape',
+    'invalid capture frame': 'frame_field',
+    'capture frames overlap': 'frame_overlap',
+    'capture gap marker differs from frame positions': 'frame_gap_marker',
+    'invalid packet proof': 'packet_proof',
+    'invalid packet offset': 'packet_offset',
+    'invalid frame duration': 'frame_duration',
+    'PCM manifest byte length differs from sample count': 'pcm_byte_length',
     'manifest length changed': 'manifest_length',
     'manifest does not cover live object length': 'manifest_length',
     'manifest digest changed': 'manifest_binding',

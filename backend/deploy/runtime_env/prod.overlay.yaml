@@ -1435,6 +1435,17 @@ overlay:
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+          # SCA-9435 / #29267: read-only cryptographic SHA-256 packet-hash diff on fresh
+          # strict-path WAL uploads. ``enforce`` lets a ``matched`` verdict answer like
+          # proven coverage without decoding; every other verdict still falls through to
+          # the PCM check (the state ``check_failed`` is retryable), so blast radius is
+          # bounded to 10% of uids. Rollback: ``shadow`` (observe only) or ``off``.
+          RECORD_WAL_PACKET_DIFF_MODE: {value: 'enforce', category: rollout}
+          RECORD_WAL_PACKET_DIFF_PERCENT: {value: '10', category: rollout}
+          # SCA-9435: bounded-quota exact-original handoff after the coverage wait. The
+          # phone's copy is only released once the server has stored the original, so a
+          # 5% cohort carries zero audio-loss risk. Rollback: ``0``.
+          SYNC_RECORD_COVERAGE_RECOVERY_PERCENT: {value: '5', category: rollout}
           BATCH_PIPELINE_PYTHON_INTAKE_REFUSE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
