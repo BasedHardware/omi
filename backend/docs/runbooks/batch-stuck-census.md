@@ -181,10 +181,11 @@ pass of each UTC hour, so they cost about 111,000 reads per hour or
 2.7 million per day. The pass that claims the hour issues 81 counts; the other
 passes issue 65. Those passes republish the stored exact count
 (`batch-census:exact-count-value:<key>`, logged as `count_age_s`) with a fresh
-oldest-row age. A count older than two hours, a malformed value or a Redis
+oldest-row age. A count older than 65 minutes, a malformed value or a Redis
 outage fails those two stocks closed, and their observation timestamp goes
-stale. A failed hourly count leaves the previous hour's count in use for one
-more hour. A stock
+stale. A failed or missed hourly count therefore fails them closed from the
+next pass until the following hour's count succeeds. No earlier hour's count
+is carried forward. A stock
 with a clock adds 144 single-row lookups. The frame, vector, playback marker,
 and Dream stocks use only COUNT. At two million playback markers the marker
 stock costs approximately 288,000 reads per day. Closed provider receipts and

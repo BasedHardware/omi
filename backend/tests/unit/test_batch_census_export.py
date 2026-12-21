@@ -1671,25 +1671,41 @@ def test_hourly_count_older_than_two_hours_fails_closed_without_refreshing(monke
     assert metrics.OBSERVED_AT.labels(**labels)._value.get() == observed
 
 
-def test_failed_exact_hour_keeps_the_previous_count_for_one_more_hour(monkeypatch):
+def test_failed_exact_hour_fails_closed_instead_of_republishing_the_previous_hour(monkeypatch):
+    """03:00 count ok, 03:10-03:50 reuse it, 04:00 count times out, 04:10 must not report 61/61."""
     import asyncio
 
     from utils.sync import batch_census as sweep
 
     _fake_redis(monkeypatch)
     _hourly_pass(monkeypatch, counts={'batch:committed': 41})
-    start = 2_000_000_000.0 - 2_000_000_000.0 % 3600
-    asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=start + 1))
+    three = 2_000_000_000.0 - 2_000_000_000.0 % 3600 + 3 * 3600
+    labels = {'machine': 'batch', 'state': 'committed'}
+    assert (
+        asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=three + 5))['failed']
+        == 0
+    )
+    for minute in (10, 20, 30, 40, 50):
+        moment = three + minute * 60 + 5
+        calls = _hourly_pass(monkeypatch)
+        result = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=moment))
+        assert result['failed'] == 0, minute
+        assert ('oldest', 'batch:committed', moment) in calls
+        assert metrics.UNITS.labels(**labels)._value.get() == 41
+        assert metrics.OBSERVED_AT.labels(**labels)._value.get() == moment
+
     _hourly_pass(monkeypatch, counts={'batch:committed': RuntimeError('DEADLINE_EXCEEDED')})
+    four = three + 3600 + 5
+    assert asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=four))['failed'] == 1
+    observed = metrics.OBSERVED_AT.labels(**labels)._value.get()
+    assert observed == three + 50 * 60 + 5
 
-    failed_hour = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=start + 3601))
-    assert failed_hour['failed'] == 1
     calls = _hourly_pass(monkeypatch)
-    after = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=start + 4201))
+    after = asyncio.run(sweep.snapshot(firestore_client=FakeClient(), entries=_HOURLY_ENTRIES, now=four + 600))
 
-    assert after['failed'] == 0
-    assert ('oldest', 'batch:committed', start + 4201) in calls
-    assert metrics.UNITS.labels(machine='batch', state='committed')._value.get() == 41
+    assert after['failed'] == 1 and after['stocks'] == 2
+    assert ('oldest', 'batch:committed', four + 600) not in calls
+    assert metrics.OBSERVED_AT.labels(**labels)._value.get() == observed
 
 
 @pytest.mark.parametrize(
