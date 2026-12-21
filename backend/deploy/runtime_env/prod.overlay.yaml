@@ -793,7 +793,7 @@ overlay:
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
           # SCA-3655: 'off' stops new deferrals. Existing outlines still promote on open (any non-iOS/Android read opens).
-          OMI_V3_UNOPENED_DELAY: {value: 'on', category: rollout}
+          OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -1401,7 +1401,7 @@ overlay:
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
-          OMI_V3_UNOPENED_DELAY: {value: 'on', category: rollout}
+          OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -2012,7 +2012,7 @@ overlay:
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
-          OMI_V3_UNOPENED_DELAY: {value: 'on', category: rollout}
+          OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -2521,7 +2521,7 @@ overlay:
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
-          OMI_V3_UNOPENED_DELAY: {value: 'on', category: rollout}
+          OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
