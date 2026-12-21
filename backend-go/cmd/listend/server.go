@@ -43,6 +43,10 @@ type vadModel interface {
 }
 
 type server struct {
+	directPercent float64
+	// Intentionally uninstalled until the original-frame archive, policy
+	// resolver and pusher projection are available together.
+	prepareBatch   batchFactory
 	upstream       url.URL
 	percent        float64
 	wall           clock.Clock
@@ -81,6 +85,9 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 	defer s.sessions.Done()
 
 	token := bearer(r.Header.Get("Authorization"))
+	if s.tryBatch(w, r, token) {
+		return
+	}
 	admission, q := s.admit(r, token)
 	var audio *listen.EdgeAudio
 	if admission == rules.AdmitEdge {

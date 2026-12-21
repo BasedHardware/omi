@@ -424,6 +424,10 @@ desktop:
   - backend/routers/desktop_agent_vm.py
   - backend/routers/desktop_core.py
 listen-edge:
+  - backend/config/listen_reconnect.py
+  - backend/config/server_batch.py
+  - backend/database/conversation_epoch.py
+  - backend/database/listen_batch_reconnect.py
   - backend/routers/listen/edge.py
   - backend/routers/listen/receiver.py
   - backend/routers/transcribe.py
