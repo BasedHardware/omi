@@ -111,13 +111,24 @@ def retain_original(uid, cid, entry, path, protection, client, namespace, fence)
     return receipt
 
 
+def _check_replay_identity(uid, content_id, paths, files):
+    # Reuse exact digests when available. Other layouts need a full file read.
+    actual = (
+        compute_sync_content_id(uid, paths)
+        if files is None
+        else sync_content_id_from_claims(uid, ((f['name'], f['sha256']) for f in files))
+    )
+    if content_id != actual:
+        raise HandoffConflict('WAL content identity mismatch')
+
+
 async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=False, content_id=None, replay_only=False):
     # Even rollback must discover accepted receipts. Identity is server-derived
     # from every basename and original byte, never a caller-supplied content id.
     files = await run_blocking(sync_executor, inspect_files, paths)
     if files is None:
-        if replay_only and content_id != await run_blocking(sync_executor, compute_sync_content_id, uid, paths):
-            raise HandoffConflict('WAL content identity mismatch')
+        if replay_only:
+            await run_blocking(sync_executor, _check_replay_identity, uid, content_id, paths, files)
         return None
     job_id = await run_blocking(sync_executor, receipts.bundle_id, uid, cid, files)
     old = await run_blocking(db_executor, receipts.read_status, store.client, store.namespace, uid, job_id)
@@ -126,9 +137,8 @@ async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=Fals
         return old
     if replay_only:
         # Only a distinct, correctly identified bundle can seek independent
-        # native coverage after a miss. Reuse the exact bytes inspected above.
-        if content_id != sync_content_id_from_claims(uid, ((f['name'], f['sha256']) for f in files)):
-            raise HandoffConflict('WAL content identity mismatch')
+        # native coverage after a miss.
+        await run_blocking(sync_executor, _check_replay_identity, uid, content_id, paths, files)
         return None
     if not admit_recovery and not handoff_enabled():
         return None
