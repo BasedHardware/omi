@@ -11,7 +11,7 @@ Test 3, ``PLACEMENT_KEY`` (where onboarding offers the trial paywall):
 - ``after_connect``: when the reader leaves the Connect step, paired or not.
 - ``both``: at sign-up, and again after Connect for a reader who did not start a trial there.
 
-Hard or soft, start or end, ``HARD_POSITION_KEY`` (whether the onboarding trial paywall can be closed,
+Hard or soft, start or end, ``HARD_POSITION_FLAG_KEY`` (whether the onboarding trial paywall can be closed,
 and whether it comes right after sign-up or after the last onboarding step). Its arms and their shares
 are the rule's payload, not code:
 
@@ -78,7 +78,7 @@ AFTER_CONNECT = 'after_connect'
 BOTH = 'both'
 PLACEMENT_ARMS = (SIGNUP, AFTER_CONNECT, BOTH)
 
-HARD_POSITION_KEY = 'onboarding-paywall-hard-position'
+HARD_POSITION_FLAG_KEY = 'onboarding-paywall-hard-position'
 HARD_POSITION_ARM_SALT = 'onboarding-paywall-hard-position-arm'
 POSITION_START = 'start'
 POSITION_END = 'end'
@@ -139,7 +139,7 @@ class Arms:
 
 
 def paywall_arms(payload: Optional[str]) -> tuple[PaywallArm, ...]:
-    """The arms a ``HARD_POSITION_KEY`` rule payload defines, in its order. Empty when any part of it
+    """The arms a ``HARD_POSITION_FLAG_KEY`` rule payload defines, in its order. Empty when any part of it
     is wrong: a typo never reweights the test, it enrolls nobody."""
     try:
         raw = json.loads(payload) if payload else None
@@ -285,7 +285,7 @@ def _hard_position(
 ) -> Optional[PaywallArm]:
     """This reader's arm of the hard/soft, start/end test, assigning one the first time. A stored arm
     the payload no longer names is never replaced: that reader is back on the shipped flow."""
-    rule = resolve(HARD_POSITION_KEY, uid)
+    rule = resolve(HARD_POSITION_FLAG_KEY, uid)
     if rule is None or not rule.enabled:
         return None
     arms = paywall_arms(rule.payload)

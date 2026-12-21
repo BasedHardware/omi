@@ -413,7 +413,7 @@ FOUR_ARMS = '{"arms": {"soft_start": 25, "hard_start": 25, "soft_end": 25, "hard
 
 def _hard_rules(payload=FOUR_ARMS, *also):
     def resolve(key, uid):
-        if key == tests.HARD_POSITION_KEY:
+        if key == tests.HARD_POSITION_FLAG_KEY:
             return omi_flags.Resolved(enabled=True, payload=payload)
         return omi_flags.Resolved(enabled=True) if key in also else None
 
@@ -475,7 +475,7 @@ def test_a_wrong_payload_enrolls_nobody(payload):
 
 def test_no_rule_or_an_inactive_rule_enrolls_nobody_in_the_hard_position_test():
     stored = _Store({'hard_position': {'arm': 'hard_end'}})
-    arms, store, _ = _assign(resolve=_rules(inactive=(tests.HARD_POSITION_KEY,)), store=stored)
+    arms, store, _ = _assign(resolve=_rules(inactive=(tests.HARD_POSITION_FLAG_KEY,)), store=stored)
     assert arms == tests.Arms() and store.writes == []
     arms, store, _ = _assign(resolve=_rules(), store=_Store({'hard_position': {'arm': 'hard_end'}}))
     assert arms == tests.Arms() and store.writes == []
@@ -505,7 +505,7 @@ def test_weights_decide_the_shares_and_zero_weight_gets_no_new_reader():
     names = [tests.paywall_arm_for(even, f'uid_{i}').name for i in range(8000)]
     for name in tests.BUILT_IN_PAYWALL_ARMS:
         assert abs(names.count(name) / len(names) - 0.25) < 0.03
-    assert tests.HARD_POSITION_ARM_SALT not in (tests.HARD_POSITION_KEY, tests.PLACEMENT_ARM_SALT)
+    assert tests.HARD_POSITION_ARM_SALT not in (tests.HARD_POSITION_FLAG_KEY, tests.PLACEMENT_ARM_SALT)
 
 
 def test_a_stored_arm_survives_weight_zero_and_ends_when_the_payload_drops_it():
@@ -587,7 +587,7 @@ def _endpoint(
     paywall_plan=True,
     subscription=None,
 ):
-    rule = omi_flags.FlagRule.from_doc(tests.HARD_POSITION_KEY, rule_doc)
+    rule = omi_flags.FlagRule.from_doc(tests.HARD_POSITION_FLAG_KEY, rule_doc)
     monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={rule.key: rule}))
     writes = []
     with (

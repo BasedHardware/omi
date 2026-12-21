@@ -39,7 +39,7 @@ def _platform_resolve(platform: Optional[str], version: Optional[str] = None):
     named = named if named in omi_flags.FLAG_PLATFORMS else None
 
     def resolve(key: str, uid: str) -> Optional[omi_flags.Resolved]:
-        if key != paywall_tests.HARD_POSITION_KEY:
+        if key != paywall_tests.HARD_POSITION_FLAG_KEY:
             return omi_flags.resolve(key, uid)
         rule = omi_flags.snapshot().rules.get(key)
         if rule is None or should_hide_subscription_ui(uid, platform, version):
