@@ -21,6 +21,7 @@ from check_feature_flag_registry import (
     RULINGS_PATH,
     check,
     check_fast,
+    check_go_batch_cap,
     normalize_owner,
     owner_backlog,
     owner_tokens,
@@ -88,6 +89,16 @@ def extension(**overrides: object) -> dict[str, object]:
     }
     fields.update(overrides)
     return fields
+
+
+class GoBatchCap(unittest.TestCase):
+    def test_one_in_one_out(self):
+        keys = {f"GO_BATCH_{i}" for i in range(12)} | {"OTHER"}
+        errors = []
+        check_go_batch_cap(keys, errors)
+        self.assertEqual(errors, [])
+        check_go_batch_cap(keys | {"GO_BATCH_NEW"}, errors)
+        self.assertIn("13/12", errors[0])
 
 
 class RegistryFixture(unittest.TestCase):
@@ -1987,11 +1998,32 @@ class AdmissionGate(unittest.TestCase):
     def test_human_intent_cohort_and_dark_launches_pass(self) -> None:
         self.assertEqual("", self.add(
             admitted("NEW_COHORT_ENABLED", intent="cohort_feature", approval_ref="event:ev-5d61e0b08ea2369a30ba"),
-            admitted("NEW_HUMAN_DARK_ENABLED", intent="human_dark",
+            admitted("NEW_COHORT_PR_ENABLED", intent="cohort_feature",
                      approval_ref="https://github.com/BasedHardware/omi/pull/29135"),
+            admitted("NEW_HUMAN_DARK_ENABLED", intent="human_dark",
+                     approval_ref="event:ev-5d61e0b08ea2369a30ba"),
             admitted("NEW_RULED_ENABLED", intent="human_dark", approval_ref="R-20261218-01"),
+            admitted("NEW_RULED_PREFIX_ENABLED", intent="human_dark", approval_ref="ruling:R-20261218-02"),
             admitted("NEW_BETA_ENABLED", intent="cohort_feature", cohort="macOS beta channel, 5% of accounts"),
         ))
+
+    def test_human_dark_rejects_coarse_card_or_pr_ref_on_new_rows_only(self) -> None:
+        # Grandfathered untouched human_dark row with a legacy PR URL stays green.
+        self.add(admitted("GRANDFATHERED_DARK", intent="human_dark",
+                          approval_ref="https://github.com/BasedHardware/omi/pull/29135"))
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        self.assertEqual("", self.errors())
+
+        # New/touched human_dark rows must cite an individual event:ev-* or (ruling:)R-*.
+        for bad_ref in ("anx:card:foo-bar", "https://github.com/BasedHardware/omi/pull/29999"):
+            row = admitted("NEW_COARSE_DARK", intent="human_dark", approval_ref=bad_ref)
+            self.rows = [r for r in self.rows if r["key"] != "NEW_COARSE_DARK"]
+            self.assertIn("intent human_dark requires an individual approval_ref", self.add(row), bad_ref)
+
+        # Bare card: also fails validation.
+        self.rows = [r for r in self.rows if r["key"] != "NEW_COARSE_DARK"]
+        self.assertIn("approval_ref must be", self.add(admitted("NEW_COARSE_DARK", intent="human_dark", approval_ref="card:foo")))
 
     def test_executable_rollout_with_canonical_owner_passes(self) -> None:
         self.assertEqual("", self.add(admitted("NEW_ROUTE_ENABLED", owner="Platform", ramp=activation_ramp())))

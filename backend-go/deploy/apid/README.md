@@ -611,6 +611,7 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | 2C | as 2B | 2B, plus `ENCRYPTION_SECRET` (secret ref), `REVIEW_SURFACE_MODE=on` | These units decrypt user content; the chart refuses them without the key. |
 | 2D | as 2B | as 2C | Every 2D unit already loads for 2B and 2C; `migrate-staged`'s dry-run inventory reads tenant data. |
 | receipts-wait | 2B, plus `roles/cloudsql.instanceUser` on `prod-jobs` (held, condition `prod-jobs-only`), the IAM database user `apid-runtime@based-hardware.iam` (exists), and `apid-reader-grants.sql` applied for it (not observable at `ro-prod`) | 2C, plus `APID_DATABASE_URL=postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require` and `APID_DATABASE_IAM_AUTH=true` | Postgres for Go Batch session status (`prod-jobs` private IP, IAM login, #28610), Redis (the existing refs: the `rl:sync_job_poll` counter, notes and wakes), the flag store (`receipt_long_poll`; off answers 404), and Firestore `sync_http_jobs` and `account_deletions` gets. There is no database password: the chart refuses one in the URL, and it requires `sslmode=require` or stricter. |
+| sync-upload | receipts-wait, plus `apid-upload-grants.sql` applied for the same user after `apid-reader-grants.sql` and before `apid-install` (applied 2026-12-20T16:12:53Z as `workerd_migrator`, David-approved, SCA-4373), and GCS access to `based-hardware-batch-pipeline-staging` (applied) | the wave's `env` and `secretEnv` in `waves.json` | `synchttp-upload` admits uploads into the Go Batch session log. Startup (`openUploads`) reads `session_privacy_refresh`, and admission inserts receipts, staged parts, chunks, sessions and the free-allowance reservation, deletes the staged parts it commits, and seals the epoch on handback. The file grants only that: `UPDATE` per column, `DELETE` only on `session_external_parts`, no sequence, no `TRUNCATE`. `cmd/apid` `TestUploadGrants` runs the unit as a login holding only the two files, and refuses each write the path never makes. Without the file the install fails readiness and rolls back. |
 
 **2A was read to the leaf** (2026-12-15T13:50Z): every route's Python path was read to its last
 store call and compared. Its clearance with U1 as a watched departure was withdrawn at 18:18Z: a
@@ -667,34 +668,28 @@ marker, a get.
 
 ### Sync upload
 
-The `sync-upload` wave is dark. The checked-in production install still loads through D1.
-Only POST on `/v2/sync-local-files` can move at priority 210. Guards at 205 leave
-known target, Record, repair, recovery, journal, evidence, BYOK and phone-first requests
+David approved the CR-1 `sync-upload` ramp `0 -> 10 -> 100%` on 2026-12-19 (`SCA-4373`,
+`#28956`). `values-prod.yaml` loads `wave_plan.py values --wave sync-upload` at weight zero,
+and `backend/deploy/runtime_env/prod.overlay.yaml` sets `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`
+on `backend-sync`. Only POST on `/v2/sync-local-files` moves at priority 210. Guards at 205
+leave known target, Record, repair, recovery, journal, evidence, BYOK and phone-first requests
 on backend-sync. PUT and v1 stay there too. The handler streams other queries, special
 headers and unknown or large bodies to the direct incumbent. It considers only ordinary
 targetless requests up to 64 MiB from established external owners. An unlinked scratch
 file preserves the wire for a single handoff before staging. No retry to Python follows
 a staging attempt or an ambiguous commit. Keep backend-sync capacity available.
 
-Keep the upload weight at zero and leave `GO_BATCH_SESSION_RECEIPT_LOOKUP` unset
-or `off` on backend-sync while workerd rolls. This preserves the existing admission
-path even if Cloud Run deploys first. Require `SERVING: prod-omi-workerd` with
-#28956 and verify the authenticated `POST /internal/batch/session-receipt` route
-before merging #28480 (manual migration 014) or enabling the lookup. In a follow-up
-PR, set `GO_BATCH_SESSION_RECEIPT_LOOKUP` to `'on'` for backend-sync in
-`backend/deploy/runtime_env/prod.overlay.yaml` and regenerate the manifest.
-Verify the setting on every serving revision and confirm receipt replay at zero
-before any upload ramp.
-
-Verify direct origin reachability, SQL admission rights, the staging bucket lifecycle and
-permissions, matching protected-owner and encryption references, and backend-sync
-drift before loading the opt-in `wave_plan.py values --wave sync-upload` overlay.
-The existing reader privileges alone are insufficient. No grants are part of this wave.
-At rollout compare accepted bytes, generic errors, duplicate work, end-to-end reads per
-202 including retries, latency, restarts and memory by arm. Return to zero first.
-Keep lookup enabled for retries of admitted uploads. Before removing the worker
-endpoint, drain those retries and verify all backend-sync callers have disabled lookup.
-The operator must leave the wave at zero until those prerequisites are verified.
+Rollout order (Release; verify before queueing/merging this PR — do NOT set `DEPLOY_AFTER: workerd` on a PR with no `workerd` files, or `omi-deployer` holds `backend-sync` waiting for `workerd` to serve a SHA it never builds):
+1. Verify `SERVING: prod-omi-workerd` already includes `#28956` (`POST /internal/batch/session-receipt` live) before merging/deploying `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`.
+2. Sync `backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml` so existing Secret Manager key `go-batch-session-uid-allowlist` is mapped to `GO_BATCH_SESSION_UID_ALLOWLIST` in `prod-omi-backend-secrets` before `apid-install`.
+3. Roll `backend-sync` with `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` and verify receipt replay at weight 0.
+4. Apply `sql/apid-upload-grants.sql` for `apid-runtime@based-hardware.iam` as `workerd_migrator`
+   (applied 2026-12-20T16:12:53Z, SCA-4373; [prerequisites](#prerequisites-per-wave)). Verify direct origin reachability, staging bucket lifecycle/permissions,
+   matching protected-owner/encryption secrets, and `wave_plan.py drift` clean, then run
+   `gcp_backend.yml` `mode=apid-image-only` and `mode=apid-install` (weight 0, `--rollback-on-failure`).
+5. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
+   Rollback: plan weight back to `0` (`inverseWeight: 0`) first; keep
+   `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` until admitted upload retries drain, then set `'off'`.
 
 ### Activating a wave
 

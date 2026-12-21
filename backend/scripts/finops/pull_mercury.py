@@ -69,11 +69,12 @@ def fetch_aggregates(start: str, end: str, token: str, config: dict) -> list[dic
         'limit': 1000,
     }
     totals, seen, cursors = {}, set(), set()
+    unmatched_saas = {}
     while True:
         payload = get_page(params, token)
         try:
             transactions = payload['transactions']
-            aggregate_page(transactions, config, start, end, totals, seen)
+            aggregate_page(transactions, config, start, end, totals, seen, unmatched_saas)
             more = payload['page'].get('nextPage')
             if not more:
                 break
@@ -92,6 +93,13 @@ def fetch_aggregates(start: str, end: str, token: str, config: dict) -> list[dic
             raise
         except Exception:
             raise MercuryError('invalid Mercury transaction response') from None
+    # Only warn after complete pagination. Rank and total let operators reconcile
+    # against the private source without publishing names or persistent identifiers.
+    for rank, usd in enumerate(sorted(unmatched_saas.values(), reverse=True), 1):
+        if usd <= 200:
+            break
+        warning = dict(event='mercury_unmatched_saas', end=end, merchant_rank=rank, usd_30d=str(usd))
+        sys.stderr.write('WARNING: ' + json.dumps(warning, sort_keys=True) + '\n')
     return aggregate_rows(totals, start, end)
 
 

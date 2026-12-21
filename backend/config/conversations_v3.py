@@ -75,30 +75,28 @@ def bounded_pending_enabled() -> bool:
 
 WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
 WAKE_COALESCE_PASSES = 'passes'
-
-
-def wake_coalesce_enabled() -> bool:
-    """Default off (SCA-6050 Phase 1): ``on`` gives fewer builder wakes for the same owed work. Unset or off keeps
-    every wake as on main: a wake per write on an already-owed recording, one per unfinished group, hold and
-    settlement deadline, a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text``
-    follow-up. Read per call, so a change applies at the next wake without a restart. C1 and C4 (writes to owed
-    work, the probed follow-up) need ``on``; ``passes`` turns on only C2 and C3 (``pass_wakes_coalesced``)."""
-    if _wake_coalesce_passes():
-        return False
-    return default_off(WAKE_COALESCE_ENV)
-
-
-def _wake_coalesce_passes() -> bool:
-    passes = os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES
-    if passes:
-        record_evaluation(WAKE_COALESCE_ENV, True)  # default_off never sees this value
-    return passes
+WAKE_COALESCE_ON_PERCENT_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT'
 
 
 def pass_wakes_coalesced() -> bool:
-    """C2 and C3, the builder's own pass wakes: ``on``, or ``passes`` on the runtime serving reconcile, which
-    leaves C1 and C4 to the write producers' own ``on`` (SCA-6050 first ramp stage)."""
-    return _wake_coalesce_passes() or wake_coalesce_enabled()
+    """Both passes and on enable C2 and C3 for every builder pass."""
+    if os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES:
+        record_evaluation(WAKE_COALESCE_ENV, True)
+        return True
+    return default_off(WAKE_COALESCE_ENV)
+
+
+def wake_coalesce_enabled(cid: str) -> bool:
+    """Select C1 owed-write names consistently across producers. Zero restores passes."""
+    if not pass_wakes_coalesced() or not cid:
+        return False
+    try:
+        percent = int(os.getenv(WAKE_COALESCE_ON_PERCENT_ENV, '0'))
+    except ValueError:
+        percent = 0
+    selected = 0 < percent <= 100 and int(hashlib.sha256(cid.encode()).hexdigest(), 16) % 100 < percent
+    record_evaluation(WAKE_COALESCE_ON_PERCENT_ENV, selected)
+    return selected
 
 
 def commit_lease_renewal_enabled() -> bool:

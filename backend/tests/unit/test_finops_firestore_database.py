@@ -80,5 +80,5 @@ def test_pull_ledger_refuses_dates_the_ledger_ttl_may_have_expired(monkeypatch):
     pull_ledger = _load('pull_ledger', monkeypatch)
     today = dt.date(2027, 2, 1)
     dates = ['2026-12-01', '2026-12-15', '2026-12-16', '2027-01-02', '2027-01-03', '2027-01-30']
-    # Unstamped history stays readable; stamped days older than 29 days are refused.
-    assert pull_ledger.expired_dates(dates, today) == ['2026-12-16', '2027-01-02']
+    # Back-stamped history can also be incomplete.
+    assert pull_ledger.expired_dates(dates, today) == dates[:4]

@@ -1761,7 +1761,6 @@ tests/unit/test_memory_service_parity.py	12.0
 tests/unit/test_memory_summary_rating_noop.py	2.0
 tests/unit/test_memory_tools_sanitization.py	6.0
 tests/unit/test_memory_visibility_export_fixes.py	8.0
-tests/unit/test_mentor_gate_prompt_cache.py	5.0
 tests/unit/test_merge_audio_chunk_copy_failure.py	10.0
 tests/unit/test_merge_cleanup_resume.py	6.0
 tests/unit/test_merge_conversation_photos.py	11.0
@@ -2094,7 +2093,6 @@ tests/unit/test_privacy_shadow_and_session.py	3.0
 tests/unit/test_privacy_ttl_cache.py	2.0
 tests/unit/test_proactive_listen_delivery.py	2.0
 tests/unit/test_proactive_notification_absent_payload.py	5.0
-tests/unit/test_proactive_notification_language.py	6.0
 tests/unit/test_proactive_notification_null_fields.py	9.0
 tests/unit/test_proactivity_flags.py	2.0
 tests/unit/test_proactivity_v2_budget.py	2.0

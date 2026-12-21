@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,6 +40,15 @@ class FakeSnapshot:
 
     def to_dict(self):
         return dict(self._values)
+
+
+class FakeAggregationResults(list):
+    def __init__(self, rows, explain_metrics):
+        super().__init__(rows)
+        self._explain_metrics = explain_metrics
+
+    def get_explain_metrics(self):
+        return self._explain_metrics
 
 
 class FakeQuery:
@@ -83,13 +93,22 @@ class FakeQuery:
         query = self
 
         class _Aggregation:
-            def get(self, transaction=None, retry='default', timeout=None):
+            def get(self, transaction=None, retry='default', timeout=None, explain_options=None):
                 call = ('count', query.name, query.scope, query.filters, timeout)
                 if transaction is not None:
                     call += (transaction, retry)
                 elif retry != 'default':
                     call += (retry,)
+                if explain_options is not None:
+                    call += (explain_options,)
                 query.store.calls.append(call)
+
+                def result(value):
+                    rows = [[SimpleNamespace(value=value)]]
+                    if explain_options is None:
+                        return rows
+                    return FakeAggregationResults(rows, query.store.explain_metrics)
+
                 error = query.store.count_errors.get(query.name)
                 if error is not None:
                     raise error
@@ -97,14 +116,14 @@ class FakeQuery:
                     value = query.store.partition_counts[query.name].pop(0)
                     if isinstance(value, Exception):
                         raise value
-                    return [[SimpleNamespace(value=value)]]
+                    return result(value)
                 if any(field == '__name__' for field, _op, _value in query.filters):
                     # Ordinary census assertions get the full fake total from
                     # the first range; dedicated tests script every partition.
                     if not any(field == '__name__' and op == '>=' for field, op, _value in query.filters):
-                        return [[SimpleNamespace(value=query.store.counts.get(query.name, 0))]]
-                    return [[SimpleNamespace(value=0)]]
-                return [[SimpleNamespace(value=query.store.counts.get(query.name, 0))]]
+                        return result(query.store.counts.get(query.name, 0))
+                    return result(0)
+                return result(query.store.counts.get(query.name, 0))
 
         return _Aggregation()
 
@@ -131,6 +150,7 @@ class FakeClient:
         clock_errors=None,
         partition_counts=None,
         commit_error=None,
+        explain_metrics=None,
     ):
         self.counts = counts or {}
         self.oldest = oldest or {}
@@ -138,6 +158,14 @@ class FakeClient:
         self.clock_errors = clock_errors or {}
         self.partition_counts = {name: list(values) for name, values in (partition_counts or {}).items()}
         self.commit_error = commit_error
+        self.explain_metrics = explain_metrics or SimpleNamespace(
+            plan_summary=SimpleNamespace(indexes_used=[{'properties': '(state ASC, __name__ ASC)'}]),
+            execution_stats=SimpleNamespace(
+                debug_stats={'index_entries_scanned': '31415', 'documents_scanned': '27182'},
+                read_operations=32,
+                execution_duration=timedelta(milliseconds=789),
+            ),
+        )
         self.calls = []
         self.transaction_events = []
         self.transaction_rpc_calls = []
@@ -241,37 +269,56 @@ def test_collection_group_scope_is_used_for_group_stocks():
 
 
 def test_partition_ranges_are_disjoint_and_cover_document_id_order():
-    ranges = batch_census_export.COUNT_PARTITION_RANGES
-    assert ranges == ((None, '4'), ('4', '8'), ('8', 'c'), ('c', None))
-    ids = ('0', '3fff', '4', '7ffff', '8', 'bfff', 'c', 'f' * 64, 'z', '世界')
-    for document_id in ids:
-        matches = [
-            lower is None or document_id >= lower
-            for lower, upper in ranges
-            if (lower is None or document_id >= lower) and (upper is None or document_id < upper)
-        ]
-        assert len(matches) == 1, document_id
+    ranges_by_key = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY
+    assert ranges_by_key == {
+        'batch:committed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
+        'batch:ready_runnable': ((None, '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', 'e'), ('e', None)),
+        'batch_projection:completed': ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'c'), ('c', None)),
+    }
+    ids = ('0', '3fff', '4', '7ffff', '8', 'bfff', 'c', 'dfff', 'e', 'f' * 64, 'z', '世界')
+    for key, ranges in ranges_by_key.items():
+        assert 1 < len(ranges) <= batch_census_export.COUNT_PARTITION_CAP, key
+        for document_id in ids:
+            matches = [
+                (lower is None or document_id >= lower) and (upper is None or document_id < upper)
+                for lower, upper in ranges
+            ]
+            assert sum(matches) == 1, (key, document_id)
 
 
 @pytest.mark.parametrize('key', sorted(batch_census_export.PARTITIONED_COUNT_STOCKS))
-def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key, caplog):
+def test_approved_stock_uses_stock_specific_nonretrying_ranges_at_one_snapshot(key, caplog):
     entry = BY_KEY[key]
     (name,) = batch_census_export.collection_names(entry)
-    client = FakeClient(partition_counts={name: [2, 3, 5, 7]})
+    ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
+    partition_counts = [2, 3, 5, 7, 11, 13, 17][: len(ranges)]
+    client = FakeClient(partition_counts={name: partition_counts})
 
     with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
         sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
 
-    assert sample.units == 17
+    assert sample.units == sum(partition_counts)
     counts = [call for call in client.calls if call[0] == 'count']
-    assert len(counts) == batch_census_export.COUNT_PARTITION_CAP
+    assert len(counts) == len(ranges)
     assert all(
         call[1] == name and call[5] is not None and call[6] is batch_census_export._NO_COUNT_RETRY for call in counts
     )
+    if key in batch_census_export.COUNT_EXPLAIN_STOCKS:
+        assert all(len(call) == 8 and call[7].analyze is True for call in counts)
+    else:
+        assert all(len(call) == 7 for call in counts)
     assert {call[5] for call in counts} == {counts[0][5]}
     assert all(call[4] == batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS for call in counts)
     name_filters = [tuple((op, value) for field, op, value in call[3] if field == '__name__') for call in counts]
-    assert name_filters == [(('<', '4'),), (('>=', '4'), ('<', '8')), (('>=', '8'), ('<', 'c')), (('>=', 'c'),)]
+    expected_name_filters = []
+    for lower, upper in ranges:
+        filters = []
+        if lower is not None:
+            filters.append(('>=', lower))
+        if upper is not None:
+            filters.append(('<', upper))
+        expected_name_filters.append(tuple(filters))
+    assert name_filters == expected_name_filters
     assert client.transaction_events == ['begin', 'commit']
     assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'commit']
     assert all(call[3] is None for call in client.transaction_rpc_calls)
@@ -281,17 +328,103 @@ def test_approved_stock_uses_four_nonretrying_ranges_at_one_snapshot(key, caplog
     range_messages = [
         record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
     ]
-    assert len(range_messages) == batch_census_export.COUNT_PARTITION_CAP
-    assert [f'range_ordinal={ordinal}' in message for ordinal, message in enumerate(range_messages, start=1)] == [
-        True,
-        True,
-        True,
-        True,
-    ]
+    assert len(range_messages) == len(ranges)
+    assert all(f'range_ordinal={ordinal}' in message for ordinal, message in enumerate(range_messages, start=1))
     assert all(
         'outcome=ok' in message and 'attempted=true' in message and 'status=OK' in message for message in range_messages
     )
     assert all('elapsed_ms=' in message for message in range_messages)
+    explain_messages = [
+        record.getMessage() for record in caplog.records if 'event=batch_census_query_explain ' in record.getMessage()
+    ]
+    if key in batch_census_export.COUNT_EXPLAIN_STOCKS:
+        assert len(explain_messages) == len(ranges)
+        assert all('outcome=ok' in message and 'indexes_used=1' in message for message in explain_messages)
+        assert all('index_entries_scanned=31415' in message for message in explain_messages)
+        assert all('documents_scanned=27182' in message for message in explain_messages)
+        assert all('read_operations=32' in message and 'execution_ms=789' in message for message in explain_messages)
+    else:
+        assert not explain_messages
+
+
+@pytest.mark.parametrize('key', sorted(batch_census_export.COUNT_EXPLAIN_STOCKS))
+def test_query_explain_logs_only_allowlisted_counts_and_does_not_change_request_budget(key, caplog):
+    entry = BY_KEY[key]
+    (name,) = batch_census_export.collection_names(entry)
+    ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
+    client = FakeClient(
+        partition_counts={name: [1] * len(ranges)},
+        explain_metrics=SimpleNamespace(
+            plan_summary=SimpleNamespace(indexes_used=[{'properties': 'private index label'}]),
+            execution_stats=SimpleNamespace(
+                debug_stats={
+                    'index_entries_scanned': '1234',
+                    'documents_scanned': '5',
+                    'private_debug_field': 'private query payload',
+                },
+                read_operations=6,
+                execution_duration=timedelta(milliseconds=321),
+            ),
+        ),
+    )
+
+    with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
+        sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
+
+    assert sample.units == len(ranges)
+    assert len([call for call in client.calls if call[0] == 'count']) == len(ranges)
+    messages = [record.getMessage() for record in caplog.records]
+    explain_messages = [message for message in messages if 'event=batch_census_query_explain ' in message]
+    assert len(explain_messages) == len(ranges)
+    assert all('index_entries_scanned=1234' in message for message in explain_messages)
+    assert all('documents_scanned=5' in message for message in explain_messages)
+    assert all('read_operations=6' in message and 'execution_ms=321' in message for message in explain_messages)
+    assert all('private' not in message for message in explain_messages)
+
+
+@pytest.mark.parametrize(
+    ('debug_field', 'invalid_value'),
+    [
+        ('index_entries_scanned', '²'),
+        ('index_entries_scanned', '9' * 5_000),
+        ('documents_scanned', '²'),
+        ('documents_scanned', '9' * 5_000),
+    ],
+)
+def test_invalid_query_explain_counter_preserves_exact_total_and_rpc_budget(debug_field, invalid_value, caplog):
+    key = 'batch:committed'
+    entry = BY_KEY[key]
+    (name,) = batch_census_export.collection_names(entry)
+    ranges = batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[key]
+    partition_totals = [2, 3, 5, 7, 11, 13]
+    debug_stats = {'index_entries_scanned': '123', 'documents_scanned': '456'}
+    debug_stats[debug_field] = invalid_value
+    client = FakeClient(
+        partition_counts={name: partition_totals},
+        explain_metrics=SimpleNamespace(
+            plan_summary=SimpleNamespace(indexes_used=[]),
+            execution_stats=SimpleNamespace(
+                debug_stats=debug_stats,
+                read_operations=6,
+                execution_duration=timedelta(milliseconds=321),
+            ),
+        ),
+    )
+
+    with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
+        sample = sample_entry(client, entry, now=1_000.0, timeout=30.0)
+
+    assert sample.units == sum(partition_totals)
+    count_calls = [call for call in client.calls if call[0] == 'count']
+    assert len(count_calls) == len(ranges)
+    assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in count_calls)
+    assert all(call[7].analyze is True for call in count_calls)
+    assert client.transaction_events == ['begin', 'commit']
+    explain_messages = [
+        record.getMessage() for record in caplog.records if 'event=batch_census_query_explain ' in record.getMessage()
+    ]
+    assert len(explain_messages) == len(ranges)
+    assert all(f'{debug_field}=-1' in message for message in explain_messages)
 
 
 def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagnostics(caplog):
@@ -316,7 +449,7 @@ def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagn
     range_messages = [
         record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
     ]
-    assert len(range_messages) == batch_census_export.COUNT_PARTITION_CAP
+    assert len(range_messages) == len(batch_census_export.COUNT_PARTITION_RANGES_BY_KEY['batch:ready_runnable'])
     assert 'range_ordinal=1' in range_messages[0] and 'outcome=ok' in range_messages[0]
     assert 'range_ordinal=2' in range_messages[1] and 'outcome=ok' in range_messages[1]
     assert (
@@ -325,20 +458,62 @@ def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagn
         and 'attempted=true' in range_messages[2]
         and 'status=DEADLINE_EXCEEDED' in range_messages[2]
     )
-    assert (
-        'range_ordinal=4' in range_messages[3]
-        and 'outcome=skipped' in range_messages[3]
-        and 'attempted=false' in range_messages[3]
-        and 'status=NOT_ATTEMPTED' in range_messages[3]
+    assert all(
+        f'range_ordinal={ordinal}' in range_messages[ordinal - 1]
+        and 'outcome=skipped' in range_messages[ordinal - 1]
+        and 'attempted=false' in range_messages[ordinal - 1]
+        and 'status=NOT_ATTEMPTED' in range_messages[ordinal - 1]
+        for ordinal in range(4, batch_census_export.COUNT_PARTITION_CAP + 1)
     )
     assert all('private detail' not in message for message in range_messages)
 
 
-def test_commit_failure_rolls_back_after_all_four_ranges():
+def test_explained_range_failure_summarizes_prior_successes_without_extra_calls(caplog, monkeypatch):
+    from database.batch_census_export import CensusOperationError
+
+    class DeadlineError(RuntimeError):
+        def grpc_status_code(self):
+            return SimpleNamespace(name='DEADLINE_EXCEEDED')
+
+    key = 'batch:committed'
+    entry = BY_KEY[key]
+    (name,) = batch_census_export.collection_names(entry)
+    client = FakeClient(partition_counts={name: [2, 3, DeadlineError('private query detail')]})
+    moments = iter([0.0, 0.001, 1.0, 1.25, 1.25, 2.0, 2.5, 2.5, 4.0, 5.25, 6.0, 6.001])
+    monkeypatch.setattr(batch_census_export, 'time', SimpleNamespace(monotonic=lambda: next(moments)))
+
+    with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
+        with pytest.raises(CensusOperationError) as caught:
+            sample_entry(client, entry, now=1_000.0, timeout=30.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    count_calls = [call for call in client.calls if call[0] == 'count']
+    assert len(count_calls) == 3
+    assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in count_calls)
+    assert all(call[7].analyze is True for call in count_calls)
+    assert client.transaction_events == ['begin', 'rollback']
+    range_messages = [
+        record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
+    ]
+    failed_range = next(message for message in range_messages if 'outcome=error' in message)
+    assert 'range_ordinal=3' in failed_range
+    assert 'elapsed_ms=1250' in failed_range
+    assert 'prior_success_elapsed_ms=750' in failed_range
+    assert 'prior_explain_ranges=2' in failed_range
+    assert 'prior_indexes_used=2' in failed_range
+    assert 'prior_index_entries_scanned=62830' in failed_range
+    assert 'prior_documents_scanned=54364' in failed_range
+    assert 'prior_read_operations=64' in failed_range
+    assert 'prior_execution_ms=1578' in failed_range
+    assert 'private query detail' not in failed_range
+    assert all('prior_success_elapsed_ms=' not in message for message in range_messages if message != failed_range)
+
+
+def test_commit_failure_rolls_back_after_all_ready_runnable_ranges():
     from database.batch_census_export import CensusOperationError
 
     client = FakeClient(
-        partition_counts={'batch_pipeline_prod_jobs': [2, 3, 5, 7]},
+        partition_counts={'batch_pipeline_prod_jobs': [2, 3, 5, 7, 11, 13, 17]},
         commit_error=RuntimeError('private commit detail'),
     )
 
@@ -347,7 +522,9 @@ def test_commit_failure_rolls_back_after_all_four_ranges():
 
     assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
     assert isinstance(caught.value.__cause__, RuntimeError)
-    assert len([call for call in client.calls if call[0] == 'count']) == batch_census_export.COUNT_PARTITION_CAP
+    assert len([call for call in client.calls if call[0] == 'count']) == len(
+        batch_census_export.COUNT_PARTITION_RANGES_BY_KEY['batch:ready_runnable']
+    )
     assert client.transaction_events == ['begin', 'commit', 'rollback']
     assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'commit', 'rollback']
     assert all(call[1]['transaction'] == b'snapshot' for call in client.transaction_rpc_calls[1:])
@@ -665,7 +842,9 @@ def test_every_stock_keeps_its_count_cap_and_at_most_one_oldest_read():
         counts = [call for call in client.calls if call[0] == 'count']
         streams = [call for call in client.calls if call[0] == 'stream']
         expected_counts = (
-            batch_census_export.COUNT_PARTITION_CAP if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS else 1
+            len(batch_census_export.COUNT_PARTITION_RANGES_BY_KEY[entry.key])
+            if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
+            else 1
         )
         assert len(counts) == expected_counts, entry.key
         if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS:
@@ -722,11 +901,11 @@ def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
     assert rule['labels']['severity'] == 'warning'
     assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
     assert rule['labels']['owner'] == 'goal-pipeline'
-    assert rule['notification_settings']['receiver'] == module.CENSUS_INFO_RECEIVER
+    assert rule['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
     assert rule['notification_settings']['group_wait'] == '30s'
     assert rule['notification_settings']['group_interval'] == '1h'
     assert rule['notification_settings']['repeat_interval'] == '24h'
-    assert rule['notification_settings']['mute_time_intervals'] == []
+    assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
     assert 'paging_target' not in rule['labels']
 
 
@@ -740,21 +919,13 @@ def test_alert_uids_fit_grafana_and_name_their_identity():
         assert len(rule['uid']) <= 40, rule['uid']
         assert rule['labels']['alert_identity'] == rule['uid']
         assert rule['labels']['impact'] == 'product'
-        if rule['uid'] == module.SNAPSHOT_BLIND_UID:
-            receiver = module.CENSUS_INFO_RECEIVER
-        elif rule['labels']['component'] == 'queue-flow':
-            receiver = (
-                'Omi - Goal Pipeline (Telegram)'
-                if rule['uid'] in module.QUEUE_SILENT_UIDS
-                else (
-                    'Omi - Queue flow phone wake'
-                    if rule['labels']['severity'] == 'critical'
-                    else 'Omi - Goal Pipeline (Telegram)'
-                )
-            )
+        if rule['labels']['component'] == 'queue-flow' and rule['labels']['tier'] == 'page':
+            receiver = 'Omi - Queue flow phone wake'
         else:
             receiver = 'Omi - Services Alerting (Telegram)'
         assert rule['notification_settings']['receiver'] == receiver
+        if rule['labels']['tier'] == 'agent':
+            assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent'], rule['uid']
 
 
 def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
@@ -785,7 +956,7 @@ def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
         assert labels['tier'] == labels['audience'] == 'agent'
         assert labels['severity'] == 'warning'
         assert 'paging_target' not in labels
-        assert settings['receiver'] == 'Omi - Goal Pipeline (Telegram)'
+        assert settings['receiver'] == 'Omi - Services Alerting (Telegram)'
         assert settings['mute_time_intervals'] == ['omi-tier-silent']
         assert rule['annotations']['owner'] == 'Pipeline'
         assert rule['annotations']['review_by'] == module.QUEUE_SILENT_REVIEW_BY
@@ -807,6 +978,8 @@ def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
                 parse_events(payload, now, publisher=QUEUE_PUBLISHER)
 
     blind = by_uid[module.SNAPSHOT_BLIND_UID]
+    assert blind['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
+    assert blind['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
     assert blind['notification_settings']['receiver'] != QUEUE_PAGE_RECEIVER
     assert 'paging_target' not in blind['labels']
     assert module.SNAPSHOT_BLIND_UID not in {route_uid for route_uid, _ in QUEUE_ROUTES}
@@ -875,41 +1048,39 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
 
     endpoint_timeout = DEFAULT_SYNC_JOBS_RUN_TIMEOUT_SECONDS
 
-    count_requests = (
-        len(ENTRIES)
-        - len(batch_census_export.PARTITIONED_COUNT_STOCKS)
-        + (len(batch_census_export.PARTITIONED_COUNT_STOCKS) * batch_census_export.COUNT_PARTITION_CAP)
-    )
-    assert count_requests == 70
-    worker_seconds = sum(
-        (
-            batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
-            + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
-            if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
-            else batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
-        )
-        + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
-        for entry in ENTRIES
-    )
-    max_stock_seconds = max(
-        (
-            batch_census_export.COUNT_PARTITION_CAP * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
-            + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
-            if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS
-            else batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
-        )
-        + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
-        for entry in ENTRIES
+    partition_counts_by_key = {
+        key: len(ranges) for key, ranges in batch_census_export.COUNT_PARTITION_RANGES_BY_KEY.items()
+    }
+    count_requests = len(ENTRIES) - len(partition_counts_by_key) + sum(partition_counts_by_key.values())
+    assert count_requests == 77
+
+    def stock_bound_seconds(entry):
+        partition_count = partition_counts_by_key.get(entry.key)
+        if partition_count is None:
+            count_bound = batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS
+        else:
+            count_bound = (
+                partition_count * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
+                + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
+            )
+        return count_bound + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
+
+    worker_seconds = sum(stock_bound_seconds(entry) for entry in ENTRIES)
+    max_stock_seconds = max(stock_bound_seconds(entry) for entry in ENTRIES)
+    transaction_bound = (
+        max(partition_counts_by_key.values()) * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
+        + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
     )
     schedule_bound = (
         worker_seconds / sweep.SNAPSHOT_CONCURRENCY + (1 - 1 / sweep.SNAPSHOT_CONCURRENCY) * max_stock_seconds
     )
-    assert worker_seconds == 6_645
-    assert schedule_bound == pytest.approx(1_236.6666666667)
+    assert worker_seconds == 6_785
+    assert transaction_bound == 155
+    assert schedule_bound == pytest.approx(1_310.0)
     assert sweep.SNAPSHOT_CONCURRENCY == 6
     assert sweep.CONCURRENCY == 4  # hourly age reads retain their existing worker limit
     assert schedule_bound < endpoint_timeout
-    assert endpoint_timeout - schedule_bound == pytest.approx(263.3333333333)
+    assert endpoint_timeout - schedule_bound == pytest.approx(190.0)
     assert int(census['attempt_deadline'][:-1]) - endpoint_timeout == 300
     assert schedule_bound < int(census['attempt_deadline'][:-1])
 

@@ -271,7 +271,7 @@ retention applies (ruling David 2026-11-29):
   copies also stay through the server recovery window. Playback leases, exports, live receipts,
   user holds, local results and shared basenames block removal. True, absent or unreadable
   restores legacy behavior. Neither switch restores bytes already deleted.
-  The SQLite sweep uses the confirmation index and checks the generation under the ledger
+  The SQLite sweep uses the confirmation index and checks the generation under the SQLite
   writer lock. It needs no directory walk. After unlink the row keeps its metadata with
   `file_path=null` and `audio_reclaimed=true`. On interruption a later eligible sweep can
   finish a missing file. An unexplained missing path still blocks the orphan census.
@@ -280,9 +280,16 @@ retention applies (ruling David 2026-11-29):
   clamped, and anything malformed keeps the defaults.
 - **Cost.** Retention runs after the ready gate, never before it. Sizes come from the index
   (`storageTotalBytes`, else the codec rate). A file is statted only when the cap or low disk is in
-  play, and then only for rows the age rule keeps. Deletes run in one batch: one reference census,
-  concurrent batches of 32 with a yield between them, one list rebuild and one index save. 20k rows
-  take a few seconds of file I/O (`local_audio_retention_test`).
+  play, and then only for rows the age rule keeps. With SQLite, retention and account purge send
+  the writer a snapshot of warm names and keys. It counts these and all other stored paths once,
+  including other owners, then releases at most 25 rows per request. The ledger checks leases
+  and pending writes before dispatch. A changed memory snapshot permits up to three recounts.
+  A changed SQLite generation stops the batch before unlink. Only acknowledged rows leave the
+  ledger in the ordinary delta save. Missing files can be completed on retry.
+- **Cleanup rollback.** A cached true for `wal_worker_mutations_off` restores the previous
+  retention and account deletion paths. Missing or unreadable values keep worker cleanup on.
+  The JSON store retains its original deletion path. This switch changes where cleanup runs
+  and leaves all retention windows and account ownership rules intact.
 - **Uploads with speech and no recovered text** keep their synced phone audio for 60 days after
   server confirmation under either age policy. A positive job verdict protects all member WALs.
   Under the recent-audio cap or low disk, those copies are evicted after other eligible copies.

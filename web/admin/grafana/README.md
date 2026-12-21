@@ -73,14 +73,14 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   `snapshot_date`, known unmapped-price/JPY gaps disclosed); the final point is
   the live book, never a fixture. The MRR/ARPMAU deltas use the same-source FinOps
   change. Cost and Software profit read one ledger (SCA-5490, line membership
-  basis `2026-11-28.1`; headline profit basis `2026-12-18.1` from 2026-12-19): `omi_finops.spend_daily` (non-provisional, newest run per
+  basis `2026-11-28.1`; profit basis `2026-12-18.1`): `omi_finops.spend_daily` (non-provisional, newest run per
   date and source) and the `omi_finops.margin_daily` view over it
   (`lib/services/finops-ledger.ts`, `lib/wall-ledger.ts`). Cost vs revenue
   stacks each settled ledger day as Real Prod COGS: GCP (usage and the rest
   of prod GCP together), LLM, STT, Fees & Pinecone, Non-GCP infra, and Product SaaS
   & PostHog (`saas_product_runtime`, `saas_posthog`), with unknown lines as
   Other variable/fixed by their flags. The violet line is trial-adjusted
-  revenue on the old basis (cash MRR ÷ 30.44 plus `trial_credit_usd_day`; the headline basis also adds
+  revenue (cash MRR ÷ 30.44 plus `trial_credit_usd_day`; profit basis 2026-12-18.1 also adds
   organic trial credit and recognized prepaid terms, on the tile only). Vendor detail, cash
   revenue and memo lines (Vertex PT, dev GCP, coding plans, engineering
   tooling, one-time GCP from a `gcp_one_time` line, company-overhead and
@@ -99,14 +99,12 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   Software profit is Margin 50 (David Zhang 2026-12-19): the trial-adjusted gross margin on profit
   basis 2026-12-18.1 (prepaid terms as revenue, organic trial conversion; David Zhang 2026-12-18),
   target ≥ 50% on the trailing 7 settled days, read as computed by margin_daily's
-  `prepaid_basis_*_7d` columns. The view's `profit_headline_basis_version` names 2026-12-18.1 from
-  2026-12-19 on a day whose 7-day new-basis figures exist; the tile then shows that basis and its
-  provenance line names the other one as `· old basis $X/mo N%` (2026-11-28.1, comparison only). A
-  day without the new-basis figures keeps 2026-11-28.1 on the tile and names `· 12-18.1 basis`. Both numbers are from the latest usable day: `Profit / mo` (trial-adjusted revenue minus Real Prod COGS,
-  × 30.44) and `Gross margin` (100 × (1 − Real Prod COGS / trial-adjusted
-  revenue)). When the view columns are null the admin computes the same
-  figures from the lines already read (`in_all_in`, plus Product SaaS and PostHog)
-  and `revenue_day_usd + trial_credit_usd_day`. A null 7-day figure shows `—`
+  `prepaid_basis_*_7d` columns. The view's `profit_headline_basis_version` is 2026-12-18.1 on a
+  day whose 7-day new-basis figures exist and null otherwise. A day the view does not name on
+  2026-12-18.1 shows `—` (unavailable): no surface shows, computes or labels the old profit basis
+  2026-11-28.1 (David Zhang 2026-12-20); its view columns stay as data only. Both numbers are from
+  the latest usable day: `Profit / mo` (trial-adjusted revenue minus Real Prod COGS, × 30.44) and
+  `Gross margin` (100 × (1 − Real Prod COGS / trial-adjusted revenue)). A null 7-day figure shows `—`
   rather than an older day. Legacy mode still draws Cash MRR and Trial-adj.
   The Health stat's ledger label is `Sw profit/mo` (the same 7-day profit);
   legacy rollback keeps `All-in/day`. The hourly margin meter is
@@ -283,8 +281,10 @@ lib/__tests__/wall-live.test.ts` with the authorized read-only source env loaded
 
 ### MCP activity split (2026-10-15 threshold ruling)
 
-WAU, DAU and MAU include UTC days with at least two `MCP Tool Use Succeeded`
-events (per-success, unsampled `schema_version=2`), `initiator=user|unknown`.
+WAU, DAU and MAU include UTC days with at least two qualifying MCP successes,
+counted from historical raw `MCP Tool Use Succeeded` rows (per-success, unsampled
+`schema_version=2`) or the `MCP Daily Activity` snapshot that replaced them
+(`wall-mcp.ts`), `initiator=user|unknown`.
 `scheduled_agent`, legacy sampled `MCP Tool Call`, and bare `MCP Active` never count.
 MCP days deduplicate by the same resolved actor key as app activity. The additive
 **MCP-only** split contains people with no qualified app activity in that metric's

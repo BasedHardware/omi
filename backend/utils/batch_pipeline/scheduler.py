@@ -33,6 +33,7 @@ from config.batch_pipeline import (
     shard_spread_enabled,
     skip_unchanged_control_write_enabled,
 )
+from config.record_latency import recent_record_end
 from config.policy import resolve_batch_policy
 from config.batch_pipeline_packing import sample_rate as packing_sample_rate
 from config import batch_pipeline_protected_share as protected_share
@@ -112,8 +113,21 @@ def _keep_fresh(job: dict) -> bool:
     return job.get('fresh_capture') is True and job['priority'] == Priority.FRESH and fresh_gpu_priority_enabled()
 
 
+def _recent_admitted_record(job: dict) -> bool:
+    # A recording that ended recently was admitted on time even when its capture is old.
+    enqueued_at = job.get('enqueued_at')
+    if isinstance(enqueued_at, bool) or not isinstance(enqueued_at, (int, float)):
+        return False
+    return recent_record_end(job.get('record_finished_at'), enqueued_at)
+
+
 def _append(tx: Transaction, control: dict, job: dict, *, admitting: bool = False) -> None:
-    if not job.get('idle_backlog') and ambient.late(job) and fresh_gpu_priority_enabled():
+    if (
+        not _recent_admitted_record(job)
+        and not job.get('idle_backlog')
+        and ambient.late(job)
+        and fresh_gpu_priority_enabled()
+    ):
         if job['priority'] != Priority.DEEP:
             job.setdefault('admitted_priority', job['priority'])
             job['priority'] = int(Priority.DEEP)
@@ -880,6 +894,7 @@ class Scheduler:
                             # the same privacy fence, without consuming a lease.
                             if (
                                 priority < Priority.DEEP
+                                and not _recent_admitted_record(job)
                                 and not job.get('idle_backlog')
                                 and ambient.late(job)
                                 and fresh_gpu_priority_enabled()
