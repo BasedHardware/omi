@@ -120,6 +120,7 @@ allowlist before any client opens.
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
+| developer-cards | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
 | folders | 9 | 2 | 2 | 2 | 2 |

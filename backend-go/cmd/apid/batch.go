@@ -202,23 +202,6 @@ func quietSuccess(getenv func(string) string) bool {
 	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
 }
 
-// writeEffects lists what each listed route writes, primary effect first. Every route
-// records activity, which may create users/{uid} and so rotate its batch privacy token.
-func writeEffects(routes map[RouteKey]bool) map[string][]writeacct.Effect {
-	own := map[string][]writeacct.Effect{
-		"POST /v1/users/desktop-usage/daily": {writeacct.UsageRow, writeacct.TZSeed, writeacct.TZHint},
-		"PATCH /v1/users/geolocation":        {writeacct.Geolocation},
-		"PATCH /v1/users/onboarding":         {writeacct.Onboarding},
-	}
-	effects := make(map[string][]writeacct.Effect, len(routes))
-	for key := range routes {
-		route := key.Method + " " + key.Pattern
-		effects[route] = append(slices.Clone(own[route]),
-			writeacct.ActivityUser, writeacct.ActivityDevice, writeacct.PrivacyToken, writeacct.PrivacyWindow)
-	}
-	return effects
-}
-
 // admitted is an admitted request's liveness for the activity hook, which runs before
 // the handler and so has no apix.Call. err is the request context's Err.
 type admitted struct {
@@ -386,6 +369,15 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 			cfg.Docs = b.flagDocs
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
+	}
+	return b.configureRegistryAuth(auth, names, project)
+}
+
+func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, project string) error {
+	if slices.Contains(names, "developer-cards") {
+		if err := b.configureDeveloperAuth(auth); err != nil {
+			return err
+		}
 	}
 	b.configureMCPAuth(auth, names)
 	return b.configureAuth(auth, project)
