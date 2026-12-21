@@ -1425,7 +1425,7 @@ async def test_unchanged_tail_refusal_skips_download_until_inputs_change_or_roll
         with pytest.raises(ValueError, match='retained capture tail not durable yet') as refusal:
             await live.admit_recording(store, pending, now=1)
         assert type(refusal.value) is ValueError
-        return refusal.value.tail_fingerprint
+        return getattr(refusal.value, 'tail_fingerprint')
 
     fingerprint = await refuse()
     assert walks == [1]

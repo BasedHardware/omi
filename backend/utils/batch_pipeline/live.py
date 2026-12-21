@@ -220,8 +220,9 @@ def _tail_refusal_fingerprint(chunks, *finishes) -> str:
 
 
 def _tail_refusal(fingerprint):
+    # Exactly ValueError: failure_backs_off matches type(error) is ValueError.
     error = ValueError(TAIL_NOT_DURABLE)
-    error.tail_fingerprint = fingerprint
+    setattr(error, 'tail_fingerprint', fingerprint)
     return error
 
 
