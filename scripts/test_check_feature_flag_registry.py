@@ -360,14 +360,15 @@ class RegistryFixture(unittest.TestCase):
         active = self.delta_errors("2026-12-12")
         self.assertIn("review overdue beyond the 7-day grace: OTHER_ENABLED", active)
         self.assertNotIn("review overdue beyond the 7-day grace: EXAMPLE_ENABLED", active)
-        self.assertIn("retire EXAMPLE_ENABLED", active)
+        self.assertNotIn("retire EXAMPLE_ENABLED", active)
         self.write("config/feature-flags.yaml", self.yaml([dict(row, summary="Changed ramp behavior")]))
         self.write("backend/service.py", source)
-        # The ruling defers the old deadline check, but never waives the edit ratchet.
-        for day in ("2026-12-12", "2026-12-19"):
-            errors = self.delta_errors(day)
-            self.assertIn("retire EXAMPLE_ENABLED", errors)
-            self.assertNotIn("overdue beyond", errors)
+        # While the ruling is current (on/before done_by), editing the row passes; once past done_by,
+        # the expiry ratchet fires even during the 7-day grace window.
+        self.assertEqual("", self.delta_errors("2026-12-12"))
+        grace_errors = self.delta_errors("2026-12-19")
+        self.assertIn("retire EXAMPLE_ENABLED", grace_errors)
+        self.assertNotIn("overdue beyond", grace_errors)
         errors = self.delta_errors("2026-12-20")
         self.assertIn("review overdue beyond the 7-day grace: EXAMPLE_ENABLED", errors)
         self.assertIn("ramp overdue beyond the 7-day grace: EXAMPLE_ENABLED", errors)
@@ -2167,6 +2168,26 @@ class StructuralFenceTests(unittest.TestCase):
             if fail:
                 self.assertIn("config/feature-flags.yaml", errors[0])
                 self.assertIn("+d", errors[0])
+        # Active ruling extends review_by; expired ruling still fails.
+        ruling_row = {"key": "LIVE_PRIVACY_LEASE", "review_by": "2026-12-10"}
+        errors = []
+        check_expiry(
+            {"flags": [ruling_row]},
+            {"flags": [dict(ruling_row, owner="new")]},
+            date(2026, 12, 21),
+            errors,
+            rulings={"LIVE_PRIVACY_LEASE": ("R-20261210-01", date(2026, 12, 24))},
+        )
+        self.assertEqual(errors, [])
+        check_expiry(
+            {"flags": [ruling_row]},
+            {"flags": [dict(ruling_row, owner="new")]},
+            date(2026, 12, 26),
+            errors,
+            rulings={"LIVE_PRIVACY_LEASE": ("R-20261210-01", date(2026, 12, 24))},
+        )
+        self.assertTrue(errors)
+        self.assertIn("LIVE_PRIVACY_LEASE", errors[0])
 
     def test_untouched_calendar_rollover_does_not_break_unrelated_prs(self):
         rows = {"flags": [{"key": str(i), "review_by": "2026-12-21"} for i in range(205)]}

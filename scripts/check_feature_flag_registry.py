@@ -258,19 +258,29 @@ def check_baseline(
             errors.append(f"{BASELINE_PATH}: cannot remove still-broken key {key}")
 
 
-def check_expiry(base, registry, today, errors):
-    def is_expired(row):
+def check_expiry(base, registry, today, errors, *, rulings=None, base_rulings=None):
+    def effective_date(row, active_rulings, raw_due):
+        ruling = (active_rulings or {}).get(row["key"])
+        if ruling and raw_due < ruling[1] and today < ruling[1] + GRACE:
+            return ruling[1]
+        return raw_due
+
+    def is_expired(row, active_rulings):
         review_due = effective_due(row) if row.get("review_by") else None
         delete_due = date.fromisoformat(row["delete_after"]) if row.get("delete_after") else None
-        return any(due is not None and due < today for due in (review_due, delete_due))
+        return any(
+            effective_date(row, active_rulings, due) < today
+            for due in (review_due, delete_due)
+            if due is not None
+        )
 
-    def expired(rows):
-        return {row["key"] for row in rows if is_expired(row)}
+    def expired(rows, active_rulings):
+        return {row["key"] for row in rows if is_expired(row, active_rulings)}
 
     old = {row["key"]: row for row in base["flags"]}
     current = {row["key"]: row for row in registry["flags"]}
-    old_overdue = expired(old.values())
-    overdue = expired(current.values())
+    old_overdue = expired(old.values(), base_rulings if base_rulings is not None else rulings)
+    overdue = expired(current.values(), rulings)
     # Diff-scoped ratchet: fail only when this PR adds or modifies an expired row (never fail
     # unrelated PRs on untouched grandfathered rows rolling past midnight UTC).
     changed = sorted(key for key in overdue if key not in old_overdue or current[key] != old.get(key))
@@ -526,7 +536,10 @@ def check_fast(root: Path, changed_files: list[str], base: str, *, as_of: date |
     base_content = base_file(root, base_sha, REGISTRY_PATH)
     base_registry = load_base_registry(base_content) if base_content is not None else None
     if base_registry is not None:
-        check_expiry(base_registry, registry, current_date, errors)
+        rulings_path = root / RULINGS_PATH
+        rulings = parse_rulings(rulings_path.read_text(encoding="utf-8")) if rulings_path.is_file() else {}
+        old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
+        check_expiry(base_registry, registry, current_date, errors, rulings=rulings, base_rulings=old_rulings)
     previous = load_base_admission(root, base_sha, admission, errors)
     known = known_keys(registry)
     if admission is not None:
@@ -630,10 +643,10 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
             warnings.append(f"WARNING: registry diff rules and owner backlog gate skipped: {message}")
     else:
         previous_admission = load_base_admission(root, base_sha, admission, errors)
-        check_expiry(base, registry, current_date, errors)
+        old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
+        check_expiry(base, registry, current_date, errors, rulings=rulings, base_rulings=old_rulings)
         check_diff_rules(base, registry, errors)
         check_owner_backlog(base, registry, current_date, errors, warnings)
-        old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
         old_baseline = base_file(root, base_sha, BASELINE_PATH)
         if old_baseline is not None or baseline_path.is_file():
             check_baseline(baseline, old_baseline, flags, base_flags, present, current_date, errors)
