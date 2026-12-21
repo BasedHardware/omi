@@ -26,22 +26,24 @@ var reminderRules string
 // The caller owns privacy, relevance, profile selection and language filtering.
 // Never reuse the binding across claims.
 type TextNotes struct {
-	TaskCapture      bool
-	RecordedStart    time.Time
-	CaptureTimezone  string
-	Profile          string
-	Ref              finalization.Ref
-	SyncRevision     int64
-	Clock            clock.Clock
-	StartedAt        time.Time
-	Timezone         string
-	Language         string
-	ResponseLanguage string
-	ProfileName      string
-	KnownSpellings   string
-	MeetingContext   string
-	WriterRules      string
-	OpenTasks        []TextTask
+	TaskCapture bool
+	// ExplicitReminders is the caller-resolved ACTION_ITEM_REMINDER_REDESIGN_ENABLED decision.
+	ExplicitReminders bool
+	RecordedStart     time.Time
+	CaptureTimezone   string
+	Profile           string
+	Ref               finalization.Ref
+	SyncRevision      int64
+	Clock             clock.Clock
+	StartedAt         time.Time
+	Timezone          string
+	Language          string
+	ResponseLanguage  string
+	ProfileName       string
+	KnownSpellings    string
+	MeetingContext    string
+	WriterRules       string
+	OpenTasks         []TextTask
 }
 
 var _ finalization.NotesPrompt = TextNotes{}
@@ -53,6 +55,7 @@ const TextProfile = "managed-one-shot/mobile/text/legacy/open-loops"
 // TextEvidence holds resolved prompt inputs in memory, never in the job row.
 // OpenTasks accepts only description-only matches, not arbitrary task documents.
 type TextEvidence struct {
+	taskCapture      bool
 	reminders        *reminderSource
 	Profile          string     `json:"-"`
 	Words            int        `json:"words"`
@@ -163,7 +166,7 @@ func (e TextEvidence) plan() (finalization.NotesPlan, error) {
 		People    string     `json:"title_people"`
 		Rules     string     `json:"writer_rules,omitempty"`
 		Bindings  [0]string  `json:"screen_speaker_bindings"`
-	}{Capture: e.reminders != nil, Language: e.ResponseLanguage, Timezone: e.Timezone, Started: e.StartedAt.Format(layout), Owner: owner, Tasks: e.OpenTasks,
+	}{Capture: e.taskCapture, Language: e.ResponseLanguage, Timezone: e.Timezone, Started: e.StartedAt.Format(layout), Owner: owner, Tasks: e.OpenTasks,
 		Evidence: evidence, Meeting: e.MeetingContext, Spellings: e.KnownSpellings, People: strings.Join(people, "\n"), Rules: e.WriterRules}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

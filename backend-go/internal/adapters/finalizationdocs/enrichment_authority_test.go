@@ -34,7 +34,7 @@ func TestEnrichmentPrecallAuthority(t *testing.T) {
 	if err := json.Unmarshal(data, &oracle); err != nil || len(oracle.Privacy) != 8 {
 		t.Fatalf("privacy oracle: %v", err)
 	}
-	for _, name := range []string{"live", "owner_mismatch", "lease_replaced", "pin_replaced", "deleted", "batch_live_v1", "batch_sync_v1", "capture_group", "tombstone", "absorption", "e2ee", "migrating", "byok", "generation", "purging", "changed", "hold", "missing_user"} {
+	for _, name := range []string{"live", "owner_mismatch", "lease_replaced", "pin_replaced", "deleted", "batch_live_v1", "batch_sync_v1", "capture_group", "tombstone", "absorption", "e2ee", "migrating", "byok", "expired_byok", "missing_heartbeat", "generation", "purging", "changed", "hold", "missing_user"} {
 		t.Run(name, func(t *testing.T) {
 			var reads, writes atomic.Int64
 			b := docstoretest.OpenAccounted(t, docstore.Accounting{Enabled: func(context.Context) bool { return true }, Read: func(_, _, _ string, n int) { reads.Add(int64(n)) }, Write: func(_, _, _ string) { writes.Add(1) }})
@@ -76,7 +76,13 @@ func TestEnrichmentPrecallAuthority(t *testing.T) {
 			case "migrating":
 				user["migration_status"] = document{}
 			case "byok":
+				user["byok"] = document{"active": true, "last_seen_at": s.Clock.Now().Add(-7 * 24 * time.Hour)}
+			case "expired_byok":
+				user["byok"] = document{"active": true, "last_seen_at": s.Clock.Now().Add(-7*24*time.Hour - time.Microsecond)}
+				want = nil
+			case "missing_heartbeat":
 				user["byok"] = document{"active": true}
+				want = nil
 			case "generation":
 				put(t, b, privacy, document{"generation": int64(4), "blocked": false, "purging": false})
 			case "purging":

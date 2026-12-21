@@ -202,6 +202,20 @@ func TestEnrichmentGatewayHandoffBudget(t *testing.T) {
 			if goR > pyR || goW > pyW || fixture.V2.LookupReads != 2 || reads.Load() < 2 || writes.Load() < 1 {
 				t.Fatal("gateway + delivery budget drift")
 			}
+			if name == "superseded" {
+				// Simulate the next Cloud Tasks claim on the actual rearmed row.
+				next := read(t, b, enrichment+"/"+wakes[0].DocumentID)
+				d.Version++
+				d.LeaseToken = "new-lease"
+				next["owner"] = d.LeaseToken
+				next["lease_until"] = receipt.Now + 650
+				put(t, b, enrichment+"/"+wakes[0].DocumentID, next)
+				follow, followErr := s.SettleSessionSummary(t.Context(), g, d)
+				terminal := read(t, b, enrichment+"/"+wakes[0].DocumentID)
+				if followErr != nil || len(follow) != 0 || terminal["dormant"] != true || terminal["summary_seen_by"] != d.LeaseToken || terminal["uid"] != nil {
+					t.Fatalf("rearmed delivery did not settle: %v", followErr)
+				}
+			}
 		})
 	}
 }

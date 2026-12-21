@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	_ "time/tzdata" // Resolve recorded capture timezones even without host zoneinfo.
 
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/idtoken"

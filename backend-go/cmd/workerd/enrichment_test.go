@@ -5,9 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -200,5 +203,30 @@ func runManagedNotes(t *testing.T, folded, lost bool) {
 	ids, ok := item["source_segment_ids"].([]any)
 	if !ok || len(ids) != 1 || ids[0] != "s0" {
 		t.Fatal("wrong action citations")
+	}
+}
+
+func TestEnrichmentTimeZoneDatabaseEmbedded(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, parser.ImportsOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedded := false
+	for _, spec := range file.Imports {
+		path, unquoteErr := strconv.Unquote(spec.Path.Value)
+		if unquoteErr != nil {
+			t.Fatal(unquoteErr)
+		}
+		embedded = embedded || path == "time/tzdata"
+	}
+	if !embedded {
+		t.Fatal("cmd/workerd no longer imports time/tzdata")
+	}
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, offset := time.Date(2026, 12, 8, 12, 0, 0, 0, zone).Zone(); offset != -5*60*60 {
+		t.Errorf("America/New_York offset %d", offset)
 	}
 }

@@ -97,7 +97,7 @@ func (d SessionDelivery) checkLease(row document, found bool) (int64, error) {
 		row["conversation_id"] != d.Ref.ID || version < d.Version || row["go_session_summary"] != d.SessionID {
 		return 0, finalization.ErrStale
 	}
-	if !ordinaryFirstSummary(row) {
+	if !ordinarySessionSummary(row) {
 		return 0, ErrUnsupported
 	}
 	return version, nil
@@ -175,9 +175,9 @@ func (e DeferredEffects) stage(tx *docstore.Tx, ref finalization.Ref, now time.T
 		"dispatch": document{"queue": e.Queue, "handler": e.Handler, "audience": e.Audience, "invoker_sa": e.InvokerSA}})
 }
 
-func ordinaryFirstSummary(row document) bool {
+func ordinarySessionSummary(row document) bool {
 	if row["summary_lane"] != "batch" || row["effects_only"] != false || row["summary_repair"] != false ||
-		row["summary_seen"] == true || row["first_week_summary"] != nil || row["first_week_forced_policy"] != nil ||
+		row["first_week_summary"] != nil || row["first_week_forced_policy"] != nil ||
 		row["record_notes_producers"] != nil || row["summary_blocked_reason"] != nil || row["deferred_reason"] != nil {
 		return false
 	}

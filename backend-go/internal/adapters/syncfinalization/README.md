@@ -37,7 +37,8 @@ The resolver reads only the guarded transcript and bound metadata. It supports
 one scope with up to eight unnamed numeric speakers. It escapes spoken wake
 markers, marks invocations, renders the local capture clock, and counts words
 on the full shaped context. Named speakers and mixed scopes fail closed.
-Explicit task capture selects the existing Python reminder instructions. It
+Task capture requires the separate, resolved Python reminder gate to include
+reminder instructions or admit claims. The enabled profile
 requires unbound speakers, direct citations and segment offsets. Unknown
 owners remain review candidates. The recorded clock, captured timezone and
 speaker evidence are part of the retry fingerprint.

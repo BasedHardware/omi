@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
@@ -38,7 +39,7 @@ func (s Store) CheckFoldedNotes(ctx context.Context, g queue.Guarded, claim fina
 		return err
 	}
 	attempts, err := s.Docs.FencedLimited(ctx, g, in.Ref.Owner, foldedTxnAttempts, func(tx *docstore.Tx) error {
-		if checkErr := liveNotesAuthority(tx, in.Ref.Owner, *generation); checkErr != nil {
+		if checkErr := liveNotesAuthority(tx, in.Ref.Owner, *generation, s.Clock.Now()); checkErr != nil {
 			return checkErr
 		}
 		deleted, readErr := conversationTombstoned(tx, in.Ref)
@@ -96,7 +97,20 @@ func notesProtection(row document) bool {
 	return !present || level == "standard" || level == "enhanced"
 }
 
-func liveNotesAuthority(tx *docstore.Tx, uid string, generation int64) error {
+// Match database.users.is_byok_active, including the inclusive seven-day heartbeat.
+func activeBYOK(raw any, now time.Time) bool {
+	if raw == nil {
+		return false
+	}
+	config, ok := raw.(map[string]any)
+	if !ok {
+		return true
+	}
+	seen, ok := config["last_seen_at"].(time.Time)
+	return config["active"] == true && ok && now.Sub(seen) <= 7*24*time.Hour
+}
+
+func liveNotesAuthority(tx *docstore.Tx, uid string, generation int64, now time.Time) error {
 	account, err := docstore.Doc("users", uid)
 	if err != nil {
 		return err
@@ -109,11 +123,8 @@ func liveNotesAuthority(tx *docstore.Tx, uid string, generation int64) error {
 	if !found || !notesProtection(user) || user["migration_status"] != nil {
 		return finalization.ErrStale
 	}
-	if user["byok"] != nil {
-		config, ok := user["byok"].(map[string]any)
-		if !ok || config["active"] != false {
-			return finalization.ErrStale
-		}
+	if activeBYOK(user["byok"], now) {
+		return finalization.ErrStale
 	}
 	path, err := docstore.Doc("batch_pipeline_privacy", fmt.Sprintf("%x", sha256.Sum256([]byte(uid))))
 	if err != nil {

@@ -38,7 +38,7 @@ func TestEnrichmentReminderParity(t *testing.T) {
 	g := queuetest.Guarded(t, ref.Owner, job)
 	claim := finalization.Claim{Epoch: 1, Intent: finalization.Intent{Ref: ref, Revision: 1, JobID: job, Trigger: rules.SyncUpdate}}
 	row := finalization.Conversation{JobID: job, Revision: 1, SyncRevision: 2, Transcript: fixture.Segments}
-	n := TextNotes{Profile: TextProfile, Ref: ref, SyncRevision: 2, Clock: clock.Fixed{T: fixture.Now}, StartedAt: fixture.Started, Timezone: fixture.Zone, CaptureTimezone: fixture.Zone, TaskCapture: true, Language: "en", ResponseLanguage: "en"}
+	n := TextNotes{Profile: TextProfile, Ref: ref, SyncRevision: 2, Clock: clock.Fixed{T: fixture.Now}, StartedAt: fixture.Started, Timezone: fixture.Zone, CaptureTimezone: fixture.Zone, TaskCapture: true, ExplicitReminders: true, Language: "en", ResponseLanguage: "en"}
 	plan, err := n.PrepareNotes(t.Context(), g, claim, row)
 	if err != nil || len(plan.Messages) != 2 || plan.ReminderEvidence == "" || plan.Messages[1].Text != fixture.User || fmt.Sprintf("%x", sha256.Sum256([]byte(plan.Messages[0].Text))) != fixture.Hash {
 		t.Fatalf("capture prompt differs from Python: %v", err)
@@ -57,6 +57,16 @@ func TestEnrichmentReminderParity(t *testing.T) {
 			t.Fatalf("item %d differs: %s vs %s", i, got, want)
 		}
 	}
+	n.ExplicitReminders = false
+	disabled, err := n.PrepareNotes(t.Context(), g, claim, row)
+	if err != nil || len(disabled.Messages) != 2 || disabled.Messages[0].Text != textSystem || disabled.Messages[1].Text != fixture.User {
+		t.Fatal("reminder kill changed capture or kept reminder instructions")
+	}
+	disabledItems, err := n.ValidateActions(t.Context(), g, claim, row, fixture.Raw)
+	if err != nil || len(disabledItems) != 0 {
+		t.Fatal("reminder accepted while disabled")
+	}
+	n.ExplicitReminders = true
 	n.RecordedStart = n.StartedAt.Add(-time.Hour)
 	changed, err := n.PrepareNotes(t.Context(), g, claim, row)
 	if err != nil || changed.ReminderEvidence == plan.ReminderEvidence || changed.Messages[1] != plan.Messages[1] {

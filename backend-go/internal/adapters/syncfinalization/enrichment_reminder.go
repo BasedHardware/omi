@@ -37,7 +37,7 @@ func (n TextNotes) reminderSource(raw []json.RawMessage, turns []turn) (*reminde
 		if json.Unmarshal(raw[i], &fields) != nil || !unboundReminder(t, fields) {
 			return nil, finalization.ErrInvalid
 		}
-		evidence = append(evidence, []any{t.ID, *t.Speaker, nil, false, nil, nil, nil, nil})
+		evidence = append(evidence, []any{t.ID, *t.Speaker, fields["speaker_id_scope"], false, nil, nil, fields["speaker_identity_status"], nil})
 	}
 	source.speakers = "speaker-role-map-v1:" + evidenceDigest(evidence)[:32]
 	source.fingerprint = evidenceDigest([]any{source.start, source.zone, source.speakers, turns})
@@ -45,10 +45,13 @@ func (n TextNotes) reminderSource(raw []json.RawMessage, turns []turn) (*reminde
 }
 
 func unboundReminder(t turn, fields map[string]any) bool {
-	if t.Start == nil || t.End == nil || math.Abs(*t.Start) > 1e9 || math.Abs(*t.End) > 1e9 || fields["is_user"] != false || strings.IndexFunc(t.ID, func(r rune) bool { return r > 126 }) >= 0 {
+	if t.Start == nil || t.End == nil || math.Abs(*t.Start) > 1e9 || math.Abs(*t.End) > 1e9 || fields["is_user"] != false || strings.IndexFunc(t.ID+t.Scope, func(r rune) bool { return r > 126 }) >= 0 {
 		return false
 	}
-	for _, k := range []string{"speaker_id_scope", "person_id", "speaker_label_source", "speaker_identity_status", "speaker_match_source"} {
+	if status := fields["speaker_identity_status"]; status != nil && status != "unknown" {
+		return false
+	}
+	for _, k := range []string{"person_id", "speaker_label_source", "speaker_match_source"} {
 		if fields[k] != nil {
 			return false
 		}
@@ -79,13 +82,9 @@ func offsetNumber(v float64) json.Number {
 
 var directReminder = regexp.MustCompile(`(?i)^(?:please\s+)?(?:hey\s+omi[,!]?\s+)?(?:remind me\b|don['’]?t let me forget\b)`)
 
-func (s *reminderSource) cited(ids []any, expression string) (time.Time, string, bool) {
+func (s *reminderSource) cited(ids []string, expression string) (time.Time, string, bool) {
 	wanted := map[string]bool{}
-	for _, v := range ids {
-		id, ok := v.(string)
-		if !ok {
-			return time.Time{}, "", false
-		}
+	for _, id := range ids {
 		wanted[id] = true
 	}
 	matched := expression == ""
@@ -123,7 +122,7 @@ func (s *reminderSource) prepare(item, raw map[string]any, now time.Time) bool {
 	if (!valid && intent["due_expression"] != nil) || utf8.RuneCountInString(expression) > 512 {
 		return false
 	}
-	ids, valid := raw["source_segment_ids"].([]any)
+	ids, valid := item["source_segment_ids"].([]string)
 	if !valid {
 		return false
 	}

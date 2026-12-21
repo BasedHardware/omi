@@ -75,7 +75,8 @@ func (n TextNotes) resolve(raw []json.RawMessage) (TextEvidence, map[string]bool
 	if name != "" {
 		e.OwnerNames = []string{name}
 	}
-	if n.TaskCapture {
+	e.taskCapture = n.TaskCapture
+	if n.TaskCapture && n.ExplicitReminders {
 		e.reminders, err = n.reminderSource(raw, segments)
 		if err != nil {
 			return TextEvidence{}, nil, err
