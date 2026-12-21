@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/backend/http/api/users.dart';
@@ -119,6 +120,12 @@ class SyncUploadGate {
   bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
 
   bool isFileParked(String? filePath) => _recordingWaits.isParked(RecordingWaitDeferrals.key(filePath: filePath));
+
+  /// [isFileParked] for builds: false until the signed-in owner's waits are loaded off the frame,
+  /// and [parkRevision] ticks then and on every park change.
+  bool isFileParkedLoaded(String? filePath) =>
+      _recordingWaits.loadedParked(RecordingWaitDeferrals.key(filePath: filePath)) ?? false;
+  ValueListenable<int> get parkRevision => _recordingWaits.parkRevision;
 
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
     if (!_recordingWaits.hasActiveWaits) return false;

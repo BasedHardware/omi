@@ -78,6 +78,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       await RecordingTransferCoordinator.instance.wake(WakeTrigger.foregrounded);
     });
     _held.addListener(_heldChanged);
+    // Parks load off the frame and change without a WAL revision; rows and card read them again.
+    SyncUploadGate.instance.parkRevision.addListener(_heldChanged);
   }
 
   // Held recordings: confirmed on this phone, read only, before the page says so.
@@ -90,6 +92,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   @override
   void dispose() {
+    SyncUploadGate.instance.parkRevision.removeListener(_heldChanged);
     _held.dispose();
     super.dispose();
   }
@@ -188,7 +191,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         .toList();
     // Backup copies of conversations the server already has are not ready to sync and never headline
     // the card (ruling David 2026-12-14); only the sync details support export counts them.
-    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
+    // A file the gate parked for good is not ready and never uploads by itself: it needs the user,
+    // and the card offers it no Sync or Retry (its row still opens the local copy).
+    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w) && !_uploadParked(w)).toList();
+    // As its row: a recording counts once every file in it is parked and none is already a failure.
+    final parked = waitingWals.where(_uploadParked).toSet();
+    final attentionCount = _pending.attentionCount +
+        (parked.isEmpty ? 0 : _pending.rows.where((r) => r.wals.every(parked.contains)).length);
     final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     final isActive = s.isSyncing || s.isFetchingConversations;
@@ -268,11 +277,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
       }
       if (isActive) action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
-    } else if (_pending.attentionCount > 0) {
-      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_pending.attentionCount)}';
+    } else if (attentionCount > 0) {
+      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(attentionCount)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
-      // Missing files and permanent audio/lookback verdicts stay excluded.
-      if (p.retryableAttentionWals.isNotEmpty) {
+      // Missing files, parked files and permanent audio/lookback verdicts stay excluded.
+      if (p.retryableAttentionWals.any((w) => !_uploadParked(w))) {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
           child: pill(l.retry, OmiColors.accent, () async {
@@ -434,6 +443,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // ─────────────────────────────────────────
 
   Widget _buildErrorCard(SyncState syncState, SyncProvider syncProvider) {
+    // A failure on a file the gate parked for good: no "tap Retry", and Retry only for other work.
+    final failed = syncState.failedWal;
+    final parkedFailure = failed != null && _uploadParked(failed);
+    final canRetry = !parkedFailure ||
+        syncProvider.retryableAttentionWals.any((w) => !_uploadParked(w)) ||
+        syncProvider.derivedWals.syncing.any((w) => !_uploadParked(w));
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -447,27 +462,30 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              SyncProvider.isPendingUploadError(syncState.errorMessage)
-                  ? context.l10n.syncStatusFailed
-                  : syncState.errorMessage ?? context.l10n.syncFailed,
+              parkedFailure
+                  ? context.l10n.syncDetailsCouldNotUpload
+                  : SyncProvider.isPendingUploadError(syncState.errorMessage)
+                      ? context.l10n.syncStatusFailed
+                      : syncState.errorMessage ?? context.l10n.syncFailed,
               style: TextStyle(color: OmiColors.danger, fontSize: 13),
             ),
           ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: () => syncProvider.retrySync(),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(
-                color: OmiColors.danger.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(100),
-              ),
-              child: Text(
-                context.l10n.retry,
-                style: TextStyle(color: OmiColors.danger, fontSize: 13, fontWeight: FontWeight.w500),
+          if (canRetry) const SizedBox(width: 8),
+          if (canRetry)
+            GestureDetector(
+              onTap: () => syncProvider.retrySync(),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                decoration: BoxDecoration(
+                  color: OmiColors.danger.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(100),
+                ),
+                child: Text(
+                  context.l10n.retry,
+                  style: TextStyle(color: OmiColors.danger, fontSize: 13, fontWeight: FontWeight.w500),
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -1068,7 +1086,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   /// A typed 409 kept this file on the phone and the upload gate never sends it again, so no
   /// Retry can move it. Reads the gate's in-memory park, no disk.
   static bool _uploadParked(Wal wal) =>
-      wal.status == WalStatus.miss && SyncUploadGate.instance.isFileParked(wal.filePath);
+      wal.status == WalStatus.miss && SyncUploadGate.instance.isFileParkedLoaded(wal.filePath);
 
   /// Confirmed audio/window verdicts no upload can resolve, plus the
   /// deterministic too-large refusal. Spent budgets and other request

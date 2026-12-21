@@ -215,11 +215,70 @@ void main() {
     expect(spent.status, WalStatus.uploaded);
   });
 
+  test('the first 409 alone: Retry starts nothing and the parked failure stays on the card', () async {
+    final parked = await diskWal('audio_parked.bin');
+    final gate = newGate();
+    final provider = await launch(gate, [parked]);
+
+    uploadFailure = _refusal(409, {'code': 'record_capture_conflict'});
+    await provider.syncWal(parked);
+    expect(gate.isFileParked(parked.filePath), isTrue);
+    expect(provider.syncState.hasError, isTrue);
+    expect(provider.syncState.failedWal, parked, reason: 'the immediate state, before any relaunch');
+
+    uploadFailure = null;
+    await provider.retrySync();
+    expect(uploads.length, 1);
+    expect(provider.syncState.failedWal, parked, reason: 'no general sync ran over the parked file');
+  });
+
+  test('the error card Retry still drains a waiting sibling next to a parked failure', () async {
+    final parked = await diskWal('audio_parked.bin');
+    final waiting = await diskWal('audio_waiting.bin');
+    final gate = newGate();
+    final provider = await launch(gate, [parked, waiting]);
+
+    uploadFailure = _refusal(409, {'code': 'record_capture_conflict'});
+    await provider.syncWal(parked);
+    expect(provider.syncState.failedWal, parked);
+
+    uploadFailure = null;
+    await provider.retrySync();
+    expect(uploads.last, ['audio_waiting.bin']);
+    expect(uploads.where((u) => u.contains('audio_parked.bin')).length, 1);
+  });
+
+  for (final tries in [0, 1, 3]) {
+    test('bulk retry skips a parked file at $tries tries and keeps its budget', () async {
+      final parked = await diskWal('audio_parked.bin');
+      final spent = await diskWal('audio_spent.bin', retries: 3);
+      final gate = newGate();
+      final provider = await launch(gate, [parked, spent]);
+      uploadFailure = _refusal(409, {'code': 'record_capture_conflict'});
+      await provider.syncWal(parked);
+      expect(gate.isFileParked(parked.filePath), isTrue);
+      parked.retryCount = tries;
+
+      uploadFailure = null;
+      await provider.retryNeedsAttentionWals();
+      expect(parked.retryCount, tries, reason: 'a parked file never gets a fresh budget');
+      expect(uploads.where((u) => u.contains('audio_parked.bin')).length, 1);
+      expect(uploads.last, ['audio_spent.bin']);
+      expect(spent.status, WalStatus.uploaded);
+    });
+  }
+
   test('negative controls: generic 409, 503 and 400 never park the file', () async {
     final generic = await diskWal('audio_generic.bin');
     final transient = await diskWal('audio_transient.bin');
+    final refused = await diskWal('audio_refused.bin');
     final gate = newGate();
-    final provider = await launch(gate, [generic, transient]);
+    final provider = await launch(gate, [generic, transient, refused]);
+
+    uploadFailure = _refusal(400, {'detail': 'bad request'});
+    await provider.syncWal(refused);
+    expect(uploads.last, ['audio_refused.bin']);
+    expect(gate.isFileParked(refused.filePath), isFalse);
 
     uploadFailure = _refusal(409, {'detail': 'conflict'});
     await provider.syncWal(generic);

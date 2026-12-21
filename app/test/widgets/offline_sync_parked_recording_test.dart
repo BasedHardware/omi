@@ -23,7 +23,6 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
-import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/ui/ui.dart';
 
 /// Offline Sync after a typed 409 (record_capture_conflict) parked a phone file. The upload gate
@@ -34,8 +33,11 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   _Sync(this.wals);
   List<Wal> wals;
   final synced = <Wal>[];
+  int bulkRetries = 0;
+  int errorRetries = 0;
+  SyncState state = const SyncState();
   @override
-  SyncState get syncState => const SyncState();
+  SyncState get syncState => state;
   @override
   bool get isRateLimited => false;
   @override
@@ -83,6 +85,10 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   Future<void> discoverDeviceWals({String? firmwareVersion}) async {}
   @override
   Future<void> syncWal(Wal wal) async => synced.add(wal);
+  @override
+  Future<void> retryNeedsAttentionWals() async => bulkRetries++;
+  @override
+  Future<void> retrySync() async => errorRetries++;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -122,6 +128,15 @@ Wal _phone(int minute, String file, {int tries = 1}) => Wal(
 
 const tryAgain = 'Try Again';
 const parkedLabel = 'Couldn\'t upload · Only on this phone';
+const _headerRetry = Key('offline_sync_card_retry_attention');
+
+/// The status card never offers a parked-only recording as ready, synced or retryable.
+void _expectNoClaim() {
+  expect(find.textContaining('ready to sync'), findsNothing);
+  expect(find.text('Sync'), findsNothing);
+  expect(find.text('All recordings synced'), findsNothing);
+  expect(find.byKey(_headerRetry), findsNothing);
+}
 
 /// One upload through a real, persisted gate that answers with [body] at [status].
 Future<void> _answer(String file, int status, Map<String, Object?> body) async {
@@ -242,6 +257,78 @@ void main() {
     expect(find.text(parkedLabel), findsNothing);
     // Both rows keep their own Try Again (the status card may add one more).
     expect(find.text(tryAgain), findsAtLeastNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final tries in [0, 1, walMaxAutoRetries]) {
+    testWidgets('a sole parked file at $tries tries: counted, never ready, synced or retried', (tester) async {
+      final parked = _phone(0, 'audio_parked.bin', tries: tries);
+      await _pump(tester, _Sync([parked]), answers: {'audio_parked.bin': _conflict});
+      expect(SyncUploadGate.instance.isFileParked(parked.filePath), isTrue);
+      expect(find.text('Needs attention · 1 recording'), findsOneWidget);
+      _expectNoClaim();
+      expect(find.text(tryAgain), findsNothing);
+      expect(find.text(parkedLabel), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a parked file at $tries tries next to a spent recording: Try Again only moves the sibling',
+        (tester) async {
+      final parked = _phone(0, 'audio_parked.bin', tries: tries);
+      final spent = _phone(30, 'audio_spent.bin', tries: walMaxAutoRetries);
+      final sync = _Sync([parked, spent]);
+      await _pump(tester, sync, answers: {'audio_parked.bin': _conflict});
+      expect(find.text('Needs attention · 2 recordings'), findsOneWidget);
+      expect(find.byKey(_headerRetry), findsOneWidget);
+      await tester.tap(find.byKey(_headerRetry));
+      await tester.pump();
+      expect(sync.bulkRetries, 1, reason: 'the provider skips the parked file and keeps its budget');
+      // One row Try Again, for the spent sibling.
+      expect(find.text(tryAgain), findsNWidgets(2));
+      expect(find.text(parkedLabel), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a parked file at $tries tries next to a waiting recording: only the sibling is ready', (tester) async {
+      final parked = _phone(0, 'audio_parked.bin', tries: tries);
+      final waiting = _phone(30, 'audio_waiting.bin', tries: 0);
+      await _pump(tester, _Sync([parked, waiting]), answers: {'audio_parked.bin': _conflict});
+      expect(find.text(parkedLabel), findsOneWidget);
+      expect(find.byKey(_headerRetry), findsNothing);
+      expect(find.text('All recordings synced'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('the first 409 on screen: no "tap Retry" and no Retry for the parked file', (tester) async {
+    final parked = _phone(0, 'audio_parked.bin', tries: 0);
+    final sync = _Sync([parked])..state = const SyncState().toError(message: 'sync_pending_upload', failedWal: parked);
+    await _pump(tester, sync, answers: {'audio_parked.bin': _conflict});
+    expect(find.text('Failed — tap Retry'), findsNothing);
+    expect(find.text('Couldn\'t upload'), findsOneWidget);
+    expect(find.text(tryAgain), findsNothing);
+    _expectNoClaim();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a parked failure next to a waiting recording keeps the error card Retry', (tester) async {
+    final parked = _phone(0, 'audio_parked.bin', tries: 0);
+    final waiting = _phone(30, 'audio_waiting.bin', tries: 0);
+    final sync = _Sync([parked, waiting])
+      ..state = const SyncState().toError(message: 'sync_pending_upload', failedWal: parked);
+    await _pump(tester, sync, answers: {'audio_parked.bin': _conflict});
+    expect(find.text('Couldn\'t upload'), findsOneWidget);
+    await tester.tap(find.text(tryAgain).first);
+    await tester.pump();
+    expect(sync.errorRetries, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('negative control: an ordinary failure keeps "tap Retry" and Retry', (tester) async {
+    final wal = _phone(0, 'audio_plain.bin', tries: 1);
+    final sync = _Sync([wal])..state = const SyncState().toError(message: 'sync_pending_upload', failedWal: wal);
+    await _pump(tester, sync);
+    expect(find.text('Failed — tap Retry'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 
 void main() {
@@ -104,5 +108,67 @@ void main() {
             http.Response('{"code":"sync_dispatch_unavailable","retry_after_seconds":30}', 503)),
         isNull);
     expect(syncUploadServerWaitSeconds(http.Response('Service Unavailable', 503)), isNull);
+  });
+
+  group('loadedParked, the read for builds', () {
+    Future<void> saveParks(String owner, Iterable<String> files) async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+      SharedPreferencesUtil().uid = owner;
+      final writer = RecordingWaitDeferrals(DateTime.now, persist: true);
+      await writer.defer({for (final f in files) RecordingWaitDeferrals.key(filePath: f)!}, null, park: true);
+    }
+
+    Future<void> nextTick(RecordingWaitDeferrals waits) {
+      final done = Completer<void>();
+      void listener() => done.isCompleted ? null : done.complete();
+      waits.parkRevision.addListener(listener);
+      return done.future.timeout(const Duration(seconds: 10)).whenComplete(() {
+        waits.parkRevision.removeListener(listener);
+      });
+    }
+
+    test('a cold owner answers null in the build and loads after it', () async {
+      await saveParks('owner-a', ['a.bin']);
+      final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+      final key = RecordingWaitDeferrals.key(filePath: 'a.bin');
+      final tick = nextTick(waits);
+      expect(waits.loadedParked(key), isNull, reason: 'no decode inside the build');
+      await tick;
+      expect(waits.loadedParked(key), isTrue);
+      expect(waits.loadedParked(RecordingWaitDeferrals.key(filePath: 'b.bin')), isFalse);
+    });
+
+    test('a large saved map loads off the UI isolate with the same answers', () async {
+      final files = [for (var i = 0; i < 800; i++) 'audio_$i.bin'];
+      await saveParks('owner-big', files);
+      final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+      final tick = nextTick(waits);
+      expect(waits.loadedParked(RecordingWaitDeferrals.key(filePath: files.last)), isNull);
+      await tick;
+      for (final f in [files.first, files[400], files.last]) {
+        expect(waits.loadedParked(RecordingWaitDeferrals.key(filePath: f)), isTrue);
+        expect(waits.isParked(RecordingWaitDeferrals.key(filePath: f)), isTrue);
+      }
+    });
+
+    test('a load for an earlier account is dropped, and the gate\'s own read stands', () async {
+      await saveParks('owner-a', ['a.bin']);
+      final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+      final key = RecordingWaitDeferrals.key(filePath: 'a.bin');
+      expect(waits.loadedParked(key), isNull);
+      SharedPreferencesUtil().uid = 'owner-b';
+      await Future<void>.delayed(Duration.zero);
+      expect(waits.loadedParked(key), isNull, reason: 'owner-a parks never answer for owner-b');
+      await Future<void>.delayed(Duration.zero);
+      expect(waits.loadedParked(key), isFalse);
+
+      // The gate reads in line while a build load is pending; the gate's state wins.
+      SharedPreferencesUtil().uid = 'owner-a';
+      expect(waits.loadedParked(key), isNull);
+      expect(waits.isParked(key), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(waits.loadedParked(key), isTrue);
+    });
   });
 }

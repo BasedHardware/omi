@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:path/path.dart' as path;
 
@@ -20,7 +23,7 @@ class RecordingWaitDeferrals {
   final DateTime Function() _now;
   final SharedPreferencesUtil? _prefs;
   final _random = Random();
-  final Map<String, ({int deadlineMs, int baseSeconds, int firstMs})> _waits = {};
+  final Map<String, _Wait> _waits = {};
   int _maxDeadlineMs = 0;
   bool _hasParked = false;
   String? _owner;
@@ -54,6 +57,44 @@ class RecordingWaitDeferrals {
     return _hasParked && _waits[_storageKey(key)]?.deadlineMs == _parked;
   }
 
+  /// Ticks when parks change or an owner's saved waits finish loading for [loadedParked].
+  final parkRevision = ValueNotifier<int>(0);
+  String? _warming;
+
+  /// For builds: answers from the signed-in owner's already loaded waits, or null while they
+  /// load off the frame (a large map off this isolate). The gate's own reads still load in line.
+  bool? loadedParked(String? key) {
+    final prefs = _prefs;
+    if (prefs != null && _owner != prefs.uid) {
+      _warm(prefs);
+      return null;
+    }
+    return isParked(key);
+  }
+
+  void _warm(SharedPreferencesUtil prefs) {
+    final owner = prefs.uid;
+    if (owner.isEmpty) return _install(owner, null);
+    if (_warming == owner) return;
+    _warming = owner;
+    final raw = _savedRaw(prefs, owner);
+    final now = _now().millisecondsSinceEpoch;
+    final pending =
+        raw.length > 16 * 1024 ? _decodeOff(raw, owner, now) : Future.microtask(() => _decode(raw, owner, now));
+    unawaited(pending.then((waits) {
+      if (_warming == owner) _warming = null;
+      // The gate loaded in line meanwhile, or the account changed: its own state stands.
+      if (_owner == owner || prefs.uid != owner) return;
+      _install(owner, waits);
+      parkRevision.value++;
+    }, onError: (_) {
+      if (_warming == owner) _warming = null;
+    }));
+  }
+
+  static Future<Map<String, _Wait>?> _decodeOff(String raw, String owner, int now) =>
+      Isolate.run(() => _decode(raw, owner, now));
+
   bool isWaiting(String? key) {
     if (key == null) return false;
     _loadOwner();
@@ -86,6 +127,7 @@ class RecordingWaitDeferrals {
       );
     }
     _recomputeMaxDeadline();
+    if (_hasParked) parkRevision.value++;
     await _save();
   }
 
@@ -98,7 +140,9 @@ class RecordingWaitDeferrals {
       if (_waits.remove(_storageKey(key)) != null) changed = true;
     }
     if (changed) {
+      final hadParked = _hasParked;
       _recomputeMaxDeadline();
+      if (hadParked) parkRevision.value++;
       await _save();
     }
   }
@@ -119,20 +163,30 @@ class RecordingWaitDeferrals {
     if (prefs == null) return;
     final owner = prefs.uid;
     if (_owner == owner) return;
-    _owner = owner;
-    _waits.clear();
-    _maxDeadlineMs = 0;
-    _hasParked = false;
-    if (owner.isEmpty) return;
+    _install(owner, owner.isEmpty ? null : _decode(_savedRaw(prefs, owner), owner, _now().millisecondsSinceEpoch));
+  }
+
+  String _savedRaw(SharedPreferencesUtil prefs, String owner) {
     final saved = prefs.getString(_ownerKey(owner));
-    final raw = saved.isEmpty ? prefs.getString(_prefKey) : saved;
-    if (raw.isEmpty) return;
+    return saved.isEmpty ? prefs.getString(_prefKey) : saved;
+  }
+
+  void _install(String owner, Map<String, _Wait>? waits) {
+    _owner = owner;
+    _waits
+      ..clear()
+      ..addAll(waits ?? const {});
+    _recomputeMaxDeadline();
+  }
+
+  static Map<String, _Wait>? _decode(String raw, String owner, int now) {
+    if (raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map || decoded['owner'] != owner) return;
+      if (decoded is! Map || decoded['owner'] != owner) return null;
       final waits = decoded['waits'];
-      if (waits is! Map<String, dynamic>) return;
-      final now = _now().millisecondsSinceEpoch;
+      if (waits is! Map<String, dynamic>) return null;
+      final result = <String, _Wait>{};
       for (final entry in waits.entries) {
         final value = entry.value;
         if (value is List && (value.length == 2 || value.length == 3) && value.every((v) => v is int)) {
@@ -144,14 +198,14 @@ class RecordingWaitDeferrals {
               first > 0 &&
               first <= now &&
               (deadline == _parked || deadline > 0 && deadline - now <= _maxBaseSeconds * 1000)) {
-            _waits[entry.key] = (deadlineMs: deadline, baseSeconds: base, firstMs: first);
-            if (deadline == _parked) _hasParked = true;
-            if (deadline > _maxDeadlineMs) _maxDeadlineMs = deadline;
+            result[entry.key] = (deadlineMs: deadline, baseSeconds: base, firstMs: first);
           }
         }
       }
+      return result;
     } on FormatException {
       // Corrupt pacing metadata expires independently of the audio ledger.
+      return null;
     }
   }
 
@@ -175,3 +229,5 @@ class RecordingWaitDeferrals {
     }
   }
 }
+
+typedef _Wait = ({int deadlineMs, int baseSeconds, int firstMs});

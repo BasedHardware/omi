@@ -356,7 +356,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// fresh budget a per-recording Retry gives ([syncWal]) before draining.
   Future<void> retryNeedsAttentionWals() async {
     for (final wal in retryableAttentionWals) {
-      wal.prepareManualRetry();
+      if (!_uploadGate.isFileParked(wal.filePath)) wal.prepareManualRetry(); // Parked: budget kept.
     }
     await syncWals();
   }
@@ -1541,21 +1541,15 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   Future<void> retrySync() async {
     final failedWal = _syncState.failedWal;
-    // A too_large refusal (same bytes, same size) and a file the gate parked for
-    // good can never move, so the error card's Retry falls through to work that
-    // can (the row's own Delete owns the too-large recording).
-    if (failedWal != null &&
-        failedWal.status == WalStatus.miss &&
-        failedWal.uploadRejectionReason != WalUploadRejection.tooLarge &&
-        !_uploadGate.isFileParked(failedWal.filePath)) {
-      await syncWal(failedWal);
-      return;
+    bool movable(Wal w) => !_uploadGate.isFileParked(w.filePath);
+    // A too_large refusal and a file the gate parked for good can never move, so the error card's
+    // Retry falls through to work that can, and starts nothing when only the parked file is left.
+    final parked = failedWal != null && !movable(failedWal);
+    if (failedWal != null && failedWal.status == WalStatus.miss && !parked) {
+      if (failedWal.uploadRejectionReason != WalUploadRejection.tooLarge) return syncWal(failedWal);
     }
-    if (retryableAttentionWals.isNotEmpty) {
-      await retryNeedsAttentionWals();
-      return;
-    }
-    await syncWals();
+    if (retryableAttentionWals.any(movable)) return retryNeedsAttentionWals();
+    if (!parked || derivedWals.syncing.any(movable)) await syncWals();
   }
 
   void clearSyncResult() {
