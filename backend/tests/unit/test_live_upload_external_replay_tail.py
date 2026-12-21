@@ -123,7 +123,6 @@ def _no_writes(client):
         ('lane_owner', {'record_lane_owner': 'batch_sync_v1'}, {}, {'loaded_conversation': TARGET}),
         ('source', {'source': 'friend'}, {}, {}),
         ('device', {'client_device_id': 'other'}, {}, {}),
-        ('session', {'external_data': {'recording_session_id': 'a'}}, {}, {'recording_session_id': 'b'}),
     ],
 )
 async def test_owner_context_mismatch_names_its_cause(monkeypatch, enabled, cause, target, owner, overrides):
@@ -134,6 +133,21 @@ async def test_owner_context_mismatch_names_its_cause(monkeypatch, enabled, caus
     assert json.loads(response.body)['code'] == 'record_capture_pending'
     assert getattr(response, capture_receipt_telemetry.MARKER_ATTR) == ('owner_context_mismatch', cause, '-')
     assert _cause_count(cause) == before + 1
+    assert _no_writes(client)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stored', [None, {}, {'recording_session_id': 'rotated'}], ids=['unset', 'empty', 'rotated'])
+async def test_client_session_never_gates_replay_like_the_python_path(monkeypatch, enabled, stored):
+    # SCA-9435: most live rows never carry external_data.recording_session_id and a
+    # continuation can rotate it; the replay must reach the byte-bound proof instead.
+    client = _world(monkeypatch, target={} if stored is None else {'external_data': stored})
+    before = {cause: _cause_count(cause.value) for cause in live_upload.ReplayMismatch}
+    response = await _replay(client, recording_session_id='client-session')
+    assert response.status_code == 503
+    assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2] == ('audio_coverage_unproven', 'coverage')
+    assert response.coverage_wait_conversation == CID
+    assert {cause: _cause_count(cause.value) for cause in live_upload.ReplayMismatch} == before
     assert _no_writes(client)
 
 
@@ -195,7 +209,8 @@ async def test_privacy_refusal_is_paced_and_attributed(monkeypatch, enabled, tar
 @pytest.mark.asyncio
 @pytest.mark.parametrize('covered', [True, False])
 async def test_completed_python_record_releases_a_proven_wal_read_only(monkeypatch, enabled, covered):
-    client = _world(monkeypatch, python_completed=True)
+    # A rotated stored session (SCA-9435) does not gate the byte proof.
+    client = _world(monkeypatch, target={'external_data': {'recording_session_id': 'rotated'}}, python_completed=True)
     calls = []
     memo = set()
     monkeypatch.setattr(live_upload, 'artifacts_for', lambda store: 'artifacts')
@@ -209,7 +224,7 @@ async def test_completed_python_record_releases_a_proven_wal_read_only(monkeypat
         return covered
 
     monkeypatch.setattr(live_upload, '_covered', proof)
-    response = await _replay(client)
+    response = await _replay(client, recording_session_id='client-session')
     assert calls == [['committed']]
     if covered:
         assert response.status_code == 202
