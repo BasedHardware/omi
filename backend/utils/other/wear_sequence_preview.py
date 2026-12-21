@@ -112,7 +112,7 @@ def lesson_counts(
     return {
         'trials_on_roster': total,
         'trials_whose_next_lesson_changes': sum(
-            row['trials'] for row in rows if row['lesson_now'] != row['lesson_proposed']
+            count for (_day, before, after), count in groups.items() if before != after
         ),
         'send_hour_local': {'now': now_plan.send_hour_local, 'proposed': proposed.send_hour_local},
         'groups': rows,

@@ -22,7 +22,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
 BUILT_IN, PAYLOAD = 'built_in', 'payload'
 
@@ -571,7 +571,8 @@ def fingerprint(written: Mapping[str, Any]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
-READERS = {
+# Rule key: (the reader of its payload, the writer of a plan as a payload).
+READERS: Dict[str, Tuple[Callable[[Optional[str]], Any], Callable[[Any], Dict[str, Any]]]] = {
     'wear-reactivation-v1': (read_reactivation, reactivation_payload),
     'wear-trial-morning-v1': (read_lessons, lessons_payload),
 }
