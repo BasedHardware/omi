@@ -46,6 +46,7 @@ type BatchLease struct {
 	SourceVersion        time.Time
 	Generation, Revision int64
 	Recover              bool
+	RecoveredText        string
 	snapshot             batchSnapshot
 	claimedAt, expires   time.Time
 }
@@ -57,7 +58,7 @@ type batchSnapshot struct {
 	outbox            docstore.Ref
 }
 
-func readBatchSnapshot(tx *docstore.Tx, ref finalization.Ref, w finalization.BatchWake, now time.Time, admit bool) (batchSnapshot, error) {
+func readBatchAuthority(tx *docstore.Tx, ref finalization.Ref, w finalization.BatchWake, now time.Time, admit bool) (batchSnapshot, error) {
 	var b batchSnapshot
 	var err error
 	b.outbox, err = heldWakeRef(ref)
@@ -77,6 +78,11 @@ func readBatchSnapshot(tx *docstore.Tx, ref finalization.Ref, w finalization.Bat
 	if err != nil {
 		return b, err
 	}
+	// A reserved GET cannot spend. Keep privacy, consent and BYOK in front
+	// of it, but defer billing to the miss and the publication path.
+	if !batchCloudAllowed(b.user) || !b.reserved(w) && !batchFunded(b.user, now) {
+		return b, errPythonProfile
+	}
 	deleted, err := conversationTombstoned(tx, ref)
 	if err != nil {
 		return b, err
@@ -84,6 +90,21 @@ func readBatchSnapshot(tx *docstore.Tx, ref finalization.Ref, w finalization.Bat
 	if deleted {
 		return b, finalization.ErrStale
 	}
+	return b, nil
+}
+
+func readBatchSnapshot(tx *docstore.Tx, ref finalization.Ref, w finalization.BatchWake, now time.Time, admit bool) (batchSnapshot, error) {
+	b, err := readBatchAuthority(tx, ref, w, now, admit)
+	if err != nil {
+		return b, err
+	}
+	if b.reserved(w) && !batchFunded(b.user, now) {
+		return b, finalization.ErrSourceChanged
+	}
+	return b.loadSource(tx, ref)
+}
+
+func (b batchSnapshot) loadSource(tx *docstore.Tx, ref finalization.Ref) (batchSnapshot, error) {
 	path, err := conversationRef(ref)
 	if err != nil {
 		return b, err
@@ -184,13 +205,36 @@ func (b batchSnapshot) admitUnpaid(w finalization.BatchWake, now time.Time) erro
 	return nil
 }
 
+func validBatchClaim(g queue.Guarded, claim finalization.Claim, w finalization.BatchWake) bool {
+	in := claim.Intent
+	return g.Tenant() == in.Ref.Owner && g.Operation(finalization.StepNotes) == queue.OperationID(in.JobID, finalization.StepNotes) &&
+		claim.Epoch > 0 && in.Revision == w.Version && !claim.LiveBYOK && !in.RequiresBYOK
+}
+
+// BatchLookup recovers the exact reserved operation outside the claim.
+type BatchLookup func(context.Context, queue.Guarded, string) (string, error)
+
+// BatchResolve reads mutable preferences only for a potential new POST.
+type BatchResolve func(context.Context, queue.Guarded, finalization.Ref) (string, error)
+
+// BatchPrepare needs only the source and action validator on a recovery hit.
+type BatchPrepare func(source, user map[string]any, owner string, recovered bool) (string, error)
+
 // ClaimBatchSummary runs only local decoding and prompt construction in prepare.
 // The claim and request digest commit together. A retry must recover that
 // exact turn before resubmitting. A rotated, unclaimed wake stays with Python.
-func (s Store) ClaimBatchSummary(ctx context.Context, g queue.Guarded, claim finalization.Claim, w finalization.BatchWake, admit bool, prepare func(map[string]any, map[string]any) (string, error)) (BatchLease, error) {
+func (s Store) ClaimBatchSummary(ctx context.Context, g queue.Guarded, claim finalization.Claim, w finalization.BatchWake, admit bool, lookup BatchLookup, resolve BatchResolve, prepare BatchPrepare) (BatchLease, error) {
 	in := claim.Intent
-	if g.Tenant() != in.Ref.Owner || g.Operation(finalization.StepNotes) != queue.OperationID(in.JobID, finalization.StepNotes) || claim.Epoch <= 0 || in.Revision != w.Version {
+	if resolve == nil || prepare == nil || lookup == nil || !validBatchClaim(g, claim, w) {
 		return BatchLease{}, finalization.ErrInvalid
+	}
+	evidence, evidenceErr := s.batchEvidence(ctx, g, in, w, admit)
+	if evidenceErr != nil {
+		return BatchLease{}, evidenceErr
+	}
+	owner, cached, resolveErr := evidence.resolveTurn(ctx, g, in, w, lookup, resolve, s.Clock.Now())
+	if resolveErr != nil {
+		return BatchLease{}, resolveErr
 	}
 	var lease BatchLease
 	written, err := s.Docs.FencedCommitTime(ctx, g, in.Ref.Owner, func(tx *docstore.Tx) error {
@@ -200,12 +244,18 @@ func (s Store) ClaimBatchSummary(ctx context.Context, g queue.Guarded, claim fin
 		if err = b.admit(w, in.JobID, now, reserved, err); err != nil {
 			return err
 		}
-		input, err := prepare(b.source, b.user)
+		if err = b.checkClaim(tx, in.Ref.Owner, w, evidence, now, cached != ""); err != nil {
+			return err
+		}
+		input, err := prepare(b.source, b.user, owner, cached != "")
 		if err != nil {
 			if !reserved && (errors.Is(err, ErrUnsupported) || errors.Is(err, finalization.ErrInvalid)) {
 				return b.handback(now)
 			}
 			return err
+		}
+		if cached != "" {
+			input = field[string](evidence.row, "go_batch_notes_hash")
 		}
 		lease, err = b.claim(tx, in, w, input, now, reserved)
 		return err
@@ -213,14 +263,13 @@ func (s Store) ClaimBatchSummary(ctx context.Context, g queue.Guarded, claim fin
 	if err != nil {
 		return BatchLease{}, err
 	}
-	lease.claimedAt = written
+	lease.claimedAt, lease.RecoveredText = written, cached
 	return lease, nil
 }
 
 func (b batchSnapshot) claim(tx *docstore.Tx, in finalization.Intent, w finalization.BatchWake, input string, now time.Time, reserved bool) (BatchLease, error) {
 	rev := field[int64](b.source, "sync_content_revision")
-	// Stable across task repairs. Keep the key disjoint from ordinary sync.
-	op := finalization.NotesV2OperationID(queue.OperationID(finalization.JobID(in.Ref, w.Revision), "session:"+w.Session), rev)
+	op := b.operation(in.Ref, w)
 	l := BatchLease{snapshot: b, expires: now.Add(120 * time.Second), Wake: w, Revision: rev, Generation: b.generation, SourceVersion: b.version, Operation: op, InputHash: input}
 	l.Recover = reserved
 	if reserved && (b.row["go_batch_notes_key"] != op || b.row["go_batch_notes_hash"] != input) {
@@ -287,10 +336,13 @@ func (s Store) CommitBatchSummary(ctx context.Context, g queue.Guarded, l BatchL
 func (l BatchLease) recheckAccount(tx *docstore.Tx, now time.Time) error {
 	d := l.Delivery
 	generation, user, err := notesAccount(tx, d.Ref.Owner, now)
+	if errors.Is(err, finalization.ErrStale) {
+		return finalization.ErrSourceChanged
+	}
 	if err != nil {
 		return err
 	}
-	if enabled, ok := user["private_cloud_sync_enabled"]; generation != l.Generation || ok && enabled != true {
+	if generation != l.Generation || !batchFunded(user, now) || user["language"] != l.snapshot.user["language"] || user["time_zone"] != l.snapshot.user["time_zone"] {
 		return finalization.ErrSourceChanged
 	}
 	deleted, err := conversationTombstoned(tx, d.Ref)
@@ -298,7 +350,7 @@ func (l BatchLease) recheckAccount(tx *docstore.Tx, now time.Time) error {
 		return err
 	}
 	if deleted {
-		return finalization.ErrStale
+		return finalization.ErrSourceChanged
 	}
 	return nil
 }
