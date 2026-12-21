@@ -3831,7 +3831,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(omi_batch_pipeline_census_registered_stocks or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
+          "expr": "(max(omi_batch_pipeline_census_registered_stocks) or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

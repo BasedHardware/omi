@@ -1,3 +1,9 @@
+import 'dart:async';
+
+import 'package:omi/backend/http/api/play_billing_api.dart';
+import 'package:omi/pages/settings/sign_out.dart';
+import 'package:omi/services/billing/play_restore_flow.dart';
+import 'package:omi/utils/support_chat.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -22,7 +28,12 @@ Future<bool> _openExternal(Uri uri) => launchUrl(uri, mode: LaunchMode.externalA
 /// Restore, and Play's subscription center for a Play subscriber (on any platform). No Stripe offer
 /// or link; under the Play actions, "Have a code?" redeems a prepaid code the reader already has.
 class PlayPlansContent extends StatefulWidget {
-  const PlayPlansContent({super.key, required this.analyticsSource, this.openUrl, this.onPurchased});
+  const PlayPlansContent({super.key, required this.analyticsSource, this.openUrl, this.onPurchased, this.hintEnabled});
+
+  const PlayPlansContent.plansSheet({Key? key, required String analyticsSource})
+      : this(key: key, analyticsSource: analyticsSource, hintEnabled: playRestoreHintEnabled);
+
+  final Future<bool> Function()? hintEnabled;
 
   final String analyticsSource;
 
@@ -40,6 +51,85 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
   String _interval = 'year';
   bool _busy = false;
   bool _pending = false;
+  bool? _otherAccount;
+  int? _session;
+  String? _account;
+  final _noticeKey = GlobalKey();
+
+  bool _current(UsageProvider usage) =>
+      _session == usage.accountSession && _account != null && _account == usage.playBilling?.obfuscatedAccountId;
+
+  void _showNotice(bool otherAccount) {
+    setState(() => _otherAccount = otherAccount);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _noticeKey.currentContext == null || _otherAccount != otherAccount) return;
+      if (otherAccount) unawaited(countPlayRestore(PlayRestoreEvent.hintShown));
+    });
+  }
+
+  // Restore's result owns the sheet: the reader asked to restore, not to buy, so the next step is
+  // finding that purchase. Subscribe is one deliberate tap away (See plans), never beside it.
+  List<Widget> _restoreResult(BuildContext context, bool otherAccount) {
+    final l10n = context.l10n;
+    return [
+      const SizedBox(height: OmiSpacing.xxl),
+      Center(
+        child: ExcludeSemantics(
+          child: Container(
+            width: 64,
+            height: 64,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: OmiColors.surface2, shape: BoxShape.circle),
+            child: Icon(otherAccount ? Icons.account_circle_outlined : Icons.error_outline_rounded,
+                size: 32, color: OmiColors.textPrimary),
+          ),
+        ),
+      ),
+      const SizedBox(height: OmiSpacing.lg),
+      Semantics(
+        key: _noticeKey,
+        liveRegion: true,
+        container: true,
+        child: Column(children: [
+          Text(otherAccount ? l10n.playRestoreOtherSignInTitle : l10n.playRestoreUnavailableTitle,
+              textAlign: TextAlign.center, style: OmiType.title3),
+          const SizedBox(height: OmiSpacing.xs),
+          Text(
+            otherAccount ? l10n.playRestoreOtherSignIn : l10n.playRestoreUnavailable,
+            textAlign: TextAlign.center,
+            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.4),
+          ),
+        ]),
+      ),
+      const SizedBox(height: OmiSpacing.xxl),
+      OmiButton(
+        key: const Key('play_restore_primary'),
+        label: otherAccount ? l10n.playRestoreSwitch : l10n.tryAgain,
+        expand: true,
+        isLoading: _busy,
+        onPressed: _busy
+            ? null
+            : otherAccount
+                ? () => confirmAndSignOut(context, onSignedOut: PlayRestoreFlow.instance.beginSwitch)
+                : _restore,
+      ),
+      const SizedBox(height: OmiSpacing.sm),
+      OmiButton.secondary(
+        key: const Key('play_restore_support'),
+        label: l10n.playRestoreSupport,
+        expand: true,
+        onPressed: () => openSupportMessenger(context),
+      ),
+      const SizedBox(height: OmiSpacing.sm),
+      Center(
+        child: TextButton(
+          key: const Key('play_restore_see_plans'),
+          onPressed: _busy ? null : () => setState(() => _otherAccount = null),
+          child: Text(l10n.paywallComparePlans),
+        ),
+      ),
+    ];
+  }
 
   PlayUrlOpener get _open => widget.openUrl ?? _openExternal;
 
@@ -68,11 +158,26 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
   }
 
   Future<void> _restore() async {
-    setState(() => _busy = true);
+    final usage = context.read<UsageProvider>();
+    setState(() {
+      _busy = true;
+      _account = usage.playBilling?.obfuscatedAccountId;
+      _session = usage.accountSession;
+    });
     try {
-      final usage = context.read<UsageProvider>();
+      final enabled = widget.hintEnabled?.call();
       final outcome = await usage.restorePurchases();
-      if (!mounted) return;
+      final showHint = await enabled ?? false;
+      if (!mounted || !_current(usage)) return;
+      if (showHint &&
+          outcome != RestoreOutcome.paid &&
+          (outcome == RestoreOutcome.failed || usage.lastPlayRestoreRefusal != null)) {
+        _showNotice(outcome == RestoreOutcome.free &&
+            usage.restoreElsewhere &&
+            usage.lastPlayRestoreRefusal == 'purchase_owned_elsewhere');
+        return;
+      }
+      setState(() => _otherAccount = null);
       final l10n = context.l10n;
       switch (outcome) {
         case RestoreOutcome.paid:
@@ -101,6 +206,7 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
   @override
   Widget build(BuildContext context) {
     final usage = context.watch<UsageProvider>();
+    if (!_current(usage) || usage.subscription?.subscription.plan.isPaid == true) _otherAccount = null;
     final config = usage.playBilling;
     final sub = usage.subscription?.subscription;
     final subscriber = sub != null && sub.plan.isPaid && sub.billedByPlay;
@@ -109,12 +215,15 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.85,
         child: ListView(
+          key: ValueKey(_otherAccount),
           padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.xl, OmiSpacing.xl, OmiSpacing.md),
           children: subscriber
               ? _subscriber(context, sub, config?.productId ?? 'omi_pro')
               : config == null
                   ? const []
-                  : _purchaser(context, usage),
+                  : _otherAccount != null
+                      ? _restoreResult(context, _otherAccount!)
+                      : _purchaser(context, usage),
         ),
       ),
     );

@@ -4707,6 +4707,10 @@
     "playManageSubscription": "Urus langganan",
     "playBilledByGoogle": "Dibilkan oleh Google Play",
     "playPurchasePending": "Pembayaran anda belum selesai. Omi Pro bermula sebaik Google Play mengesahkannya.",
+    "playRestoreOtherSignIn": "Omi Pro anda berada pada akaun lain. Log masuk dengan akaun yang digunakan untuk membeli atau hubungi sokongan.",
+    "playRestoreUnavailable": "Pembelian anda tidak dapat disahkan. Cuba lagi atau hubungi sokongan.",
+    "playRestoreSwitch": "Tukar akaun",
+    "playRestoreSupport": "Hubungi Sokongan",
     "playPurchaseOtherAccount": "Pembelian Google Play ini milik akaun Omi lain.",
     "playPurchaseNotConfirmed": "Kami belum dapat mengesahkan pembelian. Kami akan cuba lagi secara automatik.",
     "playRenewalTerms": "Diperbaharui secara automatik pada harga yang ditunjukkan sehingga anda membatalkannya. Urus atau batalkan bila-bila masa di Google Play.",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "Tawaran ini tidak lagi tersedia.",
     "shopifyClaimInvalid": "Pautan ini tidak sah. Semak e-mel pesanan anda untuk pautan asal.",
     "shopifyClaimFailed": "Gagal menuntut Omi Pro. Sila cuba lagi.",
-    "shopifyClaimSuccess": "Omi Pro aktif sehingga {date}."
+    "shopifyClaimSuccess": "Omi Pro aktif sehingga {date}.",
+    "playRestoreOtherSignInTitle": "Kami jumpa Omi Pro anda",
+    "playRestoreUnavailableTitle": "Pemulihan tidak selesai"
 }

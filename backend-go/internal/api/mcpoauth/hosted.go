@@ -42,9 +42,13 @@ func (p Ports) admitBatch(ctx context.Context, c apix.Call, n int) error {
 	if p.hosted == nil {
 		return nil
 	}
+	limit := mcpLimit("POST", "/v1/mcp")
 	for i := 1; i < n; i++ {
-		count, err := p.hosted.Take(ctx, mcpLimit("POST", "/v1/mcp"), c.Tenant())
+		count, err := p.hosted.Take(ctx, limit, c.Tenant())
 		if err != nil {
+			if limit.Outage == apix.OutageAllow && ctx.Err() == nil {
+				continue
+			}
 			return problem(503, "Rate limiter unavailable")
 		}
 		if count.Current > count.Max {

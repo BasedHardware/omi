@@ -152,6 +152,17 @@ def owns_runtime() -> bool:
     return bool(os.getenv('FIRESTORE_EMULATOR_HOST')) or production_stage()
 
 
+def batch_notes_reserved(row: Row) -> bool:
+    # The native worker can recover an ambiguous POST by key. Lease expiry
+    # alone cannot give Python permission to regenerate the same paid turn.
+    return bool(
+        row.get('go_batch_notes_key')
+        and row.get('go_session_summary')
+        and row.get('go_batch_version') == row.get('version')
+        and not row.get('effects_only')
+    )
+
+
 def ownership_parked(row: Row) -> bool:
     return bool(row.get('dormant') and row.get('finalization_owner_parked'))
 
@@ -864,7 +875,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         claim_owner.clear()
         if old is None or old.get('dormant') or old['task_token'] != task_token:
             return old, ('stale', None)
-        if old.get('lease_until', 0) > current:
+        if old.get('lease_until', 0) > current or batch_notes_reserved(old):
             return old, ('busy', None)
         # This legacy runner has no transactional pilot budget.
         if old.get(age_gate.held_backlog.FIELD) is True:
