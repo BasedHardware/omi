@@ -34,24 +34,26 @@ final _today = DateTime(2026, 12, 12, 10);
 void _testHome(String description, WidgetTesterCallback body) =>
     testWidgets(description, (tester) => withClock(Clock.fixed(_today), () => body(tester)));
 
-ActionItemsProvider _tasks({bool partial = false}) => ActionItemsProvider(getActionItems: ({
-      int limit = 100,
-      int offset = 0,
-      bool? completed,
-      String? conversationId,
-      DateTime? startDate,
-      DateTime? endDate,
-      DateTime? dueStartDate,
-      DateTime? dueEndDate,
-    }) async {
-      return ActionItemsResponse(
-        actionItems: List.generate(
-          7,
-          (index) => ActionItemWithMetadata(id: '$index', description: 'Task $index', completed: index == 6),
-        ),
-        hasMore: partial,
-      );
-    });
+ActionItemsProvider _tasks({bool partial = false}) => ActionItemsProvider(
+      getActionItems: ({
+        int limit = 100,
+        int offset = 0,
+        bool? completed,
+        String? conversationId,
+        DateTime? startDate,
+        DateTime? endDate,
+        DateTime? dueStartDate,
+        DateTime? dueEndDate,
+      }) async {
+        return ActionItemsResponse(
+          actionItems: List.generate(
+            7,
+            (index) => ActionItemWithMetadata(id: '$index', description: 'Task $index', completed: index == 6),
+          ),
+          hasMore: partial,
+        );
+      },
+    );
 
 void main() {
   setUpAll(loadFonts);
@@ -89,137 +91,86 @@ void main() {
 
   Future<void> mount(
     WidgetTester tester, {
-    String arm = 'test',
     Widget Function(Widget)? wrap,
-    VoidCallback? onAssign,
     Widget fallback = const Text('fallback'),
     ActionItemsProvider? tasks,
     HomeProvider? home,
     Future<HomeDiscoveryFlags?> Function()? readFlags,
-    void Function(HomeDiscoveryPrompt prompt, String arm)? recordExposure,
   }) async {
     final slot = HomeDiscoveryPrompts(
       fallback: fallback,
       readFlags: readFlags ?? () async => (agent: true, mac: true, tasks: true),
-      assignArm: (prompt, uid) {
-        onAssign?.call();
-        return arm;
-      },
-      recordExposure: recordExposure,
     );
     await withClock(
-        Clock.fixed(_today),
-        () => pumpRenderApp(
-              tester,
-              Scaffold(
-                backgroundColor: OmiColors.surface0,
-                body: SafeArea(child: wrap?.call(slot) ?? slot),
-              ),
-              brightness: Brightness.light,
-              providers: [
-                ChangeNotifierProvider<ConversationProvider>(create: (_) => seededHomeConversationProvider()),
-                ChangeNotifierProvider<DeviceProvider>(
-                  create: (_) => AuditDeviceProvider(connected: true, battery: 82, device: sampleRenderPendant),
-                ),
-                if (tasks != null) ChangeNotifierProvider<ActionItemsProvider>.value(value: tasks),
-                if (home != null) ChangeNotifierProvider<HomeProvider>.value(value: home),
-              ],
-            ));
+      Clock.fixed(_today),
+      () => pumpRenderApp(
+        tester,
+        Scaffold(
+          backgroundColor: OmiColors.surface0,
+          body: SafeArea(child: wrap?.call(slot) ?? slot),
+        ),
+        brightness: Brightness.light,
+        providers: [
+          ChangeNotifierProvider<ConversationProvider>(create: (_) => seededHomeConversationProvider()),
+          ChangeNotifierProvider<DeviceProvider>(
+            create: (_) => AuditDeviceProvider(connected: true, battery: 82, device: sampleRenderPendant),
+          ),
+          if (tasks != null) ChangeNotifierProvider<ActionItemsProvider>.value(value: tasks),
+          if (home != null) ChangeNotifierProvider<HomeProvider>.value(value: home),
+        ],
+      ),
+    );
   }
 
+  // Every account gets the card: no arm is drawn, so the uid cannot decide it.
   for (final prompt in [HomeDiscoveryPrompt.mac, HomeDiscoveryPrompt.tasks]) {
     final label = prompt == HomeDiscoveryPrompt.mac ? 'Get Omi for Mac' : 'You have 6 unresolved tasks';
-    for (final arm in ['control', 'test']) {
-      for (final replaced in [false, true]) {
-        _testHome('${prompt.name} $arm waits for the same visible slot, replaced before return: $replaced',
-            (tester) async {
-          await seed(elapsed: prompt == HomeDiscoveryPrompt.tasks ? 3 : 2);
-          final tasks = _tasks();
-          addTearDown(tasks.dispose);
-          await tasks.ensureLoaded();
-          final flags = Completer<HomeDiscoveryFlags?>();
-          final scroll = ScrollController();
-          final priority = ValueNotifier(false);
-          addTearDown(scroll.dispose);
-          addTearDown(priority.dispose);
-          final decisions = <String>[];
-          final exposures = <String>[];
-          await mount(tester,
-              arm: arm,
-              tasks: tasks,
-              readFlags: () => flags.future,
-              onAssign: () => decisions.add(arm),
-              recordExposure: (actual, value) {
-                expect(actual, prompt);
-                exposures.add(value);
-              },
-              wrap: (slot) => CustomScrollView(controller: scroll, slivers: [
-                    SliverToBoxAdapter(
-                        child: ValueListenableBuilder<bool>(
-                      valueListenable: priority,
-                      builder: (_, busy, child) => busy ? const Text('Voice') : child!,
-                      child: slot,
-                    )),
-                    const SliverToBoxAdapter(child: SizedBox(height: 2400)),
-                  ]));
-          scroll.jumpTo(510);
-          flags.complete((agent: true, mac: true, tasks: true));
-          await tester.pumpAndSettle();
-          expect(exposures, isEmpty);
-          expect(decisions, isEmpty);
-          expect(scroll.offset, 510);
-          if (replaced) {
-            priority.value = true;
-            await tester.pumpAndSettle();
-          }
-          scroll.jumpTo(0);
-          await tester.pumpAndSettle();
-          expect(exposures, replaced ? isEmpty : equals([arm]));
-          expect(decisions, replaced ? isEmpty : equals([arm]));
-          expect(find.text(label), !replaced && arm == 'test' ? findsOneWidget : findsNothing);
-          expect(
-              find.text(replaced ? 'Voice' : 'fallback'), replaced || arm == 'control' ? findsOneWidget : findsNothing);
-          expect(SharedPreferencesUtil().getInt('homeDiscovery/${prompt.name}/shownDay/$_uid'),
-              !replaced && arm == 'test' ? homeDiscoveryLocalDay(_today) : 0);
-          await tester.pumpWidget(const SizedBox.shrink());
-        });
-      }
-    }
-
-    for (final arm in ['control', 'test']) {
-      _testHome('${prompt.name} $arm uses the same lower edge even with an empty fallback', (tester) async {
+    for (final replaced in [false, true]) {
+      _testHome('${prompt.name} counts Shown once the slot is on screen, replaced before return: $replaced', (
+        tester,
+      ) async {
         await seed(elapsed: prompt == HomeDiscoveryPrompt.tasks ? 3 : 2);
         final tasks = _tasks();
         addTearDown(tasks.dispose);
         await tasks.ensureLoaded();
+        final flags = Completer<HomeDiscoveryFlags?>();
         final scroll = ScrollController();
+        final priority = ValueNotifier(false);
         addTearDown(scroll.dispose);
-        final exposures = <String>[];
-        await mount(tester,
-            arm: arm,
-            tasks: tasks,
-            fallback: const SizedBox.shrink(),
-            recordExposure: (_, value) => exposures.add(value),
-            wrap: (slot) => CustomScrollView(controller: scroll, slivers: [
-                  SliverToBoxAdapter(child: SizedBox(height: defaultRenderViewport.height + 10)),
-                  SliverToBoxAdapter(child: slot),
-                  const SliverToBoxAdapter(child: SizedBox(height: 2400)),
-                ]));
-        expect(exposures, isEmpty);
-        scroll.jumpTo(10);
+        addTearDown(priority.dispose);
+        int shownDay() => SharedPreferencesUtil().getInt('homeDiscovery/${prompt.name}/shownDay/$_uid');
+        await mount(
+          tester,
+          tasks: tasks,
+          readFlags: () => flags.future,
+          wrap: (slot) => CustomScrollView(
+            controller: scroll,
+            slivers: [
+              SliverToBoxAdapter(
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: priority,
+                  builder: (_, busy, child) => busy ? const Text('Voice') : child!,
+                  child: slot,
+                ),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 2400)),
+            ],
+          ),
+        );
+        scroll.jumpTo(510);
+        flags.complete((agent: true, mac: true, tasks: true));
         await tester.pumpAndSettle();
-        expect(exposures, isEmpty);
-        scroll.jumpTo(110);
-        await tester.pumpAndSettle();
-        expect(exposures, [arm]);
-        if (arm == 'control') {
-          expect(tester.getSize(find.byType(HomeDiscoveryPrompts, skipOffstage: false)).height, 0);
+        expect(shownDay(), 0);
+        expect(scroll.offset, 510);
+        if (replaced) {
+          priority.value = true;
+          await tester.pumpAndSettle();
         }
         scroll.jumpTo(0);
         await tester.pumpAndSettle();
-        scroll.jumpTo(110);
-        await tester.pumpAndSettle();
-        expect(exposures, [arm]);
+        expect(find.text(label), replaced ? findsNothing : findsOneWidget);
+        expect(find.text(replaced ? 'Voice' : 'fallback'), replaced ? findsOneWidget : findsNothing);
+        expect(shownDay(), replaced ? 0 : homeDiscoveryLocalDay(_today));
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }
@@ -233,18 +184,7 @@ void main() {
     addTearDown(AgentCardGate.resetInstance);
     for (final elapsed in [2, 3, 4, 5]) {
       await seed(elapsed: elapsed, agentEligible: true);
-      final exposures = <HomeDiscoveryPrompt>{};
-      await mount(tester,
-          tasks: tasks,
-          readFlags: () async => (agent: true, mac: false, tasks: true),
-          recordExposure: (prompt, arm) => exposures.add(prompt));
-      expect(
-          exposures,
-          switch (elapsed) {
-            3 => {HomeDiscoveryPrompt.tasks},
-            4 => {HomeDiscoveryPrompt.agent},
-            _ => <HomeDiscoveryPrompt>{},
-          });
+      await mount(tester, tasks: tasks, readFlags: () async => (agent: true, mac: false, tasks: true));
       expect(find.text('Get Omi for Mac'), findsNothing);
       expect(find.text('You have 6 unresolved tasks'), elapsed == 3 ? findsOneWidget : findsNothing);
       expect(find.byKey(const ValueKey('home_agent_card')), elapsed == 4 ? findsOneWidget : findsNothing);
@@ -270,11 +210,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  _testHome('dismissal retires Mac and the control arm never shows it', (tester) async {
+  _testHome('dismissal retires Mac', (tester) async {
     await seed(elapsed: 2);
-    await mount(tester, arm: 'control');
-    expect(find.text('Get Omi for Mac'), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
     await mount(tester);
     await tester.tap(find.byKey(_dismiss));
     await tester.pumpAndSettle();
@@ -308,151 +245,111 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final arm in ['control', 'test']) {
-    _testHome('AI $arm survives disconnect, reconnect and a detached Home restart', (tester) async {
-      await seed(elapsed: 1, agentEligible: true);
-      AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
-      addTearDown(AgentCardGate.resetInstance);
-      final pendant = AuditDeviceProvider(connected: true, device: sampleRenderPendant);
-      final detached = AuditDeviceProvider(device: BtDevice.empty());
-      final paired = ValueNotifier(true);
-      addTearDown(paired.dispose);
-      addTearDown(pendant.dispose);
-      addTearDown(detached.dispose);
-      final exposures = <String>[];
-      final card = find.byKey(const ValueKey('home_agent_card'));
-      final expected = arm == 'control' ? findsNothing : findsOneWidget;
-      Future<void> open() => mount(tester,
-          arm: arm,
-          readFlags: () async => (agent: true, mac: false, tasks: true),
-          recordExposure: (prompt, value) => exposures.add(value),
-          wrap: (slot) => ValueListenableBuilder<bool>(
-              valueListenable: paired,
-              builder: (_, connected, child) => ChangeNotifierProvider<DeviceProvider>.value(
-                    value: connected ? pendant : detached,
-                    child: child,
-                  ),
-              child: slot));
-      await open();
-      expect(exposures, contains(arm));
-      expect(card, expected);
-      exposures.clear();
-      paired.value = false;
-      await tester.pumpAndSettle();
-      expect(card, expected);
-      expect(exposures, isEmpty);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await open();
-      expect(card, expected);
-      expect(exposures, isEmpty);
-      paired.value = true;
-      await tester.pumpAndSettle();
-      expect(card, expected);
-      expect(exposures, contains(arm));
-      expect(
-          SharedPreferencesUtil().getString(AgentCardGate.shownDayKey(_uid)), arm == 'control' ? isEmpty : isNotEmpty);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  }
-
-  _testHome('AI control waits for a confirmed off rule when unpaired, without affecting another account',
-      (tester) async {
+  _testHome('AI shows on its day and stays through disconnect, reconnect and a detached Home restart', (tester) async {
     await seed(elapsed: 1, agentEligible: true);
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
+    addTearDown(AgentCardGate.resetInstance);
+    final pendant = AuditDeviceProvider(connected: true, device: sampleRenderPendant);
+    final detached = AuditDeviceProvider(device: BtDevice.empty());
+    final paired = ValueNotifier(true);
+    addTearDown(paired.dispose);
+    addTearDown(pendant.dispose);
+    addTearDown(detached.dispose);
+    final card = find.byKey(const ValueKey('home_agent_card'));
+    Future<void> open() => mount(
+          tester,
+          readFlags: () async => (agent: true, mac: false, tasks: true),
+          wrap: (slot) => ValueListenableBuilder<bool>(
+            valueListenable: paired,
+            builder: (_, connected, child) =>
+                ChangeNotifierProvider<DeviceProvider>.value(value: connected ? pendant : detached, child: child),
+            child: slot,
+          ),
+        );
+    await open();
+    expect(card, findsOneWidget);
+    paired.value = false;
+    await tester.pumpAndSettle();
+    expect(card, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await open();
+    expect(card, findsOneWidget);
+    paired.value = true;
+    await tester.pumpAndSettle();
+    expect(card, findsOneWidget);
+    expect(SharedPreferencesUtil().getString(AgentCardGate.shownDayKey(_uid)), isNotEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('an account an earlier build held in AI control gets the card, paired or not', (tester) async {
+    await seed(elapsed: 1, agentEligible: true);
+    await SharedPreferencesUtil().saveBool('homeDiscovery/agentControl/v1/$_uid', true);
     AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
     addTearDown(AgentCardGate.resetInstance);
     final card = find.byKey(const ValueKey('home_agent_card'));
-    await mount(tester, arm: 'control', recordExposure: (_, __) {});
-    await tester.pumpWidget(const SizedBox.shrink());
-    final read = Completer<HomeDiscoveryFlags?>();
-    var reads = 0;
-    Future<void> detached() => mount(tester,
-        wrap: (slot) => ChangeNotifierProvider<DeviceProvider>(
-            create: (_) => AuditDeviceProvider(device: BtDevice.empty()), child: slot),
-        onAssign: () => fail('Disconnect must not assign an arm'),
-        readFlags: () async => ++reads == 1 ? null : read.future);
-    await detached();
-    expect(card, findsNothing);
-    await tester.pump(const Duration(seconds: 10));
-    expect(card, findsNothing);
-    read.complete((agent: false, mac: false, tasks: true));
-    await tester.pumpAndSettle();
+    await mount(tester);
     expect(card, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
-    SharedPreferencesUtil().uid = 'never-enrolled';
-    await detached();
+    await mount(
+      tester,
+      wrap: (slot) => ChangeNotifierProvider<DeviceProvider>(
+        create: (_) => AuditDeviceProvider(device: BtDevice.empty()),
+        child: slot,
+      ),
+      readFlags: () => fail('No rule read without a pendant'),
+    );
     expect(card, findsOneWidget);
-    expect(reads, 2);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  _testHome('a prior discovery day without an AI assignment keeps the ordinary unpaired card', (tester) async {
-    await seed(elapsed: 1, agentEligible: true);
-    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
-    addTearDown(AgentCardGate.resetInstance);
-    await mount(tester,
-        arm: 'control',
-        wrap: (slot) => ChangeNotifierProvider<DeviceProvider>(
-            create: (_) => AuditDeviceProvider(device: BtDevice.empty()), child: slot),
-        readFlags: () => fail('No experiment read for an unpaired nonparticipant'),
-        onAssign: () => fail('No assignment for an unpaired nonparticipant'));
-    expect(find.byKey(const ValueKey('home_agent_card')), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  _testHome('late flags do not leak the AI card to control, and a fresh off rule restores it', (tester) async {
-    await seed(elapsed: 1, agentEligible: true);
+  _testHome('the rules are kill switches: unread shows the fallback, off restores the previous Home', (tester) async {
+    await seed(elapsed: 2, agentEligible: true);
     AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
     addTearDown(AgentCardGate.resetInstance);
     final firstRead = Completer<HomeDiscoveryFlags?>();
-    final pendingRefresh = Completer<HomeDiscoveryFlags?>();
     var reads = 0;
-    final arms = <String>[];
-    await mount(tester,
-        arm: 'control',
-        readFlags: () {
-          reads++;
-          return switch (reads) {
-            1 => firstRead.future,
-            2 => Future.value((agent: false, mac: true, tasks: true)),
-            _ => pendingRefresh.future,
-          };
-        },
-        recordExposure: (prompt, arm) => arms.add(arm));
+    await mount(
+      tester,
+      readFlags: () => switch (++reads) {
+        1 => firstRead.future,
+        2 => Future.value((agent: false, mac: false, tasks: false)),
+        _ => Future.value((agent: true, mac: true, tasks: true)),
+      },
+    );
     final agent = find.byKey(const ValueKey('home_agent_card'));
-    expect(agent, findsNothing);
-    firstRead.complete((agent: true, mac: true, tasks: true));
+    final mac = find.text('Get Omi for Mac');
+    expect(find.text('fallback'), findsOneWidget);
+    firstRead.complete(null);
     await tester.pumpAndSettle();
+    expect(find.text('fallback'), findsOneWidget);
     expect(agent, findsNothing);
-    expect(arms, contains('control'));
-    await tester.pump(const Duration(minutes: 2));
+    expect(mac, findsNothing);
+    await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
     expect(agent, findsOneWidget);
+    expect(mac, findsNothing);
     await tester.pump(const Duration(minutes: 2));
     await tester.pumpAndSettle();
     expect(agent, findsNothing);
-    pendingRefresh.complete((agent: true, mac: true, tasks: true));
-    await tester.pumpAndSettle();
-    expect(agent, findsNothing);
+    expect(mac, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  _testHome('an eligible tasks control has no exposure until Home is selected', (tester) async {
+  _testHome('the tasks card waits until Home is selected', (tester) async {
     await seed(elapsed: 3);
     final tasks = _tasks();
     final home = HomeProvider()..setIndex(HomeProvider.tasksTab);
     addTearDown(tasks.dispose);
     addTearDown(home.dispose);
     await tasks.ensureLoaded();
-    final exposures = <HomeDiscoveryPrompt>[];
-    await mount(tester,
-        arm: 'control', tasks: tasks, home: home, recordExposure: (prompt, arm) => exposures.add(prompt));
-    expect(exposures, isEmpty);
+    await mount(tester, tasks: tasks, home: home);
+    expect(find.text('You have 6 unresolved tasks'), findsNothing);
+    expect(SharedPreferencesUtil().getInt('homeDiscovery/tasks/shownDay/$_uid'), 0);
     await withClock(Clock.fixed(_today), () async {
       home.setIndex(HomeProvider.homeTab);
       await tester.pumpAndSettle();
     });
-    expect(exposures, contains(HomeDiscoveryPrompt.tasks));
-    expect(find.text('You have 6 unresolved tasks'), findsNothing);
+    expect(find.text('You have 6 unresolved tasks'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -471,10 +368,13 @@ void main() {
       addTearDown(tasks.dispose);
       await tasks.ensureLoaded();
       await withClock(
-          Clock.fixed(_today),
-          () => pumpHomeShell(tester,
-              brightness: Brightness.light,
-              providers: [ChangeNotifierProvider<ActionItemsProvider>.value(value: tasks)]));
+        Clock.fixed(_today),
+        () => pumpHomeShell(
+          tester,
+          brightness: Brightness.light,
+          providers: [ChangeNotifierProvider<ActionItemsProvider>.value(value: tasks)],
+        ),
+      );
       expect(find.text('You have 6 unresolved tasks'), findsOneWidget);
       await captureRenderFrame(tester, '002-mobile-ios-home-unresolved-tasks');
       await tester.pumpWidget(const SizedBox.shrink());
