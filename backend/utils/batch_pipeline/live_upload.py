@@ -690,11 +690,23 @@ def record_wait_expired(audio_end_seconds) -> bool:
     return type(audio_end_seconds) in (int, float) and 0 < audio_end_seconds <= time() - 3600
 
 
-def _custody_conflict():
-    return JSONResponse(
+class _ConflictBranch(StrEnum):
+    SESSION_INVALID = 'session_invalid'
+    SESSION_MISMATCH = 'session_mismatch'
+    RECOVERY_INVALID = 'recovery_invalid'
+    RECOVERY_NOT_READY = 'recovery_not_ready'
+    HANDOFF_CONFLICT = 'handoff_conflict'
+    REPLAY_NOT_READY = 'replay_not_ready'
+
+
+def _custody_conflict(branch: RecordUploadWait | _ConflictBranch):
+    response = JSONResponse(
         status_code=409,
         content={'code': 'record_capture_conflict', 'detail': 'Retain local audio', 'retryable': False},
     )
+    # Keep the wire code and aggregate reason stable. Only the metric distinguishes these exits.
+    capture_receipt_telemetry.mark(response, reason='record_capture_conflict', branch=branch.value)
+    return response
 
 
 async def registered_record_response(
@@ -715,7 +727,7 @@ async def registered_record_response(
     ):
         # An unresolved Go replay, immutable prior receipt, or wrong device
         # must never fall through to an unrelated Python/Go dispatcher.
-        return _custody_conflict()
+        return _custody_conflict(response.wait_reason)
     return response
 
 
@@ -829,7 +841,7 @@ async def _registered_record_response(
         )
         if awaiting_reservation or (snapshot is not None and not snapshot.exists and policy.live_record_enabled):
             if expired:
-                return _custody_conflict()
+                return _custody_conflict(RecordUploadWait.RESERVATION_PENDING)
             return await conversation_pending(RecordUploadWait.RESERVATION_PENDING, uid, conversation_id)
         if snapshot is not None and snapshot.exists and not row.get('record_lane_owner'):
             # Only enabled admission may establish a new dispatcher. BYOK takes the
@@ -977,13 +989,13 @@ async def _registered_record_response(
                 firestore_client=store.client,
             )
         except (KeyError, ValueError):
-            return _custody_conflict()
+            return _custody_conflict(_ConflictBranch.SESSION_INVALID)
         except Exception:
             return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
         if not binding or binding['conversation_id'] != conversation_id:
-            return _custody_conflict()
+            return _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
-        return _custody_conflict()
+        return _custody_conflict(_ConflictBranch.RECOVERY_INVALID)
     position_proof = positioned and record_wal_duplicate.positions_enabled()
     if position_proof:
         duplicate_mode = 'settle' if record_wal_duplicate.position_mode(uid) == 'settle' else 'off'
@@ -1096,7 +1108,7 @@ async def _registered_record_response(
             # extension-eligible records get the capture cutoff and paced retries.
             if can_defer:
                 if oldest_capture is None or time() >= coverage_recovery_park_at(None, oldest_capture):
-                    return _custody_conflict()
+                    return _custody_conflict(_ConflictBranch.RECOVERY_NOT_READY)
                 response.awaiting_recovery = True
             if expired and (
                 not sibling_allowed
@@ -1106,7 +1118,7 @@ async def _registered_record_response(
                 or any(job.get('state') != 'committed' for job in jobs)
             ):
                 # Exact replay already ran. A grant cannot turn an unready record into a receipt.
-                return _custody_conflict()
+                return _custody_conflict(_ConflictBranch.RECOVERY_NOT_READY)
             if recovery_settle_ready:
                 try:
                     held = await record_wal_handoff.handoff(
@@ -1126,7 +1138,7 @@ async def _registered_record_response(
                         if isinstance(error, BatchPrivacyBlocked):
                             return _privacy_blocked()
                         if isinstance(error, record_wal_handoff.receipts.HandoffConflict) or branch == 'wal_invalid':
-                            return _custody_conflict()
+                            return _custody_conflict(_ConflictBranch.HANDOFF_CONFLICT)
                     # Keep the coverage wait's reason/memo, but name the handoff exit
                     # (capacity/privacy/wal_invalid/write) apart from a genuine coverage
                     # miss (SCA-7276).
@@ -1313,7 +1325,7 @@ async def _answer_registered_upload(
                 if isinstance(error, BatchPrivacyBlocked):
                     return _privacy_blocked()
                 if isinstance(error, record_wal_handoff.receipts.HandoffConflict) or branch == 'wal_invalid':
-                    return _custody_conflict()
+                    return _custody_conflict(_ConflictBranch.HANDOFF_CONFLICT)
                 if replay_only:
                     return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content, path='settle')
                 # A transient storage/quota failure has no durable receipt.
@@ -1329,7 +1341,7 @@ async def _answer_registered_upload(
             # The marker can belong to a sibling WAL. Only independent proof
             # against committed units can release this copy after rollback.
             if not envelope_allowed or not jobs or any(job.get('state') != 'committed' for job in jobs):
-                return _custody_conflict()
+                return _custody_conflict(_ConflictBranch.REPLAY_NOT_READY)
             gap_fill = False
             before_coverage = None
         if held is not None:
@@ -1419,7 +1431,7 @@ async def _answer_registered_upload(
             if acked:
                 return covered_response()
         if expired:
-            return _custody_conflict()
+            return _custody_conflict(RecordUploadWait.RECORD_JOBS_MISSING)
         return await conversation_pending(RecordUploadWait.RECORD_JOBS_MISSING, uid, conversation_id)
     if (
         coverage_key is not None
