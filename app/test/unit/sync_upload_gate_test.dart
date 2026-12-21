@@ -495,6 +495,37 @@ void main() {
     );
   });
 
+  test('only a typed retain-local 409 parks the refused WAL across account changes', () async {
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveString('uid', 'first');
+    var now = DateTime.utc(2026, 12, 1);
+    final waits = RecordingWaitDeferrals(() => now, persist: true);
+    final gate = SyncUploadGate(
+      limiter: limiter,
+      recordingWaits: waits,
+      fairUseStatusLoader: () async => null,
+      uploader: (files,
+          {onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation}) async {
+        throw const SyncUploadHttpException(409, 'Conflict', reasonCode: 'retain_local_audio');
+      },
+    );
+    await expectLater(gate.upload([File('park.bin')]), throwsA(isA<SyncUploadHttpException>()));
+    now = now.add(const Duration(days: 10));
+    await prefs.saveString('uid', 'second');
+    expect(waits.isWaiting('wal:park.bin'), isFalse);
+    await waits.defer({'wal:other.bin'}, 30);
+    await prefs.saveString('uid', 'first');
+    await expectLater(gate.upload([File('park.bin')]), throwsA(isA<SyncRecordingWaitException>()));
+    expect(waits.isWaiting('wal:other.bin'), isFalse);
+  });
+
   test('an unscoped 503 with Retry-After still pauses the account', () async {
     final gate = failingGate(const SyncUploadHttpException(
       503,

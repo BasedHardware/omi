@@ -1340,7 +1340,7 @@ void main() {
       answer = () => recordWait;
     });
 
-    test('the first three answers keep the 30 minute retry, the fourth waits six hours', () async {
+    test('the first three answers double from 30 minutes, the fourth waits six hours', () async {
       final sync = ledger();
       final copy = await seed(sync);
       final start = now;
@@ -1353,13 +1353,13 @@ void main() {
         expect(copy.status, WalStatus.miss);
         if (answers < 4) {
           expect(copy.recordWaitUntil, 0);
-          now = now.add(const Duration(minutes: 29, seconds: 59));
+          now = now.add(Duration(minutes: 30 << (answers - 1), seconds: -1));
           await sync.syncAll();
           expect(posts, hasLength(answers), reason: 'the server wait still holds');
           now = now.add(const Duration(seconds: 1));
         }
       }
-      expect(now, start.add(const Duration(minutes: 90)));
+      expect(now, start.add(const Duration(minutes: 210)));
 
       now = now.add(const Duration(minutes: 31));
       await sync.syncAll();
@@ -1385,19 +1385,36 @@ void main() {
       await seed(sync);
       for (var i = 0; i < 4; i++) {
         await sync.syncAll();
-        now = now.add(const Duration(minutes: 30));
+        now = now.add(Duration(minutes: 30 << i));
       }
       expect(posts, hasLength(4));
 
       final restarted = ledger()..testWals = await WalFileManager.loadWals();
       final restored = restarted.testWals.single;
       expect(restored.recordWaitLongAnswers, 4);
-      now = now.add(const Duration(hours: 2));
+      now = now.add(const Duration(hours: 1));
       await restarted.syncAll();
       expect(posts, hasLength(4));
 
       await expectLater(restarted.syncWal(wal: restored), throwsA(isA<SyncUploadHttpException>()));
       expect(posts, hasLength(5));
+    });
+
+    test('repeated bare 503s park only refused files across restart without acknowledging or deleting', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      answer = () => const SyncUploadHttpException(503, 'unavailable');
+      await sync.syncAll();
+      now = now.add(const Duration(hours: 72));
+      await sync.syncAll();
+      expect(posts, hasLength(2));
+      now = now.add(const Duration(days: 7));
+      final restarted = ledger()..testWals = await WalFileManager.loadWals();
+      await restarted.syncAll();
+      expect(posts, hasLength(2));
+      expect(restarted.testWals.single.status, WalStatus.miss);
+      expect(copy.jobId, isNull);
+      expect(await File('${tempDir.path}/copy.bin').readAsBytes(), [1, 0, 0, 0, 42]);
     });
 
     test('a short server hint never starts the long wait', () async {
@@ -1407,7 +1424,7 @@ void main() {
       final copy = await seed(sync);
       for (var i = 0; i < 6; i++) {
         await sync.syncAll();
-        now = now.add(const Duration(minutes: 6));
+        now = now.add(const Duration(minutes: 11));
       }
       expect(posts, hasLength(6));
       expect(copy.recordWaitCopy, isTrue);
@@ -1445,7 +1462,7 @@ void main() {
       final copy = await seed(sync);
       for (var i = 0; i < 4; i++) {
         await sync.syncAll();
-        now = now.add(const Duration(minutes: 30));
+        now = now.add(Duration(minutes: 30 << i));
       }
       expect(posts, hasLength(4));
       expect(copy.recordWaitHolds(now.millisecondsSinceEpoch ~/ 1000), isTrue);
@@ -1469,7 +1486,7 @@ void main() {
       final copy = await seed(sync);
       for (var i = 0; i < 3; i++) {
         await sync.syncAll();
-        now = now.add(const Duration(minutes: 30));
+        now = now.add(Duration(minutes: 30 << i));
       }
       expect(copy.recordWaitLongAnswers, 3);
 
