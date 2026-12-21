@@ -293,8 +293,9 @@ def check_record_route(root, errors):
     services = document.get("overlay", {}).get("cloud_run", {}).get("services", {})
     for service, config in services.items():
         env = config.get("env", {})
-        if env.get("GO_BATCH_RECORD_WAL_ROUTE", {}).get("value") == "on" and (
-            env.get("GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED", {}).get("value") != "true"
+        settlement = str(env.get("GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED", {}).get("value", "")).strip().lower()
+        if str(env.get("GO_BATCH_RECORD_WAL_ROUTE", {}).get("value", "")).strip().lower() == "on" and (
+            settlement not in {"1", "true", "yes", "on"}
         ):
             errors.append(f"{overlay}: {service} must enable GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED "
                           "before routing Record WAL (#29267)")
