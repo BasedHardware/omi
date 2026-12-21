@@ -687,7 +687,17 @@ authentication, revocation, rate limits, activity and execution.
 The chart and binary require `APID_MCP_FALLBACK_ORIGIN` to match the pinned
 HTTPS origin of backend-integration. A fresh direct connection avoids the
 public URL map. Forward the original body and caller credential once, stream
-SSE responses and refuse redirects. The request budget is 28 seconds.
+SSE responses and refuse redirects. Native reads retain their 24-second
+handler deadline. Python fallback retains the 120-second HTTP budget, including
+time spent reading the request. For example, `create_memories` can take 45 seconds.
+
+Release must confirm or raise the apid load-balancer backend timeout before
+sending any POST traffic. Read `timeoutSec` from the global backend service
+`custom-domains-api-omi-me-apid-49a4-be` and pass the observed value to
+`wave_plan.py plan --apid-timeout-seconds SECONDS` at every forward step.
+A missing value or anything below 130 seconds (120 seconds plus 10 seconds
+for response writes) blocks the step. Rollback to zero needs no observation.
+
 `apid_mcp_post_dispatch_total` counts one decision per POST by destination,
 known tool or protocol method, and reason. A mixed batch reports its first
 fallback reason. These counts include requests later denied at admission.

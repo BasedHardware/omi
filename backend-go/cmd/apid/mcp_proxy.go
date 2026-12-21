@@ -75,12 +75,6 @@ func integrationProxy(transport http.RoundTripper) http.Handler {
 			p.Out.Header.Del("X-Serverless-Authorization")
 			p.Out.Header.Del("Te")
 		},
-		ModifyResponse: func(r *http.Response) error {
-			if r.StatusCode == http.StatusSwitchingProtocols || r.StatusCode >= 300 && r.StatusCode < 400 {
-				return errors.New("unexpected MCP upstream redirect or upgrade")
-			}
-			return nil
-		},
 		ErrorLog: slog.NewLogLogger(slog.DiscardHandler, slog.LevelError),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
 			status := http.StatusBadGateway
@@ -95,13 +89,21 @@ func integrationProxy(transport http.RoundTripper) http.Handler {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		// Let the incumbent supply CORS once for the proxied response.
-		for key := range w.Header() {
-			if strings.HasPrefix(key, "Access-Control-") {
-				w.Header().Del(key)
+		// Keep apix CORS on local errors. Only replace it once an upstream
+		// response is accepted. The callback closes over this request's writer.
+		forward := *proxy
+		forward.ModifyResponse = func(resp *http.Response) error {
+			if resp.StatusCode == http.StatusSwitchingProtocols || resp.StatusCode >= 300 && resp.StatusCode < 400 {
+				return errors.New("unexpected MCP upstream redirect or upgrade")
 			}
+			for key := range w.Header() {
+				if strings.HasPrefix(key, "Access-Control-") {
+					w.Header().Del(key)
+				}
+			}
+			return nil
 		}
-		proxy.ServeHTTP(w, r)
+		forward.ServeHTTP(w, r)
 	})
 }
 

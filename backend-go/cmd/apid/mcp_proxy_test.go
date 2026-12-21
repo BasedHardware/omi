@@ -62,8 +62,8 @@ func TestMCPPostOneAdmission(t *testing.T) {
 		if err != nil || r.Header.Get("Authorization") != "Bearer "+f.oauth || string(raw) != mixedMCPBatch && string(raw) != mcpMutation && !bytes.Contains(raw, []byte("private-name")) {
 			t.Fatal("changed credential or request")
 		}
-		if until, ok := r.Context().Deadline(); !ok || time.Until(until) > 28*time.Second {
-			t.Fatal("unbounded fallback")
+		if until, ok := r.Context().Deadline(); !ok || time.Until(until) > 120*time.Second || time.Until(until) < 115*time.Second {
+			t.Fatal("fallback lost the incumbent HTTP budget")
 		}
 		if sent > 1 {
 			return incumbentReply(401, "revoked"), nil
@@ -170,7 +170,11 @@ func TestMCPPostNoReplay(t *testing.T) {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/mcp", strings.NewReader(mcpMutation))
 		req.Header.Set("Idempotency-Key", "opaque")
 		rec := httptest.NewRecorder()
+		rec.Header().Set("Access-Control-Allow-Origin", "https://allowed.example")
 		handler.ServeHTTP(rec, req)
+		if code != 503 && rec.Header().Get("Access-Control-Allow-Origin") != "https://allowed.example" {
+			t.Fatal("lost CORS on a local error", code)
+		}
 		if attempts != 1 || rec.Header().Get("Location") != "" || code == 503 && rec.Code != 503 || code != 503 && (rec.Code != 502 || rec.Body.Len() != 0) {
 			t.Fatal(code, attempts, rec.Code, rec.Body.String())
 		}

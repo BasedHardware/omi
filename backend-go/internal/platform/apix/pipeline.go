@@ -155,15 +155,12 @@ func (x *exchange) run(request context.Context) {
 	}
 	// The deadline is armed before anything that can wait, so it bounds the body read,
 	// authentication, the gate, the fences and the limiter as well as the handler.
-	timeout, grace := x.m.timeout, writeGrace
 	split := x.s.cfg.MCPFallback != nil && x.m.unit == "mcp-hosted" && x.m.route.Method == http.MethodPost && (x.m.route.Pattern == "/v1/mcp" || x.m.route.Pattern == "/v1/mcp/sse")
-	if split {
-		// Include body, authentication and streaming in the 30s LB budget.
-		timeout, grace = min(timeout, 28*time.Second), time.Second
-	}
-	ctx, cancel := context.WithTimeout(request, timeout)
+	// The incumbent can spend 45s on one mutation. Preserve the 120s
+	// request budget for fallback. Native reads have a shorter RPC deadline.
+	ctx, cancel := context.WithTimeout(request, x.m.timeout)
 	defer cancel()
-	x.connectionDeadline(ctx, grace)
+	x.connectionDeadline(ctx, writeGrace)
 
 	if policy.StreamUpload {
 		x.upload(ctx)

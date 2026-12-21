@@ -345,7 +345,7 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
     st = wave_plan.stages(wave_plan.wave(name))  # receipts-wait has its own stages
     for before, after in zip(st, st[1:]):
         snap = apply(snap, wave_plan.plan(snap, name, before, after,
-                                          apid_manifest=upload_manifest() if name == "sync-upload" else None))
+                                          apid_timeout_seconds=130, apid_manifest=upload_manifest() if name == "sync-upload" else None))
         assert wave_plan.current_weight(snap, name) == after
         assert apply(snap, wave_plan.plan(snap, name, after, 0))["pathMatchers"] == start["pathMatchers"]
     w = wave_plan.wave(name)
@@ -497,7 +497,7 @@ def test_every_stage_and_inverse_keeps_every_test_true():
         st = wave_plan.stages(wave_plan.wave(name))
         for before, after in zip(st, st[1:]):
             snap = apply(snap, wave_plan.plan(snap, name, before, after,
-                                              apid_manifest=upload_manifest() if name == "sync-upload" else None))
+                                              apid_timeout_seconds=130, apid_manifest=upload_manifest() if name == "sync-upload" else None))
             assert_tests_hold(snap)
             assert_tests_hold(apply(snap, wave_plan.plan(snap, name, after, 0)))
             seen += 2
@@ -1138,7 +1138,12 @@ def test_mcp_read_post_routes_plain_and_annotated_calls_and_rolls_back_independe
     assert len(wave["routes"]) == 2
     assert any(e["name"] == e["key"] == "MEMORY_V3_CURSOR_SECRET" for e in wave["secretEnv"])
     probes = apply(start, wave_plan.plan(start, "mcp-hosted", 0, 10))
-    snap = apply(probes, wave_plan.plan(probes, name, 0, 10))
+    for seconds in (None, 30, 129):
+        with pytest.raises(ValueError, match="--apid-timeout-seconds"):
+            wave_plan.plan(probes, name, 0, 10, apid_timeout_seconds=seconds)
+    snap = apply(probes, wave_plan.plan(probes, name, 0, 10, apid_timeout_seconds=130))
+    with pytest.raises(ValueError, match="--apid-timeout-seconds"):
+        wave_plan.plan(snap, name, 10, 100)
     assert wave_plan.current_weight(snap, name) == 10
     assert wave_plan.current_weight(snap, "mcp-hosted") == 10
     for path in ("/v1/mcp", "/v1/mcp/sse"):

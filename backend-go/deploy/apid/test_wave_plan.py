@@ -404,7 +404,7 @@ def test_waves_stage_independently(tmp_path):
     for name in set(NAMES) - set(PATH_NAMES):
         assert wave_plan.current_weight(live, name) == 0
         with pytest.raises(ValueError, match="cannot express"):
-            wave_plan.plan(live, name, 0, 10, apid_manifest=upload if name == "sync-upload" else None)
+            wave_plan.plan(live, name, 0, 10, apid_timeout_seconds=130, apid_manifest=upload if name == "sync-upload" else None)
 
 
 def test_weighted_wave_rule_splits_between_incumbent_and_apid():
