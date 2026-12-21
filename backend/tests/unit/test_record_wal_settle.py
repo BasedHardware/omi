@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from config import batch_pipeline_record_wal_handoff as config
+from database import recording_sessions
 from database import record_wal_capacity as capacity
 from database import record_wal_handoff as database
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -318,8 +319,6 @@ async def test_expired_lost_ack_replays_only_the_exact_receipt_with_settlement_o
 
 
 async def test_expired_receipt_follows_the_bound_session_after_resume(world, monkeypatch):
-    from database import recording_sessions
-
     bind = recording_sessions.create_or_get_recording_session
     bind(UID, 'original', ROW_PATH[-1], firestore_client=world.client)
     original = await world.upload(recording_session_id='original')

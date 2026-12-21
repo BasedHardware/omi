@@ -891,12 +891,18 @@ async def _registered_record_response(
     positioned = record_wal_duplicate.has_positions(claims)
     if positioned:
         capture_claims = record_wal_duplicate.legacy_claims(claims, len(paths))
-    if RECEIPT_FIELD in prior:
+
+    async def replay_receipt(original_claims=claims):
+        # Validate the original request against the durable receipt, including
+        # its owner, privacy generation, terminal witness and file identities.
         try:
-            status = await record_wal_duplicate.replay(*proof_args, claims)
+            status = await record_wal_duplicate.replay(*proof_args, original_claims)
         except Exception:
             return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
         return start_response(status) if status else _pending(RecordUploadWait.RECEIPT_STATUS_MISSING, content)
+
+    if RECEIPT_FIELD in prior:
+        return await replay_receipt()
     # Authorize against the same resolved target used for the read and handoff.
     coverage_recovery = (
         coverage_recovery_handle is not None
@@ -967,6 +973,7 @@ async def _registered_record_response(
         coalesced=coalesced,
         expired=expired,
         gap_fill=replay_pin is None,
+        replay_receipt=replay_receipt,
     )
     if replay_pin is not None and response.status_code == 503:
         go_session_intake.count_record_refusal(OWNER)
@@ -1077,6 +1084,7 @@ async def _answer_registered_upload(
     coalesced=False,
     expired=False,
     gap_fill=True,
+    replay_receipt=None,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
@@ -1288,7 +1296,8 @@ async def _answer_registered_upload(
                 uid, conversation_id, content, coverage_key, identity, memo='miss' if coverage_key else 'off'
             )
 
-        def alias(tx):
+        def alias(tx) -> bool | None:
+            """True publishes the alias, False conflicts, None preserves a concurrent receipt."""
             if not record_wal_handoff.receipts.python_owns_recording(tx, uid, content, content_id):
                 return False
             current = tx.get('content', f'{uid}/{content_id}')
@@ -1296,11 +1305,12 @@ async def _answer_registered_upload(
             tx.check_privacy(uid, (conversation_id,))
             if original.get('dispatch_protocol') != 'batch_v1' or original.get('job_id') != 'bp_' + content:
                 return False
-            if RECEIPT_FIELD in current:
-                # A concurrent settlement owns this alias. Retry reads its receipt.
-                return False
             if current and current.get('job_id') != original.get('job_id'):
                 return False
+            if RECEIPT_FIELD in current:
+                # Another request settled this job after the initial read.
+                # Never overwrite its receipt or trust the alias alone.
+                return None
             tx.put(
                 'content',
                 f'{uid}/{content_id}',
@@ -1313,7 +1323,10 @@ async def _answer_registered_upload(
             return True
 
         failure_reason = RecordUploadWait.ALIAS_WRITE_FAILED
-        if not await run_blocking(db_executor, store.run, alias):
+        published = await run_blocking(db_executor, store.run, alias)
+        if published is None and expired and replay_receipt is not None:
+            return await replay_receipt()
+        if not published:
             return _pending(RecordUploadWait.ALIAS_CONFLICT, content)
         failure_reason = RecordUploadWait.RECEIPT_STATUS_READ_FAILED
         status = await run_blocking(db_executor, durable_status, store, uid, 'bp_' + content)
