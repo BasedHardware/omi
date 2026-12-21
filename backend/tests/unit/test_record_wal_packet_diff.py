@@ -1114,7 +1114,9 @@ def test_check_time_derivation_rejects_non_manifest_and_chunks_only_and_enforces
         ).state
         == 'matched'
     )
-    # enforce=True still rejects chunks/-only jobs as not_attested.
+    # enforce=True now also matches a chunks/-only committed OMIRECORD1 record: the derived
+    # chunk_window carries the same AAD-authenticated custody as a raw-live slice, and 91.8%
+    # of live prod intakes reference only chunks/ (SCA-9435 F1).
     assert (
         pd.verdict(
             [str(wal_path)],
@@ -1128,7 +1130,7 @@ def test_check_time_derivation_rejects_non_manifest_and_chunks_only_and_enforces
             jobs=[chunks_only],
             artifacts=artifacts,
         ).state
-        == 'not_attested'
+        == 'matched'
     )
 
     # Mixed chunks/ + raw-live/ -> merges both admitted windows/slices cleanly.
@@ -1611,7 +1613,8 @@ def test_shadow_chunks_windows_matched_partial_unmatched_and_mixed_zero_chunk_re
         == 'matched'
     )
 
-    # 5. enforce=True MUST still return not_attested for chunks/ jobs and MUST reject chunk_window in attestation.
+    # 5. enforce=True derives the same chunk_window slices shadow does and matches a committed
+    # chunks/-only record (SCA-9435 F1: 91.8% of live prod intakes only reference chunks/).
     assert (
         pd.verdict(
             [str(wal_matched)],
@@ -1625,7 +1628,7 @@ def test_shadow_chunks_windows_matched_partial_unmatched_and_mixed_zero_chunk_re
             jobs=[job_matched],
             artifacts=artifacts,
         ).state
-        == 'not_attested'
+        == 'matched'
     )
     derived_chunk_slices = pd._derive_slices(uid, cid, 7, _closed_row(), [job_matched], artifacts, archive.name, budget)
     assert derived_chunk_slices and derived_chunk_slices[0]['kind'] == 'chunk_window'
@@ -1641,7 +1644,130 @@ def test_shadow_chunks_windows_matched_partial_unmatched_and_mixed_zero_chunk_re
             enforce=True,
             attestation={'slices': derived_chunk_slices},
         ).state
-        == 'check_failed'
+        == 'matched'
+    )
+
+
+def test_enforce_mode_chunks_window_rejects_tampered_uncommitted_overlap_bad_bucket_refs(monkeypatch, tmp_path):
+    """SCA-9435 F1: enforce=True derives the same chunk_window slices shadow does, so the
+    rejection contract must hold identically for chunks/ refs — a tampered OMIRECORD1 manifest,
+    an uncommitted or overlap-masked job, and an out-of-allowlist bucket all fail closed as
+    not_attested, exactly as they do for raw-live/ refs.
+    """
+    uid, cid = 'u1', 'c1'
+    archive = _MemoryBucket('omi-private-cloud-sync')
+    staging = _MemoryBucket('omi-staging-test')
+    artifacts = _artifact_store(staging, generation=7)
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(pd, 'private_archive_bucket', lambda: archive.name)
+    monkeypatch.setattr(pd, 'derived_audio_bucket', lambda: 'omi-derived-audio')
+    monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, _closed_row()))
+
+    payloads = [bytes((0xF8, i + 1)) for i in range(8)]
+    _add_live_opus_pack(archive, uid, cid, 'pack1', payloads, 1000.0)
+    wal_path = tmp_path / 'audio_omi_opus_16000_1_fs320_1000.bin'
+    wal_path.write_bytes(_make_opus_pack_bytes(payloads))
+    budget = pd.ArtifactReadBudget(float('inf'), pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS)
+
+    def chunk_ref(**patch):
+        base = {
+            'bucket': archive.name,
+            'path': f'chunks/{uid}/{cid}/1000.000.opus.enc',
+            'generation': 1,
+            'start_frame': 0,
+            'frames': 8 * 320,
+            'sample_rate': 16000,
+        }
+        return base | patch
+
+    # Baseline: a committed chunks/ record matches under enforce.
+    baseline = _stage_record_job(artifacts, uid, cid, 's-ok', 1000.0, 0.16, [chunk_ref()])
+    assert (
+        pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            budget,
+            enforce=True,
+            jobs=[baseline],
+            artifacts=artifacts,
+        ).state
+        == 'matched'
+    )
+
+    # Uncommitted job -> not_attested.
+    uncommitted = {**baseline, 'state': 'provider_pending'}
+    assert (
+        pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            budget,
+            enforce=True,
+            jobs=[uncommitted],
+            artifacts=artifacts,
+        ).state
+        == 'not_attested'
+    )
+
+    # Overlap-masked job -> not_attested (never even enters derivation).
+    overlap_masked = {**baseline, 'live_receipt_overlap_samples': [0, 320]}
+    assert (
+        pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            budget,
+            enforce=True,
+            jobs=[overlap_masked],
+            artifacts=artifacts,
+        ).state
+        == 'not_attested'
+    )
+
+    # Bad bucket (outside {private_archive_bucket(), derived_audio_bucket()}) -> not_attested.
+    bad_bucket = _stage_record_job(artifacts, uid, cid, 's-bad-bucket', 1000.0, 0.16, [chunk_ref(bucket='evil-bucket')])
+    assert (
+        pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            budget,
+            enforce=True,
+            jobs=[bad_bucket],
+            artifacts=artifacts,
+        ).state
+        == 'not_attested'
+    )
+
+    # Tampered OMIRECORD1 manifest (non-manifest magic) -> not_attested.
+    tampered = _stage_record_job(artifacts, uid, cid, 's-tamper', 1000.0, 0.16, [chunk_ref()], magic=b'RIFF')
+    assert (
+        pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            budget,
+            enforce=True,
+            jobs=[tampered],
+            artifacts=artifacts,
+        ).state
+        == 'not_attested'
     )
 
 

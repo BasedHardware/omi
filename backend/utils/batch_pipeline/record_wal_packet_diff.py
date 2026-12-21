@@ -259,9 +259,13 @@ def _derive_slices(
 
     Equivalent in custody authority to ``wal_duplicate_source_v1`` for ``raw-live/`` slices
     (and stricter on ``state == 'committed'`` and ``live_receipt_overlap_samples`` exclusion).
-    In shadow mode (``allow_chunk_windows=True``), also derives 48 kHz capture-time windows
-    from ``chunks/`` refs using the AAD-authenticated ``capture_at``, ``start_frame``, and ``frames``
-    without reading any ``chunks/`` GCS objects.
+    With ``allow_chunk_windows=True`` (the verdict() default for both shadow and enforce), also
+    derives 48 kHz capture-time windows from ``chunks/`` refs using the AAD-authenticated
+    ``capture_at``, ``start_frame``, and ``frames`` without reading any ``chunks/`` GCS objects:
+    the admitted bytes are the same committed OMIRECORD1 manifests that admit ``raw-live/``
+    refs, and ``91.8%`` of live prod intakes carry only ``chunks/`` refs. ``record_wal_duplicate``
+    keeps ``allow_chunk_windows=False`` because its whole-bundle proof matches the per-packet
+    offset table on ``raw-live/`` objects, not a capture-time window.
     """
     if (
         row.get('record_audio_closed') is not True
@@ -383,12 +387,14 @@ def verdict(
     Uses ``attestation['slices']`` when present. When absent, derives admitted slices at check
     time from committed record jobs' AAD-authenticated ``OMIRECORD1`` manifests; coalesced
     intakes still require explicit attestation because their source union is not reconstructable
-    here. ``enforce=True`` derives only ``raw-live/`` slices (``allow_chunk_windows=False``),
-    which have the same AAD-authenticated custody authority as an intake-time attestation;
-    shadow additionally derives 48 kHz ``chunk_window`` slices for counting. Any uncommitted
-    job, privacy-generation mismatch, overlap-masked job, tampered/non-manifest staged blob or
-    zero derived slices fails closed as ``not_attested``, so audio the record trimmed, masked
-    or never admitted is never released.
+    here. Both shadow and enforce derive the same ``raw-live/`` slices and 48 kHz
+    ``chunk_window`` slices from the AAD-authenticated ``capture_at``/``start_frame``/``frames``
+    on each ref — the same custody authority as an intake-time attestation and the only source
+    admitted by ``91.8%`` of live prod intakes. Any uncommitted job, privacy-generation
+    mismatch, overlap-masked job, coalesced intake, tampered/non-manifest staged blob, invalid
+    chunk bounds/sample rate or chunk ref outside ``{private_archive_bucket, derived_audio_bucket}``
+    fails closed as ``not_attested``, so audio the record trimmed, masked or never admitted is
+    never released.
     """
     slices = (attestation or {}).get('slices')
     has_attested = isinstance(slices, list) and bool(slices)
@@ -413,7 +419,7 @@ def verdict(
                 artifacts,
                 private_archive_bucket(),
                 budget,
-                allow_chunk_windows=not enforce,
+                allow_chunk_windows=True,
             )
             if not slices:
                 return PacketDiff('not_attested')
@@ -431,7 +437,7 @@ def verdict(
             files,
             runs,
             budget.timeout,
-            admitted_positions(slices, ordered, budget, allow_chunk_windows=not enforce),
+            admitted_positions(slices, ordered, budget, allow_chunk_windows=True),
         )
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
@@ -631,8 +637,8 @@ async def evaluate(
             sync_executor, verdict, paths, uid, cid, source, device, store, budget, mode == 'enforce', attestation
         )
     else:
-        # Both shadow and enforce may derive slices from committed jobs; enforce stays within
-        # the raw-live AAD-authenticated slice set (allow_chunk_windows is False inside verdict).
+        # Both shadow and enforce may derive slices from committed jobs; both include 48 kHz
+        # chunk_window slices derived from AAD-authenticated OMIRECORD1 manifests.
         coro = run_blocking(
             sync_executor,
             verdict,
