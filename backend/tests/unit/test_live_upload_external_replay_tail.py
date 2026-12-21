@@ -314,9 +314,14 @@ async def test_gap_fill_stays_off_for_a_go_pinned_python_record(monkeypatch, ena
     client = _world(monkeypatch, rows={CANONICAL_KEY: {}})
     monkeypatch.setattr(live_upload, 'gap_fill_enabled', lambda uid: True)
     monkeypatch.setattr(record_gap_fill, 'run_gap_fill', AsyncMock(side_effect=AssertionError('gap fill')))
-    monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
+    retain = AsyncMock(side_effect=AssertionError('retain_upload admits Python custody'))
+    monkeypatch.setattr(record_lease_append, 'retain_upload', retain)
+    rearm = AsyncMock(side_effect=AssertionError('rearm_partial wakes Python partial jobs'))
+    monkeypatch.setattr(record_lease_append, 'rearm_partial', rearm)
     monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff_enabled', lambda: False)
     monkeypatch.setattr(live_upload, '_external_replay', AsyncMock(side_effect=AssertionError('Go replay')))
     response = await _replay(client)
     assert response.status_code == 503
     assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[0] == 'record_jobs_missing'
+    retain.assert_not_awaited()
+    rearm.assert_not_awaited()

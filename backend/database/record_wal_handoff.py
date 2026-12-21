@@ -420,6 +420,56 @@ def settle(client, namespace, uid, job_id, method):
     return run_transactional(client, run, transient=True)
 
 
+def abandon(client, namespace, fence):
+    """Release this request's preparing fence and capacity reservation.
+
+    Called by the handoff caller after ``commit`` raised ``HandoffConflict``:
+    a Go fence landed between routing and commit, the upload revision
+    regressed, or another writer superseded this exact-request fence. Only
+    touches rows this request still owns. An ``accepted`` bundle or a
+    reassigned fence leaves this a no-op (returns ``False``). On release the
+    freshly uploaded objects can safely be deleted by the caller.
+    """
+    uid, job_id = fence['owner_id'], fence['job_id']
+    ref = _ref(client, namespace, job_id)
+
+    @track_queue_transaction(firestore.transactional)
+    def run(tx):
+        current = ref.get(transaction=tx).to_dict() or {}
+        if current.get('state') == 'accepted':
+            return False
+        if not current or current.get('fence_token') != fence.get('fence_token'):
+            return False
+        file_rows = []
+        for entry in fence['files']:
+            file_ref = _file_ref(client, namespace, entry['file_id'])
+            data = file_ref.get(transaction=tx).to_dict() or {}
+            if data.get('kind') == FILE_KIND or data.get('receipt'):
+                # A concurrent commit landed this file; keep the row and its
+                # obligation intact.
+                return False
+            file_rows.append((file_ref, data))
+        charges = [data['quota_bytes'] for _, data in file_rows if 'quota_bytes' in data]
+        ledgers = capacity.read_ledgers(client, tx, uid) if charges else None
+        # All reads above, all writes below (including on retries).
+        if ledgers is not None:
+            capacity.write_release(tx, *ledgers, charges)
+        for file_ref, data in file_rows:
+            if 'wal_pending_since' in data:
+                stage_queue_rows(
+                    tx,
+                    'record_wal_handoff',
+                    'done',
+                    accepted_at=data.get('wal_pending_since'),
+                    disposition='abandoned',
+                )
+            tx.delete(file_ref)
+        tx.delete(ref)
+        return True
+
+    return run_transactional(client, run, transient=True)
+
+
 def settled_result():
     # Same body as the covered 200 (``batch_coverage.covered_response``): no new
     # transcript, because the record already holds this audio's transcript.

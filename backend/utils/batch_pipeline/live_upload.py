@@ -1105,9 +1105,13 @@ async def _answer_registered_upload(
         # kind of wasted work for slower delivery.
         memo_checked = True
         if await run_blocking(db_executor, cached_coverage_wait, coverage_key):
-            await rearm_partial(uid, conversation_id, row, store)
+            # The partial-run wake would admit Python custody; a Go-pinned
+            # replay-pin fall-through (gap_fill=False) stays read-only.
+            if gap_fill:
+                await rearm_partial(uid, conversation_id, row, store)
             return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
-    await retain_upload(uid, conversation_id, row, paths, store)
+    if gap_fill:
+        await retain_upload(uid, conversation_id, row, paths, store)
     if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
         status = await run_blocking(db_executor, durable_status, store, uid, prior['job_id'])
         return start_response(status) if status else _pending(RecordUploadWait.RECEIPT_STATUS_MISSING, content)

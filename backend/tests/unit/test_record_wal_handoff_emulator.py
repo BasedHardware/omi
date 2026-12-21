@@ -690,6 +690,80 @@ def _wal_paths(tmp_path, files):
 
 
 @pytest.mark.asyncio
+async def test_handoff_conflict_after_upload_releases_reservation_and_deletes_objects(world, monkeypatch, tmp_path):
+    """F1: Go fence lands between routing and receipts.commit → the handoff wrapper
+    releases this request's exact-request fence, its capacity reservation, and
+    deletes the generations it just uploaded."""
+    from config.record_audio import record_identity as rec_identity
+
+    client, namespace, uid, cid, conversation, files, _, _ = world
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
+    objects = _record_wal_storage(monkeypatch, client, tmp_path)
+    store = FirestoreStore(namespace, firestore_client=client)
+    paths = [str(p) for p in _wal_paths(tmp_path, files)]
+    record, _ = rec_identity(uid, cid)
+    # A Go-pinned owner routes the recording to the external writer, so the
+    # content-level Go fence gates python_owns_recording at commit time.
+    client.collection(namespace + '_owners').document(privacy_owner_key(uid)).set(
+        {'batch_engine': 'go', 'batch_engine_epoch': 3, 'go_batch_external': True}
+    )
+    original_commit = record_wal_handoff_flow.receipts.commit
+
+    def land_go_fence_before_commit(*args, **kwargs):
+        # Go claims the recording between the routing read and our commit.
+        store.run(lambda tx: tx.put('content', f'{uid}/{record}', GO_NATIVE_FENCE))
+        return original_commit(*args, **kwargs)
+
+    monkeypatch.setattr(record_wal_handoff_flow.receipts, 'commit', land_go_fence_before_commit)
+    with pytest.raises(handoff.HandoffConflict, match='sync owner changed'):
+        await record_wal_handoff_flow.handoff(
+            store=store,
+            uid=uid,
+            cid=cid,
+            paths=paths,
+            source='omi',
+            device='synthetic-device',
+        )
+    # Non-expiring capacity reservation released; preparing fence and file
+    # reservation rows deleted; uploaded generations cleaned up.
+    assert capacity.sample(client) == {'bytes': 0, 'files': 0}
+    assert not list(handoff.intake_collection(client, namespace).stream())
+    assert not list(objects.bucket('synthetic-wal-private').list_blobs(prefix=f'record-wal/{uid}/'))
+    assert not conversation.get().to_dict().get('record_wal_handoff_present')
+
+
+def test_abandon_leaves_an_accepted_receipt_and_its_reservation_intact(world):
+    """F1 safety: abandon is a no-op once a bundle is accepted (racing commit landed)."""
+    client, namespace, uid, _, _, _, begin, originals = world
+    fence = begin()
+    accepted = handoff.commit(client, namespace, fence, originals(fence))
+    assert accepted['state'] == 'accepted'
+    before_rows = {row.id: row.to_dict() for row in handoff.intake_collection(client, namespace).stream()}
+    before_sample = capacity.sample(client)
+    # A stale-token caller tries to abandon the accepted bundle; the guard refuses.
+    assert handoff.abandon(client, namespace, fence) is False
+    after_rows = {row.id: row.to_dict() for row in handoff.intake_collection(client, namespace).stream()}
+    assert after_rows == before_rows
+    assert capacity.sample(client) == before_sample
+    assert handoff.read_status(client, namespace, uid, accepted['job_id'])['status'] == 'processing'
+
+
+def test_abandon_refuses_when_a_newer_fence_token_owns_the_bundle(world):
+    """F1 safety: a superseded attempt cannot release the live attempt's reservation."""
+    client, namespace, uid, _, _, _, begin, _ = world
+    first = begin()
+    second = begin()
+    assert second['fence_token'] != first['fence_token']
+    before_rows = {row.id: row.to_dict() for row in handoff.intake_collection(client, namespace).stream()}
+    before_sample = capacity.sample(client)
+    assert handoff.abandon(client, namespace, first) is False
+    after_rows = {row.id: row.to_dict() for row in handoff.intake_collection(client, namespace).stream()}
+    assert after_rows == before_rows
+    assert capacity.sample(client) == before_sample
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('fence_on', ['record', 'wal'])
 async def test_go_fenced_recording_stays_on_external_replay(world, monkeypatch, fence_on):
     from config.record_audio import record_identity
