@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"sync"
 	"time"
@@ -28,13 +29,30 @@ type liveRun struct {
 	disconnected     bool
 }
 
+// Mobile sends state on connect and periodically, and a reason before
+// stop. Neither advisory changes the replay policy, closes audio or gives
+// this harness authority to finalize a recording or acknowledge custody.
+func replayAdvisory(data []byte) bool {
+	var message struct {
+		Type string `json:"type"`
+	}
+	return jsonv2.Unmarshal(data, &message) == nil &&
+		(message.Type == "client_state" || message.Type == "finalization_reason")
+}
+
 func readLive(ctx context.Context, wg *sync.WaitGroup, c *websocket.Conn, kind int) <-chan []byte {
 	out := make(chan []byte)
 	wg.Go(func() {
 		defer close(out)
 		for {
 			got, data, err := c.ReadMessage()
-			if err != nil || got != kind {
+			if err != nil {
+				return
+			}
+			if kind == websocket.BinaryMessage && got == websocket.TextMessage && replayAdvisory(data) {
+				continue
+			}
+			if got != kind {
 				return
 			}
 			select {

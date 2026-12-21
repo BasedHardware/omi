@@ -257,6 +257,8 @@ func TestLiveHandlerFinalDrain(t *testing.T) {
 				t.Fatal(err)
 			}
 			c, p := f.connect(t, batchPath)
+			state := []byte(`{"type":"client_state","foreground":true,"transcript_visible":true,"mobile_batch_capability_v1":true}`)
+			send(t, c, websocket.TextMessage, state)
 			f.wallTime.delta.Store(int64(10 * time.Second))
 			f.wallTime.tick <- f.wallTime.Now()
 			if !bytes.Contains(readReplay(t, p, websocket.TextMessage), []byte("keepalive")) {
@@ -269,6 +271,7 @@ func TestLiveHandlerFinalDrain(t *testing.T) {
 			}
 			pcm := bytes.Repeat([]byte{1, 0}, 16000)
 			send(t, c, websocket.BinaryMessage, pcm[:1])
+			send(t, c, websocket.TextMessage, state)
 			send(t, c, websocket.BinaryMessage, pcm[1:])
 			if !bytes.Equal(readReplay(t, p, websocket.BinaryMessage), pcm) {
 				t.Fatal("changed PCM")
@@ -276,6 +279,7 @@ func TestLiveHandlerFinalDrain(t *testing.T) {
 			send(t, p, websocket.TextMessage, []byte(firstWord))
 			projection(t, c, "Hello")
 			f.transcript(t, "Hello")
+			send(t, c, websocket.TextMessage, []byte(`{"type":"finalization_reason","reason":"user_stop"}`))
 			if mode == "pod" {
 				f.startDrain()
 			} else {

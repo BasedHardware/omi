@@ -10,7 +10,9 @@ The existing proxy handles unsupported requests before any claim attempt.
 After any possible claim write, a failure cannot transfer the socket to Python.
 
 The session decodes mono 16 kHz Opus or PCM16 in order and counts samples
-only after a successful mock send. Every ten seconds it renews the current
+only after a successful mock send. Mobile client state and stop reasons are
+advisory. Neither ends the socket or changes recording ownership.
+Every ten seconds the session renews the current
 unexpired lease and checks for idle provider keepalive. It uses the
 [shared fence](2026-12-21-listend-live-fence.md) on each transcript commit.
 Only the committed projection can reach the client. No flag, WAL, archive,
