@@ -120,8 +120,7 @@ async def run_shaped_chat_stream(
                     text_parts.append(text)
             calls = a.openai_tool_calls(chunks)
             if any(
-                call['name'] == 'search_conversations_tool'
-                and call['input'].get('transcript_query') is not None
+                call['name'] == 'search_conversations_tool' and call['input'].get('transcript_query') is not None
                 for call in calls
             ):
                 begin_transcript_recall(configurable)
