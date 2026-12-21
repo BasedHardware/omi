@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"runtime/debug"
@@ -310,13 +311,18 @@ func (x *exchange) serve(request context.Context, out Output) {
 // input is the handler's view: the body, and only the headers its Policy lists.
 func (x *exchange) input(body []byte) Input {
 	var query url.Values
+	var queryErr error
+	params := func() url.Values {
+		if query == nil {
+			query, queryErr = url.ParseQuery(x.r.URL.RawQuery)
+		}
+		return query
+	}
 	return Input{
-		Path: x.r.PathValue,
-		Query: func(name string) []string {
-			if query == nil {
-				query = x.r.URL.Query()
-			}
-			return query[name]
+		Path:  x.r.PathValue,
+		Query: func(name string) []string { return params()[name] },
+		QueryNames: func() ([]string, error) {
+			return slices.Collect(maps.Keys(params())), queryErr
 		},
 		Header: func(name string) string {
 			if !x.m.headers[http.CanonicalHeaderKey(name)] {

@@ -55,14 +55,14 @@ canary:
   firestoreDatabase: omi-uc1
   flagsFirestoreProject: based-hardware
   flagsFirestoreDatabase: omi-flags
-  # Load through the MCP POST wave ahead of routing (wave_plan.py values --wave mcp-read-post).
+  # Load through developer-cards ahead of routing (wave_plan.py values --wave developer-cards).
   # Loading a unit routes nothing. Only wave_plan.py plan moves URL-map
   # traffic (0 -> 10 -> 100, instant rollback 100 -> 0). Every secret is an existing
   # prod-omi-backend-secrets key; the literals match the incumbent Cloud Run services.
   allowlist: [desktop, updates, edge, entitlements, goals, insights, staged-tasks, users, action-items,
               user-content, telemetry, review, chat-sessions, conversations,
               synchttp-receipts-wait, synchttp-status-poll, user-migration, folders, memories, synchttp-upload, mcp-hosted,
-              synchttp-held-manifest]
+              synchttp-held-manifest, developer-cards]
   secretEnv:
     - {name: GITHUB_TOKEN, secret: prod-omi-backend-secrets, key: GITHUB_TOKEN}
     - {name: ADMIN_KEY, secret: prod-omi-backend-secrets, key: ADMIN_KEY}
