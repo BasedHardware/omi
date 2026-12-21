@@ -109,12 +109,15 @@ def test_timeout_and_late_worker_keep_separate_clocks(monkeypatch):
         ),
     ],
 )
-def test_session_source_uses_closed_labels(change, label):
+def test_session_source_uses_closed_labels(monkeypatch, change, label):
+    from utils.sync import go_finalization
+
+    row = {'sync_batch_session_id': 'private-value', 'transcript_segments': [{'speaker_id': 1}], **change}
+    monkeypatch.setattr(go_finalization, 'callback_source', lambda *args, **kwargs: (row, False))
     with meter.attempt() as state:
         meter.claimed({'go_session_summary': 'private-value'})
-        meter.source_profile(
-            {'sync_batch_session_id': 'private-value', 'transcript_segments': [{'speaker_id': 1}], **change}
-        )
+        source, completed, _ = go_finalization.hold_source('uid', 'cid', force=True)
+        assert source is row and not completed
         assert state.source == label
         assert 'private-value' not in repr(state)
 
