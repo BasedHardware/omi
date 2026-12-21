@@ -220,3 +220,7 @@ class PushdReleaseTest(unittest.TestCase):
         release.check_learning(env, receipt()["learning_invoker"])
         with self.assertRaises(SystemExit):
             release.check_learning(env, "changed@based-hardware.iam.gserviceaccount.com")
+
+
+if __name__ == "__main__":
+    unittest.main()
