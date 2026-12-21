@@ -204,7 +204,8 @@ abstract final class RetentionTuning {
     unawaited(AnalyticsManager().reloadFeatureFlags().catchError((Object _) => false));
   }
 
-  static Future<Object?> _storePayload() => AnalyticsManager().getFeatureFlagPayload(flag);
+  // The key is spelled out, not read from [flag], so the flag registry check finds this read.
+  static Future<Object?> _storePayload() => AnalyticsManager().getFeatureFlagPayload('mobile-retention-tuning');
 
   static void _onRefresh() => unawaited(readNow().catchError((Object _) {}));
 
