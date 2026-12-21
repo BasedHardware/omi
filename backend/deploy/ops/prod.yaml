@@ -38,7 +38,7 @@ region: us-central1
 # live_only.yaml instead; they belong in runtime_env.
 cloud_run:
   backend:
-    memory: 4Gi
+    memory: 3Gi
     env:
       # live-only, 2026-10-20 inventory
       AUDIO_MERGE_DISPATCH_MODE: cloud_tasks

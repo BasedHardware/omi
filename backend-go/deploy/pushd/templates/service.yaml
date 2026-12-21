@@ -10,6 +10,9 @@ spec:
   {{- end }}
   selector:
     {{- include "pushd.labels" . | nindent 4 }}
+    {{- if eq .Values.mode "mirror" }}
+    pushd-mirror: "true"
+    {{- end }}
   ports:
     - name: http
       port: 8080

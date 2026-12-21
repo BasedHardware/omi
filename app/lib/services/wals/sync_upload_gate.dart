@@ -118,6 +118,8 @@ class SyncUploadGate {
 
   bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
 
+  bool isFileParked(String? filePath) => _recordingWaits.isParked(RecordingWaitDeferrals.key(filePath: filePath));
+
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
     if (!_recordingWaits.hasActiveWaits) return false;
     return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
@@ -246,18 +248,15 @@ class SyncUploadGate {
       }
 
       final recordingKey = RecordingWaitDeferrals.key(recordingGroup: recordingGroup);
-      final waitKeys = {
-        if (recordingKey != null)
-          recordingKey
-        else
-          for (final file in files)
-            if (RecordingWaitDeferrals.key(filePath: file.path) case final key?) key,
+      final fileKeys = {
+        for (final file in files)
+          if (RecordingWaitDeferrals.key(filePath: file.path) case final key?) key,
       };
       final coverageRecovery = files.length == 1 && syncWalCoverageRecoveryDue(files.single.path);
-      final attemptWaitKeys = coverageRecovery
-          ? {if (RecordingWaitDeferrals.key(filePath: files.single.path) case final key?) key}
-          : waitKeys;
-      if (!coverageRecovery && waitKeys.any(_recordingWaits.isWaiting)) throw const SyncRecordingWaitException();
+      final attemptWaitKeys = {...fileKeys, if (!coverageRecovery && recordingKey != null) recordingKey};
+      if (attemptWaitKeys.any(coverageRecovery ? _recordingWaits.isParked : _recordingWaits.isWaiting)) {
+        throw const SyncRecordingWaitException();
+      }
 
       final owner = SharedPreferencesUtil().uid;
       final attemptId = _attemptIdFactory();
@@ -343,6 +342,9 @@ class SyncUploadGate {
         );
         return result;
       } on SyncRateLimitedException catch (error) {
+        if (error.statusCode == 503 && owner == SharedPreferencesUtil().uid) {
+          await _recordingWaits.defer(fileKeys, error.retryAfterSeconds);
+        }
         if (error.reasonCode == 'dispatch_hold') {
           _limiter.markDispatchHoldLimited(retryAfterSeconds: error.retryAfterSeconds);
         } else {
@@ -396,8 +398,17 @@ class SyncUploadGate {
             reason: RateLimitReason.backendBusy,
           );
         }
+        if (error is SyncUploadHttpException &&
+            owner == SharedPreferencesUtil().uid &&
+            !isRecordingScopedSyncWaitReasonCode(error.reasonCode)) {
+          if (error.statusCode == 503) {
+            await _recordingWaits.defer(fileKeys, error.retryAfterSeconds);
+          } else if (error.statusCode == 409 && error.reasonCode == 'retain_local_audio') {
+            await _recordingWaits.defer(fileKeys, null, park: true);
+          }
+        }
         if (error is SyncUploadHttpException && isRecordingScopedSyncWaitReasonCode(error.reasonCode)) {
-          if (owner == SharedPreferencesUtil().uid) {
+          if (!error.localWait && owner == SharedPreferencesUtil().uid) {
             // Install pacing under the same mutex that admits subsequent uploads.
             await _recordingWaits.defer(
               attemptWaitKeys,

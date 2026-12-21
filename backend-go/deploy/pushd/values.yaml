@@ -37,8 +37,12 @@ encryptionSecret: ""
 # set only after record seal repair lists pushd pods (C0 SERVING, its 24 h readback, the floor).
 recordProducerProofCoverage: "pusher"
 # AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED for live custody, matching the Python pusher's value.
-# pushd does not port regional raw-live, so true makes live custody refuse to start.
+# The separate pushd opt-in is required even if the Python setting is on.
 regionalRawLive: false
+regionalRawLiveOptIn: false
+regionalBucket: ""
+derivedBucket: ""
+regionalRawLivePercent: 0
 # The remaining serve-only adapters. Each live value needs mode=serve and live settings;
 # serve needs every one live. FCM's project is the Firestore project.
 devWebhooks: shadow
