@@ -11,6 +11,7 @@ backend/docs/storing-conversations.md).
 from utils.conversations import phase_shadow
 
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
+from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
@@ -345,31 +346,6 @@ def guard_match_score_size(data: dict, existing: Optional[dict] = None, path: Op
                 data[match_scores.FIELD] = firestore.DELETE_FIELD
     except Exception:
         _drop_match_scores(data)
-
-
-def _merge_owner_diagnostics(payload: dict, current: dict, path=None) -> None:
-    """Optional plaintext metadata; existing content commits must win every size/fault race."""
-    if owner_diagnostics.FIELD not in payload:
-        return
-    try:
-        value = owner_diagnostics.merge(current.get(owner_diagnostics.FIELD), payload.pop(owner_diagnostics.FIELD))
-        if value:
-            for row in value.get('live', []):
-                if row.get('scores_generated'):
-                    scores = payload.get(match_scores.FIELD, current.get(match_scores.FIELD))
-                    row['scores'] = 'present' if scores and scores is not firestore.DELETE_FIELD else 'absent'
-            value = owner_diagnostics.normalize(value)
-            candidate = {**current, **payload, owner_diagnostics.FIELD: value}
-            if (
-                document_size.estimate_firestore_document_bytes(candidate, path if isinstance(path, str) else None)
-                <= 900 * 1024
-            ):
-                payload[owner_diagnostics.FIELD] = value
-    except Exception:
-        payload.pop(owner_diagnostics.FIELD, None)
-        record_fallback(
-            component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
-        )
 
 
 def update_owner_recognition_diagnostics(
