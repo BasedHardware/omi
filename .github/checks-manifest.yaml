@@ -266,6 +266,11 @@ checks:
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
     lanes: ["local", "ci"]
     reason: "#19941/#20113: undeclared serving queries fail in production; advisory Backend unit suite can be merged over. Run only the selector-owned hermetic guard so the exact offending main SHA cannot acquire Release Eligibility proof. @firestore-index-guard reuses the serving inventory and guard inputs instead of a second path list"
+  - id: traffic-predicates
+    command: ["python3", "scripts/test_check_traffic_predicates.py"]
+    triggers: ["scripts/check_traffic_predicates.py", "scripts/test_check_traffic_predicates.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "K-087 (#29406) routed zero sync uploads. Run declared predicates against the measured 24h shape and verify the excluded route fails."
   - id: feature-flag-registry
     command: ["python3", "scripts/check_feature_flag_registry.py"]
     triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/render_feature_flag_registry.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", "backend/docs/feature-flag-registry.md", "backend/**/*.py", "llm_gateway/**/*.py", "backend-go/**/*.go", "backend/deploy/runtime_env/**", "backend/charts/**", ".github/actions/**/action.yml", ".github/workflows/*prod*.y*ml", "desktop/macos/Desktop/Sources/**/*.swift", "app/lib/**/*.dart", "web/**/*.ts", "web/**/*.tsx", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
