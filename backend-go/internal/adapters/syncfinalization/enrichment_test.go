@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
@@ -60,12 +62,8 @@ func TestEnrichmentClaimBoundaries(t *testing.T) {
 			g := live
 			claim := finalization.Claim{Epoch: 1, Intent: finalization.Intent{Ref: ref, Revision: 1, JobID: job, Trigger: rules.SyncUpdate}}
 			row := finalization.Conversation{JobID: job, Revision: 1, SyncRevision: 2}
-			e := TextEvidence{Ref: ref, SyncRevision: 2, Profile: TextProfile, Words: 2, ResponseLanguage: "en", Timezone: "UTC", StartedAt: time.Unix(1, 0), Context: "test"}
-			resolved := false
-			resolve := TextNotes(func(context.Context, queue.Guarded, finalization.Claim, finalization.Conversation) (TextEvidence, error) {
-				resolved = true
-				return e, nil
-			})
+			row.Transcript = []json.RawMessage{json.RawMessage(`{"id":"s","text":"hello","speaker_id":1}`)}
+			e := TextNotes{Ref: ref, SyncRevision: 2, Profile: TextProfile, Clock: clock.System{}, Language: "en", ResponseLanguage: "en", Timezone: "UTC", StartedAt: time.Unix(1, 0)}
 			want := finalization.ErrInvalid
 			switch name {
 			case "no_guard":
@@ -99,22 +97,112 @@ func TestEnrichmentClaimBoundaries(t *testing.T) {
 			case "unsupported_profile":
 				e.Profile = "packet-v2"
 			case "agent":
-				e.Words = 1500
+				row.Transcript[0] = json.RawMessage(`{"id":"s","speaker_id":1,"text":"` + strings.Repeat("word ", 1500) + `"}`)
 			case "empty":
-				e.Context = "FULL TRANSCRIPT\n "
+				row.Transcript = nil
 			case "actions":
-				if _, err := resolve.ValidateActions(ctx, g, claim, row, []json.RawMessage{json.RawMessage("{}")}); !errors.Is(err, want) {
+				if _, err := e.ValidateActions(ctx, g, claim, row, []json.RawMessage{json.RawMessage(`{"description":"wake","reminder_intent":{}}`)}); !errors.Is(err, want) {
 					t.Fatal("unvalidated action accepted")
 				}
 				return
 			}
-			plan, err := resolve.PrepareNotes(ctx, g, claim, row)
+			plan, err := e.PrepareNotes(ctx, g, claim, row)
 			if !errors.Is(err, want) || len(plan.Messages) != 0 {
 				t.Fatalf("unsupported input produced a plan or wrong error: %v", err)
 			}
-			if resolved && name != "other_source" && name != "stale_evidence" && name != "unsupported_profile" && name != "agent" && name != "empty" {
-				t.Fatal("read evidence before validating claim")
+		})
+	}
+}
+
+func TestEnrichmentResolvedPythonParity(t *testing.T) {
+	var fixture struct {
+		Now   time.Time         `json:"now"`
+		Raw   []json.RawMessage `json:"raw"`
+		Cases map[string]struct {
+			Segments []json.RawMessage `json:"segments"`
+			Started  time.Time         `json:"started_at"`
+			Timezone string            `json:"timezone"`
+			Owner    string            `json:"owner"`
+			Language string            `json:"language"`
+			User     string            `json:"user"`
+			Words    int               `json:"words"`
+			Actions  []map[string]any  `json:"actions"`
+		} `json:"cases"`
+	}
+	data, err := os.ReadFile("testdata/enrichment_source.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &fixture); err != nil || len(fixture.Cases) != 3 {
+		t.Fatalf("oracle: %v", err)
+	}
+	ref := finalization.Ref{Owner: "owner", ID: "conversation"}
+	job := finalization.JobID(ref, 1)
+	g := queuetest.Guarded(t, ref.Owner, job)
+	claim := finalization.Claim{Epoch: 1, Intent: finalization.Intent{Ref: ref, Revision: 1, JobID: job, Trigger: rules.SyncUpdate}}
+	for name, c := range fixture.Cases {
+		t.Run(name, func(t *testing.T) {
+			row := finalization.Conversation{JobID: job, Revision: 1, SyncRevision: 2, Transcript: c.Segments}
+			n := TextNotes{Profile: TextProfile, Ref: ref, SyncRevision: 2, Clock: clock.Fixed{T: fixture.Now},
+				StartedAt: c.Started, Timezone: c.Timezone, ProfileName: c.Owner, Language: c.Language, ResponseLanguage: c.Language}
+			e, _, err := n.resolve(row.Transcript)
+			if err != nil || e.Words != c.Words {
+				t.Fatalf("word count %d != %d, %v", e.Words, c.Words, err)
+			}
+			plan, err := n.PrepareNotes(t.Context(), g, claim, row)
+			if err != nil || len(plan.Messages) != 2 || plan.Messages[1].Text != c.User {
+				t.Fatalf("prefix mismatch: %v", err)
+			}
+			actions, err := n.ValidateActions(t.Context(), g, claim, row, fixture.Raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(actions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := json.Marshal(c.Actions)
+			if err != nil || string(want) != string(encoded) {
+				t.Fatalf("actions mismatch: %s, %v", encoded, err)
+			}
+			n.SyncRevision++
+			if _, err = n.ValidateActions(t.Context(), g, claim, row, fixture.Raw); !errors.Is(err, finalization.ErrSourceChanged) {
+				t.Fatal("accepted stale action evidence")
 			}
 		})
+	}
+}
+
+func TestEnrichmentRejectsUnsupportedEvidence(t *testing.T) {
+	n := TextNotes{Timezone: "UTC", Language: "en"}
+	first := json.RawMessage(`{"id":"a","speaker_id":1,"text":"one"}`)
+	for _, v := range []string{
+		`{"id":"a","speaker_id":2,"text":"duplicate"}`,
+		`{"id":"b","speaker_id":1,"text":"two","speaker_id_scope":"other"}`,
+		`{"id":"b","speaker_id":1,"text":"two","is_user":true}`,
+		`{"id":"b","speaker_id":1,"text":"two","person_id":"named"}`,
+		`{"id":"b","text":"two"}`,
+	} {
+		if _, _, err := n.resolve([]json.RawMessage{first, json.RawMessage(v)}); !errors.Is(err, finalization.ErrInvalid) {
+			t.Fatal("accepted unsupported evidence")
+		}
+	}
+}
+
+func TestEnrichmentLocalDueFold(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ZoneInfo.replace(tzinfo=zone) chooses the earlier offset in both cases.
+	for local, utc := range map[string]string{
+		"2026-03-08T02:30:00": "2026-03-08T07:30:00Z",
+		"2026-03-08T03:30:00": "2026-03-08T07:30:00Z",
+		"2026-11-01T01:30:00": "2026-11-01T05:30:00Z",
+		"2026-11-01T02:30:00": "2026-11-01T07:30:00Z",
+	} {
+		if got := parseDue(local, zone).UTC().Format(time.RFC3339); got != utc {
+			t.Errorf("%s: got %s, want %s", local, got, utc)
+		}
 	}
 }

@@ -43,6 +43,10 @@ type vadModel interface {
 }
 
 type server struct {
+	directPercent float64
+	policy        policyPin
+	// Installed only when custody, policy and pusher are configured together.
+	prepareBatch   batchFactory
 	upstream       url.URL
 	percent        float64
 	wall           clock.Clock
@@ -54,13 +58,14 @@ type server struct {
 	closeErrors    prometheus.Counter
 	draining       atomic.Bool
 	drain          <-chan struct{}
+	directDrain    chan struct{}
 	drainJitter    time.Duration
 	sessions       sync.WaitGroup
 	sessionLock    sync.Mutex
 }
 
 func (s *server) ready(w http.ResponseWriter, _ *http.Request) {
-	if s.draining.Load() {
+	if s.draining.Load() || (s.directPercent > 0 && !s.directAvailable()) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -81,6 +86,9 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 	defer s.sessions.Done()
 
 	token := bearer(r.Header.Get("Authorization"))
+	if s.tryBatch(w, r, token) {
+		return
+	}
 	admission, q := s.admit(r, token)
 	var audio *listen.EdgeAudio
 	if admission == rules.AdmitEdge {
@@ -128,7 +136,7 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
-	go s.drainSession(ctx, stop)
+	go s.drainSession(ctx, stop, s.drain)
 	gauge := s.active.WithLabelValues(mode)
 	gauge.Inc()
 	defer gauge.Dec()
@@ -236,7 +244,11 @@ func (s *server) startSession() bool {
 func (s *server) startDrain() {
 	s.sessionLock.Lock()
 	defer s.sessionLock.Unlock()
-	s.draining.Store(true)
+	// Begin direct jitter when readiness drops. A pending upload and
+	// a separate seal can then both fit within the termination allowance.
+	if !s.draining.Swap(true) && s.directDrain != nil {
+		close(s.directDrain)
+	}
 }
 
 func upgrade(w http.ResponseWriter, r *http.Request, subprotocol string) (*websocket.Conn, error) {
@@ -273,11 +285,11 @@ func closeQuietly(transport io.Closer) {
 	}
 }
 
-func (s *server) drainSession(ctx context.Context, cancel context.CancelFunc) {
+func (s *server) drainSession(ctx context.Context, cancel context.CancelFunc, drain <-chan struct{}) {
 	select {
 	case <-ctx.Done():
 		return
-	case <-s.drain:
+	case <-drain:
 	}
 	jitter := time.Duration(0)
 	if s.drainJitter > 0 {

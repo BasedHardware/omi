@@ -58,13 +58,17 @@ intake=(--set intake.enabled=true --set-string intake.loadBalancerIP=172.16.160.
   --set-string intake.summaryQueue=projects/based-hardware/locations/us-central1/queues/enrichment
   --set-string intake.summaryHandler=https://fixture.run.app/v2/enrichment/run
   --set-string intake.summaryInvoker=fixture@based-hardware.iam.gserviceaccount.com)
+[[ "$disabled" != *OMI_LLM_GATEWAY* ]] || { echo 'unexpected gateway binding outside intake' >&2; exit 1; }
 intake_render="$(render "${erase[@]}" "${intake[@]}")"
 for fragment in 'name: prod-omi-workerd-intake' 'loadBalancerIP: "172.16.160.90"' 'targetPort: intake' 'targetPort: erase' \
     'secretName: "prod-omi-workerd-intake-tls"' 'name: "prod-omi-workerd-batch-edge"' 'key: GO_BATCH_SESSION_EDGE_KEY' \
     'name: INTAKE_PORT, value: "10443"' 'name: GO_BATCH_SESSION_NAMESPACE, value: "batch_pipeline_prod"' \
     'configMapKeyRef: {name: prod-omi-backend-config, key: REDIS_DB_HOST}' 'name: REDIS_DB_PORT, value: "13151"' \
     'secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}' 'name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"' \
-    'GO_BATCH_COMPUTE_AUDIENCE' 'GO_BATCH_PRIVACY_SUBJECT' 'GO_BATCH_SESSION_SUMMARY_INVOKER'; do
+    'name: WORKER_FINALIZATION_GATEWAY_ENABLED, value: "true"' \
+    'name: OMI_LLM_GATEWAY_URL, value: "http://prod-omi-llm-gateway.prod-omi-backend.svc.cluster.local:8080"' \
+    'secretKeyRef: {name: prod-omi-backend-secrets, key: OMI_LLM_GATEWAY_SERVICE_TOKEN}' \
+    'https://fixture.run.app/v2/enrichment/run' 'GO_BATCH_COMPUTE_AUDIENCE' 'GO_BATCH_PRIVACY_SUBJECT' 'GO_BATCH_SESSION_SUMMARY_INVOKER'; do
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done
 [[ "$(grep -c 'networking.gke.io/load-balancer-type: "Internal"' <<<"$intake_render")" == 2 ]]

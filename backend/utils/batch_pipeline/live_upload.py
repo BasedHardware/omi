@@ -622,6 +622,13 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
     return response
 
 
+def _go_recording(tx, uid, cid, content_id) -> bool:
+    """A Go native_record fence holds this recording's record or WAL content key."""
+    content, _ = record_identity(uid, cid)
+    keys = dict.fromkeys(key for key in (content, content_id) if key)
+    return any(tx.get('content', f'{uid}/{key}').get('engine') == 'go' for key in keys)
+
+
 async def _python_completed_status(store, uid, cid, content_id, content, paths, generation):
     """Completed Python record status, only when these WAL bytes are proven inside it."""
     job = 'bp_' + content
@@ -679,6 +686,7 @@ async def registered_record_response(
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
         owner = (loaded_conversation or {}).get('record_lane_owner')
+        go_recording = True
         if owner != OWNER:
             response = _mismatch(ReplayMismatch.CALLER_OWNER)
         elif not conversation_id:
@@ -688,19 +696,27 @@ async def registered_record_response(
         else:
             try:
                 store = await run_blocking(db_executor, FirestoreStore, f'batch_pipeline_{current_stage()}')
-                response = await _external_replay(
-                    store,
-                    replay_pin,
-                    uid,
-                    conversation_id,
-                    content_id,
-                    paths,
-                    source,
-                    client_device_id,
-                    recording_session_id,
-                    capture_claims or {},
-                    coverage_recovery_handle,
+                go_recording = await run_blocking(
+                    db_executor, store.run_read_only, lambda tx: _go_recording(tx, uid, conversation_id, content_id)
                 )
+                # A Go-pinned owner's recording without a Go native_record fence is
+                # Python-owned batch_live_v1: settle it on the Python path below.
+                # Each Python WAL writer re-reads that fence in its transaction.
+                response = None
+                if go_recording:
+                    response = await _external_replay(
+                        store,
+                        replay_pin,
+                        uid,
+                        conversation_id,
+                        content_id,
+                        paths,
+                        source,
+                        client_device_id,
+                        recording_session_id,
+                        capture_claims or {},
+                        coverage_recovery_handle,
+                    )
             except _Mismatch as mismatch:
                 response = _mismatch(mismatch.cause)
             except BatchPrivacyBlocked:
@@ -711,9 +727,10 @@ async def registered_record_response(
                 response = _mismatch(ReplayMismatch.PRIVACY_BLOCKED)
             except Exception:
                 response = _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED)
-        if response.status_code == 503:
-            go_session_intake.count_record_refusal(owner)
-        return response
+        if response is not None:
+            if response.status_code == 503:
+                go_session_intake.count_record_refusal(owner)
+            return response
 
     policy = policy or resolve_batch_policy(uid)
     if not conversation_id and not recording_session_id:
@@ -931,6 +948,7 @@ async def registered_record_response(
             envelope_allowed=envelope_allowed,
             attestation=attestation,
             coalesced=coalesced,
+            gap_fill=replay_pin is None,
         )
         if isinstance(response, _WaitResponse) and response.coverage_wait:
             response.coverage_wait_conversation = conversation_id
@@ -945,6 +963,7 @@ async def registered_record_response(
                     source=source,
                     device=client_device_id,
                     admit_recovery=True,
+                    content_id=content_id,
                 )
             except Exception as error:
                 # Storage and integrity refusals keep the original on the phone
@@ -978,7 +997,11 @@ async def registered_record_response(
                     retry = _coverage_pending(uid, conversation_id, content, key, identity, memo=memo)
                     retry.handoff_held = True
                     retry.coverage_wait_conversation = conversation_id
+                    if replay_pin is not None:
+                        go_session_intake.count_record_refusal(OWNER)
                     return retry
+        if replay_pin is not None and response.status_code == 503:
+            go_session_intake.count_record_refusal(OWNER)
     finally:
         if recovery_tmpdir is not None:
             recovery_tmpdir.cleanup()
@@ -1060,6 +1083,7 @@ async def _answer_registered_upload(
     envelope_allowed=True,
     attestation=None,
     coalesced=False,
+    gap_fill=True,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
@@ -1091,6 +1115,7 @@ async def _answer_registered_upload(
                 paths=paths,
                 source=source,
                 device=client_device_id,
+                content_id=content_id,
             )
         except Exception as error:
             record_wal_metrics.answers.labels('refused').inc()
@@ -1152,16 +1177,21 @@ async def _answer_registered_upload(
         # kind of wasted work for slower delivery.
         memo_checked = True
         if await run_blocking(db_executor, cached_coverage_wait, coverage_key):
-            await rearm_partial(uid, conversation_id, row, store)
+            # The partial-run wake would admit Python custody; a Go-pinned
+            # replay-pin fall-through (gap_fill=False) stays read-only.
+            if gap_fill:
+                await rearm_partial(uid, conversation_id, row, store)
             return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
-    await retain_upload(uid, conversation_id, row, paths, store)
+    if gap_fill:
+        await retain_upload(uid, conversation_id, row, paths, store)
     if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
         status = await run_blocking(db_executor, durable_status, store, uid, prior['job_id'])
         return start_response(status) if status else _pending(RecordUploadWait.RECEIPT_STATUS_MISSING, content)
     if prior:
         return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT, content)
     if not jobs:
-        if gap_fill_enabled(uid):
+        # Never for a Go-pinned owner: gap fill would admit new record custody.
+        if gap_fill and gap_fill_enabled(uid):
             # A closed record whose retained tail never landed cannot admit;
             # write this owner WAL's missing span so the drain's next normal
             # pass can. Option A (RECORD_RETAINED_ACK): once the server holds
@@ -1243,7 +1273,7 @@ async def _answer_registered_upload(
             )
 
         def alias(tx):
-            if not record_wal_handoff.receipts.python_owns_wal(tx, uid):
+            if not record_wal_handoff.receipts.python_owns_recording(tx, uid, content, content_id):
                 return False
             current = tx.get('content', f'{uid}/{content_id}')
             original = tx.get('content', f'{uid}/{content}')

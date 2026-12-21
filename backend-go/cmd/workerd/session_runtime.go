@@ -40,6 +40,7 @@ type sessionRuntime struct {
 	records *recordPublisher
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord      bool
+	nativeSummary     *batchEnrichment
 	outbox            batchfollow.SessionOutbox
 	gpu               sessionGPU
 	vendors           map[session.Route]sessionVendor
@@ -316,6 +317,15 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 	}
 }
 
+// Only a runtime with a matching handler and a managed profile resolver can
+// opt in. Production construction leaves nativeSummary nil.
+func (s *sessionRuntime) summaryOutbox(enqueue func(queue.NewJob) (queue.Job, error)) batchfollow.SessionOutbox {
+	if s.nativeSummary != nil {
+		return s.nativeSummary.producer(enqueue)
+	}
+	return s.outbox
+}
+
 func (s *sessionRuntime) summarize(ctx context.Context) error {
 	now := time.Now()
 	targets, err := s.store.SummaryTargets(ctx, now, 32)
@@ -326,7 +336,9 @@ func (s *sessionRuntime) summarize(ctx context.Context) error {
 	for _, target := range targets {
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
-			return s.store.Summarize(work, scope.Admitting(), target.ID, now, s.outbox)
+			return scope.WithEnqueue(work, func(a queue.Admitting, enqueue func(queue.NewJob) (queue.Job, error)) error {
+				return s.store.Summarize(work, a, target.ID, now, s.summaryOutbox(enqueue))
+			})
 		})
 		cancel()
 		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {

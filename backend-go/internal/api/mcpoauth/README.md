@@ -2,12 +2,15 @@
 
 `apid` registers `MetadataUnit` and `HostedReads`. The latter serves GET, HEAD
 and stateless DELETE on `/v1/mcp` and `/v1/mcp/sse`, plus the API-key-only
-`GET /v1/mcp/chat/wait`. The full `Unit` stays unmounted. Python retains POST,
-the trailing-slash alias, OAuth issuance, grants and product operations. See [the design](../../../docs/ports/mcpoauth/DESIGN.md)
+`GET /v1/mcp/chat/wait`. Its two POST handlers support JSON-RPC and SSE for
+`get_conversations`, `get_conversation_by_id`, `get_memories` and `search_memories`.
+Only these four tools are advertised. The full `Unit` stays unmounted. The URL map
+keeps POST, the trailing-slash alias, interactive OAuth, issuance and writes on Python. See [the design](../../../docs/ports/mcpoauth/DESIGN.md)
 for the route inventory, required verifier contracts and storage bindings.
 
 | Rule | Tests |
 |---|---|
+| JSON-RPC, SSE, scope and grant checks, cursor binding and owner projections | `cmd/apid.TestMCPRPC*` |
 | Hosted admission, voice stream lease, post-wake scope, deletion and revocation | `cmd/apid.TestMCPHostedHTTP`, `cmd/apid.TestMCPAuthBudget` |
 | Explicit effects and mountable paths | `TestRoutes`, `TestDiscovery`, `TestTransport` |
 | Owner isolation, redaction and scope checks | `TestKeys`, `TestProductRoutes` |

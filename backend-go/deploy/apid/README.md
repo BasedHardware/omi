@@ -677,6 +677,12 @@ backend-integration while the apid backend timeout is 30 seconds. Tool POSTs, OA
 issuance and the rest of the MCP API stay on backend-integration at any wave weight.
 Return to weight zero to send all seven routes back.
 
+The unit also mounts read-only POST dispatch for hermetic checks. The chart supplies
+the existing `TYPESENSE_HOST` and `TYPESENSE_API_KEY` for candidate search. Firestore
+remains authoritative for every returned memory. The four-tool registry cannot
+serve a general POST canary until the remaining tools and cross-runtime paging
+contracts are covered. Interactive sign-in and grant issuance remain on Python.
+
 ### Sync upload
 
 David approved the CR-1 `sync-upload` ramp `0 -> 10 -> 100%` on 2026-12-19 (`SCA-4373`,

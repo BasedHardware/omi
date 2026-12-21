@@ -1,0 +1,119 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/mcpoauthstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
+)
+
+type mcpReads struct {
+	*batch
+	conversations *conversationviews.Store
+	memories      *memorystore.Store
+	index         memorystore.KeywordIndex
+}
+
+func (b *batch) mcpProduct() (*mcpReads, error) {
+	secret := os.Getenv("ENCRYPTION_SECRET")
+	p := &mcpReads{batch: b, conversations: conversationviews.New(b.docs, crypt.New(secret)), memories: memorystore.New(b.docs)}
+	host, key := os.Getenv("TYPESENSE_HOST"), os.Getenv("TYPESENSE_API_KEY")
+	// Older release manifests lack both settings. Keep the seven existing
+	// routes serving and fail index requests closed during an image rollout.
+	if host == "" && key == "" {
+		return p, nil
+	}
+	if host == "" || key == "" || strings.ContainsAny(host, "/:?#@") {
+		return nil, errors.New("hosted MCP requires Typesense host and key")
+	}
+	if err := crypt.Check(secret); err != nil {
+		return nil, err
+	}
+	if b.mcpIndex == nil {
+		client, err := httpx.New("https://"+net.JoinHostPort(host, "443"), 4, 3*time.Second, clock.System{})
+		if err != nil {
+			return nil, err
+		}
+		b.mcpIndex = client
+	}
+	p.index = memorystore.KeywordIndex{Client: b.mcpIndex, Key: key}
+	return p, nil
+}
+
+func (p *mcpReads) CanReadMemory(ctx context.Context, c apix.Call) (bool, error) {
+	state, ok := ctx.Value(mcpScopeKey{}).(*mcpAdmission)
+	if !ok || state.identity.UID != c.Tenant() || mcpRateKey(state.identity) != c.Principal().RateKey {
+		return false, nil
+	}
+	check, cancel := context.WithTimeout(ctx, mcpBudget)
+	defer cancel()
+	var grants map[string]any
+	err := p.docs.ReadTenant(check, c, func(tx docstore.TenantReadTx) error {
+		_, err := tx.Get([]string{"memory_control", "app_key_memory_grants"}, &grants)
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return mcpoauthstore.AllowsMemoryRead(grants, state.identity), nil
+}
+
+func (p *mcpReads) Execute(ctx context.Context, c apix.Call, op mcpoauth.Operation) (mcpoauth.Result, error) {
+	q, err := mcpoauth.ParseRead(op)
+	if err != nil {
+		return mcpoauth.Result{}, err
+	}
+	q.Now = time.Now()
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MEMORY_UNDECIDED_VISIBLE"))) {
+	case "0", "false", "off", "no":
+	default:
+		q.ReviewArchive = true
+	}
+	var body map[string]any
+	switch op.Name {
+	case "get_conversations":
+		body, err = p.conversations.MCPList(ctx, c, q)
+	case "get_conversation_by_id":
+		body, err = p.conversations.MCPDetail(ctx, c, q)
+	case "get_memories":
+		body, err = p.memories.MCPList(ctx, c, q)
+	case "search_memories":
+		body, err = p.memories.MCPSearch(ctx, c, q, p.index)
+	default:
+		return mcpoauth.Result{}, errors.New("unknown MCP read")
+	}
+	if err == nil {
+		if rows, ok := body["memories"].([]map[string]any); ok {
+			localizeMemoryPage(rows, q.Zone)
+		}
+	}
+	return mcpoauth.Result{Body: body}, err
+}
+
+// ParseRead validates IANA zones. Localize after filtering and ordering so
+// display time cannot change a page boundary or the cursor fingerprint.
+func localizeMemoryPage(rows []map[string]any, zone string) {
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return
+	}
+	for _, row := range rows {
+		for _, key := range []string{"source_at", "extracted_at", "created_at", "updated_at"} {
+			if stamp, ok := row[key].(time.Time); ok {
+				row[key] = stamp.In(loc)
+			}
+		}
+	}
+}

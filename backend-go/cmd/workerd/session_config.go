@@ -21,6 +21,8 @@ type sessionConfig struct {
 	routeMetrics                      bool
 	vendorConcurrency                 int
 	summary                           batchfollow.Dispatch
+	// The deployment has no native batch profile binding yet.
+	profile batchProfile
 }
 
 func (s *sessionConfig) read(lookup lookupEnv) error {

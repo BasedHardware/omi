@@ -137,6 +137,8 @@
 {"method": "GET", "path": "/v1/mcp/sse", "python": "served", "records": null}
 {"method": "HEAD", "path": "/v1/mcp", "python": "served", "records": null}
 {"method": "HEAD", "path": "/v1/mcp/sse", "python": "served", "records": null}
+{"method": "POST", "path": "/v1/mcp", "python": "served", "records": null}
+{"method": "POST", "path": "/v1/mcp/sse", "python": "served", "records": null}
 {"method": "GET", "path": "/.well-known/oauth-authorization-server", "python": "served", "records": null}
 {"method": "GET", "path": "/.well-known/oauth-protected-resource", "python": "served", "records": null}
 {"method": "GET", "path": "/.well-known/oauth-protected-resource/v1/mcp", "python": "served", "records": null}

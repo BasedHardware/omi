@@ -16,9 +16,12 @@ held phase-1; no audio loss) and set
 ``SYNC_RECORD_COVERAGE_RECOVERY_PERCENT=0`` to close new admissions.
 """
 
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
+
+_YAML_LOADER = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
 
 RUNTIME_ENV = Path(__file__).resolve().parents[2] / 'deploy' / 'runtime_env.yaml'
 HANDOFF_SWITCH = 'RECORD_WAL_HANDOFF_ENABLED'
@@ -28,8 +31,9 @@ RECOVERY_SWITCH = 'SYNC_RECORD_COVERAGE_RECOVERY_PERCENT'
 UPLOAD_HOSTS = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
 
 
+@lru_cache(maxsize=1)
 def _services():
-    return yaml.safe_load(RUNTIME_ENV.read_text())['environments']['prod']['cloud_run']['services']
+    return yaml.load(RUNTIME_ENV.read_text(), Loader=_YAML_LOADER)['environments']['prod']['cloud_run']['services']
 
 
 def test_prod_upload_hosts_pin_every_handoff_switch():
