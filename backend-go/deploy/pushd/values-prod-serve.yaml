@@ -15,10 +15,13 @@ encryptionSecret: prod-omi-backend-secrets
 # Set to "pusher,pushd" only after record seal repair lists pushd pods (C0 SERVING, its 24 h
 # readback and the permanent floor); live custody refuses to render before then.
 recordProducerProofCoverage: "pusher"
-# Python's pusher runs regional raw-live (prod_omi_pusher_values.yaml), which pushd does not
-# port yet (row 22A), so live custody refuses to start. Set false only once pushd preserves it
-# or Python's pusher turns it off.
+# Serve-only parity with backend/charts/pusher/prod_omi_pusher_values.yaml.
+# A zero percent stops new reservations but must still read earlier routes.
 regionalRawLive: true
+regionalRawLiveOptIn: true
+regionalBucket: omi-audio-canonical-uc1
+derivedBucket: omi-audio-derived-uc1
+regionalRawLivePercent: 25
 service:
   enabled: true
 appIntegrations:
