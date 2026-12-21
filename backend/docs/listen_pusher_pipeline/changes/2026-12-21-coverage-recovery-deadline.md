@@ -10,11 +10,13 @@ Existing parks stay in place.
 The first eligible probe is still due at the earlier of 24 hours after the
 first server wait and capture day 28. Flutter checkpoints before prepare.
 A lost 503, missed grant, clock skew or transient storage failure therefore
-gets 72 hours of grace from that deadline. Redis SET NX preserves first waits
-across rebundling. The earliest deadline wins. If evidence is unavailable,
-only capture age bounds the retry. The extension ends by capture day 31,
-subject to earlier upload lookback limits. A missing Redis observation cannot
-issue a grant. Prepare still needs positive, due evidence for one exact file.
+gets at most 72 hours of grace from that deadline. Redis SET NX preserves
+first waits across rebundling. The earliest deadline wins. Both extended waits
+and new signed canary admissions stop when the oldest WAL file or committed
+record unit reaches 29 days, whichever comes first. This leaves a staging
+margin and can shorten grace to a day or less. Earlier upload limits still
+apply. Without Redis evidence the capture limit still applies and prepare
+cannot issue a grant. Prepare needs positive, due evidence for one exact file.
 
 Only a capable client (`X-Omi-Wal-Coverage: 1`) with an addressable, closed
 Python record, a completed canonical receipt and eligible originals qualifies.
@@ -23,8 +25,12 @@ in the current privacy generation. Coalesced records, retained custody, Go
 pins, position conflicts, invalid grants and competing receipts cannot use
 the exception. A conversation handoff marker triggers exact bundle lookup.
 An accepted copy follows its own receipt. A distinct file can still recover
-with its own signed grant after a strict miss. Failed writes keep phone
-custody. A confirmed uncovered held file stays parked.
+with its own signed grant after a strict miss. A grant cannot bypass the
+cutoff, even for the first file. Exact accepted receipts still replay after it.
+Exhausted Firestore transaction retries and full owner or global capacity
+return paced 503s during grace. Failed writes keep phone custody. A confirmed
+uncovered held file stays parked. Privacy refusals and invalid originals
+remain terminal.
 
 ## Operator contract for backend-sync
 

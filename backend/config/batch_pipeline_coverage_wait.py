@@ -82,12 +82,12 @@ def coverage_recovery_enabled(uid: str) -> bool:
 
 
 def coverage_recovery_canary(owner_key: str) -> bool:
-    """Extra gate for extending expired waits only. Never gate existing grants or receipt replay."""
+    """Select the bounded recovery extension. Never gate exact receipt replay."""
     keys = os.getenv('SYNC_RECORD_COVERAGE_RECOVERY_OWNER_KEYS', '').split(',')
     return len(keys) <= 20 and valid_owner_keys(keys) and owner_key in keys
 
 
 def coverage_recovery_park_at(first_wait: int | None, capture_at: float) -> float:
-    # The phone checkpoints before prepare. Leave three daily attempts, even
-    # after a lost response. During Redis outages only the capture bound is known.
-    return coverage_recovery_due_at(first_wait, capture_at) + 3 * 86400
+    # Leave up to three daily attempts after prepare. Stop before staged
+    # audio can expire, even when Redis cannot supply a first observation.
+    return min(coverage_recovery_due_at(first_wait, capture_at) + 3 * 86400, capture_at + 29 * 86400)

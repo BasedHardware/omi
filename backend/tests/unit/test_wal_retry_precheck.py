@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from google.api_core.exceptions import Aborted
 
 from config.policy import BatchUnitPolicy
 from config.record_wal_duplicate import RETAINED_DONORS_FIELD
@@ -589,6 +590,7 @@ def expired_wal(poll_redis, monkeypatch, multipart_sync, request):
         rows=firestore.rows,
         record=record,
         segment=segment,
+        stamp=stamp,
     )
 
 
@@ -741,15 +743,24 @@ def _prepare(client, wal, claim):
     return response.headers.get(capture_manifest.RECOVERY_HEADER)
 
 
-def _wait(response):
+def _paced(response):
     assert response.status_code == 503, response.text
     assert response.headers['retry-after'].endswith(' GMT')
-    assert response.headers['X-Omi-Wal-Coverage'] == 'pending'
     assert response.json()['code'] == 'record_capture_pending'
     assert response.json()['retry_after_seconds'] > 0
 
 
-def test_two_expired_grants_settle_independently(poll_client, poll_redis, expired_wal, monkeypatch):
+def _wait(response):
+    _paced(response)
+    assert response.headers['X-Omi-Wal-Coverage'] == 'pending'
+
+
+def _exhausted_transaction(*args, **kwargs):
+    raise ValueError('Failed to commit transaction in 5 attempts.') from Aborted('contention')
+
+
+@pytest.mark.parametrize('failure', [None, 'begin', 'commit', 'read_status', 'owner', 'global'])
+def test_two_expired_grants_settle_independently(failure, poll_client, poll_redis, expired_wal, monkeypatch):
     wal = expired_wal
     monkeypatch.setenv(CANARY, ','.join([OWNER_KEY, *(f'{i:064x}' for i in range(19))]))
     dispatch = AsyncMock(side_effect=AssertionError('duplicate batch admission'))
@@ -771,6 +782,7 @@ def test_two_expired_grants_settle_independently(poll_client, poll_redis, expire
     def send(files, grant):
         return poll_client.post(wal.url, headers={**wal.headers, capture_manifest.RECOVERY_HEADER: grant}, files=files)
 
+    wal.bucket.after_upload = Mock()
     assert send(wal.files, first).status_code == 200
     original = deepcopy(wal.bucket.rows)
     assert len(original) == 1
@@ -778,12 +790,29 @@ def test_two_expired_grants_settle_independently(poll_client, poll_redis, expire
     _wait(poll_client.post(wal.url, headers=wal.headers, files=sibling))
     assert send(sibling, first).status_code == 409
     assert wal.bucket.rows == original
+    if failure:
+        with monkeypatch.context() as outage:
+            if failure in ('owner', 'global'):
+                outage.setenv(f'RECORD_WAL_PENDING_{failure.upper()}_FILES', '0')
+            else:
+                outage.setattr(live_upload.record_wal_handoff.receipts, failure, _exhausted_transaction)
+            retry = send(sibling, second)
+            if failure == 'read_status':
+                _paced(retry)  # The exact receipt lookup failed before any coverage decision.
+            else:
+                _wait(retry)
+        assert record_wal_capacity.sample(wal.firestore)['files'] == int(failure == 'commit')
+        assert len(wal.bucket.rows) == 1 + int(failure == 'commit')
+        assert original.items() <= wal.bucket.rows.items()
+        original = deepcopy(wal.bucket.rows)
     assert send(sibling, second).status_code == 200
     settled = deepcopy(wal.rows)
     monkeypatch.delenv(CANARY)
     assert send(sibling, second).status_code == send(wal.files, first).status_code == 200
     assert wal.rows == settled
-    assert wal.bucket.attempts == len(wal.bucket.rows) == 2
+    # After a failed commit the create-only retry verifies the existing generation.
+    assert wal.bucket.attempts == 2 + int(failure == 'commit')
+    assert wal.bucket.after_upload.call_count == len(wal.bucket.rows) == 2
     assert original.items() <= wal.bucket.rows.items()
     assert wal.rows['users', 'owner', 'conversations', 'target']['record_upload_revision'] == 2
     obligations = [row['obligation'] for row in wal.rows.values() if 'obligation' in row]
@@ -830,6 +859,63 @@ def _due_grant(poll_client, poll_redis, wal):
     grant = _prepare(poll_client, wal, wal.claim)
     assert grant
     return grant
+
+
+@pytest.mark.parametrize('oldest', ['wal', 'unit'])
+@pytest.mark.parametrize('signed', [False, True])
+@pytest.mark.parametrize('sibling', [False, True])
+def test_canary_admission_stops_at_oldest_capture_day_29(
+    oldest, signed, sibling, poll_client, poll_redis, expired_wal, monkeypatch
+):
+    wal = expired_wal
+    grant = _due_grant(poll_client, poll_redis, wal)
+    if sibling:
+        wal.rows['users', 'owner', 'conversations', 'target']['record_wal_handoff_present'] = True
+    job = wal.rows['batch_pipeline_dev_jobs', wal.segment]
+    stamp = wal.stamp
+    job['capture_at'] = stamp + 60
+    if oldest == 'unit':
+        earlier = wal.segment + '_earlier'
+        wal.rows['batch_pipeline_dev_jobs', earlier] = dict(job, segment_id=earlier, capture_at=stamp - 60)
+        wal.rows['batch_pipeline_dev_intakes', 'bp_' + wal.record]['segment_ids'].append(earlier)
+        wal.rows['users', 'owner', 'sync_content_ledger_dev', wal.record]['result']['total_segments'] = 2
+        stamp -= 60
+    cutoff = stamp + 29 * 86400
+    (key,) = poll_redis.keys('sync:record_recovery_wait:*')
+    poll_redis.set(key, cutoff - 86400)  # A recent first wait makes capture age the binding limit.
+    monkeypatch.setattr(live_upload, 'time', lambda: cutoff - 1)
+    _wait(poll_client.post(wal.url, headers=wal.headers, files=wal.files))
+    monkeypatch.setattr(live_upload, 'time', lambda: cutoff)
+    headers = {**wal.headers, capture_manifest.RECOVERY_HEADER: grant} if signed else wal.headers
+    response = poll_client.post(wal.url, headers=headers, files=wal.files)
+    assert response.status_code == 409, response.text
+    assert not any(call.kwargs.get('admit_recovery') for call in wal.handoff.await_args_list)
+    assert not wal.bucket.rows
+    assert record_wal_capacity.sample(wal.firestore)['files'] == 0
+
+
+def test_canary_grant_cannot_reopen_elapsed_grace(poll_client, poll_redis, expired_wal):
+    wal = expired_wal
+    grant = _due_grant(poll_client, poll_redis, wal)
+    headers = {**wal.headers, capture_manifest.RECOVERY_HEADER: grant}
+    (key,) = poll_redis.keys('sync:record_recovery_wait:*')
+    poll_redis.decrby(key, 3 * 86400)
+    assert poll_client.post(wal.url, headers=headers, files=wal.files).status_code == 409
+    wal.handoff.assert_not_awaited()
+    assert not wal.bucket.rows
+
+
+def test_exact_receipt_survives_canary_capture_cutoff(poll_client, poll_redis, expired_wal, monkeypatch):
+    wal = expired_wal
+    grant = _due_grant(poll_client, poll_redis, wal)
+    headers = {**wal.headers, capture_manifest.RECOVERY_HEADER: grant}
+    assert poll_client.post(wal.url, headers=headers, files=wal.files).status_code == 200
+    settled = deepcopy(wal.rows)
+    monkeypatch.setattr(live_upload, 'time', lambda: time.time() + 30 * 86400)
+    for replay in (wal.headers, headers):
+        assert poll_client.post(wal.url, headers=replay, files=wal.files).status_code == 200
+    assert wal.rows == settled
+    assert wal.bucket.attempts == 1
 
 
 def test_signed_storage_failure_retries_without_duplicate_custody(poll_client, poll_redis, expired_wal, monkeypatch):
@@ -882,7 +968,6 @@ def test_signed_sibling_rechecks_authority(case, poll_client, poll_redis, expire
         ValueError,
         live_upload.record_wal_handoff.receipts.HandoffConflict,
         live_upload.BatchPrivacyBlocked,
-        live_upload.CapacityExceeded,
     ],
 )
 def test_signed_conflict_does_not_use_grace(failure, poll_client, poll_redis, expired_wal):
@@ -902,7 +987,7 @@ def test_redis_loss_never_grants_or_extends_past_capture_cap(poll_client, expire
     for days in (28, 29, 30, 31):
         monkeypatch.setattr(live_upload, 'time', lambda: time.time() + days * 86400)
         response = poll_client.post(wal.url, headers=wal.headers, files=wal.files)
-        if days == 31:
+        if days >= 29:
             assert response.status_code == 409
         else:
             _wait(response)
