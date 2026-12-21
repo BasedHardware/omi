@@ -46,6 +46,10 @@ or regional destination on retry, including after rollback. Recheck deletion
 after uploads and remove only the generation just created on a confirmed
 destructive gate or tombstone. Commit monotone audio bounds, projection
 repair and regional discovery together under the same producer token.
+The first verified decoded pack replaces the fresh creation point with its
+frame span. Later packs extend only a matching frame clock. This keeps
+reconnect grace tied to committed audio without advancing a separate speech
+or device clock.
 
 New direct sessions use a 20-second message deadline, including up to
 12 seconds for storage and 4 for projection. Direct drain jitter starts
@@ -70,7 +74,7 @@ entries map to these Go methods, exercised against real Redis.
 | `Claim` | `claim` / bump | New producer token, phase and boundary |
 | `Check(renew=true)` | `renew` / not_live | Lease clocks only |
 | `Expire` | `renew` / not_live | Shorten only both lease clocks, without asserting drain |
-| `publish` | `note_server_batch_audio` / not_live | Audio bounds and received marker only |
+| `publish` | `note_server_batch_audio` / not_live | Audio bounds, matching frame span and received marker only |
 | `Disconnect` | `disconnect` / bump | Phase, deadline, drained, shortened boundary and closed flag on a proven empty fresh exit |
 
 ## Crash and race table
@@ -92,6 +96,7 @@ reversal of an existing producer token is required.
 | Rule | Test |
 | --- | --- |
 | Fresh capture, regional receipt, epoch and real Python handoff agree. | `TestBatchFreshMobileAndPythonResume` |
+| A drop after the initial quiet timeout retains grace in Go and Python. | `TestBatchFreshLongSessionRetainsReconnectGrace` |
 | Racing creators cannot split the binding, producer, quiet job or Home state. | `TestBatchFreshAtomicClaim` |
 | Only a sealed no-input exit can assert emptiness. | `TestBatchFreshNoInputAndUncertainExit` |
 | Recheck privacy, calendar, policy, profile and absence at commit. | `TestBatchFreshRefusesChangesBeforeClaim`, `TestBatchFreshRampDenialOverridesEnvironment` |

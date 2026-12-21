@@ -59,6 +59,11 @@ func TestBatchFreshMobileAndPythonResume(t *testing.T) {
 	if err != nil || !ok || !strings.HasSuffix(val, ":4") {
 		t.Fatalf("create and disconnect epoch %q: %v", val, err)
 	}
+	m.verifyHandoff(t)
+}
+
+func (m mobile) verifyHandoff(t *testing.T) {
+	t.Helper()
 	if _, resume := m.svc.Prepare(t.Context(), m.req); !resume {
 		t.Fatal("Go refused its own creation")
 	}
@@ -203,4 +208,42 @@ func TestBatchFreshRampDenialOverridesEnvironment(t *testing.T) {
 	if err := b.Producer.Claim(t.Context(), listen.Session{}); !errors.Is(err, listen.ErrBatchFenced) || m.Exists(t, m.session) {
 		t.Fatalf("stale rollout grant: %v", err)
 	}
+}
+
+func TestBatchFreshLongSessionRetainsReconnectGrace(t *testing.T) {
+	m := newCapture(t)
+	started := now.Add(-130 * time.Second)
+	wall := &clock.Fixed{T: started}
+	m.svc.Clock = wall
+	b := m.freshBatch(t)
+	ctx, session := t.Context(), listen.Session{}
+	defer b.Sink.Abort(session)
+	if err := b.Producer.Claim(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	for i, at := range []time.Time{started, now} {
+		wall.T = at
+		if i > 0 {
+			if err := b.Producer.Check(ctx, session, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		in := listen.BatchFrame{Received: at,
+			Sequence: uint64(i), StartSample: uint64(i) * 320}
+		in.Raw, in.PCM, in.RecvUnixNano = []byte{1, 2, 3, 4}, make([]byte, 640), at.UnixNano()
+		if err := b.Sink.Accept(ctx, session, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.Sink.Seal(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Producer.Disconnect(ctx, session, now, false); err != nil {
+		t.Fatal(err)
+	}
+	capture := m.read(t, m.conv)
+	if !get[time.Time](capture, "recorded_end").Equal(now) || !get[time.Time](get[row](capture, field), "deadline_at").Equal(now.Add(time.Minute)) {
+		t.Fatal("committed activity after the original quiet deadline lost reconnect grace")
+	}
+	m.verifyHandoff(t)
 }
