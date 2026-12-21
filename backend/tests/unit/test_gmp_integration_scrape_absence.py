@@ -155,8 +155,10 @@ def test_absence_and_recovery_replay(tmp_path):
     rule = _rule()
     (tmp_path / 'rules.yaml').write_text(yaml.safe_dump({'groups': [{'name': 'integration', 'rules': [_alert(rule)]}]}))
     other_service = _up('backend', 'i-backend', '1x40')
-    integration = _up('backend-integration', 'i-1', '1x6 stale')
-    integration_peer = _up('backend-integration', 'i-2', '1x6 stale')
+    # promtool starts at t=0. Five repeats put the last successful scrape at t=5m.
+    before_loss = '1x5 stale'
+    integration = _up('backend-integration', 'i-1', before_loss)
+    integration_peer = _up('backend-integration', 'i-2', before_loss)
 
     def case(name, inputs, checks):
         return {
@@ -200,13 +202,13 @@ def test_absence_and_recovery_replay(tmp_path):
         # The scrape returns before the pending period elapses: never fires.
         case(
             'scrape recovers inside the pending period',
-            [_up('backend-integration', 'i-1', '1x6 stale _x3 1x20'), other_service],
+            [_up('backend-integration', 'i-1', f'{before_loss} _x3 1x20'), other_service],
             [('16m', False), ('30m', False)],
         ),
         # The scrape returns after the rule fired: the alert resolves.
         case(
             'scrape returns after firing',
-            [_up('backend-integration', 'i-1', '1x6 stale _x10 1x20'), other_service],
+            [_up('backend-integration', 'i-1', f'{before_loss} _x10 1x20'), other_service],
             [('16m', True), ('18m', False), ('30m', False)],
         ),
         # A healthy namespace is quiet even with peers present.
