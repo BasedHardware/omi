@@ -80,6 +80,9 @@ class FakeQuery:
     def document(self, document_id):
         return SimpleNamespace(id=document_id)
 
+    def _parent_info(self):
+        return 'projects/test-project/databases/(default)/documents', None
+
     def select(self, fields):
         return self._clone(projection=tuple(fields))
 
@@ -93,6 +96,11 @@ class FakeQuery:
         query = self
 
         class _Aggregation:
+            _collection_ref = query
+
+            def _to_protobuf(self):
+                return query
+
             def get(self, transaction=None, retry='default', timeout=None, explain_options=None):
                 call = ('count', query.name, query.scope, query.filters, timeout)
                 if transaction is not None:
@@ -149,15 +157,17 @@ class FakeClient:
         count_errors=None,
         clock_errors=None,
         partition_counts=None,
-        commit_error=None,
+        rollback_error=None,
         explain_metrics=None,
+        read_time=None,
     ):
         self.counts = counts or {}
         self.oldest = oldest or {}
         self.count_errors = count_errors or {}
         self.clock_errors = clock_errors or {}
         self.partition_counts = {name: list(values) for name, values in (partition_counts or {}).items()}
-        self.commit_error = commit_error
+        self.rollback_error = rollback_error
+        self.read_time = read_time or SimpleNamespace(seconds=1_800_000_000, nanos=123_456_000)
         self.explain_metrics = explain_metrics or SimpleNamespace(
             plan_summary=SimpleNamespace(indexes_used=[{'properties': '(state ASC, __name__ ASC)'}]),
             execution_stats=SimpleNamespace(
@@ -193,15 +203,41 @@ class FakeFirestoreApi:
         self.store.transaction_rpc_calls.append(('begin', request, metadata, retry, timeout))
         return SimpleNamespace(transaction=b'snapshot')
 
-    def commit(self, *, request, metadata, retry, timeout):
-        self.store.transaction_events.append('commit')
-        self.store.transaction_rpc_calls.append(('commit', request, metadata, retry, timeout))
-        if self.store.commit_error is not None:
-            raise self.store.commit_error
+    def run_aggregation_query(self, *, request, metadata, retry, timeout):
+        query = request['structured_aggregation_query']
+        transaction = request.get('transaction')
+        read_time = request.get('read_time')
+        explain_options = request.get('explain_options')
+        self.store.calls.append(
+            ('count', query.name, query.scope, query.filters, timeout, transaction, read_time, retry, explain_options)
+        )
+        if query.name in self.store.partition_counts:
+            value = self.store.partition_counts[query.name].pop(0)
+            if isinstance(value, Exception):
+                raise value
+        elif query.name in self.store.count_errors:
+            raise self.store.count_errors[query.name]
+        elif any(field == '__name__' for field, _op, _value in query.filters):
+            value = (
+                self.store.counts.get(query.name, 0)
+                if not any(field == '__name__' and op == '>=' for field, op, _value in query.filters)
+                else 0
+            )
+        else:
+            value = self.store.counts.get(query.name, 0)
+        response = SimpleNamespace(
+            result=SimpleNamespace(aggregate_fields={'count': SimpleNamespace(integer_value=value)}),
+            read_time=self.store.read_time,
+            explain_metrics=self.store.explain_metrics if explain_options is not None else None,
+        )
+        response._pb = SimpleNamespace(HasField=lambda field: getattr(response, field) is not None)
+        yield response
 
     def rollback(self, *, request, metadata, retry, timeout):
         self.store.transaction_events.append('rollback')
         self.store.transaction_rpc_calls.append(('rollback', request, metadata, retry, timeout))
+        if self.store.rollback_error is not None:
+            raise self.store.rollback_error
 
 
 class FakeTransaction:
@@ -300,14 +336,13 @@ def test_approved_stock_uses_stock_specific_nonretrying_ranges_at_one_snapshot(k
     assert sample.units == sum(partition_counts)
     counts = [call for call in client.calls if call[0] == 'count']
     assert len(counts) == len(ranges)
-    assert all(
-        call[1] == name and call[5] is not None and call[6] is batch_census_export._NO_COUNT_RETRY for call in counts
-    )
+    assert all(call[1] == name and call[7] is None for call in counts)
+    assert counts[0][5] == b'snapshot' and counts[0][6] is None
+    assert all(call[5] is None and call[6] == client.read_time for call in counts[1:])
     if key in batch_census_export.COUNT_EXPLAIN_STOCKS:
-        assert all(len(call) == 8 and call[7].analyze is True for call in counts)
+        assert all(len(call) == 9 and call[8] == {'analyze': True} for call in counts)
     else:
-        assert all(len(call) == 7 for call in counts)
-    assert {call[5] for call in counts} == {counts[0][5]}
+        assert all(len(call) == 9 and call[8] is None for call in counts)
     assert all(call[4] == batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS for call in counts)
     name_filters = [tuple((op, value) for field, op, value in call[3] if field == '__name__') for call in counts]
     expected_name_filters = []
@@ -319,8 +354,8 @@ def test_approved_stock_uses_stock_specific_nonretrying_ranges_at_one_snapshot(k
             filters.append(('<', upper))
         expected_name_filters.append(tuple(filters))
     assert name_filters == expected_name_filters
-    assert client.transaction_events == ['begin', 'commit']
-    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'commit']
+    assert client.transaction_events == ['begin', 'rollback']
+    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
     assert all(call[3] is None for call in client.transaction_rpc_calls)
     assert all(
         call[4] == batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS for call in client.transaction_rpc_calls
@@ -373,6 +408,8 @@ def test_query_explain_logs_only_allowlisted_counts_and_does_not_change_request_
 
     assert sample.units == len(ranges)
     assert len([call for call in client.calls if call[0] == 'count']) == len(ranges)
+    assert client.transaction_events == ['begin', 'rollback']
+    assert [call[6] for call in client.calls if call[0] == 'count'][1:] == [client.read_time] * (len(ranges) - 1)
     messages = [record.getMessage() for record in caplog.records]
     explain_messages = [message for message in messages if 'event=batch_census_query_explain ' in message]
     assert len(explain_messages) == len(ranges)
@@ -417,9 +454,9 @@ def test_invalid_query_explain_counter_preserves_exact_total_and_rpc_budget(debu
     assert sample.units == sum(partition_totals)
     count_calls = [call for call in client.calls if call[0] == 'count']
     assert len(count_calls) == len(ranges)
-    assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in count_calls)
-    assert all(call[7].analyze is True for call in count_calls)
-    assert client.transaction_events == ['begin', 'commit']
+    assert all(call[7] is None for call in count_calls)
+    assert all(call[8] == {'analyze': True} for call in count_calls)
+    assert client.transaction_events == ['begin', 'rollback']
     explain_messages = [
         record.getMessage() for record in caplog.records if 'event=batch_census_query_explain ' in record.getMessage()
     ]
@@ -443,7 +480,7 @@ def test_partition_failure_discards_partial_total_and_logs_only_safe_range_diagn
     assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
     counts = [call for call in client.calls if call[0] == 'count']
     assert len(counts) == 3
-    assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in counts)
+    assert all(call[7] is None for call in counts)
     assert client.transaction_events == ['begin', 'rollback']
     assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
     range_messages = [
@@ -479,8 +516,13 @@ def test_explained_range_failure_summarizes_prior_successes_without_extra_calls(
     entry = BY_KEY[key]
     (name,) = batch_census_export.collection_names(entry)
     client = FakeClient(partition_counts={name: [2, 3, DeadlineError('private query detail')]})
-    moments = iter([0.0, 0.001, 1.0, 1.25, 1.25, 2.0, 2.5, 2.5, 4.0, 5.25, 6.0, 6.001])
-    monkeypatch.setattr(batch_census_export, 'time', SimpleNamespace(monotonic=lambda: next(moments)))
+    clock = [0.0]
+
+    def monotonic():
+        clock[0] += 0.25
+        return clock[0]
+
+    monkeypatch.setattr(batch_census_export, 'time', SimpleNamespace(monotonic=monotonic))
 
     with caplog.at_level(logging.INFO, logger='database.batch_census_export'):
         with pytest.raises(CensusOperationError) as caught:
@@ -489,16 +531,16 @@ def test_explained_range_failure_summarizes_prior_successes_without_extra_calls(
     assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
     count_calls = [call for call in client.calls if call[0] == 'count']
     assert len(count_calls) == 3
-    assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in count_calls)
-    assert all(call[7].analyze is True for call in count_calls)
+    assert all(call[7] is None for call in count_calls)
+    assert all(call[8] == {'analyze': True} for call in count_calls)
     assert client.transaction_events == ['begin', 'rollback']
     range_messages = [
         record.getMessage() for record in caplog.records if 'event=batch_census_range ' in record.getMessage()
     ]
     failed_range = next(message for message in range_messages if 'outcome=error' in message)
     assert 'range_ordinal=3' in failed_range
-    assert 'elapsed_ms=1250' in failed_range
-    assert 'prior_success_elapsed_ms=750' in failed_range
+    assert 'elapsed_ms=250' in failed_range
+    assert 'prior_success_elapsed_ms=1000' in failed_range
     assert 'prior_explain_ranges=2' in failed_range
     assert 'prior_indexes_used=2' in failed_range
     assert 'prior_index_entries_scanned=62830' in failed_range
@@ -509,12 +551,28 @@ def test_explained_range_failure_summarizes_prior_successes_without_extra_calls(
     assert all('prior_success_elapsed_ms=' not in message for message in range_messages if message != failed_range)
 
 
-def test_commit_failure_rolls_back_after_all_ready_runnable_ranges():
+def test_missing_seed_read_time_discards_total_and_rolls_back_transaction():
+    from database.batch_census_export import CensusOperationError
+
+    client = FakeClient(partition_counts={'batch_pipeline_prod_jobs': [2, 3, 5, 7, 11, 13, 17]})
+    client.read_time = None
+
+    with pytest.raises(CensusOperationError) as caught:
+        sample_entry(client, BY_KEY['batch:ready_runnable'], now=1_000.0, timeout=20.0)
+
+    assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
+    assert isinstance(caught.value.__cause__, ValueError)
+    assert len([call for call in client.calls if call[0] == 'count']) == 1
+    assert client.transaction_events == ['begin', 'rollback']
+    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
+
+
+def test_seed_rollback_failure_discards_total_and_skips_later_ranges():
     from database.batch_census_export import CensusOperationError
 
     client = FakeClient(
         partition_counts={'batch_pipeline_prod_jobs': [2, 3, 5, 7, 11, 13, 17]},
-        commit_error=RuntimeError('private commit detail'),
+        rollback_error=RuntimeError('private rollback detail'),
     )
 
     with pytest.raises(CensusOperationError) as caught:
@@ -522,16 +580,10 @@ def test_commit_failure_rolls_back_after_all_ready_runnable_ranges():
 
     assert caught.value.operation == batch_census_export.COUNT_AGGREGATION
     assert isinstance(caught.value.__cause__, RuntimeError)
-    assert len([call for call in client.calls if call[0] == 'count']) == len(
-        batch_census_export.COUNT_PARTITION_RANGES_BY_KEY['batch:ready_runnable']
-    )
-    assert client.transaction_events == ['begin', 'commit', 'rollback']
-    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'commit', 'rollback']
-    assert all(call[1]['transaction'] == b'snapshot' for call in client.transaction_rpc_calls[1:])
-    assert all(call[3] is None for call in client.transaction_rpc_calls)
-    assert all(
-        call[4] == batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS for call in client.transaction_rpc_calls
-    )
+    assert 'private rollback detail' not in str(caught.value)
+    assert len([call for call in client.calls if call[0] == 'count']) == 1
+    assert client.transaction_events == ['begin', 'rollback']
+    assert [call[0] for call in client.transaction_rpc_calls] == ['begin', 'rollback']
 
 
 def test_one_failing_stock_does_not_blind_the_others(monkeypatch):
@@ -848,7 +900,7 @@ def test_every_stock_keeps_its_count_cap_and_at_most_one_oldest_read():
         )
         assert len(counts) == expected_counts, entry.key
         if entry.key in batch_census_export.PARTITIONED_COUNT_STOCKS:
-            assert all(call[6] is batch_census_export._NO_COUNT_RETRY for call in counts), entry.key
+            assert all(call[7] is None for call in counts), entry.key
         else:
             assert counts[0][5] is batch_census_export._NO_COUNT_RETRY, entry.key
         assert len(streams) <= 1, entry.key
@@ -1061,26 +1113,26 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
         else:
             count_bound = (
                 partition_count * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
-                + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
+                + 2 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
             )
         return count_bound + (batch_census_export.DEFAULT_RPC_TIMEOUT_SECONDS if entry.clock else 0)
 
     worker_seconds = sum(stock_bound_seconds(entry) for entry in ENTRIES)
     max_stock_seconds = max(stock_bound_seconds(entry) for entry in ENTRIES)
-    transaction_bound = (
+    partitioned_stock_bound = (
         max(partition_counts_by_key.values()) * batch_census_export.PARTITIONED_COUNT_TIMEOUT_SECONDS
-        + 3 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
+        + 2 * batch_census_export.PARTITIONED_TRANSACTION_TIMEOUT_SECONDS
     )
     schedule_bound = (
         worker_seconds / sweep.SNAPSHOT_CONCURRENCY + (1 - 1 / sweep.SNAPSHOT_CONCURRENCY) * max_stock_seconds
     )
-    assert worker_seconds == 6_785
-    assert transaction_bound == 155
-    assert schedule_bound == pytest.approx(1_310.0)
+    assert worker_seconds == 6_770
+    assert partitioned_stock_bound == 150
+    assert schedule_bound == pytest.approx(1_303.3333333333)
     assert sweep.SNAPSHOT_CONCURRENCY == 6
     assert sweep.CONCURRENCY == 4  # hourly age reads retain their existing worker limit
     assert schedule_bound < endpoint_timeout
-    assert endpoint_timeout - schedule_bound == pytest.approx(190.0)
+    assert endpoint_timeout - schedule_bound == pytest.approx(196.6666666667)
     assert int(census['attempt_deadline'][:-1]) - endpoint_timeout == 300
     assert schedule_bound < int(census['attempt_deadline'][:-1])
 
