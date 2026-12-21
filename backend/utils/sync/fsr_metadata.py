@@ -10,6 +10,11 @@ from prometheus_client import Counter
 
 from config import sync_operation_snapshot
 from config.firestore_read_levers import lever_enabled
+from database.firestore_read_metrics import (
+    FirestoreReadOutcome,
+    FirestoreReadSite,
+    record_document_read,
+)
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD
 
 READS = Counter(
@@ -69,6 +74,10 @@ def read_bridge_target(database: Any, uid: str, target_id: str, *, wait_only: bo
         return database.get_conversation(uid, target_id)
     client = database.get_firestore_client()
     snapshot = client.collection('users').document(uid).collection('conversations').document(target_id).get()
+    # get_conversation only counts a document when it fetches it itself.
+    record_document_read(
+        FirestoreReadSite.UNATTRIBUTED, FirestoreReadOutcome.HIT if snapshot.exists else FirestoreReadOutcome.MISS
+    )
     row: dict[str, Any] | None = snapshot.to_dict()
     if row is None:
         return None

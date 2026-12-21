@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from database import firestore_read_metrics
 from models.finalization_owner import python_owns_finalization
 from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestore,
@@ -105,6 +106,8 @@ def test_resume_rechecks_after_overlap_and_keeps_the_original_clock(target, monk
         db, 'get_conversation', lambda uid, cid, **kw: source if cid == 'wal' else hydrate(uid, cid, **kw)
     )
     monkeypatch.setattr(bridge, 'choose_live_overlap', Mock(side_effect=AssertionError('open target used as proof')))
+    metrics = Mock()
+    monkeypatch.setattr(firestore_read_metrics.FIRESTORE_DOCUMENT_READS, 'labels', metrics)
     finish = bridge.finish_sync_bridges
 
     def finishing(*args, **kwargs):
@@ -133,3 +136,7 @@ def test_resume_rechecks_after_overlap_and_keeps_the_original_clock(target, monk
             assert result == ('wal', source)
             assert not context
     assert reads == [('users', 'u', 'conversations', 'live')] * 2
+    assert [c.kwargs for c in metrics.call_args_list] == [
+        {'site': 'unattributed', 'outcome': 'hit'},
+        {'site': 'unattributed', 'outcome': 'miss' if change == 'missing' else 'hit'},
+    ]
