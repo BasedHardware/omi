@@ -1,0 +1,43 @@
+{
+  "effects": {
+    "calls": [
+      "apps",
+      "memories",
+      "tasks",
+      "goals",
+      "profile"
+    ],
+    "overview": "Ship on Tuesday.",
+    "reads": 10,
+    "title": "Amber sample",
+    "writes": 5
+  },
+  "python": {
+    "calls": [
+      "apps",
+      "memories",
+      "tasks",
+      "goals",
+      "profile"
+    ],
+    "overview": "Ship on Tuesday.",
+    "prompt": "363e12f8a4b1648ef760ded742884fce40451f8cd6d0d234b1540b658b3a8f59",
+    "reads": 38,
+    "title": "Amber sample",
+    "writes": 14
+  },
+  "substantial": {
+    "calls": [
+      "apps",
+      "memories",
+      "tasks",
+      "goals",
+      "profile"
+    ],
+    "overview": "Ship on Tuesday.",
+    "prompt": "1a7a1010fb5f85439c98093b75efbbab2b05e396e06d0bb073f988b32f4ebec3",
+    "reads": 37,
+    "title": "Amber sample",
+    "writes": 14
+  }
+}

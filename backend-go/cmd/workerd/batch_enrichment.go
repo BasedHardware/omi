@@ -19,7 +19,7 @@ import (
 
 // A funded resolver enables registration. Admission also needs a cohort.
 // A configured gateway alone does not enable either one.
-type batchProfile func(user, source map[string]any) (syncfinalization.TextNotes, error)
+type batchProfile func(context.Context, queue.Guarded, finalization.Ref) (string, error)
 
 func (p batchProfile) kinds() []queue.Kind {
 	kinds := workerdKinds()
@@ -46,8 +46,8 @@ func (p batchProfile) bind(s *sessionRuntime, m finalizationRuntime, basisPoints
 }
 
 // A separate admission binding keeps the deployed session runtime on Python.
-// The resolver supplies only already-funded managed mobile text work. It runs
-// on snapshots inside the claim transaction, with no network access.
+// Redis and Firebase run between the fenced preflight and the claim. Only
+// snapshot-local checks and prompt shaping may run inside the claim.
 type batchEnrichment struct {
 	docs         finalizationdocs.Store
 	gateway      finalizationGateway
@@ -85,13 +85,9 @@ type batchTurn struct {
 	request  finalization.CompletionRequest
 }
 
-func (b batchEnrichment) prepare(claim finalization.Claim, source, user map[string]any) (batchTurn, string, error) {
+func (b batchEnrichment) prepare(claim finalization.Claim, source, user map[string]any, owner string) (batchTurn, string, error) {
 	var turn batchTurn
 	ref := claim.Intent.Ref
-	prompt, err := b.resolve(user, source)
-	if err != nil {
-		return turn, "", err
-	}
 	// Only inline input is eligible in a transaction. Offloaded sources retain
 	// their normal Python delivery and never start a remote read here.
 	store := conversations.Store{Docs: b.docs.Docs, Codec: b.docs.Codec, Clock: b.docs.Clock}
@@ -104,6 +100,10 @@ func (b batchEnrichment) prepare(claim finalization.Claim, source, user map[stri
 	}
 	if row.HasPhotos || row.UntrustedCapture || row.RecordingLayer || row.Discarded || row.NoDerivedEffects || row.StartedAt.IsZero() {
 		return turn, "", finalizationdocs.ErrUnsupported
+	}
+	prompt, err := mobileNotes(user, source, owner, row.Transcript)
+	if err != nil {
+		return turn, "", err
 	}
 	prompt.Ref, prompt.SyncRevision, prompt.Clock, prompt.StartedAt = ref, row.SyncContentRevision, b.docs.Clock, row.StartedAt
 	snapshot := finalization.Conversation{JobID: claim.Intent.JobID, Revision: claim.Intent.Revision, SyncRevision: row.SyncContentRevision, Transcript: row.Transcript, AppPlatform: row.AppPlatform}
@@ -136,10 +136,10 @@ func (b batchEnrichment) DeliverBatchSummary(ctx context.Context, g queue.Guarde
 		return finalization.ErrInvalid
 	}
 	var turn batchTurn
-	lease, err := b.docs.ClaimBatchSummary(ctx, g, claim, wake, b.admit(claim.Intent.Ref.Owner), func(source, user map[string]any) (string, error) {
+	lease, err := b.docs.ClaimBatchSummary(ctx, g, claim, wake, b.admit(claim.Intent.Ref.Owner), b.resolve, func(source, user map[string]any, owner string) (string, error) {
 		var hash string
 		var prepareErr error
-		turn, hash, prepareErr = b.prepare(claim, source, user)
+		turn, hash, prepareErr = b.prepare(claim, source, user, owner)
 		return hash, prepareErr
 	})
 	if b.observeClaim != nil {
@@ -154,7 +154,7 @@ func (b batchEnrichment) DeliverBatchSummary(ctx context.Context, g queue.Guarde
 		return err
 	}
 	turn.request.NotesV2Key, turn.request.JobCreatedAt = lease.Operation, created
-	text, err := b.complete(ctx, g, lease, turn.request)
+	text, err := b.complete(ctx, g, lease, turn.request, turn.prompt.ProfileName)
 	if err != nil {
 		return err
 	}
@@ -178,12 +178,18 @@ func (b batchEnrichment) DeliverBatchSummary(ctx context.Context, g queue.Guarde
 	return b.outbox.SendSessionWake(ctx, g, hint.DocumentID, hint.Token, hint.Due, 0)
 }
 
-func (b batchEnrichment) complete(ctx context.Context, g queue.Guarded, l finalizationdocs.BatchLease, req finalization.CompletionRequest) (string, error) {
+func (b batchEnrichment) complete(ctx context.Context, g queue.Guarded, l finalizationdocs.BatchLease, req finalization.CompletionRequest, owner string) (string, error) {
 	if l.Recover {
 		text, err := b.gateway.RecoverNotesV2(ctx, g, l.Operation)
 		if !errors.Is(err, finalization.ErrCompletionAbsent) {
 			return text, err
 		}
+	}
+	if current, err := b.resolve(ctx, g, l.Delivery.Ref); err != nil || current != owner {
+		return "", finalization.ErrSourceChanged
+	}
+	if err := b.docs.CheckBatchPayment(ctx, g, l); err != nil {
+		return "", err
 	}
 	return b.gateway.Complete(ctx, g, req)
 }
