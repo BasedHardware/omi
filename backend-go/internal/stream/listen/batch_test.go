@@ -177,3 +177,56 @@ func TestBatchLongClaimPairsBeyondBinaryLimit(t *testing.T) {
 }
 
 func (*batchProbe) Events(Session) [][]byte { return nil }
+
+type retryExpiry struct {
+	*batchProbe
+	calls         int
+	first, second error
+}
+
+func (p *retryExpiry) Expire(ctx context.Context, _ Session) error {
+	p.calls++
+	err := p.first
+	if p.calls == 2 {
+		err = p.second
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return err
+}
+
+func TestBatchUnsealedExpiryRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second error
+		attempts      int
+		elapsed       time.Duration
+		code          uint16
+	}{
+		{"timeout_then_success", context.DeadlineExceeded, nil, 2, 3 * time.Second, 1013},
+		{"outage", context.DeadlineExceeded, context.DeadlineExceeded, 2, 9 * time.Second, 1013},
+		{"ambiguous_then_fenced", context.DeadlineExceeded, ErrBatchFenced, 2, 3 * time.Second, 1013},
+		{"lost_authority", ErrBatchFenced, nil, 1, 0, 1013},
+		{"deleting", ErrOwnerDeleting, nil, 1, 0, 4005},
+		{"deleting_on_retry", errors.New("unavailable"), ErrOwnerDeleting, 2, 0, 4005},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := &batchProbe{in: make(chan incoming, 2), acceptErr: context.DeadlineExceeded}
+				p.message("abcd", false)
+				p.close()
+				producer := &retryExpiry{batchProbe: p, first: tc.first, second: tc.second}
+				b := p.batch()
+				b.Producer = producer
+				start := time.Now()
+				b.Run(t.Context(), clock.System{}, p)
+				if producer.calls != tc.attempts || time.Since(start) != tc.elapsed ||
+					p.side.Code != tc.code || slices.Contains(p.events, "disconnect") || slices.Contains(p.events, "seal") {
+					t.Fatalf("attempts %d, elapsed %v, close %d, events %v", producer.calls, time.Since(start), p.side.Code, p.events)
+				}
+			})
+		})
+	}
+}
