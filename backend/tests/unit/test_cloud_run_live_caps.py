@@ -142,11 +142,12 @@ def action(request):
         prod, dev = PROD_BRANCH.match(resolver['env']['DEFAULT_MAX_SCALE']).groups()
         assert (prod, dev) == ('35', '50')
     if suffix == 'sync-backfill':
-        # Worker/platform/dispatch retain their cap read; routing must leave
+        # Only worker and non-prod queue reconciliation need a cap. Routing leaves
         # the omitted backfill worker uninspected. Exercise the actual shell
         # below under every retained mode without weakening its cap assertions.
         assert resolver['if'] == (
-            "${{ inputs.mode == 'worker' || inputs.mode == 'platform' || inputs.mode == 'dispatch' }}"
+            "${{ inputs.mode == 'worker' || (inputs.project_id != 'based-hardware' && "
+            "(inputs.mode == 'platform' || inputs.mode == 'dispatch')) }}"
         )
         assert deploy['if'] == "${{ inputs.mode == 'worker' }}"
         assert '--max=${{ steps.live-max-scale.outputs.max_scale }}' in deploy['with']['flags']
