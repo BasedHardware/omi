@@ -909,26 +909,11 @@ async def registered_record_response(
     recovery_tmpdir = None
     if recovery_settle_ready:
         try:
-            recovery_tmpdir = tempfile.TemporaryDirectory(prefix='omi-wal-recovery-')
-            preserved: list[str] = []
-            for index, original in enumerate(paths):
-                # Scope each copy under its own numeric subdir so duplicate basenames
-                # cannot collide; handoff still sees the exact original basename.
-                subdir = Path(recovery_tmpdir.name) / str(index)
-                subdir.mkdir()
-                destination = subdir / Path(original).name
-                try:
-                    os.link(original, destination)
-                except OSError:
-                    shutil.copy2(original, destination)
-                preserved.append(str(destination))
-            recovery_paths = preserved
+            recovery_tmpdir, recovery_paths = await run_blocking(sync_executor, _preserve_recovery_paths, paths)
         except Exception:
             # A preservation failure must not change the normal answer; fall back to
             # the original paths and let the standard retryable 503 apply.
-            if recovery_tmpdir is not None:
-                recovery_tmpdir.cleanup()
-                recovery_tmpdir = None
+            recovery_tmpdir = None
             recovery_paths = paths
             recovery_settle_ready = False
     try:
@@ -1004,7 +989,7 @@ async def registered_record_response(
             go_session_intake.count_record_refusal(OWNER)
     finally:
         if recovery_tmpdir is not None:
-            recovery_tmpdir.cleanup()
+            await run_blocking(sync_executor, recovery_tmpdir.cleanup)
     if response.status_code == 503 and not prior and not handoff_held:
         await record_wal_settle_shadow.observe(uid=uid, row=row, paths=paths, jobs=jobs, store=store)
         if duplicate_mode == 'shadow' and client_device_id:
@@ -1022,6 +1007,28 @@ async def registered_record_response(
         has_jobs=bool(jobs or prior or row.get('record_wal_handoff_present')),
     )
     return response
+
+
+def _preserve_recovery_paths(paths) -> tuple[tempfile.TemporaryDirectory[str], list[str]]:
+    """Zero-copy hardlink (or copy fallback) staged originals into a temp dir off the event loop."""
+    tmpdir = tempfile.TemporaryDirectory(prefix='omi-wal-recovery-')
+    try:
+        preserved: list[str] = []
+        for index, original in enumerate(paths):
+            # Scope each copy under its own numeric subdir so duplicate basenames
+            # cannot collide; handoff still sees the exact original basename.
+            subdir = Path(tmpdir.name) / str(index)
+            subdir.mkdir()
+            destination = subdir / Path(original).name
+            try:
+                os.link(original, destination)
+            except OSError:
+                shutil.copy2(original, destination)
+            preserved.append(str(destination))
+        return tmpdir, preserved
+    except Exception:
+        tmpdir.cleanup()
+        raise
 
 
 def _envelope_settlement_allowed(position_proof: bool, duplicate_mode: str, claims) -> bool:
