@@ -98,16 +98,31 @@ func (b Batch) Run(ctx context.Context, wall clock.Clock, client Socket) {
 	defer b.Sink.Abort(r.session)
 	side := r.run(ctx)
 	if r.claimed {
-		// An unsealed exit is never Disconnect. Release only the lease so the
-		// next Python claim need not wait out the crash-orphan timeout.
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		err := r.Producer.Expire(cleanup, r.session)
-		cancel()
-		if errors.Is(err, ErrOwnerDeleting) {
-			side = batchFailure(err)
-		}
+		side = r.expire(context.WithoutCancel(ctx), side)
 	}
 	client.End(r.session, side)
+}
+
+// An unsealed exit is never Disconnect. A timeout may hide a successful
+// commit, so every attempt must re-read the token, owner and both leases.
+// Stop as soon as the producer is fenced. A sustained outage must still
+// leave the crash lease and handset WAL as the recovery authorities.
+func (r *batchRun) expire(ctx context.Context, side rules.Side) rules.Side {
+	for _, budget := range [...]time.Duration{3 * time.Second, 6 * time.Second} {
+		call, cancel := context.WithTimeout(ctx, budget)
+		err := r.Producer.Expire(call, r.session)
+		cancel()
+		switch {
+		case err == nil, errors.Is(err, ErrBatchFenced):
+			return side
+		case errors.Is(err, ErrOwnerDeleting):
+			return batchFailure(err)
+		}
+	}
+	if side.Code == 4005 || side.Code == 1008 {
+		return side
+	}
+	return retryBatch()
 }
 
 func (r *batchRun) run(ctx context.Context) rules.Side {

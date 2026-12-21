@@ -58,9 +58,12 @@ The pusher stream must negotiate timeline v2 before conversation ID (103)
 and timestamped PCM (101). Its ACK cannot release the phone WAL. Only mapped
 original packets produce an audio receipt, after the final producer check.
 After a peer restart the next pack opens and binds a new timeline.
-An ambiguous send is never replayed. On an unsealed exit, try for three
-seconds to expire only this producer's lease clocks. A failed cleanup
-leaves the 300-second crash lease in force. The phone keeps its WAL.
+An ambiguous send is never replayed. On an unsealed exit, expire only this
+producer's lease clocks. After a transient error or three-second timeout,
+retry once with a fresh six-second budget. Each attempt repeats the
+owner, privacy and token checks. Deletion or a fence stops retries.
+A sustained outage leaves the 300-second crash lease in force and the
+phone keeps its WAL. Neither attempt asserts drain or acknowledges audio.
 
 ## Listen epoch writer inventory
 
