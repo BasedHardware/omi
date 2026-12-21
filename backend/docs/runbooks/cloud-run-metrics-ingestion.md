@@ -76,7 +76,7 @@ readers per window**, including the 27 active census ages absent from the old
 source export. Missing, paused or unreviewed age rules block removal. Re-run
 both commands with `--controls` for the exact sync numerator and denominator,
 eight device signals and baselines, positive reporting owners, idle leg and
-worker clock, and each fresh age before its historical zero fallback. Require
+worker clock, and each fresh nonnegative age before any legacy fallback. Require
 real producer events and uninterrupted age coverage. Inspect stderr for
 502s. The reader splits a failing range once at a tick boundary. A repeated
 failure, null result, warning or annotation remains unproven. Record the
@@ -89,7 +89,7 @@ Compare instance eviction, NoData alerts, live state history and delivery
 separately. This replay estimates condition and hold transitions and cannot
 certify those Grafana behaviors.
 
-#### Dec 20 release hold
+#### Dec 21 release hold
 
 Keep both exporters at 120s. Use the Dec 20 release at `d2865759207e`
 (run 50580272644) as the reference for the 33 census definitions. Refresh
@@ -102,8 +102,24 @@ Only the full cutover includes `alerts/batch-census-age.json`. Check all 27
 live age definitions against the reviewed hashes from `e94f1d96ee20` before
 changing their queries. Keep their UIDs, 10m holds, thresholds and routes
 (12 human pages and 15 muted agent rules). The `result_ready` annotation
-reflects the registry's `provider_intent.settled_at` clock. Check real inputs
-before zero fallback on every evaluation. Never pause the age rules.
+reflects the registry's `provider_intent.settled_at` clock. Never pause the age rules.
+
+The approved age policy change is `OK` to `KeepLast` on NoData. Verify both
+policies in the replay output. Query A must return no series for a missing,
+expired or negative age, including `-1` on `batch:record_pending`. Test a gap
+before any breach, during pending and while firing. No gap starts a breach
+or clears a page. [Grafana 13.1.3](https://github.com/grafana/grafana/blob/v13.1.3/pkg/services/ngalert/state/state.go#L551-L573)
+still advances an existing pending timer to its 10m deadline. Verify that a
+fresh breach continues firing and a measured zero resolves. A window starting
+in a gap needs earlier state history to establish the prior decision.
+
+Read back **Age data gaps** on Pipeline queues. Verify each affected stock
+appears there during loss and disappears on valid input. Check the complete
+publisher loss and single undated stock cases separately. A real zero is a
+valid input. The table has no delivery route. Require uninterrupted usable
+ages on all 27 readers independently of the 61/61 stock check. Before any
+rule edit, account for pending and firing instances in Grafana. A rule update
+can reset state even when the UID is preserved. Hold if continuity is unproven.
 
 On Dec 19 the live `omi-device-wedge-count-cap-prom` and
 `omi-device-wal-backlog-over-cap-prom` rules were configured to page humans.

@@ -76,7 +76,12 @@ def read_frames(node, ticks):
 
 
 def decisions(rule, ticks, reader=read_frames):
-    if seconds(rule.get('keep_firing_for', '0s')) or rule['noDataState'] not in ('OK', 'Alerting', 'NoData'):
+    if seconds(rule.get('keep_firing_for', '0s')) or rule['noDataState'] not in (
+        'OK',
+        'Alerting',
+        'NoData',
+        'KeepLast',
+    ):
         raise Unproven('unsupported recovery or no-data mode')
     inputs = {a['refId']: reader(a, ticks) for a in rule['data'] if 'expr' in a['model']}
     hold = seconds(rule['for'])
@@ -89,6 +94,10 @@ def decisions(rule, ticks, reader=read_frames):
         hits = positive
         if not frame and rule['noDataState'] == 'Alerting':
             hits = set(first) or {()}
+        elif not frame and rule['noDataState'] == 'KeepLast':
+            # Grafana v13.1.3 resultKeepLast still honors an existing pending
+            # timer. No fresh condition, new instance or recovery on this tick.
+            hits = set(first)
         first = {k: first.get(k, t) for k in hits}
         previous = active
         active = {k for k, since in first.items() if t - since >= hold}
@@ -101,6 +110,12 @@ def compare(before, after, start, end, interval, anchor, reader=read_frames):
     if type(interval) is not int or interval <= 0 or type(anchor) is not int or end <= start:
         raise Unproven('need integer UTC schedule and increasing window')
     for key in ('uid', 'for', 'noDataState', 'isPaused', 'execErrState', 'condition', 'ruleGroup'):
+        if (
+            key == 'noDataState'
+            and before['uid'] in census_age_retirement.reviewed()
+            and (before[key], after[key]) == ('OK', 'KeepLast')
+        ):
+            continue
         if before[key] != after[key]:
             raise Unproven('live policy drift at ' + key)
     first = start + (anchor - start) % interval
@@ -128,6 +143,7 @@ def compare(before, after, start, end, interval, anchor, reader=read_frames):
         uid=before['uid'],
         paused=before['isPaused'],
         no_data=before['noDataState'],
+        candidate_no_data=after['noDataState'],
         hold=before['for'],
         interval=interval,
         **counts,
@@ -158,12 +174,13 @@ CONTROL_METRICS = re.compile(
 def selectors(rule):
     uid = rule['uid']
     if uid.startswith('omi-census-age-'):
-        # The deployed rule has a zero fallback when a stock goes stale.
-        # Prove its fresh, same-source reading independently of that fallback.
+        # Count usable ages, not an undated stock or the old synthetic zero.
         expr = rule['data'][0]['model']['expr']
-        if not expr.endswith(' or vector(0)'):
-            raise Unproven('unexpected census age expression')
-        return [expr.removesuffix(' or vector(0)')]
+        if rule['noDataState'] == 'OK' and expr.endswith(' or vector(0)'):
+            return [expr.removesuffix(' or vector(0)') + ' >= 0']
+        if rule['noDataState'] == 'KeepLast' and ' >= 0' in expr and 'or vector' not in expr:
+            return [expr]
+        raise Unproven('unexpected census age expression')
     if uid not in ('bfobs1syncenq01', 'omi-sync-total-failure-share-ceiling', 'omi-batch-idle-50d') and not (
         uid.startswith('omi-device-') and uid.endswith('-prom')
     ):

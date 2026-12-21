@@ -210,7 +210,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_pending\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_pending\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_pending\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_pending\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -224,7 +224,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"retry\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"retry\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"retry\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"retry\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"retry\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"retry\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"retry\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"retry\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -238,7 +238,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"result_ready\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -252,7 +252,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"vendor_held\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"vendor_held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"vendor_held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"vendor_held\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"vendor_held\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"vendor_held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"vendor_held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"vendor_held\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -266,7 +266,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"quarantined\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"quarantined\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"quarantined\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"quarantined\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"quarantined\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"quarantined\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"quarantined\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"quarantined\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -280,7 +280,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"privacy_blocked\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"privacy_blocked\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"privacy_blocked\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"privacy_blocked\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"privacy_blocked\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"privacy_blocked\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"privacy_blocked\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"privacy_blocked\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -294,7 +294,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_pending\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_pending\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_pending\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_pending\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -308,7 +308,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_running\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_running\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_running\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_running\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_running\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_running\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_running\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"provider_running\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -322,7 +322,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_recovery_waiting\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_recovery_waiting\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_recovery_waiting\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_recovery_waiting\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_recovery_waiting\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_recovery_waiting\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_recovery_waiting\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"record_recovery_waiting\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -336,7 +336,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"pending\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"pending\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"pending\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"pending\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -350,7 +350,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"persisted\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"persisted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"persisted\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"persisted\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"persisted\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"persisted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"persisted\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"persisted\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -364,7 +364,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"ready\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"ready\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"ready\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"ready\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"ready\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"ready\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"ready\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -378,7 +378,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"quarantine_held\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"quarantine_held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"quarantine_held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"quarantine_held\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"quarantine_held\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"quarantine_held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"quarantine_held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_projection\",state=\"quarantine_held\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -392,7 +392,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"held\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"held\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"held\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"held\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -406,7 +406,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"prepared\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"prepared\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"prepared\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"prepared\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"prepared\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"prepared\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"prepared\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"prepared\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -420,7 +420,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"running\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"running\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"running\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"running\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"running\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"running\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"running\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"running\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -434,7 +434,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"failed_held\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"failed_held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"failed_held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"failed_held\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"failed_held\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"failed_held\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"failed_held\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch_recovery\",state=\"failed_held\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -448,7 +448,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"provider_outbox\",state=\"open\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"provider_outbox\",state=\"open\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"provider_outbox\",state=\"open\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"provider_outbox\",state=\"open\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"provider_outbox\",state=\"open\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"provider_outbox\",state=\"open\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"provider_outbox\",state=\"open\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"provider_outbox\",state=\"open\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -462,7 +462,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"enrichment_outbox\",state=\"pending\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"enrichment_outbox\",state=\"pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"enrichment_outbox\",state=\"pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"enrichment_outbox\",state=\"pending\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"enrichment_outbox\",state=\"pending\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"enrichment_outbox\",state=\"pending\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"enrichment_outbox\",state=\"pending\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"enrichment_outbox\",state=\"pending\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -476,7 +476,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"staging\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"staging\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"staging\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"staging\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"staging\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"staging\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"staging\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"staging\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -490,7 +490,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"sealing\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"sealing\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"sealing\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"sealing\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"sealing\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"sealing\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"sealing\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"cap_hold\",state=\"sealing\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -504,7 +504,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"capturing\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"capturing\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"capturing\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"capturing\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"capturing\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"capturing\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"capturing\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"capturing\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -518,7 +518,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"sealed\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"sealed\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"sealed\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"sealed\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"sealed\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"sealed\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"sealed\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"sealed\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -532,7 +532,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"transcribed\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"transcribed\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"transcribed\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"transcribed\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"transcribed\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"transcribed\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"transcribed\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"transcribed\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -546,7 +546,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"noted\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"noted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"noted\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"noted\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"noted\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"noted\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"noted\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"pipeline_ledger\",state=\"noted\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -560,7 +560,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"committed_hidden\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"committed_hidden\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"committed_hidden\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"committed_hidden\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"committed_hidden\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"committed_hidden\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"committed_hidden\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"committed_hidden\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -574,7 +574,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"ready_runnable\"}) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"ready_runnable\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"ready_runnable\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"ready_runnable\"} < 1800)) or vector(0)",
+      "expression": "max((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"ready_runnable\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"ready_runnable\"} == scalar(max(omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"ready_runnable\"}))) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",machine=\"batch\",state=\"ready_runnable\"} < 1800))",
       "file": "alerts/batch-census-age.json",
       "issues": [],
       "metrics": [
@@ -3527,6 +3527,23 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "((label_replace(vector(1), \"stock\", \"batch:record_pending\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:retry\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:result_ready\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:vendor_held\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:quarantined\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:privacy_blocked\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:provider_pending\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:provider_running\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:record_recovery_waiting\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_projection:pending\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_projection:persisted\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_projection:ready\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_projection:quarantine_held\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_recovery:held\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_recovery:prepared\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_recovery:running\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_recovery:failed_held\", \"\", \"\") or label_replace(vector(1), \"stock\", \"provider_outbox:open\", \"\", \"\") or label_replace(vector(1), \"stock\", \"enrichment_outbox:pending\", \"\", \"\") or label_replace(vector(1), \"stock\", \"cap_hold:staging\", \"\", \"\") or label_replace(vector(1), \"stock\", \"cap_hold:sealing\", \"\", \"\") or label_replace(vector(1), \"stock\", \"pipeline_ledger:capturing\", \"\", \"\") or label_replace(vector(1), \"stock\", \"pipeline_ledger:sealed\", \"\", \"\") or label_replace(vector(1), \"stock\", \"pipeline_ledger:transcribed\", \"\", \"\") or label_replace(vector(1), \"stock\", \"pipeline_ledger:noted\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:committed_hidden\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:ready_runnable\", \"\", \"\")) unless on(stock) label_join((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} == on(machine, state) group_left() max by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"})) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} < 1800), \"stock\", \":\", \"machine\", \"state\")) or on() label_replace(vector(0), \"stock\", \"All monitored stocks\", \"\", \"\")",
+      "file": "dashboards/general/batch-stuck-census.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_census_state_observed_at_seconds",
+        "omi_batch_pipeline_census_state_oldest_age_seconds"
+      ],
+      "owner_title": "Pipeline queues",
+      "owner_uid": "omi-batch-stuck-census",
+      "panel": {
+        "id": 231,
+        "title": "Age data gaps"
+      },
+      "pointer": "/panels/0/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "histogram_quantile(0.5, sum by (le) (sum_over_time((sum by (le) (increase(omi_sync_seal_to_accept_seconds_bucket[1h])))[24h:1h])))",
       "file": "dashboards/general/batch-stuck-census.json",
       "issues": [],
@@ -3539,7 +3556,7 @@
         "id": 200,
         "title": "1 \u00b7 Capture \u2192"
       },
-      "pointer": "/panels/0/targets/0/expr",
+      "pointer": "/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3555,7 +3572,7 @@
         "id": 200,
         "title": "1 \u00b7 Capture \u2192"
       },
-      "pointer": "/panels/0/targets/1/expr",
+      "pointer": "/panels/1/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3571,7 +3588,7 @@
         "id": 200,
         "title": "1 \u00b7 Capture \u2192"
       },
-      "pointer": "/panels/0/targets/2/expr",
+      "pointer": "/panels/1/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3589,7 +3606,7 @@
         "id": 210,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/1/targets/0/expr",
+      "pointer": "/panels/2/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3607,7 +3624,7 @@
         "id": 210,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/1/targets/1/expr",
+      "pointer": "/panels/2/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3625,7 +3642,7 @@
         "id": 210,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/1/targets/2/expr",
+      "pointer": "/panels/2/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3641,7 +3658,7 @@
         "id": 220,
         "title": "Oldest waiting recording (7 days)"
       },
-      "pointer": "/panels/2/targets/0/expr",
+      "pointer": "/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3657,7 +3674,7 @@
         "id": 220,
         "title": "Oldest waiting recording (7 days)"
       },
-      "pointer": "/panels/2/targets/1/expr",
+      "pointer": "/panels/3/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3673,7 +3690,7 @@
         "id": 201,
         "title": "2 \u00b7 Transcription \u2192"
       },
-      "pointer": "/panels/3/targets/0/expr",
+      "pointer": "/panels/4/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3689,7 +3706,7 @@
         "id": 201,
         "title": "2 \u00b7 Transcription \u2192"
       },
-      "pointer": "/panels/3/targets/1/expr",
+      "pointer": "/panels/4/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3705,7 +3722,7 @@
         "id": 201,
         "title": "2 \u00b7 Transcription \u2192"
       },
-      "pointer": "/panels/3/targets/2/expr",
+      "pointer": "/panels/4/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3723,7 +3740,7 @@
         "id": 211,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/4/targets/0/expr",
+      "pointer": "/panels/5/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3741,7 +3758,7 @@
         "id": 211,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/4/targets/1/expr",
+      "pointer": "/panels/5/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3759,7 +3776,7 @@
         "id": 211,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/4/targets/2/expr",
+      "pointer": "/panels/5/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3776,7 +3793,7 @@
         "id": 221,
         "title": "Backlog growing or shrinking? (7 days)"
       },
-      "pointer": "/panels/5/targets/0/expr",
+      "pointer": "/panels/6/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3793,7 +3810,7 @@
         "id": 221,
         "title": "Backlog growing or shrinking? (7 days)"
       },
-      "pointer": "/panels/5/targets/1/expr",
+      "pointer": "/panels/6/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3810,7 +3827,7 @@
         "id": 221,
         "title": "Backlog growing or shrinking? (7 days)"
       },
-      "pointer": "/panels/5/targets/2/expr",
+      "pointer": "/panels/6/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3827,7 +3844,7 @@
         "id": 221,
         "title": "Backlog growing or shrinking? (7 days)"
       },
-      "pointer": "/panels/5/targets/3/expr",
+      "pointer": "/panels/6/targets/3/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3844,7 +3861,7 @@
         "id": 221,
         "title": "Backlog growing or shrinking? (7 days)"
       },
-      "pointer": "/panels/5/targets/4/expr",
+      "pointer": "/panels/6/targets/4/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3861,7 +3878,7 @@
         "id": 221,
         "title": "Backlog growing or shrinking? (7 days)"
       },
-      "pointer": "/panels/5/targets/5/expr",
+      "pointer": "/panels/6/targets/5/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3877,7 +3894,7 @@
         "id": 221,
         "title": "Backlog growing or shrinking? (7 days)"
       },
-      "pointer": "/panels/5/targets/6/expr",
+      "pointer": "/panels/6/targets/6/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3893,7 +3910,7 @@
         "id": 202,
         "title": "3 \u00b7 Live conversations \u2192"
       },
-      "pointer": "/panels/6/targets/0/expr",
+      "pointer": "/panels/7/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3909,7 +3926,7 @@
         "id": 202,
         "title": "3 \u00b7 Live conversations \u2192"
       },
-      "pointer": "/panels/6/targets/1/expr",
+      "pointer": "/panels/7/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3925,7 +3942,7 @@
         "id": 202,
         "title": "3 \u00b7 Live conversations \u2192"
       },
-      "pointer": "/panels/6/targets/2/expr",
+      "pointer": "/panels/7/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3943,7 +3960,7 @@
         "id": 212,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/7/targets/0/expr",
+      "pointer": "/panels/8/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3961,7 +3978,7 @@
         "id": 212,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/7/targets/1/expr",
+      "pointer": "/panels/8/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3979,7 +3996,7 @@
         "id": 212,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/7/targets/2/expr",
+      "pointer": "/panels/8/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -3995,7 +4012,7 @@
         "id": 203,
         "title": "4 \u00b7 Enrichment"
       },
-      "pointer": "/panels/9/targets/0/expr",
+      "pointer": "/panels/10/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4011,7 +4028,7 @@
         "id": 203,
         "title": "4 \u00b7 Enrichment"
       },
-      "pointer": "/panels/9/targets/1/expr",
+      "pointer": "/panels/10/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4027,7 +4044,7 @@
         "id": 203,
         "title": "4 \u00b7 Enrichment"
       },
-      "pointer": "/panels/9/targets/2/expr",
+      "pointer": "/panels/10/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4045,7 +4062,7 @@
         "id": 213,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/10/targets/0/expr",
+      "pointer": "/panels/11/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4063,7 +4080,7 @@
         "id": 213,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/10/targets/1/expr",
+      "pointer": "/panels/11/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4081,7 +4098,7 @@
         "id": 213,
         "title": "Faster or slower? (7 days)"
       },
-      "pointer": "/panels/10/targets/2/expr",
+      "pointer": "/panels/11/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4098,7 +4115,7 @@
         "id": 223,
         "title": "Backlog growing or shrinking? (7 days)"
       },
-      "pointer": "/panels/11/targets/0/expr",
+      "pointer": "/panels/12/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4114,7 +4131,7 @@
         "id": 223,
         "title": "Backlog growing or shrinking? (7 days)"
       },
-      "pointer": "/panels/11/targets/3/expr",
+      "pointer": "/panels/12/targets/3/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4134,7 +4151,7 @@
         "id": 4,
         "title": "Stuck: work that should be moving, largest first"
       },
-      "pointer": "/panels/16/targets/0/expr",
+      "pointer": "/panels/17/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4155,7 +4172,7 @@
         "id": 4,
         "title": "Stuck: work that should be moving, largest first"
       },
-      "pointer": "/panels/16/targets/1/expr",
+      "pointer": "/panels/17/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4175,7 +4192,7 @@
         "id": 4,
         "title": "Stuck: work that should be moving, largest first"
       },
-      "pointer": "/panels/16/targets/2/expr",
+      "pointer": "/panels/17/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4192,7 +4209,7 @@
         "id": 5,
         "title": "Parked on purpose: held by a rule or a decision"
       },
-      "pointer": "/panels/17/targets/0/expr",
+      "pointer": "/panels/18/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4209,7 +4226,7 @@
         "id": 5,
         "title": "Parked on purpose: held by a rule or a decision"
       },
-      "pointer": "/panels/17/targets/1/expr",
+      "pointer": "/panels/18/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4226,7 +4243,7 @@
         "id": 5,
         "title": "Parked on purpose: held by a rule or a decision"
       },
-      "pointer": "/panels/17/targets/2/expr",
+      "pointer": "/panels/18/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4242,7 +4259,7 @@
         "id": 2,
         "title": "Stocks with a fresh sample"
       },
-      "pointer": "/panels/18/panels/0/targets/0/expr",
+      "pointer": "/panels/19/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4258,7 +4275,7 @@
         "id": 2,
         "title": "Stocks with a fresh sample"
       },
-      "pointer": "/panels/18/panels/0/targets/1/expr",
+      "pointer": "/panels/19/panels/0/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4274,7 +4291,7 @@
         "id": 3,
         "title": "Last completed census pass"
       },
-      "pointer": "/panels/18/panels/1/targets/0/expr",
+      "pointer": "/panels/19/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4290,7 +4307,7 @@
         "id": 8,
         "title": "Census read age: the five stalest stocks"
       },
-      "pointer": "/panels/18/panels/3/targets/0/expr",
+      "pointer": "/panels/19/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4310,7 +4327,7 @@
         "id": 100,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/19/panels/0/targets/0/expr",
+      "pointer": "/panels/20/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4330,7 +4347,7 @@
         "id": 100,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/19/panels/0/targets/1/expr",
+      "pointer": "/panels/20/panels/0/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4350,7 +4367,7 @@
         "id": 100,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/19/panels/0/targets/2/expr",
+      "pointer": "/panels/20/panels/0/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4366,7 +4383,7 @@
         "id": 100,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/19/panels/0/targets/3/expr",
+      "pointer": "/panels/20/panels/0/targets/3/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4383,7 +4400,7 @@
         "id": 100,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/19/panels/0/targets/4/expr",
+      "pointer": "/panels/20/panels/0/targets/4/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4403,7 +4420,7 @@
         "id": 101,
         "title": "Depth over time (log scale)"
       },
-      "pointer": "/panels/19/panels/1/targets/0/expr",
+      "pointer": "/panels/20/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4423,7 +4440,7 @@
         "id": 110,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/20/panels/0/targets/0/expr",
+      "pointer": "/panels/21/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4441,7 +4458,7 @@
         "id": 110,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/20/panels/0/targets/1/expr",
+      "pointer": "/panels/21/panels/0/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4460,7 +4477,7 @@
         "id": 110,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/20/panels/0/targets/2/expr",
+      "pointer": "/panels/21/panels/0/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4479,7 +4496,7 @@
         "id": 110,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/20/panels/0/targets/3/expr",
+      "pointer": "/panels/21/panels/0/targets/3/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4496,7 +4513,7 @@
         "id": 110,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/20/panels/0/targets/4/expr",
+      "pointer": "/panels/21/panels/0/targets/4/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4516,7 +4533,7 @@
         "id": 111,
         "title": "Depth over time (log scale)"
       },
-      "pointer": "/panels/20/panels/1/targets/0/expr",
+      "pointer": "/panels/21/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4534,7 +4551,7 @@
         "id": 120,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/21/panels/0/targets/1/expr",
+      "pointer": "/panels/22/panels/0/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4552,7 +4569,7 @@
         "id": 120,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/21/panels/0/targets/3/expr",
+      "pointer": "/panels/22/panels/0/targets/3/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4568,7 +4585,7 @@
         "id": 122,
         "title": "Playback repair markers"
       },
-      "pointer": "/panels/21/panels/2/targets/0/expr",
+      "pointer": "/panels/22/panels/2/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4584,7 +4601,7 @@
         "id": 122,
         "title": "Playback repair markers"
       },
-      "pointer": "/panels/21/panels/2/targets/1/expr",
+      "pointer": "/panels/22/panels/2/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4602,7 +4619,7 @@
         "id": 123,
         "title": "Playback index derives per hour, by outcome"
       },
-      "pointer": "/panels/21/panels/3/targets/0/expr",
+      "pointer": "/panels/22/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4618,7 +4635,7 @@
         "id": 143,
         "title": "Memory outbox: no drain since about 10-22"
       },
-      "pointer": "/panels/22/panels/0/targets/0/expr",
+      "pointer": "/panels/23/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4634,7 +4651,7 @@
         "id": 143,
         "title": "Memory outbox: no drain since about 10-22"
       },
-      "pointer": "/panels/22/panels/0/targets/1/expr",
+      "pointer": "/panels/23/panels/0/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4650,7 +4667,7 @@
         "id": 143,
         "title": "Memory outbox: no drain since about 10-22"
       },
-      "pointer": "/panels/22/panels/0/targets/2/expr",
+      "pointer": "/panels/23/panels/0/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4670,7 +4687,7 @@
         "id": 130,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/22/panels/1/targets/0/expr",
+      "pointer": "/panels/23/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4692,7 +4709,7 @@
         "id": 130,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/22/panels/1/targets/1/expr",
+      "pointer": "/panels/23/panels/1/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4712,7 +4729,7 @@
         "id": 130,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/22/panels/1/targets/2/expr",
+      "pointer": "/panels/23/panels/1/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4733,7 +4750,7 @@
         "id": 130,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/22/panels/1/targets/3/expr",
+      "pointer": "/panels/23/panels/1/targets/3/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4750,7 +4767,7 @@
         "id": 130,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/22/panels/1/targets/4/expr",
+      "pointer": "/panels/23/panels/1/targets/4/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4770,7 +4787,7 @@
         "id": 131,
         "title": "Depth over time (log scale)"
       },
-      "pointer": "/panels/22/panels/2/targets/0/expr",
+      "pointer": "/panels/23/panels/2/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4788,7 +4805,7 @@
         "id": 142,
         "title": "Conversations v3: pending inflow per hour, and pending age p95"
       },
-      "pointer": "/panels/22/panels/4/targets/0/expr",
+      "pointer": "/panels/23/panels/4/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4806,7 +4823,7 @@
         "id": 142,
         "title": "Conversations v3: pending inflow per hour, and pending age p95"
       },
-      "pointer": "/panels/22/panels/4/targets/1/expr",
+      "pointer": "/panels/23/panels/4/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4824,7 +4841,7 @@
         "id": 140,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/23/panels/0/targets/1/expr",
+      "pointer": "/panels/24/panels/0/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4842,7 +4859,7 @@
         "id": 140,
         "title": "Depth \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/23/panels/0/targets/3/expr",
+      "pointer": "/panels/24/panels/0/targets/3/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4859,7 +4876,7 @@
         "id": 150,
         "title": "Rows kept \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/24/panels/0/targets/0/expr",
+      "pointer": "/panels/25/panels/0/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4877,7 +4894,7 @@
         "id": 150,
         "title": "Rows kept \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/24/panels/0/targets/1/expr",
+      "pointer": "/panels/25/panels/0/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4894,7 +4911,7 @@
         "id": 150,
         "title": "Rows kept \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/24/panels/0/targets/2/expr",
+      "pointer": "/panels/25/panels/0/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -4911,7 +4928,7 @@
         "id": 150,
         "title": "Rows kept \u00b7 oldest \u00b7 24 h change"
       },
-      "pointer": "/panels/24/panels/0/targets/3/expr",
+      "pointer": "/panels/25/panels/0/targets/3/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -7696,7 +7713,7 @@
   ],
   "counts": {
     "explicit_bridge": 0,
-    "query_consumers": 500
+    "query_consumers": 501
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

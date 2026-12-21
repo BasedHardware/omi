@@ -9,6 +9,54 @@ from scripts import compare_cloud_run_readers as replay
 RULES = {r['uid']: r for r in json.loads((replay.MONITORING / 'alert-rules.json').read_text())}
 
 
+@pytest.mark.parametrize('uid', sorted(replay.census_age_retirement.reviewed()))
+def test_unknown_age_holds_prior_decision_and_real_zero_recovers(uid):
+    rule = RULES[uid]
+    threshold = int(rule['data'][1]['model']['expression'].removeprefix('$A > '))
+    # Missing and -1 both produce empty PromQL frames (cloud_run_readers.py).
+    frames = {60: {(): [threshold + 1]}, 2160: {(): [threshold + 1]}, 2220: {(): [0]}}
+    rows = list(replay.decisions(rule, range(0, 2280, 60), lambda node, ticks: frames))
+    assert not any(rows[0].values())
+    assert rows[1]['condition'] and rows[1]['pending']
+    assert all(not r['condition'] and not r['coverage'] and not r['recovered'] for r in rows[2:36])
+    assert all(r['pending'] and not r['firing'] for r in rows[2:11])
+    # Grafana 13.1.3 keeps the original 10m deadline through NoData.
+    assert all(r['firing'] and not r['pending'] for r in rows[11:37])
+    assert rows[36]['condition'] and rows[36]['coverage']
+    assert rows[37]['coverage'] and rows[37]['recovered'] and not rows[37]['firing']
+
+
+def test_pending_age_cancels_only_on_a_real_clear_and_restarts_from_next_breach():
+    rule = RULES['omi-census-age-b-ready_runnable']
+    frames = {0: {(): [7201]}, 540: {(): [7200]}, 600: {(): [7201]}}
+    rows = list(replay.decisions(rule, range(0, 1201, 60), lambda node, ticks: frames))
+    assert rows[8]['pending'] and not rows[9]['pending'] and not rows[9]['firing']
+    assert rows[19]['pending'] and rows[20]['firing']
+
+
+@pytest.mark.parametrize('missing', [16, 17, 23, 24])
+def test_runnable_replay_exposes_old_firing_interruption_and_marks_unknown(missing):
+    rule = RULES['omi-census-age-b-ready_runnable']
+    node = rule['data'][0]
+    expr = node['model']['expr'].replace(' >= 0) and', ') and') + ' or vector(0)'
+    old_node = dict(node, datasourceUid='prometheus', model=dict(node['model'], expr=expr))
+    old = dict(rule, noDataState='OK', data=[old_node, *rule['data'][1:]])
+    assert replay.selectors(old) == [expr.removesuffix(' or vector(0)') + ' >= 0']
+    assert replay.selectors(rule) == [node['model']['expr']]
+
+    def read(query, ticks):
+        local = query['datasourceUid'] == 'prometheus'
+        return {t: {(): [0 if 0 <= t < missing * 60 else 7201]} for t in ticks if local or not 0 <= t < missing * 60}
+
+    row = replay.compare(old, rule, 0, (missing + 10) * 60, 60, 0, read)
+    assert row['no_data'] == 'OK' and row['candidate_no_data'] == 'KeepLast'
+    assert row['coverage_diff'] == missing and not row['route_diff']
+    assert row['after_firing'] == row['ticks'] and not row['after_recovered']
+    assert row['before_recovered'] == 1 and row['candidate_only_firing'] == missing + 10
+    with pytest.raises(replay.Unproven, match='policy drift'):
+        replay.compare(rule, old, 0, 600, 60, 0, read)
+
+
 def test_census_missing_uses_alerting_and_recovers_only_when_complete():
     rule = RULES['omi-census-stocks-blind']
     frames = {960: {(): [0]}}

@@ -75,11 +75,13 @@ def census():
 
 def age_reader():
     uid = 'omi-census-age-b-committed_hidden'
-    for name, age, clock, fires in [
-        ('over threshold', 7201, 600, True),
-        ('at threshold', 7200, 600, False),
-        ('missing age on newest replica', None, 600, False),
-        ('expired', 7201, -1200, False),
+    for name, age, clock, expected in [
+        ('over threshold', 7201, 600, 7201),
+        ('at threshold', 7200, 600, 7200),
+        ('empty stock', 0, 600, 0),
+        ('undated on newest replica', -1, 600, None),
+        ('missing age on newest replica', None, 600, None),
+        ('expired', 7201, -1200, None),
     ]:
         rows = []
         for instance, observed, seconds in [('old', clock - 1, 9999), ('new', clock, age)]:
@@ -90,8 +92,50 @@ def age_reader():
         yield {
             'name': f'age reader {name}',
             'input_series': rows,
-            'alert_rule_test': [page(uid, '9m'), page(uid, '10m', {} if fires else None)],
+            'promql_expr_test': [check(query(uid), expected, when='10m')],
+            'alert_rule_test': [page(uid, '9m'), page(uid, '10m', {} if expected and expected > 7200 else None)],
         }
+
+
+def age_gaps():
+    dashboard = json.loads((MONITORING / 'dashboards/general/batch-stuck-census.json').read_text())
+    notice = next(p for p in dashboard['panels'] if p['id'] == 231)['targets'][0]['expr']
+    rows, checks = [], [check(f'count({notice})', 27, when='0m')]
+    # Exercise every actual expression. No data, then an undated stock,
+    # a measured zero, then a breach. Only the dashboard emits gap markers.
+    for uid in RULES:
+        if not uid.startswith('omi-census-age-'):
+            continue
+        expr = query(uid)
+        machine, state = re.search(r'machine="([^"]+)",state="([^"]+)"', expr).groups()
+        labels = dict(machine=machine, state=state)
+        rows.append(sample('batch_pipeline_census_state_observed_at_seconds', '0+60x3', **labels))
+        rows.append(sample('batch_pipeline_census_state_oldest_age_seconds', '_ -1 0 2000000', **labels))
+        for minute, value in enumerate([None, None, 0, 2000000]):
+            checks.append(check(expr, value, when=f'{minute}m'))
+    checks += [
+        check(f'count({notice})', 27, when='1m'),
+        check(notice, 0, '{stock="All monitored stocks"}', '2m'),
+        check(notice, 0, '{stock="All monitored stocks"}', '3m'),
+    ]
+    yield {'name': 'all age inputs and notices', 'input_series': rows, 'promql_expr_test': checks}
+    yield {
+        'name': 'complete publisher loss',
+        'input_series': [],
+        'promql_expr_test': [check(f'sum({notice})', 27)],
+    }
+    rows = [row.copy() for row in rows]
+    for row in rows:
+        if 'oldest_age_seconds' in row['series'] and 'state="record_pending"' in row['series']:
+            row['values'] = '_ -1 -1 0'
+    yield {
+        'name': 'one undated stock and recovery',
+        'input_series': rows,
+        'promql_expr_test': [
+            check(notice, 1, '{stock="batch:record_pending"}', '2m'),
+            check(notice, 0, '{stock="All monitored stocks"}', '3m'),
+        ],
+    }
 
 
 def pipeline():
@@ -167,7 +211,7 @@ def main():
             node['model']['expression'] for node in RULES[uid]['data'] if node['model'].get('type') == 'math'
         )
         alerts.append({'alert': uid, 'expr': condition.replace('$A', f'({query(uid)})'), 'for': RULES[uid]['for']})
-    cases = [*census(), *age_reader(), *pipeline(), *chat(), quiet_inputs()]
+    cases = [*census(), *age_reader(), *age_gaps(), *pipeline(), *chat(), quiet_inputs()]
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         (root / 'rules.yml').write_text(yaml.safe_dump({'groups': [{'name': 'pages', 'rules': alerts}]}))

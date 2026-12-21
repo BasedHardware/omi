@@ -21,6 +21,8 @@ from scripts.queue_flow_rules import PROJECT, flow_alerts, recording_rules, _sto
 MONITORING = ROOT / 'backend' / 'charts' / 'monitoring'
 SPLIT_PATH = MONITORING / 'alerts' / 'batch-census.json'
 AGE_PATH = MONITORING / 'alerts' / 'batch-census-age.json'
+DASHBOARD_PATH = MONITORING / 'dashboards/general/batch-stuck-census.json'
+AGE_GAPS_PANEL = 231
 COMBINED_PATH = MONITORING / 'alert-rules.json'
 FOLDER_UID = 'betdycdziadc0e'
 RULE_GROUP = 'Batch stuck-state census'
@@ -76,10 +78,10 @@ def _age_rule(entry: CensusEntry) -> dict:
     # replica's retained age can never borrow a newer replica's observation
     # (the failure the batch-timeliness rules already guard against).
     age_expr = (
-        f'max((omi_batch_pipeline_census_state_oldest_age_seconds{selector}) and '
+        f'max((omi_batch_pipeline_census_state_oldest_age_seconds{selector} >= 0) and '
         f'(omi_batch_pipeline_census_state_observed_at_seconds{selector} == scalar(max('
         f'omi_batch_pipeline_census_state_observed_at_seconds{selector}))) and '
-        f'(time() - omi_batch_pipeline_census_state_observed_at_seconds{selector} < {FRESH_SECONDS})) or vector(0)'
+        f'(time() - omi_batch_pipeline_census_state_observed_at_seconds{selector} < {FRESH_SECONDS}))'
     )
     severity = entry.age_alarm_severity or 'warning'
     tier = 'page' if severity == 'critical' else 'agent'
@@ -96,7 +98,7 @@ def _age_rule(entry: CensusEntry) -> dict:
             _reduce('C', 'B'),
         ],
         'updated': '2026-11-14T00:00:00Z',
-        'noDataState': 'OK',
+        'noDataState': 'KeepLast',
         'execErrState': 'KeepLast',
         'for': '10m',
         'keep_firing_for': '0s',
@@ -111,7 +113,7 @@ def _age_rule(entry: CensusEntry) -> dict:
             'verification': (
                 f'Open {DASHBOARD_URL} and read the {entry.machine}:{entry.state} count and oldest age; '
                 'confirm omi_batch_pipeline_census_state_observed_at_seconds for that state is newer than '
-                f'{FRESH_SECONDS}s. A -1 age means rows exist but none carries an ageable clock.'
+                f'{FRESH_SECONDS}s. Check Age data gaps. Missing, stale or -1 ages leave the prior decision in effect.'
             ),
             'safe_next_action': (
                 'Follow backend/docs/runbooks/batch-stuck-census.md for this state; never delete staged audio, '
@@ -308,15 +310,31 @@ def _flow_rule(uid, title, expr, summary, *, owner='goal-pipeline', critical=Fal
     return rule
 
 
+def age_entries() -> list[CensusEntry]:
+    # Account deletion has its own queue deadline.
+    return [e for e in ENTRIES if e.age_alarm_seconds and e.key != 'privacy_late_erasure:account_deleted']
+
+
+def age_gap_query() -> str:
+    """Name every unreadable age even if the entire publisher disappears."""
+    expected = ' or '.join(f'label_replace(vector(1), "stock", "{e.key}", "", "")' for e in age_entries())
+    observed = f'omi_batch_pipeline_census_state_observed_at_seconds{CENSUS}'
+    # Same full-label join as the individual alerts, grouped across stocks
+    # for one dashboard request. The status bit is never an input to a page.
+    valid = (
+        f'(omi_batch_pipeline_census_state_oldest_age_seconds{CENSUS} >= 0) and '
+        f'({observed} == on(machine, state) group_left() max by (machine, state) ({observed})) and '
+        f'(time() - {observed} < {FRESH_SECONDS})'
+    )
+    return (
+        f'(({expected}) unless on(stock) label_join({valid}, "stock", ":", "machine", "state")) '
+        'or on() label_replace(vector(0), "stock", "All monitored stocks", "", "")'
+    )
+
+
 def age_rules() -> list[dict]:
     """Full migration only. The released census scope excludes these readers."""
-    # Account deletion has its own queue deadline. Preserve exactly the
-    # deployed age readers, including their original UIDs and page tiers.
-    rendered = [
-        _age_rule(entry)
-        for entry in ENTRIES
-        if entry.age_alarm_seconds and entry.key != 'privacy_late_erasure:account_deleted'
-    ]
+    rendered = [_age_rule(entry) for entry in age_entries()]
     if {rule['uid'] for rule in rendered} != reviewed().keys():
         raise ValueError('census age readers differ from the reviewed live set')
     return rendered
@@ -494,6 +512,10 @@ def check() -> int:
     expected = {rule['uid']: rule for rule in rules() + age_rules()}
     combined = {rule['uid']: rule for rule in json.loads(COMBINED_PATH.read_text())}
     problems = []
+    dashboard = json.loads(DASHBOARD_PATH.read_text())
+    panel = next(p for p in dashboard['panels'] if p['id'] == AGE_GAPS_PANEL)
+    if panel['targets'][0]['expr'] != age_gap_query():
+        problems.append('census dashboard age gaps differ from monitored stocks')
     if json.loads(RECORDING_PATH.read_text()) != recording_rules():
         problems.append('queue-flow recording rules differ')
     for path, generated in ((SPLIT_PATH, rules()), (AGE_PATH, age_rules())):
@@ -517,6 +539,10 @@ RECORDING_PATH = MONITORING / 'queue-flow/recording-rules.json'
 
 
 def write() -> int:
+    dashboard = json.loads(DASHBOARD_PATH.read_text())
+    panel = next(p for p in dashboard['panels'] if p['id'] == AGE_GAPS_PANEL)
+    panel['targets'][0]['expr'] = age_gap_query()
+    DASHBOARD_PATH.write_text(json.dumps(dashboard, indent=2) + '\n')
     RECORDING_PATH.write_text(json.dumps(recording_rules(), indent=2) + '\n')
     SPLIT_PATH.write_text(render())
     AGE_PATH.write_text(json.dumps(age_rules(), indent=2, ensure_ascii=False) + '\n')

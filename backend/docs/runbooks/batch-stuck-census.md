@@ -9,7 +9,8 @@ deep backlog, allowance holds) had no age reading at all.
 Owner: batch pipeline. Scheduled endpoint: `POST /v2/batch-census/run`
 (`backend/deploy/scheduler/jobs.yaml`, job `batch-stock-census`, every 10
 minutes on `backend-sync`). Dashboard: `omi-batch-stuck-census`. Alarms:
-`backend/charts/monitoring/alerts/batch-census.json`, rendered from the registry
+`backend/charts/monitoring/alerts/batch-census.json` and the full migration's
+`alerts/batch-census-age.json`, rendered from the registry
 by `backend/scripts/generate_batch_census_alerts.py`.
 
 ## Signal
@@ -43,8 +44,18 @@ email or conversation id is read or exported.
 - **An age alarm reads one source, and only the newest one.** Each per-state
   rule keeps the age series whose own `observed_at` equals the fleet maximum and
   is younger than 30 minutes; the freshness and the age come from that same
-  series. A replica that sampled once and then idled therefore cannot hold a
-  page open with its last reading.
+  series. An older replica cannot supply an age when the newest observation
+  has none.
+- **Check Age data gaps at the top of Pipeline queues.** The full migration
+  lists every monitored stock with no fresh, nonnegative age, even if all
+  27 disappear. Check the scheduler, the stock observation time and the
+  registered clock. An undated stock can still have a valid count.
+  The notice has no notification route. It clears for that stock on the next
+  valid reading, even when the reading confirms a breach.
+- **A gap cannot resolve an age page.** With the direct readers, missing,
+  stale and `-1` inputs give Grafana NoData. `KeepLast` maintains the previous
+  decision. A prior breach can reach its original 10-minute deadline during
+  a gap. Only a fresh age at or below threshold (including zero) clears it.
 - **Age is dwell from acceptance, never from a stamped deadline or a retry
   clock.** The age clock is `enqueued_at` for job states and `committed_at` for
   result projections. A deadline (`record_dead_letter_deadline_at`,

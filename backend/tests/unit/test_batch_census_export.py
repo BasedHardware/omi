@@ -738,7 +738,9 @@ def test_all_live_age_alarms_keep_their_hold_and_read_directly():
     for rule in ages.values():
         node = rule['data'][0]
         assert rule['isPaused'] is False and rule['for'] == '10m'
-        assert rule['noDataState'] == 'OK' and rule['execErrState'] == 'KeepLast'
+        assert rule['noDataState'] == rule['execErrState'] == 'KeepLast'
+        assert 'or vector' not in node['model']['expr']
+        assert ' >= 0) and ' in node['model']['expr']
         assert node['datasourceUid'] == node['model']['datasource']['uid'] == 'gmp-cloud-run'
         assert node['model']['expr'].count(module.CENSUS[:-1] + ',machine=') == 4
         human = rule['labels']['tier'] == 'page'
@@ -922,6 +924,12 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
 
 def test_dashboard_reads_the_census_series_and_is_not_empty():
     dashboard = json.loads((MONITORING / 'dashboards/general/batch-stuck-census.json').read_text())
+    module = _rendered_rules()
+    notice = dashboard['panels'][0]
+    assert notice['title'] == 'Age data gaps' and notice['gridPos']['y'] == 0
+    (target,) = notice['targets']
+    assert target['instant'] and target['datasource']['uid'] == 'gmp-cloud-run'
+    assert target['expr'] == module.age_gap_query()
     # Collapsed rows keep their panels nested under the row.
     panels = [nested for panel in dashboard['panels'] for nested in [panel, *panel.get('panels', [])]]
     expressions = [target['expr'] for panel in panels for target in panel.get('targets', []) if target.get('expr')]
