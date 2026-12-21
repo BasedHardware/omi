@@ -586,7 +586,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(omi_batch_pipeline_census_registered_stocks or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
+      "expression": "(max(omi_batch_pipeline_census_registered_stocks) or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
