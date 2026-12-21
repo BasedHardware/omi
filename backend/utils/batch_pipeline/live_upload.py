@@ -40,6 +40,7 @@ from config.batch_pipeline_coverage_wait import (
 )
 from config.batch_pipeline_language import admission_language_exclusion_enabled, batch_admission_language
 from database import record_wal_duplicate as duplicate_ledger
+from database import recording_sessions
 from database.conversations import claim_record_lane_owner
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, read_batch_owner_snapshot
@@ -625,6 +626,13 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
     return response
 
 
+def _go_recording(tx, uid, cid, content_id) -> bool:
+    """A Go native_record fence holds this recording's record or WAL content key."""
+    content, _ = record_identity(uid, cid)
+    keys = dict.fromkeys(key for key in (content, content_id) if key)
+    return any(tx.get('content', f'{uid}/{key}').get('engine') == 'go' for key in keys)
+
+
 async def _python_completed_status(store, uid, cid, content_id, content, paths, generation):
     """Completed Python record status, only when these WAL bytes are proven inside it."""
     job = 'bp_' + content
@@ -716,6 +724,7 @@ async def _registered_record_response(
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
         owner = (loaded_conversation or {}).get('record_lane_owner')
+        go_recording = True
         if owner != OWNER:
             response = _mismatch(ReplayMismatch.CALLER_OWNER)
         elif not conversation_id:
@@ -725,19 +734,27 @@ async def _registered_record_response(
         else:
             try:
                 store = await run_blocking(db_executor, FirestoreStore, f'batch_pipeline_{current_stage()}')
-                response = await _external_replay(
-                    store,
-                    replay_pin,
-                    uid,
-                    conversation_id,
-                    content_id,
-                    paths,
-                    source,
-                    client_device_id,
-                    recording_session_id,
-                    capture_claims or {},
-                    coverage_recovery_handle,
+                go_recording = await run_blocking(
+                    db_executor, store.run_read_only, lambda tx: _go_recording(tx, uid, conversation_id, content_id)
                 )
+                # A Go-pinned owner's recording without a Go native_record fence is
+                # Python-owned batch_live_v1: settle it on the Python path below.
+                # Each Python WAL writer re-reads that fence in its transaction.
+                response = None
+                if go_recording:
+                    response = await _external_replay(
+                        store,
+                        replay_pin,
+                        uid,
+                        conversation_id,
+                        content_id,
+                        paths,
+                        source,
+                        client_device_id,
+                        recording_session_id,
+                        capture_claims or {},
+                        coverage_recovery_handle,
+                    )
             except _Mismatch as mismatch:
                 response = _mismatch(mismatch.cause)
             except BatchPrivacyBlocked:
@@ -748,15 +765,16 @@ async def _registered_record_response(
                 response = _mismatch(ReplayMismatch.PRIVACY_BLOCKED)
             except Exception:
                 response = _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED)
-        if response.status_code == 503:
-            go_session_intake.count_record_refusal(owner)
-        return response
+        if response is not None:
+            if response.status_code == 503:
+                go_session_intake.count_record_refusal(owner)
+            return response
 
     if not conversation_id and not recording_session_id:
         return None
     # No owner-discovery read while dark. Callers can supply ownership from a
     # snapshot their existing provenance/privacy path already needed.
-    if not policy.live_admission_enabled and not (loaded_conversation or {}).get('record_lane_owner'):
+    if not (loaded_conversation or {}).get('record_lane_owner') and not policy.live_admission_enabled:
         return None
     store = await run_blocking(db_executor, FirestoreStore, f'batch_pipeline_{current_stage()}')
 
@@ -897,8 +915,6 @@ async def _registered_record_response(
     if expired and recording_session_id:
         # A resume replaces the conversation's latest marker, but each
         # earlier session keeps its own immutable, user-scoped binding.
-        from database import recording_sessions
-
         try:
             binding = await run_blocking(
                 db_executor,
@@ -950,7 +966,10 @@ async def _registered_record_response(
         attestation=attestation,
         coalesced=coalesced,
         expired=expired,
+        gap_fill=replay_pin is None,
     )
+    if replay_pin is not None and response.status_code == 503:
+        go_session_intake.count_record_refusal(OWNER)
     if isinstance(response, _WaitResponse) and response.coverage_wait:
         response.coverage_wait_conversation = conversation_id
     handoff_held = getattr(response, 'handoff_held', False)
@@ -964,6 +983,7 @@ async def _registered_record_response(
                 source=source,
                 device=client_device_id,
                 admit_recovery=True,
+                content_id=content_id,
             )
         except Exception as error:
             # Storage and integrity refusals keep the original on the phone
@@ -1056,6 +1076,7 @@ async def _answer_registered_upload(
     attestation=None,
     coalesced=False,
     expired=False,
+    gap_fill=True,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
@@ -1093,6 +1114,7 @@ async def _answer_registered_upload(
                 source=source,
                 device=client_device_id,
                 replay_only=replay_only,
+                content_id=content_id,
             )
         except Exception as error:
             if expired:
@@ -1169,16 +1191,21 @@ async def _answer_registered_upload(
         # kind of wasted work for slower delivery.
         memo_checked = True
         if await run_blocking(db_executor, cached_coverage_wait, coverage_key):
-            await rearm_partial(uid, conversation_id, row, store)
+            # The partial-run wake would admit Python custody; a Go-pinned
+            # replay-pin fall-through (gap_fill=False) stays read-only.
+            if gap_fill:
+                await rearm_partial(uid, conversation_id, row, store)
             return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
-    await retain_upload(uid, conversation_id, row, paths, store)
+    if gap_fill:
+        await retain_upload(uid, conversation_id, row, paths, store)
     if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
         status = await run_blocking(db_executor, durable_status, store, uid, prior['job_id'])
         return start_response(status) if status else _pending(RecordUploadWait.RECEIPT_STATUS_MISSING, content)
     if prior:
         return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT, content)
     if not jobs:
-        if gap_fill_enabled(uid):
+        # Never for a Go-pinned owner: gap fill would admit new record custody.
+        if gap_fill and gap_fill_enabled(uid):
             # A closed record whose retained tail never landed cannot admit;
             # write this owner WAL's missing span so the drain's next normal
             # pass can. Option A (RECORD_RETAINED_ACK): once the server holds
@@ -1262,7 +1289,7 @@ async def _answer_registered_upload(
             )
 
         def alias(tx):
-            if not record_wal_handoff.receipts.python_owns_wal(tx, uid):
+            if not record_wal_handoff.receipts.python_owns_recording(tx, uid, content, content_id):
                 return False
             current = tx.get('content', f'{uid}/{content_id}')
             original = tx.get('content', f'{uid}/{content}')

@@ -1,4 +1,4 @@
-// Package mcpoauth defines the unmounted MCP and integrations HTTP unit.
+// Package mcpoauth defines MCP and integrations HTTP routes.
 package mcpoauth
 
 import (

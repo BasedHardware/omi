@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from tests.unit.test_record_wal_handoff import ROW_PATH, world  # noqa: F401
+from tests.unit.test_record_wal_handoff import ROW_PATH, UID, world  # noqa: F401
 from utils.batch_pipeline import live_upload as live
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -136,6 +136,9 @@ async def test_age_cannot_authorize_a_mismatched_session_or_grant(world, kwargs)
 
 
 async def test_expired_go_replay_cannot_open_python_custody(world, monkeypatch):
+    # A Go account pin alone no longer implies a Go-owned recording.
+    monkeypatch.setattr(world.store, 'run_read_only', world.store.run)
+    world.client.rows['users', UID, 'sync_content_ledger_dev', 'synthetic-upload'] = {'engine': 'go'}
     replay = AsyncMock(return_value=live._pending(live.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN))
     monkeypatch.setattr(live, '_external_replay', replay)
     response = await world.upload(audio_end_seconds=time.time() - 3601, replay_pin=object())

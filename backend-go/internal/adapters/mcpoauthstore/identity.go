@@ -1,6 +1,7 @@
 package mcpoauthstore
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -40,7 +41,7 @@ func (s Store) Identify(token, audience string) (Identity, error) {
 		if strings.Trim(raw, "0123456789abcdef") != "" {
 			return Identity{}, nil
 		}
-		return s.identifyKey(digest(raw))
+		return s.IdentifyKeyHash(digest(raw))
 	}
 	if !strings.HasPrefix(token, "omi_oat_") || audience == "" {
 		return Identity{}, nil
@@ -51,7 +52,7 @@ func (s Store) Identify(token, audience string) (Identity, error) {
 	}
 	d := docs[0]
 	id, owner, app := text(d, "grant_id"), text(d, "uid"), text(d, "client_id")
-	if !valid(id) || !valid(owner) || app == "" || !active(d, s.Now) || resource(text(d, "resource")) != resource(audience) {
+	if !valid(id) || strings.TrimSpace(id) == "" || !valid(owner) || strings.TrimSpace(owner) == "" || strings.TrimSpace(app) == "" || !active(d, s.Now) || resource(text(d, "resource")) != resource(audience) {
 		return Identity{}, nil
 	}
 	rows, err := s.List("mcp_oauth_grants", "__name__", id)
@@ -73,7 +74,22 @@ func active(d Doc, now time.Time) bool {
 	_, present := d["revoked_at"]
 	return ok && expiry.After(now) && present && !revoked(d)
 }
+func validScopes(v any) bool {
+	scopes := list(v)
+	if raw, ok := v.([]any); ok && len(raw) != len(scopes) {
+		return false
+	}
+	for i, scope := range scopes {
+		if !slices.Contains(rules.SupportedScopes(), scope) || slices.Contains(scopes[:i], scope) {
+			return false
+		}
+	}
+	return len(scopes) > 0
+}
 func matches(g, d Doc, now time.Time) bool {
+	if !validScopes(g["scopes"]) || !validScopes(d["scopes"]) {
+		return false
+	}
 	_, present := g["revoked_at"]
 	if !present || revoked(g) || g["status"] != "active" || g["expires_at"] != nil && !active(g, now) {
 		return false
@@ -89,7 +105,12 @@ func matches(g, d Doc, now time.Time) bool {
 	}
 	return len(scopes) > 0
 }
-func (s Store) identifyKey(hash string) (Identity, error) {
+
+var appIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+var rawSecret = regexp.MustCompile(`omi_(mcp|dev)_[0-9a-f]{32}`)
+
+// IdentifyKeyHash rechecks the original credential after a wait without retaining the bearer.
+func (s Store) IdentifyKeyHash(hash string) (Identity, error) {
 	rows, err := s.List("mcp_api_keys", "hashed_key", hash)
 	if err != nil || len(rows) != 1 {
 		return Identity{}, err
@@ -99,7 +120,7 @@ func (s Store) identifyKey(hash string) (Identity, error) {
 	if _, ok := d["app_id"]; !ok {
 		app = "mcp-api"
 	}
-	if !valid(uid) || !valid(id) || !valid(app) || d["hashed_key"] != hash {
+	if revoked(d) || !valid(uid) || strings.TrimSpace(uid) != uid || rawSecret.MatchString(uid) || !valid(id) || !appIDPattern.MatchString(app) || rawSecret.MatchString(app) || d["hashed_key"] != hash {
 		return Identity{}, nil
 	}
 	_, blocked, err := s.Get("api_key:revoked:mcp:" + hash)
