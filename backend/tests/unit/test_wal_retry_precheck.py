@@ -366,13 +366,19 @@ def test_recovery_grant_refuses_replay_on_a_different_session(poll_client, monke
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'off')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
     owner = ('users', 'owner')
     row = {
         'record_lane_owner': live_upload.OWNER,
         'source': 'omi',
         'client_device_id': DEVICE,
         'private_cloud_sync_enabled': True,
+        'record_audio_closed': True,
     }
+    from config.record_audio import record_identity
+
+    intake_a = 'bp_' + record_identity('owner', 'target-a')[0]
+    intake_b = 'bp_' + record_identity('owner', 'target-b')[0]
     firestore = StrictFirestore(
         {
             owner: {'private_cloud_sync_enabled': True},
@@ -380,6 +386,10 @@ def test_recovery_grant_refuses_replay_on_a_different_session(poll_client, monke
             (*owner, 'recording_sessions', 'session-b'): {'conversation_id': 'target-b'},
             (*owner, 'conversations', 'target-a'): row,
             (*owner, 'conversations', 'target-b'): row,
+            ('batch_pipeline_dev_intakes', intake_a): {'segment_ids': ['seg-a']},
+            ('batch_pipeline_dev_intakes', intake_b): {'segment_ids': ['seg-b']},
+            ('batch_pipeline_dev_jobs', 'seg-a'): {'state': 'committed'},
+            ('batch_pipeline_dev_jobs', 'seg-b'): {'state': 'committed'},
         }
     )
     store = FirestoreStore('batch_pipeline_dev', firestore_client=firestore)

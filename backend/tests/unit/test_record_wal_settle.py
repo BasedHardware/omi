@@ -388,8 +388,10 @@ async def test_expired_signed_recovery_cannot_reserve_an_unready_record(covered,
         audio_end_seconds=1700000060,
         coverage_recovery_handle=grant,
     )
-    assert response.status_code == (202 if state == 'ready' else 409)
-    assert len(covered.rows('wal_handoffs')) == capacity.sample(covered.client)['files'] == int(state == 'ready')
+    assert response.status_code == (200 if state == 'ready' else 409)
+    assert len(covered.rows('wal_handoffs')) == int(state == 'ready')
+    # Ready recovery settles immediately and releases its pending capacity reservation (SCA-9435).
+    assert capacity.sample(covered.client)['files'] == 0
     assert bool(covered.bucket.rows) == (state == 'ready')
 
 

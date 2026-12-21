@@ -11,12 +11,15 @@ from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 from enum import Enum, StrEnum
 from email.utils import format_datetime
+from pathlib import Path
 from typing import Any
 import io
 import hashlib
 import json
 import logging
 import os
+import shutil
+import tempfile
 from time import time
 import wave
 
@@ -955,65 +958,121 @@ async def _registered_record_response(
         if status is not None:
             return start_response(status)
     envelope_allowed = _envelope_settlement_allowed(position_proof, duplicate_mode, claims)
-    response = await _answer_registered_upload(
-        store,
-        uid,
-        conversation_id,
-        content_id,
-        paths,
-        source,
-        client_device_id,
-        row,
-        content,
-        prior,
-        jobs,
-        before_coverage,
-        envelope_allowed=envelope_allowed,
-        attestation=attestation,
-        coalesced=coalesced,
-        expired=expired,
-        gap_fill=replay_pin is None,
-        replay_receipt=replay_receipt if expired else None,
+    # SCA-9435 F2: the 5% coverage-recovery cohort may settle its quota reservation
+    # inside this request only when the record is closed and every unit is committed.
+    # Deciding that here, before _answer_registered_upload, lets us preserve the staged
+    # originals via zero-copy hard-link into a tempdir before _covered()'s decode
+    # removes them (SCA-9435 Codex P2 #4998094457); the handoff and the settlement
+    # outcome both need the raw bundle, not the decoded WAV. When the gate is False
+    # we never call handoff(admit_recovery=True), so an open or uncommitted record
+    # cannot leak a 202 polling receipt that never retries settlement (F2).
+    recovery_settle_ready = bool(
+        coverage_recovery
+        and record_wal_settle_enabled()
+        and envelope_allowed
+        and row.get('record_audio_closed')
+        and jobs
+        and all(job.get('state') == 'committed' for job in jobs)
+        and not (expired and row.get('record_wal_handoff_present'))
     )
-    if replay_pin is not None and response.status_code == 503:
-        go_session_intake.count_record_refusal(OWNER)
-    if isinstance(response, _WaitResponse) and response.coverage_wait:
-        response.coverage_wait_conversation = conversation_id
-    handoff_held = getattr(response, 'handoff_held', False)
-    if coverage_recovery and getattr(response, 'coverage_wait', False) and not handoff_held:
-        if expired and (
-            row.get('record_wal_handoff_present')
-            or not envelope_allowed
-            or not row.get('record_audio_closed')
-            or not jobs
-            or any(job.get('state') != 'committed' for job in jobs)
-        ):
-            # A grant cannot turn a replay miss or an unready record into a
-            # processing receipt. Polling that receipt cannot settle the WAL.
-            return _custody_conflict()
+    recovery_paths = paths
+    recovery_tmpdir = None
+    if recovery_settle_ready:
         try:
-            held = await record_wal_handoff.handoff(
-                store=store,
-                uid=uid,
-                cid=conversation_id,
-                paths=paths,
-                source=source,
-                device=client_device_id,
-                admit_recovery=True,
-                content_id=content_id,
-            )
-        except Exception as error:
-            # Storage and integrity refusals keep the original on the phone
-            # and allow a later paced retry. Only a merged donor parks it.
-            record_wal_metrics.answers.labels('refused').inc()
-            # Keep the coverage wait's reason/memo, but name the handoff exit
-            # (capacity/privacy/wal_invalid/write) apart from a genuine coverage
-            # miss (SCA-7276).
-            capture_receipt_telemetry.rebranch(response, _handoff_failure_branch(error))
-        else:
-            if held is not None:
-                handoff_committed()
-                return start_response(held)
+            recovery_tmpdir, recovery_paths = await run_blocking(sync_executor, _preserve_recovery_paths, paths)
+        except Exception:
+            # A preservation failure must not change the normal answer; fall back to
+            # the original paths and let the standard retryable 503 apply.
+            recovery_tmpdir = None
+            recovery_paths = paths
+            recovery_settle_ready = False
+    try:
+        response = await _answer_registered_upload(
+            store,
+            uid,
+            conversation_id,
+            content_id,
+            paths,
+            source,
+            client_device_id,
+            row,
+            content,
+            prior,
+            jobs,
+            before_coverage,
+            envelope_allowed=envelope_allowed,
+            attestation=attestation,
+            coalesced=coalesced,
+            expired=expired,
+            gap_fill=replay_pin is None,
+            replay_receipt=replay_receipt if expired else None,
+        )
+        if isinstance(response, _WaitResponse) and response.coverage_wait:
+            response.coverage_wait_conversation = conversation_id
+        handoff_held = getattr(response, 'handoff_held', False)
+        if coverage_recovery and getattr(response, 'coverage_wait', False) and not handoff_held:
+            if expired and (
+                row.get('record_wal_handoff_present')
+                or not envelope_allowed
+                or not row.get('record_audio_closed')
+                or not jobs
+                or any(job.get('state') != 'committed' for job in jobs)
+            ):
+                # A grant cannot turn a replay miss or an unready record into a
+                # processing receipt. Polling that receipt cannot settle the WAL.
+                return _custody_conflict()
+            if recovery_settle_ready:
+                try:
+                    held = await record_wal_handoff.handoff(
+                        store=store,
+                        uid=uid,
+                        cid=conversation_id,
+                        paths=recovery_paths,
+                        source=source,
+                        device=client_device_id,
+                        admit_recovery=True,
+                        content_id=content_id,
+                    )
+                except Exception as error:
+                    # Storage and integrity refusals keep the original on the phone
+                    # and allow a later paced retry. Only a merged donor parks it.
+                    record_wal_metrics.answers.labels('refused').inc()
+                    # Keep the coverage wait's reason/memo, but name the handoff exit
+                    # (capacity/privacy/wal_invalid/write) apart from a genuine coverage
+                    # miss (SCA-7276).
+                    capture_receipt_telemetry.rebranch(response, _handoff_failure_branch(error))
+                else:
+                    if held is not None:
+                        handoff_committed()
+                        # SCA-9435: a closed, fully committed record on the recovery lane
+                        # settles its reservation immediately — the same envelope-v2 contract
+                        # the normal handoff path uses at lines 1037-1055. recovery_settle_ready
+                        # already witnessed the preconditions, so a non-completed held receipt
+                        # must always run _settlement_outcome + settle; a 202 polling receipt
+                        # cannot retry settlement and would leak the reservation until erasure.
+                        if held.get('status') == 'completed':
+                            return covered_response()
+                        outcome, speech, memo, key, identity = await _settlement_outcome(
+                            uid, conversation_id, content_id, recovery_paths, jobs, store
+                        )
+                        if await record_wal_handoff.settle(
+                            store=store, uid=uid, held=held, outcome=outcome, speech_seconds=speech
+                        ):
+                            return covered_response()
+                        # A polling receipt cannot recheck coverage or retry a failed
+                        # check/settlement write. Keep the originals and their
+                        # reservation, and let the phone retry.
+                        retry = _coverage_pending(uid, conversation_id, content, key, identity, memo=memo)
+                        retry.handoff_held = True
+                        retry.coverage_wait_conversation = conversation_id
+                        if replay_pin is not None:
+                            go_session_intake.count_record_refusal(OWNER)
+                        return retry
+        if replay_pin is not None and response.status_code == 503:
+            go_session_intake.count_record_refusal(OWNER)
+    finally:
+        if recovery_tmpdir is not None:
+            await run_blocking(sync_executor, recovery_tmpdir.cleanup)
     if response.status_code == 503 and not prior and not handoff_held:
         await record_wal_settle_shadow.observe(uid=uid, row=row, paths=paths, jobs=jobs, store=store)
         if duplicate_mode == 'shadow' and client_device_id:
@@ -1031,6 +1090,28 @@ async def _registered_record_response(
         has_jobs=bool(jobs or prior or row.get('record_wal_handoff_present')),
     )
     return response
+
+
+def _preserve_recovery_paths(paths) -> tuple[tempfile.TemporaryDirectory[str], list[str]]:
+    """Zero-copy hardlink (or copy fallback) staged originals into a temp dir off the event loop."""
+    tmpdir = tempfile.TemporaryDirectory(prefix='omi-wal-recovery-')
+    try:
+        preserved: list[str] = []
+        for index, original in enumerate(paths):
+            # Scope each copy under its own numeric subdir so duplicate basenames
+            # cannot collide; handoff still sees the exact original basename.
+            subdir = Path(tmpdir.name) / str(index)
+            subdir.mkdir()
+            destination = subdir / Path(original).name
+            try:
+                os.link(original, destination)
+            except OSError:
+                shutil.copy2(original, destination)
+            preserved.append(str(destination))
+        return tmpdir, preserved
+    except Exception:
+        tmpdir.cleanup()
+        raise
 
 
 def _envelope_settlement_allowed(position_proof: bool, duplicate_mode: str, claims) -> bool:

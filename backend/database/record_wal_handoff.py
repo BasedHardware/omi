@@ -86,7 +86,7 @@ def check_owner_authority(
     allow_retained_merge=False,
     verify_upload_context=True,
 ):
-    snapshots = {}
+    snapshots: dict = {}
     check = assert_batch_write_allowed
     options = {}
     if sampling_read_budget is not None:
@@ -101,10 +101,35 @@ def check_owner_authority(
         snapshots=snapshots,
         **options,
     )
-    row = snapshots.get('conversations', {}).get(cid) or {}
-    user = snapshots.get('user') or {}
+    # SCA-9435: under bpp_owner_memo_enforce the owner memo (batch_pipeline_privacy)
+    # certifies ids without walking their rows, so ``snapshots`` can come back empty
+    # even for a certified (uid, cid). Phase 2 still needs the owner context, so we
+    # read exactly the missing conversation/user document inside this transaction.
+    # Deleted-conversation tombstones and privacy generation were already enforced by
+    # the memo path; a stale row here would abort the transaction at commit.
+    user = snapshots.get('user')
+    conversations = snapshots.setdefault('conversations', {})
+    row = conversations.get(cid)
+    if user is None:
+        user_snapshot = client.collection('users').document(uid).get(transaction=tx)
+        user = user_snapshot.to_dict() or {}
+        snapshots['user'] = user
+    if row is None:
+        row_snapshot = (
+            client.collection('users').document(uid).collection('conversations').document(cid).get(transaction=tx)
+        )
+        row = row_snapshot.to_dict() or {}
+        conversations[cid] = row
     target_id = row.get(MERGE_TARGET_FIELD)
-    successor = snapshots.get('conversations', {}).get(target_id) or {}
+    successor = conversations.get(target_id)
+    if successor is None and target_id:
+        successor_snapshot = (
+            client.collection('users').document(uid).collection('conversations').document(target_id).get(transaction=tx)
+        )
+        successor = successor_snapshot.to_dict() or {}
+        conversations[target_id] = successor
+    if successor is None:
+        successor = {}
     retained = (
         allow_retained_merge
         and row.get(SETTLED_FIELD) is True
