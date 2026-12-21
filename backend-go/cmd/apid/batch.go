@@ -61,6 +61,7 @@ type batch struct {
 	primary           docstore.Config            // the plane docs reads, for the marker cache's key
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis             *redisx.Client
+	voiceRedis        *redisx.Client
 	redisRequired     bool
 	metrics           *prometheus.Registry
 	flags             *edgestore.Flags
@@ -96,10 +97,7 @@ func (b *batch) close() error {
 	if b.docs != nil {
 		err = errors.Join(err, b.docs.Close())
 	}
-	if b.redis != nil {
-		err = errors.Join(err, b.redis.Close())
-	}
-	return err
+	return errors.Join(err, b.closeRedis())
 }
 
 func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func(api, ops net.Addr) error) (err error) {
@@ -172,7 +170,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	server, err := apix.New(apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: salt, QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -384,6 +382,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
+	b.configureMCPAuth(auth, names)
 	return b.configureAuth(auth, project)
 }
 
@@ -451,6 +450,9 @@ func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in
 }
 
 func (b *batch) Status(ctx context.Context, tenant string) (apix.Marker, error) {
+	if state, ok := ctx.Value(mcpScopeKey{}).(*mcpAdmission); ok {
+		return b.mcpGate(ctx, tenant, state)
+	}
 	if b.markers == nil {
 		return apix.Marker{}, errors.New("deletion gate unavailable")
 	}

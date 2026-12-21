@@ -66,6 +66,7 @@ from database import conversations_v3_write_equality as write_equality
 from database.recurring_voice_privacy import filter_processing_write
 from database.home_feed_fields import COMMIT_STAMPED_FIELDS
 from database.home_feed_writer import note_stored_conversation
+from database.firestore_read_origin import current_read_origin
 from database.account_deletion_marker import account_deletion_blocks_user_work, account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
@@ -118,6 +119,7 @@ from database.conversations_v3_source_fence import (
     speech_moved,
     sync_landing_changed,
 )
+from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import (
     Conflict,
@@ -202,6 +204,12 @@ LOCKED_DAY_FIELD, LOCKED_PASSES_FIELD = 'v3_locked_day', 'v3_locked_passes'
 # preloads pointers so none replays.
 LOCKED_BATCH_EXECUTIONS = 3
 CLAIM_READ_CHUNK = 100
+
+
+def _reuse_reconcile_snapshots(uid):
+    return current_read_origin() == 'http:/v1/conversations-v3/reconcile' and lever_enabled(
+        'conversation_reconcile_snapshot_reuse', uid
+    )
 
 
 def closure_by_claims():
@@ -1420,6 +1428,11 @@ def load(
     held = _held_ids(state, datetime.now(timezone.utc)) if size_quarantine_filters() else frozenset()
     size_held = held.difference(state.get(SET_ASIDE_REASON_FIELD) or ())
     quarantined = held if unlocked_page is not None and not conversation_id else frozenset()
+    # The terminal scan already loaded these full snapshots under this pass's lease.
+    # Never extend the pending query just to speculate about a linked source.
+    scanned_sources = {}
+    if pending_page and not conversation_id and _reuse_reconcile_snapshots(uid):
+        scanned_sources = {doc.id: doc for doc in pending_page.snapshots if doc.id not in quarantined}
     if conversation_id:
         ids = (opened or {}).get('v3_recording_ids') or []
         if allowed != (0, 0):
@@ -1606,8 +1619,18 @@ def load(
         # Every source read counts, missing ones included, and the bound is checked before reading.
         if len(recordings) + len(unreadable) + len(missing) + len(unseen) > SOURCE_LIMIT:
             raise Conflict('v3_source_closure_budget')
-        for rid, source in _source_snapshots(client, coll, sorted(unseen), batched=batch_gets):
-            row = recording_input(uid, source, skip_terminal=skip_terminal)
+        reused = {}
+        for rid in unseen & scanned_sources.keys():
+            row = recording_input(uid, scanned_sources[rid], skip_terminal=skip_terminal)
+            if row and not row.get('_v3_unreadable'):
+                reused[rid] = row
+        # Merge the scan hits back in the same order as an all-fresh closure.
+        fresh_sources = _source_snapshots(client, coll, sorted(unseen - reused.keys()), batched=batch_gets)
+        for rid in sorted(unseen):
+            row = reused.get(rid)
+            if row is None:
+                _, source = next(fresh_sources)
+                row = recording_input(uid, source, skip_terminal=skip_terminal)
             if not row:
                 missing.add(rid)
             elif row.get('_v3_unreadable'):

@@ -787,10 +787,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final coverageWaits = coverage.hasAny;
     final name = coverageWaits ? _coverageName(wal) : '';
     if (coverageWaits && coverage.isPaced(name)) return true;
-    if (!recordingWaits || (coverageWaits && coverage.recoveryDue(name))) return false;
+    if (!recordingWaits) return false;
+    // Daily coverage recovery bypasses transient waits, never a file's park.
+    if (coverageWaits && coverage.recoveryDue(name)) return _uploadGate.isFileParked(wal.filePath);
+    if (_uploadGate.isRecordingWaiting(filePath: wal.filePath)) return true;
     final group = recordingWaitGroupKey(wal);
-    if (group == null || groupWaits == null) {
-      return _uploadGate.isRecordingWaiting(recordingGroup: group, filePath: wal.filePath);
+    if (group == null) return false;
+    if (groupWaits == null) {
+      return _uploadGate.isRecordingWaiting(recordingGroup: group);
     }
     return groupWaits[group] ??= _uploadGate.isRecordingWaiting(recordingGroup: group, filePath: wal.filePath);
   }
@@ -5139,7 +5143,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final walToSync = matches.first;
     await syncWalCoverageReady();
     if (!_isCurrent(generation)) return null;
-    if (_isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
+    if (!SyncRateLimiter.instance.isLimited && _isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
     // A deliberate single-recording retry is a fresh start, so it restores the
     // auto-upload budget a previous failure spent. It costs at most one extra
     // upload for a permanently refused recording: the reconciler spends the

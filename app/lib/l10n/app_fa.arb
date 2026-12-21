@@ -12181,6 +12181,10 @@
     "playManageSubscription": "مدیریت اشتراک",
     "playBilledByGoogle": "صورتحساب از طریق Google Play",
     "playPurchasePending": "پرداخت شما در انتظار است. Omi Pro پس از تأیید Google Play شروع می‌شود.",
+    "playRestoreOtherSignIn": "اشتراک Omi Pro شما در حساب دیگری است. با حسابی که با آن خرید کردید وارد شوید یا با پشتیبانی تماس بگیرید.",
+    "playRestoreUnavailable": "خرید شما تأیید نشد. دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.",
+    "playRestoreSwitch": "تغییر حساب",
+    "playRestoreSupport": "تماس با پشتیبانی",
     "playPurchaseOtherAccount": "این خرید Google Play متعلق به حساب Omi دیگری است.",
     "playPurchaseNotConfirmed": "هنوز نتوانستیم خرید را تأیید کنیم. دوباره خودکار تلاش می‌کنیم.",
     "playRenewalTerms": "تا زمانی که لغو نکنید، با قیمت نمایش‌داده‌شده خودکار تمدید می‌شود. هر زمان در Google Play مدیریت یا لغو کنید.",
@@ -12713,5 +12717,7 @@
     "shopifyClaimRevoked": "این پیشنهاد دیگر در دسترس نیست.",
     "shopifyClaimInvalid": "این لینک نامعتبر است. برای یافتن لینک اصلی، ایمیل سفارش خود را بررسی کنید.",
     "shopifyClaimFailed": "دریافت Omi Pro انجام نشد. لطفاً دوباره تلاش کنید.",
-    "shopifyClaimSuccess": "Omi Pro تا {date} فعال است."
+    "shopifyClaimSuccess": "Omi Pro تا {date} فعال است.",
+    "playRestoreOtherSignInTitle": "Omi Pro شما را پیدا کردیم",
+    "playRestoreUnavailableTitle": "بازیابی کامل نشد"
 }

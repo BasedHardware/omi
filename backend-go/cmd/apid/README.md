@@ -126,6 +126,7 @@ allowlist before any client opens.
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |
 | integrations | 9 | 9 | 9 | 0 | 0 |
+| mcp-hosted | 7 | 7 | 3 | 7 | 3 |
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |

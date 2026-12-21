@@ -3,8 +3,10 @@
 import json
 from datetime import datetime, timezone
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
+from fastapi.responses import JSONResponse
 
 from config import go_batch
 from config.policy import BatchUnitPolicy
@@ -38,6 +40,8 @@ TARGET = dict(
     status='completed',
 )
 OWNER = dict(batch_engine='go', batch_engine_epoch=3, go_batch_external=True)
+# A Go native_record fence on the recording's content key routes a Go-pinned upload to the replay.
+GO_FENCE = dict(engine='go', kind='native_record', status='go_session_receipt', engine_epoch=3)
 
 
 class SyntheticStore(FirestoreStore):
@@ -62,6 +66,8 @@ def _world(monkeypatch, *, target=None, python_completed=False, rows=None):
         TARGET_KEY: dict(TARGET, **(target or {})),
         OWNER_KEY: dict(OWNER),
     }
+    if not python_completed:
+        data[CANONICAL_KEY] = dict(GO_FENCE)
     if python_completed:
         data[('batch_pipeline_dev_intakes', 'bp_' + CONTENT)] = dict(
             owner_id=UID,
@@ -123,7 +129,6 @@ def _no_writes(client):
         ('lane_owner', {'record_lane_owner': 'batch_sync_v1'}, {}, {'loaded_conversation': TARGET}),
         ('source', {'source': 'friend'}, {}, {}),
         ('device', {'client_device_id': 'other'}, {}, {}),
-        ('session', {'external_data': {'recording_session_id': 'a'}}, {}, {'recording_session_id': 'b'}),
     ],
 )
 async def test_owner_context_mismatch_names_its_cause(monkeypatch, enabled, cause, target, owner, overrides):
@@ -134,6 +139,21 @@ async def test_owner_context_mismatch_names_its_cause(monkeypatch, enabled, caus
     assert json.loads(response.body)['code'] == 'record_capture_pending'
     assert getattr(response, capture_receipt_telemetry.MARKER_ATTR) == ('owner_context_mismatch', cause, '-')
     assert _cause_count(cause) == before + 1
+    assert _no_writes(client)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stored', [None, {}, {'recording_session_id': 'rotated'}], ids=['unset', 'empty', 'rotated'])
+async def test_client_session_never_gates_replay_like_the_python_path(monkeypatch, enabled, stored):
+    # SCA-9435: most live rows never carry external_data.recording_session_id and a
+    # continuation can rotate it; the replay must reach the byte-bound proof instead.
+    client = _world(monkeypatch, target={} if stored is None else {'external_data': stored})
+    before = {cause: _cause_count(cause.value) for cause in live_upload.ReplayMismatch}
+    response = await _replay(client, recording_session_id='client-session')
+    assert response.status_code == 503
+    assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2] == ('audio_coverage_unproven', 'coverage')
+    assert response.coverage_wait_conversation == CID
+    assert {cause: _cause_count(cause.value) for cause in live_upload.ReplayMismatch} == before
     assert _no_writes(client)
 
 
@@ -195,7 +215,10 @@ async def test_privacy_refusal_is_paced_and_attributed(monkeypatch, enabled, tar
 @pytest.mark.asyncio
 @pytest.mark.parametrize('covered', [True, False])
 async def test_completed_python_record_releases_a_proven_wal_read_only(monkeypatch, enabled, covered):
-    client = _world(monkeypatch, python_completed=True)
+    # A rotated stored session (SCA-9435) does not gate the byte proof. Without a Go
+    # fence this record settles on the Python path; force the replay's read-only proof.
+    client = _world(monkeypatch, target={'external_data': {'recording_session_id': 'rotated'}}, python_completed=True)
+    monkeypatch.setattr(live_upload, '_go_recording', lambda *a: True)
     calls = []
     memo = set()
     monkeypatch.setattr(live_upload, 'artifacts_for', lambda store: 'artifacts')
@@ -209,7 +232,7 @@ async def test_completed_python_record_releases_a_proven_wal_read_only(monkeypat
         return covered
 
     monkeypatch.setattr(live_upload, '_covered', proof)
-    response = await _replay(client)
+    response = await _replay(client, recording_session_id='client-session')
     assert calls == [['committed']]
     if covered:
         assert response.status_code == 202
@@ -240,6 +263,7 @@ async def test_completed_python_record_releases_a_proven_wal_read_only(monkeypat
 @pytest.mark.parametrize('fault', ['incomplete', 'uncommitted', 'other_memory', 'raises'])
 async def test_python_proof_needs_a_completed_canonical_record(monkeypatch, enabled, fault):
     client = _world(monkeypatch, python_completed=True)
+    monkeypatch.setattr(live_upload, '_go_recording', lambda *a: True)
     if fault == 'incomplete':
         client.rows[CANONICAL_KEY]['status'] = 'processing'
     if fault == 'uncommitted':
@@ -258,3 +282,46 @@ async def test_python_proof_needs_a_completed_canonical_record(monkeypatch, enab
     assert response.status_code == 503
     assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[:2] == ('audio_coverage_unproven', 'coverage')
     assert _no_writes(client)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fence', [None, CANONICAL_KEY, WAL_KEY], ids=['python_owned', 'go_record', 'go_wal'])
+async def test_go_pin_routes_by_the_recordings_own_go_fence(monkeypatch, enabled, fence):
+    rows: dict[tuple[str, ...], dict] = {CANONICAL_KEY: {}}
+    if fence is not None:
+        rows[fence] = dict(GO_FENCE)
+    client = _world(monkeypatch, rows=rows)
+    replay = AsyncMock(return_value=live_upload._pending(live_upload.RecordUploadWait.RECEIPT_STATUS_MISSING))
+    python = AsyncMock(return_value=JSONResponse(status_code=202, content={}))
+    monkeypatch.setattr(live_upload, '_external_replay', replay)
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', python)
+    response = await _replay(client)
+    if fence is None:
+        replay.assert_not_awaited()
+        assert response.status_code == 202
+        # Gap fill would admit new record custody for a Go-pinned owner.
+        assert python.await_args.kwargs['gap_fill'] is False
+    else:
+        python.assert_not_awaited()
+        replay.assert_awaited_once()
+        assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_gap_fill_stays_off_for_a_go_pinned_python_record(monkeypatch, enabled):
+    from utils.batch_pipeline import record_gap_fill, record_lease_append
+
+    client = _world(monkeypatch, rows={CANONICAL_KEY: {}})
+    monkeypatch.setattr(live_upload, 'gap_fill_enabled', lambda uid: True)
+    monkeypatch.setattr(record_gap_fill, 'run_gap_fill', AsyncMock(side_effect=AssertionError('gap fill')))
+    retain = AsyncMock(side_effect=AssertionError('retain_upload admits Python custody'))
+    monkeypatch.setattr(record_lease_append, 'retain_upload', retain)
+    rearm = AsyncMock(side_effect=AssertionError('rearm_partial wakes Python partial jobs'))
+    monkeypatch.setattr(record_lease_append, 'rearm_partial', rearm)
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff_enabled', lambda: False)
+    monkeypatch.setattr(live_upload, '_external_replay', AsyncMock(side_effect=AssertionError('Go replay')))
+    response = await _replay(client)
+    assert response.status_code == 503
+    assert getattr(response, capture_receipt_telemetry.MARKER_ATTR)[0] == 'record_jobs_missing'
+    retain.assert_not_awaited()
+    rearm.assert_not_awaited()

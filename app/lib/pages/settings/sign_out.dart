@@ -67,7 +67,7 @@ Future<void> clearPreferencesForSignOut() async {
 /// Asks "Sign Out?" (destructive, confirmed every time) and, on confirm, signs out and returns to
 /// the auth screen. The message says what happens: sign in again; the paired device and app
 /// preferences stay on the phone.
-Future<void> confirmAndSignOut(BuildContext context) async {
+Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}) async {
   final confirmed = await showOmiConfirm(
     context,
     title: context.l10n.signOutQuestion,
@@ -82,5 +82,6 @@ Future<void> confirmAndSignOut(BuildContext context) async {
   if (rootCtx != null && rootCtx.mounted) await clearAllUserState(rootCtx);
   await clearPreferencesForSignOut();
   await AuthService.instance.signOut();
+  onSignedOut?.call();
   if (rootCtx != null && rootCtx.mounted) routeToPage(rootCtx, const AppShell(), replace: true);
 }

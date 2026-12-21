@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import yaml
 
@@ -140,8 +140,33 @@ class Contract(Fixture):
                 gate.admit(replace(roll, run_id=run_id))
             self.assertIn(f"destination_sha={expected}", output.read_text().splitlines())
 
+    def test_seal_requires_floor_before_either_image(self):
+        roll = gate.parse(inputs(True))
+        with patch.object(Path, "is_file", return_value=False), patch.object(gate.proof, "resolve") as resolve:
+            with self.assertRaisesRegex(gate.proof.Refused, "floor_missing"):
+                gate.qualify(roll)
+            resolve.assert_not_called()
+
+    def test_seal_probes_both_pins_for_forward_and_inverse(self):
+        good = dict(contract=2, cases=gate.proof.EXPECTED_CASES, static=gate.proof.EXPECTED_STATIC)
+        probe = Path(".github/scripts/producer_proof_contract_probe.py")
+        for run_id in ("0", "123"):
+            roll = replace(gate.parse(inputs(True)), run_id=run_id)
+            for results in ([good, good], [{}, good], [good, {}]):
+                with (
+                    self.subTest(run_id=run_id, results=results),
+                    patch.object(gate.proof, "resolve", side_effect=[{"revision": OLD}, {"revision": NEW}]),
+                    patch.object(gate.proof, "probe_image", side_effect=results) as check,
+                ):
+                    if all(results):
+                        gate.qualify(roll)
+                        self.assertEqual(check.call_args_list, [call(roll.prior, probe), call(roll.target, probe)])
+                    else:
+                        with self.assertRaisesRegex(gate.proof.Refused, "contract_mismatch"):
+                            gate.qualify(roll)
+
     def test_batch_provenance_and_role_qualification(self):
-        with patch.object(gate.proof, "resolve", side_effect=[{"revision": OLD}, {"revision": OLD}]):
+        with patch.object(gate.proof, "resolve", return_value={"revision": NEW}):
             with self.assertRaisesRegex(ValueError, "revision"):
                 gate.qualify(gate.parse(inputs(True)))
         roll = gate.parse(inputs(False))

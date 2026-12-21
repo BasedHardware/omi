@@ -64,5 +64,7 @@ async def admit(budget: tuple[str, int] | None) -> None:
         return
     if used > limit:
         DECISIONS.labels('denied').inc()
-        raise GatewayInvalidRequestError('conversation provider attempt limit reached', param='conversation_cap')
+        raise GatewayInvalidRequestError(
+            'conversation provider attempt limit reached', param='conversation_cap', rejection_reason='conversation_cap'
+        )
     DECISIONS.labels('allowed').inc()

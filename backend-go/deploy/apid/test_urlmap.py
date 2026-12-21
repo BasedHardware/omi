@@ -21,7 +21,7 @@ import urlmap  # noqa: E402
 import wave_plan  # noqa: E402
 
 ROOT = canary.ROOT
-SYNC, LISTEN, INTEGRATION = ROOT + "custom-domains-api-omi-me-backend-sync-49a4-be", ROOT + "backend-listen-be", ROOT + "integration-be"
+SYNC, LISTEN, INTEGRATION = ROOT + "custom-domains-api-omi-me-backend-sync-49a4-be", ROOT + "backend-listen-be", ROOT + "prod-omi-backend-integration"
 NAMES = list(wave_plan.WAVES)
 
 
@@ -1113,3 +1113,17 @@ def test_sync_upload_guards_and_rollback():
         with pytest.raises(ValueError, match="sync upload"):
             wave_plan.guard(snap, allow, manifest.replace(key, "wrong"))
     assert api(apply(snap, wave_plan.plan(snap, name, 10, 0))) == api(start)
+
+def test_mcp_hosted_keeps_tool_posts_issuance_and_explicit_waits_on_python():
+    start = converted(live())
+    assert wave_plan.current_weight(start, "mcp-hosted") == 0
+    snap = apply(start, wave_plan.plan(start, "mcp-hosted", 0, 10))
+    m = api(snap)
+    for path in ("/v1/mcp", "/v1/mcp/sse", "/v1/mcp/"):
+        assert urlmap.resolve(m, "POST", path) == {"service": INTEGRATION}
+    for path in ("/token", "/authorize"):
+        assert urlmap.resolve(m, "POST", path) == {"service": canary.INCUMBENT}
+    for query in ("wait_seconds=50", "after=1-0&wait_seconds=20", "wait_seconds=1&wait_seconds=50"):
+        assert urlmap.resolve(m, "GET", "/v1/mcp/chat/wait?" + query) == {"service": INTEGRATION}
+    assert urlmap.resolve(m, "GET", "/v1/mcp/chat/wait?after=1-0") != {"service": INTEGRATION}
+    assert apply(snap, wave_plan.plan(snap, "mcp-hosted", 10, 0))["pathMatchers"] == start["pathMatchers"]

@@ -4707,6 +4707,10 @@
     "playManageSubscription": "サブスクリプションを管理",
     "playBilledByGoogle": "Google Play で請求されます",
     "playPurchasePending": "お支払いは保留中です。Google Play で確認され次第 Omi Pro が始まります。",
+    "playRestoreOtherSignIn": "Omi Pro は別のアカウントに紐づいています。購入時のアカウントでログインするか、サポートにお問い合わせください。",
+    "playRestoreUnavailable": "購入を確認できませんでした。もう一度試すか、サポートにお問い合わせください。",
+    "playRestoreSwitch": "アカウントを切り替える",
+    "playRestoreSupport": "サポートに問い合わせる",
     "playPurchaseOtherAccount": "この Google Play の購入は別の Omi アカウントのものです。",
     "playPurchaseNotConfirmed": "購入をまだ確認できませんでした。自動的に再試行します。",
     "playRenewalTerms": "解約するまで表示価格で自動更新されます。Google Play でいつでも管理・解約できます。",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "このオファーは利用できなくなりました。",
     "shopifyClaimInvalid": "このリンクは無効です。注文メールで元のリンクをご確認ください。",
     "shopifyClaimFailed": "Omi Proの受け取りに失敗しました。もう一度お試しください。",
-    "shopifyClaimSuccess": "Omi Proは{date}まで有効です。"
+    "shopifyClaimSuccess": "Omi Proは{date}まで有効です。",
+    "playRestoreOtherSignInTitle": "Omi Proが見つかりました",
+    "playRestoreUnavailableTitle": "復元が完了しませんでした"
 }

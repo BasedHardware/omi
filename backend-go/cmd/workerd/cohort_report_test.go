@@ -17,6 +17,10 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 )
 
+// cohortDeletionsSHA identifies the one fixed counter statement, including
+// its final LF.
+const cohortDeletionsSHA = "5c4de3bde8ab589bcb51dde9249d75c22d4c1c5e187b3dd309ed57bacad1d3bd"
+
 func TestCohortStart(t *testing.T) {
 	start := time.Date(2026, 12, 18, 9, 0, 0, 123000000, time.UTC)
 	now := start.Add(18 * time.Minute)
@@ -86,20 +90,31 @@ func TestCohortTransaction(t *testing.T) {
 		if (err != nil) != missing || conn.PgConn().TxStatus() != 'I' {
 			t.Fatalf("transaction result: %v", err)
 		}
+		// A failed cohort statement ends the transaction before the counter read.
 		q := trace.statements
-		if len(q) != 4 || q[0].SQL != "begin read only" ||
+		last := 5
+		if missing {
+			last = 4
+		}
+		if len(q) != last || q[0].SQL != "begin isolation level repeatable read read only" ||
 			q[1].SQL != "SET LOCAL statement_timeout = '30s'; SET LOCAL lock_timeout = '2s'" ||
-			q[3].SQL != "rollback" || len(q[2].Args) != 1 || q[2].Args[0] != start {
-			t.Fatal("expected one bound read in a timeout-bounded read-only transaction ending in rollback")
+			q[last-1].SQL != "rollback" || len(q[2].Args) != 1 || q[2].Args[0] != start {
+			t.Fatal("expected bound reads in one timeout-bounded repeatable read read-only transaction ending in rollback")
 		}
 		// #29311 @ 17dd5391d1d95aca4fec3a60b7c3035ec01ff409, including final LF.
 		if fmt.Sprintf("%x", sha256.Sum256([]byte(q[2].SQL))) != "6fa264b08525f088d5ba7e1228cf1b86d988fdade8ab3b41781e3a5e276b029b" {
 			t.Fatal("cohort SQL drift")
 		}
+		if !missing {
+			if len(q[3].Args) != 1 || q[3].Args[0] != start ||
+				fmt.Sprintf("%x", sha256.Sum256([]byte(q[3].SQL))) != cohortDeletionsSHA {
+				t.Fatal("expected the fixed deletion counter read after the cohort statement")
+			}
+		}
 	}
 }
 
-// Supply the reviewed columns on main until #29311 lands.
+// Supply the reviewed columns if a checkout predates 015. Idempotent afterwards.
 func prepareCohort(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	if _, err := pool.Exec(t.Context(), `ALTER TABLE sessions
@@ -137,15 +152,38 @@ func TestCohortReport(t *testing.T) {
 		('private-owner','private-gap','private-other',1,2,$1,NULL,NULL,NULL,NULL)`, start); err != nil {
 		t.Fatal(err)
 	}
+	// Nothing in the window was deleted, so the same-snapshot counter reads
+	// zero and the command publishes the aggregate.
 	if err := report(); err != nil {
 		t.Fatal(err)
 	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := sessionstore.ReadSummaryCohort(ctx, conn.Conn(), start)
+	conn.Release()
+	if err != nil || snapshot.DeletedObligations == nil || *snapshot.DeletedObligations != 0 {
+		t.Fatalf("clean window: deleted=%v err=%v", snapshot.DeletedObligations, err)
+	}
+	// Check rejected writes separately so we decode the real command output below.
+	deleted := int64(1)
+	for _, evidence := range []*int64{&deleted, nil} {
+		var rejected bytes.Buffer
+		snapshot.DeletedObligations = evidence
+		if err = writeSummaryCohort(&rejected, snapshot); err == nil || err.Error() != "cohort unknown" || rejected.Len() != 0 {
+			t.Fatalf("unverified obligation: %v %s", err, &rejected)
+		}
+	}
 	var rows []map[string]any
-	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 2 || strings.Contains(out.String(), "private") {
+	if err = json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 2 || strings.Contains(out.String(), "private") {
 		t.Fatalf("invalid output %s", &out)
 	}
 	for _, r := range rows {
-		fields := strings.Fields("cutoff kind revision eligible on_time late pending terminal unobserved committed_attempts committed_retries delivery_seconds_p50_p90")
+		if r["deletion_check_passed"] != true {
+			t.Fatal("missing deletion check evidence")
+		}
+		fields := strings.Fields("cutoff kind revision eligible on_time late pending terminal unobserved committed_attempts committed_retries delivery_seconds_p50_p90 deletion_check_passed")
 		if len(r) != len(fields) {
 			t.Fatal("unexpected columns")
 		}
@@ -159,10 +197,36 @@ func TestCohortReport(t *testing.T) {
 		rows[1]["revision"] != nil || rows[1]["unobserved"] != 1.0 || rows[1]["delivery_seconds_p50_p90"] != nil {
 		t.Fatal(rows)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE sessions SET summary_obligated_rev='private-text' WHERE summary_obligated_rev IS NULL"); err != nil {
+	// A direct delete in the window is counted, and one count voids the window.
+	if _, err = pool.Exec(ctx, "DELETE FROM sessions WHERE uid='private-owner' AND session_id='private-session'"); err != nil {
 		t.Fatal(err)
 	}
-	if err := report(); err == nil || err.Error() != "cohort unavailable" || out.Len() != 0 {
+	if err = report(); err == nil || err.Error() != "cohort unknown" || out.Len() != 0 {
+		t.Fatalf("deleted obligation: %v %s", err, &out)
+	}
+	conn, err = pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = sessionstore.ReadSummaryCohort(ctx, conn.Conn(), start)
+	conn.Release()
+	if err != nil || snapshot.DeletedObligations == nil || *snapshot.DeletedObligations != 1 || len(snapshot.Rows) != 1 {
+		t.Fatalf("deleted obligation: deleted=%v rows=%d err=%v", snapshot.DeletedObligations, len(snapshot.Rows), err)
+	}
+	// A missing counter is missing coverage, never zero.
+	if _, err = pool.Exec(ctx, "ALTER TABLE session_summary_deletions RENAME TO unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if err = report(); err == nil || err.Error() != "cohort unavailable" || out.Len() != 0 {
+		t.Fatalf("missing counter: %v %s", err, &out)
+	}
+	if _, err = pool.Exec(ctx, "ALTER TABLE unavailable RENAME TO session_summary_deletions"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "UPDATE sessions SET summary_obligated_rev='private-text' WHERE summary_obligated_rev IS NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if err = report(); err == nil || err.Error() != "cohort unavailable" || out.Len() != 0 {
 		t.Fatalf("unsafe revision: %v %s", err, &out)
 	}
 	lock, err := pool.Begin(ctx)
@@ -195,57 +259,5 @@ func TestCohortWithout015FailsClosed(t *testing.T) {
 	}, &out)
 	if err == nil || err.Error() != "cohort unavailable" || out.Len() != 0 {
 		t.Fatalf("missing migration: %v %s", err, &out)
-	}
-}
-
-// A balanced snapshot cannot prove coverage. Exercise both ways a committed
-// session can disappear, including a tenant cascade outside the purge worker.
-func TestCohortErasureGap(t *testing.T) {
-	for _, path := range []string{"conversation purge", "tenant cascade"} {
-		t.Run(path, func(t *testing.T) {
-			ctx := t.Context()
-			_, privacy, pool, q := openSessionHTTPTestStores(t)
-			prepareCohort(t, pool)
-			start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
-			if _, err := pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ('keep'), ('erase')"); err != nil {
-				t.Fatal(err)
-			}
-			tag, seedErr := pool.Exec(ctx, `INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,
-				summary_obligated_at,summary_obligated_rev,summary_delivered_at)
-				VALUES ('keep','s','c',1,2,$1,repeat('a',40),$1::timestamptz + interval '12 seconds'),
-				       ('erase','s','c',1,2,$1,repeat('a',40),NULL)`, start)
-			if seedErr != nil || tag.RowsAffected() != 2 {
-				t.Fatalf("seed two obligations: %v", seedErr)
-			}
-			if path == "conversation purge" {
-				if err := privacy.EnqueueConversation(ctx, "erase", "c"); err != nil {
-					t.Fatal(err)
-				}
-				// First fence the session, then finish the chunk-free purge.
-				for range 2 {
-					if worked, err := privacy.Purge(ctx, nil, nil); err != nil || !worked {
-						t.Fatalf("purge: worked=%v err=%v", worked, err)
-					}
-				}
-			} else if err := q.EraseQueue(ctx, "erase"); err != nil {
-				t.Fatal(err)
-			}
-			if age, err := privacy.OldestPendingAge(ctx); err != nil || age != 0 {
-				t.Fatalf("pending age=%v err=%v", age, err)
-			}
-			conn, err := pool.Acquire(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer conn.Release()
-			rows, err := sessionstore.ReadSummaryCohort(ctx, conn.Conn(), start)
-			if err != nil || len(rows) != 1 {
-				t.Fatalf("surviving groups=%d err=%v", len(rows), err)
-			}
-			r := rows[0]
-			if r.Eligible != 1 || r.OnTime != 1 || r.Late+r.Pending+r.Terminal+r.Unobserved != 0 {
-				t.Fatalf("expected only the on-time survivor, got %+v", r)
-			}
-		})
 	}
 }
