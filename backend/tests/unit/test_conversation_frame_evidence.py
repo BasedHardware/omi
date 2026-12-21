@@ -5,14 +5,13 @@ import pytest
 
 from services import conversation_frame_evidence
 
-# Snapshot at collection: this file imports conversation_frame_evidence and
-# nothing else from the merge/memory graph. A module-level merge import would
-# already be in sys.modules before any test body runs.
-_MERGE_LOADED_AT_IMPORT = "utils.conversations.merge_conversations" in sys.modules
+# Snapshot at collection, before test bodies can import merge. The runner
+# recognizes "not in sys.modules" probes and gives this file a fresh process.
+_MERGE_ABSENT_AT_IMPORT = "utils.conversations.merge_conversations" not in sys.modules
 
 
 def test_conversation_frame_evidence_keeps_merge_off_import_graph():
-    assert not _MERGE_LOADED_AT_IMPORT
+    assert _MERGE_ABSENT_AT_IMPORT
 
 
 def test_conversation_frame_read_requires_owner_conversation_and_photo(monkeypatch):
