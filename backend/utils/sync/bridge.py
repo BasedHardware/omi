@@ -60,7 +60,7 @@ from utils.sync.assignment_errors import (
     SyncAssignmentSuperseded,
 )
 from utils.sync.telemetry import bounded_exception_reason, bounded_exception_type
-from utils.sync.fsr_metadata import read_metadata
+from utils.sync.fsr_metadata import read_bridge_target, read_metadata
 from utils.sync import bridge_pending, processing_hold
 from utils.sync.live_overlap import choose_live_overlap, span_contained
 from utils.conversations.fragment_visibility import is_user_curated
@@ -250,7 +250,7 @@ def _finish_pending_live_bridge(uid: str, conversation_id: str, *, require_pytho
     if processed and mode == MODE_SHADOW:
         _shadow_contained_donor(uid, source, target_id)
         return conversation_id
-    target = conversations_db.get_conversation(uid, target_id)
+    target = read_bridge_target(conversations_db, uid, target_id, wait_only=False)
     if target is not None and require_python_owner and not python_owns_finalization(target):
         raise processing_hold.finalization_owner_deferral()
     if not target or target.get('status') == 'in_progress':
@@ -495,7 +495,7 @@ def resume_pending(uid: str, conversation_id: str, row: dict, context: dict | No
             return canonical, None
         row = current
     target = (
-        conversations_db.get_conversation(uid, row[bridge_pending.FIELD]['target_id'])
+        read_bridge_target(conversations_db, uid, row[bridge_pending.FIELD]['target_id'], wait_only=True)
         if row.get(bridge_pending.FIELD)
         else None
     )

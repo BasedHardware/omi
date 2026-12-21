@@ -59,6 +59,8 @@ def test_retained_stock_above_cap():
 
 
 def test_migration_interrupt_retry_race_and_rollback(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(migration, 'fence_record_retention', lambda *args, action: calls.append((args, action)))
     client = firestore.Client(project='demo-retain-migration')
     rows = client.collection('users').document('synthetic').collection('conversations')
     before = migration.CUTOFF - timedelta(microseconds=1)
@@ -106,6 +108,7 @@ def test_migration_interrupt_retry_race_and_rollback(tmp_path, monkeypatch):
     db = migration.checkpoint(path, False)
     args.pages = 3
     assert migration.run(client, db, args)['marked'] == 52
+    assert len(calls) == 52 and all(action == 'block' for _, action in calls)
     assert migration.run(client, db, args)['remaining'] == 0
     tagged = rows.document('old00').get().to_dict()
     assert tagged.pop(RETAINED_AT)
@@ -127,6 +130,8 @@ def test_migration_interrupt_retry_race_and_rollback(tmp_path, monkeypatch):
     resumed = migration.run(client, db, args)
     assert (resumed['undone'], resumed['changed'], resumed['pending']) == (51, 1, 0)
     assert migration.run(client, db, args)['remaining'] == 0
+    assert sum(action == 'check-undo' for _, action in calls) == 51
+    assert sum(action == 'undo' for _, action in calls) == 51
     assert rows.document('old00').get().to_dict() == original
     assert receipt.get().update_time == receipt_time
     assert rows.document('old01').get().to_dict()[RETAINED_AT] == before
@@ -136,6 +141,7 @@ def test_migration_interrupt_retry_race_and_rollback(tmp_path, monkeypatch):
 
 
 def test_precondition_rejects_eligibility_race(tmp_path, monkeypatch):
+    monkeypatch.setattr(migration, 'fence_record_retention', lambda *args, action: None)
     client = firestore.Client(project='demo-retain-race')
     doc = client.document('users/synthetic/conversations/race')
     doc.create(dict(status='in_progress', record_audio_closed=True, finished_at=migration.CUTOFF - timedelta(days=1)))

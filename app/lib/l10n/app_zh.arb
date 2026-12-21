@@ -4707,6 +4707,10 @@
     "playManageSubscription": "管理订阅",
     "playBilledByGoogle": "通过 Google Play 计费",
     "playPurchasePending": "付款待处理。Google Play 确认后 Omi Pro 即会开始。",
+    "playRestoreOtherSignIn": "你的 Omi Pro 绑定在另一个账号上。请使用购买时的账号登录，或联系客服。",
+    "playRestoreUnavailable": "无法验证你的购买。请重试或联系客服。",
+    "playRestoreSwitch": "切换账号",
+    "playRestoreSupport": "联系支持",
     "playPurchaseOtherAccount": "此 Google Play 购买属于另一个 Omi 账户。",
     "playPurchaseNotConfirmed": "暂时无法确认你的购买。我们会自动重试。",
     "playRenewalTerms": "在你取消前将按所示价格自动续订。可随时在 Google Play 中管理或取消。",
@@ -5239,5 +5243,7 @@
     "shopifyClaimRevoked": "该优惠已失效。",
     "shopifyClaimInvalid": "该链接无效。请在订单邮件中查看原始链接。",
     "shopifyClaimFailed": "无法领取 Omi Pro。请重试。",
-    "shopifyClaimSuccess": "Omi Pro 有效期至 {date}。"
+    "shopifyClaimSuccess": "Omi Pro 有效期至 {date}。",
+    "playRestoreOtherSignInTitle": "我们找到了您的 Omi Pro",
+    "playRestoreUnavailableTitle": "恢复未完成"
 }

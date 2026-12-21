@@ -67,6 +67,8 @@ def flag(key: str = "EXAMPLE_ENABLED", **overrides: object) -> dict[str, object]
         "decision": "pending",
         "terminal": terminal,
     }
+    if lifecycle == "rollout":
+        entry["auto_action"] = "revert"
     entry.update(overrides)
     return entry
 
@@ -2199,6 +2201,36 @@ class StructuralFenceTests(unittest.TestCase):
         check_expiry(rows, after, date(2026, 12, 22), errors)
         self.assertTrue(errors)
         self.assertIn("NEW_EXPIRED", errors[0])
+
+    def test_only_new_rollouts_require_deadline_action(self):
+        legacy = {"key": "OLD", "lifecycle": "rollout"}
+        base = {"flags": [legacy]}
+        rows = [{**legacy, "owner": "new owner"}, {"key": "KILL", "lifecycle": "ops_kill"}]
+        for action in (None, "hold", "advance", "revert", "retire"):
+            with self.subTest(action=action):
+                new = {"key": "NEW", "lifecycle": "rollout"}
+                if action is not None:
+                    new["auto_action"] = action
+                errors = []
+                check_expiry(base, {"flags": [*rows, new]}, date(2026, 12, 21), errors)
+                if action in (None, "hold"):
+                    self.assertEqual(len(errors), 1)
+                    self.assertIn("NEW: new rollout needs auto_action", errors[0])
+                else:
+                    self.assertEqual(errors, [])
+
+    def test_settlement_matches_python_kill_switch(self):
+        root = Path(__file__).resolve().parents[1]
+        for value in ("1", "TRUE", "On", "yes", " true", "on "):
+            env = {
+                "GO_BATCH_RECORD_WAL_ROUTE": {"value": "on"},
+                "GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED": {"value": value},
+            }
+            overlay = {"overlay": {"cloud_run": {"services": {"backend-sync": {"env": env}}}}}
+            with self.subTest(value=value), mock.patch.object(Path, "read_text", return_value=json.dumps(overlay)):
+                errors = []
+                check_record_route(root, errors)
+                self.assertEqual(bool(errors), value in ("yes", " true", "on "))
 
     def test_wal_route_requires_external_settlement(self):
         root = Path(__file__).resolve().parents[1]
