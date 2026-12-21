@@ -6,10 +6,11 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+fixture = json.load(sys.stdin)
 project = sys.argv[1]
 redis_addr = os.environ['REDIS_TEST_ADDR']
 if not re.fullmatch(r'demo-[a-z0-9-]+', project) or not all(
@@ -19,7 +20,7 @@ if not re.fullmatch(r'demo-[a-z0-9-]+', project) or not all(
     raise RuntimeError('local emulators required')
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'backend'))
 os.environ.update(
-    ENCRYPTION_SECRET=os.urandom(32).hex(),
+    ENCRYPTION_SECRET=fixture.pop('secret'),
     FIRESTORE_PROJECT=project,
     GOOGLE_CLOUD_PROJECT=project,
     REDIS_DB_HOST=redis_addr.split(':')[0],
@@ -33,14 +34,13 @@ os.environ.update(
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
-from database import conversation_epoch, conversations
+from database import conversation_epoch, conversations, recording_sessions
 from models.transcript_segment import TranscriptSegment, transcript_segment_for_client
 from routers.listen.lifecycle_epoch import fingerprint
 from utils.audio_timeline import CaptureTimeline, ProviderEpochTranslator
 from utils.stt import soniox
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator, SpeakerProviderEpoch
 
-fixture = json.load(sys.stdin)
 pcm = base64.b64decode(fixture['audio'], validate=True)
 origin = datetime(2026, 12, 21, tzinfo=timezone.utc)
 
@@ -93,15 +93,38 @@ async def python_callbacks():
     return json.loads(json.dumps(batches))
 
 
+def normalize(row, owner):
+    row = dict(row)
+    for key in ('arrival_at', 'recorded_start', 'recorded_end', 'started_at', 'created_at', 'updated_at', 'lease_expires_at'):
+        if isinstance(row.get(key), str):
+            row[key] = datetime.fromisoformat(row[key])
+    for key in ('transcript_segments', 'live_transcript_replay_receipt'):
+        if key in row:
+            assert isinstance(row[key], str)
+            row[key] = conversations._reveal_json_value(row[key], owner, True)
+    return row
+
+
 def persist(client, owner, batches):
     cid = 'replay'
     ref = client.document(f'users/{owner}/conversations/{cid}')
-    ref.set(dict(id=cid, status='in_progress', started_at=origin, data_protection_level='enhanced',
+    ref.set(dict(id=cid, status='in_progress', started_at=origin, arrival_at=origin, data_protection_level='enhanced',
                  client_processing={'stale': True}))
     before = fingerprint(ref.get().to_dict())
     conversation_epoch.observe(owner, cid)
     epoch = conversation_epoch.observe(owner, cid)
     assert epoch.value and not epoch.error and not epoch.pending
+    native = fixture['native']
+    uid = native['uid']
+    with patch.object(recording_sessions, '_now', side_effect=[origin, origin + timedelta(seconds=1)]):
+        recording_sessions.create_or_get_recording_session(owner, 'recording', cid, firestore_client=client)
+        assert recording_sessions.renew_recording_session_lease(owner, 'recording', cid, firestore_client=client)
+    binding = client.document(f'users/{owner}/recording_sessions/recording').get().to_dict()
+    assert normalize(native['session'], uid) == dict(binding, uid=uid)
+    live_epoch = conversation_epoch.observe(uid, cid)
+    assert live_epoch.value == 'synthetic:17' and not live_epoch.pending and not live_epoch.error
+    previous_versions = (None, None)
+    assert len(native['steps']) == len(batches)
     timeline = CaptureTimeline(16000)
     timeline.accept(pcm, origin.timestamp() + len(pcm) / 32000, 1.0)
     translator = ProviderEpochTranslator(timeline, 16000)
@@ -153,9 +176,32 @@ def persist(client, owner, batches):
                 owner, cid, fresh, live_segments=fresh, firestore_client=client
             )
             assert repeat.segments == persisted
+            # Preserve the real encrypted Python row for a native resume. Do
+            # not copy a receiver proof or use the finalized control row.
+            client.document(f'users/{owner}/conversations/resume').set(
+                dict(stored, id='resume', external_data={'recording_session_id': 'resumed'})
+            )
+            client.document(f'users/{owner}/recording_sessions/resumed').set(
+                dict(binding, conversation_id='resume', recording_session_id='resumed')
+            )
+            client.document(f'users/{owner}').set(dict(data_protection_level='enhanced', private_cloud_sync_enabled=True))
         delta = [transcript_segment_for_client(seg) for seg in persisted if seg['id'] in result.updated_ids]
         assert delta and all('audio_capture_start' not in seg and 'audio_capture_end' not in seg for seg in delta)
         delivered.append((delta, result.removed_ids))
+        step = native['steps'][index]
+        actual = normalize(step['row'], uid)
+        expected = normalize(stored, owner)
+        versions = (actual.pop('home_source_version'), expected.pop('home_source_version'))
+        assert all(re.fullmatch('[a-f0-9]{32}', version) for version in versions)
+        assert (versions[0] == previous_versions[0]) == (versions[1] == previous_versions[1])
+        previous_versions = versions
+        assert actual == expected, [key for key in actual.keys() | expected.keys() if actual.get(key) != expected.get(key)]
+        assert step['frame'] == delta and step['removed'] == result.removed_ids
+    native_row = client.document(f'users/{uid}/conversations/{cid}').get().to_dict()
+    assert fingerprint(native_row) == before
+    assert conversations._decode_transcript_segments_strict(
+        uid, native_row['transcript_segments'], True, require_decryption=True
+    ) == persisted
     # A live text append changes no watched field and must not take a
     # lifecycle writer token. Check a real status change as a positive control.
     assert conversation_epoch.observe(owner, cid) == epoch
@@ -182,6 +228,6 @@ reference = asyncio.run(python_callbacks())
 assert reference == fixture['batches'], (reference, fixture['batches'])
 client = firestore.Client(project=project, credentials=AnonymousCredentials())
 try:
-    assert persist(client, 'python', reference) == persist(client, 'go', fixture['batches'])
+    persist(client, 'python', reference)
 finally:
     client.close()

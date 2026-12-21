@@ -17,7 +17,8 @@ creates the indexed check. Unsupported requests retain the existing proxy or LEP
 separate local handshake candidates from actual direct upgrades.
 
 [Offline Soniox replay](changes/2026-12-21-listend-soniox-replay.md)
-accepts only an explicit zero replay percentage. It has no serving route.
+accepts only an explicit zero replay percentage. Its [native persistence differential](changes/2026-12-21-listend-live-segments.md)
+runs against local emulators only. It has no serving route.
 
 ## Windowed live transcription deadlines
 

@@ -2,14 +2,26 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gorilla/websocket"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/listenlive"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/soniox"
 )
 
@@ -56,7 +68,7 @@ func TestSonioxReplayRequiresPinnedZero(t *testing.T) {
 }
 
 // Replay both provider implementations against the same synthetic input.
-// No socket is dialed. Only the isolated Python test process writes rows.
+// All sockets are loopback. Both writers share only synthetic fixtures and emulators.
 func TestSonioxPythonDurableReplay(t *testing.T) {
 	python := os.Getenv("LISTEND_TEST_PYTHON")
 	if python == "" {
@@ -108,7 +120,13 @@ func TestSonioxPythonDurableReplay(t *testing.T) {
 		}
 		batches = append(batches, out.Batches...)
 	}
-	payload, err := json.Marshal(map[string]any{"config": json.RawMessage(config.Data), "audio": audio.Data, "finalize": json.RawMessage(final.Data), "responses": responses, "batches": batches})
+	var key [32]byte
+	if _, err = rand.Read(key[:]); err != nil {
+		t.Fatal(err)
+	}
+	secret := hex.EncodeToString(key[:])
+	native := nativeReplay(t, store, project, secret, p, audio, batches)
+	payload, err := json.Marshal(map[string]any{"native": native, "secret": secret, "config": json.RawMessage(config.Data), "audio": audio.Data, "finalize": json.RawMessage(final.Data), "responses": responses, "batches": batches})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,4 +136,114 @@ func TestSonioxPythonDurableReplay(t *testing.T) {
 	if output, runErr := cmd.CombinedOutput(); runErr != nil {
 		t.Fatalf("Python replay: %v\n%s", runErr, output)
 	}
+	// Reverse direction: decrypt a Python-authored transcript and receipt
+	// before applying the next speaker. A restarted receiver owns no old proof.
+	cfg := docstore.Config{Project: project, Emulator: os.Getenv("FIRESTORE_EMULATOR_HOST")}
+	binding := listenlive.Binding{Owner: "python", Conversation: "resume", Recording: "resumed", Connection: "replay", Origin: now}
+	resumed, err := listenlive.OpenReplay(t.Context(), cfg, binding, secret, clock.Fixed{T: now.Add(time.Second)}, *p.policy.SonioxReplay, p.current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuietly(resumed)
+	if err = resumed.Bind(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = resumed.Accept(0, audio); err != nil {
+		t.Fatal(err)
+	}
+	if dup, e := resumed.Append(t.Context(), "word-1-0", batches[1][0]); e != nil || len(dup.Segments) != 0 {
+		t.Fatal("Python receipt lost")
+	}
+	delta, err := resumed.Append(t.Context(), "word-2-0", batches[2][0])
+	if err != nil || len(delta.Segments) != 2 || delta.Segments[0]["text"] != "Hello world" || delta.Segments[1]["text"] != "Nice!" {
+		t.Fatal("Python encrypted resume failed")
+	}
+}
+
+func nativeReplay(t *testing.T, store docstoretest.Bench, project, secret string, p policyPin, audio soniox.Frame, batches [][]soniox.Segment) map[string]any {
+	t.Helper()
+	ctx := t.Context()
+	redis := redistest.Open(t, os.Getenv)
+	uid := redistest.Unique(t, "native")
+	if err := redis.SetEX(ctx, "listen:conv_epoch:"+uid+":replay", "synthetic:17", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	origin := policyNow()
+	user := store.Raw.Doc("users/" + uid)
+	ref := user.Collection("conversations").Doc("replay")
+	if _, err := user.Set(ctx, map[string]any{"data_protection_level": "enhanced", "private_cloud_sync_enabled": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ref.Set(ctx, map[string]any{"id": "replay", "status": "in_progress", "started_at": origin, "arrival_at": origin, "data_protection_level": "enhanced", "client_processing": map[string]any{"stale": true}}); err != nil {
+		t.Fatal(err)
+	}
+	wall := &clock.Fixed{T: origin}
+	live, err := listenlive.OpenReplay(ctx, docstore.Config{Project: project, Emulator: os.Getenv("FIRESTORE_EMULATOR_HOST")}, listenlive.Binding{Owner: uid, Recording: "recording", Conversation: "replay", Connection: "replay", Origin: origin}, secret, wall, *p.policy.SonioxReplay, p.current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuietly(live)
+	if err = live.Bind(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wall.T = origin.Add(time.Second)
+	if err = live.Bind(ctx); err != nil {
+		t.Fatal(err)
+	}
+	session, err := user.Collection("recording_sessions").Doc("recording").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = live.Accept(0, audio); err != nil {
+		t.Fatal(err)
+	}
+	conn := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		u := websocket.Upgrader{}
+		ws, upgradeErr := u.Upgrade(w, req, nil)
+		if upgradeErr == nil {
+			conn <- ws
+		}
+	}))
+	defer server.Close()
+	reader, resp, err := websocket.DefaultDialer.DialContext(ctx, wsURL(server.URL), nil)
+	if resp != nil {
+		defer closeQuietly(resp.Body)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuietly(reader)
+	sender := <-conn
+	defer closeQuietly(sender)
+	if err = reader.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var steps []map[string]any
+	for i, batch := range batches {
+		if len(batch) != 1 {
+			t.Fatal("unexpected callback width")
+		}
+		id := fmt.Sprintf("word-%d-0", i)
+		delta, writeErr := live.Deliver(ctx, sender, id, batch[0])
+		if writeErr != nil || len(delta.Segments) == 0 {
+			t.Fatalf("write %d: %v", i, writeErr)
+		}
+		kind, data, readErr := reader.ReadMessage()
+		if readErr != nil || kind != websocket.TextMessage {
+			t.Fatal("missing live text frame")
+		}
+		snap, getErr := ref.Get(ctx)
+		if getErr != nil {
+			t.Fatal(getErr)
+		}
+		steps = append(steps, map[string]any{"row": snap.Data(), "frame": json.RawMessage(data), "removed": delta.Removed})
+		if i == 1 {
+			retry, retryErr := live.Deliver(ctx, sender, id, batch[0])
+			if retryErr != nil || len(retry.Segments) != 0 {
+				t.Fatal("absorbed word replayed")
+			}
+		}
+	}
+	return map[string]any{"uid": uid, "steps": steps, "session": session.Data()}
 }

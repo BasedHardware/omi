@@ -52,9 +52,9 @@ LISTEND_TEST_PYTHON="$PWD/../backend/.venv/bin/python" TEST_REDIS_REQUIRED=1 TES
 ```
 
 The test-only bridge drives Python's real Soniox socket with an in-memory
-peer. Both callback sequences then travel independently through Python's
-accepted-send translator, speaker epoch, conversation allocator, encrypted
-transactional writer and client projection in isolated emulator rows.
+peer. Python and the [native replay writer](../../../adapters/listenlive/README.md)
+independently project accepted audio, allocate speakers, encrypt segments
+and produce client deltas in isolated emulator rows.
 It checks captured word ranges, a merge behind the tail, duplicate replay,
 projection invalidation and refusal after record projection. Text updates
 leave the lifecycle fingerprint and Redis epoch unchanged. A status-change
