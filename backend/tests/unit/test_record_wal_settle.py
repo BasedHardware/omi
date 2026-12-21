@@ -291,6 +291,81 @@ async def test_expired_record_only_releases_proven_settlement(covered, outcome, 
         assert len(covered.rows('wal_obligations')) == 2
 
 
+@pytest.mark.parametrize('settled', [False, True])
+@pytest.mark.parametrize('admission', ['true', 'false'])
+async def test_expired_lost_ack_replays_only_the_exact_receipt_with_settlement_off(
+    covered, monkeypatch, settled, admission
+):
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', str(settled).lower())
+    original = await covered.upload()
+    assert original.status_code == (200 if settled else 202)
+    attempts = covered.bucket.attempts
+    reserved = capacity.sample(covered.client)
+    revision = covered.client.rows[ROW_PATH]['record_upload_revision']
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', admission)
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
+    covered.check.reset_mock()
+    replay = await covered.upload(audio_end_seconds=1700000060)
+    assert (replay.status_code, replay.body) == (original.status_code, original.body)
+    # The same caller-supplied content ID cannot authorize a different bundle.
+    other = await covered.upload(covered.paths[:1], audio_end_seconds=1700000060)
+    assert other.status_code == 409
+    assert len(covered.rows('wal_handoffs')) == 1
+    assert covered.client.rows[ROW_PATH]['record_upload_revision'] == revision
+    assert covered.bucket.attempts == attempts
+    assert capacity.sample(covered.client) == reserved
+    covered.check.assert_not_awaited()
+
+
+@pytest.mark.parametrize('change', ['owner', 'device', 'privacy', 'lookup_failure'])
+async def test_expired_replay_requires_current_authority_and_readable_receipt(world, monkeypatch, change):
+    assert (await world.upload()).status_code == 202
+    attempts = world.bucket.attempts
+    if change == 'owner':
+        (receipt,) = world.rows('wal_handoffs').values()
+        receipt['owner_id'] = 'other'
+    elif change == 'device':
+        world.client.rows[ROW_PATH]['client_device_id'] = 'other'
+    elif change == 'privacy':
+        world.client.rows['users', UID]['private_cloud_sync_enabled'] = False
+    else:
+
+        def fail(*args):
+            raise OSError('temporary receipt read error')
+
+        monkeypatch.setattr(database, 'read_status', fail)
+    response = await world.upload(audio_end_seconds=1700000060)
+    assert 'job_id' not in json.loads(response.body)
+    if change == 'lookup_failure':
+        assert response.status_code == 503 and response.headers['retry-after'].endswith(' GMT')
+        assert response.wait_reason == 'receipt_status_read_failed'
+    else:
+        assert response.status_code == 409
+    assert world.bucket.attempts == attempts
+
+
+@pytest.mark.parametrize('failure, reason', [('read', 'coverage_check_failed'), ('write', 'alias_write_failed')])
+async def test_expired_settlement_failure_retries_without_rewriting_originals(covered, monkeypatch, failure, reason):
+    def fail(*args, **kwargs):
+        raise OSError('transient settlement failure')
+
+    with monkeypatch.context() as patch:
+        if failure == 'read':
+            patch.setattr(covered.check, 'side_effect', fail)
+        else:
+            patch.setattr(database, 'settle', fail)
+        response = await covered.upload(audio_end_seconds=1700000060)
+    assert response.status_code == 503 and response.headers['retry-after'].endswith(' GMT')
+    assert response.wait_reason == reason and response.handoff_held
+    assert response.retry_coverage is None
+    assert all(row['state'] == 'pending' for row in covered.rows('wal_obligations').values())
+    assert capacity.sample(covered.client)['files'] == 2
+    attempts = covered.bucket.attempts
+    assert (await covered.upload(audio_end_seconds=1700000060)).status_code == 200
+    assert covered.bucket.attempts == attempts
+    assert capacity.sample(covered.client) == {'bytes': 0, 'files': 0}
+
+
 async def test_uncovered_closed_record_retries_without_releasing_or_rewriting_originals(covered, monkeypatch):
     memo = set()
     monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: True)

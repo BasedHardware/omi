@@ -1048,12 +1048,11 @@ async def _answer_registered_upload(
     # their own custody/status handle, never that old job's completed status.
     hold = not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
     settling = hold and record_wal_settle_enabled()
-    if expired and hold and not settling:
-        # A processing-only handoff has no autonomous settlement worker.
-        # Keep existing custody fenced and otherwise try strict coverage.
-        if row.get('record_wal_handoff_present'):
-            return _custody_conflict()
-        hold = False
+    replay_only = expired and not settling
+    if replay_only:
+        # The record marker is not proof for these bytes. Recover a lost
+        # acknowledgment only by exact bundle lookup, never a new reservation.
+        hold = not prior and row.get('record_wal_handoff_present')
     if settling and not envelope_allowed:
         # Only the source-position proof may release this copy; it did not.
         record_wal_metrics.settlements.labels('position_proof_required').inc()
@@ -1080,6 +1079,7 @@ async def _answer_registered_upload(
                 paths=paths,
                 source=source,
                 device=client_device_id,
+                replay_only=replay_only,
             )
         except Exception as error:
             if expired:
@@ -1087,6 +1087,8 @@ async def _answer_registered_upload(
                     return _privacy_blocked()
                 if isinstance(error, (record_wal_handoff.receipts.HandoffConflict, ValueError)):
                     return _custody_conflict()
+                if replay_only:
+                    return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content, path='settle')
                 # A transient storage/quota failure has no durable receipt.
                 return _pending(RecordUploadWait.ALIAS_WRITE_FAILED, content, path=_handoff_failure_branch(error))
             record_wal_metrics.answers.labels('refused').inc()
@@ -1096,6 +1098,8 @@ async def _answer_registered_upload(
             response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
             capture_receipt_telemetry.rebranch(response, _handoff_failure_branch(error))
             return response
+        if replay_only and held is None:
+            return _custody_conflict()
         if held is not None:
             handoff_committed()
             if held.get('status') == 'completed':
@@ -1111,15 +1115,19 @@ async def _answer_registered_upload(
                     store=store, uid=uid, held=held, outcome=outcome, speech_seconds=speech
                 ):
                     return covered_response()
-                if held.get('reason_code') == record_wal_handoff.receipts.PENDING_REASON or (
-                    outcome in record_wal_settle.UNCOVERED or outcome == 'memo_uncovered'
-                ):
-                    # A polling receipt cannot recheck coverage or retry a failed
-                    # check/settlement write. Keep the originals and their
-                    # reservation, and let the phone retry.
+                # A failed proof or commit is not a negative coverage verdict.
+                # Polling cannot retry either operation, even on an old upload.
+                pending = held.get('reason_code') == record_wal_handoff.receipts.PENDING_REASON
+                if outcome == 'check_failed':
+                    response = _pending(RecordUploadWait.COVERAGE_CHECK_FAILED, content, path='settle')
+                elif outcome == record_wal_settle.COVERED and pending:
+                    response = _pending(RecordUploadWait.ALIAS_WRITE_FAILED, content, path='settle')
+                elif pending or outcome in record_wal_settle.UNCOVERED or outcome == 'memo_uncovered':
                     response = _coverage_pending(uid, conversation_id, content, key, identity, memo=memo)
-                    response.handoff_held = True
-                    return response
+                else:
+                    return start_response(held)
+                response.handoff_held = True
+                return response
             return start_response(held)
 
     if before_coverage is not None:

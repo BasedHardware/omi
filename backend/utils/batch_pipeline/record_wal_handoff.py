@@ -109,7 +109,7 @@ def retain_original(uid, cid, entry, path, protection, client, namespace, fence)
     return receipt
 
 
-async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=False):
+async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=False, replay_only=False):
     # Even rollback must discover accepted receipts. Identity is server-derived
     # from every basename and original byte, never a caller-supplied content id.
     files = await run_blocking(sync_executor, inspect_files, paths)
@@ -120,7 +120,7 @@ async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=Fals
     if old is not None:
         metrics.answers.labels('replayed').inc()
         return old
-    if not admit_recovery and not handoff_enabled():
+    if replay_only or (not admit_recovery and not handoff_enabled()):
         return None
     try:
         fence = await run_blocking(
