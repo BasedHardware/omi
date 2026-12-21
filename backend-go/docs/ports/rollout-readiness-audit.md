@@ -76,7 +76,7 @@ below. A successful dependency check alone cannot establish liveness during drai
 - **Protect the relay scrape before routing ingress.** `cmd/listend/main.go:82-93`
   serves unauthenticated metrics on the WS listener, without a scrape concurrency cap.
   Allowlist WS routes at ingress and keep the chart scraper internal
-  (`deploy/listend/templates/listend.yaml:49-58,120-127`). Use /healthz for liveness
+  (`deploy/listend/templates/listend.yaml:52-61,123-130`). Use /healthz for liveness
   and /readyz for readiness.
 - **Size termination before deploying.** Cloud Run sends SIGTERM and allows 10s before SIGKILL.
   Every Go unit deployed there must finish its entire drain, including finalizers,
@@ -87,7 +87,7 @@ below. A successful dependency check alone cannot establish liveness during drai
     deadlines and refund can consume ~53s (`cmd/workerd/http.go:85-122`,
     `internal/queue/drain.go:68-88,105`). Raise grace to at least 60s and test with
     held leases. Stop routing before drain since HTTP shutdown follows worker drain.
-  - Relay chart gives 120s (`deploy/listend/templates/listend.yaml:41`).
+  - Relay chart gives 120s (`deploy/listend/templates/listend.yaml:44`).
     `cmd/listend/main.go:25-30,95-129` and `cmd/listend/server.go:287-307` leave
     roughly 8s after preStop and worst relay jitter. HTTP Shutdown cannot join hijacked sockets.
     Test long sessions and bound relay cancellation before closing the shared model.

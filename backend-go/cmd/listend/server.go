@@ -43,6 +43,7 @@ type vadModel interface {
 }
 
 type server struct {
+	census        [classCount]occupancy
 	directPercent float64
 	// Installed only when custody, policy and pusher are configured together.
 	prepareBatch   batchFactory
@@ -64,7 +65,7 @@ type server struct {
 }
 
 func (s *server) ready(w http.ResponseWriter, _ *http.Request) {
-	if s.draining.Load() {
+	if s.draining.Load() || (s.directPercent > 0 && !s.directAvailable()) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -133,12 +134,10 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 		closeQuietly(upstream)
 		return
 	}
+	defer s.track(mode, proxyClass(r, token))()
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
 	go s.drainSession(ctx, stop, s.drain)
-	gauge := s.active.WithLabelValues(mode)
-	gauge.Inc()
-	defer gauge.Dec()
 	listen.Relay(ctx, s.wall, listenws.New(client, s.wall, s.closeErrors.Inc),
 		listenws.New(upstream, s.wall, s.closeErrors.Inc),
 		audio, s.refusedControl.Inc)
