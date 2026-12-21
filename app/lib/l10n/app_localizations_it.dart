@@ -17667,4 +17667,10 @@ class AppLocalizationsIt extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro è attivo fino al $date.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Abbiamo trovato il tuo Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Il ripristino non è stato completato';
 }

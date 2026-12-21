@@ -17558,4 +17558,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro $date পর্যন্ত সক্রিয়।';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'আমরা আপনার Omi Pro খুঁজে পেয়েছি';
+
+  @override
+  String get playRestoreUnavailableTitle => 'পুনরুদ্ধার সম্পূর্ণ হয়নি';
 }

@@ -17573,4 +17573,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro có hiệu lực đến $date.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Chúng tôi đã tìm thấy Omi Pro của bạn';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Khôi phục chưa hoàn tất';
 }

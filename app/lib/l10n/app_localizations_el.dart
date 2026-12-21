@@ -17707,4 +17707,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Το Omi Pro είναι ενεργό έως $date.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Βρήκαμε το Omi Pro σας';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Η επαναφορά δεν ολοκληρώθηκε';
 }

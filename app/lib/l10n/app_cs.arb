@@ -5243,5 +5243,7 @@
     "shopifyClaimRevoked": "Tato nabídka již není dostupná.",
     "shopifyClaimInvalid": "Tento odkaz je neplatný. Původní odkaz najdete v e-mailu s objednávkou.",
     "shopifyClaimFailed": "Nepodařilo se uplatnit Omi Pro. Zkuste to prosím znovu.",
-    "shopifyClaimSuccess": "Omi Pro je aktivní do {date}."
+    "shopifyClaimSuccess": "Omi Pro je aktivní do {date}.",
+    "playRestoreOtherSignInTitle": "Našli jsme vaše Omi Pro",
+    "playRestoreUnavailableTitle": "Obnovení nebylo dokončeno"
 }

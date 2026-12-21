@@ -17566,4 +17566,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro تا $date فعال است.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Omi Pro شما را پیدا کردیم';
+
+  @override
+  String get playRestoreUnavailableTitle => 'بازیابی کامل نشد';
 }

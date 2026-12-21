@@ -17636,4 +17636,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Az Omi Pro aktív eddig: $date.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Megtaláltuk az Omi Pro-odat';
+
+  @override
+  String get playRestoreUnavailableTitle => 'A visszaállítás nem fejeződött be';
 }

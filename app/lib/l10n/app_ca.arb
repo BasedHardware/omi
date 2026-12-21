@@ -5243,5 +5243,7 @@
     "shopifyClaimRevoked": "Aquesta oferta ja no està disponible.",
     "shopifyClaimInvalid": "Aquest enllaç no és vàlid. Consulteu el correu de la comanda per obtenir l'enllaç original.",
     "shopifyClaimFailed": "No s'ha pogut obtenir Omi Pro. Torneu-ho a provar.",
-    "shopifyClaimSuccess": "Omi Pro està actiu fins al {date}."
+    "shopifyClaimSuccess": "Omi Pro està actiu fins al {date}.",
+    "playRestoreOtherSignInTitle": "Hem trobat el vostre Omi Pro",
+    "playRestoreUnavailableTitle": "La restauració no s'ha completat"
 }

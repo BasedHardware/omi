@@ -21863,5 +21863,13 @@
                 "type": "String"
             }
         }
+    },
+    "playRestoreOtherSignInTitle": "We found your Omi Pro",
+    "@playRestoreOtherSignInTitle": {
+        "description": "Title of the Android Plans sheet screen shown after Restore finds a verified Google Play purchase of Omi Pro that belongs to a different Omi sign-in. The body below explains it is on another sign-in."
+    },
+    "playRestoreUnavailableTitle": "Restore didn’t finish",
+    "@playRestoreUnavailableTitle": {
+        "description": "Title of the Android Plans sheet screen shown after Restore could not verify a Google Play purchase. The body below says to try again or contact support."
     }
 }

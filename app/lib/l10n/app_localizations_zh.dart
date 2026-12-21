@@ -17277,4 +17277,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro 有效期至 $date。';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => '我们找到了您的 Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => '恢复未完成';
 }

@@ -17720,4 +17720,10 @@ class AppLocalizationsTa extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro $date வரை செயலில் உள்ளது.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'உங்கள் Omi Pro கிடைத்தது';
+
+  @override
+  String get playRestoreUnavailableTitle => 'மீட்டமைப்பு முடிக்கப்படவில்லை';
 }

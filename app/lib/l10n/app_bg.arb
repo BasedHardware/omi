@@ -5243,5 +5243,7 @@
     "shopifyClaimRevoked": "Тази оферта вече не е налична.",
     "shopifyClaimInvalid": "Тази връзка е невалидна. Проверете имейла с поръчката за оригиналната връзка.",
     "shopifyClaimFailed": "Неуспешно активиране на Omi Pro. Моля, опитайте отново.",
-    "shopifyClaimSuccess": "Omi Pro е активен до {date}."
+    "shopifyClaimSuccess": "Omi Pro е активен до {date}.",
+    "playRestoreOtherSignInTitle": "Намерихме вашия Omi Pro",
+    "playRestoreUnavailableTitle": "Възстановяването не завърши"
 }

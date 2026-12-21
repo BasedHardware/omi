@@ -30650,6 +30650,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Omi Pro is active until {date}.'**
   String shopifyClaimSuccess(String date);
+
+  /// Title of the Android Plans sheet screen shown after Restore finds a verified Google Play purchase of Omi Pro that belongs to a different Omi sign-in. The body below explains it is on another sign-in.
+  ///
+  /// In en, this message translates to:
+  /// **'We found your Omi Pro'**
+  String get playRestoreOtherSignInTitle;
+
+  /// Title of the Android Plans sheet screen shown after Restore could not verify a Google Play purchase. The body below says to try again or contact support.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore didn’t finish'**
+  String get playRestoreUnavailableTitle;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

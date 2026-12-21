@@ -17618,4 +17618,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro aktif sehingga $date.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Kami jumpa Omi Pro anda';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
 }

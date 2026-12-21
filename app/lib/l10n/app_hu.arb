@@ -5336,5 +5336,7 @@
     "shopifyClaimRevoked": "Ez az ajánlat már nem érhető el.",
     "shopifyClaimInvalid": "Ez a link érvénytelen. Keresd meg az eredeti linket a rendelésed e-mailjében.",
     "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
-    "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}."
+    "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}.",
+    "playRestoreOtherSignInTitle": "Megtaláltuk az Omi Pro-odat",
+    "playRestoreUnavailableTitle": "A visszaállítás nem fejeződött be"
 }

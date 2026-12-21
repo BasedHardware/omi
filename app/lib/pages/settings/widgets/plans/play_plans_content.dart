@@ -62,59 +62,73 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
   void _showNotice(bool otherAccount) {
     setState(() => _otherAccount = otherAccount);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final card = _noticeKey.currentContext;
-      if (!mounted || card == null || _otherAccount != otherAccount) return;
-      Scrollable.ensureVisible(card, alignment: 0.5);
+      if (!mounted || _noticeKey.currentContext == null || _otherAccount != otherAccount) return;
       if (otherAccount) unawaited(countPlayRestore(PlayRestoreEvent.hintShown));
     });
   }
 
-  // The Restore result: a quiet inline status (icon, one message, two small actions), never a
-  // second call to action competing with Subscribe.
-  Widget _notice(BuildContext context, bool otherAccount) {
+  // Restore's result owns the sheet: the reader asked to restore, not to buy, so the next step is
+  // finding that purchase. Subscribe is one deliberate tap away (See plans), never beside it.
+  List<Widget> _restoreResult(BuildContext context, bool otherAccount) {
     final l10n = context.l10n;
-    return Container(
-      key: _noticeKey,
-      margin: const EdgeInsets.only(top: OmiSpacing.xs),
-      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.sm),
-      decoration: BoxDecoration(border: Border.all(color: OmiColors.border), borderRadius: OmiRadius.mdAll),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
+    return [
+      const SizedBox(height: OmiSpacing.xxl),
+      Center(
+        child: ExcludeSemantics(
+          child: Container(
+            width: 64,
+            height: 64,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: OmiColors.surface2, shape: BoxShape.circle),
             child: Icon(otherAccount ? Icons.account_circle_outlined : Icons.error_outline_rounded,
-                size: 20, color: OmiColors.textSecondary),
+                size: 32, color: OmiColors.textPrimary),
           ),
-          const SizedBox(width: OmiSpacing.sm),
-          Expanded(
-            child: Semantics(
-              liveRegion: true,
-              child: Text(otherAccount ? l10n.playRestoreOtherSignIn : l10n.playRestoreUnavailable,
-                  style: OmiType.subhead),
-            ),
+        ),
+      ),
+      const SizedBox(height: OmiSpacing.lg),
+      Semantics(
+        key: _noticeKey,
+        liveRegion: true,
+        container: true,
+        child: Column(children: [
+          Text(otherAccount ? l10n.playRestoreOtherSignInTitle : l10n.playRestoreUnavailableTitle,
+              textAlign: TextAlign.center, style: OmiType.title3),
+          const SizedBox(height: OmiSpacing.xs),
+          Text(
+            otherAccount ? l10n.playRestoreOtherSignIn : l10n.playRestoreUnavailable,
+            textAlign: TextAlign.center,
+            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.4),
           ),
         ]),
-        const SizedBox(height: OmiSpacing.sm),
-        Wrap(spacing: OmiSpacing.xs, runSpacing: OmiSpacing.xs, children: [
-          OmiButton.secondary(
-            key: const Key('play_restore_notice_action'),
-            label: otherAccount ? l10n.playRestoreSwitch : l10n.tryAgain,
-            size: OmiButtonSize.compact,
-            pill: true,
-            onPressed: otherAccount
+      ),
+      const SizedBox(height: OmiSpacing.xxl),
+      OmiButton(
+        key: const Key('play_restore_primary'),
+        label: otherAccount ? l10n.playRestoreSwitch : l10n.tryAgain,
+        expand: true,
+        isLoading: _busy,
+        onPressed: _busy
+            ? null
+            : otherAccount
                 ? () => confirmAndSignOut(context, onSignedOut: PlayRestoreFlow.instance.beginSwitch)
                 : _restore,
-          ),
-          OmiButton.tertiary(
-            key: const Key('play_restore_notice_support'),
-            label: l10n.playRestoreSupport,
-            size: OmiButtonSize.compact,
-            pill: true,
-            onPressed: () => openSupportMessenger(context),
-          ),
-        ]),
-      ]),
-    );
+      ),
+      const SizedBox(height: OmiSpacing.sm),
+      OmiButton.secondary(
+        key: const Key('play_restore_support'),
+        label: l10n.playRestoreSupport,
+        expand: true,
+        onPressed: () => openSupportMessenger(context),
+      ),
+      const SizedBox(height: OmiSpacing.sm),
+      Center(
+        child: TextButton(
+          key: const Key('play_restore_see_plans'),
+          onPressed: _busy ? null : () => setState(() => _otherAccount = null),
+          child: Text(l10n.paywallComparePlans),
+        ),
+      ),
+    ];
   }
 
   PlayUrlOpener get _open => widget.openUrl ?? _openExternal;
@@ -147,7 +161,6 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
     final usage = context.read<UsageProvider>();
     setState(() {
       _busy = true;
-      _otherAccount = null;
       _account = usage.playBilling?.obfuscatedAccountId;
       _session = usage.accountSession;
     });
@@ -164,6 +177,7 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
             usage.lastPlayRestoreRefusal == 'purchase_owned_elsewhere');
         return;
       }
+      setState(() => _otherAccount = null);
       final l10n = context.l10n;
       switch (outcome) {
         case RestoreOutcome.paid:
@@ -201,12 +215,15 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.85,
         child: ListView(
+          key: ValueKey(_otherAccount),
           padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.xl, OmiSpacing.xl, OmiSpacing.md),
           children: subscriber
               ? _subscriber(context, sub, config?.productId ?? 'omi_pro')
               : config == null
                   ? const []
-                  : _purchaser(context, usage),
+                  : _otherAccount != null
+                      ? _restoreResult(context, _otherAccount!)
+                      : _purchaser(context, usage),
         ),
       ),
     );
@@ -308,7 +325,6 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
         onPressed: _busy || _pending ? null : () => _subscribe(selected, trialDays),
       ),
       const SizedBox(height: OmiSpacing.sm),
-      if (_otherAccount != null) _notice(context, _otherAccount!),
       TextButton(
         key: const Key('play_restore'),
         onPressed: _busy ? null : _restore,

@@ -1493,20 +1493,41 @@ void main() {
           (_, __) => const PlayVerifyResult('error', code: 'purchase_owned_elsewhere', entitledElsewhere: true);
       world.platform.owned = [playPurchase(PurchaseStatus.restored, token: 'theirs')];
       final restore = find.byKey(const Key('play_restore'));
+      final subscribe = find.byKey(const Key('play_subscribe'));
+      final seePlans = find.byKey(const Key('play_restore_see_plans'));
       await tester.ensureVisible(restore);
       await tester.tap(restore);
       await tester.pumpAndSettle();
+      // The restore result owns the sheet: no Subscribe beside Switch Account.
+      expect(find.text('We found your Omi Pro'), findsOneWidget);
       expect(find.text('Switch Account'), findsOneWidget);
       expect(find.text('Contact Support'), findsOneWidget);
-      expect(tester.getTopLeft(find.text('Switch Account')).dy, lessThan(tester.getTopLeft(restore).dy));
+      expect(subscribe, findsNothing);
+      expect(restore, findsNothing);
+      expect(tester.getTopLeft(find.text('Switch Account')).dy, lessThan(tester.getTopLeft(seePlans).dy));
       await captureRenderFrame(tester, 'other-${brightness.name}');
+      // See plans is the deliberate way to buy; Restore there brings the result back.
+      await tester.tap(seePlans);
+      await tester.pumpAndSettle();
+      expect(find.text('Switch Account'), findsNothing);
+      expect(subscribe, findsOneWidget);
+      expect(restore, findsOneWidget);
+      await captureRenderFrame(tester, 'plans-${brightness.name}');
       world.server.answer = (_, __) => const PlayVerifyResult('error', code: 'purchase_owned_elsewhere');
       await tester.ensureVisible(restore);
       await tester.tap(restore);
       await tester.pumpAndSettle();
       expect(find.text('Switch Account'), findsNothing);
+      expect(find.text('Restore didn’t finish'), findsOneWidget);
       expect(find.text('Try Again'), findsOneWidget);
+      expect(find.text('Contact Support'), findsOneWidget);
+      expect(subscribe, findsNothing);
       await captureRenderFrame(tester, 'unavailable-${brightness.name}');
+      // A retry that fails again stays on the result instead of dropping back to the plans.
+      await tester.tap(find.text('Try Again'));
+      await tester.pumpAndSettle();
+      expect(find.text('Try Again'), findsOneWidget);
+      expect(subscribe, findsNothing);
       world.responses[0] = _response(plan: PlanType.unlimitedV2, provider: 'play');
       world.server.answer = (_, __) => const PlayVerifyResult('active');
       await tester.tap(find.text('Try Again'));
