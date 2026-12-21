@@ -597,7 +597,6 @@ async def test_reservation_pool_recovers_after_stall(monkeypatch, stall, caplog)
         decode_responses=True, connection_pool_class=redis.asyncio.BlockingConnectionPool, max_connections=4
     )
     pool = client.connection_pool
-    pool.timeout = 0.04
     store = ReservationState(client)
     send = pool.connection_class.send_command
     stalled = 0
@@ -630,6 +629,8 @@ async def test_reservation_pool_recovers_after_stall(monkeypatch, stall, caplog)
             states, _ = await store.transact(OLD, 'dedicated_success')
             assert states[OLD] == vr.State.ACTIVE
         connections = [await pool.get_connection('WATCH') for _ in range(4)]
+        # All slots are held. Expire on the first blocked wait, without timing healthy checkouts.
+        pool.timeout = 0
         assert await store.transact() == ({}, None)
         assert 'detail=pool_timeout' in caplog.text
         for conn in connections:
