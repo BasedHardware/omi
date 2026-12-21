@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from prometheus_client import Counter
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 
 from config.firestore_read_levers import lever_enabled
@@ -36,6 +37,10 @@ FILE_KIND = 'record_wal_file'
 PENDING_REASON = 'source_alignment_pending'
 SETTLED_REASON = 'source_alignment_settled'
 FENCE_SECONDS = 600
+FIRST_ACCEPTS = Counter(
+    'omi_record_wal_handoff_first_accepts_total',
+    'First acknowledged durable acceptances of an exact WAL bundle',
+)
 
 
 class HandoffConflict(RuntimeError):
@@ -228,7 +233,7 @@ def commit(client, namespace, fence, receipts):
             raise HandoffConflict('record upload revision regressed')
         current = ref.get(transaction=tx).to_dict() or {}
         if current.get('state') == 'accepted':
-            return current
+            return current, False
         if not python_owns_wal(FirestoreTransaction(client, namespace, tx), uid):
             raise HandoffConflict('sync owner changed before WAL commit')
         if row.get(SETTLED_FIELD) is True:
@@ -310,9 +315,12 @@ def commit(client, namespace, fence, receipts):
         tx.set(ref, accepted)
         conversation = client.collection('users').document(uid).collection('conversations').document(cid)
         tx.update(conversation, {'record_upload_revision': revision, 'record_wal_handoff_present': True})
-        return accepted
+        return accepted, True
 
-    return run_transactional(client, finish, transient=True)
+    accepted, first_accept = run_transactional(client, finish, transient=True)
+    if first_accept:
+        FIRST_ACCEPTS.inc()
+    return accepted
 
 
 def check_fence(client, namespace, fence):
