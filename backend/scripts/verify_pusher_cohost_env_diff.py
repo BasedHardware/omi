@@ -487,6 +487,7 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED",
             # Pusher alone writes PCM chunk batches (upload_audio_chunks_batch).
             "AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT",
+            "REDIS_DB_HOST",
             "TYPESENSE_HOST",
             # Process-local final-pass shadow is admitted only on the prod pusher.
             "TRANSCRIPTION_SHADOW_ENABLED",

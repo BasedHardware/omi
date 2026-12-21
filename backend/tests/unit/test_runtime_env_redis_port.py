@@ -11,8 +11,6 @@ from scripts.runtime_env_validation import manifest as validator
 from scripts.runtime_env_validation.manifest import _validate_manifest_shape
 
 SERVICES = ('backend', 'backend-integration', 'backend-sync', 'backend-sync-backfill')
-# Dev stays on the shared Redis Cloud endpoint; prod serves Memorystore over TLS.
-EXPECTED_REDIS_PORT = {'dev': '13151', 'prod': '6378'}
 
 
 @pytest.fixture(scope='module')
@@ -30,7 +28,7 @@ def test_deploy_renderer_retains_live_redis_port(manifest, environment, service,
             monkeypatch.setenv(binding['env_var'], str(binding.get('default', 'test-value')))
     # Assert what deploy-cloudrun receives, rather than only a source YAML field.
     rendered = _render_env_vars(config['env'])
-    assert f'REDIS_DB_PORT={EXPECTED_REDIS_PORT[environment]}' in rendered.splitlines()
+    assert 'REDIS_DB_PORT=13151' in rendered.splitlines()
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])

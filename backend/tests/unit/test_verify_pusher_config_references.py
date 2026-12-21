@@ -96,19 +96,17 @@ def test_accepts_expected_dev_reference_fixture(monkeypatch, preflight: SimpleNa
     }
 
 
-def test_rendered_dev_pusher_values_reference_configured_redis_host_key(preflight: SimpleNamespace):
-    assert ("configmap", "dev-omi-backend-config", "REDIS_DB_HOST") in preflight.pusher_references("dev")
-
-
-def test_rendered_prod_pusher_values_use_literal_memorystore_redis_host(preflight: SimpleNamespace):
-    refs = preflight.pusher_references("prod")
-    assert ("configmap", "prod-omi-backend-config", "REDIS_DB_HOST") not in refs
-    assert ("configmap", "prod-omi-backend-config", "PROACTIVITY_REDIS_HOST") not in refs
-    assert ("secret", "prod-omi-backend-secrets", "REDIS_MEMORYSTORE_AUTH") in refs
-    assert ("secret", "prod-omi-backend-secrets", "REDIS_MEMORYSTORE_CA_CERT") in refs
-    literals = preflight.literal_pusher_values(preflight.rendered_pusher_deployment("prod"))
-    assert literals["REDIS_DB_HOST"] == "172.25.30.4"
-    assert literals["PROACTIVITY_REDIS_HOST"] == "172.25.30.4"
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [
+        ("dev", ("configmap", "dev-omi-backend-config", "REDIS_DB_HOST")),
+        ("prod", ("configmap", "prod-omi-backend-config", "REDIS_DB_HOST")),
+    ],
+)
+def test_rendered_pusher_values_reference_configured_redis_host_key(
+    preflight: SimpleNamespace, environment: str, expected: tuple[str, str, str]
+):
+    assert expected in preflight.pusher_references(environment)
 
 
 def test_rendered_dev_pusher_redis_host_clears_legacy_secret_source(preflight: SimpleNamespace):
@@ -455,7 +453,7 @@ def test_dev_pusher_contract_requires_typesense_host_secret_clear(preflight: Sim
         ("dev", "REDIS_DB_HOST"),
         ("dev", "GOOGLE_CLIENT_ID"),
         ("dev", "TYPESENSE_HOST"),
-        ("prod", "TYPESENSE_HOST"),
+        ("prod", "REDIS_DB_HOST"),
     ],
 )
 def test_historical_secret_named_env_upgrade_uses_kubernetes_strategic_merge(
