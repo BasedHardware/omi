@@ -151,6 +151,9 @@ The pin, privacy marker and sealed claim commit together. BYOK requires validate
 Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
 Presence of `retained_without_transcription_at`, including null or false, stops Python Record admission and fallback. Pushd checks existing token transactions. Native publication and summary recheck the conversation. Finish, GPU grants and summary dispatch share the Postgres retention fence. Storage may still accept audio between checks.
 
+Late uploads keep receipts. Python rechecks retention through dispatch and projection.
+[Drain before tagging](../runbooks/retain-closed-captures.md#python-dispatch-drain).
+
 ### Batch projection summary custody
 
 A completed batch-live projection with a landed transcript and no summary may
