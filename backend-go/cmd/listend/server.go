@@ -44,6 +44,7 @@ type vadModel interface {
 
 type server struct {
 	directPercent float64
+	policy        policyPin
 	// Installed only when custody, policy and pusher are configured together.
 	prepareBatch   batchFactory
 	upstream       url.URL
@@ -64,7 +65,7 @@ type server struct {
 }
 
 func (s *server) ready(w http.ResponseWriter, _ *http.Request) {
-	if s.draining.Load() {
+	if s.draining.Load() || (s.directPercent > 0 && !s.directAvailable()) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}

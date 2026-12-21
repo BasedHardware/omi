@@ -97,3 +97,27 @@ Run from backend-go with a backend Python 3.11 environment and local emulators.
 ```sh
 LISTEND_TEST_PYTHON="$PWD/../backend/.venv/bin/python" scripts/with-redis.sh scripts/with-firestore.sh go test ./internal/adapters/listenbatch
 ```
+
+## Deployment policy
+
+Keep `LISTEND_DIRECT_PERCENT=0` until Release can attest the effective
+Python policy for this deployment. At zero, no policy file or direct
+clients are needed. A positive percentage requires an immutable, read-only
+`/etc/listend/direct-policy.json` (at most 16 KiB). For example, this
+illustrates the schema with a bounded validity interval:
+
+```json
+{"version":1,"project":"based-hardware","database":"omi-uc1","stage":"prod",
+ "issued_at":"2026-12-21T00:00:00Z","expires_at":"2026-12-21T01:00:00Z",
+ "producer_reconnect":true,"directory_routing":"off","account_cutover":"off"}
+```
+
+Only issue a snapshot while all assertions hold. Roll back to zero and drain
+before changing them. Bind it to the Firestore target and deployment stage.
+Unknown or duplicate keys, an incompatible target, unsupported mode, missing
+file, future issue time or expiration prevent direct admission and return
+503 on readiness at a positive percentage. Readiness and new admissions
+check the startup bytes and validity window again, including immediately
+before upgrade. Replace pods to take up a new snapshot. Existing sockets
+retain their owner until close. The snapshot contains no account IDs or
+credentials and never replaces per-owner privacy or custody checks.

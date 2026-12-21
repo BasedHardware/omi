@@ -29,6 +29,7 @@ import (
 )
 
 type directConfig struct {
+	pin          policyPin
 	store, flags docstore.Config
 	redis        redisx.Config
 	service      listenbatch.Service
@@ -37,20 +38,17 @@ type directConfig struct {
 func supportedPolicy() bool {
 	// The legacy external write fence remains authoritative in off and shadow.
 	// A serving privacy lease or a different data plane requires Python.
-	return os.Getenv("LISTEN_BATCH_RECONNECT_ENABLED") == "true" &&
-		slices.Contains([]string{"", "true", "on", "1"}, os.Getenv("END_CHECKPOINT_ENABLED")) &&
+	return slices.Contains([]string{"", "true", "on", "1"}, os.Getenv("END_CHECKPOINT_ENABLED")) &&
 		os.Getenv("LISTEN_FINALIZATION_DISPATCH_MODE") == "cloud_tasks" &&
 		os.Getenv("AUDIO_DURABLE_OUTBOX_ENABLED") == "true" &&
 		os.Getenv("AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED") == "true" &&
 		slices.Contains([]string{"", "off", "shadow"}, os.Getenv("LIVE_PRIVACY_LEASE")) &&
 		slices.Contains([]string{"", "0"}, os.Getenv("LIVE_PRIVACY_LEASE_SERVE_PERCENT")) &&
 		os.Getenv("LIVE_PRIVACY_LEASE_SERVE_UID_SHA256S") == "" &&
-		slices.Contains([]string{"", "off"}, os.Getenv("DIRECTORY_ROUTING_MODE")) &&
-		slices.Contains([]string{"", "off", "false"}, os.Getenv("ACCOUNT_CUTOVER_ENFORCEMENT")) &&
 		os.Getenv("FIRESTORE_EMULATOR_HOST") == ""
 }
 
-func directSettings(project string) (directConfig, bool) {
+func directSettings(project, filename string, now time.Time) (directConfig, bool) {
 	var cfg directConfig
 	if !supportedPolicy() || project == "" || project != os.Getenv("FIRESTORE_PROJECT") {
 		return cfg, false
@@ -60,6 +58,11 @@ func directSettings(project string) (directConfig, bool) {
 	if cfg.flags.Project == "" || cfg.flags.Database == "" || project == "based-hardware" && (cfg.store.Database != "omi-uc1" || cfg.flags.Project != project || cfg.flags.Database != "omi-flags") {
 		return cfg, false
 	}
+	pin, valid := loadPolicy(filename, project, cfg.store.Database, now)
+	if !valid {
+		return cfg, false
+	}
+	cfg.pin = pin
 	host := os.Getenv("REDIS_DB_HOST")
 	port := os.Getenv("REDIS_DB_PORT")
 	if port == "" {
@@ -130,9 +133,10 @@ func pusherURL(raw string) (url.URL, bool) {
 }
 
 func (s *server) installDirect(ctx context.Context, cfg config, registry *prometheus.Registry) func() {
-	settings, ok := directSettings(cfg.project)
+	settings, ok := directSettings(cfg.project, policyPath, s.wall.Now())
 	if ok {
 		if shutdown, installed := s.openDirect(ctx, settings, registry); installed {
+			s.policy = settings.pin
 			return shutdown
 		}
 	}

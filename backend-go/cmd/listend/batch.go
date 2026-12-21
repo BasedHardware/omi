@@ -50,7 +50,7 @@ func directQuery(r *http.Request) (rules.Query, bool) {
 }
 
 func (s *server) tryBatch(w http.ResponseWriter, r *http.Request, token string) bool {
-	if s.directPercent == 0 || s.prepareBatch == nil || s.verifier == nil || s.model == nil {
+	if !s.directAvailable() {
 		return false
 	}
 	q, ok := directQuery(r)
@@ -70,7 +70,7 @@ func (s *server) tryBatch(w http.ResponseWriter, r *http.Request, token string) 
 	}
 	defer closeQuietly(decoder)
 	b, ok := s.prepareBatch(ctx, uid, r)
-	if !ok || b.Producer == nil || b.Sink == nil || len(b.Opening) == 0 {
+	if !ok || b.Producer == nil || b.Sink == nil || len(b.Opening) == 0 || !s.directAvailable() {
 		return false
 	}
 	client, err := upgrade(w, r, "")
