@@ -198,7 +198,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -449,7 +449,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -792,6 +792,8 @@ overlay:
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
+          # SCA-3655: 'off' stops new deferrals. Existing outlines still promote on open (any non-iOS/Android read opens).
+          OMI_V3_UNOPENED_DELAY: {value: 'on', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -1026,7 +1028,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1399,6 +1401,7 @@ overlay:
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
+          OMI_V3_UNOPENED_DELAY: {value: 'on', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -1620,7 +1623,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1875,7 +1878,7 @@ overlay:
             value: '5184000'
             category: rollout
           # SCA-9923: backfill-lane jobs go to sync-jobs-fresh on backend-sync so backend-sync-backfill can scale
-          # to zero. Rollback: 'true' in one config train, after backend-sync-backfill is scaled back up.
+          # to zero. Restore deployment, fence checks, image roster, invoker and capacity before re-enabling.
           SYNC_BACKFILL_ROUTING_ENABLED:
             value: 'false'
             category: rollout
@@ -1993,6 +1996,7 @@ overlay:
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
+          OMI_V3_UNOPENED_DELAY: {value: 'on', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -2187,7 +2191,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -2397,8 +2401,9 @@ overlay:
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             value: '5184000'
             category: rollout
+          # SCA-9923: retries from the retiring worker must also use sync-jobs-fresh.
           SYNC_BACKFILL_ROUTING_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           SYNC_BACKFILL_TASKS_HANDLER_URL:
             env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
@@ -2500,6 +2505,7 @@ overlay:
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
+          OMI_V3_UNOPENED_DELAY: {value: 'on', category: rollout}
           # SCA-3656 live admission after Go routing qualification: reserve batch_live_v1 for retained
           # live captures before background STT retirement. Rollback: close new admission with the batch
           # master/percentage controls and private batch-pipeline cohort while keeping this flag on until
@@ -2801,7 +2807,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:

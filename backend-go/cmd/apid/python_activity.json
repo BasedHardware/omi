@@ -130,6 +130,13 @@
 {"method": "GET", "path": "/v1/messaging/links", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/x/connection-status", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/x/posts", "python": "served", "records": "get_current_user_uid"}
+{"method": "DELETE", "path": "/v1/mcp", "python": "served", "records": null}
+{"method": "DELETE", "path": "/v1/mcp/sse", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/mcp", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/mcp/chat/wait", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/mcp/sse", "python": "served", "records": null}
+{"method": "HEAD", "path": "/v1/mcp", "python": "served", "records": null}
+{"method": "HEAD", "path": "/v1/mcp/sse", "python": "served", "records": null}
 {"method": "GET", "path": "/.well-known/oauth-authorization-server", "python": "served", "records": null}
 {"method": "GET", "path": "/.well-known/oauth-protected-resource", "python": "served", "records": null}
 {"method": "GET", "path": "/.well-known/oauth-protected-resource/v1/mcp", "python": "served", "records": null}

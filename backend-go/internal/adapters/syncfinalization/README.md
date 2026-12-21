@@ -25,3 +25,45 @@ this receipt and the separate Go gateway and webhook reservations.
 Keep the cohort closed. The ordinary-sync replay checks the active enrichment
 callback and the workerd handler against the same stored inputs. Full relevance
 and effects parity remain open, along with the read budget and drain gates.
+
+## Managed text-only enrichment notes
+
+`TextNotes` implements the worker's `NotesPrompt` port for a resolved,
+single-source mobile turn. The supported profile uses the general title
+rules, legacy packet, open-loop parser, no screen bindings, and no task
+intelligence capture. The caller must have already selected managed one-shot
+notes, resolved language and contextual evidence, and excluded agentic,
+rich, v3, held-budget and BYOK work. Supply the same evidence on replay.
+The resolver reads only the guarded transcript and bound metadata. It supports
+one scope with up to eight unnamed numeric speakers. It escapes spoken wake
+markers, marks invocations, renders the local capture clock, and counts words
+on the full shaped context. Named speakers, mixed scopes and reminder intents
+require more evidence or policy and fail closed.
+
+The ordinary action validator drops invalid items independently, filters
+citations against stored IDs, and normalizes due dates with the captured user
+timezone and extraction clock. The provider cannot supply completion state.
+The Go session receipt combines Python's successful record and ack only for
+an unchanged first-summary lease. A rotated wake can still settle. A replaced
+lease, newer version or hold must keep its obligation.
+
+Python remains the sole owner of `/v2/enrichment/run`. No live caller binds
+these adapters. Do not enable the retired ordinary-sync reference receiver.
+Admission, privacy and payment gates, supersession/rearm, effects, and a
+matched end-to-end Firestore budget remain prerequisites for activation.
+
+From `backend-go`, run the following synthetic oracles with the backend
+virtual environment. Add `--write` to regenerate fixtures.
+
+```sh
+../backend/.venv/bin/python scripts/parity/enrichment_notes_oracle.py
+../backend/.venv/bin/python scripts/parity/enrichment_source_oracle.py
+scripts/with-firestore.sh ../backend/.venv/bin/python scripts/parity/enrichment_receipt_oracle.py
+```
+
+`TestEnrichmentResolvedPythonParity` compares prompt bytes and action fields.
+`TestEnrichmentSessionReceiptBudget` checks the entire Python receipt and
+counts document operations including the deletion fence. The independent
+`TestEnrichmentManagedNotesRecovery` exercises Postgres, Firestore, and a
+mocked keyed gateway. Its worker counts exclude the gateway's own claim and
+result storage described in [the gateway contract](../../../../backend/docs/llm_gateway.mdx).

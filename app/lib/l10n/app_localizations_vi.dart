@@ -15592,6 +15592,19 @@ class AppLocalizationsVi extends AppLocalizations {
   String get playPurchasePending => 'Thanh toán đang chờ xử lý. Omi Pro bắt đầu ngay khi Google Play xác nhận.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro của bạn nằm trên tài khoản khác. Hãy đăng nhập bằng tài khoản đã dùng để mua hoặc liên hệ hỗ trợ.';
+
+  @override
+  String get playRestoreUnavailable => 'Không thể xác minh giao dịch mua. Hãy thử lại hoặc liên hệ hỗ trợ.';
+
+  @override
+  String get playRestoreSwitch => 'Đổi tài khoản';
+
+  @override
+  String get playRestoreSupport => 'Liên hệ hỗ trợ';
+
+  @override
   String get playPurchaseOtherAccount => 'Giao dịch Google Play này thuộc về một tài khoản Omi khác.';
 
   @override
@@ -17560,4 +17573,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro có hiệu lực đến $date.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Chúng tôi đã tìm thấy Omi Pro của bạn';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Khôi phục chưa hoàn tất';
 }

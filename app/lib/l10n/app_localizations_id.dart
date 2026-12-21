@@ -15605,6 +15605,19 @@ class AppLocalizationsId extends AppLocalizations {
   String get playPurchasePending => 'Pembayaran tertunda. Omi Pro dimulai setelah Google Play mengonfirmasinya.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro Anda ada di akun lain. Masuk dengan akun yang digunakan untuk membeli atau hubungi dukungan.';
+
+  @override
+  String get playRestoreUnavailable => 'Pembelian Anda tidak dapat diverifikasi. Coba lagi atau hubungi dukungan.';
+
+  @override
+  String get playRestoreSwitch => 'Ganti akun';
+
+  @override
+  String get playRestoreSupport => 'Hubungi Dukungan';
+
+  @override
   String get playPurchaseOtherAccount => 'Pembelian Google Play ini milik akun Omi lain.';
 
   @override
@@ -17582,4 +17595,10 @@ class AppLocalizationsId extends AppLocalizations {
   String shopifyClaimSuccess(String date) {
     return 'Omi Pro aktif hingga $date.';
   }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Kami menemukan Omi Pro Anda';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
 }

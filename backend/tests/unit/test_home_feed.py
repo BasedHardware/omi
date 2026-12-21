@@ -8,6 +8,7 @@ import pytest
 
 from database import conversations, home_feed, home_visibility_index
 from tests.unit.test_fsr_wq4_cursor import CountingQuery
+from utils.conversations import home_step
 from utils.home_feed.projection import stamp, reveal_display
 from utils.encryption import encrypt
 
@@ -545,10 +546,21 @@ def test_legacy_end_notes_stay_withheld_without_another_builder_pass(segments):
 def test_legacy_end_compact_card_withholds_already_published_display(store):
     store.put('users/u/conversations/c', conversation(v3_end_record=True, manual_end=True))
     drain(store)
+    expired = home_step.PROCESSING_AGE_TOTAL.labels(reason=home_step.HomeProcessingAgeReason.EXPIRED)
+    before = expired._value.get()
     (card,) = home_feed.feed('u', firestore_client=store)['items']
+    assert expired._value.get() == before
     assert card['status'] == 'processing'
-    assert card['home_step'] == home_feed.home_step.FAILED  # Already beyond the normal processing deadline.
+    assert card['home_step'] == home_step.FAILED  # Already beyond the normal processing deadline.
     assert not card['title'] and not card['preview'] and not card['summary_available']
+
+
+@pytest.mark.parametrize('status', ['processing', 'merging'])
+def test_genuine_expired_processing_counts_once_per_classification(status):
+    expired = home_step.PROCESSING_AGE_TOTAL.labels(reason=home_step.HomeProcessingAgeReason.EXPIRED)
+    before = expired._value.get()
+    assert home_step.classify({'status': status, 'finished_at': AT}) == home_step.FAILED
+    assert expired._value.get() == before + 1
 
 
 def test_readable_end_with_stale_marker_keeps_its_notes():

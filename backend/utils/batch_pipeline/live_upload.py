@@ -19,6 +19,7 @@ import os
 import wave
 
 from fastapi.responses import JSONResponse
+from prometheus_client import Counter
 
 from config.batch_pipeline import (
     known_unsupported_batch_language,
@@ -97,6 +98,44 @@ class RecordUploadWait(StrEnum):
     RECEIPT_STATUS_READ_FAILED = 'receipt_status_read_failed'
 
 
+class ReplayMismatch(StrEnum):
+    """Why a Go-pinned Record WAL replay answered ``owner_context_mismatch`` (closed vocabulary)."""
+
+    CALLER_OWNER = 'caller_owner'
+    CALLER_TARGET = 'caller_target'
+    CALLER_BYOK = 'caller_byok'
+    PIN_NOT_EXTERNAL = 'pin_not_external'
+    PIN_CHANGED = 'pin_changed'
+    USER_BYOK = 'user_byok'
+    LANE_OWNER = 'lane_owner'
+    DELETED = 'deleted'
+    MERGED = 'merged'
+    SOURCE = 'source'
+    DEVICE = 'device'
+    ATTESTATION_STALE = 'attestation_stale'
+    BIND_RACED = 'bind_raced'
+    PROOF_RACED = 'proof_raced'
+    RECOVERY_INVALID = 'recovery_invalid'
+    PRIVACY_BLOCKED = 'privacy_blocked'
+
+
+REPLAY_MISMATCHES = Counter(
+    'omi_record_wal_handoff_go_mismatch_total',
+    'Go-pinned Record WAL replay owner-context mismatches by cause',
+    ['cause'],
+)
+for _cause in ReplayMismatch:
+    REPLAY_MISMATCHES.labels(_cause.value)
+
+
+class _Mismatch(Exception):
+    """Raised by the replay snapshot read; answered once at the replay boundary."""
+
+    def __init__(self, cause: ReplayMismatch):
+        super().__init__(cause.value)
+        self.cause = cause
+
+
 class _WaitResponse(JSONResponse):
     retry_conversation: str | None = None
     retry_coverage: tuple[str, str, int] | None = None
@@ -164,6 +203,53 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
     capture_receipt_telemetry.mark(response, reason=reason.value, branch=path, memo=memo)
     response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
     return response
+
+
+def _mismatch(cause: ReplayMismatch):
+    # ``path`` carries the cause into the sync_record_upload log line and the
+    # capture-receipt 503 event's ``branch``; the counter keeps it unsampled.
+    REPLAY_MISMATCHES.labels(cause.value).inc()
+    return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH, path=cause.value)
+
+
+def _privacy_blocked():
+    # Terminal, like the Python record path: a deleted account or conversation, or
+    # a recording-privacy change, never becomes processable by retrying the WAL.
+    return JSONResponse(
+        status_code=409,
+        content={
+            'code': 'record_capture_privacy_blocked',
+            'detail': 'Capture is unavailable for server processing',
+        },
+    )
+
+
+def _replay_context_mismatch(row, owner, user, pin, source, device) -> ReplayMismatch | None:
+    """First failed replay predicate, aligned with the Python record path's context check.
+
+    Like that path, the client's recording session is not compared with
+    ``external_data.recording_session_id``: most live rows never set it, and a
+    reconnect continuation can rotate it. The target is the request's explicit
+    conversation, and every proof after this binds ``(uid, cid)`` and the WAL bytes
+    (a duplicate receipt replay still checks the session itself).
+
+    Custom STT and a private-cloud-sync opt-out (unset included) on a batch_live_v1
+    row never reach here: the privacy walk refuses them first (``recording_policy_denies``)
+    and the replay answers the same terminal 409 as the Python path.
+    """
+    retained_merge = bool(row.get(MERGE_TARGET_FIELD))
+    checks = (
+        (owner.get(EXTERNAL_PIN) is not True, ReplayMismatch.PIN_NOT_EXTERNAL),
+        (read_pin(owner) != pin, ReplayMismatch.PIN_CHANGED),
+        (requires_python_byok(user), ReplayMismatch.USER_BYOK),
+        (row.get('record_lane_owner') != OWNER, ReplayMismatch.LANE_OWNER),
+        (row.get('deleted') and not retained_merge, ReplayMismatch.DELETED),
+        (row.get('sync_merged_into') and not retained_merge, ReplayMismatch.MERGED),
+        (row.get('source') != source, ReplayMismatch.SOURCE),
+        # Both unset is the same device, as on the Python path.
+        (row.get('client_device_id') != device, ReplayMismatch.DEVICE),
+    )
+    return next((cause for failed, cause in checks if failed), None)
 
 
 # Conversation-level waits: any WAL for the conversation gets the same answer
@@ -401,41 +487,29 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
         )
         row = snapshots['conversations'][cid]
         owner = tx.get('owners', privacy_owner_key(uid))
-        if (
-            owner.get(EXTERNAL_PIN) is not True
-            or read_pin(owner) != pin
-            or requires_python_byok(snapshots['user'])
-            or row.get('record_lane_owner') != OWNER
-            or row.get('deleted')
-            or row.get('sync_merged_into')
-            or row.get('source') != source
-            or row.get('client_device_id') != device
-            or row.get('uses_custom_stt')
-            or not row.get('private_cloud_sync_enabled')
-            or session
-            and (row.get('external_data') or {}).get('recording_session_id') != session
-        ):
-            return None
+        cause = _replay_context_mismatch(row, owner, snapshots['user'], pin, source, device)
+        if cause is not None:
+            raise _Mismatch(cause)
         prior = tx.get('content', f'{uid}/{content_id}')
         revision = row.get('record_upload_revision')
         alias = None
         if prior and RECEIPT_FIELD not in prior and prior.get('engine') != 'go':
             intake = tx.get('intakes', job)
             if not revision or not _current_attestation(intake, row):
-                return None
+                raise _Mismatch(ReplayMismatch.ATTESTATION_STALE)
             # Polling durable_status can redrive work. Only read a completed canonical receipt.
             alias = duplicate_ledger.completed_alias_status(tx, uid, cid, content, intake, generation)
         held = bool(row.get('record_wal_handoff_present'))
+        retained_merge = bool(row.get(MERGE_TARGET_FIELD))
         native = None
-        if not prior and not held and not recovery and record_wal_route_enabled():
+        if not prior and not held and not recovery and not retained_merge and record_wal_route_enabled():
             native = go_record_wal.completed_native(tx, uid, cid, content, segment, row, generation, pin)
-        return prior, generation, revision, held, alias, native
+        return prior, generation, revision, held, alias, native, retained_merge
 
     first = await run_blocking(db_executor, store.run_read_only, read)
-    if first is None:
-        return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
-    prior, generation, revision, held, alias, native = first
+    prior, generation, revision, held, alias, native, retained_merge = first
     status = None
+    coverage_memo_hit = False
     if prior.get('status') == 'owner_cancelled' or prior.get('artifact_missing_units'):
         return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
     if prior.get('engine') == 'go':
@@ -508,9 +582,16 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
                 return True
 
             if not await run_blocking(db_executor, store.run, bind):
-                return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+                return _mismatch(ReplayMismatch.BIND_RACED)
             receipt_replayed()
             return start_response(status)
+    elif not retained_merge:
+        # A record that Python batch_live_v1 already completed: prove these exact
+        # bytes against its committed units, read-only. No alias, intake, STT job or
+        # pin write; only the phone's copy is released, as a covered duplicate.
+        status, coverage_memo_hit = await _python_completed_status(
+            store, uid, cid, content_id, content, paths, generation
+        )
     if status and status.get('status') in ('queued', 'processing', 'completed'):
         # Status/proof can span several reads. Discard it if deletion, repin,
         # revision or the exact content receipt changed while it was in flight.
@@ -518,16 +599,67 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
             response = start_response(status)
             receipt_replayed()
             return response
-        return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+        return _mismatch(ReplayMismatch.PROOF_RACED)
     if prior:
         return _pending(RecordUploadWait.RECEIPT_STATUS_MISSING)
     # A signed recovery grant cannot create new custody across engines. Keep
     # retrying: "retain" permanently parks this WAL on the released client.
-    if recovery and not verify_coverage_recovery_handle(recovery, uid, device, cid, content_id):
-        return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
-    response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, path='coverage')
+    verified = bool(recovery and device) and verify_coverage_recovery_handle(recovery, uid, device, cid, content_id)
+    if recovery and not verified and not retained_merge:
+        return _mismatch(ReplayMismatch.RECOVERY_INVALID)
+    response = _pending(
+        RecordUploadWait.AUDIO_COVERAGE_UNPROVEN,
+        path='coverage',
+        memo='hit' if coverage_memo_hit else '-',
+    )
     response.coverage_wait_conversation = cid
+    if retained_merge and verified:
+        # Same answer as the Python path: the merged donor's copy is parked.
+        response.headers[RECOVERY_HEADER] = 'retain'
     return response
+
+
+def _go_recording(tx, uid, cid, content_id) -> bool:
+    """A Go native_record fence holds this recording's record or WAL content key."""
+    content, _ = record_identity(uid, cid)
+    keys = dict.fromkeys(key for key in (content, content_id) if key)
+    return any(tx.get('content', f'{uid}/{key}').get('engine') == 'go' for key in keys)
+
+
+async def _python_completed_status(store, uid, cid, content_id, content, paths, generation):
+    """Completed Python record status, only when these WAL bytes are proven inside it."""
+    job = 'bp_' + content
+
+    def read(tx):
+        intake = tx.get('intakes', job)
+        if not intake.get('segment_ids'):
+            return None, []
+        status = duplicate_ledger.completed_alias_status(tx, uid, cid, content, intake, generation)
+        return status, ([tx.get('jobs', segment) for segment in intake['segment_ids']] if status else [])
+
+    status, jobs = await run_blocking(db_executor, store.run_read_only, read)
+    if not status:
+        return None, False
+    identity = _upload_identity(paths) if coverage_wait_memo_enabled() else None
+    key = None
+    if identity is not None:
+        key = 'python_completed_v1:' + _coverage_wait_key(uid, cid, content_id, jobs, identity)
+        if await run_blocking(db_executor, cached_coverage_wait, key):
+            return None, True
+    try:
+        artifacts = await run_blocking(storage_executor, artifacts_for, store)
+        covered = await run_blocking(sync_executor, _covered, paths, jobs, artifacts)
+    except Exception as error:
+        # An erased or unreadable unit proves nothing: keep the coverage wait, no memo.
+        logger.warning(
+            'event=sync_record_coverage outcome=check_failed lane=python_completed type=%s', type(error).__name__
+        )
+        return None, False
+    if covered:
+        return status, False
+    if key is not None:
+        await run_blocking(db_executor, remember_coverage_wait, key)
+    return None, False
 
 
 async def registered_record_response(
@@ -551,31 +683,51 @@ async def registered_record_response(
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
         owner = (loaded_conversation or {}).get('record_lane_owner')
-        if owner != OWNER or not conversation_id or not client_device_id or byok_enabled:
-            response = _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+        go_recording = True
+        if owner != OWNER:
+            response = _mismatch(ReplayMismatch.CALLER_OWNER)
+        elif not conversation_id:
+            response = _mismatch(ReplayMismatch.CALLER_TARGET)
+        elif byok_enabled:
+            response = _mismatch(ReplayMismatch.CALLER_BYOK)
         else:
             try:
                 store = await run_blocking(db_executor, FirestoreStore, f'batch_pipeline_{current_stage()}')
-                response = await _external_replay(
-                    store,
-                    replay_pin,
-                    uid,
-                    conversation_id,
-                    content_id,
-                    paths,
-                    source,
-                    client_device_id,
-                    recording_session_id,
-                    capture_claims or {},
-                    coverage_recovery_handle,
+                go_recording = await run_blocking(
+                    db_executor, store.run_read_only, lambda tx: _go_recording(tx, uid, conversation_id, content_id)
                 )
+                # A Go-pinned owner's recording without a Go native_record fence is
+                # Python-owned batch_live_v1: settle it on the Python path below.
+                # Each Python WAL writer re-reads that fence in its transaction.
+                response = None
+                if go_recording:
+                    response = await _external_replay(
+                        store,
+                        replay_pin,
+                        uid,
+                        conversation_id,
+                        content_id,
+                        paths,
+                        source,
+                        client_device_id,
+                        recording_session_id,
+                        capture_claims or {},
+                        coverage_recovery_handle,
+                    )
+            except _Mismatch as mismatch:
+                response = _mismatch(mismatch.cause)
             except BatchPrivacyBlocked:
-                response = _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+                # Shipped Flutter clients treat only 400/413 as terminal (wal_policy.dart) and retry
+                # 409 unpaced, whereas 503 record_capture_pending is paced per-recording via
+                # _recordingWaits.defer. Keep paced 503 attributed to cause=privacy_blocked until
+                # clients treat 409 record_capture_privacy_blocked as terminal (#28256).
+                response = _mismatch(ReplayMismatch.PRIVACY_BLOCKED)
             except Exception:
                 response = _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED)
-        if response.status_code == 503:
-            go_session_intake.count_record_refusal(owner)
-        return response
+        if response is not None:
+            if response.status_code == 503:
+                go_session_intake.count_record_refusal(owner)
+            return response
 
     policy = policy or resolve_batch_policy(uid)
     if not conversation_id and not recording_session_id:
@@ -689,13 +841,7 @@ async def registered_record_response(
     try:
         prior, jobs, attestation, coalesced = await run_blocking(db_executor, store.run, read)
     except BatchPrivacyBlocked:
-        return JSONResponse(
-            status_code=409,
-            content={
-                'code': 'record_capture_privacy_blocked',
-                'detail': 'Capture is unavailable for server processing',
-            },
-        )
+        return _privacy_blocked()
     claims = capture_claims or {}
     proof_args = (store, uid, conversation_id, source, client_device_id, content_id, recording_session_id)
     positioned = record_wal_duplicate.has_positions(claims)
@@ -756,7 +902,10 @@ async def registered_record_response(
         envelope_allowed=envelope_allowed,
         attestation=attestation,
         coalesced=coalesced,
+        gap_fill=replay_pin is None,
     )
+    if replay_pin is not None and response.status_code == 503:
+        go_session_intake.count_record_refusal(OWNER)
     if isinstance(response, _WaitResponse) and response.coverage_wait:
         response.coverage_wait_conversation = conversation_id
     handoff_held = getattr(response, 'handoff_held', False)
@@ -770,6 +919,7 @@ async def registered_record_response(
                 source=source,
                 device=client_device_id,
                 admit_recovery=True,
+                content_id=content_id,
             )
         except Exception as error:
             # Storage and integrity refusals keep the original on the phone
@@ -861,6 +1011,7 @@ async def _answer_registered_upload(
     envelope_allowed=True,
     attestation=None,
     coalesced=False,
+    gap_fill=True,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
@@ -892,6 +1043,7 @@ async def _answer_registered_upload(
                 paths=paths,
                 source=source,
                 device=client_device_id,
+                content_id=content_id,
             )
         except Exception as error:
             record_wal_metrics.answers.labels('refused').inc()
@@ -953,16 +1105,21 @@ async def _answer_registered_upload(
         # kind of wasted work for slower delivery.
         memo_checked = True
         if await run_blocking(db_executor, cached_coverage_wait, coverage_key):
-            await rearm_partial(uid, conversation_id, row, store)
+            # The partial-run wake would admit Python custody; a Go-pinned
+            # replay-pin fall-through (gap_fill=False) stays read-only.
+            if gap_fill:
+                await rearm_partial(uid, conversation_id, row, store)
             return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
-    await retain_upload(uid, conversation_id, row, paths, store)
+    if gap_fill:
+        await retain_upload(uid, conversation_id, row, paths, store)
     if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
         status = await run_blocking(db_executor, durable_status, store, uid, prior['job_id'])
         return start_response(status) if status else _pending(RecordUploadWait.RECEIPT_STATUS_MISSING, content)
     if prior:
         return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT, content)
     if not jobs:
-        if gap_fill_enabled(uid):
+        # Never for a Go-pinned owner: gap fill would admit new record custody.
+        if gap_fill and gap_fill_enabled(uid):
             # A closed record whose retained tail never landed cannot admit;
             # write this owner WAL's missing span so the drain's next normal
             # pass can. Option A (RECORD_RETAINED_ACK): once the server holds
@@ -1044,7 +1201,7 @@ async def _answer_registered_upload(
             )
 
         def alias(tx):
-            if not record_wal_handoff.receipts.python_owns_wal(tx, uid):
+            if not record_wal_handoff.receipts.python_owns_recording(tx, uid, content, content_id):
                 return False
             current = tx.get('content', f'{uid}/{content_id}')
             original = tx.get('content', f'{uid}/{content}')

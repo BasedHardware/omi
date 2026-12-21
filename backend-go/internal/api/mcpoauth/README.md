@@ -1,10 +1,14 @@
 # MCP and OAuth HTTP boundary
 
-This package is unmounted. See [the design](../../../docs/ports/mcpoauth/DESIGN.md)
+`apid` registers `MetadataUnit` and `HostedReads`. The latter serves GET, HEAD
+and stateless DELETE on `/v1/mcp` and `/v1/mcp/sse`, plus the API-key-only
+`GET /v1/mcp/chat/wait`. The full `Unit` stays unmounted. Python retains POST,
+the trailing-slash alias, OAuth issuance, grants and product operations. See [the design](../../../docs/ports/mcpoauth/DESIGN.md)
 for the route inventory, required verifier contracts and storage bindings.
 
 | Rule | Tests |
 |---|---|
+| Hosted admission, voice stream lease, post-wake scope, deletion and revocation | `cmd/apid.TestMCPHostedHTTP`, `cmd/apid.TestMCPAuthBudget` |
 | Explicit effects and mountable paths | `TestRoutes`, `TestDiscovery`, `TestTransport` |
 | Owner isolation, redaction and scope checks | `TestKeys`, `TestProductRoutes` |
 | Provider state expires and has one winner | `TestStateRace`, `TestIntegration` |
