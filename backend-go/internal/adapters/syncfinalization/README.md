@@ -118,3 +118,37 @@ On a fresh first summary without contention, the Go worker uses 11 reads and
 Python route uses 21 and 14 plus 4 and 3 at the gateway. Both total 25 reads.
 Go uses 15 writes versus 17. These exclude shared intake and retries. The
 oracles measure the eligible fixture only. No live coverage is implied.
+
+### Measuring batch summary admission
+
+Use matching windows and keep the two denominators separate. In the integration
+service, group authenticated attempts by source and path. Substitute
+`wall_seconds` and `thread_cpu_seconds` for `attempts` to compare the clocks.
+
+```promql
+sum by (source, path) (increase(omi_enrichment_obligation_route_attempts_total{service_name="backend-integration"}[24h]))
+sum by (decision) (increase(omi_go_batch_summary_sources_total{job="prod-omi-workerd"}[24h]))
+max(omi_go_batch_summary_admission_basis_points{job="prod-omi-workerd"})
+sum by (decision) (increase(omi_go_batch_summary_claims_total{job="prod-omi-workerd"}[24h]))
+```
+
+The route counts HTTP retries and final passes. A late worker can contribute
+consumer thread CPU after the HTTP response ends at `consumer_pending`.
+Thread CPU excludes child threads, preflight and platform overhead. Early
+wakes, demand parking, lease loss and deferred callbacks are separate outcomes.
+A session text source passes a metadata screen only. Neither the HTTP source
+nor the producer's first committed obligation proves a funded profile.
+Only `reserved` on a live worker claim counts a new admission. Count recovered
+attempts separately. At zero, there is no paid eligibility measurement.
+
+The shipped configuration binds no funded resolver and no cohort. A future
+binding must supply both to admit new jobs. A stable owner cohort accepts
+1–500 basis points. Zero or out-of-range values close admission. On rollback,
+return the cohort to zero while keeping the same resolver and worker alive.
+Unpaid jobs return their original wake to Python. Drain or redrive reserved
+jobs by their existing gateway key before removing the worker.
+
+On the emulator, a stale token uses two reads and no writes on either path.
+An unleased, early SQL wake before the historical cutoff yields until due
+with two reads and no writes. Python's corresponding wake takes eight reads
+and one write to rearm. Both measurements exclude the next delivery.

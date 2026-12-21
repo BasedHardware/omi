@@ -159,6 +159,30 @@ def replay(db, eager):
 
         replace(db._firestore_api, 'run_query', query)
         payload = dict(kind='sync_reprocess', key=task.id, task_token=TOKEN)
+        if not eager:
+            # Compare the same two wake-only stops as workerd. The queue
+            # handoff is external. Firestore still commits the rotated wake.
+            with TestClient(app) as http, patch.object(FirestoreEnrichmentOutbox, '_rearmed') as rearm:
+                for reason in ('stale_token', 'not_due'):
+                    request = dict(payload)
+                    if reason == 'stale_token':
+                        request['task_token'] = 'c' * 32
+                    else:
+                        task.update({'due_at': now.timestamp() + 600})
+                    metric = route.enrichment_route._CALLS.labels(
+                        'unclaimed' if reason == 'stale_token' else 'session',
+                        'stale_wake' if reason == 'stale_token' else 'early_wake',
+                    )
+                    before = metric._value.get()
+                    with measure(db) as cost, count_committed_writes() as committed:
+                        result = http.post('/v2/enrichment/run', json=request)
+                    assert result.status_code == 200 and result.json()['reason'] == reason, result.text
+                    assert metric._value.get() == before + 1
+                    assert not calls and not query_reads
+                    print(reason, cost['reads'], committed.total, flush=True)
+                    assert (cost['reads'], committed.total) == ((2, 0) if reason == 'stale_token' else (8, 1))
+                rearm.assert_called_once()
+                task.set(wake)
         with TestClient(app) as http, measure(db) as counts, count_committed_writes() as committed:
             response = http.post('/v2/enrichment/run', json=payload)
         assert response.status_code == 200 and response.json()['status'] == 'done', response.text
