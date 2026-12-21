@@ -163,11 +163,13 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     assert route["weight"] == 0 and route["path"] == canary.PATH
 
 
-def test_prod_values_load_sync_upload_wave_at_weight_zero():
+def test_prod_values_load_mcp_hosted_after_sync_upload_at_weight_zero():
     before = wave_plan.values("D1")
-    expected = wave_plan.values("sync-upload")
+    upload = wave_plan.values("sync-upload")
     assert "synchttp-upload" not in before["allowlist"]
-    assert expected["allowlist"] == [*before["allowlist"], "synchttp-upload"]
+    assert upload["allowlist"] == [*before["allowlist"], "synchttp-upload"]
+    expected = wave_plan.values("mcp-hosted")
+    assert expected == {**upload, "allowlist": [*upload["allowlist"], "mcp-hosted"]}
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)

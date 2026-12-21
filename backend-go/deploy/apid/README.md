@@ -404,6 +404,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on Go Batch handles](#status-poll) |
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
 | sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
+| mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -666,10 +667,20 @@ the Firebase verifier for `FIRESTORE_PROJECT` against Google's published keys. T
 build reads no fixture JWKS. Each authenticated request also reads its `account_deletions`
 marker, a get.
 
+### Hosted MCP
+
+The release loads `wave_plan.py values --wave mcp-hosted` at weight zero. This adds
+only the read unit to the previous wave. Before a URL-map change, check the installed
+allowlist, the backend-integration revision against the wave preconditions and the
+wait pool headroom. The explicit `wait_seconds` guard keeps waits up to 50 seconds on
+backend-integration while the apid backend timeout is 30 seconds. Tool POSTs, OAuth
+issuance and the rest of the MCP API stay on backend-integration at any wave weight.
+Return to weight zero to send all seven routes back.
+
 ### Sync upload
 
 David approved the CR-1 `sync-upload` ramp `0 -> 10 -> 100%` on 2026-12-19 (`SCA-4373`,
-`#28956`). `values-prod.yaml` loads `wave_plan.py values --wave sync-upload` at weight zero,
+`#28956`). The cumulative allowlist includes `sync-upload`,
 and `backend/deploy/runtime_env/prod.overlay.yaml` sets `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'`
 on `backend-sync`. Only POST on `/v2/sync-local-files` moves at priority 210. Guards at 205
 leave known target, Record, repair, recovery, journal, evidence, BYOK and phone-first requests
