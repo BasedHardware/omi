@@ -1541,11 +1541,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   Future<void> retrySync() async {
     final failedWal = _syncState.failedWal;
-    // A deterministic too_large refusal is the one failed upload a retry can
-    // never fix — the same bytes are the same size — so the error card's
-    // Retry falls through to work that can still move (the row's own Delete
-    // owns the too-large recording).
-    // A parked file is held by the gate for good, so the card's Retry moves the rest instead.
+    // A too_large refusal (same bytes, same size) and a file the gate parked for
+    // good can never move, so the error card's Retry falls through to work that
+    // can (the row's own Delete owns the too-large recording).
     if (failedWal != null &&
         failedWal.status == WalStatus.miss &&
         failedWal.uploadRejectionReason != WalUploadRejection.tooLarge &&
