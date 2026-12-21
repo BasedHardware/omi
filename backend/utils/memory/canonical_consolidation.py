@@ -38,7 +38,7 @@ from models.memory_operations import MemoryOperation, MemoryOperationType
 from models.memory_promotion import PromotionGraphPlan, build_promotion_admission_receipt
 from models.product_memory import MemoryItem, MemoryItemStatus, MemoryLayer, ProcessingState
 from models.product_memory import RESTRICTED_SENSITIVITY_LABELS, undecided_visible
-from utils.observability import memory_receipts
+from utils import memory_receipts
 from utils.observability.fallback import record_fallback
 from config.llm_spend import memory_model_call_reuse_enabled
 from utils.observability import memory_call_reuse
@@ -688,6 +688,7 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
         )
         for item in protected
     ]
+    memory_receipts.plan_no_call_reviews(len(protected))
     items = [item for item in items if item not in protected]
     if not items:
         return decisions
@@ -743,6 +744,7 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
             len(items),
         )
         if oversized:
+            memory_receipts.plan_no_call_reviews(1)
             return decisions + [
                 ConsolidationAgentDecision(
                     source_memory_id=items[0].memory_id,
@@ -752,6 +754,7 @@ def plan_observation_intake(items: List[MemoryItem], *, llm=None) -> List[Consol
             ]
     else:
         llm = llm if llm is not None else get_llm('memory_l2', request_timeout=60, max_retries=0)
+        memory_receipts.dispatch_intake()
         response = llm.invoke(
             [
                 {'role': 'system', 'content': prompt},
@@ -930,7 +933,7 @@ def complete_observation_intake(uid, *, memory_ids, db_client, now, run_id, plan
     try:
         context = _load_observation_intake(uid, ids, db_client=db_client)
         if context[1]:
-            with memory_receipts.observe('memory-l2') as receipt:
+            with memory_receipts.observe('memory-l2', intake_size=len(context[1])) as receipt:
                 decisions = (planner or plan_observation_intake)(context[1])
                 _settle_observation_intake(
                     uid,
@@ -1020,7 +1023,7 @@ async def complete_pending_observation_intake(uid, *, db_client, now, run_id, jo
             if context[1]:
                 if job_budget_guard is not None:
                     job_budget_guard()
-                with memory_receipts.observe('memory-l2') as receipt:
+                with memory_receipts.observe('memory-l2', intake_size=len(context[1])) as receipt:
                     decisions = await run_blocking(llm_executor, planner or plan_observation_intake, context[1])
                     if job_budget_guard is not None:
                         job_budget_guard()

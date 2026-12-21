@@ -23,6 +23,9 @@ class Unit:
     unlinked: int = 0
     committed: int = 0
     reviews: int = 0
+    intake_size: int = 0
+    planned_no_call_reviews: int = 0
+    dispatches: int = 0
 
 
 _current: ContextVar[Unit | None] = ContextVar('memory_receipt', default=None)
@@ -36,8 +39,8 @@ def _emit(unit: Unit) -> None:
 
 
 @contextmanager
-def observe(lane: str):
-    unit = Unit(lane, memory_model_call_reuse_enabled())
+def observe(lane: str, *, intake_size: int = 0):
+    unit = Unit(lane, memory_model_call_reuse_enabled(), intake_size=intake_size)
     token = _current.set(unit)
     try:
         yield unit
@@ -47,7 +50,9 @@ def observe(lane: str):
     finally:
         _current.reset(token)
         # A generic memories usage scope is a voice unit only after a checkpoint decision.
-        if unit.decisions or (lane != 'memory-l1' and (unit.requests or unit.unlinked)):
+        # L2 opens only for a nonempty intake. Keep even pre-dispatch failures
+        # and batches whose request links were lost.
+        if lane == 'memory-l2' or unit.decisions or (lane != 'memory-l1' and (unit.requests or unit.unlinked)):
             try:
                 _emit(unit)
             except Exception:
@@ -72,6 +77,18 @@ def quality(lane: str, outcome: str) -> None:
     unit = _current.get()
     if unit and unit.lane == lane:
         unit.quality = outcome
+
+
+def plan_no_call_reviews(count: int) -> None:
+    unit = _current.get()
+    if unit and unit.lane == 'memory-l2':
+        unit.planned_no_call_reviews += count
+
+
+def dispatch_intake() -> None:
+    unit = _current.get()
+    if unit and unit.lane == 'memory-l2':
+        unit.dispatches += 1
 
 
 def settled(review: bool) -> None:

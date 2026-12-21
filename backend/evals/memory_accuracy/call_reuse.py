@@ -20,10 +20,10 @@ import tiktoken
 
 from evals.memory_accuracy.reuse_accounting import aggregate
 from llm_gateway.gateway import accounting, accounting_sink
-from utils.observability import memory_receipts
 from models.memory_evidence import ArtifactPreservationState, MemoryEvidence
 from models.product_memory import MemoryItem
 from models.transcript_segment import TranscriptSegment, Translation
+from utils import memory_receipts
 from utils.conversations import llm_input_dedupe as dedupe
 from utils.conversations.transcript_for_llm import memory_transcript_from_segments
 from utils.llm import ai_user_profile as profiles
@@ -252,7 +252,7 @@ class Replay:
                     rows[1]['evidence_ids'] = ['ev_a']
             return self.reply('memory-l2', messages, json.dumps({'decisions': rows}))
 
-        with memory_receipts.observe('memory-l2') as unit:
+        with memory_receipts.observe('memory-l2', intake_size=len(items)) as unit:
             decisions = intake.plan_observation_intake(items, llm=SimpleNamespace(invoke=invoke))
             unit.quality = 'fixture_pass'
         assert [(d.source_memory_id, d.route) for d in decisions] == [('a', 'archive'), ('b', 'reject')]

@@ -35,10 +35,10 @@ from enum import Enum
 from typing import Any
 
 import openai
-from utils.observability import memory_receipts
 from prometheus_client import Counter
 from pydantic import BaseModel, ValidationError
 from models.structured import Structured
+from utils import memory_receipts
 from utils.conversations.processing_steps import blocking_step, run_inline
 from utils.summary_quality import clean_structured, capture_availability
 

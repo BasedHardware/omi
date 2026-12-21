@@ -2,6 +2,7 @@
 
 import json
 import logging
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -11,9 +12,10 @@ from langchain_core.messages import HumanMessage
 from evals.memory_accuracy.reuse_accounting import aggregate
 from llm_gateway.gateway import accounting, accounting_sink
 from llm_gateway.gateway.request_context import resolve_request_id
+from utils import memory_receipts
 from utils.llm import ai_user_profile, gateway_client
 from utils.llm.usage_tracker import Features, track_usage
-from utils.observability import memory_call_reuse, memory_receipts
+from utils.observability import memory_call_reuse
 
 
 def _receipts(caplog):
@@ -23,12 +25,15 @@ def _receipts(caplog):
 
 def test_real_gateway_payload_joins_only_the_nested_voice_call(caplog):
     caplog.set_level(logging.INFO, logger=memory_receipts.__name__)
-    model = gateway_client.GatewayContextChatOpenAI(
-        api_key='fake', model='omi:auto:memory-l1', omi_gateway_feature='memory_l1'
-    )
 
-    def headers(**kwargs):
-        return model._get_request_payload([HumanMessage(content='secret prompt')], **kwargs).get('extra_headers', {})
+    class Probe(gateway_client.GatewayContextChatOpenAI):
+        def __init__(self):
+            super().__init__(api_key='fake', model='omi:auto:memory-l1', omi_gateway_feature='memory_l1')
+
+        def headers(self):
+            return self._get_request_payload([HumanMessage(content='secret prompt')]).get('extra_headers', {})
+
+    headers = Probe().headers
 
     field = 'X-Omi-Request-Id'
     with track_usage('secret-owner', Features.MEMORIES):
@@ -100,8 +105,10 @@ async def test_join_through_accounting_sink_keeps_failures_price_and_cache_bucke
 
     monkeypatch.setattr(accounting_sink, 'run_blocking', write)
     monkeypatch.setenv(accounting_sink.ACCOUNTING_ENABLED_ENV_VAR, 'true')
-    with memory_receipts.observe('memory-l2') as unit:
+    with memory_receipts.observe('memory-l2', intake_size=3) as unit:
+        memory_receipts.plan_no_call_reviews(1)
         memory_call_reuse.record('memory-l2', 'schema')
+        memory_receipts.dispatch_intake()
         headers = {}
         memory_receipts.attach_request('memory_l2', headers)
         unit.quality = 'settled'
@@ -115,7 +122,7 @@ async def test_join_through_accounting_sink_keeps_failures_price_and_cache_bucke
         payer='omi',
     )
     trace = accounting.AttemptTrace()
-    common = dict(
+    common: dict[str, Any] = dict(
         provider='openai', configured_model='gpt-6-luna', lane_id='omi:auto:memory-l2', route_artifact_id=None
     )
     trace.record(
@@ -158,19 +165,28 @@ async def test_join_through_accounting_sink_keeps_failures_price_and_cache_bucke
     assert (both['uncached_input_tokens'], both['cached_input_tokens'], both['cache_write_tokens']) == (600, 300, 100)
     assert both['output_tokens'] == 50 and both['estimated_micro_usd'] == rows[1]['estimated_cost_micro_usd'] > 0
     assert totals(rows[1:])['ordinal_gaps'] == totals(rows[:1])['ordinal_gaps'] == 1
+    success = dict(rows[1], attempt_id=context.invocation_id + ':1', invocation_attempts=1)
+    assert totals([success])['incomplete_units'] == 0
+    lost_link = aggregate([dict(receipt, dispatches=2)], [success])['groups'].popitem()[1]
+    assert lost_link['missing_requests'] == lost_link['incomplete_units'] == 1
     assert totals([rows[0], dict(rows[1], payer='byok')])['excluded_attempts'] == 1
-    assert (
-        totals([dict(rows[1], attempt_id=context.invocation_id + ':1', invocation_attempts=1, cost_status='unpriced')])[
-            'unknown_price'
-        ]
-        == 1
-    )
+    assert totals([dict(success, cost_status='unpriced')])['unknown_price'] == 1
     with pytest.raises(ValueError, match='duplicate attempt'):
         totals(rows + rows)
     with pytest.raises(ValueError, match='duplicate unit'):
         aggregate([receipt, receipt], rows)
     with pytest.raises(ValueError, match='attribution'):
         totals([dict(rows[0], lane_id='omi:auto:memories')])
+
+
+def test_review_without_explicit_no_call_plan_is_incomplete(caplog):
+    caplog.set_level(logging.INFO, logger=memory_receipts.__name__)
+    with memory_receipts.observe('memory-l2', intake_size=1) as unit:
+        memory_receipts.settled(review=True)
+        unit.quality = 'settled'
+    totals = aggregate(_receipts(caplog), [])['groups'].popitem()[1]
+    assert totals['reviews'] == totals['completed'] == 1
+    assert totals['missing_requests'] == totals['incomplete_units'] == 1
 
 
 def test_preserve_existing_request_header_and_exception(caplog):

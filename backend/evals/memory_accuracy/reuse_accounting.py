@@ -124,9 +124,20 @@ def aggregate(units: Iterable[Row], attempts: Iterable[Row]) -> Report:
             unlinked=unit['unlinked'],
         )
         counts.update({'decision_' + name: n for name, n in decisions.items()})
-        # A voice checkpoint hit is the only whole operation known to require zero calls.
-        if not requests and quality != 'checkpoint_hit':
-            counts['missing_requests'] += 1
+        # The plan is independent of both gateway correlation and successful writes.
+        # A mixed batch can settle entirely as reviews after a real dispatch.
+        expected = 0 if quality == 'checkpoint_hit' and lane == 'memory-l1' else 1
+        if lane == 'memory-l2':
+            planned = unit.get('planned_no_call_reviews', 0)
+            dispatches = unit.get('dispatches', 0)
+            counts['planned_no_call_reviews'] = planned
+            counts['dispatches'] = dispatches
+            if planned > 0 and planned == unit.get('intake_size') and unit.get('dispatches') == 0:
+                expected = 0
+                counts['no_call_units'] = 1
+            else:
+                expected = max(1, dispatches)
+        counts['missing_requests'] = max(0, expected - len(requests))
         for request in requests:
             if request in claimed:
                 raise ValueError('request claimed twice')

@@ -1,7 +1,8 @@
 """Aggregate reuse checks before provider retries or persistence."""
 
-from utils.observability import memory_receipts
 from prometheus_client import Counter
+
+from utils import memory_receipts
 
 SKIPPED = Counter(
     'omi_memory_model_calls_skipped_total',

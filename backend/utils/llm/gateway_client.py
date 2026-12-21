@@ -20,7 +20,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, PrivateAttr, ValidationError
 
 from config.llm_spend import background_outline_flex_enabled
-from utils.observability import memory_receipts
+from utils import memory_receipts
 from utils.llm import background_flex, margin_attribution, structure_flex
 from utils.http_client import get_llm_gateway_client, get_llm_gateway_semaphore
 from utils.llm.gateway_observability import record_direct_exception_surface, record_gateway_request_result

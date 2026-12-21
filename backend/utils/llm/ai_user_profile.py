@@ -13,7 +13,7 @@ from typing import Any, List, Optional, cast
 
 from pydantic import BaseModel, Field
 
-from utils.observability import memory_receipts
+from utils import memory_receipts
 from utils.llm.byok_errors import classify_byok_llm_error
 from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.ai_profile import INSUFFICIENT_CREDITS

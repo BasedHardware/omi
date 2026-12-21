@@ -17,7 +17,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
 from database.llm_usage import record_llm_usage
-from utils.observability import memory_receipts
+from utils import memory_receipts
 from utils.llm.idempotency_request import NOTES_DAILY_USAGE_GATEWAY, NOTES_DAILY_USAGE_HEADER
 from utils.sync.repeat_work_metrics import record_llm_call
 

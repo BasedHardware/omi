@@ -98,8 +98,12 @@ cannot price the missing portion.
   quotes failing grounding can leave the outcome unverified.
 - Profile counts a nonempty synthesis, including stage one and any merge. A subsequent
   write or concurrent user edit is outside this receipt.
-- L2 counts a settled batch, including all reached split halves. Partial commits and
-  owner reviews are separate counts. Check failed attempts even when no split was reached.
+- L2 counts one completion per settled batch. `no_call_units` requires an explicit
+  review plan for every loaded item (restricted or individually over budget) and
+  zero dispatches. A mixed batch still needs request links for each model call,
+  even when every outcome is review. `planned_no_call_reviews` counts planned items.
+  `reviews` and `committed` count successful writes, including partial writes on
+  failed batches. Failed batches contribute no completions and fail the check.
 
 The second command pairs the same synthetic fixtures under both switch values, including
 unchanged notes routes as controls. Its default-tier scripted usage has no provider framing,
