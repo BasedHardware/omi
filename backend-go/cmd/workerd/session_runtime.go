@@ -335,7 +335,7 @@ func (s *sessionRuntime) summarize(ctx context.Context) error {
 	for _, target := range targets {
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
-			return s.store.Summarize(work, scope.Admitting(), target.ID, now, s.outbox)
+			return s.store.Summarize(work, scope.Admitting(), target, now, s.outbox)
 		})
 		cancel()
 		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {

@@ -216,7 +216,7 @@ SELECT $1,lpad(to_hex(i),64,'0'),1,'bp_go_'||lpad(to_hex(i),64,'0'),ARRAY['part'
 			beforeR, beforeW := p.traceR.Load(), p.traceW.Load()
 			summarize()
 			p.scope(func(a queue.Admitting) error {
-				return p.store.Summarize(ctx, a, p.sid, time.Now().Add(24*time.Hour), p.runtime.outbox)
+				return p.store.Summarize(ctx, a, p.summaryTarget(), time.Now().Add(24*time.Hour), p.runtime.outbox)
 			})
 			if beforeR != p.traceR.Load() || beforeW != p.traceW.Load() {
 				t.Fatal("restarted worker polled Firestore for retained or completed work")
@@ -257,7 +257,9 @@ SELECT $1,lpad(to_hex(i),64,'0'),1,'bp_go_'||lpad(to_hex(i),64,'0'),ARRAY['part'
 			check("replay", time.Now(), true, true, jobs, 0)
 			future := time.Now().Add(24 * time.Hour)
 			check("+24h", future, true, true, jobs, 0)
-			p.scope(func(a queue.Admitting) error { return p.store.Summarize(ctx, a, p.sid, future, p.runtime.outbox) })
+			p.scope(func(a queue.Admitting) error {
+				return p.store.Summarize(ctx, a, p.summaryTarget(), future, p.runtime.outbox)
+			})
 			check("+24h-forced-recheck", future, true, true, jobs, 0)
 		})
 	}

@@ -207,7 +207,7 @@ func TestFinishedRecordingPublishesAndSummarizesWithoutIdle(t *testing.T) {
 	if _, err := s.pool.Exec(t.Context(), `UPDATE sessions SET flushed=revision,dirty_since=NULL WHERE uid=$1`, recordOwner); err != nil {
 		t.Fatal(err)
 	}
-	summaries := func() []PublicationTarget {
+	summaries := func() []SummaryTarget {
 		out, err := s.SummaryTargets(t.Context(), time.Now(), 10)
 		if err != nil {
 			t.Fatal(err)

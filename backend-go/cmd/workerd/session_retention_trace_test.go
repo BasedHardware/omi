@@ -435,3 +435,14 @@ func TestRetentionFinishTrace(t *testing.T) {
 		})
 	}
 }
+
+func (p *retentionProbe) summaryTarget() sessionstore.SummaryTarget {
+	target := sessionstore.SummaryTarget{UID: p.uid, ID: p.sid}
+	err := p.pool.QueryRow(p.t.Context(), `SELECT s.revision,r.generation FROM sessions s
+ JOIN session_record_retention r ON r.uid=s.uid AND r.conversation_id=s.target_conversation_id
+ WHERE s.uid=$1 AND s.session_id=$2`, p.uid, p.sid).Scan(&target.Revision, &target.Generation)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return target
+}
