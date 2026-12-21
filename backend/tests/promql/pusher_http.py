@@ -50,6 +50,11 @@ def tests():
     resumed = pod('bcd23-new01')
     for row in resumed[1:]:
         row['values'] = '_x18 ' + row['values'].replace('x20', 'x2')
+    # Three successful scrapes after startup. Losing the first 5xx sample
+    # still leaves two fresh samples, so only the success count catches it.
+    newly_ready = [{**new[0], 'values': '_x18 1x2'}] + resumed[1:]
+    failed_startup = [newly_ready[0], {**newly_ready[1], 'values': '_x15 0x2 1x2'}] + newly_ready[2:]
+    missing_sample = newly_ready[:-1] + [{**newly_ready[-1], 'values': '_x19 0x1'}]
     duplicate = [
         {**row, 'series': row['series'].replace('instance="bcd23-new01"', 'instance="copy"')} for row in new[1:]
     ]
@@ -62,7 +67,9 @@ def tests():
         case('ready pod missing from discovery', old + new[:1]),
         case('duplicate scrape of the same pod', old + new + duplicate),
         case('scrapes resume after a long gap on an existing pod', old + resumed),
-        case('newly ready pod has all its scrapes', old + [{**new[0], 'values': '_x18 1x2'}] + resumed[1:], 3, 0, 0),
+        case('newly ready pod has all its scrapes', old + newly_ready, 3, 0, 0),
+        case('failed startup scrapes before a complete new pod', old + failed_startup, 3, 0, 0),
+        case('successful new pod scrape missing one 5xx sample', old + missing_sample),
         case('scrape up without HTTP counters', old + new[:2]),
         case('missing server class', old + pod('bcd23-new01', server=None)),
         case('sparse class despite fresh last scrape', old + pod('bcd23-new01', errors='_x16 0x3')),
