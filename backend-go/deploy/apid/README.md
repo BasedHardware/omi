@@ -404,6 +404,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on Go Batch handles](#status-poll) |
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
 | sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
+| developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, blocked at zero pending read budget |
 | mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
@@ -666,6 +667,31 @@ Firebase ID tokens need nothing new. Every unit except desktop opens Firestore, 
 the Firebase verifier for `FIRESTORE_PROJECT` against Google's published keys. The production
 build reads no fixture JWKS. Each authenticated request also reads its `account_deletions`
 marker, a get.
+
+### Developer conversation cards
+
+`wave_plan.py values --wave developer-cards` loads the exact GET under routed-write
+mode. The mounted `developer-cards.txt` preserves both previous POSTs. Supply the
+rendered manifest to the forward planner with `--apid-manifest`. Python keeps all
+other methods and paths and any query containing `include_transcript`, `folder_id`,
+`starred` or `offset`, including empty, false and zero values. A misrouted query
+fails closed. The inverse removes only this wave's rules.
+
+The planner blocks traffic above zero pending a read-budget decision. With six
+matching documents and no folders, `TestDeveloperCardBudget` measures these Go
+Firestore RPC document counts against the Python source contract.
+
+| Credential cache | Deletion cache | Python reads / writes | Go reads / writes |
+| --- | --- | --- | --- |
+| Cold | Cold | 8 / 1 | 10 / 1 |
+| Cold | Warm | 7 / 1 | 9 / 1 |
+| Warm | Cold | 7 / 0 | 8 / 0 |
+| Warm | Warm | 6 / 0 | 7 / 0 |
+
+The extra marker reads fence the page snapshot and the cold credential update.
+Each page scans at most 500 card documents and fetches folder names only for
+referenced folders via the shared folder list. Confirm the backend environment,
+shared Redis, rate boosts and list-cache assumptions in `waves.json` before routing.
 
 ### Hosted MCP
 

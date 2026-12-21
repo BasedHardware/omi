@@ -63,6 +63,7 @@
 {"method": "POST", "path": "/v2/agent/provision", "python": "served", "records": null}
 {"method": "POST", "path": "/v2/agent/vm/stop-self", "python": "served", "records": null}
 {"method": "GET", "path": "/v2/desktop/prompts", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/dev/user/conversations", "python": "served", "records": null}
 {"method": "GET", "path": "/metrics", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/flags", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/frame-requests/temporary/{request_id}/image", "python": "served", "records": "get_current_user_uid"}

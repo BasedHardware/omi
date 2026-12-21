@@ -104,7 +104,7 @@ def test_receipts_wait_adds_only_its_unit_and_the_iam_database_login():
 
 def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units():
     w, before = wave_plan.wave("2E"), wave_plan.wave("user-migration")
-    assert NAMES[-4:] == ["2E", "D1", "sync-upload", "mcp-hosted"]  # appended in order: every earlier wave keeps its route-rule priority
+    assert NAMES[-5:] == ["2E", "D1", "sync-upload", "mcp-hosted", "developer-cards"]  # appended in order: every earlier wave keeps its route-rule priority
     assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
     assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
     assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
@@ -170,6 +170,9 @@ def test_prod_values_load_mcp_hosted_after_sync_upload_at_weight_zero():
     assert upload["allowlist"] == [*before["allowlist"], "synchttp-upload"]
     expected = wave_plan.values("mcp-hosted")
     assert expected == {**upload, "allowlist": [*upload["allowlist"], "mcp-hosted"]}
+    cards = wave_plan.values("developer-cards")
+    assert cards == {**expected, "allowlist": [*expected["allowlist"], "developer-cards"]}
+    expected = cards
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
@@ -179,7 +182,7 @@ def test_prod_values_load_mcp_hosted_after_sync_upload_at_weight_zero():
     pod = objects["Deployment"]["spec"]["template"]["spec"]
     c = container(objects)
     assert c["args"][0] == "--mode=routes"
-    assert "--routes=/etc/apid/sync-upload.txt" in c["args"]
+    assert "--routes=/etc/apid/developer-cards.txt" in c["args"]
     assert c["volumeMounts"] == [
         {"name": "migration-routes", "mountPath": "/etc/apid", "readOnly": True},
         {"name": "upload-scratch", "mountPath": "/tmp"},
@@ -187,11 +190,11 @@ def test_prod_values_load_mcp_hosted_after_sync_upload_at_weight_zero():
     assert pod["volumes"] == [
         {"name": "migration-routes", "configMap": {
             "name": objects["ConfigMap"]["metadata"]["name"],
-            "items": [{"key": "sync-upload.txt", "path": "sync-upload.txt"}]}},
+            "items": [{"key": "developer-cards.txt", "path": "developer-cards.txt"}]}},
         {"name": "upload-scratch", "emptyDir": {"sizeLimit": "256Mi"}},
     ]
-    assert objects["ConfigMap"]["data"]["sync-upload.txt"].splitlines() == [
-        "POST /v1/users/migration/batch-requests", "POST /v2/sync-local-files"]
+    assert objects["ConfigMap"]["data"]["developer-cards.txt"].splitlines() == [
+        "POST /v1/users/migration/batch-requests", "POST /v2/sync-local-files", "GET /v1/dev/user/conversations"]
 
 
 def test_disabled_chart_ignores_the_wave_values(tmp_path):
@@ -235,7 +238,7 @@ def dumps():
     for w in wave_plan.CONTRACT["waves"]:
         for r in w["routes"]:
             apid.append({"unit": r["unit"], "method": r["method"], "path": r["pattern"], "mountable_in_mode": True,
-                         "writable": r["unit"] in ("user-migration", "synchttp-upload")})
+                         "writable": r["unit"] in ("user-migration", "synchttp-upload", "developer-cards")})
             python.append({"method": r["method"], "path": r["pattern"]})
     # apid mounts conversations read-only though no wave routes it (count and hidden-noise-counts left 2C).
     apid.append({"unit": "conversations", "method": "GET", "path": "/v1/conversations/count", "mountable_in_mode": True})
@@ -385,12 +388,12 @@ def test_waves_stage_independently(tmp_path):
     live = apply(live, wave_plan.plan(live, "2B", 10, 0))
     assert [wave_plan.current_weight(live, n) for n in PATH_NAMES] == [100, 0] + [10] * (len(PATH_NAMES) - 2)
     # Satisfy upload admission first so the refusal tests path-rule expressiveness.
-    options = [*PROD_INSTALL[:2], *wave_values(tmp_path, "sync-upload"), *PROD_INSTALL[2:]]
+    options = [*PROD_INSTALL[:2], *wave_values(tmp_path, "developer-cards"), *PROD_INSTALL[2:]]
     upload = subprocess.check_output(["helm", "template", "dark", HERE, *options], text=True)
     for name in set(NAMES) - set(PATH_NAMES):
         assert wave_plan.current_weight(live, name) == 0
-        with pytest.raises(ValueError, match="cannot express"):
-            wave_plan.plan(live, name, 0, 10, apid_manifest=upload if name == "sync-upload" else None)
+        with pytest.raises(ValueError, match="blocked route" if name == "developer-cards" else "cannot express"):
+            wave_plan.plan(live, name, 0, 10, apid_manifest=upload if name in ("sync-upload", "developer-cards") else None)
 
 
 def test_weighted_wave_rule_splits_between_incumbent_and_apid():
@@ -539,6 +542,14 @@ def test_boosted_rate_limits_match_python():
     for w in wave_plan.CONTRACT["waves"]:
         for r in w["routes"]:
             name = manifest.get((r["method"], r["pattern"]), {}).get("rate_limit", {}).get("policy_name")
+            if r["unit"] == "developer-cards":
+                # The two ordered buckets live in dependencies.py, not the singles manifest.
+                deps = (backend / "dependencies.py").read_text()
+                assert 'policy_name="dev:conversation_reads_total"' in deps
+                assert 'route_policy_name="dev:conversations_read"' in deps
+                assert config.RATE_POLICIES["dev:conversations_read"] == (60, 3600)
+                assert "dev:conversations_read" not in config.BOOST_EXEMPT_POLICIES
+                name = "dev:conversation_reads_total"
             boosted = name if name in config.RATE_POLICIES and name not in config.BOOST_EXEMPT_POLICIES else None
             assert r.get("boostedRateLimit") == boosted, f"{w['name']} {r['method']} {r['pattern']}"
     assert wave_plan.CONTRACT["incumbentRateLimitBoost"] == 100
@@ -549,7 +560,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185, "mcp-hosted": 10}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185, "mcp-hosted": 10, "developer-cards": 10}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
@@ -559,7 +570,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     assert wave_plan.logged_daily(wave_plan.wave("P1")) == pytest.approx(21 + 2691464 * 0.10)
     # 429s are sampled like successes (panel F1, #28728): receipts-wait's 5 count as half a row.
     assert wave_plan.logged_daily(wave_plan.wave("receipts-wait")) == pytest.approx(325 + (2237942 + 5) * 0.10)
-    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll", "user-migration", "mcp-hosted"]
+    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll", "user-migration", "mcp-hosted", "developer-cards"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
     assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k not in own} == {
