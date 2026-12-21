@@ -77,13 +77,11 @@ func (s *server) tryBatch(w http.ResponseWriter, r *http.Request, token string) 
 	if err != nil {
 		return true
 	}
+	defer s.track("direct_batch", directBatch)()
 	b.Audio = listen.EdgeAudio{Decoder: decoder, Rate: q.SampleRate, VAD: s.model.Stream()}
 	lifetime, stop := context.WithCancel(r.Context())
 	defer stop()
 	go s.drainSession(lifetime, stop, s.directDrain)
-	gauge := s.active.WithLabelValues("direct_batch")
-	gauge.Inc()
-	defer gauge.Dec()
 	b.Run(lifetime, s.wall, listenws.New(client, s.wall, s.closeErrors.Inc))
 	return true
 }

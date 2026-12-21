@@ -59,11 +59,18 @@ func cohort(uid, salt string, percent float64) bool {
 	return float64(binary.BigEndian.Uint64(sum[:8]))/(1<<64)*100 < percent
 }
 
+// ValidHandshake checks only wire fields. It grants no authority to read
+// or create a recording and is also used for the passive relay census.
+func (req Request) ValidHandshake() bool {
+	hash, err := hex.DecodeString(req.DeviceHash)
+	return err == nil && len(hash) == 4 && uuid.MatchString(req.Origin) && req.Shared && ownerID.MatchString(req.UID) &&
+		(req.Platform == "ios" || req.Platform == "android") && (req.Source == "omi" || req.Source == "phone")
+}
+
 // Prepare has no writes, allocations in remote services or network sessions to undo.
 // The write transaction revalidates either the missing root or the prior appointment.
 func (svc *Service) Prepare(ctx context.Context, req Request) (listen.Batch, bool) {
-	hash, err := hex.DecodeString(req.DeviceHash)
-	if svc.CheckCommitted == nil || err != nil || len(hash) != 4 || !uuid.MatchString(req.Origin) || !req.Shared || !ownerID.MatchString(req.UID) {
+	if svc.CheckCommitted == nil || !req.ValidHandshake() {
 		return listen.Batch{}, false
 	}
 	b := Binding{Owner: req.UID, Origin: req.Origin, Device: req.Platform + "_" + req.DeviceHash, Timeout: req.Timeout, Grace: svc.Grace,
@@ -71,7 +78,7 @@ func (svc *Service) Prepare(ctx context.Context, req Request) (listen.Batch, boo
 	if !b.Policy.Eligible() {
 		return listen.Batch{}, false
 	}
-	err = svc.Docs.FencedRead(ctx, owner(req.UID), req.UID, func(tx *docstore.Tx) error {
+	err := svc.Docs.FencedRead(ctx, owner(req.UID), req.UID, func(tx *docstore.Tx) error {
 		ref, readErr := docstore.Doc("users", req.UID, "recording_sessions", req.Origin)
 		if readErr != nil {
 			return readErr

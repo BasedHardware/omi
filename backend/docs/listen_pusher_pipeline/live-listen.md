@@ -13,6 +13,8 @@ mobile shared-receipt enrollment, matching device and an indexed quiet
 check. [Fresh recordings](changes/2026-12-21-listend-fresh-batch.md) must
 also pass the separate mobile and pipeline cohorts. Their initial claim
 creates the indexed check. Unsupported requests retain the existing proxy or LEP1 selection.
+[Passive socket measurements](changes/2026-12-21-listend-direct-readiness.md)
+separate local handshake candidates from actual direct upgrades.
 
 ## Windowed live transcription deadlines
 
