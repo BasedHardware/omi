@@ -55,7 +55,13 @@ MUTATING_ATTRS = frozenset({"pop", "update", "setdefault", "clear", "__setitem__
 # session start. A test file mutating these at module scope defeats the no-ADC
 # guard for every other file in a shared chunk (causing real gRPC dials + hangs).
 ISOLATE_ENV_KEYS = frozenset(
-    {"FIRESTORE_EMULATOR_HOST", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CONFIG"}
+    {
+        "FIRESTORE_EMULATOR_HOST",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_CLOUD_PROJECT",
+        "CLOUDSDK_CONFIG",
+        "PARAKEET_STREAM_MODEL",
+    }
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -218,7 +224,7 @@ def _is_os_environ_expr(node: ast.AST) -> bool:
 
 
 def _stmt_mutates_isolate_env(node: ast.stmt) -> bool:
-    """True if a module-scope statement sets/modifies a no-ADC/emulator env var."""
+    """True if a module-scope statement sets/modifies an import-sensitive environment variable."""
     if isinstance(node, (ast.Assign, ast.AnnAssign)):
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         for target in targets:

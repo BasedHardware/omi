@@ -458,12 +458,13 @@ def test_partition_isolates_checker_offenders_and_chunks_the_rest_by_default(tmp
 
     isolated = [line for line in invocations if "tests/unit/test_legacy_stub.py" in line]
     chunk1 = [line for line in invocations if "tests/unit/test_clean_a.py" in line]
-    chunk2 = [line for line in invocations if "tests/unit/test_clean_c.py" in line]
+    # Stripe the descending shard order so a and b can execute concurrently.
+    chunk2 = [line for line in invocations if "tests/unit/test_clean_b.py" in line]
     assert len(isolated) == 1 and len(chunk1) == 1 and len(chunk2) == 1
-    assert "test_clean_a.py" not in isolated[0] and "test_clean_b.py" not in isolated[0]
-    assert "tests/unit/test_clean_b.py" in chunk1[0]
+    assert "test_clean_a.py" not in isolated[0] and "test_clean_c.py" not in isolated[0]
+    assert "tests/unit/test_clean_c.py" in chunk1[0]
     assert "test_legacy_stub.py" not in chunk1[0]
-    assert "test_clean_c.py" not in chunk1[0]
+    assert "test_clean_b.py" not in chunk1[0]
     assert all("--dist=loadfile" not in line and "-n" not in line.split() for line in invocations)
     assert "Partition: 3 file(s) in 2 chunk(s) of up to 2, 1 file(s) in per-file isolation." in result.stdout
 

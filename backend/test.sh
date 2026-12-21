@@ -764,12 +764,13 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
   fi
 
   if [[ "$batched_count" -gt 0 ]]; then
-    chunk_num=0
-    chunk_offset=0
-    while [[ "$chunk_offset" -lt "$batched_count" ]]; do
-      chunk_num=$((chunk_num + 1))
-      chunk_files=("${batched_tests[@]:$chunk_offset:$batch_chunk_size}")
-      chunk_offset=$((chunk_offset + batch_chunk_size))
+    # Shards arrive heaviest first. Deal across chunks so those files
+    # can run on different workers, keeping the order within each chunk.
+    for ((chunk_num=1; chunk_num<=chunk_count; chunk_num++)); do
+      chunk_files=()
+      for ((i=chunk_num-1; i<batched_count; i+=chunk_count)); do
+        chunk_files+=("${batched_tests[$i]}")
+      done
       chunk_len="${#chunk_files[@]}"
       status_file="$status_dir/chunk-$chunk_num.status"
       chunk_log="$status_dir/chunk-$chunk_num.log"

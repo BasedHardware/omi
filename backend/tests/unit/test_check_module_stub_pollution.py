@@ -152,3 +152,8 @@ def test_top_level_import_main_and_clean_slate_sys_modules_probes_are_isolated(t
 def test_process_profiler_needs_clean_interpreter():
     tree = ast.parse("import sys\ndef test_trace():\n    sys.setprofile(trace)\n")
     assert checker._sys_modules_clean_slate_read_lines(tree, {"sys"}, set()) == [3]
+
+
+def test_parakeet_model_selection_at_collection_is_isolated():
+    tree = ast.parse("import os\nos.environ.setdefault('PARAKEET_STREAM_MODEL', 'test-model')\n")
+    assert checker._import_time_offender_lines(tree) == [2]
