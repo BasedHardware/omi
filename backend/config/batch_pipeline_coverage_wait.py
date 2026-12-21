@@ -17,6 +17,7 @@ Four independent switches, all default on and all read per call:
 
 import os
 
+from config.batch_pipeline_backlog_release import valid_owner_keys
 from config.policy.batch import cohort_bucket
 
 # Each name is read literally here, never through a helper: the flag budget and
@@ -78,3 +79,15 @@ def coverage_recovery_due_at(first_wait: int | None, capture_at: float) -> float
 
 def coverage_recovery_enabled(uid: str) -> bool:
     return _in_cohort(uid, 'sync-record-coverage-recovery', os.getenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '0'))
+
+
+def coverage_recovery_canary(owner_key: str) -> bool:
+    """Extra gate for extending expired waits only. Never gate existing grants or receipt replay."""
+    keys = os.getenv('SYNC_RECORD_COVERAGE_RECOVERY_OWNER_KEYS', '').split(',')
+    return len(keys) <= 20 and valid_owner_keys(keys) and owner_key in keys
+
+
+def coverage_recovery_park_at(first_wait: int | None, capture_at: float) -> float:
+    # The phone checkpoints before prepare. Leave three daily attempts, even
+    # after a lost response. During Redis outages only the capture bound is known.
+    return coverage_recovery_due_at(first_wait, capture_at) + 3 * 86400

@@ -811,8 +811,8 @@ existing authorized coverage and receipt paths still run. Unresolved ownership,
 missing prior receipts and unproven coverage return 409 `record_capture_conflict`
 with local retention. A [bounded exception](changes/2026-12-21-coverage-recovery-deadline.md)
 keeps a verified Python coverage miss retryable for recovery-capable uploads in
-the existing cohort until the first grant deadline. Age cannot authorize new
-custody or override rollout pins.
+a default-empty subset of the recovery cohort through three daily grant attempts.
+Age cannot authorize new custody or override rollout pins.
 Privacy refusals stay closed. Storage failures remain paced.
 No path creates a legacy twin. Desktop uploads targeting an existing
 from-segments row use the same projection contract and atomically reserve

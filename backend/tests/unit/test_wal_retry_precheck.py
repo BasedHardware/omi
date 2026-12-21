@@ -2,6 +2,7 @@
 
 import hashlib
 import time
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -10,7 +11,7 @@ import pytest
 from config.policy import BatchUnitPolicy
 from config.record_wal_duplicate import RETAINED_DONORS_FIELD
 from database.batch_pipeline_store import FirestoreStore
-from database import record_custody_append, sync_record_wait_cache
+from database import record_custody_append, record_wal_capacity, sync_record_wait_cache
 from routers import sync
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
@@ -490,9 +491,14 @@ def test_coverage_tickets_are_invalidated_when_packet_enforcement_changes(monkey
     assert capture_manifest.verify_coverage_ticket(enforce, uid, DEVICE, 'target', CLAIMS) is None
 
 
+CANARY = 'SYNC_RECORD_COVERAGE_RECOVERY_OWNER_KEYS'
+OWNER_KEY = hashlib.sha256(b'owner').hexdigest()
+
+
 @pytest.fixture
 def expired_wal(poll_redis, monkeypatch, multipart_sync, request):
     stamp = int(time.time()) - 7200
+    monkeypatch.setenv(CANARY, OWNER_KEY)
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
     monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
@@ -579,6 +585,7 @@ def expired_wal(poll_redis, monkeypatch, multipart_sync, request):
         handoff=handoff,
         miss=miss,
         bucket=bucket,
+        firestore=firestore,
         rows=firestore.rows,
         record=record,
         segment=segment,
@@ -602,7 +609,7 @@ def test_expired_coverage_wait_reaches_signed_recovery(poll_client, poll_redis, 
     (key,) = poll_redis.keys('sync:record_recovery_wait:*')
     poll_redis.decrby(key, 86400)
     grant = poll_client.put(URL, headers=prepare, json=payload).headers[capture_manifest.RECOVERY_HEADER]
-    assert poll_client.post(url, headers=headers, files=files).status_code == 409
+    assert poll_client.post(url, headers=headers, files=files).status_code == 503
     wal.handoff.assert_not_awaited()
     assert not wal.bucket.rows
     replay = poll_client.post(url, headers={**headers, capture_manifest.RECOVERY_HEADER: grant}, files=files)
@@ -610,6 +617,15 @@ def test_expired_coverage_wait_reaches_signed_recovery(poll_client, poll_redis, 
     assert len(wal.bucket.rows) == 1
     wal.handoff.assert_awaited_once()
     assert wal.handoff.await_args.kwargs['admit_recovery']
+    if expected == 409:
+        # This marker really does own the exact held copy. No second admission.
+        assert poll_client.post(url, headers=headers, files=files).status_code == 409
+        assert (
+            poll_client.post(url, headers={**headers, capture_manifest.RECOVERY_HEADER: grant}, files=files).status_code
+            == 409
+        )
+        assert wal.bucket.attempts == 1
+        assert sum(bool(call.kwargs.get('admit_recovery')) for call in wal.handoff.await_args_list) == 1
 
 
 @pytest.mark.parametrize(
@@ -624,13 +640,18 @@ def test_expired_coverage_wait_reaches_signed_recovery(poll_client, poll_redis, 
         'generation',
         'retained',
         'donor',
-        'handoff',
+        'conflicting_receipt',
         'go',
         'go_record',
         'position',
         'invalid_header',
-        'cache_unavailable',
-        'day_28',
+        'day_31',
+        'not_selected',
+        'invalid_list',
+        'too_many',
+        'empty',
+        'duplicate',
+        'privacy',
         'unstructured',
     ],
 )
@@ -656,9 +677,9 @@ def test_expired_coverage_wait_requires_actionable_recovery(case, poll_client, p
         row[RETAINED_DONORS_FIELD] = ['donor']
     elif case == 'donor':
         row[live_upload.MERGE_TARGET_FIELD] = 'successor'
-    elif case == 'handoff':
+    elif case == 'conflicting_receipt':
         row['record_wal_handoff_present'] = True
-        wal.handoff.return_value = None
+        wal.handoff.side_effect = live_upload.record_wal_handoff.receipts.HandoffConflict('conflict')
     elif case == 'go':
         wal.rows['batch_pipeline_dev_owners', live_upload.privacy_owner_key('owner')] = dict(
             batch_engine='go', batch_engine_epoch=1
@@ -669,17 +690,27 @@ def test_expired_coverage_wait_requires_actionable_recovery(case, poll_client, p
         monkeypatch.setattr(live_upload, '_envelope_settlement_allowed', lambda *_: False)
     elif case == 'invalid_header':
         wal.headers[capture_manifest.RECOVERY_HEADER] = 'malformed'
-    elif case == 'cache_unavailable':
-        monkeypatch.setattr(poll_redis, 'pipeline', Mock(side_effect=TimeoutError))
-    elif case == 'day_28':
-        monkeypatch.setattr(live_upload, 'time', lambda: time.time() + 28 * 86400)
+    elif case == 'day_31':
+        monkeypatch.setattr(live_upload, 'time', lambda: time.time() + 31 * 86400)
+    elif case == 'not_selected':
+        monkeypatch.setenv(CANARY, 'a' * 64)
+    elif case == 'invalid_list':
+        monkeypatch.setenv(CANARY, OWNER_KEY + ',*')
+    elif case == 'too_many':
+        monkeypatch.setenv(CANARY, ','.join([OWNER_KEY, *(f'{i:064x}' for i in range(20))]))
+    elif case == 'empty':
+        monkeypatch.delenv(CANARY)
+    elif case == 'duplicate':
+        monkeypatch.setenv(CANARY, f'{OWNER_KEY},{OWNER_KEY}')
+    elif case == 'privacy':
+        row['private_cloud_sync_enabled'] = False
     elif case == 'unstructured':
         wal.files = [('files', (f'audio_omi_pcm16_16000_{int(time.time()) - 7200}.bin', wal.files[0][1][1]))]
     response = poll_client.post(wal.url, headers=wal.headers, files=wal.files)
     assert response.status_code == 409, response.text
     assert 'X-Omi-Wal-Coverage' not in response.headers
     assert not poll_redis.keys('sync:record_recovery_wait:*')
-    if case == 'handoff':
+    if case == 'conflicting_receipt':
         assert not wal.handoff.await_args.kwargs.get('admit_recovery')
     else:
         wal.handoff.assert_not_awaited()
@@ -695,6 +726,204 @@ def test_rebundling_cannot_extend_the_first_wait(poll_client, poll_redis, expire
     assert poll_client.post(wal.url, headers=wal.headers, files=bundle).status_code == 503
     assert int(poll_redis.get(key)) == first
     assert len(poll_redis.keys('sync:record_recovery_wait:*')) == 2
-    poll_redis.decrby(key, 86400)
+    poll_redis.decrby(key, 4 * 86400)
     assert poll_client.post(wal.url, headers=wal.headers, files=bundle).status_code == 409
     wal.handoff.assert_not_awaited()
+
+
+def _prepare(client, wal, claim):
+    response = client.put(
+        URL,
+        headers={**wal.headers, capture_manifest.RECOVERY_HEADER: 'prepare'},
+        json={'conversation_id': 'target', 'files': [claim]},
+    )
+    assert response.status_code == 204
+    return response.headers.get(capture_manifest.RECOVERY_HEADER)
+
+
+def _wait(response):
+    assert response.status_code == 503, response.text
+    assert response.headers['retry-after'].endswith(' GMT')
+    assert response.headers['X-Omi-Wal-Coverage'] == 'pending'
+    assert response.json()['code'] == 'record_capture_pending'
+    assert response.json()['retry_after_seconds'] > 0
+
+
+def test_two_expired_grants_settle_independently(poll_client, poll_redis, expired_wal, monkeypatch):
+    wal = expired_wal
+    monkeypatch.setenv(CANARY, ','.join([OWNER_KEY, *(f'{i:064x}' for i in range(19))]))
+    dispatch = AsyncMock(side_effect=AssertionError('duplicate batch admission'))
+    monkeypatch.setattr(sync, 'accept_batch_upload', dispatch)
+    usage = Mock(side_effect=AssertionError('WAL recovery charged usage'))
+    for meter in ('record_speech_ms', 'record_dg_usage_ms', 'reserve_backfill_speech'):
+        monkeypatch.setattr(sync, meter, usage)
+    name = f'audio_omi_pcm16_16000_1_fs160_{int(time.time()) - 7100}.bin'
+    sibling = [('files', (name, wal.files[0][1][1]))]
+    for files in (wal.files, sibling):
+        _wait(poll_client.post(wal.url, headers=wal.headers, files=files))
+    keys = poll_redis.keys('sync:record_recovery_wait:*')
+    assert len(keys) == 2
+    for key in keys:
+        poll_redis.decrby(key, 86400)
+    first, second = [_prepare(poll_client, wal, claim) for claim in (wal.claim, dict(wal.claim, name=name))]
+    assert first and second and first != second
+
+    def send(files, grant):
+        return poll_client.post(wal.url, headers={**wal.headers, capture_manifest.RECOVERY_HEADER: grant}, files=files)
+
+    assert send(wal.files, first).status_code == 200
+    original = deepcopy(wal.bucket.rows)
+    assert len(original) == 1
+    assert wal.rows['users', 'owner', 'conversations', 'target']['record_wal_handoff_present']
+    _wait(poll_client.post(wal.url, headers=wal.headers, files=sibling))
+    assert send(sibling, first).status_code == 409
+    assert wal.bucket.rows == original
+    assert send(sibling, second).status_code == 200
+    settled = deepcopy(wal.rows)
+    monkeypatch.delenv(CANARY)
+    assert send(sibling, second).status_code == send(wal.files, first).status_code == 200
+    assert wal.rows == settled
+    assert wal.bucket.attempts == len(wal.bucket.rows) == 2
+    assert original.items() <= wal.bucket.rows.items()
+    assert wal.rows['users', 'owner', 'conversations', 'target']['record_upload_revision'] == 2
+    obligations = [row['obligation'] for row in wal.rows.values() if 'obligation' in row]
+    assert len(obligations) == 2 and all(work['state'] == 'settled' for work in obligations)
+    assert record_wal_capacity.sample(wal.firestore) == {'bytes': 0, 'files': 0}
+    assert [key for key in wal.rows if key[0] == 'batch_pipeline_dev_jobs'] == [
+        ('batch_pipeline_dev_jobs', wal.segment)
+    ]
+    dispatch.assert_not_awaited()
+    usage.assert_not_called()
+
+
+def test_lost_wait_and_prepare_still_allow_daily_recovery(poll_client, poll_redis, expired_wal, monkeypatch):
+    wal = expired_wal
+
+    def post():
+        return poll_client.post(wal.url, headers=wal.headers, files=wal.files)
+
+    _wait(post())  # The phone never sees the first 503.
+    (key,) = poll_redis.keys('sync:record_recovery_wait:*')
+    poll_redis.decrby(key, 86400)
+    _wait(post())
+    assert _prepare(poll_client, wal, wal.claim)  # Response lost after the phone checkpointed.
+    poll_redis.decrby(key, 86400)
+    with monkeypatch.context() as outage:
+        outage.setattr(sync_record_wait_cache, '_marker_client', Mock(side_effect=TimeoutError))
+        assert _prepare(poll_client, wal, wal.claim) is None
+        _wait(post())
+    poll_redis.decrby(key, 86400)
+    _wait(post())
+    wal.handoff.assert_not_awaited()
+    grant = _prepare(poll_client, wal, wal.claim)
+    assert grant
+    response = poll_client.post(
+        wal.url, headers={**wal.headers, capture_manifest.RECOVERY_HEADER: grant}, files=wal.files
+    )
+    assert response.status_code == 200
+
+
+def _due_grant(poll_client, poll_redis, wal):
+    _wait(poll_client.post(wal.url, headers=wal.headers, files=wal.files))
+    (key,) = poll_redis.keys('sync:record_recovery_wait:*')
+    poll_redis.decrby(key, 86400)
+    grant = _prepare(poll_client, wal, wal.claim)
+    assert grant
+    return grant
+
+
+def test_signed_storage_failure_retries_without_duplicate_custody(poll_client, poll_redis, expired_wal, monkeypatch):
+    wal = expired_wal
+    grant = _due_grant(poll_client, poll_redis, wal)
+    headers = {**wal.headers, capture_manifest.RECOVERY_HEADER: grant}
+    wal.bucket.fail_at = 1
+    _wait(poll_client.post(wal.url, headers=headers, files=wal.files))
+    assert not wal.bucket.rows
+    assert record_wal_capacity.sample(wal.firestore)['files'] == 1
+    monkeypatch.delenv(CANARY)  # A valid existing grant survives rollback.
+    assert poll_client.post(wal.url, headers=headers, files=wal.files).status_code == 200
+    assert len(wal.bucket.rows) == 1
+    assert record_wal_capacity.sample(wal.firestore)['files'] == 0
+
+
+@pytest.mark.parametrize('case', ['wrong_owner', 'generation', 'retained', 'device', 'privacy', 'sibling_off', 'prior'])
+def test_signed_sibling_rechecks_authority(case, poll_client, poll_redis, expired_wal, monkeypatch):
+    wal = expired_wal
+    grant = _due_grant(poll_client, poll_redis, wal)
+    row = wal.rows['users', 'owner', 'conversations', 'target']
+    row['record_wal_handoff_present'] = True
+    job = wal.rows['batch_pipeline_dev_jobs', wal.segment]
+    if case == 'wrong_owner':
+        job['owner_id'] = 'other'
+    elif case == 'generation':
+        job['privacy_generation'] = 1
+    elif case == 'retained':
+        row[RETAINED_DONORS_FIELD] = ['donor']
+    elif case == 'device':
+        row['client_device_id'] = 'other'
+    elif case == 'privacy':
+        row['private_cloud_sync_enabled'] = False
+    elif case == 'sibling_off':
+        monkeypatch.delenv(CANARY)
+    elif case == 'prior':
+        content = capture_manifest.sync_content_id_from_claims('owner', [(wal.claim['name'], wal.claim['sha256'])])
+        wal.rows['users', 'owner', 'sync_content_ledger_dev', content] = {'job_id': 'other'}
+    response = poll_client.post(
+        wal.url, headers={**wal.headers, capture_manifest.RECOVERY_HEADER: grant}, files=wal.files
+    )
+    assert response.status_code == 409, response.text
+    assert not any(call.kwargs.get('admit_recovery') for call in wal.handoff.await_args_list)
+    assert not wal.bucket.rows
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [
+        ValueError,
+        live_upload.record_wal_handoff.receipts.HandoffConflict,
+        live_upload.BatchPrivacyBlocked,
+        live_upload.CapacityExceeded,
+    ],
+)
+def test_signed_conflict_does_not_use_grace(failure, poll_client, poll_redis, expired_wal):
+    wal = expired_wal
+    grant = _due_grant(poll_client, poll_redis, wal)
+    wal.handoff.side_effect = failure('conflict')
+    response = poll_client.post(
+        wal.url, headers={**wal.headers, capture_manifest.RECOVERY_HEADER: grant}, files=wal.files
+    )
+    assert response.status_code == 409, response.text
+    assert not wal.bucket.rows
+
+
+def test_redis_loss_never_grants_or_extends_past_capture_cap(poll_client, expired_wal, monkeypatch):
+    wal = expired_wal
+    monkeypatch.setattr(sync_record_wait_cache, '_marker_client', Mock(side_effect=TimeoutError))
+    for days in (28, 29, 30, 31):
+        monkeypatch.setattr(live_upload, 'time', lambda: time.time() + days * 86400)
+        response = poll_client.post(wal.url, headers=wal.headers, files=wal.files)
+        if days == 31:
+            assert response.status_code == 409
+        else:
+            _wait(response)
+        assert _prepare(poll_client, wal, wal.claim) is None
+    wal.handoff.assert_not_awaited()
+
+
+@pytest.mark.parametrize('failure', ['check', 'settle'])
+def test_signed_transient_after_commit_replays_exact_receipt(
+    failure, poll_client, poll_redis, expired_wal, monkeypatch
+):
+    wal = expired_wal
+    grant = _due_grant(poll_client, poll_redis, wal)
+    headers = {**wal.headers, capture_manifest.RECOVERY_HEADER: grant}
+    with monkeypatch.context() as outage:
+        if failure == 'check':
+            outage.setattr(live_upload.record_wal_handoff, 'coverage', AsyncMock(return_value=('check_failed', 0.0)))
+        else:
+            outage.setattr(live_upload.record_wal_handoff.receipts, 'settle', Mock(side_effect=TimeoutError))
+        _wait(poll_client.post(wal.url, headers=headers, files=wal.files))
+    assert record_wal_capacity.sample(wal.firestore)['files'] == 1
+    assert poll_client.post(wal.url, headers=wal.headers, files=wal.files).status_code == 200
+    assert wal.bucket.attempts == 1
+    assert record_wal_capacity.sample(wal.firestore)['files'] == 0

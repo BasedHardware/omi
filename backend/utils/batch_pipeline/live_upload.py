@@ -37,7 +37,8 @@ from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wa
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
 from config.record_wal_packet_diff import packet_diff_mode
 from config.batch_pipeline_coverage_wait import (
-    coverage_recovery_due_at,
+    coverage_recovery_canary,
+    coverage_recovery_park_at,
     coverage_wait_memo_enabled,
     coverage_wait_retry_after_seconds,
     record_wait_memo_first_enabled,
@@ -892,11 +893,10 @@ async def _registered_record_response(
         and client_device_id
         and conversation_id != '-'
         and replay_pin is None
-        and coverage_recovery_handle is None
         and not record_wal_handoff.handoff_enabled()
         and record_wal_settle_enabled()
         and row.get('record_audio_closed') is True
-        and not row.get('record_wal_handoff_present')
+        and row.get('private_cloud_sync_enabled') is True
         and not has_retained_custody(row)
     )
 
@@ -910,13 +910,15 @@ async def _registered_record_response(
         coalesced = bool(intake.get('coalesce_group'))
         # Reuse the canonical receipt check for committed, same-owner units in
         # this privacy generation. It proves readiness, never these WAL bytes.
+        owner_key = privacy_owner_key(uid) if consider_recovery else None
         can_defer = (
-            consider_recovery
+            owner_key
+            and coverage_recovery_canary(owner_key)
             and not prior
             and not coalesced
             and intake.get('total_files')
             and intake.get('lane')
-            and read_pin(tx.get('owners', privacy_owner_key(uid))).engine == 'python'
+            and read_pin(tx.get('owners', owner_key)).engine == 'python'
             and tx.get('content', f'{uid}/{content}').get('engine') != 'go'
             and duplicate_ledger.completed_alias_status(tx, uid, conversation_id, content, intake, generation)
         )
@@ -995,23 +997,6 @@ async def _registered_record_response(
         if status is not None:
             return start_response(status)
     envelope_allowed = _envelope_settlement_allowed(position_proof, duplicate_mode, claims)
-    # SCA-9435 F2: the 5% coverage-recovery cohort may settle its quota reservation
-    # inside this request only when the record is closed and every unit is committed.
-    # Deciding that here, before _answer_registered_upload, lets us preserve the staged
-    # originals via zero-copy hard-link into a tempdir before _covered()'s decode
-    # removes them (SCA-9435 Codex P2 #4998094457); the handoff and the settlement
-    # outcome both need the raw bundle, not the decoded WAV. When the gate is False
-    # we never call handoff(admit_recovery=True), so an open or uncommitted record
-    # cannot leak a 202 polling receipt that never retries settlement (F2).
-    recovery_settle_ready = bool(
-        coverage_recovery
-        and record_wal_settle_enabled()
-        and envelope_allowed
-        and row.get('record_audio_closed')
-        and jobs
-        and all(job.get('state') == 'committed' for job in jobs)
-        and not (expired and row.get('record_wal_handoff_present'))
-    )
     # Strict coverage may unlink the staged paths. Verify eligibility for
     # exact-original handoff before decode, including on a negative memo hit.
     oldest_capture = None
@@ -1021,6 +1006,26 @@ async def _registered_record_response(
                 oldest_capture = min(get_timestamp_from_path(str(path)) for path in paths)
         except (ValueError, OSError):
             pass
+    # SCA-9435 F2: the 5% coverage-recovery cohort may settle its quota reservation
+    # inside this request only when the record is closed and every unit is committed.
+    # Deciding that here, before _answer_registered_upload, lets us preserve the staged
+    # originals via zero-copy hard-link into a tempdir before _covered()'s decode
+    # removes them (SCA-9435 Codex P2 #4998094457); the handoff and the settlement
+    # outcome both need the raw bundle, not the decoded WAV. When the gate is False
+    # we never call handoff(admit_recovery=True), so an open or uncommitted record
+    # cannot leak a 202 polling receipt that never retries settlement (F2).
+    # A conversation marker can belong to a sibling. The normal handoff below
+    # checks this exact bundle first and marks any held receipt handoff_held.
+    sibling_allowed = not (expired and row.get('record_wal_handoff_present')) or oldest_capture is not None
+    recovery_settle_ready = bool(
+        coverage_recovery
+        and record_wal_settle_enabled()
+        and envelope_allowed
+        and row.get('record_audio_closed')
+        and jobs
+        and all(job.get('state') == 'committed' for job in jobs)
+        and sibling_allowed
+    )
     recovery_paths = paths
     recovery_tmpdir = None
     if recovery_settle_ready:
@@ -1059,7 +1064,7 @@ async def _registered_record_response(
             if (
                 oldest_capture is not None
                 and not response.handoff_held
-                and now < coverage_recovery_due_at(None, oldest_capture)
+                and now < coverage_recovery_park_at(None, oldest_capture)
             ):
                 first = await run_blocking(
                     db_executor,
@@ -1070,13 +1075,12 @@ async def _registered_record_response(
                     int(now),
                     read_first=True,
                 )
-                # A bundle parks every member. Stop at the earliest file deadline,
-                # even after rebundling or a repeat negative comparison.
-                response.awaiting_recovery = first is not None and now < coverage_recovery_due_at(first, oldest_capture)
+                # A missing observation can delay parking, never issue a grant.
+                response.awaiting_recovery = now < coverage_recovery_park_at(first, oldest_capture)
         handoff_held = getattr(response, 'handoff_held', False)
         if coverage_recovery and getattr(response, 'coverage_wait', False) and not handoff_held:
             if expired and (
-                row.get('record_wal_handoff_present')
+                not sibling_allowed
                 or not envelope_allowed
                 or not row.get('record_audio_closed')
                 or not jobs
@@ -1098,9 +1102,14 @@ async def _registered_record_response(
                         content_id=content_id,
                     )
                 except Exception as error:
-                    # Storage and integrity refusals keep the original on the phone
-                    # and allow a later paced retry. Only a merged donor parks it.
                     record_wal_metrics.answers.labels('refused').inc()
+                    if response.awaiting_recovery:
+                        if isinstance(error, BatchPrivacyBlocked):
+                            return _privacy_blocked()
+                        if isinstance(
+                            error, (record_wal_handoff.receipts.HandoffConflict, ValueError, CapacityExceeded)
+                        ):
+                            return _custody_conflict()
                     # Keep the coverage wait's reason/memo, but name the handoff exit
                     # (capacity/privacy/wal_invalid/write) apart from a genuine coverage
                     # miss (SCA-7276).
@@ -1128,6 +1137,8 @@ async def _registered_record_response(
                         # reservation, and let the phone retry.
                         retry = _coverage_pending(uid, conversation_id, content, key, identity, memo=memo)
                         retry.handoff_held = True
+                        if outcome in ('check_failed', record_wal_settle.COVERED):
+                            retry.awaiting_recovery = response.awaiting_recovery
                         retry.coverage_wait_conversation = conversation_id
                         if replay_pin is not None:
                             go_session_intake.count_record_refusal(OWNER)

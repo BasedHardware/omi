@@ -1493,7 +1493,7 @@ async def sync_local_files_v2(
             recovery_file_ids=(
                 recovery_file_ids
                 if recovery_file_ids
-                and x_omi_wal_coverage_recovery is None
+                and (x_omi_wal_coverage_recovery is None or coverage_recovery_handle is not None)
                 and routing_pin.engine == 'python'
                 and (supplied_conversation_id or recording_session_id)
                 else None
