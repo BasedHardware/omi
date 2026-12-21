@@ -1,8 +1,5 @@
-// Resolves Omi's enrollment gates and splits each enrolled account independently for PostHog.
-// PostHog records exposures and does not assign participants.
-import 'dart:convert';
-
-import 'package:crypto/crypto.dart';
+// Reads the Omi rules that keep Home's three discovery cards on. A rule that is on shows its card to
+// every eligible account; turning it off restores the previous Home.
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -16,6 +13,7 @@ abstract final class HomeDiscoveryPromptGate {
     tasks: String.fromEnvironment('OMI_HOME_TASKS_CARD') == '1',
   );
 
+  /// The three rules, or null when the read failed or ran late.
   static Future<HomeDiscoveryFlags?> read() async {
     if (kDebugMode && (_debugFlags.agent || _debugFlags.mac || _debugFlags.tasks)) return _debugFlags;
     if (!AnalyticsManager.trackingEnabled) return (agent: false, mac: false, tasks: false);
@@ -30,29 +28,6 @@ abstract final class HomeDiscoveryPromptGate {
     } catch (_) {
       return null;
     }
-  }
-
-  static String agentArm(String uid) => kDebugMode && const String.fromEnvironment('OMI_HOME_AI_CARD') == '1'
-      ? 'test'
-      : arm(_AgentPrompt.enabledFlag, uid);
-
-  static String macArm(String uid) => kDebugMode && const String.fromEnvironment('OMI_HOME_MAC_CARD') == '1'
-      ? 'test'
-      : arm(_MacPrompt.enabledFlag, uid);
-
-  static String tasksArm(String uid) => kDebugMode && const String.fromEnvironment('OMI_HOME_TASKS_CARD') == '1'
-      ? 'test'
-      : arm(_TasksPrompt.enabledFlag, uid);
-
-  static String arm(String key, String uid) =>
-      sha256.convert(utf8.encode('$key.arm.v1.$uid')).bytes.first < 128 ? 'control' : 'test';
-
-  static void recordAgent(String arm) => _record(_AgentPrompt.enabledFlag, arm);
-  static void recordMac(String arm) => _record(_MacPrompt.enabledFlag, arm);
-  static void recordTasks(String arm) => _record(_TasksPrompt.enabledFlag, arm);
-
-  static void _record(String key, String arm) {
-    AnalyticsManager().recordFeatureFlagExposure(key, arm);
   }
 }
 
