@@ -109,7 +109,7 @@ def retain_original(uid, cid, entry, path, protection, client, namespace, fence)
     return receipt
 
 
-async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=False):
+async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=False, content_id=None):
     # Even rollback must discover accepted receipts. Identity is server-derived
     # from every basename and original byte, never a caller-supplied content id.
     files = await run_blocking(sync_executor, inspect_files, paths)
@@ -152,7 +152,9 @@ async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=Fals
                     fence,
                 )
             )
-        accepted = await run_blocking(db_executor, receipts.commit, store.client, store.namespace, fence, stored)
+        accepted = await run_blocking(
+            db_executor, receipts.commit, store.client, store.namespace, fence, stored, content_id
+        )
     except BatchPrivacyBlocked:
         for receipt in stored:
             await run_blocking(storage_executor, delete_record_wal_original, uid, receipt)

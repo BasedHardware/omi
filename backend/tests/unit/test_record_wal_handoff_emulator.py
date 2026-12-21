@@ -26,6 +26,7 @@ from database import batch_pipeline_privacy as privacy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from database.batch_pipeline_store import FirestoreStore
 from utils.batch_pipeline import live_upload, intake, record_wal_erasure, record_wal_sample
+from utils.batch_pipeline import record_wal_handoff as record_wal_handoff_flow
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.other import storage, local_storage
 from utils.other.local_storage import LocalStorageClient
@@ -605,8 +606,21 @@ def test_phase_one_and_duplicate_receipts_cannot_both_commit(duplicate_world, wo
         assert case.attempt(request).reply == saved.reply
 
 
-def test_repin_blocks_both_new_wal_receipts(duplicate_world, world):
-    client, namespace, uid, _, conversation, files, begin, originals = world
+GO_NATIVE_FENCE = {
+    'engine': 'go',
+    'kind': 'native_record',
+    'status': 'go_session_receipt',
+    'engine_epoch': 3,
+    'job_id': 'bp_go_' + 'c' * 64,
+    'claim_token': 'synthetic-claim',
+}
+
+
+@pytest.mark.parametrize('go_fence', [True, False])
+def test_repin_fences_new_wal_receipts_per_recording(duplicate_world, world, go_fence):
+    from config.record_audio import record_identity
+
+    client, namespace, uid, cid, conversation, files, begin, originals = world
     case = duplicate_world
     request = case.request('repin')
     candidate = case.attempt(request, files=files)
@@ -614,11 +628,150 @@ def test_repin_blocks_both_new_wal_receipts(duplicate_world, world):
     client.collection(namespace + '_owners').document(privacy_owner_key(uid)).set(
         {'batch_engine': 'to_go', 'batch_engine_epoch': 3, 'go_batch_external': True}
     )
+    if not go_fence:
+        # A repinned owner's Python-owned recording still commits its own WAL custody.
+        assert handoff.commit(client, namespace, fence, originals(fence), 'repin')['state'] == 'accepted'
+        assert conversation.get().to_dict()['record_wal_handoff_present'] is True
+        return
+    record, _ = record_identity(uid, cid)
+    case.store.run(lambda tx: tx.put('content', f'{uid}/{record}', GO_NATIVE_FENCE))
     assert case.attempt(request, files=files, expected=candidate.scope, placements=['a', 'b'], commit=True) is None
     with pytest.raises(handoff.HandoffConflict, match='sync owner changed'):
-        handoff.commit(client, namespace, fence, originals(fence))
+        handoff.commit(client, namespace, fence, originals(fence), 'repin')
     assert not case.store.run(lambda tx: tx.get('content', f'{uid}/repin'))
     assert conversation.get().get('record_upload_revision') == 7
+
+
+@pytest.mark.parametrize('pin', ['python', 'go'])
+@pytest.mark.parametrize('fence_on', [None, 'record', 'wal'])
+def test_python_wal_writer_fence_is_per_recording(world, pin, fence_on):
+    from config.record_audio import record_identity
+
+    client, namespace, uid, cid, _, _, _, _ = world
+    store = FirestoreStore(namespace, firestore_client=client)
+    if pin == 'go':
+        client.collection(namespace + '_owners').document(privacy_owner_key(uid)).set(
+            {'batch_engine': 'go', 'batch_engine_epoch': 3, 'go_batch_external': True}
+        )
+    record, _ = record_identity(uid, cid)
+    if fence_on:
+        key = record if fence_on == 'record' else 'wal'
+        store.run(lambda tx: tx.put('content', f'{uid}/{key}', GO_NATIVE_FENCE))
+    owns = store.run(lambda tx: handoff.python_owns_recording(tx, uid, record, 'wal'))
+    assert owns is (pin == 'python' or fence_on is None)
+
+
+def _record_wal_storage(monkeypatch, client, tmp_path):
+    monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-wal-combined-emulator-secret')
+    monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'synthetic-wal-private')
+    monkeypatch.delenv('BUCKET_BATCH_PIPELINE', raising=False)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'synthetic-wal-private')
+    objects = LocalStorageClient(tmp_path / 'durable-storage')
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: objects)
+    monkeypatch.setattr(local_storage, 'create_storage_client', lambda: objects)
+    monkeypatch.setattr(
+        storage.conversation_tombstones,
+        'is_deleted',
+        lambda owner, record: (
+            client.collection('users').document(owner).collection('deleted_conversations').document(record).get().exists
+        ),
+    )
+    return objects
+
+
+def _wal_paths(tmp_path, files):
+    paths = []
+    for ordinal, entry in enumerate(files):
+        path = tmp_path / entry['name']
+        packet = struct.pack('<h', ordinal + 1) * 160
+        path.write_bytes(struct.pack('<I', len(packet)) + packet)
+        paths.append(path)
+    return paths
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fence_on', ['record', 'wal'])
+async def test_go_fenced_recording_stays_on_external_replay(world, monkeypatch, fence_on):
+    from config.record_audio import record_identity
+    from database.batch_engine_pin import EnginePin, owner_reference
+
+    client, namespace, uid, cid, conversation, files, begin, originals = world
+    store = FirestoreStore(namespace, firestore_client=client)
+    owner_reference(store, uid).set({'batch_engine': 'go', 'batch_engine_epoch': 3, 'go_batch_external': True})
+    record, _ = record_identity(uid, cid)
+    key = record if fence_on == 'record' else 'go-wal'
+    store.run(lambda tx: tx.put('content', f'{uid}/{key}', GO_NATIVE_FENCE))
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: store)
+    forbidden = Mock(side_effect=AssertionError('Python WAL custody for a Go-owned recording'))
+    monkeypatch.setattr(live_upload.record_wal_duplicate, 'evaluate', forbidden)
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff', forbidden)
+    monkeypatch.setattr(live_upload.record_gap_fill, 'run_gap_fill', forbidden)
+    monkeypatch.setattr(live_upload, 'durable_status', forbidden)
+    replay = AsyncMock(side_effect=live_upload._external_replay)
+    monkeypatch.setattr(live_upload, '_external_replay', replay)
+    response = await live_upload.registered_record_response(
+        uid=uid,
+        conversation_id=cid,
+        content_id='go-wal',
+        paths=['one'],
+        source='omi',
+        client_device_id='synthetic-device',
+        loaded_conversation=conversation.get().to_dict(),
+        before_coverage=forbidden,
+        replay_pin=EnginePin('go', 3),
+    )
+    replay.assert_awaited_once()
+    assert response.status_code == 503
+    forbidden.assert_not_called()
+    # A racing Python writer re-reads the same fence inside its own transaction.
+    fence = begin()
+    with pytest.raises(handoff.HandoffConflict, match='sync owner changed'):
+        handoff.commit(client, namespace, fence, originals(fence), 'go-wal')
+    assert store.run(lambda tx: tx.get('content', f'{uid}/{key}')) == GO_NATIVE_FENCE
+    assert conversation.get().get('record_upload_revision') == 7
+    assert not conversation.get().to_dict().get('record_wal_handoff_present')
+
+
+@pytest.mark.asyncio
+async def test_go_pinned_owner_settles_python_owned_record_without_go_fence(
+    duplicate_world, world, monkeypatch, tmp_path
+):
+    from database.batch_engine_pin import EnginePin, owner_reference
+
+    client, namespace, uid, cid, conversation, files, _, _ = world
+    case = duplicate_world
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
+    _record_wal_storage(monkeypatch, client, tmp_path)
+    owner_reference(case.store, uid).set({'batch_engine': 'go', 'batch_engine_epoch': 3, 'go_batch_external': True})
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: case.store)
+    forbidden = Mock(side_effect=AssertionError('Go replay or gap fill for a Python-owned record'))
+    monkeypatch.setattr(live_upload, '_external_replay', forbidden)
+    monkeypatch.setattr(live_upload.record_gap_fill, 'run_gap_fill', forbidden)
+    # Raw PCM differs from the record units; only the envelope_v2 proof covers.
+    monkeypatch.setattr(live_upload, '_covered', Mock(return_value=False))
+    envelope = AsyncMock(return_value=('covered', 1.0))
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'coverage', envelope)
+    response = await live_upload.registered_record_response(
+        uid=uid,
+        conversation_id=cid,
+        content_id='python-owned',
+        paths=_wal_paths(tmp_path, files),
+        source='omi',
+        client_device_id='synthetic-device',
+        loaded_conversation=conversation.get().to_dict(),
+        replay_pin=EnginePin('go', 3),
+    )
+    assert response.status_code == 200
+    assert [job['state'] for job in envelope.await_args.args[1]] == ['committed']
+    forbidden.assert_not_called()
+    assert handoff.has_receipts(uid, cid, firestore_client=client)
+    rows = [row.to_dict() for row in handoff.intake_collection(client, namespace).stream()]
+    bundles = [row for row in rows if row.get('kind') == handoff.BUNDLE_KIND]
+    assert [row['settlement'] for row in bundles] == [record_wal_handoff_flow.SETTLEMENT_METHOD]
+    originals = [row for row in rows if row.get('kind') == handoff.FILE_KIND]
+    assert len(originals) == len(files)
+    assert {row['obligation']['state'] for row in originals} == {'settled'}
 
 
 def test_duplicate_cas_and_replay_point_reads_are_bounded(duplicate_world):
@@ -1179,6 +1332,8 @@ async def test_external_replay_checks_exact_receipt_without_admission(duplicate_
     owner.set(pin)
     monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: case.store)
     unexpected = Mock(side_effect=AssertionError('replay attempted new custody'))
+    # These proofs belong to the Go replay: stand in for its record's native_record fence.
+    monkeypatch.setattr(live_upload, '_go_recording', lambda *a: True)
     monkeypatch.setattr(live_upload.record_wal_duplicate, 'evaluate', unexpected)
     monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff', unexpected)
     proof = live_upload.record_wal_duplicate.replay
@@ -1236,6 +1391,8 @@ async def test_external_replay_requires_every_accepted_original(world, monkeypat
         handoff.intake_collection(client, namespace).document('wal_file_' + fence['files'][1]['file_id']).delete()
     owner_reference(store, uid).set({'batch_engine': 'go', 'batch_engine_epoch': 2, 'go_batch_external': True})
     monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: store)
+    # These proofs belong to the Go replay: stand in for its record's native_record fence.
+    monkeypatch.setattr(live_upload, '_go_recording', lambda *a: True)
     monkeypatch.setattr(live_upload.record_wal_handoff, 'inspect_files', lambda paths: files)
     response = await live_upload.registered_record_response(
         uid=uid,
@@ -1265,6 +1422,8 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
     uid, cid = request.uid, request.cid
     owner_reference(case.store, uid).set({'batch_engine': 'go', 'batch_engine_epoch': 2, 'go_batch_external': True})
     monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: case.store)
+    # These proofs belong to the Go replay: stand in for its record's native_record fence.
+    monkeypatch.setattr(live_upload, '_go_recording', lambda *a: True)
     forbidden = Mock(side_effect=AssertionError('new admission or mutable poll'))
     monkeypatch.setattr(live_upload, 'durable_status', forbidden)
     monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff', forbidden)
