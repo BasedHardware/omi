@@ -198,19 +198,51 @@ Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/paymen
 /// This reader's onboarding paywall test arms (`backend/utils/onboarding_paywall_tests.py`). [assign]
 /// enrolls an eligible reader when an active rule says so (onboarding only); false reads a stored arm.
 /// An older backend without this route has no experiments. Null means the read failed.
-Future<wire.GeneratedOnboardingPaywallTestsResponse?> getOnboardingPaywallTests({required bool assign}) async {
+/// `paywall_plan=true` says this build places and locks the onboarding paywall as the answer tells
+/// it; the server assigns the hard/soft, start/end test only to builds that say so.
+Future<OnboardingPaywallTestsAnswer?> getOnboardingPaywallTests({required bool assign}) async {
   try {
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign',
+      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign&paywall_plan=true',
       headers: {},
       method: 'POST',
       body: '',
     );
     if (response == null) return null;
-    return onboardingPaywallTestsFromResponse(response.statusCode, response.body);
+    final arms = onboardingPaywallTestsFromResponse(response.statusCode, response.body);
+    return arms == null ? null : onboardingPaywallTestsAnswer(arms, response.body);
   } catch (_) {
     return null;
   }
+}
+
+/// One answer of the onboarding paywall tests endpoint. The last three are the hard/soft, start/end
+/// fields, read from the body itself: a Dart patch runs on store builds whose generated response
+/// model predates them.
+typedef OnboardingPaywallTestsAnswer = ({
+  wire.GeneratedOnboardingPaywallTestsResponse arms,
+  String? hardPosition,
+  String? paywallPosition,
+  bool? paywallDismissible,
+});
+
+OnboardingPaywallTestsAnswer onboardingPaywallTestsAnswer(
+  wire.GeneratedOnboardingPaywallTestsResponse arms,
+  String body,
+) {
+  final decoded = jsonDecode(body);
+  final json = decoded is Map<String, dynamic> ? decoded : const <String, dynamic>{};
+  T? field<T>(String name) {
+    final value = json[name];
+    return value is T ? value : null;
+  }
+
+  return (
+    arms: arms,
+    hardPosition: field<String>('hard_position'),
+    paywallPosition: field<String>('paywall_position'),
+    paywallDismissible: field<bool>('paywall_dismissible'),
+  );
 }
 
 wire.GeneratedOnboardingPaywallTestsResponse? onboardingPaywallTestsFromResponse(int status, String body) {
