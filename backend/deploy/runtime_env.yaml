@@ -5480,7 +5480,7 @@ environments:
             FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
-            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'true', category: rollout}
             RECORD_WAL_PACKET_DIFF_MODE: {value: enforce, category: rollout}
             RECORD_WAL_PACKET_DIFF_PERCENT: {value: '10', category: rollout}
             SYNC_RECORD_COVERAGE_RECOVERY_PERCENT: {value: '5', category: rollout}

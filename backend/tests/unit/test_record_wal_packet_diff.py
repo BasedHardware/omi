@@ -887,8 +887,9 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
     assert via_derived.state == 'partial'
     assert via_derived.unmatched_runs == {wal_path.name: ((0, 3), (20, 4))}
 
-    # Upload only the exact admitted slice (packets 3..19): shadow check-time derivation matches
-    # intake attestation, while enforce=True strictly requires explicit intake attestation.
+    # Upload only the exact admitted slice (packets 3..19): both shadow and enforce derive the
+    # same raw-live AAD-authenticated slices and answer matched (SCA-9435: enforce must not
+    # exit not_attested when the record has committed OMIRECORD1 manifests covering the upload).
     admitted_wal = tmp_path / 'audio_omi_opus_16000_1_fs320_1001.bin'
     admitted_wal.write_bytes(_make_opus_pack_bytes(p1_payloads[3:] + p2_payloads[:8]))
     matched_intake = pd.verdict([str(admitted_wal)], uid, cid, 'omi', 'd1', object(), budget, attestation=intake_att)
@@ -908,7 +909,7 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
     assert matched_derived == matched_intake
     assert matched_derived.state == 'matched'
 
-    enforced_unattested = pd.verdict(
+    enforced_derived = pd.verdict(
         [str(admitted_wal)],
         uid,
         cid,
@@ -921,11 +922,12 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
         jobs=[job1, job2],
         artifacts=artifacts,
     )
-    assert enforced_unattested == pd.PacketDiff('not_attested')
+    assert enforced_derived == matched_intake
+    assert enforced_derived.state == 'matched'
 
     called_factory = False
 
-    def _fail_factory():
+    def _trace_factory():
         nonlocal called_factory
         called_factory = True
         return artifacts
@@ -941,11 +943,71 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
             store=object(),
             attestation=None,
             jobs=[job1, job2],
-            artifacts_factory=_fail_factory,
+            artifacts_factory=_trace_factory,
         )
     )
-    assert enforce_state == 'not_attested'
-    assert called_factory is False
+    assert enforce_state == 'matched'
+    assert called_factory is True
+
+    # Enforce still refuses when jobs are uncommitted, overlap-masked or coalesced,
+    # and when the staged OMIRECORD1 manifest is tampered — the same closed-fail
+    # checks the shadow path uses.
+    uncommitted = {**job1, 'state': 'provider_pending'}
+    assert pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=True,
+        attestation=None,
+        jobs=[uncommitted, job2],
+        artifacts=artifacts,
+    ) == pd.PacketDiff('not_attested')
+    overlap_masked = {**job2, 'live_receipt_overlap_samples': [0, 320]}
+    assert pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=True,
+        attestation=None,
+        jobs=[job1, overlap_masked],
+        artifacts=artifacts,
+    ) == pd.PacketDiff('not_attested')
+    assert pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=True,
+        attestation=None,
+        jobs=[job1, job2],
+        artifacts=artifacts,
+        coalesced=True,
+    ) == pd.PacketDiff('not_attested')
+    non_manifest_job = _stage_record_job(artifacts, uid, cid, 's-wav', 1000.06, 0.18, refs1, magic=b'RIFF')
+    assert pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=True,
+        attestation=None,
+        jobs=[non_manifest_job, job2],
+        artifacts=artifacts,
+    ) == pd.PacketDiff('not_attested')
 
 
 @pytest.mark.parametrize(

@@ -852,6 +852,99 @@ async def test_scoped_recovery_verifies_object_on_replay_after_commit_crash(worl
     assert sum(row['state'] == 'accepted' for row in world.rows('wal_handoffs').values()) == 1
 
 
+async def test_memo_hit_check_owner_authority_reads_missing_snapshots_inside_tx(world, monkeypatch):
+    """SCA-9435: bpp_owner_memo_enforce=100 serves the decision with snapshots={}, so
+    check_owner_authority must read the conversation and user row inside the same
+    transaction. Without this read every recovery handoff would raise HandoffConflict.
+    """
+    calls = []
+
+    def memo_hit(client, tx, uid, *, conversation_ids, expected_generation, snapshots, **_kwargs):
+        # The production memo path returns the certified generation without
+        # exporting any conversation/user rows into snapshots.
+        calls.append(('assert', expected_generation))
+        return 0
+
+    monkeypatch.setattr(database, 'assert_batch_write_allowed', memo_hit)
+
+    def check(view):
+        return database.check_owner_authority(world.client, view.transaction, UID, CID, 'omi', 'synthetic-device')
+
+    generation, protection, row = world.store.run(check)
+    assert generation == 0
+    assert protection == 'enhanced'
+    # The transaction-scoped reads populated the row the check needs; a stale row
+    # or a deleted conversation would have raised HandoffConflict here.
+    assert row['record_lane_owner'] == 'batch_live_v1'
+    assert row['source'] == 'omi'
+    assert row['client_device_id'] == 'synthetic-device'
+    assert row['private_cloud_sync_enabled'] is True
+    assert calls == [('assert', None)]
+
+    # A deleted conversation after a memo hit still fails closed via the fresh read.
+    world.client.rows[ROW_PATH] = {**ROW, 'deleted': True}
+
+    with pytest.raises(database.HandoffConflict):
+        world.store.run(check)
+
+
+async def test_recovery_handoff_settles_closed_committed_record_immediately(world, monkeypatch):
+    """SCA-9435: a closed, fully committed record on the 5% coverage-recovery cohort
+    must settle its quota reservation in the same request; otherwise every accepted
+    recovery receipt would hold its reservation forever and fill the global cap.
+    """
+    from config.record_audio import record_identity
+
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
+
+    canonical = record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
+
+    async def uncovered(*args, **kwargs):
+        return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', uncovered)
+
+    settled: list[tuple] = []
+
+    async def fake_settlement_outcome(uid, cid, content_id, paths, jobs, store):
+        return 'covered', 3.5, 'off', None, None
+
+    original_settle = handoff.settle
+
+    async def observe_settle(**kwargs):
+        settled.append(kwargs)
+        return await original_settle(**kwargs)
+
+    monkeypatch.setattr(live_upload, '_settlement_outcome', fake_settlement_outcome)
+    monkeypatch.setattr(handoff, 'settle', observe_settle)
+
+    paths = world.paths[:1]
+    claim = {'name': paths[0].name, 'sha256': hashlib.sha256(paths[0].read_bytes()).hexdigest()}
+    grant = capture_manifest.issue_coverage_recovery_handle(UID, ROW['client_device_id'], CID, claim)
+    recovery = {'coverage_recovery_handle': grant, 'content_id': compute_sync_content_id(UID, paths)}
+
+    response = await world.upload(paths, **recovery)
+    # covered_response() answers 200 with the "no paid work" shape.
+    assert response.status_code == 200
+    body = json.loads(response.body)
+    assert body == {
+        'new_memories': [],
+        'updated_memories': [],
+        'failed_segments': 0,
+        'total_segments': 0,
+        'errors': [],
+        'outcome': 'success',
+    }
+    assert len(settled) == 1
+    assert settled[0]['outcome'] == 'covered'
+    # Settlement released the quota: no pending outbox row is left behind.
+    assert all((row.get('obligation') or {}).get('state') == 'settled' for row in world.rows('wal_files').values())
+    assert not any(row.get('outbox') for row in world.rows('wal_files').values())
+
+
 async def test_regional_wal_route_survives_failure_and_percent_rollback(world, monkeypatch):
     regional = Bucket()
     regional.name = 'synthetic-wal-regional'

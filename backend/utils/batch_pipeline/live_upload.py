@@ -911,6 +911,27 @@ async def registered_record_response(
         else:
             if held is not None:
                 handoff_committed()
+                # SCA-9435: a closed, fully committed record on the recovery lane can
+                # settle its reservation immediately — the same envelope-v2 contract the
+                # normal handoff path uses at lines 1037-1055. Without this release the
+                # reserved capacity would stay held until erasure and fill the owner/
+                # global pending caps. The originals stay durable either way, so a failed
+                # settlement only leaves this bundle held (contract B29).
+                if (
+                    held.get('status') != 'completed'
+                    and record_wal_settle_enabled()
+                    and envelope_allowed
+                    and row.get('record_audio_closed')
+                    and jobs
+                    and all(job.get('state') == 'committed' for job in jobs)
+                ):
+                    outcome, speech, _memo, _key, _identity = await _settlement_outcome(
+                        uid, conversation_id, content_id, paths, jobs, store
+                    )
+                    if await record_wal_handoff.settle(
+                        store=store, uid=uid, held=held, outcome=outcome, speech_seconds=speech
+                    ):
+                        return covered_response()
                 return start_response(held)
     if response.status_code == 503 and not prior and not handoff_held:
         await record_wal_settle_shadow.observe(uid=uid, row=row, paths=paths, jobs=jobs, store=store)

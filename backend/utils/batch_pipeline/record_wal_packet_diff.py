@@ -380,16 +380,20 @@ def verdict(
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
 
-    Uses ``attestation['slices']`` when present. When absent in shadow mode (``enforce=False``),
-    derives admitted slices at check time from committed record jobs' AAD-authenticated
-    ``OMIRECORD1`` manifests; ``enforce=True`` strictly requires explicit intake attestation.
-    Without an authoritative slice source (including overlap-masked or uncommitted jobs), fails
-    closed with ``not_attested``.
+    Uses ``attestation['slices']`` when present. When absent, derives admitted slices at check
+    time from committed record jobs' AAD-authenticated ``OMIRECORD1`` manifests; coalesced
+    intakes still require explicit attestation because their source union is not reconstructable
+    here. ``enforce=True`` derives only ``raw-live/`` slices (``allow_chunk_windows=False``),
+    which have the same AAD-authenticated custody authority as an intake-time attestation;
+    shadow additionally derives 48 kHz ``chunk_window`` slices for counting. Any uncommitted
+    job, privacy-generation mismatch, overlap-masked job, tampered/non-manifest staged blob or
+    zero derived slices fails closed as ``not_attested``, so audio the record trimmed, masked
+    or never admitted is never released.
     """
     slices = (attestation or {}).get('slices')
     has_attested = isinstance(slices, list) and bool(slices)
     if not has_attested:
-        if enforce or coalesced:
+        if coalesced:
             return PacketDiff('not_attested')
         try:
             if not _eligible_jobs(uid, cid, jobs):
@@ -622,11 +626,13 @@ async def evaluate(
         metrics.packet_diff_fetch_bytes_hist.observe(budget.received_bytes)
 
     has_attested = isinstance((attestation or {}).get('slices'), list) and bool((attestation or {}).get('slices'))
-    if has_attested or mode == 'enforce':
+    if has_attested:
         coro = run_blocking(
             sync_executor, verdict, paths, uid, cid, source, device, store, budget, mode == 'enforce', attestation
         )
     else:
+        # Both shadow and enforce may derive slices from committed jobs; enforce stays within
+        # the raw-live AAD-authenticated slice set (allow_chunk_windows is False inside verdict).
         coro = run_blocking(
             sync_executor,
             verdict,
