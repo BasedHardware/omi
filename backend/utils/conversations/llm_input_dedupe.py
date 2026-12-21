@@ -35,6 +35,7 @@ from enum import Enum
 from typing import Any
 
 import openai
+from utils.observability import memory_receipts
 from prometheus_client import Counter
 from pydantic import BaseModel, ValidationError
 from models.structured import Structured
@@ -525,4 +526,6 @@ def l1_succeeded(uid: str, conversation: Any, digest: str | None, *, db_client: 
         transaction.update(ref, {L1_HASH: digest})
         return True
 
-    return commit(client.transaction())
+    committed = commit(client.transaction())
+    memory_receipts.quality('memory-l1', 'checkpoint_written' if committed else 'checkpoint_fenced')
+    return committed

@@ -38,6 +38,7 @@ from models.memory_operations import MemoryOperation, MemoryOperationType
 from models.memory_promotion import PromotionGraphPlan, build_promotion_admission_receipt
 from models.product_memory import MemoryItem, MemoryItemStatus, MemoryLayer, ProcessingState
 from models.product_memory import RESTRICTED_SENSITIVITY_LABELS, undecided_visible
+from utils.observability import memory_receipts
 from utils.observability.fallback import record_fallback
 from config.llm_spend import memory_model_call_reuse_enabled
 from utils.observability import memory_call_reuse
@@ -889,6 +890,7 @@ def _settle_observation_intake(uid, context, decisions, report, *, db_client, no
         if decision.route == 'promote':
             report.promoted_memory_ids.append(source.memory_id)
         report.decided_memory_ids.append(source.memory_id)
+        memory_receipts.settled(decision.route == 'review')
         logging.getLogger(__name__).info('event=memory_observation_intake outcome=committed route=%s', decision.route)
 
 
@@ -928,17 +930,19 @@ def complete_observation_intake(uid, *, memory_ids, db_client, now, run_id, plan
     try:
         context = _load_observation_intake(uid, ids, db_client=db_client)
         if context[1]:
-            decisions = (planner or plan_observation_intake)(context[1])
-            _settle_observation_intake(
-                uid,
-                context,
-                decisions,
-                report,
-                db_client=db_client,
-                now=now,
-                run_id=run_id,
-                effect_source=effect_source,
-            )
+            with memory_receipts.observe('memory-l2') as receipt:
+                decisions = (planner or plan_observation_intake)(context[1])
+                _settle_observation_intake(
+                    uid,
+                    context,
+                    decisions,
+                    report,
+                    db_client=db_client,
+                    now=now,
+                    run_id=run_id,
+                    effect_source=effect_source,
+                )
+                receipt.quality = 'settled'
     except Exception as exc:
         _observation_intake_failed(report, ids, exc)
     return report
@@ -1016,20 +1020,22 @@ async def complete_pending_observation_intake(uid, *, db_client, now, run_id, jo
             if context[1]:
                 if job_budget_guard is not None:
                     job_budget_guard()
-                decisions = await run_blocking(llm_executor, planner or plan_observation_intake, context[1])
-                if job_budget_guard is not None:
-                    job_budget_guard()
-                await run_blocking(
-                    db_executor,
-                    _settle_observation_intake,
-                    uid,
-                    context,
-                    decisions,
-                    report,
-                    db_client=db_client,
-                    now=now,
-                    run_id=run_id,
-                )
+                with memory_receipts.observe('memory-l2') as receipt:
+                    decisions = await run_blocking(llm_executor, planner or plan_observation_intake, context[1])
+                    if job_budget_guard is not None:
+                        job_budget_guard()
+                    await run_blocking(
+                        db_executor,
+                        _settle_observation_intake,
+                        uid,
+                        context,
+                        decisions,
+                        report,
+                        db_client=db_client,
+                        now=now,
+                        run_id=run_id,
+                    )
+                    receipt.quality = 'settled'
     except PromotionFlexDeferred:
         raise
     except Exception as exc:

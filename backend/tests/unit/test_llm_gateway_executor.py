@@ -1826,6 +1826,7 @@ async def test_memory_flex_timeout_spends_the_standard_reserve(monkeypatch, lane
     reserve = executor.BACKGROUND_FLEX_STANDARD_RESERVE_MS[lane]
     assert reserve <= provider.calls[1].timeout_ms <= 57_000
     assert trace.attempts[0].usage_status == UsageStatus.INDETERMINATE
+    assert [a.flex_fallback for a in trace.attempts] == [False, True]
 
 
 def test_conv_structure_never_takes_the_memory_timeout_fallback():

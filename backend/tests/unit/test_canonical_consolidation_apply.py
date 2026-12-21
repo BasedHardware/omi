@@ -699,6 +699,8 @@ def test_observation_intake_settles_singleton_after_parsing(response, parse_erro
 
 def test_observation_intake_splits_invalid_promote_and_commits_both(monkeypatch, caplog):
     monkeypatch.delenv('MEMORY_OBSERVATION_INTAKE_ENABLED', raising=False)
+    receipts = []
+    monkeypatch.setattr(observation_intake.memory_receipts, '_emit', receipts.append)
     checks = observation_intake.memory_call_reuse.DECISIONS
     reused = checks.labels('memory-l2', 'reused')
     retried = checks.labels('memory-l2', 'schema')
@@ -726,6 +728,9 @@ def test_observation_intake_splits_invalid_promote_and_commits_both(monkeypatch,
     assert report.error_code is None
     assert report.decided_memory_ids == [good.memory_id, bad.memory_id]
     assert (reused._value.get(), retried._value.get()) == (before[0] + 1, before[1] + 1)
+    (receipt,) = receipts
+    assert receipt.decisions == {'reused': 1, 'schema': 1}
+    assert (receipt.quality, receipt.committed, receipt.reviews) == ('settled', 2, 1)
     requests = [json.loads(call.args[0][-1]['content']) for call in model.invoke.call_args_list]
     assert [[row['memory_id'] for row in request] for request in requests] == [
         [good.memory_id, bad.memory_id],
@@ -753,7 +758,9 @@ def test_ambiguous_partition_retries_both_halves(bad_id):
     assert model.invoke.call_count == 3
 
 
-def test_valid_sibling_is_not_committed_on_failed_retry():
+def test_valid_sibling_is_not_committed_on_failed_retry(monkeypatch):
+    receipts = []
+    monkeypatch.setattr(observation_intake.memory_receipts, '_emit', receipts.append)
     items = [_item(key, 'Synthetic observation.') for key in ('first', 'second')]
     db = _db_for_items(*items)
     good = {'source_memory_id': 'first', 'route': 'archive'}
@@ -771,6 +778,8 @@ def test_valid_sibling_is_not_committed_on_failed_retry():
         run_id='failed_retry',
         planner=lambda rows: observation_intake.plan_observation_intake(rows, llm=model),
     )
+    (receipt,) = receipts
+    assert (receipt.quality, receipt.committed) == ('failed', 0)
     assert report.failed_memory_ids == ['first', 'second']
     assert not report.decided_memory_ids
     assert all(not db.docs[f'users/{UID}/memory_items/{item.memory_id}'].get('promotion') for item in items)

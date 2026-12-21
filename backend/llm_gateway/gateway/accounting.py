@@ -121,6 +121,7 @@ class ProviderAttempt:
     cache_write_tokens: int = 0
     cache_storage_token_seconds: int = 0
     cache_operation_usage_complete: bool = True
+    flex_fallback: bool = False
 
 
 @dataclass
@@ -147,6 +148,7 @@ class AttemptTrace:
         usage_status: UsageStatus | None = None,
         lane_id: str = 'unknown',
         cache_policy: Mapping[str, Any] | None = None,
+        flex_fallback: bool = False,
     ) -> ProviderAttempt:
         response_metadata = metadata or ProviderResponseMetadata()
         status = usage_status or (
@@ -154,6 +156,7 @@ class AttemptTrace:
         )
         attempt = ProviderAttempt(
             ordinal=len(self.attempts) + 1,
+            flex_fallback=flex_fallback,
             provider=provider,
             configured_model=configured_model,
             route_artifact_id=route_artifact_id,

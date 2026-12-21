@@ -1,5 +1,6 @@
 """Aggregate reuse checks before provider retries or persistence."""
 
+from utils.observability import memory_receipts
 from prometheus_client import Counter
 
 SKIPPED = Counter(
@@ -31,6 +32,7 @@ for _lane, _outcomes in _OUTCOMES.items():
 
 
 def record(lane: str, outcome: str) -> None:
+    memory_receipts.decision(lane, outcome)
     DECISIONS.labels(lane, outcome).inc()
     if outcome in ('reused', 'compatible_reuse'):
         _SKIPS[lane].inc()

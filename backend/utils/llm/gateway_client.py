@@ -20,6 +20,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, PrivateAttr, ValidationError
 
 from config.llm_spend import background_outline_flex_enabled
+from utils.observability import memory_receipts
 from utils.llm import background_flex, margin_attribution, structure_flex
 from utils.http_client import get_llm_gateway_client, get_llm_gateway_semaphore
 from utils.llm.gateway_observability import record_direct_exception_surface, record_gateway_request_result
@@ -125,6 +126,7 @@ class GatewayContextChatOpenAI(ChatOpenAI):
         raw_headers = payload.get('extra_headers')
         headers = dict(raw_headers) if isinstance(raw_headers, Mapping) else {}
         headers.update(_gateway_usage_headers(feature=self._omi_gateway_feature))
+        memory_receipts.attach_request(self._omi_gateway_feature, headers)
         conversation = margin_attribution.conversation_for(self._omi_gateway_feature)
         if conversation:
             headers[margin_attribution.CONVERSATION_HEADER] = conversation
