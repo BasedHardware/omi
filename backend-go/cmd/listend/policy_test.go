@@ -15,9 +15,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen"
 )
 
-const validPolicy = `{"version":1,"stage":"prod","project":"based-hardware","database":"omi-uc1",
+const validPolicy = `{"version":2,"stage":"prod","project":"based-hardware","database":"omi-uc1",
 "issued_at":"2026-12-21T00:00:00Z","expires_at":"2026-12-21T01:00:00Z",
-"producer_reconnect":true,"directory_routing":"off","account_cutover":"off"}`
+"producer_reconnect":true,"directory_routing":"off","account_cutover":"off",
+ "fresh":{"intake":"mobile_batch","mobile_percent":100,"batch_fallback_percent":42.5,
+ "owner_overrides":"firestore_only","v3_stage":"beta","v3_holdout":true}}`
 
 func policyNow() time.Time { return time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC) }
 
@@ -37,7 +39,7 @@ func TestDirectPolicyRequiresExplicitCompatibleSnapshot(t *testing.T) {
 		"", "{}", "null", "{", validPolicy + "{}", validPolicy + strings.Repeat(" ", 16384),
 		strings.Replace(validPolicy, "{", `{"extra":1,`, 1),
 		strings.Replace(validPolicy, "{", `{"stage":"prod",`, 1),
-		strings.Replace(validPolicy, `"version":1`, `"version":99`, 1),
+		strings.Replace(validPolicy, `"version":2`, `"version":99`, 1),
 		strings.Replace(validPolicy, "based-hardware", "different", 1),
 		strings.Replace(validPolicy, "omi-uc1", "(default)", 1),
 		strings.Replace(validPolicy, `"prod"`, `"dev"`, 1),

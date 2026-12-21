@@ -78,7 +78,10 @@ func directSettings(project, filename string, now time.Time) (directConfig, bool
 	}
 	cfg.redis = redisx.Config{Addr: net.JoinHostPort(host, port), Username: "default", Password: os.Getenv("REDIS_DB_PASSWORD"), TLS: tls, TLSCA: ca,
 		DialTimeout: 2 * time.Second, CallTimeout: 2 * time.Second}
-	cfg.service.Fresh = freshSettings(project)
+	cfg.service.Fresh = freshSettings(pin.policy)
+	if cfg.service.Fresh == nil {
+		return cfg, false
+	}
 	ok := configureStorage(&cfg.service)
 	return cfg, ok
 }

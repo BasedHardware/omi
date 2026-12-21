@@ -99,7 +99,7 @@ reversal of an existing producer token is required.
 | A drop after the initial quiet timeout retains grace in Go and Python. | `TestBatchFreshLongSessionRetainsReconnectGrace` |
 | Racing creators cannot split the binding, producer, quiet job or Home state. | `TestBatchFreshAtomicClaim` |
 | Only a sealed no-input exit can assert emptiness. | `TestBatchFreshNoInputAndUncertainExit` |
-| Recheck privacy, calendar, policy, profile and absence at commit. | `TestBatchFreshRefusesChangesBeforeClaim`, `TestBatchFreshRampDenialOverridesEnvironment` |
+| Recheck privacy, calendar, policy, profile and absence at commit. | `TestBatchFreshRefusesChangesBeforeClaim`, `TestBatchFreshRampDenialOverridesSnapshot` |
 | Python and Go can resume each other's drained rows. The Python fixture exercises the actual server-batch decision and competing claim. | `TestBatchPythonAndGoResumeOneAnother` |
 | Claim and disconnect bump the epoch before and after each transaction. The quiet check follows the bounded deadline. | `TestBatchProducerClaimDisconnectEpoch` |
 | Missing privacy state matches only generation zero. | `TestBatchMissingPrivacyRequiresZeroGeneration` |
@@ -129,9 +129,11 @@ clients are needed. A positive percentage requires an immutable, read-only
 illustrates the schema with a bounded validity interval:
 
 ```json
-{"version":1,"project":"based-hardware","database":"omi-uc1","stage":"prod",
+{"version":2,"project":"based-hardware","database":"omi-uc1","stage":"prod",
  "issued_at":"2026-12-21T00:00:00Z","expires_at":"2026-12-21T01:00:00Z",
- "producer_reconnect":true,"directory_routing":"off","account_cutover":"off"}
+ "producer_reconnect":true,"directory_routing":"off","account_cutover":"off",
+ "fresh":{"intake":"mobile_batch","mobile_percent":100,"batch_fallback_percent":42.5,
+ "owner_overrides":"firestore_only","v3_stage":"beta","v3_holdout":true}}
 ```
 
 Only issue a snapshot while all assertions hold. Roll back to zero and drain
@@ -143,3 +145,11 @@ check the startup bytes and validity window again, including immediately
 before upgrade. Replace pods to take up a new snapshot. Existing sockets
 retain their owner until close. The snapshot contains no account IDs or
 credentials and never replaces per-owner privacy or custody checks.
+
+Use version 2 for both reconnects and new recordings. The fresh section
+attests the effective mobile intake policy and the fallback when no runtime
+batch percentage exists. The transactional ramp takes precedence. Only
+deployments with all owner overrides in Firestore are supported. Never copy
+an account allowlist into the snapshot. Match the V3 stage and holdout
+policy and supply the same first-week settings as listen. If any effective
+value cannot be proven, keep the percentage at zero.

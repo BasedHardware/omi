@@ -203,7 +203,7 @@ func TestBatchFreshCohortsAndFirstRun(t *testing.T) {
 	}
 }
 
-func TestBatchFreshRampDenialOverridesEnvironment(t *testing.T) {
+func TestBatchFreshRampDenialOverridesSnapshot(t *testing.T) {
 	m := newCapture(t)
 	b := m.freshBatch(t)
 	m.set(t, "rollout_cohorts/_ramp", row{"schema_version": 1, "revision": 2, "envs": row{"prod": row{"percents": row{"batch-pipeline": 0}}}})
