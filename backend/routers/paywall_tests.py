@@ -9,6 +9,7 @@ from pydantic import BaseModel
 import database.users as users_db
 from database.app_review_config import should_hide_subscription_ui
 from config import play_billing as play_billing_config
+from models.users import PlanType
 from utils import new_owner_offer, omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
 from utils.other import endpoints as auth
@@ -48,6 +49,15 @@ def _platform_resolve(platform: Optional[str], version: Optional[str] = None):
     return resolve
 
 
+def _plan_is_free(uid: str) -> bool:
+    """Fails open to "has a plan": a read that fails must release a held reader, never keep one."""
+    try:
+        subscription = users_db.get_user_valid_subscription(uid)
+    except Exception:  # noqa: BLE001 - holding a reader on a failed read is the one outcome to avoid
+        return False
+    return subscription is None or subscription.plan == PlanType.basic
+
+
 @router.post(
     '/v1/payments/onboarding-paywall-tests',
     response_model=OnboardingPaywallTestsResponse,
@@ -55,6 +65,11 @@ def _platform_resolve(platform: Optional[str], version: Optional[str] = None):
 )
 def onboarding_paywall_tests_endpoint(
     assign: bool = Query(True, description='False only reads a stored arm and never enrolls the reader.'),
+    paywall_plan: bool = Query(
+        False,
+        description='True from a build that places and locks the onboarding paywall as told; only such a '
+        'build is assigned to the hard/soft, start/end test.',
+    ),
     uid: str = Depends(auth.get_current_user_uid),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
     x_app_build: Optional[str] = Header(None, alias='X-App-Build'),
@@ -72,8 +87,13 @@ def onboarding_paywall_tests_endpoint(
         stored=lambda: users_db.get_onboarding_paywall_test_arms(uid),
         store=lambda test, record: users_db.set_paywall_test_arm(uid, test, record),
         create=assign,
+        paywall_plan=paywall_plan,
     )
     paywall = arms.hard_position
+    dismissible = paywall.dismissible if paywall else None
+    if dismissible is False and not _plan_is_free(uid):
+        # A reader who has a plan (paid in a checkout the phone saw as left, or elsewhere) is never held.
+        dismissible = True
     logger.info(
         f'onboarding paywall tests uid={uid} trial_terms={arms.trial_terms} placement={arms.placement} '
         f'hard_position={paywall.name if paywall else None}'
@@ -83,5 +103,5 @@ def onboarding_paywall_tests_endpoint(
         placement=arms.placement,
         hard_position=paywall.name if paywall else None,
         paywall_position=paywall.position if paywall else None,
-        paywall_dismissible=paywall.dismissible if paywall else None,
+        paywall_dismissible=dismissible,
     )

@@ -20339,7 +20339,7 @@ export async function start_new_owner_offer_endpoint_v1_payments_new_owner_offer
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post(query: { assign?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, X_App_Version?: string, authorization?: string, X_Device_Id_Hash?: string }, init?: OmiApiClientInit): Promise<OnboardingPaywallTestsResponse> {
+export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post(query: { assign?: boolean, paywall_plan?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, X_App_Version?: string, authorization?: string, X_Device_Id_Hash?: string }, init?: OmiApiClientInit): Promise<OnboardingPaywallTestsResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/onboarding-paywall-tests`;
   const _params = query ? Object.entries(query)

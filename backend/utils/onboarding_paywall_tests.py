@@ -36,6 +36,9 @@ A reader is assigned once, by ``assign`` (``POST /v1/payments/onboarding-paywall
 app builds that can show every arm), and the arm is stored on the user document. Later reads return
 the stored arm while the rule still enrolls the reader; switching the rule off puts everyone back on
 the shipped paywall. Builds that never ask are never assigned, so checkout never refuses them.
+The hard/soft, start/end test is assigned only to a build that says it can move and lock the paywall
+(``paywall_plan``): store builds from before it ask the same endpoint and would otherwise be handed an
+arm they cannot show.
 
 First assignment requires a free account that is still trial-eligible and has no Stripe or Google
 Play billing history. Tests 1 and 3: both new and stored arms apply only on Stripe builds where
@@ -212,11 +215,14 @@ def assign(
     stored: Callable[[], dict],
     store: Callable[[str, dict], None],
     create: bool = True,
+    paywall_plan: bool = True,
     now: Optional[datetime] = None,
 ) -> Arms:
     """Each test's arm for this reader, assigning and storing one the first time an active rule
     enrolls an eligible reader. With ``create`` false only a stored arm is returned (a paywall outside
-    onboarding reads the arm, it never enrolls). Lookups are passed in and run only as needed."""
+    onboarding reads the arm, it never enrolls). ``paywall_plan`` false is a build that cannot move or
+    lock the paywall: it is never assigned to the hard/soft, start/end test. Lookups are passed in and
+    run only as needed."""
     if play_client:
         return Arms()
     arms: dict[str, Optional[str]] = {}
@@ -236,7 +242,13 @@ def assign(
         return facts
 
     hard_position = _hard_position(
-        uid, resolve=resolve, record=read_record, facts=read_facts, store=store, create=create, now=now
+        uid,
+        resolve=resolve,
+        record=read_record,
+        facts=read_facts,
+        store=store,
+        create=create and paywall_plan,
+        now=now,
     )
     for test in TESTS:
         arms[test.field] = None

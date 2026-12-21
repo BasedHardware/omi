@@ -46,14 +46,18 @@ the paywall again if it is dismissed without a purchase.
 
 **The app never holds a reader on a guess.** Before a hard paywall opens, and every 20 seconds
 while it is open, the phone asks the server whether the account is still in a hard arm. A "no"
-(rule off, arm removed, build under App Review) or two unanswered reads in a row give the reader a
-close and the rest of that run behaves as soft. If the first read fails, the paywall opens soft.
+(rule off, arm removed, build under App Review, or the account now has a plan, for example paid in
+a checkout the phone saw as left) or two unanswered reads in a row give the reader a close and the
+rest of that run behaves as soft. If the first read fails, the paywall opens soft.
 
 **Enrollment and eligibility.** `POST /v1/payments/onboarding-paywall-tests`
 (`backend/routers/paywall_tests.py`, `backend/utils/onboarding_paywall_tests.py`), asked while the
 reader is on the consent screen of their first onboarding run. An active rule with a valid payload
 enrolls a reader once if they are on a free plan, never billed by Stripe or Google Play, still
 trial-eligible and on a build that buys through Stripe. Readers Superwall reserves are included.
+Only a build that can place and lock the paywall is enrolled: it says so with `paywall_plan=true`.
+Store builds from before this test ask the same endpoint without it and get no arm, so the stored
+arm always belongs to a run that could show it.
 Excluded: Play-billed Android, and any build or account whose subscription screens are hidden for
 App Review (`app_review_config`), which keeps today's behaviour. The arm is stored on
 `users/{uid}` (`paywall_tests.hard_position`, with `assigned_at`), so a second phone, a reinstall

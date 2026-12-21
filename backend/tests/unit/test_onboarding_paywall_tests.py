@@ -16,6 +16,7 @@ from fastapi import HTTPException
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 import routers.payment as payment  # noqa: E402
+from models.users import PlanType  # noqa: E402
 import routers.paywall_tests as paywall_tests_router  # noqa: E402
 from routers.payment import CreateCheckoutRequest  # noqa: E402
 from utils import new_owner_offer, omi_flags  # noqa: E402
@@ -574,7 +575,18 @@ def test_test_3_keeps_its_readers_where_the_hard_position_test_has_none():
     assert arms == tests.Arms(placement=tests.AFTER_CONNECT)
 
 
-def _endpoint(rule_doc, *, platform, stored=None, assign=True, monkeypatch, hidden_versions=(), version='1.0.700'):
+def _endpoint(
+    rule_doc,
+    *,
+    platform,
+    stored=None,
+    assign=True,
+    monkeypatch,
+    hidden_versions=(),
+    version='1.0.700',
+    paywall_plan=True,
+    subscription=None,
+):
     rule = omi_flags.FlagRule.from_doc(tests.HARD_POSITION_KEY, rule_doc)
     monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={rule.key: rule}))
     writes = []
@@ -592,11 +604,50 @@ def _endpoint(rule_doc, *, platform, stored=None, assign=True, monkeypatch, hidd
             'set_paywall_test_arm',
             side_effect=lambda uid, test, record: writes.append((test, record['arm'])),
         ),
+        patch.object(
+            paywall_tests_router.users_db,
+            'get_user_valid_subscription',
+            side_effect=subscription if callable(subscription) else lambda uid: subscription,
+        ),
     ):
         response = paywall_tests_router.onboarding_paywall_tests_endpoint(
-            assign=assign, uid='uid_3', x_app_platform=platform, x_app_build='1000', x_app_version=version
+            assign=assign,
+            paywall_plan=paywall_plan,
+            uid='uid_3',
+            x_app_platform=platform,
+            x_app_build='1000',
+            x_app_version=version,
         )
     return response, writes
+
+
+def test_endpoint_never_assigns_a_build_that_cannot_place_the_paywall(monkeypatch):
+    """Store builds from before the test ask the same endpoint: they get no arm and none is stored."""
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': FOUR_ARMS}
+    response, writes = _endpoint(doc, platform='ios', paywall_plan=False, monkeypatch=monkeypatch)
+    assert response.model_dump(exclude_none=True) == {} and writes == []
+    response, writes = _endpoint(doc, platform='ios', paywall_plan=True, monkeypatch=monkeypatch)
+    assert response.hard_position in tests.BUILT_IN_PAYWALL_ARMS and len(writes) == 1
+
+
+def test_endpoint_never_holds_a_reader_who_has_a_plan(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': '{"arms": {"hard_end": 1}}'}
+    stored = {'hard_position': {'arm': 'hard_end'}}
+
+    def failing(uid):
+        raise RuntimeError('firestore down')
+
+    for subscription, dismissible in (
+        (None, False),
+        (SimpleNamespace(plan=PlanType.basic), False),
+        (SimpleNamespace(plan=PlanType.unlimited), True),
+        (failing, True),
+    ):
+        response, _ = _endpoint(
+            doc, platform='ios', stored=stored, assign=False, subscription=subscription, monkeypatch=monkeypatch
+        )
+        assert (response.hard_position, response.paywall_position) == ('hard_end', 'end')
+        assert response.paywall_dismissible is dismissible
 
 
 def test_endpoint_answers_arm_position_and_dismissible(monkeypatch):
