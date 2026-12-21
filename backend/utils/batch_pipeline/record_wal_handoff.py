@@ -17,6 +17,7 @@ from utils.other.audio_opus import opus_packet_samples
 from utils.other.storage import archive_record_wal_bytes, delete_record_wal_original
 from utils.batch_pipeline import record_wal_metrics as metrics
 from utils.batch_pipeline import record_wal_settle
+from utils.sync.content_id import compute_sync_content_id, sync_content_id_from_claims
 
 logger = logging.getLogger(__name__)
 SETTLEMENT_METHOD = 'record_envelope_v2'
@@ -115,13 +116,21 @@ async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=Fals
     # from every basename and original byte, never a caller-supplied content id.
     files = await run_blocking(sync_executor, inspect_files, paths)
     if files is None:
+        if replay_only and content_id != await run_blocking(sync_executor, compute_sync_content_id, uid, paths):
+            raise HandoffConflict('WAL content identity mismatch')
         return None
     job_id = await run_blocking(sync_executor, receipts.bundle_id, uid, cid, files)
     old = await run_blocking(db_executor, receipts.read_status, store.client, store.namespace, uid, job_id)
     if old is not None:
         metrics.answers.labels('replayed').inc()
         return old
-    if replay_only or (not admit_recovery and not handoff_enabled()):
+    if replay_only:
+        # Only a distinct, correctly identified bundle can seek independent
+        # native coverage after a miss. Reuse the exact bytes inspected above.
+        if content_id != sync_content_id_from_claims(uid, ((f['name'], f['sha256']) for f in files)):
+            raise HandoffConflict('WAL content identity mismatch')
+        return None
+    if not admit_recovery and not handoff_enabled():
         return None
     try:
         fence = await run_blocking(

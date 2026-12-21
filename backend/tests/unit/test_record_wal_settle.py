@@ -18,12 +18,13 @@ from database import record_wal_capacity as capacity
 from database import record_wal_handoff as database
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from models.sync_job_status import SyncJobStatusResponse
-from utils.batch_pipeline import capture_decode, live_upload, record_wal_duplicate as duplicate
+from utils.batch_pipeline import capture_decode, live_upload, record_lease_append, record_wal_duplicate as duplicate
 from utils.batch_pipeline import record_wal_handoff as handoff
 from utils.batch_pipeline import record_wal_settle as settle
 from utils.batch_pipeline.intake import durable_status
 from utils.other import storage
-from utils.sync import capture_receipt_telemetry, files
+from utils.sync import capture_manifest, capture_receipt_telemetry, files
+from utils.sync.content_id import compute_sync_content_id
 
 # The phase 1 synthetic world: exact originals, strict Firestore, local bucket.
 from tests.unit.test_record_wal_handoff import NS, ROW_PATH, UID, world  # noqa: F401
@@ -316,6 +317,55 @@ async def test_expired_lost_ack_replays_only_the_exact_receipt_with_settlement_o
     assert covered.bucket.attempts == attempts
     assert capacity.sample(covered.client) == reserved
     covered.check.assert_not_awaited()
+
+
+@pytest.mark.parametrize('case', ['covered', 'uncovered', 'wrong_id', 'uncommitted', 'position_required'])
+async def test_expired_distinct_wal_requires_independent_coverage_after_rollback(covered, monkeypatch, case):
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
+    first, other = covered.paths
+    original_id = compute_sync_content_id(UID, [first])
+    assert (await covered.upload([first], content_id=original_id)).status_code == 202
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    cid = ROW_PATH[-1]
+    record, _ = live_upload.record_identity(UID, cid)
+    job_id = 'bp_' + record
+    covered.client.rows[f'{NS}_intakes', job_id].update(owner_id=UID, content_id=record, lane='fresh', total_files=1)
+    ledger = {'dispatch_protocol': 'batch_v1', 'job_id': job_id}
+    covered.store.run(lambda tx: tx.put('content', f'{UID}/{record}', ledger))
+    if case == 'uncommitted':
+        covered.client.rows[f'{NS}_jobs', 'segment']['state'] = 'pending'
+    if case == 'position_required':
+        monkeypatch.setattr(live_upload, '_envelope_settlement_allowed', lambda *_: False)
+    monkeypatch.setattr(live_upload, 'decode_units', capture_decode.decode_units)
+    samples = np.full(2 * RATE, 3 if case == 'uncovered' else 2)
+    artifacts = Artifacts({'segment': wav(samples)})
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: artifacts)
+    retain = AsyncMock()
+    monkeypatch.setattr(record_lease_append, 'retain_upload', retain)
+    content_id = compute_sync_content_id(UID, [other])
+    assert content_id != original_id
+    recovery = None
+    if case == 'uncovered':
+        (claim,) = handoff.inspect_files([other])
+        recovery = capture_manifest.issue_coverage_recovery_handle(UID, 'synthetic-device', cid, claim)
+    attempts, reserved = covered.bucket.attempts, capacity.sample(covered.client)
+    response = await covered.upload(
+        [str(other)],
+        content_id=original_id if case == 'wrong_id' else content_id,
+        audio_end_seconds=1700000060,
+        coverage_recovery_handle=recovery,
+        before_coverage=retain,
+    )
+    assert response.status_code == (202 if case == 'covered' else 409)
+    assert artifacts.fetches == (['segment'] if case in ('covered', 'uncovered') else [])
+    alias = covered.store.run(lambda tx: tx.get('content', f'{UID}/{content_id}'))
+    if case == 'covered':
+        assert alias['job_id'] == json.loads(response.body)['job_id'] == job_id
+    else:
+        assert not alias
+    retain.assert_not_awaited()
+    assert len(covered.rows('wal_handoffs')) == len(covered.rows('jobs')) == 1
+    assert covered.bucket.attempts == attempts and capacity.sample(covered.client) == reserved
 
 
 async def test_expired_receipt_follows_the_bound_session_after_resume(world, monkeypatch):

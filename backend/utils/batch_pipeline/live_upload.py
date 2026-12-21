@@ -973,7 +973,7 @@ async def _registered_record_response(
         coalesced=coalesced,
         expired=expired,
         gap_fill=replay_pin is None,
-        replay_receipt=replay_receipt,
+        replay_receipt=replay_receipt if expired else None,
     )
     if replay_pin is not None and response.status_code == 503:
         go_session_intake.count_record_refusal(OWNER)
@@ -981,6 +981,9 @@ async def _registered_record_response(
         response.coverage_wait_conversation = conversation_id
     handoff_held = getattr(response, 'handoff_held', False)
     if coverage_recovery and getattr(response, 'coverage_wait', False) and not handoff_held:
+        if expired and row.get('record_wal_handoff_present'):
+            # A miss on replay must not restart admission via a recovery grant.
+            return _custody_conflict()
         try:
             held = await record_wal_handoff.handoff(
                 store=store,
@@ -1142,7 +1145,12 @@ async def _answer_registered_upload(
             capture_receipt_telemetry.rebranch(response, _handoff_failure_branch(error))
             return response
         if replay_only and held is None:
-            return _custody_conflict()
+            # The marker can belong to a sibling WAL. Only independent proof
+            # against committed units can release this copy after rollback.
+            if not envelope_allowed or not jobs or any(job.get('state') != 'committed' for job in jobs):
+                return _custody_conflict()
+            gap_fill = False
+            before_coverage = None
         if held is not None:
             handoff_committed()
             if held.get('status') == 'completed':
