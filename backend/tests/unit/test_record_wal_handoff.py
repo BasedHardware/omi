@@ -945,6 +945,40 @@ async def test_recovery_handoff_settles_closed_committed_record_immediately(worl
     assert not any(row.get('outbox') for row in world.rows('wal_files').values())
 
 
+async def test_recovery_handoff_keeps_failed_settlement_retryable(world, monkeypatch):
+    """If recovery settlement fails transiently or returns check_failed, answer a
+    retryable 503 with handoff_held=True rather than a 202 polling receipt that
+    can never retry settlement and would leak quota until erasure.
+    """
+    from config.record_audio import record_identity
+
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
+
+    canonical = record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
+
+    async def uncovered(*args, **kwargs):
+        return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+
+    async def failed_outcome(uid, cid, content_id, paths, jobs, store):
+        return 'check_failed', 0.0, 'off', None, None
+
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', uncovered)
+    monkeypatch.setattr(live_upload, '_settlement_outcome', failed_outcome)
+
+    paths = world.paths[:1]
+    claim = {'name': paths[0].name, 'sha256': hashlib.sha256(paths[0].read_bytes()).hexdigest()}
+    grant = capture_manifest.issue_coverage_recovery_handle(UID, ROW['client_device_id'], CID, claim)
+    recovery = {'coverage_recovery_handle': grant, 'content_id': compute_sync_content_id(UID, paths)}
+
+    response = await world.upload(paths, **recovery)
+    assert response.status_code == 503
+    assert getattr(response, 'handoff_held', False) is True
+    assert getattr(response, 'coverage_wait_conversation', None) == CID
+
+
 async def test_regional_wal_route_survives_failure_and_percent_rollback(world, monkeypatch):
     regional = Bucket()
     regional.name = 'synthetic-wal-regional'

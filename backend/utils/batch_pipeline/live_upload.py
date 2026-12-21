@@ -925,13 +925,20 @@ async def registered_record_response(
                     and jobs
                     and all(job.get('state') == 'committed' for job in jobs)
                 ):
-                    outcome, speech, _memo, _key, _identity = await _settlement_outcome(
+                    outcome, speech, memo, key, identity = await _settlement_outcome(
                         uid, conversation_id, content_id, paths, jobs, store
                     )
                     if await record_wal_handoff.settle(
                         store=store, uid=uid, held=held, outcome=outcome, speech_seconds=speech
                     ):
                         return covered_response()
+                    # A polling receipt cannot recheck coverage or retry a failed
+                    # check/settlement write. Keep the originals and their
+                    # reservation, and let the phone retry.
+                    retry = _coverage_pending(uid, conversation_id, content, key, identity, memo=memo)
+                    retry.handoff_held = True
+                    retry.coverage_wait_conversation = conversation_id
+                    return retry
                 return start_response(held)
     if response.status_code == 503 and not prior and not handoff_held:
         await record_wal_settle_shadow.observe(uid=uid, row=row, paths=paths, jobs=jobs, store=store)
