@@ -1,5 +1,6 @@
 """Counts exclude tombstones, duplicate-capture links and unexpired live-bridge holds."""
 
+import os
 from typing import Any, Mapping, Optional, List
 from datetime import datetime
 from itertools import combinations
@@ -10,6 +11,7 @@ from google.api_core.retry import Retry
 from google.cloud.firestore_v1 import FieldFilter
 from fastapi import HTTPException
 
+from config import flag_evaluations
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.sync import bridge_pending
 
@@ -76,6 +78,12 @@ def matches_list_predicates(
     if end_date is not None and (stamp is None or stamp > end_date):
         return False
     return True
+
+
+def _home_aggregates_enabled() -> bool:
+    enabled = os.getenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', '').strip().lower() in {'on', 'true', '1'}
+    flag_evaluations.record('CONVERSATION_COUNT_AGGREGATE_ENABLED', enabled)
+    return enabled
 
 
 def count_hidden(
@@ -149,6 +157,7 @@ def count_hidden(
             or folder_id is not None
             or starred is not None
         )
+        and _home_aggregates_enabled()
     ):
         # Home's status-only count. Inclusion-exclusion counts the union even
         # for legacy rows missing some flags. Never require deleted == False.
