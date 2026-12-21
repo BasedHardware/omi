@@ -147,3 +147,8 @@ def test_top_level_import_main_and_clean_slate_sys_modules_probes_are_isolated(t
     assert "tests/unit/test_not_in_modules.py" in printed
     assert "tests/unit/test_scans_modules.py" in printed
     assert "tests/unit/test_clean.py" not in printed
+
+
+def test_process_profiler_needs_clean_interpreter():
+    tree = ast.parse("import sys\ndef test_trace():\n    sys.setprofile(trace)\n")
+    assert checker._sys_modules_clean_slate_read_lines(tree, {"sys"}, set()) == [3]

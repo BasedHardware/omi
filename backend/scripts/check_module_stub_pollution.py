@@ -598,7 +598,7 @@ def _is_sys_modules_iterable(node: ast.AST, sys_aliases: set[str], modules_alias
 def _sys_modules_clean_slate_read_lines(
     tree: ast.Module, sys_aliases: set[str], modules_aliases: set[str]
 ) -> list[int]:
-    """Line numbers of tests asserting absence in or enumerating ``sys.modules``.
+    """Tests that need a clean interpreter for module inventory or call tracing.
 
     Lazy-import tests checking ``'mod' not in sys.modules`` or scanning
     ``sys.modules`` for unloaded modules fail if an earlier file in a shared
@@ -606,7 +606,17 @@ def _sys_modules_clean_slate_read_lines(
     """
     lines: list[int] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Compare):
+        # A profile sees hooks installed by other files, including logging
+        # callbacks outside the pipeline lab's declared product scope.
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "setprofile"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in sys_aliases
+        ):
+            lines.append(node.lineno)
+        elif isinstance(node, ast.Compare):
             for op, comp in zip(node.ops, node.comparators):
                 if isinstance(op, ast.NotIn) and _is_sys_modules_expr(comp, sys_aliases, modules_aliases):
                     lines.append(node.lineno)
