@@ -19,6 +19,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import go_session, intake, live_upload
 from utils.batch_pipeline.audio import audio_unit
 from utils.sync import capture_receipt_telemetry
+from utils.sync.upload_response_attribution import attribute
 
 UID, CID = 'synthetic', 'target'
 PIN = pins.EnginePin('go', 3)
@@ -328,5 +329,25 @@ async def test_gap_fill_stays_off_for_a_go_pinned_python_record(monkeypatch, ena
     expired = await _replay(client, policy=None, audio_end_seconds=1700000060)
     assert expired.status_code == 409
     assert json.loads(expired.body)['code'] == 'record_capture_conflict'
+    assert attribute(expired) == ('409', 'record_capture_conflict', 'record_jobs_missing', '-')
     retain.assert_not_awaited()
     rearm.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reason', list(live_upload.RecordUploadWait))
+async def test_expired_record_wait_keeps_its_bounded_cause_off_the_wire(monkeypatch, reason):
+    pending = live_upload._pending(reason)
+    monkeypatch.setattr(live_upload, '_registered_record_response', AsyncMock(return_value=pending))
+    response = await live_upload.registered_record_response(uid=UID, replay_pin=PIN, audio_end_seconds=1)
+    if reason in live_upload._WAIT_FAILURES:
+        assert response is pending
+        assert response.status_code == 503
+        return
+    assert attribute(response) == ('409', 'record_capture_conflict', reason.value, '-')
+    assert json.loads(response.body) == {
+        'code': 'record_capture_conflict',
+        'detail': 'Retain local audio',
+        'retryable': False,
+    }
+    assert 'retry-after' not in response.headers
