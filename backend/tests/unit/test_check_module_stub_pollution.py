@@ -89,6 +89,8 @@ def test_print_isolate_set_exits_zero_and_names_offenders(tmp_path, monkeypatch,
         encoding="utf-8",
     )
     (tests / "test_clean.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    (tests / "test_order_sensitive.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+    monkeypatch.setattr(checker, "PROCESS_ISOLATED_TESTS", {"backend/tests/unit/test_order_sensitive.py"})
     allow = root / "allowlist"
     allow.write_text("backend/tests/unit/test_helper.py\n", encoding="utf-8")
     monkeypatch.setattr(checker, "REPO_ROOT", root)
@@ -97,6 +99,7 @@ def test_print_isolate_set_exits_zero_and_names_offenders(tmp_path, monkeypatch,
     assert code == 0
     assert "tests/unit/test_helper.py" in printed
     assert "tests/unit/test_patch.py" in printed
+    assert "tests/unit/test_order_sensitive.py" in printed
     assert "tests/unit/test_clean.py" not in printed
 
 

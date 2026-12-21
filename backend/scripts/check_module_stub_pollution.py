@@ -67,6 +67,16 @@ ISOLATE_ENV_KEYS = frozenset(
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = REPO_ROOT / "backend"
 DEFAULT_ALLOWLIST = BACKEND_DIR / "tests" / ".module_stub_legacy_allowlist"
+# CI run 50806378175: these tests rely on import-time bindings which
+# restoring sys.modules after each test cannot repair. Keep them selected
+# and run them in fresh processes until their fixtures are order-independent.
+PROCESS_ISOLATED_TESTS = {
+    "backend/tests/unit/test_go_privacy_push.py",
+    "backend/tests/unit/test_sync_enrichment_custody.py",
+    "backend/tests/unit/test_sync_transcription_prefs.py",
+    "backend/tests/unit/test_voice_terminal_notification.py",
+}
+
 SANCTIONED_HELPERS = {
     "backend/testing/import_isolation.py",
 }
@@ -821,7 +831,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.print_isolate_set:
             sys_aliases, modules_aliases = _collect_sys_aliases(tree)
             if (
-                _import_time_offender_lines(
+                rel in PROCESS_ISOLATED_TESTS
+                or _import_time_offender_lines(
                     tree,
                     current_path=path.resolve(),
                     backend_root=root,
