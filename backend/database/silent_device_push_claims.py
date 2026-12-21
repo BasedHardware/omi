@@ -2,11 +2,14 @@
 
   users:{uid}:silent_device_push       the one push an account may get per gap; SET NX, TTL = gap
   silent_device_push:day:{YYYY-MM-DD}  accounts pushed that UTC day; INCR, TTL 2 days
+  wear-trial-morning-v1:lessons:{uid}  ids of the trial lessons an account was sent; SADD, TTL 90 days
 
 Unlike most of ``database/redis_db.py`` nothing here fails open: a Redis error propagates, so
 no confirmed claim means no push. The client is read off ``redis_db`` at call time, so importing
 this module opens no connection.
 """
+
+from typing import List
 
 import database.redis_db as redis_db
 
@@ -73,6 +76,27 @@ def morning_assigned(uid: str, experiment: str) -> bool:
 
 def mark_morning_assigned(uid: str, arm: str, experiment: str) -> None:
     redis_db.r.set(_assigned_key(uid, experiment), arm, ex=90 * 86400, nx=True)
+
+
+_LESSONS_HAD_TTL_SECONDS = 90 * 86400
+
+
+def _lessons_key(uid: str) -> str:
+    return f'wear-trial-morning-v1:lessons:{uid}'
+
+
+def lessons_had(uid: str) -> List[str]:
+    """Ids of the trial lessons this account was sent. Read-only."""
+    return [item.decode() if isinstance(item, bytes) else str(item) for item in redis_db.r.smembers(_lessons_key(uid))]
+
+
+def keep_lesson(uid: str, lesson_id: str) -> None:
+    """Remember that this account was sent ``lesson_id``, for longer than a trial gets lessons."""
+    key = _lessons_key(uid)
+    pipe = redis_db.r.pipeline()
+    pipe.sadd(key, lesson_id)
+    pipe.expire(key, _LESSONS_HAD_TTL_SECONDS)
+    pipe.execute()
 
 
 def claim_morning(uid: str, local_day: str, utc_day: str, cap: int) -> bool:
