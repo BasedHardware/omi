@@ -13,6 +13,8 @@ from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.accounting import UsageStatus
 from llm_gateway.gateway.config_loader import load_gateway_config
 from llm_gateway.gateway.credentials import build_omi_managed_credential_context
+from llm_gateway.gateway.errors import GatewayInvalidRequestError
+from llm_gateway.gateway.metrics import invalid_request_reason
 from llm_gateway.gateway import conversation_cap, executor as gateway_executor
 from utils.llm import margin_attribution
 from llm_gateway.gateway.executor import ProviderRegistry, provider_request_for
@@ -134,6 +136,16 @@ async def test_cap_allows_last_slot_and_redis_outage(monkeypatch):
 
     monkeypatch.setattr(conversation_cap, '_reserve', unavailable)
     await conversation_cap.admit(('digest', 6))
+
+
+@pytest.mark.asyncio
+async def test_cap_denial_reports_bounded_cap_reason_not_unknown(monkeypatch):
+    # Denials are the gateway's own paid-attempt guard; telemetry must not count them as unknown invalid requests.
+    monkeypatch.setattr(conversation_cap, '_reserve', lambda key: 7)
+    with pytest.raises(GatewayInvalidRequestError) as exc:
+        await conversation_cap.admit(('digest', 6))
+    assert exc.value.param == 'conversation_cap'
+    assert invalid_request_reason(exc.value) == 'conversation_cap'
 
 
 def test_chat_completions_requires_service_auth(monkeypatch):

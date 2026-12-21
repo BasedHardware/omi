@@ -279,6 +279,11 @@ def check_expiry(base, registry, today, errors, *, rulings=None, base_rulings=No
 
     old = {row["key"]: row for row in base["flags"]}
     current = {row["key"]: row for row in registry["flags"]}
+    for key in sorted(current.keys() - old.keys()):
+        row = current[key]
+        if row.get("lifecycle") == "rollout" and row.get("auto_action") not in ("advance", "revert", "retire"):
+            errors.append(f"{key}: new rollout needs auto_action (advance, revert or retire) at its deadline")
+
     old_overdue = expired(old.values(), base_rulings if base_rulings is not None else rulings)
     overdue = expired(current.values(), rulings)
     # Diff-scoped ratchet: fail only when this PR adds or modifies an expired row (never fail
@@ -303,9 +308,9 @@ def check_record_route(root, errors):
     services = document.get("overlay", {}).get("cloud_run", {}).get("services", {})
     for service, config in services.items():
         env = config.get("env", {})
-        settlement = str(env.get("GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED", {}).get("value", "")).strip().lower()
+        settlement = str(env.get("GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED", {}).get("value", "")).lower()
         if str(env.get("GO_BATCH_RECORD_WAL_ROUTE", {}).get("value", "")).strip().lower() == "on" and (
-            settlement not in {"1", "true", "yes", "on"}
+            settlement not in {"1", "true", "on"}
         ):
             errors.append(f"{overlay}: {service} must enable GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED "
                           "before routing Record WAL (#29267)")

@@ -380,7 +380,8 @@ def reconcile(store, reads, request, *, files=None, expected=None, placements=No
                 return None
         if state.prior or not commit:
             return state
-        if not handoff.python_owns_wal(view, request.uid):
+        record, _ = record_identity(request.uid, request.cid)
+        if not handoff.python_owns_recording(view, request.uid, record, request.content_id):
             return None
         now = datetime.now(timezone.utc)
         expires = now + timedelta(days=LEDGER_RETENTION_DAYS)

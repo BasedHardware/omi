@@ -139,8 +139,9 @@ image label, or render the chart. Treat that as a refusal, never as a match.
 
 On an existing release, `workerd-install` checks the queue and sessionstore ledgers with
 the runtime login after claim admission. Only a pending additive plan starts the migrator
-Job. It rechecks checksums under both advisory locks and applies ordinary indexes and
-nullable built-in columns in one transaction. A failed plan, Job or runtime preflight
+Job. It rechecks checksums under both advisory locks and adds only nullable
+built-in columns without defaults. Index creation requires manual approval
+because a transactional index build blocks writes. A failed plan, Job or runtime preflight
 blocks the roll. Rolling back the image leaves committed additive schema in place.
 
 For bootstrap, privacy SQL (no ledger), or unsupported statements, use the separately
