@@ -168,9 +168,9 @@ if __name__ == "__main__":
     parser.add_argument("--utc-offset", type=parse_offset, default=None,
                         help="write times at this offset (e.g. +09:00); default: this computer's time zone")
     args = parser.parse_args()
-    zone = args.utc_offset or datetime.now().astimezone().tzinfo
+    # None lets astimezone use the local offset at each timestamp.
     try:
-        written, undated = convert(args.source, args.destination, zone)
+        written, undated = convert(args.source, args.destination, args.utc_offset)
     except (OSError, ValueError) as exc:
         sys.exit(f"Org export failed: {exc}")
     print(f"{written} heading(s) written, {undated} without a deadline")
