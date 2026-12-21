@@ -1,0 +1,168 @@
+"""The module-stub checker must see helper calls, imported helpers, and patch.dict."""
+
+import ast
+import importlib.util
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_module_stub_pollution.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("check_module_stub_pollution", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_module_level_helper_call_is_an_import_time_offender():
+    checker = _load()
+    tree = ast.parse(
+        "import sys\n"
+        "def _inner(name):\n"
+        "    sys.modules[name] = object()\n"
+        "def _mod(name):\n"
+        "    _inner(name)\n"
+        "_mod('database.advice')\n"
+    )
+    assert checker._import_time_offender_lines(tree)
+    assert checker._module_level_offenders(tree) == []
+
+
+def test_class_method_calling_helper_is_not_flagged_as_import_time():
+    checker = _load()
+    tree = ast.parse(
+        "import sys\n"
+        "def _mod(name):\n"
+        "    sys.modules[name] = object()\n"
+        "class TestSuite:\n"
+        "    def test_one(self):\n"
+        "        _mod('database.advice')\n"
+    )
+    assert checker._import_time_offender_lines(tree) == []
+
+
+def test_patch_dict_sys_modules_is_an_import_time_offender():
+    checker = _load()
+    tree = ast.parse(
+        "import sys\n"
+        "from unittest.mock import patch\n"
+        "with patch.dict(sys.modules, {'routers.wrapped': object()}):\n"
+        "    pass\n"
+        "with patch.dict('sys.modules', {'x': object()}):\n"
+        "    pass\n"
+    )
+    lines = checker._import_time_offender_lines(tree)
+    assert lines
+    assert checker._module_level_offenders(tree) == []
+
+
+def test_module_level_firestore_emulator_env_is_isolated():
+    checker = _load()
+    tree = ast.parse("import os\n" "os.environ.setdefault('FIRESTORE_EMULATOR_HOST', 'localhost:8787')\n")
+    assert checker._import_time_offender_lines(tree)
+    assert checker._module_level_offenders(tree) == []
+
+
+def test_imported_local_helper_call_is_an_import_time_offender(tmp_path, monkeypatch, capsys):
+    checker = _load()
+    root = tmp_path / "repo"
+    tests = root / "backend" / "tests" / "unit"
+    tests.mkdir(parents=True)
+    (tests / "helper_mod.py").write_text(
+        "import sys\n" "def install_stub():\n" "    sys.modules['fake.dep'] = object()\n",
+        encoding="utf-8",
+    )
+    (tests / "test_uses_imported.py").write_text(
+        "from tests.unit.helper_mod import install_stub\n" "install_stub()\n" "def test_ok():\n" "    assert True\n",
+        encoding="utf-8",
+    )
+    (tests / "test_uses_in_fixture.py").write_text(
+        "from tests.unit.helper_mod import install_stub\n" "def test_ok():\n" "    install_stub()\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(checker, "REPO_ROOT", root)
+    code = checker.main(["--print-isolate-set", "--root", str(root / "backend")])
+    printed = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert code == 0
+    assert "tests/unit/test_uses_imported.py" in printed
+    assert "tests/unit/test_uses_in_fixture.py" not in printed
+
+
+def test_print_isolate_set_exits_zero_and_names_offenders(tmp_path, monkeypatch, capsys):
+    checker = _load()
+    root = tmp_path / "repo"
+    tests = root / "backend" / "tests" / "unit"
+    tests.mkdir(parents=True)
+    (tests / "test_helper.py").write_text(
+        "import sys\n" "def _mod(name):\n" "    sys.modules[name] = object()\n" "_mod('database.advice')\n",
+        encoding="utf-8",
+    )
+    (tests / "test_patch.py").write_text(
+        "import sys\n"
+        "from unittest.mock import patch\n"
+        "with patch.dict(sys.modules, {'routers.wrapped': object()}):\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    (tests / "test_clean.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    allow = root / "allowlist"
+    allow.write_text("backend/tests/unit/test_helper.py\n", encoding="utf-8")
+    monkeypatch.setattr(checker, "REPO_ROOT", root)
+    code = checker.main(["--print-isolate-set", "--root", str(root / "backend"), "--allowlist", str(allow)])
+    printed = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert code == 0
+    assert "tests/unit/test_helper.py" in printed
+    assert "tests/unit/test_patch.py" in printed
+    assert "tests/unit/test_clean.py" not in printed
+
+
+def test_print_isolate_set_is_quiet_enough_for_wc(tmp_path, monkeypatch, capsys):
+    checker = _load()
+    root = tmp_path / "repo"
+    (root / "backend" / "tests").mkdir(parents=True)
+    monkeypatch.setattr(checker, "REPO_ROOT", root)
+    code = checker.main(["--print-isolate-set", "--root", str(root / "backend")])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "Checked" not in captured.out
+    assert captured.err == ""
+
+
+def test_top_level_import_main_and_clean_slate_sys_modules_probes_are_isolated(tmp_path, monkeypatch, capsys):
+    checker = _load()
+    root = tmp_path / "repo"
+    tests = root / "backend" / "tests" / "unit"
+    tests.mkdir(parents=True)
+    (tests / "test_imports_main.py").write_text("import main\ndef test_ok():\n    assert main\n", encoding="utf-8")
+    (tests / "test_not_in_modules.py").write_text(
+        "import sys\ndef test_lazy():\n    assert 'firebase_admin' not in sys.modules\n",
+        encoding="utf-8",
+    )
+    (tests / "test_scans_modules.py").write_text(
+        "import sys\ndef test_scan():\n    assert not {n for n in sys.modules if n.startswith('foo')}\n",
+        encoding="utf-8",
+    )
+    (tests / "test_clean.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    file_list = tmp_path / "abs-files.txt"
+    file_list.write_text(
+        "\n".join(
+            str(tests / name)
+            for name in (
+                "test_imports_main.py",
+                "test_not_in_modules.py",
+                "test_scans_modules.py",
+                "test_clean.py",
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(checker, "REPO_ROOT", root)
+    code = checker.main(["--print-isolate-set", "--root", str(root / "backend"), "--files", str(file_list)])
+    printed = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert code == 0
+    assert "tests/unit/test_imports_main.py" in printed
+    assert "tests/unit/test_not_in_modules.py" in printed
+    assert "tests/unit/test_scans_modules.py" in printed
+    assert "tests/unit/test_clean.py" not in printed
