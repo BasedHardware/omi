@@ -463,6 +463,31 @@ void main() {
       expect(nullStatus(), BeeEncryptionStatus.ready);
     });
 
+    test('a long wrong-key stream with a false frame at each packet end never goes ready', () {
+      BeeDeviceConnection.encryptionStatus.value = const {};
+      final conn = nullConnection();
+      final wrongKey = List<int>.filled(16, 0x5A);
+      conn.debugSetEncryptedSession(wrongKey, vNonce);
+      // CTR is symmetric: encrypting a chosen plaintext with this same wrong key
+      // makes a packet that decrypts, under the wrong key, back to that
+      // plaintext. Each packet is filler that never carries a sync byte and ends
+      // in a valid-looking ADTS frame sitting exactly at the packet tail, and no
+      // packet starts on a sync. That is the worst case for the old tail hole:
+      // the frame was taken as proof and flipped the status to ready.
+      final enc = BeeAudioDecryptor(wrongKey);
+      final frame = vStreamFrames[0];
+      var bytes = 0;
+      for (var seq = 0; bytes < BeeDeviceConnection.keyCheckBytes + frame.length; seq++) {
+        final filler = [for (var j = 0; j < 120; j++) (seq * 37 + j * 13 + 1) & 0xFE]; // even, so never 0xFF
+        final plain = [...filler, ...frame];
+        final cipher = enc.decrypt(plain, beeCounterBlock(vNonce, seq)!);
+        conn.processAudioPackets([(seq >> 24) & 0xFF, (seq >> 16) & 0xFF, (seq >> 8) & 0xFF, seq & 0xFF, ...cipher]);
+        expect(nullStatus(), isNot(BeeEncryptionStatus.ready), reason: 'went ready on a false tail frame');
+        bytes += plain.length;
+      }
+      expect(nullStatus(), BeeEncryptionStatus.keyDoesNotDecrypt);
+    });
+
     test('forgetting a bracelet drops its key, status and secure id', () async {
       BeeKeyStore.backendForTesting = InMemoryBeeSecureBackend();
       const id = 'forget-bee';
