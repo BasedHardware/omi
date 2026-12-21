@@ -18,7 +18,35 @@
     {
       "file": "003-mobile-ios-offline-sync-xxxl-before-after.png",
       "platform": "mobile-ios",
-      "description": "Largest accessibility text: the parked row's label wraps in full and offers no Try Again (right); main (left) offers Try Again.",
+      "description": "Largest accessibility text, round 1 framing: the shot ends partway through the parked label (it does not show the whole row). The parked row offers no Try Again (right); main (left) offers Try Again. See 007 for the complete row.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-offline-sync-card-sole-parked-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Round 2. One recording, its only file parked by a typed 409 (one failed try recorded, no cooldown). Head 4683f87 (left) says 1m ready to sync with Sync. This change (right) says Needs attention, 1 recording, with no action; the row keeps Couldn't upload, Only on this phone and its chevron.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-offline-sync-card-mixed-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Round 2. The parked recording plus a healthy recording whose automatic budget is spent. Left counts 1 recording; right counts both and keeps the card Try Again for the healthy one.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-offline-sync-card-after-retry-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Round 2. After tapping the card Try Again. Left turns the parked minute into 2m ready to sync with Sync. Right keeps Needs attention, 1 recording, with no action; only the healthy recording is waiting to sync.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-offline-sync-xxxl-full-row-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Round 2. Largest accessibility text, list scrolled to its end: the whole parked row and its three-line label are on screen, with a chevron and no Try Again (both builds carry the round 1 row change).",
       "captured_by": "agent",
       "source": "screencapture"
     }
