@@ -1281,6 +1281,10 @@ def _sequence_cli(monkeypatch, key, rule):
         ('wear-reactivation-v1', '{"send_hours_local": [6, 9]}', 'send_hours_local[0]'),
         ('wear-trial-morning-v1', '{"send_hour": 9}', 'payload'),
         ('wear-trial-morning-v1', '{"lessons": []}', 'lessons'),
+        ('silent-device-push', '{"send_hour_local": 23}', 'send_hour_local'),
+        ('summary-ready-push', '{"route": "/pay"}', 'route'),
+        ('first-week-daily-silence-push', '{"title": ""}', 'title'),
+        ('skip-day-silence-push', '{"send_hour_local": 9}', 'payload'),
     ],
 )
 @pytest.mark.parametrize('dry_run', [[], ['--dry-run']])
@@ -1297,6 +1301,46 @@ def test_set_keeps_a_payload_another_rule_reads_its_own_way(monkeypatch, capsys)
     write = _sequence_cli(monkeypatch, 'k', {'active': True, 'rollout_percentage': 0, 'version': 5})
     assert cli.main(['set', 'k', '--payload', '{"steps": "anything"}', '--reason', 'r', '--yes']) == 0
     write.assert_called_once()
+
+
+@pytest.mark.parametrize('key', ['silent-device-push', 'summary-ready-push'])
+def test_set_makes_no_push_switch_rule_without_saying_on_or_off(monkeypatch, capsys, key):
+    """A new rule is inactive unless told otherwise, and an inactive rule turns the push off."""
+    write = _sequence_cli(monkeypatch, key, None)
+    assert cli.main(['set', key, '--payload', '{"daily_cap": 100}', '--reason', 'r', '--yes']) == 2
+    assert 'say --active or --inactive' in capsys.readouterr().err
+    write.assert_not_called()
+    # Turning a rule on is a raise: the live preflight has its own tests.
+    monkeypatch.setattr(cli.live_preflight, 'require', lambda *args, **kwargs: None)
+    assert cli.main(['set', key, '--active', '--payload', '{"daily_cap": 100}', '--reason', 'r', '--yes']) == 0
+    written = write.call_args.args[2]
+    assert written['active'] is True and written['payload'] == '{"daily_cap": 100}'
+
+
+def test_set_dry_run_says_what_a_push_would_do_differently(monkeypatch, capsys):
+    key = 'silent-device-push'
+    _sequence_cli(monkeypatch, key, {'active': True, 'rollout_percentage': 0, 'payload': None, 'version': 5})
+    monkeypatch.setattr(cli.store, 'store_target', lambda: ('p', 'd'))
+    monkeypatch.delenv('REDIS_DB_HOST', raising=False)
+    planned = SimpleNamespace(
+        before=None, previous_version=5, version=6, writes=((SimpleNamespace(path=f'omi_flags/{key}'), {'key': key}),)
+    )
+    monkeypatch.setattr(cli.store, 'plan_rule_write', lambda *args, **kwargs: planned)
+    payload = json.dumps({'send_hour_local': 9, 'body': 'Tap to check the connection.'})
+    assert cli.main(['set', key, '--payload', payload, '--variant', 'dry_run', '--reason', 'r', '--dry-run']) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    reading = receipt['payload_reading']
+    assert reading['source'] == 'payload' and len(reading['fingerprint']) == 12
+    assert reading['values']['title_one_day'] == "Omi hasn't heard anything for a day"
+    assert (reading['values']['send_hour_local'], reading['values']['daily_cap']) == (9, 300)
+    assert receipt['push_switch'] == 'dry_run'
+    assert receipt['next_pass'] == {
+        'changes': {
+            'body': {'now': 'Tap to check it.', 'proposed': 'Tap to check the connection.'},
+            'send_hour_local': {'now': 10, 'proposed': 9},
+        },
+        'same_push_as_now': False,
+    }
 
 
 def test_set_dry_run_says_how_a_wear_sequence_reads_the_payload(monkeypatch, capsys):

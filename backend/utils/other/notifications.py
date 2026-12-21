@@ -41,7 +41,7 @@ from utils.other import daily_summary_paged
 from utils.other.first_week_silence_push import run_first_week_silence_pass
 from utils.other.silent_device_push import MODE_OFF as SILENT_DEVICE_MODE_OFF
 from utils.other.silent_device_push import PASS_TIMEOUT_SECONDS as SILENT_DEVICE_PASS_TIMEOUT_SECONDS
-from utils.other.silent_device_push import mode as silent_device_push_mode
+from utils.other.silent_device_push import env_mode as silent_device_push_mode
 from utils.other.silent_device_push import run_silent_device_push
 from utils.other.skip_day_silence_push import run_skip_day_silence_pass
 from utils.other.summary_ready_push import run_summary_ready_pass

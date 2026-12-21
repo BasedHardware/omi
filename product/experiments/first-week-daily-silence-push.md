@@ -146,4 +146,10 @@ the chosen percentage.
 --database omi-flags set first-week-daily-silence-push --inactive --reason "<why>" --yes`) or set
 `FIRST_WEEK_SILENCE_PUSH_MODE` to `off` and redeploy the job. Nothing is sent from the next pass.
 
+**Copy without a deploy.** The rule's payload can replace the push's title, body, tap target and
+daily cap and add text in other languages (`backend/docs/runbooks/wear-sequences.md`). The send
+hour, the days and the split are the design above and stay in code. A payload that does not read
+is refused whole: the push keeps the text above and the job counts a `feature_flags` fallback.
+Changing the text mid-test changes the treatment; note the date in the readout.
+
 **Owner.** MUX / Nik. Created 2026-12-12. Review by 2027-02-12.
