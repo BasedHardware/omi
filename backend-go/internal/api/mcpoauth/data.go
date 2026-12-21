@@ -9,11 +9,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
+func (r *routes) stateless(path string) {
+	r.add("GET", path, public(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 405, Header: map[string]string{"Allow": "POST, HEAD, DELETE"}}))
+	r.add("HEAD", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 200}))
+	r.add("DELETE", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 204}))
+}
+
 func (r *routes) data(p Ports) {
 	for _, path := range []string{"/v1/mcp", "/v1/mcp/{$}", "/v1/mcp/sse"} {
-		r.add("GET", path, public(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 405, Header: map[string]string{"Allow": "POST, HEAD, DELETE"}}))
-		r.add("HEAD", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 200}))
-		r.add("DELETE", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 204}))
+		r.stateless(path)
 		r.add("POST", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, write, p.rpc(strings.TrimSuffix(path, "{$}")))
 	}
 	for _, spec := range []struct{ method, path, name string }{
