@@ -1130,30 +1130,26 @@ def test_mcp_hosted_keeps_tool_posts_issuance_and_explicit_waits_on_python():
     assert apply(snap, wave_plan.plan(snap, "mcp-hosted", 10, 0))["pathMatchers"] == start["pathMatchers"]
 
 
-def test_mcp_read_post_routes_only_explicit_known_calls_and_rolls_back_independently():
+def test_mcp_read_post_routes_plain_and_annotated_calls_and_rolls_back_independently():
     start = converted(live())
     name = "mcp-read-post"
-    headers = (("Mcp-Method", "tools/call"), ("Mcp-Name", "get_conversations"))
     assert wave_plan.current_weight(start, name) == 0
     wave = wave_plan.wave(name)
-    assert len(wave["routes"]) == 36
+    assert len(wave["routes"]) == 2
     assert any(e["name"] == e["key"] == "MEMORY_V3_CURSOR_SECRET" for e in wave["secretEnv"])
     probes = apply(start, wave_plan.plan(start, "mcp-hosted", 0, 10))
     snap = apply(probes, wave_plan.plan(probes, name, 0, 10))
     assert wave_plan.current_weight(snap, name) == 10
     assert wave_plan.current_weight(snap, "mcp-hosted") == 10
     for path in ("/v1/mcp", "/v1/mcp/sse"):
-        assert urlmap.resolve(api(start), "POST", path, headers) == {"service": INTEGRATION}
-        assert urlmap.resolve(api(snap), "POST", path, headers) != {"service": INTEGRATION}
-        for tool in ("get_screen_activity", "get_daily_summaries", "get_deleted_conversations",
-                     "get_goals", "search_action_items", "get_people", "get_user_profile", "get_x_posts", "search_x_posts"):
-            match = (headers[0], ("Mcp-Name", tool))
-            assert urlmap.resolve(api(snap), "POST", path, match) != {"service": INTEGRATION}
-        for other in ((), headers[:1], headers[1:], (headers[0], ("Mcp-Name", "create_memory")),
-                      (headers[0], ("Mcp-Name", "process_recent_conversations")),
-                      (("Mcp-Method", "tools/list"), headers[1])):
-            assert urlmap.resolve(api(snap), "POST", path, other) == {"service": INTEGRATION}
-    assert urlmap.resolve(api(snap), "POST", "/v1/mcp/", headers) == {"service": INTEGRATION}
+        for headers in ((), (("Mcp-Method", "tools/list"),),
+                        (("Mcp-Method", "tools/call"), ("Mcp-Name", "create_memory")),
+                        (("Mcp-Method", "tools/call"), ("Mcp-Name", "get_conversations"))):
+            assert urlmap.resolve(api(start), "POST", path, headers) == {"service": INTEGRATION}
+            assert urlmap.resolve(api(snap), "POST", path, headers) != {"service": INTEGRATION}
+        for method in ("GET", "HEAD", "OPTIONS", "DELETE", "PATCH"):
+            assert urlmap.resolve(api(snap), method, path) == urlmap.resolve(api(probes), method, path)
+    assert urlmap.resolve(api(snap), "POST", "/v1/mcp/") == {"service": INTEGRATION}
     assert apply(snap, wave_plan.plan(snap, name, 10, 0))["pathMatchers"] == probes["pathMatchers"]
     post_only = apply(snap, wave_plan.plan(snap, "mcp-hosted", 10, 0))
     assert wave_plan.current_weight(post_only, name) == 10

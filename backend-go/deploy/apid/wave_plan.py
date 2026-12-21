@@ -422,8 +422,10 @@ def routed_drift(snapshot: dict, backend_env: dict) -> dict:
 
 
 def apid_compared_names(w: dict) -> list[str]:
-    """The apid env names a wave's preconditions compare with backend (sameAsApid, levers)."""
+    """Installed values that must match the plan before a forward step."""
     names = set()
+    if w['name'] == 'mcp-read-post':
+        names.add('APID_MCP_FALLBACK_ORIGIN')
     for _, pre in route_preconditions(w):
         names.update(pre['backendEnv'].get('sameAsApid', []))
         if 'levers' in pre['backendEnv']:
@@ -855,6 +857,11 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
     earlier: set[tuple[str, str]] = set()
     for w in CONTRACT['waves']:
         name = w['name']
+        if name == 'mcp-read-post':
+            if routes(w) != [('POST', '/v1/mcp', {}), ('POST', '/v1/mcp/sse', {})]:
+                problems.append(f'{name}: require only the two exact hosted POST routes')
+            if incumbent(w) != canary.ROOT + 'prod-omi-backend-integration':
+                problems.append(f'{name}: require the backend-integration incumbent')
         for unit in w['allowlist']:
             if unit not in readable_units:
                 problems.append(f'{name}: unit {unit} has no read-only route')
@@ -872,8 +879,6 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
         for p in paths(w):
             # D1 catches only the non-poll remainder below P2 and the status_poll guard.
             mcp_post = (seen.get(p), name) == ('mcp-hosted', 'mcp-read-post') and p in ('/v1/mcp', '/v1/mcp/sse')
-            if mcp_post and any(r['method'] != 'POST' or not r.get('headerMatches') for r in w['routes']):
-                problems.append(f'{name}: require explicit tool headers on POST')
             if p in seen and not mcp_post and (seen[p], name, p) != ('P2', 'D1', '/v1/conversations/{conversation_id}'):
                 problems.append(f'{name}: {p} is already in wave {seen[p]}')
             seen[p] = name

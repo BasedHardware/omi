@@ -155,15 +155,32 @@ func (x *exchange) run(request context.Context) {
 	}
 	// The deadline is armed before anything that can wait, so it bounds the body read,
 	// authentication, the gate, the fences and the limiter as well as the handler.
-	ctx, cancel := context.WithTimeout(request, x.m.timeout)
+	timeout, grace := x.m.timeout, writeGrace
+	split := x.s.cfg.MCPFallback != nil && x.m.unit == "mcp-hosted" && x.m.route.Method == http.MethodPost && (x.m.route.Pattern == "/v1/mcp" || x.m.route.Pattern == "/v1/mcp/sse")
+	if split {
+		// Include body, authentication and streaming in the 30s LB budget.
+		timeout, grace = min(timeout, 28*time.Second), time.Second
+	}
+	ctx, cancel := context.WithTimeout(request, timeout)
 	defer cancel()
-	x.connectionDeadline(ctx, writeGrace)
+	x.connectionDeadline(ctx, grace)
 
 	if policy.StreamUpload {
 		x.upload(ctx)
 		return
 	}
 	body, refusal := x.readBody(policy.MaxBodyBytes)
+	if refusal == nil && split {
+		if handler := x.s.cfg.MCPFallback(body); handler != nil {
+			// The incumbent owns admission, activity and rate charging for the
+			// whole request. Never retry an admitted native call at this boundary.
+			req := x.r.WithContext(ctx)
+			req.Body = io.NopCloser(bytes.NewReader(body))
+			req.GetBody = nil
+			handler.ServeHTTP(proxyWriter{x.w, x}, req)
+			return
+		}
+	}
 	if refusal == nil && policy.JSONBody {
 		refusal = checkJSON(x.r.Header.Get("Content-Type"), body)
 	}

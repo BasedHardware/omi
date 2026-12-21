@@ -169,8 +169,11 @@ def test_prod_values_load_mcp_hosted_after_sync_upload_at_weight_zero():
     upload = wave_plan.values("sync-upload")
     assert "synchttp-upload" not in before["allowlist"]
     assert upload["allowlist"] == [*before["allowlist"], "synchttp-upload"]
-    expected = wave_plan.values("mcp-hosted")
-    assert expected == {**upload, "allowlist": [*upload["allowlist"], "mcp-hosted"]}
+    expected = wave_plan.values("mcp-read-post")
+    assert expected["allowlist"] == [*upload["allowlist"], "mcp-hosted"]
+    assert expected["env"][0] == {"name": "APID_MCP_FALLBACK_ORIGIN",
+                                 "value": "https://backend-integration-hhibjajaja-uc.a.run.app"}
+    assert expected["env"][1:] == upload["env"]
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
@@ -651,6 +654,19 @@ def test_chart_requires_the_pinned_mcp_values_when_the_unit_loads(tmp_path):
     render(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", allowlist=allow, env=env), *PROD_INSTALL[2:])
     for broken in (env[:1], [env[0], {**env[1], "value": "https://api.omi.me/v1/mcp"}]):
         assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", allowlist=allow, env=broken), *PROD_INSTALL[2:])
+
+
+def test_mcp_read_post_requires_direct_origin_and_matching_search_mode(tmp_path):
+    w = wave_plan.wave("mcp-read-post")
+    key = "APID_MCP_FALLBACK_ORIGIN"
+    env = [e for e in w["env"] if e["name"] != key]
+    for broken in (env, [*env, {"name": key, "value": "https://api.omi.me"}]):
+        assert any(key in err for err in wave_plan.apid_install_drift(w, installed_manifest(broken)))
+        assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, w["name"], env=broken), *PROD_INSTALL[2:])
+    serving = matching_backend(w)
+    assert not wave_plan.backend_drift(w, serving)[0]
+    serving["backend-prod-00001"].append({"name": "OMI_PINECONE_ENABLED", "value": "true"})
+    assert any("OMI_PINECONE_ENABLED" in err for err in wave_plan.backend_drift(w, serving)[0])
 
 
 def test_plan_keeps_other_services_rules_untouched():

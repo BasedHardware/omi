@@ -224,6 +224,8 @@ def test_the_backend_read_keeps_only_drift_names_and_secret_references(monkeypat
     assert all('--project' in a and 'us-central1' in a for a in calls)
     assert 'backend' in calls[0]
     assert wave_observe.backend_service(wave_plan.wave('2A')) == 'backend'
+    for name in ('mcp-hosted', 'mcp-read-post'):
+        assert wave_observe.backend_service(wave_plan.wave(name)) == 'backend-integration'
     for name in ('sync-upload', 'user-migration'):
         calls.clear()
         wave_observe.backend_env(names, service_name=wave_observe.backend_service(wave_plan.wave(name)))

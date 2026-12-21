@@ -78,7 +78,7 @@ func registeredUnits() registry {
 		mixed((*batch).goals),
 		mixed((*batch).insights),
 		full((*batch).integrations),
-		readUnit(mcpoauth.HostedReads(nil, nil, ""), (*batch).mcpHosted, mcpoauth.WaitPath),
+		readUnit(mcpoauth.HostedReads(nil, nil, "", false), (*batch).mcpHosted, mcpoauth.WaitPath),
 		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
 		reads((*batch).memories),
 		full((*batch).phone),

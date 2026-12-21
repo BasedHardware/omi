@@ -21,9 +21,9 @@ type VoiceWait interface {
 }
 
 // HostedReads serves only the audited read tools, transport probes and voice wait.
-func HostedReads(voice VoiceWait, product HostedProduct, issuer string) apix.Unit {
+func HostedReads(voice VoiceWait, product HostedProduct, issuer string, fallback bool) apix.Unit {
 	var r routes
-	r.hostedRPC(product, issuer)
+	r.hostedRPC(product, issuer, fallback)
 	for _, path := range []string{"/v1/mcp", "/v1/mcp/sse"} {
 		r.stateless(path)
 	}
