@@ -19,7 +19,8 @@ separate local handshake candidates from actual direct upgrades.
 [Offline Soniox replay](changes/2026-12-21-listend-soniox-replay.md)
 accepts only an explicit zero replay percentage. Its [native persistence differential](changes/2026-12-21-listend-live-segments.md)
 runs against local emulators only. The [shared producer fence and Home receipts](changes/2026-12-21-listend-live-fence.md)
-cover explicitly marked replay rows. No serving route enrolls them.
+cover explicitly marked replay rows. The [loopback session harness](changes/2026-12-21-listend-live-orchestration.md)
+exercises the mobile handler through disconnect and drain. No serving route enrolls these rows.
 
 ## Windowed live transcription deadlines
 

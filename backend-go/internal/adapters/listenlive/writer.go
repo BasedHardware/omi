@@ -199,7 +199,7 @@ func (r *Replay) Append(ctx context.Context, id string, word soniox.Segment) (De
 	}
 	var delta Delta
 	var next proof
-	err = r.transact(ctx, func(tx *docstore.Tx, ref docstore.Ref, d row, t *transcript) error {
+	err = r.transact(ctx, nil, func(tx *docstore.Tx, ref docstore.Ref, d row, t *transcript) error {
 		var mergeErr error
 		delta, next, mergeErr = t.merge(fresh, r.tail)
 		if mergeErr != nil || len(delta.Segments) == 0 {

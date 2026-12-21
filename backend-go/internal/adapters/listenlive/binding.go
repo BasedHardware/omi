@@ -142,11 +142,24 @@ func (b Binding) validSession(s row) bool {
 
 // Bind creates or renews the Python recording_sessions lease. The conversation
 // must already exist. A competing mapping is never silently redirected.
-func (r *Replay) Bind(ctx context.Context) error { return r.transact(ctx, nil) }
+func (r *Replay) Bind(ctx context.Context) error {
+	_, err := r.Claim(ctx)
+	return err
+}
+
+// Claim reports whether any attempt reached the write boundary. A timeout
+// or retry after that point cannot safely hand authority back to a proxy.
+func (r *Replay) Claim(ctx context.Context) (attempted bool, err error) {
+	err = r.transact(ctx, &attempted, nil)
+	return attempted, err
+}
+
+// Renew cannot create, take over or revive an expired recording.
+func (r *Replay) Renew(ctx context.Context) error { return r.transact(ctx, nil, nil) }
 
 type appendFn func(*docstore.Tx, docstore.Ref, row, *transcript) error
 
-func (r *Replay) transact(ctx context.Context, apply appendFn) error {
+func (r *Replay) transact(ctx context.Context, claim *bool, apply appendFn) error {
 	b := r.b
 	return r.store.Fenced(ctx, r, b.Owner, func(tx *docstore.Tx) error {
 		if err := r.privacy(tx); err != nil {
@@ -160,15 +173,24 @@ func (r *Replay) transact(ctx context.Context, apply appendFn) error {
 		if err != nil {
 			return err
 		}
-		if !b.validPair(s, d) || !r.owns(s, apply == nil) {
+		if !b.validPair(s, d) || !r.owns(s, claim != nil) {
 			return ErrFenced
 		}
 		transcript, err := r.decode(d)
 		if err != nil {
 			return err
 		}
-		if apply == nil {
+		if claim != nil {
+			*claim = true
 			return r.bind(tx, session, conv, s, r.wall.Now().UTC())
+		}
+		if apply == nil {
+			now := r.wall.Now().UTC()
+			until, ok := s["lease_expires_at"].(time.Time)
+			if !ok || !now.Before(until) {
+				return ErrFenced
+			}
+			return r.bind(tx, session, conv, s, now)
 		}
 		return r.appendBeforeExpiry(tx, conv, s, d, transcript, apply)
 	})
