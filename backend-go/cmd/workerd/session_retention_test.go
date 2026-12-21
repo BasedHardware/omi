@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -38,6 +41,50 @@ func (f *recordFixture) setRetention(present bool, marker any) {
 	}
 	if err != nil {
 		f.t.Fatal(err)
+	}
+}
+
+func TestRetentionFencesNativeFlush(t *testing.T) {
+	p := newRetentionProbe(t)
+	ctx := t.Context()
+	p.settle()
+	if err := p.publish(); err != nil { // Bind without flushing.
+		t.Fatal(err)
+	}
+	ref := p.db.Raw.Doc("users/" + p.uid + "/conversations/recording")
+	snap, err := ref.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.operation = time.Now().UTC().Truncate(time.Microsecond)
+	if err = p.store.RecordRetention(ctx, p.uid, "recording", p.operation, snap.UpdateTime, false); err != nil {
+		t.Fatal(err)
+	}
+	// The SQL block has returned, but the marker is not yet in Firestore.
+	if err = p.publish(); !errors.Is(err, session.ErrRetained) || p.ops["record/write"] != 0 || p.state().flushed != 0 {
+		t.Fatalf("flush crossed the block: %v", err)
+	}
+	row := snap.Data()
+	row["retained_without_transcription_at"] = p.operation
+	if _, err = ref.Set(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	p.setRetention(false, nil)
+
+	// In the opposite order the operator must wait through the Firestore write.
+	checked := false
+	p.runtime.records.writer.StoredBytes = func(string, rules.AssignmentRow, rules.AssignmentWrite) int {
+		_, lockErr := p.pool.Exec(ctx, `SELECT FROM session_record_retention
+			WHERE uid=$1 AND conversation_id='recording' FOR UPDATE NOWAIT`, p.uid)
+		var pgErr *pgconn.PgError
+		if !errors.As(lockErr, &pgErr) || pgErr.Code != "55P03" {
+			t.Errorf("operator could acquire the publication lock: %v", lockErr)
+		}
+		checked = true
+		return 1
+	}
+	if err = p.publish(); err != nil || !checked || p.ops["record/write"] != 1 || p.state().flushed == 0 {
+		t.Fatalf("retry after undo: checked=%v err=%v", checked, err)
 	}
 }
 
