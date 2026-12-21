@@ -1,5 +1,5 @@
 // Package listenlive replays one live provider epoch against a local emulator.
-// The shared recording lease excludes recovery, not another live socket.
+// A per-socket token fences writers independently of the recovery lease.
 package listenlive
 
 import (
@@ -24,8 +24,10 @@ type row = map[string]any
 // Binding is the fixed recording and capture origin for one synthetic connection.
 type Binding struct {
 	Owner, Conversation, Recording, Connection string
-	Generation                                 int64
-	Origin                                     time.Time
+	// Predecessor is pinned by a trusted reconnect, never read from a client.
+	Predecessor string
+	Generation  int64
+	Origin      time.Time
 }
 
 // Replay is driven serially, in wire order. Only a committed tail retains proof.
@@ -38,21 +40,22 @@ type Replay struct {
 	current  func(time.Time) bool
 	accepted int64
 	tail     proof
+	token    string
 }
 
 // OpenReplay accepts only the explicit zero policy and a loopback demo database.
 // No production handler constructs one.
-func OpenReplay(ctx context.Context, cfg docstore.Config, b Binding, secret string, wall clock.Clock, policy soniox.Policy, current func(time.Time) bool) (*Replay, error) {
+func OpenReplay(ctx context.Context, cfg docstore.Config, b Binding, secret string, wall clock.Clock, policy soniox.Policy, current func(time.Time) bool, accounting ...docstore.Accounting) (*Replay, error) {
 	if cfg.Emulator == "" || !strings.HasPrefix(cfg.Project, "demo-") || cfg.Database != "" ||
 		b.Owner == "" || b.Conversation == "" || b.Recording == "" || b.Connection == "" || b.Generation < 0 || b.Origin.IsZero() ||
 		crypt.Check(secret) != nil || wall == nil || current == nil || !policy.Valid() || !current(wall.Now()) {
 		return nil, ErrFenced
 	}
-	store, err := docstore.Open(ctx, cfg)
+	store, err := docstore.Open(ctx, cfg, accounting...)
 	if err != nil {
 		return nil, err
 	}
-	return &Replay{b: b, store: store, codec: crypt.New(secret), wall: wall, policy: policy, current: current}, nil
+	return &Replay{b: b, token: newID(), store: store, codec: crypt.New(secret), wall: wall, policy: policy, current: current}, nil
 }
 
 // Close releases the local emulator client.
@@ -132,7 +135,7 @@ func (b Binding) validSession(s row) bool {
 	_, updated := s["updated_at"].(time.Time)
 	_, lease := s["lease_expires_at"].(time.Time)
 	_, token := s["listen_producer_token"]
-	return len(s) == 10 && created && updated && lease && !token && ok && seq >= 0 &&
+	return len(s) == 11 && created && updated && lease && !token && ok && seq >= 0 &&
 		s["schema_version"] == int64(1) && s["lifecycle_version"] == int64(1) && s["uid"] == b.Owner &&
 		s["recording_session_id"] == b.Recording && s["conversation_id"] == b.Conversation && s["lifecycle_phase"] == "in_progress"
 }
@@ -157,7 +160,7 @@ func (r *Replay) transact(ctx context.Context, apply appendFn) error {
 		if err != nil {
 			return err
 		}
-		if !b.validPair(s, d) {
+		if !b.validPair(s, d) || !r.owns(s, apply == nil) {
 			return ErrFenced
 		}
 		transcript, err := r.decode(d)
@@ -165,7 +168,7 @@ func (r *Replay) transact(ctx context.Context, apply appendFn) error {
 			return err
 		}
 		if apply == nil {
-			return b.bind(tx, session, conv, s, r.wall.Now().UTC())
+			return r.bind(tx, session, conv, s, r.wall.Now().UTC())
 		}
 		return r.appendBeforeExpiry(tx, conv, s, d, transcript, apply)
 	})
@@ -189,8 +192,26 @@ func (b Binding) validPair(session, conversation row) bool {
 	return b.supported(conversation) && (session == nil) == (conversation["external_data"] == nil) && (session == nil || b.validSession(session))
 }
 
-func (b Binding) bind(tx *docstore.Tx, session, conv docstore.Ref, s row, now time.Time) error {
-	lease := row{"lease_expires_at": now.Add(300 * time.Second), "updated_at": now}
+// An initial claim can create a binding only on a marked, unbound row.
+// A retry compares only its original predecessor or its own token. Never
+// adopt a newer incumbent during Firestore retries or on lease expiration.
+func (r *Replay) owns(session row, claim bool) bool {
+	if session == nil {
+		return claim && r.b.Predecessor == ""
+	}
+	token, ok := session["live_producer_token"].(string)
+	if !ok || len(token) != 32 || strings.ToLower(token) != token {
+		return false
+	}
+	if _, err := hex.DecodeString(token); err != nil {
+		return false
+	}
+	return token == r.token || (claim && r.b.Predecessor == token)
+}
+
+func (r *Replay) bind(tx *docstore.Tx, session, conv docstore.Ref, s row, now time.Time) error {
+	b := r.b
+	lease := row{"live_producer_token": r.token, "lease_expires_at": now.Add(300 * time.Second), "updated_at": now}
 	if s != nil {
 		return tx.Update(session, lease)
 	}

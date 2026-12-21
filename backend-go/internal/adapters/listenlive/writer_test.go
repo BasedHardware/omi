@@ -53,7 +53,7 @@ func setup(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{Bench: docstoretest.Open(t), now: &clock.Fixed{T: start}, enabled: true}
 	f.set(t, userPath, row{"data_protection_level": "enhanced", "private_cloud_sync_enabled": true})
-	f.set(t, convPath, row{"id": "c", "data_protection_level": "enhanced", "status": "in_progress", "started_at": start})
+	f.set(t, convPath, row{"live_producer_version": 1, "id": "c", "data_protection_level": "enhanced", "status": "in_progress", "started_at": start})
 	cfg := docstore.Config{Project: strings.Split(f.Raw.Doc(convPath).Path, "/")[1], Emulator: os.Getenv("FIRESTORE_EMULATOR_HOST")}
 	zero := 0
 	r, err := OpenReplay(t.Context(), cfg, Binding{Owner: "owner", Conversation: "c", Recording: "r", Connection: "conn", Origin: start}, strings.Repeat("z", 32), f.now, soniox.Policy{Mode: "replay_only", Percent: &zero, Language: "en"}, func(time.Time) bool { return f.enabled })
@@ -88,6 +88,9 @@ func TestLiveTransactionFences(t *testing.T) {
 		name, path, key string
 		value           any
 	}{
+		{"producer", sessionPath, "live_producer_token", strings.Repeat("a", 32)},
+		{"unknown", convPath, "live_producer_version", 2},
+		{"boolean", convPath, "live_producer_version", true},
 		{"owner", sessionPath, "uid", "wrong"},
 		{"session", sessionPath, "recording_session_id", "other"},
 		{"redirect", sessionPath, "conversation_id", "other"},
@@ -227,5 +230,22 @@ func TestLiveAmbiguousCommitCannotProveBehindTail(t *testing.T) {
 	if err != nil || len(tr.lines) != 2 || tr.lines[0].Text != "Hello again" ||
 		tr.lines[0].CaptureStart != nil || tr.lines[0].CaptureEnd != nil {
 		t.Fatal("stale proof bridged another speaker")
+	}
+}
+
+func TestLiveLegacyDoesNotEnroll(t *testing.T) {
+	f := setup(t)
+	conversation := f.read(t, convPath)
+	delete(conversation, "live_producer_version")
+	f.set(t, convPath, conversation)
+	before := f.read(t, sessionPath)
+	if !errors.Is(f.Bind(t.Context()), ErrFenced) {
+		t.Fatal("reclaimed an unmarked row")
+	}
+	if _, err := f.Append(t.Context(), "word", word("legacy", .2, .4)); !errors.Is(err, ErrFenced) {
+		t.Fatal("appended to an unmarked row")
+	}
+	if !sameJSON(before, f.read(t, sessionPath)) || !sameJSON(conversation, f.read(t, convPath)) {
+		t.Fatal("mutated legacy binding")
 	}
 }
