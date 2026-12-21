@@ -1,5 +1,5 @@
 // Package listenbatch resumes one already-bound mobile batch producer. It
-// never creates a conversation, admits a vendor or acknowledges audio.
+// never creates a conversation or admits a vendor.
 package listenbatch
 
 import (
@@ -24,6 +24,7 @@ type Binding struct {
 	Policy                                         rules.BatchPolicy
 	Generation                                     int64
 	Grace, Timeout                                 time.Duration
+	proof                                          *proof
 }
 
 // Producer is private to a single authenticated socket. The caller must
@@ -57,6 +58,8 @@ func (owner) Err() error       { return nil }
 type row = map[string]any
 
 type snapshot struct {
+	user                             row
+	generation                       int64
 	conversation, recording, job     docstore.Ref
 	capture, session, producer, wake row
 	zone                             *time.Location
@@ -96,6 +99,7 @@ func (s *snapshot) privacy(tx *docstore.Tx, b Binding) error {
 	if !protected(user) || user["migration_status"] != nil || user["private_cloud_sync_enabled"] != true {
 		return listen.ErrBatchFenced
 	}
+	s.user = user
 	zone, ok := user["time_zone"].(string)
 	if !ok || zone == "" || zone == "Local" {
 		return listen.ErrBatchFenced
@@ -119,8 +123,12 @@ func (s *snapshot) privacy(tx *docstore.Tx, b Binding) error {
 	if !present {
 		generation = int64(0)
 	}
-	if generation != b.Generation || !clearFields(policy, "blocked", "purging") {
+	s.generation, ok = generation.(int64)
+	if !ok || s.generation < 0 || (b.Generation >= 0 && s.generation != b.Generation) || !clearFields(policy, "blocked", "purging") {
 		return listen.ErrBatchFenced
+	}
+	if _, _, err = load(tx, false, "legal_hold_deletion_gates", b.Owner); err != nil {
+		return err
 	}
 	_, _, err = load(tx, false, "users", b.Owner, "deleted_conversations", b.Conversation)
 	return err
@@ -154,6 +162,11 @@ func (s *snapshot) read(tx *docstore.Tx, b Binding) error {
 		return err
 	}
 	s.producer = get[row](s.capture, field)
+	if b.proof != nil {
+		if err := s.revalidate(tx, b); err != nil {
+			return err
+		}
+	}
 	if !s.valid(b) {
 		return listen.ErrBatchFenced
 	}
@@ -211,14 +224,11 @@ func (p *Producer) Claim(ctx context.Context, _ listen.Session) error {
 }
 
 func (p *Producer) claim(tx *docstore.Tx, s *snapshot, now time.Time) error {
-	b, prev := p.binding, s.producer
-	end := s.speechClock()
-	boundary := get[time.Time](prev, "boundary_at")
-	if prev["phase"] != "disconnected" || prev["drained"] != true || !get[time.Time](prev, "deadline_at").After(now) ||
-		!boundary.After(now) || end.IsZero() || end.After(now) || !s.hasAudio() ||
-		!s.recordingWindow(now, end, b.Timeout, boundary) {
+	b := p.binding
+	if !s.claimable(b, now) {
 		return listen.ErrBatchFenced
 	}
+	boundary := get[time.Time](s.producer, "boundary_at")
 	lease := now.Add(300 * time.Second)
 	next := row{"version": int64(1), "token": p.token, "origin_id": b.Origin, "recording_session_id": b.Recording,
 		"phase": "active", "lease_expires_at": lease, "boundary_at": boundary, "drained": false}
@@ -226,6 +236,18 @@ func (p *Producer) claim(tx *docstore.Tx, s *snapshot, now time.Time) error {
 		return err
 	}
 	return tx.Update(s.recording, row{"lease_expires_at": lease, "listen_producer_token": p.token, "updated_at": now})
+}
+
+func (s *snapshot) claimable(b Binding, now time.Time) bool {
+	prev := s.producer
+	end := s.speechClock()
+	boundary := get[time.Time](prev, "boundary_at")
+	if prev["phase"] != "disconnected" || prev["drained"] != true || !get[time.Time](prev, "deadline_at").After(now) ||
+		!boundary.After(now) || end.IsZero() || end.After(now) || !s.hasAudio() ||
+		!s.recordingWindow(now, end, b.Timeout, boundary) {
+		return false
+	}
+	return b.proof == nil || b.proof.previous == prev["token"]
 }
 
 // Python uses the typed span even for a point stamped at creation.

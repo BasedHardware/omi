@@ -171,3 +171,5 @@ func TestBatchLongClaimPairsBeyondBinaryLimit(t *testing.T) {
 		t.Fatalf("lost long text claim: %+v %v", p.side, p.events)
 	}
 }
+
+func (*batchProbe) Events(Session) [][]byte { return nil }

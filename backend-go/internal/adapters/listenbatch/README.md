@@ -5,18 +5,44 @@ The server supplies the current policy, verified owner, privacy generation,
 source, device, recording and origin. Only a previously drained disconnect
 inside its grace window can change producer. A fresh recording, uncertain
 policy, calendar extension, migration, unowned capture or live provider
-stays on the Python path. No production factory is installed in this change.
+stays on the Python path. The factory requires independent Silero availability,
+a verified Firebase owner, a supported data plane and privacy policy,
+the shared mobile receipt rule and an explicit framed Opus handshake.
+It never creates a recording or starts streaming STT.
 
 ## Implicit state
 
 The conversation and recording session share one random producer token.
 Their Firestore transaction checks the account deletion marker, profile,
-privacy generation, tombstone, both rows and the indexed quiet check.
-At most seven reads per attempt, two writes for claim/renew, three for
-disconnect including the finalization wake. No per-frame database work.
+privacy generation, legal-hold gate, tombstone, both rows, the original
+recording pointer and the indexed quiet check. Admission reads one flag
+and up to nine owner documents. Producer checks read up to nine documents
+per attempt, with two writes for claim or renewal and three for disconnect.
+Each pack uses two route transactions (up to ten reads each), two pre-write
+checks, two post-write deletion checks (three reads each) and a final receipt
+check. The first pusher connection adds one check. At most four writes per
+pack cover reservation, regional publication, audio bounds and projection debt.
+The 20-second producer check renews every 120 seconds. Retries repeat reads.
 Claim and disconnect bracket the entire transaction with the Python Redis
 epoch protocol. Renewal changes only the lease. Redis is a hint. The
 account and recording fences are authoritative.
+
+## Original audio
+
+A socket owns a random capture root, sequence, sample clock and bounded
+pack. A pack ends at 15 seconds of PCM or 4,096 packets, an hour boundary,
+a discontinuity, a decode-state transition, a checkpoint or shutdown.
+Reserve the raw-live route before create-only media and manifest writes.
+Verify both exact generations and their plaintext digests. Keep the private
+or regional destination on retry, including after rollback. Recheck deletion
+after uploads and remove only the generation just created on a confirmed
+destructive gate or tombstone. Commit monotone audio bounds, projection
+repair and regional discovery together under the same producer token.
+
+The pusher stream must negotiate timeline v2 before conversation ID (103)
+and timestamped PCM (101). Its ACK cannot release the phone WAL. Only mapped
+original packets produce an audio receipt, after the final producer check.
+An interrupted socket leaves unacknowledged originals on the phone.
 
 ## Listen epoch writer inventory
 
@@ -27,6 +53,7 @@ entries map to these Go methods, exercised against real Redis.
 | --- | --- | --- |
 | `Claim` | `claim` / bump | New producer token, phase and boundary |
 | `Check(renew=true)` | `renew` / not_live | Lease clocks only |
+| `publish` | `note_server_batch_audio` / not_live | Audio bounds and received marker only |
 | `Disconnect` | `disconnect` / bump | Phase, deadline and drained |
 
 ## Crash and race table
@@ -51,6 +78,9 @@ reversal of an existing producer token is required.
 | A revocation during sealing prevents a drain and quiet wake change. | `TestBatchProducerRevokedDuringSeal` |
 | Overlapping writers release only their own pending token, including after cancellation. | `TestBatchEpochOverlapCancellationAndFailure` |
 | Deletion, migration, privacy generation, tombstone, device or ownership changes and missing recovery jobs refuse the claim. | `TestBatchProducerRefusesStaleAndPrivateRows` |
+| Original Opus, encrypted manifest, projection and Python wire validation agree. | `TestBatchMobileOriginalReceiptAndProjection` |
+| No ACK on incomplete objects, tombstone, privacy revocation, stale producer or pusher failure. | `TestBatchMobileNeverAcknowledgesPartialCustody` |
+| Retry obeys the reserved destination and published generations. | `TestBatchMobileRouteRetryPinsOriginalDestinationAndGenerations` |
 
 Run from backend-go with a backend Python 3.11 environment and local emulators.
 

@@ -33,6 +33,7 @@ type BatchProducer interface {
 type BatchFrame struct {
 	lep.Frame
 	Sequence, StartSample uint64
+	Received              time.Time
 	VAD                   lep.VAD
 }
 
@@ -53,6 +54,8 @@ type BatchSink interface {
 	Accept(context.Context, Session, BatchFrame) error
 	Control(context.Context, Session, []byte) error
 	Seal(context.Context, Session) (BatchSeal, error)
+	// Events transfers verified receipts to the session's sole client writer.
+	Events(Session) [][]byte
 	Abort(Session)
 }
 
@@ -165,6 +168,9 @@ func (r *batchRun) receive(ctx context.Context, msg incoming) (rules.Side, bool)
 	if err := r.accept(ctx, msg); err != nil {
 		return batchFailure(err), true
 	}
+	if !r.publish() {
+		return r.finish(ctx, retryBatch()), true
+	}
 	return rules.Side{}, false
 }
 
@@ -204,7 +210,7 @@ func (r *batchRun) accept(ctx context.Context, msg incoming) error {
 		return r.Sink.Control(call, r.session, msg.Data)
 	}
 	original := lep.Frame{RecvUnixNano: msg.at.UnixNano(), Raw: msg.Data, Claim: r.claim}
-	frame := BatchFrame{Sequence: r.frames, StartSample: r.samples, Frame: original}
+	frame := BatchFrame{Sequence: r.frames, StartSample: r.samples, Frame: original, Received: msg.at}
 	r.claim = nil
 	if len(frame.Raw) > lep.MaxTinyBytes {
 		pcm, err := r.Audio.Decoder.Decode(nil, frame.Raw)
@@ -228,6 +234,15 @@ func (r *batchRun) accept(ctx context.Context, msg incoming) error {
 	return nil
 }
 
+func (r *batchRun) publish() bool {
+	for _, event := range r.Sink.Events(r.session) {
+		if err := r.client.Send(r.session, Message{Text: true, Data: event}); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *batchRun) finish(ctx context.Context, side rules.Side) rules.Side {
 	dropped := r.wall.Now()
 	tail, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
@@ -241,6 +256,11 @@ func (r *batchRun) finish(ctx context.Context, side rules.Side) rules.Side {
 	}
 	if through.ProducerToken == "" || through.ProducerToken != r.Producer.Token(r.session) || through.Frames != r.frames || through.Samples != r.samples {
 		return retryBatch()
+	}
+	// A peer that already closed cannot receive a final event. Its WAL remains
+	// recoverable. A server restart can still send a verified tail before 1012.
+	if side.Code == 1012 {
+		r.publish()
 	}
 	if err := r.Producer.Disconnect(tail, r.session, dropped, r.terminal); err != nil {
 		return batchFailure(err)

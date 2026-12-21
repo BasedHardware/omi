@@ -44,8 +44,7 @@ type vadModel interface {
 
 type server struct {
 	directPercent float64
-	// Intentionally uninstalled until the original-frame archive, policy
-	// resolver and pusher projection are available together.
+	// Installed only when custody, policy and pusher are configured together.
 	prepareBatch   batchFactory
 	upstream       url.URL
 	percent        float64

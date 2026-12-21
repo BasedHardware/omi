@@ -40,7 +40,7 @@ func directQuery(r *http.Request) (rules.Query, bool) {
 			return q, false
 		}
 		switch key {
-		case "language", "sample_rate", "codec", "channels", "source", "client_conversation_id", "uid",
+		case "stt_service", "vad_gate", "language", "sample_rate", "codec", "channels", "source", "client_conversation_id", "uid",
 			"include_speech_profile", "conversation_timeout", "speaker_auto_assign", "create_speakers", "audio_custody", "capture_receipts":
 		default:
 			return q, false
