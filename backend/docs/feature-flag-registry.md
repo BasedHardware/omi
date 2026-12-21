@@ -685,6 +685,10 @@ and an explicit empty literal renders as `''`.
 | `EXPLICIT_CALENDAR_REQUEST_KEEP` | Default on; preserve direct put-on-calendar and add-content-to-calendar requests through short-clip and relevance thinning | backend | env | open | — | — | — | — | keep | keep | — | quality-lead |
 | `FAIR_USE_KILL_SWITCH` | Emergency stop for fair-use enforcement | backend | env | inverted | — | false (backend-listen (chart)) | false (backend-listen (chart)) | — | keep | keep | — | unowned |
 | `FAIR_USE_THROTTLE_DECAY_ENABLED` | Decay expired throttle and quiet warnings on read; set off to restore restrict-only decay | backend | env | open | — | — | — | — | keep | keep | — | backend |
+| `FIRESTORE_READ_LEVERS.conversation_day_list_cursor` | Default on. Resume mobile day pages with a keyset cursor and an offset fallback. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
+| `FIRESTORE_READ_LEVERS.conversation_reconcile_snapshot_reuse` | Default on. Reuse linked recording snapshots from the same live pending scan. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
+| `FIRESTORE_READ_LEVERS.sync_status_transaction_reads` | Default on. Share user snapshots within a single status transaction attempt. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
+| `FIRESTORE_READ_LEVERS.sync_upload_transaction_reads` | Default on. Share user snapshots within a single upload transaction attempt. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
 | `FIRESTORE_WRITE_PROBE_ENABLED` | Default on; count committed Firestore writes by collection, op, caller and origin at the GAPIC Commit/BatchWrite boundary | backend | env | open | — | — | — | — | keep | keep | — | fswrites |
 | `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED` | Code default on; production on for backend-integration, backend-sync, the main app server and the GKE listen server (SCA-4790 PR1), off elsewhere: a new paid subscription's first-week conversation keeps its first-summary obligation until its stored window ends instead of the 72-hour park or the 30-minute fresh demotion | backend | env | open | — | — | true (backend-listen (chart)); {value: 'false', category: ops_kill} (cloud_run/backend-sync-backfill, desktop-backend, job/day3-reengagement-email-job, job/frame-request-retention-job, job/notifications-job, job/x-connector-sync-job); {value: 'true', category: ops_kill} (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync) | — | keep | keep | — | churn |
 | `FSR_KG_CITATION_INDEX` | Default on; query native reverse citations for KG node pruning; off restores the node scan | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
@@ -1776,6 +1780,10 @@ their code default (`fail` tells you which way a missing value resolves).
 - `EXPLICIT_CALENDAR_REQUEST_KEEP` — Default on; preserve direct put-on-calendar and add-content-to-calendar requests through short-clip and relevance thinning (fail: open)
 - `FAIR_USE_THROTTLE_DECAY_ENABLED` — Decay expired throttle and quiet warnings on read; set off to restore restrict-only decay (fail: open)
 - `FIRESTORE_CACHE_ENABLED` — Enable Firestore response cache (fail: closed)
+- `FIRESTORE_READ_LEVERS.conversation_day_list_cursor` — Default on. Resume mobile day pages with a keyset cursor and an offset fallback. (fail: open)
+- `FIRESTORE_READ_LEVERS.conversation_reconcile_snapshot_reuse` — Default on. Reuse linked recording snapshots from the same live pending scan. (fail: open)
+- `FIRESTORE_READ_LEVERS.sync_status_transaction_reads` — Default on. Share user snapshots within a single status transaction attempt. (fail: open)
+- `FIRESTORE_READ_LEVERS.sync_upload_transaction_reads` — Default on. Share user snapshots within a single upload transaction attempt. (fail: open)
 - `FIRESTORE_WRITE_PROBE_ENABLED` — Default on; count committed Firestore writes by collection, op, caller and origin at the GAPIC Commit/BatchWrite boundary (fail: open)
 - `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_UID_SHA256S` — Default empty. Digest cohort for continued keyed iOS and macOS from-segments processing in shadow mode. (fail: closed)
 - `FSR_KG_CITATION_INDEX` — Default on; query native reverse citations for KG node pruning; off restores the node scan (fail: open)
