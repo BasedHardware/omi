@@ -1121,14 +1121,21 @@ lifecycle:
       command: ["sh", "-c", "curl -sf -m 300 -X POST 'http://127.0.0.1:8080/__internal/drain?wait=true' || sleep 15"]
 
 # Additional volumes on the output Deployment definition.
-volumes: []
+volumes:
+  - name: pushd-route
+    configMap:
+      name: prod-omi-pushd-route
+      optional: true
 # - name: foo
 #   secret:
 #     secretName: mysecret
 #     optional: false
 
 # Additional volumeMounts on the output Deployment definition.
-volumeMounts: []
+volumeMounts:
+  - name: pushd-route
+    mountPath: /var/run/omi-pushd
+    readOnly: true
 # - name: foo
 #   mountPath: "/etc/foo"
 #   readOnly: true
