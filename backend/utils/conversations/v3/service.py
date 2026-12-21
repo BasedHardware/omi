@@ -52,6 +52,7 @@ from config.conversations_v3 import (
     max_window_seconds,
     settle_older_enabled,
     settle_on_landing_enabled,
+    wake_coalesce_cohort,
     size_quarantine_enabled,
     size_quarantine_filters,
     stretch_cohesion_enabled,
@@ -72,6 +73,7 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from utils.conversations.v3 import adoption, silent_finish
 from utils.conversations.v3 import (
     card_trace,
+    wake_attribution,
     Conflict,
     SiblingReads,
     UnlockedPage,
@@ -2252,6 +2254,8 @@ async def reconcile(
                 await run_blocking(db_executor, rederive_store.drop_unwritten_priors, uid, run_id, priors)
             raise
         pass_timing.mark('commit')
+        if not derive and not on_open:
+            metrics.safe_metric(lambda: _observe_first_locks(rows, existing, datetime.now(timezone.utc)))
         if not derive and continuity:
             applied_cuts = [group['applied_manual_cut'] for group in groups if 'applied_manual_cut' in group]
             if applied_cuts:
@@ -2451,6 +2455,18 @@ async def _maybe_publish_live_title(uid, key, token, row):
                 component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded'
             )
         )
+
+
+def _observe_first_locks(rows, existing, committed_at):
+    # C1 hashes source recordings. A derived window can span several sources. Never
+    # assign a mixed window to one arm or count a replay of an already locked row.
+    for row in rows:
+        prior = existing.get(row['id'])
+        if row.get('backfilled') or planner.is_unlocked(row) or (prior and not planner.is_unlocked(prior)):
+            continue
+        cohorts = {wake_coalesce_cohort(cid) for cid in row.get('v3_recording_ids') or ()}
+        if len(cohorts) == 1 and None not in cohorts:
+            wake_attribution.first_lock(cohorts.pop(), row.get('finished_at'), committed_at)
 
 
 def _observe_settled_speech_gaps(groups, rows, existing, recordings, *, continuity):
