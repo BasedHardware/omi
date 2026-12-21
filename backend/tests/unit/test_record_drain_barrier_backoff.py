@@ -55,22 +55,9 @@ def test_open_barrier_backs_off_by_age(drained, enqueued_ago, delay):
 
 
 @pytest.mark.parametrize('age,delay', [(0, 60), (599, 60), (600, 300), (3599, 300), (3600, 900), (9e6, 900)])
-def test_failure_retry_delay_steps_are_capped_at_fifteen_minutes_with_aged_backoff_off(monkeypatch, age, delay):
+def test_failure_retry_delay_steps_are_capped_at_fifteen_minutes(age, delay):
     from config.record_drain import failure_retry_delay
 
-    monkeypatch.setenv('RECORD_DRAIN_AGED_FAILURE_BACKOFF', 'off')
-    assert failure_retry_delay(age) == delay
-
-
-@pytest.mark.parametrize(
-    'age,delay',
-    [(0, 60), (599, 60), (600, 300), (3599, 300), (3600, 900), (86399, 900), (86400, 3600), (604799, 3600)]
-    + [(604800, 21600), (9e6, 21600)],
-)
-def test_aged_failure_retry_delay_backs_off_to_six_hours(monkeypatch, age, delay):
-    from config.record_drain import failure_retry_delay
-
-    monkeypatch.delenv('RECORD_DRAIN_AGED_FAILURE_BACKOFF', raising=False)
     assert failure_retry_delay(age) == delay
 
 
@@ -113,18 +100,13 @@ async def test_late_audio_without_seal_wake_retries_after_five_minutes(monkeypat
     assert store.rows['jobs', 's']['state'] == 'ready'
 
 
-@pytest.mark.parametrize(
-    'enqueued_ago,delay,aged',
-    [(30, 60, 'on'), (1800, 300, 'on'), (3 * 3600, 900, 'on'), (2 * 86400, 3600, 'on'), (2 * 86400, 900, 'off')]
-    + [(8 * 86400, 21600, 'on'), (8 * 86400, 900, 'off')],
-)
+@pytest.mark.parametrize('enqueued_ago,delay', [(30, 60), (1800, 300), (3 * 3600, 900), (2 * 86400, 900)])
 @pytest.mark.parametrize(
     'reason',
     ['retained capture not durable yet', NOT_READY, 'retained capture finish missing', 'invalid retained audio size'],
 )
-def test_not_ready_and_deterministic_refusals_back_off_by_age(drained, monkeypatch, enqueued_ago, delay, aged, reason):
+def test_not_ready_and_deterministic_refusals_back_off_by_age(drained, enqueued_ago, delay, reason):
     run, _ = drained
-    monkeypatch.setenv('RECORD_DRAIN_AGED_FAILURE_BACKOFF', aged)
     assert run(100000.0 - enqueued_ago, ValueError(reason)) == delay
 
 
@@ -250,7 +232,7 @@ def test_failure_kill_switch_restores_the_flat_retry(drained):
     # The two switches are independent in both directions.
     assert run(100000.0 - 2 * 86400, ValueError(live.BARRIER_NOT_CLOSED), failure_env='off') == 3600
     assert run(100000.0 - 2 * 86400, ValueError(live.BARRIER_NOT_CLOSED), env='off') == 60
-    assert run(100000.0 - 2 * 86400, ValueError(NOT_READY), env='off') == 3600
+    assert run(100000.0 - 2 * 86400, ValueError(NOT_READY), env='off') == 900
 
 
 def test_successful_admission_is_not_deferred_by_the_failure_backoff(drained, monkeypatch):
@@ -337,3 +319,43 @@ def test_inventory_backoff_excludes_transient_and_unrelated_timeouts(drained):
     assert run(0, TimeoutError('deadline exceeded'), stage='discovery') == 60
     assert run(0, TimeoutError('speaker audio listing budget exhausted'), stage='staging') == 60
     assert run(0, TimeoutError('batch artifact upload deadline exceeded'), stage='partial') == 60
+
+
+async def test_aged_row_counts_unchanged_tail_refusals_and_keeps_the_fifteen_minute_fallback(monkeypatch):
+    """SCA-6215: an 8-day-old row with no seal wake still retries every 15 min, whatever it refuses."""
+    from utils.batch_pipeline import live
+
+    monkeypatch.setenv('RECORD_DRAIN_CONCURRENCY', '1')
+    monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
+    now = 100 * 86400.0
+    monkeypatch.setattr(live.time, 'time', lambda: now)
+    store = MemoryStore()
+    store.rows['jobs', 's'] = {
+        'owner_id': 'synthetic-owner',
+        'segment_id': 's',
+        'state': 'record_pending',
+        'available_at': 0,
+        'enqueued_at': now - 8 * 86400,
+    }
+    errors = []
+
+    async def admission(store, pending):
+        raise errors.pop(0)
+
+    monkeypatch.setattr(live, 'admit_recording', admission)
+    # First failure of an aged row: non-tail refusal, then a first tail refusal.
+    for error, refusals in [
+        (ValueError('retained capture not durable yet'), None),
+        (live._tail_refusal('a'), 1),
+        (live._tail_refusal('a'), 2),
+        (live._tail_refusal('a'), 3),
+        (live._tail_refusal('b'), 1),  # Changed inputs restart the count.
+        (ValueError('retained capture not durable yet'), None),  # Any other outcome resets it.
+    ]:
+        errors.append(error)
+        await live.drain_recordings(store)
+        assert not errors
+        row = store.rows['jobs', 's']
+        assert row['available_at'] - now == 900
+        assert row.get('record_tail_refusals') == refusals
+        now += 900
