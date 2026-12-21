@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GET as searchApps } from '../src/app/api/apps/search/route';
 import { GET as proxy } from '../src/app/api/proxy/[...path]/route';
+import { GET as root } from '../src/app/route';
 import { GET as robots } from '../src/app/robots.txt/route';
 import {
   BUN_REQUEST_TIMEOUT_SECONDS,
@@ -10,6 +11,12 @@ import {
 } from './copy-moonshine-assets';
 
 describe('Moonshine web routes', () => {
+  test('keeps the public login redirect relative behind TLS termination', () => {
+    const response = root(new Request('http://internal:8080/?source=test'));
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('/login');
+  });
+
   test('returns an empty result for a blank app search', async () => {
     const response = await searchApps(new Request('http://localhost/api/apps/search?q='));
     expect(response.status).toBe(200);
