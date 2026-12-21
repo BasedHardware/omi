@@ -131,8 +131,9 @@ name, two successful Redis misses (preferred app and meeting mapping), and
 empty meeting, integration, screen activity, speaker, task and vocabulary collections. Unsupported unpaid
 work returns its original wake. An absent photo marker needs an additional
 empty photo query. A reserved operation checks the gateway before resolving
-mutable prompt preferences. A cache miss requires the original digest and
-fresh authorization. Temporary lookup errors retry that same operation. Neither Firebase nor Redis runs inside a
+mutable prompt preferences or billing. Cloud consent, privacy, BYOK, source
+and owner checks still precede lookup. A cache miss requires the original
+digest and fresh authorization. Publication always rechecks funding. Temporary lookup errors retry that same operation. Neither Firebase nor Redis runs inside a
 Firestore transaction. Those services cannot share a snapshot with Firestore.
 
 `TestBatchAuthorities` checks normalized prompt bytes against the HTTP oracle

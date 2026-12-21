@@ -204,7 +204,7 @@ func runBatchProof(t *testing.T, name string) {
 	if _, err := source.Set(ctx, seed); err != nil {
 		t.Fatal(err)
 	}
-	p := &batchProof{lost: name == "lost" || name == "authority_cached", transient: name == "authority_transient", start: now.Add(-time.Minute)}
+	p := &batchProof{lost: name == "lost" || strings.HasPrefix(name, "authority_cached"), transient: name == "authority_transient", start: now.Add(-time.Minute)}
 	p.fixture = "python"
 	if name == "authority_substantial" {
 		p.fixture = "substantial"
@@ -256,6 +256,17 @@ func runBatchProof(t *testing.T, name string) {
 		}
 	case "rollback":
 		runtime.nativeSummary.basisPoints = 0
+	case "authority_cached_renewal", "authority_cached_consent":
+		p.race = func() {
+			if name == "authority_cached_renewal" {
+				account["stripe_renewal_state"] = map[string]any{"cancel_at_period_end": true}
+			} else {
+				account["private_cloud_sync_enabled"] = false
+			}
+			if _, updateErr := db.Raw.Doc("users/"+s.UID).Set(ctx, account); updateErr != nil {
+				t.Error(updateErr)
+			}
+		}
 	case "authority_cached":
 		p.race = func() {
 			if _, meetingErr := db.Raw.Doc("users/"+s.UID+"/meetings/new").Set(ctx, map[string]any{"id": "new"}); meetingErr != nil {
@@ -349,7 +360,10 @@ func runBatchProof(t *testing.T, name string) {
 		}
 		return
 	}
-	if name == "edit" || name == "privacy" {
+	if name == "authority_cached_renewal" && p.gets.Load() == 0 || name == "authority_cached_consent" && p.gets.Load() != 0 {
+		t.Fatal("keyed lookup must precede billing but follow cloud consent")
+	}
+	if name == "edit" || name == "privacy" || name == "authority_cached_renewal" || name == "authority_cached_consent" {
 		if result.State != queue.StateParked || receipt.Data()["go_batch_notes_key"] != p.key.Load() {
 			t.Fatal("reserved operation needs a keyed redrive")
 		}

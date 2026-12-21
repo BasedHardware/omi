@@ -78,7 +78,9 @@ func readBatchAuthority(tx *docstore.Tx, ref finalization.Ref, w finalization.Ba
 	if err != nil {
 		return b, err
 	}
-	if !batchFunded(b.user, now) {
+	// A reserved GET cannot spend. Keep privacy, consent and BYOK in front
+	// of it, but defer billing to the miss and the publication path.
+	if !batchCloudAllowed(b.user) || !b.reserved(w) && !batchFunded(b.user, now) {
 		return b, errPythonProfile
 	}
 	deleted, err := conversationTombstoned(tx, ref)
@@ -95,6 +97,9 @@ func readBatchSnapshot(tx *docstore.Tx, ref finalization.Ref, w finalization.Bat
 	b, err := readBatchAuthority(tx, ref, w, now, admit)
 	if err != nil {
 		return b, err
+	}
+	if b.reserved(w) && !batchFunded(b.user, now) {
+		return b, finalization.ErrSourceChanged
 	}
 	return b.loadSource(tx, ref)
 }

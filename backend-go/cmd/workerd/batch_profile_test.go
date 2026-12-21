@@ -24,7 +24,7 @@ import (
 )
 
 func TestBatchAuthorities(t *testing.T) {
-	for _, test := range []string{"paid", "substantial", "transient", "cached", "photo", "bad_photo_flag", "correction", "assigned", "basic", "bad_limits", "bad_provider", "manual", "uncertain", "trial", "renewal", "custom", "mapping", "auth", "no_identity", "revoked_consent", "revoked_byok", "revoked_funding", "revoked_timezone", "revoked_name", "preclaim_consent", "disabled", "mismatch", "consent", "missing", "plus", "expired", "promo", "ambiguous", "held", "people", "action_items", "dream_vocabulary", "integrations", "screen_activity", "meetings", "language", "calendar", "unknown_speaker", "policy"} {
+	for _, test := range []string{"paid", "substantial", "transient", "cached", "cached_renewal", "cached_consent", "photo", "bad_photo_flag", "correction", "assigned", "basic", "bad_limits", "bad_provider", "manual", "uncertain", "trial", "renewal", "custom", "mapping", "auth", "no_identity", "revoked_consent", "revoked_byok", "revoked_funding", "revoked_timezone", "revoked_name", "preclaim_consent", "disabled", "mismatch", "consent", "missing", "plus", "expired", "promo", "ambiguous", "held", "people", "action_items", "dream_vocabulary", "integrations", "screen_activity", "meetings", "language", "calendar", "unknown_speaker", "policy"} {
 		t.Run(test, func(t *testing.T) { runBatchProof(t, "authority_"+test) })
 	}
 }
@@ -98,7 +98,7 @@ func seedBatchAuthority(t *testing.T, name string, db docstoretest.Bench, s sess
 		projectedBatch(t, name, source, segment)
 	}
 	switch name {
-	case "authority_paid", "authority_substantial", "authority_transient", "authority_cached":
+	case "authority_paid", "authority_substantial", "authority_transient", "authority_cached", "authority_cached_renewal", "authority_cached_consent":
 		return false
 	}
 	return strings.HasPrefix(name, "authority_") && !strings.HasPrefix(name, "authority_revoked_")
@@ -183,7 +183,7 @@ func testBatchAuthorities(t *testing.T, name string, s session.Session, db docst
 			uid = "different-owner"
 		}
 		call := calls.Add(1)
-		if name == "authority_cached" && call > 2 {
+		if strings.HasPrefix(name, "authority_cached") && call > 2 {
 			t.Error("cached result repeated an external profile lookup")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return

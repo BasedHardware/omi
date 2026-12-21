@@ -11,12 +11,16 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
+// Permission to read a bound result is separate from permission to spend.
+func batchCloudAllowed(user document) bool {
+	return user["private_cloud_sync_enabled"] == true && user["data_protection_level"] == "standard" && user["byok"] == nil
+}
+
 // Python's _funding_facts returns paid before loading usage or support
 // credits ONLY for a plan with an unlimited transcription allocation.
 // Leave finite plans, promotions, grace, trial and backlog consent to Python.
 func batchFunded(user document, now time.Time) bool {
-	if user["private_cloud_sync_enabled"] != true || user["data_protection_level"] != "standard" ||
-		user["byok"] != nil || user["subscription_promo"] != nil || user["stripe_renewal_state"] != nil {
+	if !batchCloudAllowed(user) || user["subscription_promo"] != nil || user["stripe_renewal_state"] != nil {
 		return false
 	}
 	// Validate all stored metadata just as Python's strict Subscription
@@ -131,6 +135,9 @@ func (b batchSnapshot) resolveTurn(ctx context.Context, g queue.Guarded, in fina
 		}
 		if !errors.Is(err, finalization.ErrCompletionAbsent) {
 			return "", "", err
+		}
+		if !batchFunded(b.user, now) {
+			return "", "", finalization.ErrSourceChanged
 		}
 	}
 	owner, err := resolve(ctx, g, in.Ref)
