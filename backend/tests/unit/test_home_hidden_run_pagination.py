@@ -875,7 +875,7 @@ def test_discarded_first_row_preparation_failure_retries_same_offset(monkeypatch
 
 
 def test_day_cursor_resume_reads_current_rows_and_has_an_independent_kill_switch(monkeypatch, routes):
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100,"conversation_day_list_cursor":100}')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
     data, expected = owner(before=12, hidden=0, after=0)
     # All rows tie on the date key. Firestore resolves the tie using document ID.
     for row in data:
@@ -903,7 +903,7 @@ def test_day_cursor_resume_reads_current_rows_and_has_an_independent_kill_switch
     refreshed, _ = call_route(routes, **params)
     assert refreshed[0]['id'] == '099'
 
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100,"conversation_day_list_cursor":0}')
     fallback_query = CountingQuery(data)
     monkeypatch.setattr(db, 'db', fallback_query)
     _, response = call_route(routes, **params, cursor=cursor, offset=3)

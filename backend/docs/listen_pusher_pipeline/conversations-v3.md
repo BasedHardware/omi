@@ -4,7 +4,7 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outl
 
 ## Day pagination and reconcile reads
 
-Two Python `FIRESTORE_READ_LEVERS` keys default to 0. With `conversation_day_list_cursor` enabled, the day list echoes the client's `X-Omi-Day-Cursor: 1` header. Only then may the app resume with `X-Omi-Next-Cursor`. It also sends the cumulative storage offset for fallback. If the day switch is off, the route ignores cursors from this opt-in client. Home keeps its existing cursor policy.
+Both Python `FIRESTORE_READ_LEVERS` keys default to 100. Set either key to 0 to restore its previous read path. With `conversation_day_list_cursor` enabled, the day list echoes the client's `X-Omi-Day-Cursor: 1` header. Only then may the app resume with `X-Omi-Next-Cursor`. It also sends the cumulative storage offset for fallback. If the day switch is off, the route ignores cursors from this opt-in client. Home keeps its existing cursor policy.
 
 With `conversation_reconcile_snapshot_reuse` enabled, the first live reconcile load under `lean_builder_pass` can use full pending scan snapshots for linked sources. Retries read fresh documents. Commit still validates the lease, source revisions and tombstones. [Rollout and checks](changes/2026-12-19-firestore-origin-reads.md).
 

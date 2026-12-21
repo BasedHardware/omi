@@ -1956,11 +1956,11 @@ def test_reconcile_reuses_full_lookahead_snapshot_as_linked_source(monkeypatch, 
     monkeypatch.setattr(MemoryQuery, 'get', count)
     scope = bind_read_scope({'type': 'http', 'route': SimpleNamespace(path='/v1/conversations-v3/reconcile')})
     try:
-        monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+        monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_reconcile_snapshot_reuse":0}')
         before = load()
         legacy_reads = len(point_reads)
         point_reads.clear()
-        monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_reconcile_snapshot_reuse":100}')
+        monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
         after = load()
         assert after == before
         assert 'q' in after[0]

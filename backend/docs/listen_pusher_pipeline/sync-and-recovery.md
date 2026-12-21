@@ -51,7 +51,7 @@ checks remain authoritative for already claimed audio. See
 
 ## Sync storage round trips
 
-The Python `FIRESTORE_READ_LEVERS` keys `sync_upload_transaction_reads` and `sync_status_transaction_reads` default to 0.
+The Python `FIRESTORE_READ_LEVERS` keys `sync_upload_transaction_reads` and `sync_status_transaction_reads` default to 100. Set either key to 0 to restore fresh reads for that route.
 At 100 with privacy shadow checks off, each batch transaction attempt shares full snapshots under `users/`.
 Retries, authority tokens and account deletion markers always use fresh reads.
 

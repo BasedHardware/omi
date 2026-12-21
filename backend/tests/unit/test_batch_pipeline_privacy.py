@@ -398,12 +398,15 @@ def test_sync_store_reuses_only_the_current_transaction_snapshots(monkeypatch, t
 
     scope = bind_read_scope({'type': 'http', 'route': SimpleNamespace(path=target)})
     try:
-        monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
-        assert batch_store.run(body) == 0
-        assert reads[conversation] == 3 and reads[tombstone] == 2
+        # Each privacy check reads afresh when killed. Shadow also reads an independent candidate.
+        for overrides, expected in (({lever: 0}, (3, 2)), ({'privacy_checks_shadow': 100}, (5, 4))):
+            reads.clear()
+            monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps(overrides))
+            assert batch_store.run(body) == 0
+            assert (reads[conversation], reads[tombstone]) == expected
 
         reads.clear()
-        monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({lever: 100}))
+        monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
         assert batch_store.run(body) == 0
         assert reads[conversation] == reads[tombstone] == 1
         assert reads[f'batch_pipeline_privacy/{privacy_owner_key(uid)}'] == 2
