@@ -540,15 +540,19 @@ With settlement enabled and the same lease, deterministic retained-capture
 refusals become `dead` with `dead_letter_reason=record_admission_refused`.
 Strict raw refusals qualify only after 24 hours from enqueue. While still
 pending, refusals in `config/record_drain.py:FAILURE_BACKOFF_REASONS` back
-off by age (60 s under 10 min, 300 s to 1 h, then 900 s). RECORD_READ_CUT_ENABLED
+off by age (60 s under 10 min, 300 s to 1 h, 900 s to 1 day, 3600 s to 7 days,
+then 21600 s; SCA-6215: aged retries re-downloaded Coldline audio every 15 min).
+`RECORD_DRAIN_AGED_FAILURE_BACKOFF=false/0/off/no` restores the 900 s cap past
+1 h. RECORD_READ_CUT_ENABLED
 (default on) leaves this schedule unchanged. For fixed raw slices the maximum
 listed end plus rounding slack may prove a short tail before download. It
 never proves admission. Set the switch off to restore the full walk and
 empty-teardown inventory logging. Transient store, staging,
 attest and partial failures, and any other text, keep the flat 60 s. A due-now
-seal wake still wins; a late tail without one waits at most 15 min. Kill switch:
+seal wake still wins; a late tail without one waits at most 15 min within the
+first day, 1 h within a week, then 6 h. Kill switch:
 `RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no` restores 60 s for new defers;
-`available_at` values already written stay at most 15 min out and are not
+`available_at` values already written stay at most 6 h out and are not
 rewritten. Privacy blocks keep their original defer behavior. No new
 loop, query, conversation/custody mutation or provider call is added to defer.
 

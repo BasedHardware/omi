@@ -55,9 +55,22 @@ def test_open_barrier_backs_off_by_age(drained, enqueued_ago, delay):
 
 
 @pytest.mark.parametrize('age,delay', [(0, 60), (599, 60), (600, 300), (3599, 300), (3600, 900), (9e6, 900)])
-def test_failure_retry_delay_steps_are_capped_at_fifteen_minutes(age, delay):
+def test_failure_retry_delay_steps_are_capped_at_fifteen_minutes_with_aged_backoff_off(monkeypatch, age, delay):
     from config.record_drain import failure_retry_delay
 
+    monkeypatch.setenv('RECORD_DRAIN_AGED_FAILURE_BACKOFF', 'off')
+    assert failure_retry_delay(age) == delay
+
+
+@pytest.mark.parametrize(
+    'age,delay',
+    [(0, 60), (599, 60), (600, 300), (3599, 300), (3600, 900), (86399, 900), (86400, 3600), (604799, 3600)]
+    + [(604800, 21600), (9e6, 21600)],
+)
+def test_aged_failure_retry_delay_backs_off_to_six_hours(monkeypatch, age, delay):
+    from config.record_drain import failure_retry_delay
+
+    monkeypatch.delenv('RECORD_DRAIN_AGED_FAILURE_BACKOFF', raising=False)
     assert failure_retry_delay(age) == delay
 
 
@@ -100,13 +113,18 @@ async def test_late_audio_without_seal_wake_retries_after_five_minutes(monkeypat
     assert store.rows['jobs', 's']['state'] == 'ready'
 
 
-@pytest.mark.parametrize('enqueued_ago,delay', [(30, 60), (1800, 300), (3 * 3600, 900), (2 * 86400, 900)])
+@pytest.mark.parametrize(
+    'enqueued_ago,delay,aged',
+    [(30, 60, 'on'), (1800, 300, 'on'), (3 * 3600, 900, 'on'), (2 * 86400, 3600, 'on'), (2 * 86400, 900, 'off')]
+    + [(8 * 86400, 21600, 'on'), (8 * 86400, 900, 'off')],
+)
 @pytest.mark.parametrize(
     'reason',
     ['retained capture not durable yet', NOT_READY, 'retained capture finish missing', 'invalid retained audio size'],
 )
-def test_not_ready_and_deterministic_refusals_back_off_by_age(drained, enqueued_ago, delay, reason):
+def test_not_ready_and_deterministic_refusals_back_off_by_age(drained, monkeypatch, enqueued_ago, delay, aged, reason):
     run, _ = drained
+    monkeypatch.setenv('RECORD_DRAIN_AGED_FAILURE_BACKOFF', aged)
     assert run(100000.0 - enqueued_ago, ValueError(reason)) == delay
 
 
@@ -232,7 +250,7 @@ def test_failure_kill_switch_restores_the_flat_retry(drained):
     # The two switches are independent in both directions.
     assert run(100000.0 - 2 * 86400, ValueError(live.BARRIER_NOT_CLOSED), failure_env='off') == 3600
     assert run(100000.0 - 2 * 86400, ValueError(live.BARRIER_NOT_CLOSED), env='off') == 60
-    assert run(100000.0 - 2 * 86400, ValueError(NOT_READY), env='off') == 900
+    assert run(100000.0 - 2 * 86400, ValueError(NOT_READY), env='off') == 3600
 
 
 def test_successful_admission_is_not_deferred_by_the_failure_backoff(drained, monkeypatch):

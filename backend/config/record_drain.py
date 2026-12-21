@@ -160,6 +160,13 @@ def deterministic_record_admission_refusal(message: str, age_seconds: float) -> 
 
 FAILURE_RETRY_STEPS = ((600, 60), (3600, 300))
 FAILURE_RETRY_MAX_SECONDS = 900
+# A row still refused after a day keeps refusing: each attempt re-lists the
+# conversation and re-downloads every retained unit, and a capture over 30 days
+# old is Coldline, billed per GB retrieved. At the 15 min cap, aged
+# tail-not-durable rows drove ~280k Coldline GETs/day (2026-12-21, SCA-6215).
+# Rows stay record_pending (never dead-lettered) and a seal wake still wins.
+AGED_FAILURE_RETRY_STEPS = FAILURE_RETRY_STEPS + ((86400, FAILURE_RETRY_MAX_SECONDS), (604800, 3600))
+AGED_FAILURE_RETRY_MAX_SECONDS = 21600
 
 
 def failure_backs_off(error: BaseException) -> bool:
@@ -172,8 +179,15 @@ def record_drain_failure_backoff_enabled() -> bool:
     return default_on('RECORD_DRAIN_FAILURE_BACKOFF')
 
 
+def record_drain_aged_failure_backoff_enabled() -> bool:
+    """Kill switch: RECORD_DRAIN_AGED_FAILURE_BACKOFF=false/0/off/no restores the 15 min cap for aged rows."""
+    return default_on('RECORD_DRAIN_AGED_FAILURE_BACKOFF')
+
+
 def failure_retry_delay(age_seconds: float) -> int:
     """Retry delay for a row whose admission failed, by its record_pending age."""
+    if record_drain_aged_failure_backoff_enabled():
+        return _retry_delay(AGED_FAILURE_RETRY_STEPS, AGED_FAILURE_RETRY_MAX_SECONDS, age_seconds)
     return _retry_delay(FAILURE_RETRY_STEPS, FAILURE_RETRY_MAX_SECONDS, age_seconds)
 
 
