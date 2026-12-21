@@ -173,7 +173,10 @@ def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weig
     assert expected == {**upload, "allowlist": [*upload["allowlist"], "mcp-hosted"]}
     held = wave_plan.values("held-manifest")
     assert held == {**expected, "allowlist": [*expected["allowlist"], "synchttp-held-manifest"]}
-    assert wave_plan.values("mcp-read-post") == held
+    post = wave_plan.values("mcp-read-post")
+    cursor = {"name": "MEMORY_V3_CURSOR_SECRET", "secret": "prod-omi-backend-secrets", "key": "MEMORY_V3_CURSOR_SECRET"}
+    assert post["secretEnv"].count(cursor) == 1
+    assert {**post, "secretEnv": [e for e in post["secretEnv"] if e != cursor]} == held
     expected = held
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected

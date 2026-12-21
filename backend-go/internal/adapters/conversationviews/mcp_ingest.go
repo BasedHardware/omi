@@ -29,12 +29,8 @@ func (s *Store) mcpIngest(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery
 	}
 	pos := ingestPosition{V: 1, Started: q.Now.UTC()}
 	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(mcpCardMask), Orders: []docstore.ScanOrder{{Field: "arrival_at"}}, Filters: []docstore.Filter{{Field: "arrival_at", Operator: ">=", Value: *q.Ingested}}, Limit: 250}
-	if q.Cursor != "" {
-		raw, e := s.codec.MCPCursor(q.Cursor, nil, aad)
-		if e != nil || json.Unmarshal(raw, &pos) != nil || !pos.valid() {
-			return nil, mcpoauth.ReadError(400, "Invalid ingest cursor.")
-		}
-		scan.After, scan.AfterPath = []any{pos.Stamp}, "users/"+uid+"/conversations/"+pos.ID
+	if err = s.startIngest(&scan, &pos, q.Cursor, uid, aad); err != nil {
+		return nil, err
 	}
 	var out mcpDoc
 	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
@@ -70,14 +66,14 @@ func (s *Store) mcpIngest(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery
 }
 
 func ingestAudience(uid string, q mcpoauth.ReadQuery) ([]byte, error) {
-	filters := mcpDoc{"ingested_since": mcpStamp(*q.Ingested, time.UTC)}
+	filters := mcpDoc{"ingested_since": q.IngestedWire}
 	if !q.Hidden {
 		filters["shown_only"] = true
 	}
 	if q.Kind != "" {
 		filters["kind"] = q.Kind
 	}
-	return json.Marshal(mcpDoc{"owner": uid, "view": filters})
+	return mcpoauth.CursorJSON(mcpDoc{"owner": uid, "view": filters})
 }
 
 func (pos *ingestPosition) advance(row docstore.ScanRow) {
@@ -116,7 +112,14 @@ func ingestWindow(rows []docstore.ScanRow, pos *ingestPosition, limit int) ([]do
 func (s *Store) finishIngest(out mcpDoc, pos ingestPosition, more bool, since time.Time, aad []byte) error {
 	out["has_more"] = more
 	if more {
-		raw, err := json.Marshal(pos)
+		fields := mcpDoc{"v": pos.V, "query_started": pos.Started}
+		if pos.ID != "" {
+			fields["ts"], fields["id"] = pos.Stamp, pos.ID
+		}
+		if pos.Pin != nil {
+			fields["pin"] = pos.Pin
+		}
+		raw, err := json.Marshal(fields)
 		if err != nil {
 			return err
 		}
@@ -144,5 +147,18 @@ func (pos *ingestPosition) active(arrival, updated time.Time) bool {
 }
 
 func (pos *ingestPosition) valid() bool {
-	return pos.V == 1 && mcpoauth.ValidID(pos.ID) && !pos.Stamp.IsZero() && !pos.Started.IsZero()
+	return pos.V == 1 && ((pos.ID == "" && pos.Stamp.IsZero()) || mcpoauth.ValidID(pos.ID) && !pos.Stamp.IsZero()) && !pos.Started.IsZero()
+}
+
+func (s *Store) startIngest(scan *docstore.GroupScan, pos *ingestPosition, token, uid string, aad []byte) error {
+	if token != "" {
+		raw, e := s.codec.MCPCursor(token, nil, aad)
+		if e != nil || json.Unmarshal(raw, pos) != nil || !pos.valid() {
+			return mcpoauth.ReadError(400, "Invalid ingest cursor.")
+		}
+		if pos.ID != "" {
+			scan.After, scan.AfterPath = []any{pos.Stamp}, "users/"+uid+"/conversations/"+pos.ID
+		}
+	}
+	return nil
 }

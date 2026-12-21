@@ -170,7 +170,7 @@ func TestMCPRPCAdditionalScopes(t *testing.T) {
 	f := newRPC(t)
 	secret := strings.TrimPrefix(f.key, "omi_mcp_")
 	f.write("mcp_api_keys/key", rpcDoc{"user_id": f.uid, "app_id": "app", "hashed_key": fmt.Sprintf("%x", sha256.Sum256([]byte(secret))), "explicit_scopes": true, "scopes": []string{"memories.read"}})
-	for tool, scope := range map[string]string{"get_chat_messages": "chat.read", "get_action_items": "action_items.read", "get_conversations_by_ids": "conversations.read", "search_conversations": "conversations.read", "search_transcripts": "conversations.read"} {
+	for tool, scope := range map[string]string{"get_screen_activity": "screen_activity.read", "get_people": "people.read", "get_goals": "goals.read", "get_daily_summaries": "conversations.read", "search_action_items": "action_items.read", "get_deleted_conversations": "conversations.read", "get_chat_messages": "chat.read", "get_action_items": "action_items.read", "get_conversations_by_ids": "conversations.read", "search_conversations": "conversations.read", "search_transcripts": "conversations.read"} {
 		out := f.call(f.key, tool, "{}")
 		checkMCPView(t, out, []string{"insufficient_scope", scope}, []string{"invalid_arguments"})
 	}

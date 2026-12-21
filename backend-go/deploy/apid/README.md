@@ -406,7 +406,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
 | mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
 | held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), weight zero |
-| mcp-read-post | no new unit | 18 | POST on /v1/mcp and /v1/mcp/sse for nine named read tools, weight zero |
+| mcp-read-post | no new unit | 36 | POST on /v1/mcp and /v1/mcp/sse for 18 named read tools, weight zero |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -693,18 +693,19 @@ to zero sends all seven routes back independently of the POST wave.
 
 The separate `mcp-read-post` wave reuses the held-manifest allowlist and starts at zero. Its
 route rules require POST, the exact path `/v1/mcp` or `/v1/mcp/sse`, `Mcp-Method:
-tools/call` and an exact `Mcp-Name` from the nine hosted reads. Headers select
+tools/call` and an exact `Mcp-Name` from the 18 hosted reads. Headers select
 traffic only. Authorization, scopes, memory grants and dispatch use the authenticated
 request and its body. Unannotated clients, discovery, writes, other tools and
 interactive OAuth stay on backend-integration. Roll back only this wave by returning
 it to zero. Never apply a path-only rule to either shared path.
 
-Before moving any traffic, measure the eligible header share and verify the
-cross-runtime continuation contract. Mixed-memory and corrected or multipart
-transcript cursors carry Go-specific state. Keep these requests on one runtime
-until interoperability is established. Verify the existing Typesense and encryption
-settings and memory visibility policy. Search uses keyword candidates hydrated
-from Firestore and reports the missing vector index.
+Before moving any traffic, measure the eligible header share and check the
+existing Typesense, encryption and memory cursor key references, cursor TTLs,
+memory visibility and index-window settings on both runtimes. Verify that
+Pinecone is disabled. Task and X-post searches use lexical ranking. Conversation
+and memory search hydrate keyword candidates from Firestore. Keep the POST wave
+at zero if the incumbent needs vector search. The [hosted registry](../../internal/api/mcpoauth/README.md)
+lists the Python-only tools and the offline cursor interoperability test.
 
 ### Sync upload
 

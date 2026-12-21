@@ -221,7 +221,7 @@ func (r bucketReader) scan(completed *bool, maxDocs int) ([]rules.Row, error) {
 	}
 	rows, err := scanItems(r.tx.ScanChildren, parent, itemScan{
 		filters: filters, orders: orders, fields: fields, maxDocs: maxDocs,
-		meter: r.meter, documents: r.documents,
+		meter: r.meter, documents: r.documents, hosted: r.hosted,
 	})
 	if r.hosted {
 		rows = slices.DeleteFunc(rows, func(row rules.Row) bool { return MCPHidden(row.Fields) })
@@ -236,6 +236,7 @@ func MCPHidden(row map[string]any) bool {
 
 // itemScan describes one bounded, paged scan of an owner's action items.
 type itemScan struct {
+	hosted    bool
 	filters   []docstore.Filter
 	orders    []docstore.ScanOrder
 	fields    []string
@@ -250,7 +251,10 @@ type itemScan struct {
 // exhausted or the budget is spent.
 func scanItems[P any](readPage func(P, docstore.GroupScan) ([]docstore.ScanRow, error), parent P, scan itemScan) ([]rules.Row, error) {
 	var rows []rules.Row
-	page := docstore.GroupScan{Collection: itemsCollection, Filters: scan.filters, Orders: scan.orders, Fields: scan.fields}
+	// Hosted lexical search follows Python's implicit document ordering.
+	// Both created_at DESC indexes end in __name__ DESC.
+	desc := scan.hosted && len(scan.orders) > 0 && scan.orders[len(scan.orders)-1].Descending
+	page := docstore.GroupScan{Collection: itemsCollection, Filters: scan.filters, Orders: scan.orders, Fields: scan.fields, DocumentIDDescending: desc}
 	for read := 0; read < scan.maxDocs; {
 		if scan.meter != nil && !scan.meter.open() {
 			break

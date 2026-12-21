@@ -12,6 +12,8 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -70,33 +72,36 @@ func literalEnvelope(matches []mcpDoc, examined, unreadable int, complete bool) 
 	return mcpDoc{"matches": matches, "examined": examined, "unreadable": unreadable, "complete": complete, "next_cursor": nil, "search_coverage": coverage}
 }
 
-func searchPage(q mcpoauth.ReadQuery, uid string) (docstore.GroupScan, mcpDoc, error) {
-	token := q.Cursor
-	q.Cursor = ""
-	scan, filters, err := mcpScan(uid, q)
-	if err != nil {
-		return scan, nil, err
+// WithMCPSearchCursor uses the same signed bookmark as Python transcript_search.
+func (s *Store) WithMCPSearchCursor(key string, ttl time.Duration) *Store {
+	s.speechCursor = pagecursor.New([]byte(key), ttl)
+	return s
+}
+
+func (s *Store) searchPage(q mcpoauth.ReadQuery, uid string) (docstore.GroupScan, string, error) {
+	args := readmodel.ScopeDict{"surface": "transcript-search-v1", "uid": uid, "query": q.Query, "start": nil, "end": nil}
+	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(mcpDetailMask), Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true, Limit: 15}
+	if q.Start != nil {
+		args["start"] = *q.Start
+		scan.Filters = append(scan.Filters, docstore.Filter{Field: "created_at", Operator: ">=", Value: *q.Start})
 	}
-	filters["query"] = q.Query
-	scan.Fields = strings.Fields(mcpDetailMask)
-	scan.Limit = 15
-	if token != "" {
-		pos, e := mcpoauth.Position(token, uid, "search_transcripts", filters)
-		if e != nil {
-			return scan, nil, e
-		}
-		ts, e := time.Parse(time.RFC3339Nano, mcpValue[string](pos["ts"]))
-		id := mcpValue[string](pos["id"])
-		if e != nil || !mcpoauth.ValidID(id) {
-			return scan, nil, mcpoauth.ReadError(400, "Invalid cursor")
-		}
-		scan.After, scan.AfterPath = []any{ts}, "users/"+uid+"/conversations/"+id
+	if q.End != nil {
+		args["end"] = *q.End
+		scan.Filters = append(scan.Filters, docstore.Filter{Field: "created_at", Operator: "<=", Value: *q.End})
 	}
-	return scan, filters, nil
+	scope := pagecursor.Scope(args)
+	if q.Cursor != "" {
+		pos, err := s.speechCursor.Decode(q.Cursor, scope, q.Now)
+		if err != nil || !mcpoauth.ValidID(pos.ID) {
+			return scan, "", mcpoauth.ReadError(400, "Invalid or expired transcript cursor")
+		}
+		scan.After, scan.AfterPath = []any{pos.CreatedAt}, "users/"+uid+"/conversations/"+pos.ID
+	}
+	return scan, scope, nil
 }
 
 func (s *Store) scanSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, b *viewBudget) (mcpDoc, error) {
-	scan, filters, err := searchPage(q, uid)
+	scan, scope, err := s.searchPage(q, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -134,9 +139,9 @@ func (s *Store) scanSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.Read
 		}
 		examined++
 	}
-	return speechResult(uid, rows, scan.Limit, matches, examined, unreadable, filters)
+	return s.speechResult(q.Now, rows, scan.Limit, matches, examined, unreadable, scope)
 }
-func speechResult(uid string, rows []docstore.ScanRow, limit int, matches []mcpDoc, examined, unreadable int, filters mcpDoc) (mcpDoc, error) {
+func (s *Store) speechResult(now time.Time, rows []docstore.ScanRow, limit int, matches []mcpDoc, examined, unreadable int, scope string) (mcpDoc, error) {
 	complete := examined == len(rows) && len(rows) < limit
 	result := literalEnvelope(matches, examined, unreadable, complete)
 	if !complete {
@@ -144,7 +149,12 @@ func speechResult(uid string, rows []docstore.ScanRow, limit int, matches []mcpD
 			return nil, mcpoauth.ReadError(503, "Transcript search temporarily unavailable.")
 		}
 		last := rows[examined-1]
-		result["next_cursor"] = mcpoauth.ListCursor(uid, "search_transcripts", filters, mcpPosition(last))
+		pos := readmodel.Position{ID: mcpValue[string](mcpPosition(last)["id"]), CreatedAt: mcpValue[time.Time](last.Fields["created_at"])}
+		token, err := s.speechCursor.Encode(pos, scope, now)
+		if err != nil {
+			return nil, mcpoauth.ReadError(503, "Transcript paging unavailable.")
+		}
+		result["next_cursor"] = token
 		result["scanned_through"] = last.Fields["created_at"]
 		if len(matches) == 0 {
 			result["warning"] = "Older conversations have not been searched. Continue with next_cursor."
@@ -311,7 +321,7 @@ func (s *Store) keywordCard(tx docstore.TenantReadTx, uid string, q mcpoauth.Rea
 }
 
 func speechVisible(r docstore.ScanRow, q mcpoauth.ReadQuery) bool {
-	return listedMCP(r, q) && r.Fields["is_locked"] != true && r.Fields["processing_deferred"] != true
+	return r.Fields["status"] == "completed" && r.Fields["discarded"] == false && listedMCP(r, q) && r.Fields["is_locked"] != true && r.Fields["processing_deferred"] != true
 }
 
 func speechMarkers(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([]string, []docstore.Snapshot, error) {

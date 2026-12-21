@@ -25,8 +25,8 @@
     "mcp-read-post": {
       "why": "Only explicit tools/call requests for the supported read registry qualify. Unannotated POST, discovery and other tools stay on Python.",
       "routes": ["POST /v1/mcp", "POST /v1/mcp/sse"],
-      "backendEnv": {"unset": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE", "LADDER_V1_MCP_DAILY_CAPS_ENABLED"]},
-      "byHand": ["Confirm equal audiences, rate boost, memory visibility settings, Typesense and encryption secret references. Verify cursor interoperability and the eligible header share before traffic."]
+      "backendEnv": {"secretRefs": ["MEMORY_V3_CURSOR_SECRET"], "unset": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE", "LADDER_V1_MCP_DAILY_CAPS_ENABLED"]},
+      "byHand": ["Confirm equal audiences, rate boost, memory visibility settings, Typesense and encryption secret references. Confirm the same memory cursor key, TTL and index window mode, Pinecone disabled and the eligible header share before traffic."]
     },
     "sync-upload": {
       "why": "Only established targetless ordinary WALs may enter apid. Match backend-sync's ledger, decode and backfill policy.",
@@ -751,6 +751,7 @@
         {"name": "ADMIN_KEY", "secret": "prod-omi-backend-secrets", "key": "ADMIN_KEY"},
         {"name": "GOOGLE_MAPS_API_KEY", "secret": "prod-omi-backend-secrets", "key": "GOOGLE_MAPS_API_KEY"},
         {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"},
+        {"name": "MEMORY_V3_CURSOR_SECRET", "secret": "prod-omi-backend-secrets", "key": "MEMORY_V3_CURSOR_SECRET"},
         {"name": "GO_BATCH_SESSION_UID_ALLOWLIST", "secret": "prod-omi-backend-secrets", "key": "GO_BATCH_SESSION_UID_ALLOWLIST"}
       ],
       "env": [
@@ -795,6 +796,15 @@
         {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_action_items"}]},
         {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "search_transcripts"}]},
         {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "search_conversations"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_screen_activity"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_daily_summaries"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_deleted_conversations"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_goals"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "search_action_items"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_people"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_user_profile"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_x_posts"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "search_x_posts"}]},
         {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_conversations"}]},
         {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_conversation_by_id"}]},
         {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_conversations_by_ids"}]},
@@ -803,7 +813,16 @@
         {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_chat_messages"}]},
         {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_action_items"}]},
         {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "search_transcripts"}]},
-        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "search_conversations"}]}
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "search_conversations"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_screen_activity"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_daily_summaries"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_deleted_conversations"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_goals"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "search_action_items"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_people"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_user_profile"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "get_x_posts"}]},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse", "headerMatches": [{"headerName": "Mcp-Method", "exactMatch": "tools/call"}, {"headerName": "Mcp-Name", "exactMatch": "search_x_posts"}]}
       ]
     }
   ]
