@@ -1733,3 +1733,44 @@ def test_oldest_only_sample_reads_the_clock_and_no_count():
 
     assert oldest == 500.0
     assert [call[0] for call in client.calls] == ['stream']
+
+
+def test_missing_stock_page_aggregates_registered_stocks_before_subtracting(tmp_path):
+    """Registered stocks carry replica labels; count() has none, so the left side must be aggregated."""
+    import os
+    import shutil
+    import subprocess
+
+    import yaml
+
+    module = _rendered_rules()
+    rule = {rule['uid']: rule for rule in module.rules()}[module.BLIND_UID]
+    expr = rule['data'][0]['model']['expr']
+    assert expr.startswith('(max(omi_batch_pipeline_census_registered_stocks) or vector(0)) - count(')
+
+    executable = os.environ.get('PROMTOOL_BIN') or shutil.which('promtool')
+    if not executable:
+        pytest.skip('set PROMTOOL_BIN to run the offline Prometheus semantic regression')
+    replica = 'instance="a",job="backend-sync"'
+    inputs = [{'series': f'omi_batch_pipeline_census_registered_stocks{{{replica}}}', 'values': '61+0x20'}]
+    inputs += [
+        {
+            'series': f'omi_batch_pipeline_census_state_observed_at_seconds{{{replica},machine="m",state="s{index}"}}',
+            'values': '600+0x20',
+        }
+        for index in range(59)
+    ]
+    tests = {
+        'rule_files': [],
+        'evaluation_interval': '1m',
+        'tests': [
+            {
+                'interval': '1m',
+                'input_series': inputs,
+                'promql_expr_test': [{'expr': expr, 'eval_time': '10m', 'exp_samples': [{'labels': '{}', 'value': 2}]}],
+            }
+        ],
+    }
+    path = tmp_path / 'tests.yaml'
+    path.write_text(yaml.safe_dump(tests))
+    subprocess.run([executable, 'test', 'rules', str(path)], check=True, capture_output=True, timeout=60)

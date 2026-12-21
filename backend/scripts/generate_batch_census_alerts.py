@@ -342,7 +342,7 @@ def rules() -> list[dict]:
         _blind_rule(
             BLIND_UID,
             'Batch stuck-state census is missing stocks',
-            '(omi_batch_pipeline_census_registered_stocks or vector(0)) '
+            '(max(omi_batch_pipeline_census_registered_stocks) or vector(0)) '
             '- count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds '
             f'> (time() - {FRESH_SECONDS})))',
             'One or more registered stocks has no fresh observation; its count and age are unmeasured.',
