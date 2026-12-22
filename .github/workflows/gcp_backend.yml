@@ -17,8 +17,10 @@
 #                       A separate first-attempt migration-only dispatch requires the same exact
 #                       workerd_identity plus release_version=migrate-only:<rendered_sha256>.
 #                       It never installs. Both paths retain protected prod admission and deploy-backend-cloud-run-prod.
-#                       For #29421 only, ledger-before:<rendered_sha256> or ledger-after:<rendered_sha256>
-#                       checks the runtime ledgers without migration or install.
+#                       ledger-before:<rendered_sha256> or ledger-after:<rendered_sha256> compares the
+#                       runtime ledgers with the admitted release's migration files, without migration
+#                       or install. Before lists the pending files and needs at least one; after needs
+#                       an exact match. Drift or an unexpected row fails both.
 #                       Enabling Batch intake also requires enable-intake:<rendered_sha256>.
 #   workerd-rollback    helm rollback prod workerd to workerd_helm_revision.
 #   workerd-install-batchshadow / workerd-rollback-batchshadow
@@ -1633,14 +1635,12 @@ jobs:
             --verify-image "$REPOSITORY" --check-worktree)"
           { echo "### Workerd release identity"; echo '```'; echo "$identity"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$ACTION" == ledger ]]; then
-            pinned=b4d2a4807169622e35b6157ac68e78a04fb163f8e871cb961d5596469b6218f7
+            rendered="$(jq -er '.rendered_sha256 | select(test("^[0-9a-f]{64}$"))' <<< "$identity")"
             [[ "$MODE" == workerd-install && "$RELEASE" == prod-omi-workerd &&
-               "$ADMITTED_SHA" == 1844835ab5463b6da4bea4185d2853e0cce934ca &&
                "$GITHUB_RUN_ATTEMPT" == 1 &&
-               "$(jq -er '.rendered_sha256' <<< "$identity")" == "$pinned" &&
-               ( "$MIGRATION_ADMISSION" == "ledger-before:$pinned" ||
-                 "$MIGRATION_ADMISSION" == "ledger-after:$pinned" ) ]] ||
-              { echo "::error::Ledger check requires the pinned #29421 release and phase." >&2; exit 1; }
+               ( "$MIGRATION_ADMISSION" == "ledger-before:$rendered" ||
+                 "$MIGRATION_ADMISSION" == "ledger-after:$rendered" ) ]] ||
+              { echo "::error::Ledger check requires this exact identity, a phase and a first attempt." >&2; exit 1; }
           elif [[ "$ACTION" == migrate ]]; then
             rendered="$(jq -er '.rendered_sha256 | select(test("^[0-9a-f]{64}$"))' <<< "$identity")"
             [[ "$RELEASE" == prod-omi-workerd && "$MIGRATION_ADMISSION" == "migrate-only:$rendered" &&
