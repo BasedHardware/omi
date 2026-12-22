@@ -264,12 +264,29 @@ def get_uid_by_username(username: str) -> Optional[str]:
     return uid.decode() if uid else None
 
 
-def save_username(username: str, uid: str) -> None:
-    """Save username and add to owner's set"""
-    # Save username:uid mapping
-    r.set(f'username:{username}:uid', uid)
-    # Add to owner's set of usernames
-    r.sadd(f'uid:{uid}:usernames', username)
+# username:{name}:uid is a 24h latch in front of the persona docs that own each name: it
+# serializes two accounts claiming one name, and a missing key never means "free".
+USERNAME_LATCH_TTL_SECONDS = 24 * 60 * 60
+
+_CLAIM_USERNAME_LUA = r.register_script("""
+local current = redis.call('GET', KEYS[1])
+if current and current ~= ARGV[1] then
+    return 0
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+redis.call('SADD', KEYS[2], ARGV[3])
+return 1
+""")
+
+
+def claim_username_latch(username: str, uid: str) -> bool:
+    """Point the latch at uid unless another uid holds it; record the name in the owner's set."""
+    keys = [f'username:{username}:uid', f'uid:{uid}:usernames']
+    return bool(_CLAIM_USERNAME_LUA(keys=keys, args=[uid, USERNAME_LATCH_TTL_SECONDS, username]))
+
+
+def refill_username_latch(username: str, uid: str) -> None:
+    r.set(f'username:{username}:uid', uid, ex=USERNAME_LATCH_TTL_SECONDS, nx=True)
 
 
 # ******************************************************
@@ -345,27 +362,121 @@ def set_app_money_made_cache(app_id: str, money: Dict[str, Any]) -> None:
 # write as a single atomic script instead, mirroring the rate-limit scripts
 # below. A legacy (pre-JSON) value that cjson can't parse is treated as empty
 # rather than raising, matching the fail-open behavior of the Python reader.
+#
+# The key is a TTL'd copy of plugins_data/{app_id}/reviews. A missing key is
+# never created here: a blob holding only this reviewer would read as the whole
+# set and hide every other review. The caller rebuilds it from Firestore.
+APP_REVIEWS_TTL_SECONDS = 6 * 60 * 60
+
 _SET_APP_REVIEW_CACHE_LUA = r.register_script("""
 local raw = redis.call('GET', KEYS[1])
+if not raw then
+    return 0
+end
 local reviews = {}
-if raw then
-    local ok, decoded = pcall(cjson.decode, raw)
-    if ok and type(decoded) == 'table' then
-        reviews = decoded
-    end
+local ok, decoded = pcall(cjson.decode, raw)
+if ok and type(decoded) == 'table' then
+    reviews = decoded
 end
 reviews[ARGV[1]] = cjson.decode(ARGV[2])
-redis.call('SET', KEYS[1], cjson.encode(reviews))
+redis.call('SET', KEYS[1], cjson.encode(reviews), 'EX', ARGV[3])
+return 1
+""")
+
+# A wipe fences rebuilds of the app's review set for this long: a reader that read Firestore
+# before the wipe deleted a review must not cache that snapshot after it. A rebuild is one
+# read and one SET, so the fence only needs to outlast that.
+APP_REVIEWS_ERASURE_FENCE_SECONDS = 10 * 60
+
+# Account erasure: drop one reviewer and fence rebuilds. A missing key stays missing; an
+# emptied map is deleted.
+_REMOVE_APP_REVIEW_UID_LUA = r.register_script("""
+redis.call('SET', KEYS[2], '1', 'EX', ARGV[3])
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+    return 0
+end
+local ok, reviews = pcall(cjson.decode, raw)
+if not ok or type(reviews) ~= 'table' then
+    redis.call('DEL', KEYS[1])
+    return 1
+end
+reviews[ARGV[1]] = nil
+if next(reviews) == nil then
+    redis.call('DEL', KEYS[1])
+else
+    redis.call('SET', KEYS[1], cjson.encode(reviews), 'EX', ARGV[2])
+end
 return 1
 """)
 
 
-def set_app_review_cache(app_id: str, uid: str, data: Dict[str, Any]) -> None:
-    # Strict by design: this is the read model for app reviews (incremental
-    # GET+merge+SET, no TTL, nothing rebuilds it from Firestore), so a skipped
-    # write would permanently drop a review. Fail-open requires a rebuild path.
-    key = f'plugins:{app_id}:reviews'
-    _SET_APP_REVIEW_CACHE_LUA(keys=[key], args=[uid, _serialize_cache_value(data)])
+# A rebuild stores a Firestore snapshot only while no wipe fence is up and no writer got there first.
+_FILL_APP_REVIEWS_LUA = r.register_script("""
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    return 0
+end
+if redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2], 'NX') then
+    return 1
+end
+return 0
+""")
+
+
+def _app_reviews_key(app_id: str) -> str:
+    return f'plugins:{app_id}:reviews'
+
+
+def _app_reviews_fence_key(app_id: str) -> str:
+    return f'plugins:{app_id}:reviews:erasing'
+
+
+def set_app_review_cache(app_id: str, uid: str, data: Dict[str, Any]) -> int:
+    """Merge one review into the cached set. Returns 0, writing nothing, when the key is missing.
+
+    Strict by design: a skipped merge into a present key would drop a review
+    until the key expires, so errors propagate.
+    """
+    return int(
+        _SET_APP_REVIEW_CACHE_LUA(
+            keys=[_app_reviews_key(app_id)], args=[uid, _serialize_cache_value(data), APP_REVIEWS_TTL_SECONDS]
+        )
+    )
+
+
+def fill_app_reviews_cache(app_id: str, reviews: Dict[str, Any]) -> bool:
+    """Store a full Firestore snapshot unless a writer got there first or a wipe fence is up. True when stored."""
+    keys = [_app_reviews_key(app_id), _app_reviews_fence_key(app_id)]
+    return bool(_FILL_APP_REVIEWS_LUA(keys=keys, args=[_serialize_cache_value(reviews), APP_REVIEWS_TTL_SECONDS]))
+
+
+def remove_app_review_uid(app_id: str, uid: str) -> None:
+    keys = [_app_reviews_key(app_id), _app_reviews_fence_key(app_id)]
+    _REMOVE_APP_REVIEW_UID_LUA(keys=keys, args=[uid, APP_REVIEWS_TTL_SECONDS, APP_REVIEWS_ERASURE_FENCE_SECONDS])
+
+
+def get_app_reviews_or_none(app_id: str) -> Optional[Dict[str, Any]]:
+    """The cached review set, or None when the key is missing (unknown, not empty)."""
+    raw = r.get(_app_reviews_key(app_id))
+    if raw is None:
+        return None
+    loaded = _deserialize_cache_value(raw)
+    return cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
+
+
+def get_apps_reviews_or_none(app_ids: List[str]) -> Dict[str, Optional[Dict[str, Any]]]:
+    """Like get_apps_reviews, but a missing key maps to None."""
+    if not app_ids:
+        return {}
+    values = r.mget([_app_reviews_key(app_id) for app_id in app_ids]) or [None] * len(app_ids)
+    result: Dict[str, Optional[Dict[str, Any]]] = {}
+    for app_id, raw in zip(app_ids, values):
+        if raw is None:
+            result[app_id] = None
+            continue
+        loaded = _deserialize_cache_value(raw)
+        result[app_id] = cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
+    return result
 
 
 def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
@@ -1131,21 +1242,6 @@ def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: i
             ex=TRIAL_ENDING_NOTIFICATION_TTL_SECONDS,
         )
     )
-
-
-# ******************************************************
-# ******* IMPORTANT CONVERSATION NOTIFICATIONS *********
-# ******************************************************
-
-
-def set_important_conversation_notification_sent(uid: str, conversation_id: str) -> None:
-    """Mark that important conversation notification was sent for this conversation (no expiry - one-time per conversation)"""
-    r.set(f'users:{uid}:important_conv_notif:{conversation_id}', '1')
-
-
-def has_important_conversation_notification_been_sent(uid: str, conversation_id: str) -> bool:
-    """Check if important conversation notification was already sent for this conversation"""
-    return r.exists(f'users:{uid}:important_conv_notif:{conversation_id}')
 
 
 # ******************************************************

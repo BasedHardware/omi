@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-stage1-per-file-lazy-fetch-timeout",
+  "family": "ci-merge-integrity",
+  "violated_contract": "A blobless Stage 1 preflight checkout, sparse or full, must hydrate the merge-base blobs of changed files once before the fast-tier checks run. Only HEAD's tree is materialized, so every fast check that reads a changed file's base version (deferred-work-markers, new-file-headers, deployment-secret-boundary) issues its own sequential promisor fetch per file, and a slow github.com connection pushes the 3-minute Stage 1 step past its ceiling on a clean commit that passes on a rerun.",
+  "canonical_prevention": "ci_preflight_fast.py hydrates the merge-base blobs of every changed path, including deleted ones, in one batched git diff request whether the blobless checkout is sparse or full. Regression tests clone with --filter=blob:none in both sparse and full modes and prove the changed base blobs are local while unchanged out-of-diff paths stay sparse.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/ci_preflight_fast.py",
+    ".github/scripts/test_ci_preflight_fast.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/ci_preflight_fast.py",
+    ".github/scripts/test_ci_preflight_fast.py"
+  ],
+  "status": "open"
+}

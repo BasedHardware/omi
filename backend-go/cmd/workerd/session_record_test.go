@@ -226,6 +226,10 @@ func TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads(t *te
 
 func TestPythonNativeRecordAdmission(t *testing.T) {
 	b := openRecordBench(t, true)
+	if _, err := b.pool.Exec(t.Context(), `INSERT INTO queue_tenants(uid) VALUES ('owner') ON CONFLICT DO NOTHING;
+ INSERT INTO session_record_retention(uid,conversation_id,blocked) VALUES ('owner','recording',false)`); err != nil {
+		t.Fatal(err)
+	}
 	audio := speechSessionWAV(1)
 	key := session.Key("owner", recordCapture, sha256.Sum256(audio))
 	// Keep the field names independent of the Go wire tags, as in go_session.Upload.submit.

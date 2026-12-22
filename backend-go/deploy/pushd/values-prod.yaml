@@ -1,4 +1,14 @@
 environment: prod
+# SCA-5987: keep out of us-central1-f, which has no pusher, workerd or batch nodes (every hop
+# from it crosses zones). Rollback: delete this block.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: topology.kubernetes.io/zone
+              operator: NotIn
+              values: [us-central1-f]
 # Live settings read omi-uc1, as the Python pusher does. Unused while settings: fixed.
 firestoreDatabaseId: "omi-uc1"
 # Only used with custody=live, mode=serve and settings=live.

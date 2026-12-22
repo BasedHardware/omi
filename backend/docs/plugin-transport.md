@@ -33,7 +33,11 @@ The signer validates that the active seed derives the registered public key for
 its `kid` when loading configuration. The registry rejects legacy `key` fields,
 duplicate JSON keys, unknown or repeated capabilities, and malformed origins or
 paths. A registered endpoint must match its trusted HTTPS origin and path
-prefix. Server HTTP requests resolve public addresses once, retain the
+prefix. Sign-in steps and the app home page may link to another HTTPS host, such
+as Zapier's own site. The backend returns those links as stored, without
+a grant. Clients still append the plain `uid` parameter to setup links, as they
+do for unregistered apps. Status
+probes and deliveries never leave the registered origin. Server HTTP requests resolve public addresses once, retain the
 original Host and TLS SNI, and disable redirects. Registered webhook recovery
 probes the configured health endpoint with GET.
 

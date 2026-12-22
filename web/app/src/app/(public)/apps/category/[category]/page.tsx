@@ -1,13 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useParams } from '@tschk/moonshine-next/navigation';
 import { CompactPluginCard } from '@/components/marketplace/plugin-card/CompactPluginCard';
 import { FeaturedPluginCard } from '@/components/marketplace/plugin-card/FeaturedPluginCard';
 import { ScrollableCategoryNav } from '@/components/marketplace/ScrollableCategoryNav';
 import { CategoryBreadcrumb } from '@/components/marketplace/CategoryBreadcrumb';
 import { CategoryHeader } from '@/components/marketplace/CategoryHeader';
-import { getAllAppsV2, transformToPlugin } from '@/lib/api/public';
+import { transformToPlugin } from '@/lib/api/public';
+import { useMarketplaceApps, MarketplaceRetry } from '../../useMarketplaceApps';
 import { getCategoryMetadata } from '@/components/marketplace/category';
 import { BreadcrumbJsonLd, CollectionPageJsonLd } from '@/components/seo/JsonLd';
 import { registerMoonshineRoute } from '@/moonshine/register-client-route';
@@ -43,26 +44,11 @@ export default function CategoryPage() {
   const params = useParams();
   const category = params.category ?? 'other';
   const categoryMeta = getCategoryMetadata(category);
-  const [rawApps, setRawApps] = useState<Awaited<ReturnType<typeof getAllAppsV2>> | null>(
-    null,
-  );
-
-  useEffect(() => {
-    let active = true;
-    getAllAppsV2(true).then((apps) => {
-      if (active) setRawApps(apps);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const { apps: rawApps, failed, retry } = useMarketplaceApps();
 
   const categoryData = useMemo(() => {
     if (!rawApps) return null;
     const allPlugins = rawApps.map(transformToPlugin);
-
-    // Fetch ALL v2 apps by paginating through all capability groups
-    // This makes multiple requests during build time but ensures all 600+ apps are available
 
     // Filter plugins by category
     const categoryPlugins = allPlugins.filter((p) => p.category === category);
@@ -85,13 +71,18 @@ export default function CategoryPage() {
   }, [category, rawApps]);
 
   if (!categoryData) {
-    return <div className="min-h-screen bg-[#0B0F17]" />;
+    return (
+      <div className="min-h-screen bg-[#0B0F17]">
+        {failed && <MarketplaceRetry retry={retry} />}
+      </div>
+    );
   }
 
   const { categoryPlugins, newOrRecentApps, mostPopular, allApps } = categoryData;
 
   return (
     <div className="relative min-h-screen overflow-x-hidden bg-[#0B0F17]">
+      {failed && <MarketplaceRetry retry={retry} partial={categoryPlugins.length > 0} />}
       <BreadcrumbJsonLd
         items={[
           { name: 'Apps', url: '/apps' },

@@ -644,6 +644,7 @@ final class APIClientRoutingTests: XCTestCase {
     let session = URLSession(configuration: config)
     let client = APIClient(session: session)
     await client.setTestAuthHeader("Bearer test-token")
+    await client.setTestDeviceIdHash("20195001")
     return client
   }
 
@@ -663,6 +664,29 @@ final class APIClientRoutingTests: XCTestCase {
   }
 
   // -- Conversations (GET, DELETE → Python) --
+
+  func testSourceClicksMarkOnlyResolutionNotPendingSelectionOrPoll() async {
+    let client = await makeTestClient()
+    let start = URLCapture.capturedRequests.count
+    _ = try? await client.openSourceConversation(id: "test-123")
+    _ = try? await client.getConversation(id: "test-123")
+    _ = try? await client.getConversation(id: "test-123", polling: true)
+    _ = try? await client.openSourceConversation(id: "test-123")
+    let markers = URLCapture.capturedRequests.dropFirst(start).map { request in
+      request.headers.first { $0.key.lowercased() == "x-omi-recording-detail" }?.value
+    }
+    XCTAssertEqual(markers, ["1", nil, nil, "1"])
+  }
+
+  func testOnlyExplicitConversationOpenMarksDetail() async {
+    let client = await makeTestClient()
+    for (poll, userOpen) in [(false, false), (false, true), (true, true)] {
+      _ = try? await client.getConversation(id: "test-123", polling: poll, userOpen: userOpen)
+      let request = URLCapture.capturedRequests.last
+      let mark = request?.headers.first { $0.key.lowercased() == "x-omi-recording-detail" }?.value
+      XCTAssertEqual(mark, userOpen && !poll ? "1" : nil)
+    }
+  }
 
   func testGetConversationRoutesToPython() async {
     let client = await makeTestClient()
@@ -1204,5 +1228,9 @@ final class APIClientRoutingTests: XCTestCase {
 extension APIClient {
   func setTestAuthHeader(_ header: String) async {
     self.testAuthHeader = header
+  }
+
+  func setTestDeviceIdHash(_ hash: String) async {
+    transport.testDeviceIdHash = hash
   }
 }

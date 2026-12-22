@@ -202,8 +202,8 @@ export interface LedgerMarginDay {
   /** 7-day monthly software profit and gross margin on basis 2026-12-18.1, computed by the view. */
   prepaidBasisMonthlySoftwareProfitUsd7d?: number | null;
   prepaidBasisGrossMarginPct7d?: number | null;
-  /** The view's headline profit basis today: "2026-12-18.1" from 2026-12-19 on a row whose 7-day
-   * new-basis figures exist, else "2026-11-28.1" (the old basis). */
+  /** The view's headline profit basis: "2026-12-18.1" on a row whose 7-day new-basis figures exist,
+   * else null (unavailable). Readers show only 2026-12-18.1 figures, never the old profit basis. */
   profitHeadlineBasisVersion?: string | null;
 }
 

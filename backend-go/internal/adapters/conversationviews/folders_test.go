@@ -131,9 +131,11 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 			return scanErr
 		}
 		seedDetail(t, b, "visible", map[string]any{"user_title": "New title"})
+		_, cancel, budget := store.viewContext(t.Context())
+		defer cancel()
+		opts := pageOptions{archive: true, budget: budget}
 		for _, row := range rows {
 			var detail Detail
-			opts := pageOptions{archive: true}
 			listErr := visibleCandidate(tx, row, opts, true)
 			if listErr == nil {
 				detail, listErr = store.listCandidate(tx, ownerID, row, opts)

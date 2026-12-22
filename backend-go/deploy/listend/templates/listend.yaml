@@ -1,3 +1,6 @@
+{{- if ne (toJson .Values.directPercent) "0" }}
+  {{- fail "directPercent must be integer zero until direct runtime access and a protected canary are provisioned" }}
+{{- end }}
 {{- $route := .Values.route }}
 {{- range $percent := list $route.canaryPercent .Values.edgePercent }}
   {{- if not (regexMatch "^(0|[1-9][0-9]?|100)$" (toJson $percent)) }}

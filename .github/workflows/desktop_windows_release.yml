@@ -78,24 +78,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Windows clients since #10610 fail closed without this production route.
-      # Probe BOTH channels that real clients can request: beta (opt-in) and
-      # stable (the default for fresh installs and un-toggled settings). The
-      # backend never falls stable through to beta, so a beta-only probe passing
-      # while stable 404s would still ship a broken default cohort.
+      # Windows clients since #10610 fail closed without this route on their API origin.
+      # Even on a Beta build, updates default to stable until the user opts
+      # into beta updates. Check both channels on both profile origins.
       #
       # Break-glass: the probe is skipped only when the dispatcher supplies the
       # literal confirmation sentinel "I ACKNOWLEDGE THE ROUTE IS REQUIRED" plus a
       # tracking-issue/reason. An empty or arbitrary value still runs the probe.
       # The sentinel is checked through an env var (not direct interpolation) so
       # operator-supplied reason text is treated as data, not shell syntax.
-      - name: Probe production Windows update-feed (beta + stable)
+      - name: Probe both Windows update-feed origins and channels
         if: ${{ !contains(github.event.inputs.bypass_update_feed_probe_reason, 'I ACKNOWLEDGE THE ROUTE IS REQUIRED') }}
         shell: bash
         run: |
-          python3 .github/scripts/probe_windows_update_feed.py \
-            --channel beta \
-            --channel stable
+          python3 .github/scripts/probe_windows_update_feed.py --release-profiles
 
       - name: Probe bypassed (audited emergency release)
         if: ${{ contains(github.event.inputs.bypass_update_feed_probe_reason, 'I ACKNOWLEDGE THE ROUTE IS REQUIRED') }}
@@ -250,14 +246,12 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.x'
-      - name: Re-probe production Windows update-feed before publish
+      - name: Re-probe both Windows update-feed origins and channels before publish
         if: ${{ !contains(github.event.inputs.bypass_update_feed_probe_reason, 'I ACKNOWLEDGE THE ROUTE IS REQUIRED') }}
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
-          python .github/scripts/probe_windows_update_feed.py \
-            --channel beta \
-            --channel stable
+          python .github/scripts/probe_windows_update_feed.py --release-profiles
 
       - uses: pnpm/action-setup@v6
         with:
@@ -343,23 +337,27 @@ jobs:
         # GH_TOKEN; the real upload happens in the explicit `gh release` step below.
         run: pnpm build:win
 
-      - name: Collect release artifacts
-        shell: bash
+      - name: Verify Windows installer and update manifest
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.plan-and-tag.outputs.version }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
-          set -euo pipefail
-          # electron-builder (NSIS) writes the installer, its blockmap, and the
-          # electron-updater feed metadata (latest.yml) to dist/.
-          ls -la dist || true
-          test -f dist/latest.yml || { echo "latest.yml missing — auto-update feed would be broken." >&2; exit 1; }
-          compgen -G "dist/*.exe" >/dev/null || { echo "installer .exe missing." >&2; exit 1; }
-          compgen -G "dist/*.exe.blockmap" >/dev/null || { echo "installer blockmap missing." >&2; exit 1; }
-          # Canonical stable-name copy the backend download endpoints resolve
-          # (backend/routers/updates.py matches exactly `omi-setup.exe`, the
-          # case-sensitive Windows analog of macOS's `omi.dmg`). The dist/*.exe
-          # glob in the upload step below picks it up automatically.
-          installer=$(compgen -G "dist/Omi-for-Windows-Setup-*.exe" | head -1)
-          test -n "$installer" || { echo "versioned installer not found for canonical copy." >&2; exit 1; }
-          cp "$installer" dist/omi-setup.exe
+          $installer = "dist/Omi-for-Windows-Setup-$env:VERSION.exe"
+          foreach ($file in @($installer, 'dist/win-unpacked/omi-windows.exe')) {
+            # Electron writes a fourth zero component, NSIS writes three.
+            $version = (Get-Item $file).VersionInfo.ProductVersion
+            if ($version -notin @($env:VERSION, "$env:VERSION.0")) {
+              throw "Unexpected product version for $file (expected $env:VERSION)"
+            }
+            if ($env:SIGNED -eq 'true' -and (Get-AuthenticodeSignature $file).Status -ne 'Valid') {
+              throw "Invalid Authenticode signature for $file"
+            }
+          }
+          Copy-Item $installer dist/omi-setup.exe
+          python -m pip install --quiet PyYAML==6.0.3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ../../.github/scripts/verify_windows_release.py dist $env:VERSION
 
       - name: Publish prerelease (beta) GitHub Release
         shell: bash
@@ -381,16 +379,10 @@ jobs:
 
           Install: download and run the \`.exe\`. Installed apps auto-update through \`/v2/desktop/update-feed/windows\` (beta when Settings → Receive beta updates is on; otherwise stable)."
 
-          # Create the release if the plan job did not (idempotent on re-run).
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" \
-              --title "Omi for Windows ${VERSION} (beta)" \
-              --notes "$NOTES" \
-              --prerelease
-          fi
-
-          # --clobber so a re-run overwrites partial uploads.
-          gh release upload "$RELEASE_TAG" --clobber \
-            dist/*.exe \
-            dist/*.exe.blockmap \
-            dist/latest.yml
+          # With explicit assets gh stages a draft, uploads, then publishes.
+          # Never replace an existing release (including an owner-pinned installer).
+          installer="dist/Omi-for-Windows-Setup-${VERSION}.exe"
+          gh release create "$RELEASE_TAG" --verify-tag --prerelease \
+            --title "Omi for Windows ${VERSION} (beta)" \
+            --notes "$NOTES" \
+            "$installer" "$installer.blockmap" dist/omi-setup.exe dist/latest.yml

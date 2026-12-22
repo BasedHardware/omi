@@ -170,7 +170,21 @@ the undated legacy claimed projection have no waiting-age buckets.
 ## Cost
 
 At the ten-minute schedule, each count costs
-`144 × max(1, ceil(matching index entries / 1000))` reads per day. A stock
+`144 × max(1, ceil(matching index entries / 1000))` reads per day.
+
+`batch:committed` and `batch_projection:completed` are terminal stocks of about
+56 million and 55 million rows (Query Explain, December 21). One exact count
+of each scans every row in eight hex-ID ranges at one read time, about 11 s
+and 7,000 reads per range. A fleet-wide Redis reservation
+(`batch-census:exact-count:<hour>`) admits that count on the first ten-minute
+pass of each UTC hour, so they cost about 111,000 reads per hour or
+2.7 million per day. The pass that claims the hour issues 81 counts; the other
+passes issue 65. Those passes republish the stored exact count
+(`batch-census:exact-count-value:<key>`, logged as `count_age_s`) with a fresh
+oldest-row age. A count from an earlier UTC hour, a malformed value or a
+Redis outage fails those two stocks closed, and their observation timestamp
+goes stale. A failed or missed hourly count therefore fails them closed until
+an hourly count succeeds. No earlier hour's count is carried forward. A stock
 with a clock adds 144 single-row lookups. The frame, vector, playback marker,
 and Dream stocks use only COUNT. At two million playback markers the marker
 stock costs approximately 288,000 reads per day. Closed provider receipts and

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-agent-card.png",
+      "platform": "mobile-ios",
+      "description": "Connect an Agent on its day for an account the earlier split held in control",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-home-mac-card.png",
+      "platform": "mobile-ios",
+      "description": "Get Omi for Mac on its day for the same account",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-home-tasks-card.png",
+      "platform": "mobile-ios",
+      "description": "Unresolved tasks on its day for the same account",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

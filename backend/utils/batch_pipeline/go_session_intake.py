@@ -60,6 +60,12 @@ GO_HANDBACK = Counter(
 )
 GO_HANDBACK.labels('complete')
 GO_HANDBACK.labels('pending')
+# Only these labels may reach logs. Never forward exception text or owner identifiers.
+_CUSTODY_CONFLICT_CAUSES = {
+    'Go Batch handback epoch changed': 'epoch_changed',
+    'owner is outside external Go Batch custody': 'outside_external_custody',
+    'upload already has conflicting durable custody': 'durable_receipt_conflict',
+}
 GO_STEP0_REFUSALS = Counter(
     'omi_batch_pipeline_go_step0_refusals_total',
     'Step 0 Go Batch admission refusals before the Firestore pin read',
@@ -251,8 +257,8 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
         or mode is not LegacySyncMode.DARK
         or any(exclusions)
         or not session_log_configured()
-        or step0_session_cohort_contains(uid)
-        or not external_session_cohort_contains(uid)
+        # The durable pin also routes future Record retries, even for a backfill.
+        or not external_record_enabled(uid, policy)
     ):
         return pin, None
     try:
@@ -306,6 +312,8 @@ async def resume_external_handback(uid, store, pin) -> EnginePin:
         raise
     except GoCustodyConflict as error:
         batch_rollout.custody_conflict.inc()
+        cause = _CUSTODY_CONFLICT_CAUSES.get(str(error), 'unknown')
+        logger.warning('event=go_custody_conflict cause=%s', cause)
         raise GoAdmissionUnavailable('Go Batch custody conflict') from error
     except GoCohortRefused as error:
         raise GoAdmissionUnavailable('Go Batch owner cannot hand back') from error
@@ -324,6 +332,11 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False):
     admit_by = time.time() + go_session.ADMISSION_DEADLINE_SECONDS
     if not session_cohort_contains(uid):
         return None
+    backfill = journal.pop('backfill', None)
+    if backfill and not backfill.enabled(uid):
+        return None
+    if 'claim_deadline' in journal:
+        admit_by = min(admit_by, journal.pop('claim_deadline'))
     external = bool(journal)  # Step 0 owners send no content journal
     if external:
         batch_rollout.go_external_submit_attempted.inc()
@@ -366,6 +379,7 @@ async def admit_session_upload(
     record_owned,
     user,
     content_id=None,
+    backfill=None,
     wal_target=None,
     byok=False,
 ):
@@ -452,6 +466,7 @@ async def admit_session_upload(
                         'fresh': seed.priority == Priority.FRESH,
                         'untrusted_capture': bool(getattr(unit, 'recovery_id', None)),
                         **evidence_fields,
+                        **(backfill.metadata() if backfill else {}),
                     },
                 )
         finally:
@@ -481,6 +496,15 @@ async def admit_session_upload(
         if not session_cohort_contains(uid):
             return sync_unavailable_response('go_cohort_closed')
         journal = {'content_id': content_id} if not step0_session_cohort_contains(uid) else {}
+        if backfill:
+            if not journal or not backfill.enabled(uid):
+                return sync_unavailable_response('go_cohort_closed')
+            journal['backfill'] = backfill
+            if backfill.generation is not None:
+                bucket, journal['claim_deadline'] = await run_blocking(
+                    db_executor, store.prepare_go, uid, upload.keys()
+                )
+                upload.bind_journal(bucket, store.claim_token)
         if journal and not content_id:
             return sync_unavailable_response('go_content_missing')
         try:
@@ -488,8 +512,8 @@ async def admit_session_upload(
         except BatchPrivacyBlocked:
             raise
         except Exception as error:
-            batch_rollout.go_intake_error.inc()
             reason = error.reason if isinstance(error, GoAdmissionUnavailable) else 'unexpected'
+            batch_rollout.go_intake_error(reason).inc()
             logger.warning('event=go_session_submit outcome=error reason=%s', reason)
             raise
         if receipt is None:
@@ -503,12 +527,16 @@ async def admit_session_upload(
         receipt_replayed()
     if evidence is not None and receipt['disposition'] == 'accepted':
         evidence.batch_accepted = True
+    return queued_response(receipt['upload_id'], lane, len(paths), len(upload))
+
+
+def queued_response(handle: str, lane: str, files: int, segments: int):
     return start_response(
         {
-            'job_id': receipt['upload_id'],
+            'job_id': handle,
             'status': 'queued',
-            'total_files': len(paths),
-            'total_segments': len(upload),
+            'total_files': files,
+            'total_segments': segments,
             'poll_after_ms': 3000,
             'lane': lane,
         }

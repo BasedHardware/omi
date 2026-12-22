@@ -25,6 +25,13 @@ func Key(uid string, captureStart float64, content [sha256.Size]byte) Idempotenc
 	return IdempotencyKey(hex.EncodeToString(h.Sum(nil)))
 }
 
+// SessionID is the standalone ID when this chunk starts a session.
+func (k IdempotencyKey) SessionID() string { return "bss_" + string(k) }
+
+// ReplayFence identifies a purged chunk that joined another chunk's session.
+// A slash keeps these local fences disjoint from Firestore conversation IDs.
+func (k IdempotencyKey) ReplayFence() string { return "chunk/" + string(k) }
+
 // UploadID derives the public upload handle for the chunk key.
 func (k IdempotencyKey) UploadID() string { return "bp_go_" + string(k) }
 
@@ -108,6 +115,7 @@ type Session struct {
 	DirtySince          time.Time
 	LastResultAt        time.Time
 	Revision            int64
+	RetentionGeneration int64 // Locked native Record permission for summary dispatch.
 	Flushed             int64
 	DeletedAt           time.Time
 	SummaryAt           time.Time
@@ -150,6 +158,12 @@ type Result struct {
 	Failed               bool
 }
 
+// InitializationDeletionError identifies a witnessed deletion before SQL saved the binding.
+type InitializationDeletionError struct{ ID string }
+
+func (InitializationDeletionError) Error() string { return ErrDeleted.Error() }
+func (InitializationDeletionError) Unwrap() error { return ErrDeleted }
+
 var (
 	// ErrInvalid indicates invalid session input.
 	ErrInvalid = errors.New("session: invalid input")
@@ -162,6 +176,10 @@ var (
 	ErrLease = errors.New("session: reservation absent or superseded")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
+	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
+	ErrMissingBinding = errors.New("session: missing initialization binding")
+	// ErrInitializeRefused means the writer rejected initialization before commit.
+	ErrInitializeRefused = errors.New("session: initialization refused before commit")
 )
 
 // CaptureGap bounds the gap between chunks in one session.
@@ -170,6 +188,10 @@ const CaptureGap = 2 * time.Minute
 // Metadata carries edge facts needed by compute and conversation publication.
 // The owner comes exclusively from the tenant scope.
 type Metadata struct {
+	JournalGeneration *int64       `json:"journal_generation,omitempty"`
+	HoldContent       string       `json:"hold_content,omitempty"`
+	HoldPeriod        string       `json:"hold_period,omitempty"`
+	HoldRelease       string       `json:"hold_release,omitempty"`
 	EngineEpoch       int64        `json:"engine_epoch"`
 	PrivacyGeneration int64        `json:"privacy_generation"`
 	Language          string       `json:"language"`
@@ -184,6 +206,10 @@ type Metadata struct {
 	// Funding is set by the edge from the owner proof. A request body that
 	// supplies it is refused.
 	Funding Funding `json:"funding,omitempty"`
+	// GPUHandover is the speech to transcribe in a chunk the GPU failed and a
+	// vendor now owns. Only the store sets it. It is separate from VendorSpans so
+	// that a worker built before handovers finds no spans and sends nothing.
+	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
 }
 
 // SpeechSpan is a strict local VAD interval on a normalized chunk's clock.

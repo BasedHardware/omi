@@ -820,3 +820,12 @@ def measure_reconcile_writes(caller):
             yield
         finally:
             safe_metric(lambda: RECONCILE_BILLED_WRITES.labels(caller).observe(writes.total))
+
+
+OUTLINE_REPLAY = Counter(
+    'omi_conversations_v3_outline_replay_total', 'Exact lookups after ordinary outline misses', ['result']
+)
+OUTLINE_REPLAY_INPUT = Counter(
+    'omi_conversations_v3_outline_replay_estimated_input_tokens_total',
+    'Estimated prompt text tokens avoided on exact replay (four characters per token)',
+)

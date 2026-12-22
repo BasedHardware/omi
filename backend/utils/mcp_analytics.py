@@ -433,22 +433,26 @@ def schedule_mcp_tool_use_succeeded(
     agent: Any = "unknown",
     plan_tier: Any = None,
 ) -> None:
-    """Enqueue every application success directly onto the family's SDK queue.
+    """Record one application success in the daily rollup.
 
     No current transport signal verifies initiation; never infer it from OAuth,
-    arguments or client names. Keep scheduled_agent successes in the raw stream
-    for downstream qualification and cadence analysis. The raw event never
-    touches Redis; the daily rollup (``utils.mcp_daily_rollup``) is queued
-    separately and fails open.
+    arguments or client names. The raw ``MCP Tool Use Succeeded`` event is no
+    longer sent (MCP-RAW-100): ingestion already dropped it, and the
+    ``MCP Daily Activity`` snapshot (``utils.mcp_daily_rollup``) is the PostHog
+    record. Historical raw rows remain readable. With the rollup kill switch off
+    the raw event is the only source left, so it is sent again (re-enable it at
+    ingestion before turning the rollup off).
     """
     occurred_at = datetime.now(timezone.utc)
-    emit_mcp_tool_use_succeeded(
-        uid=uid,
-        tool_name=tool_name,
-        client_name=client_name,
-        initiator=initiator,
-        occurred_at=occurred_at,
-    )
+    if not mcp_daily_rollup.enabled():
+        emit_mcp_tool_use_succeeded(
+            uid=uid,
+            tool_name=tool_name,
+            client_name=client_name,
+            initiator=initiator,
+            occurred_at=occurred_at,
+        )
+        return
     schedule_mcp_daily_rollup(
         uid=uid,
         tool_name=tool_name,

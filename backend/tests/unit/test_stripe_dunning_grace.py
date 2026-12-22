@@ -9,9 +9,38 @@ from models.users import PlanLimits, PlanType, Subscription, SubscriptionStatus
 from routers import payment
 from tests.unit.test_subscription_ingestion_characterization import EVENTS, NOW, event, lane, run  # noqa: F401
 from config import prepaid_code_redeem
-from utils import play_stripe_guard
+from config.refactor_modes import uid_digest
+from utils import billing_flags, play_stripe_guard
 
 FLAG = 'STRIPE_DUNNING_GRACE_ENABLED'
+
+
+@pytest.fixture(autouse=True)
+def clear_rollout(monkeypatch):
+    for suffix in ('', '_SERVE_PERCENT', '_SERVE_UID_SHA256S'):
+        monkeypatch.delenv(FLAG + suffix, raising=False)
+
+
+@pytest.mark.parametrize('percent', [None, '0', 'bad', '-1', '101', 'nan', 'inf'])
+def test_cohort_fails_closed(monkeypatch, percent):
+    if percent is not None:
+        monkeypatch.setenv(FLAG + '_SERVE_PERCENT', percent)
+    assert not billing_flags.stripe_dunning_grace_enabled('13')
+
+
+def test_cohort_sources_and_precedence(monkeypatch):
+    monkeypatch.setenv(FLAG, 'false')
+    monkeypatch.setenv(FLAG + '_SERVE_PERCENT', '5')
+    # Fixed buckets for the stripe_dunning_grace salt.
+    assert billing_flags.stripe_dunning_grace_enabled('13')
+    assert not billing_flags.stripe_dunning_grace_enabled('14')
+    monkeypatch.setenv(FLAG + '_SERVE_UID_SHA256S', f"{uid_digest('13')}, {uid_digest('14').upper()}")
+    assert billing_flags.stripe_dunning_grace_source('14') == 'uid'
+    monkeypatch.setenv(FLAG + '_SERVE_PERCENT', '100')
+    assert billing_flags.stripe_dunning_grace_source('fixture-user') == 'percent'
+    assert not billing_flags.stripe_dunning_grace_enabled('')
+    monkeypatch.setenv(FLAG, 'true')
+    assert billing_flags.stripe_dunning_grace_source('14') == 'all'
 
 
 def _open_renewal(**overrides):
@@ -81,6 +110,35 @@ def test_payable_past_due_keeps_the_paid_plan(lane, grace_on):
     assert payload['_first_week_payment_status'] == 'past_due'
     assert '_first_week_paid_since' not in payload
     assert [name for name, _ in lane.calls][:5] == ['customer', 'conversations', 'memories', 'actions', 'write']
+
+
+@pytest.mark.parametrize('source', ['all', 'percent', 'uid'])
+def test_grace_through_renewal(lane, grace_on, monkeypatch, caplog, source):
+    if source != 'all':
+        monkeypatch.delenv(FLAG)
+    if source == 'percent':
+        monkeypatch.setenv(FLAG + '_SERVE_PERCENT', '5')
+    if source == 'uid':
+        monkeypatch.setenv(FLAG + '_SERVE_UID_SHA256S', uid_digest('13'))
+    lane.current = _stored_paid()
+    for delivery in (_past_due(), event(EVENTS[1], 'active', PlanType.unlimited_v2)):
+        delivery['data']['object']['metadata']['uid'] = '13'
+        lane.event = delivery
+        with caplog.at_level('INFO', logger=payment.logger.name):
+            assert run(lane) == {'status': 'success'}
+        assert lane.current.plan == PlanType.unlimited_v2
+        assert lane.current.status == SubscriptionStatus.active
+        assert lane.current.stripe_subscription_id == 'sub-current'
+    assert any('Stripe dunning grace for user 13' in msg and f'cohort={source}' in msg for msg in caplog.messages)
+
+
+def test_outside_canary_skips_live_read(lane, monkeypatch):
+    monkeypatch.setenv(FLAG + '_SERVE_PERCENT', '5')
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', lambda *_: pytest.fail('unexpected live read'))
+    _no_invoice_read(monkeypatch)
+    lane.event = _past_due(metadata={'uid': '14'}, latest_invoice='in-renewal')
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.basic
 
 
 def test_payable_invoice_id_is_read_from_stripe(lane, grace_on, monkeypatch):
@@ -303,18 +361,26 @@ def test_grace_needs_stripe_live_state_to_still_be_this_past_due_renewal(lane, g
     assert lane.current.plan == PlanType.basic
 
 
-def test_live_read_failure_grants_no_grace(lane, grace_on, monkeypatch):
-    fallbacks = []
-
+def test_live_read_failure_retries_instead_of_storing_basic(lane, grace_on, monkeypatch):
     def unavailable(*args):
         raise stripe.error.APIConnectionError('fixture outage')
 
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', unavailable)
-    monkeypatch.setattr(
-        payment.stripe_dunning_grace, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs['from_mode'])
-    )
+    _no_invoice_read(monkeypatch)
+    lane.current = _stored_paid()
+    lane.event = _past_due()
+    with pytest.raises(stripe.error.APIConnectionError):
+        run(lane)
+    assert lane.current == _stored_paid()
+    assert lane.calls == []
+
+
+def test_live_subscription_missing_grants_no_grace(lane, grace_on, monkeypatch):
+    def missing(*args):
+        raise stripe.error.InvalidRequestError('fixture missing', 'id', code='resource_missing')
+
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', missing)
     _no_invoice_read(monkeypatch)
     lane.event = _past_due()
     run(lane)
     assert lane.current.plan == PlanType.basic
-    assert fallbacks == ['stripe_dunning_grace_live_read']

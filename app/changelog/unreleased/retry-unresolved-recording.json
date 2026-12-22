@@ -1,0 +1,3 @@
+{
+  "change": "Recordings that could get stuck while waiting for the server can now retry once a day."
+}

@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -63,7 +65,8 @@ func TestMultipartParentAndRetiredPartUseSameSnapshot(t *testing.T) {
 		if !ok {
 			t.Fatalf("invalid fixture manifest %T", row.Transcript)
 		}
-		parts, err := readMultipart(tx, id, manifest)
+		transcript, err := readMultipart(tx, ownerID, id, manifest, crypt.New(""))
+		parts := transcript.Segments
 		if err != nil {
 			return err
 		}
@@ -83,5 +86,38 @@ func TestMultipartParentAndRetiredPartUseSameSnapshot(t *testing.T) {
 	got, err := New(b.Store, crypt.New("")).ReadDetail(t.Context(), call, id, true)
 	if err != nil || len(got.Segments) != 2 || got.Segments[0].Text != "new part" || got.Segments[1].Text != "new tail" {
 		t.Fatalf("subsequent read = %+v, %v", got.Segments, err)
+	}
+}
+
+// Python AESGCM + zlib fixtures, with separate deterministic test nonces.
+// The atomic turn has no is_user annotation and the inline tail is empty.
+func TestCompactOwnerDetail(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	const id = "compact"
+	call := apitest.CallForTest(t, ownerID)
+	part, err := hex.DecodeString("010101010101010101010101e20c2a0c56e2fc6616bcb7bfd1d03c75d19a665295b60a4a24f3de4748e09e6645e0e85f733ad68dd49d86488e3b28eaa8acd23aec34ae2702e32046df1c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tail, err := hex.DecodeString("020202020202020202020202788b603bd631ce8b8223df5cf6e5b50387ed74f7448dcdf33576")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(part)
+	key := hex.EncodeToString(digest[:])
+	card := b.Raw.Doc("users/" + ownerID + "/conversations/" + id)
+	if _, err = card.Collection("transcript_parts").Doc(key).Set(t.Context(), map[string]any{"blob": part}); err != nil {
+		t.Fatal(err)
+	}
+	seedDetail(t, b, id, map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{
+		"format": multipartFormat, "body_codec": "owner_encrypted_binary_v2", "conversation_id": id, "parts": []string{key}, "tail": tail,
+	}})
+	got, err := New(b.Store, crypt.New(strings.Repeat("0", 32))).ReadDetail(t.Context(), call, id, true)
+	if err != nil || len(got.Segments) != 1 || got.Segments[0].Text != "fixture" || got.Segments[0].IsUser {
+		t.Fatal("compact owner detail mismatch")
+	}
+	if _, err := New(b.Store, crypt.New(strings.Repeat("1", 32))).ReadDetail(t.Context(), call, id, true); !errors.Is(err, crypt.ErrUnreadable) {
+		t.Fatal("wrong key accepted")
 	}
 }

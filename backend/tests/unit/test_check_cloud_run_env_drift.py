@@ -102,7 +102,7 @@ def test_drift_check_separates_allowlisted_keys_on_prod_manifest(checker, prod_d
         'SYNC_BACKFILL_ORDER_UID_ALLOWLIST',
     )
     assert by_service['backend-sync'].unallowlisted_live_only == ()
-    assert by_service['backend-sync-backfill'].unallowlisted_live_only == ()
+    assert 'backend-sync-backfill' not in by_service
     assert by_service['backend-integration'].allowlisted_live_only == ()
     assert by_service['backend-integration'].unallowlisted_live_only == ()
 
