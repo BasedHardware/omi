@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -13,6 +14,42 @@ type SessionSpan struct {
 	Start, End float64
 	Scope      string
 	Incoming   AssignmentRow
+}
+
+// sessionSeam absorbs clock rounding where chunks touch and the small overrun
+// decodeSpeech allows a result. No word fits in it.
+const sessionSeam = 0.1
+
+// sessionCover merges the spans into the time their results can replace.
+func sessionCover(spans []SessionSpan) []assignmentRange {
+	ranges := make([]assignmentRange, 0, len(spans))
+	for _, span := range spans {
+		ranges = append(ranges, assignmentRange{start: span.Start, end: span.End})
+	}
+	slices.SortFunc(ranges, func(a, b assignmentRange) int { return cmp.Compare(a.start, b.start) })
+	cover := ranges[:0]
+	for _, next := range ranges {
+		if last := len(cover) - 1; last >= 0 && next.start <= cover[last].end+sessionSeam {
+			cover[last].end = max(cover[last].end, next.end)
+		} else {
+			cover = append(cover, next)
+		}
+	}
+	return cover
+}
+
+// sessionReplaces reports whether span owns an existing segment. A chunk always
+// owns its own earlier output. Any other line must lie wholly inside the merged
+// cover: one that runs past it holds words that no result carries.
+func sessionReplaces(segment AssignmentRow, span SessionSpan, cover []assignmentRange, origin float64) bool {
+	source := assignText(segment, "speaker_id_scope")
+	if source == span.Scope {
+		return true
+	}
+	start, end := assignNumber(segment, "start")+origin, assignNumber(segment, "end")+origin
+	mid := (start + end) / 2
+	return !strings.HasPrefix(source, "final:batch:") && mid >= span.Start-sessionSeam && mid < span.End+sessionSeam &&
+		slices.ContainsFunc(cover, func(c assignmentRange) bool { return start >= c.start-sessionSeam && end <= c.end+sessionSeam })
 }
 
 // RebuildSession applies the existing record-placement and protected remap
@@ -37,20 +74,16 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 	if receipt == nil {
 		receipt = AssignmentRow{}
 	}
+	cover := sessionCover(spans)
 	for _, span := range spans {
-		interval := AssignmentReplacement{Start: span.Start, End: span.End}
-		var retained, replaceable []AssignmentRow
-		scope := span.Scope
+		var retained, covered []AssignmentRow
 		for _, segment := range segments {
-			source := assignText(segment, "speaker_id_scope")
-			if strings.HasPrefix(source, "final:batch:") && source != scope {
-				retained = append(retained, segment)
+			if sessionReplaces(segment, span, cover, newOrigin) {
+				covered = append(covered, segment)
 			} else {
-				replaceable = append(replaceable, segment)
+				retained = append(retained, segment)
 			}
 		}
-		outside, covered := assignCoveredRecord(replaceable, interval, newOrigin)
-		retained = append(retained, outside...)
 		replacement := assignPlaceRecord(span.Incoming, segments, false, newOrigin, allocator)
 		if len(covered) != 0 && assignProtectedRecord(current, covered, receipt) {
 			replacement = assignRemapRecord(span.Incoming, covered, replacement, receipt, allocator)
