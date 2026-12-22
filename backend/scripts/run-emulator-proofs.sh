@@ -246,6 +246,9 @@ run_proof "batch intake: a declared unsupported language keeps its vendor route 
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_batch_declared_unsupported_language_route_firestore.py
 
+run_proof "Go handback hold repair (one transcription with or without a Go receipt, cancellation kept)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_go_handback_release_hold_firestore.py
+
 run_proof "held-partial cursor concurrency (advance and wrap fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_held_partial_cursor_emulator.py
 

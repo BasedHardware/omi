@@ -16,6 +16,8 @@ Go, writes a receipt, moves the pin or touches audio.
     python scripts/go_handback_release_hold.py --target-file F --plan-sha256 D --undo-file U --apply
     python scripts/go_handback_release_hold.py --target-file F --undo-file U --undo [--apply]
 
+Read go_handback_release_hold.md before using --apply.
+
 F is a private JSON file, mode 0600 in a 0700 directory: {"uid", "content_id"}.
 Output is one JSON line of counts, hashes and states. Undo works only until the
 handback has moved on. After that the row belongs to Go and must stay.
@@ -41,6 +43,7 @@ from database.batch_pipeline_staging import artifact_id
 from database.firestore_target import PROD_PROJECT as PROJECT, resolve_database_id
 
 NAMESPACE = 'batch_pipeline_prod'
+LEDGER = 'sync_content_ledger'
 CURSOR = 'go_batch_handback_cursor'
 BLOCKS = ('blocked', 'purging', 'go_deleting', 'go_deletion_refused', 'go_user_refused')
 
@@ -97,7 +100,7 @@ class Repair:
         require(isinstance(content_id, str) and re.fullmatch('[0-9a-f]{64}', content_id), 'target_shape')
         self.client, self.uid, self.content_id = client, uid, content_id
         self.key = privacy_owner_key(uid)
-        self.row_ref = client.collection('users').document(uid).collection('sync_content_ledger').document(content_id)
+        self.row_ref = client.collection('users').document(uid).collection(LEDGER).document(content_id)
         self.reads = 0
 
     def get(self, tx, reference):
