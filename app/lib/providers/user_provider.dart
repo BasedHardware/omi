@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 
 import 'package:awesome_notifications/awesome_notifications.dart';
 
@@ -143,6 +144,7 @@ class UserProvider with ChangeNotifier {
   String get targetLevel => _targetLevel;
 
   void clearUserData() {
+    SyncUploadGate.confirmAccountSync(SharedPreferencesUtil().uid, false);
     _journalRetry?.cancel();
     _journalDelayMinutes = 1;
     _sessionGeneration++;
@@ -274,6 +276,7 @@ class UserProvider with ChangeNotifier {
   }
 
   Future<void> _loadPrivateCloudSyncStatus(int generation) async {
+    final owner = SharedPreferencesUtil().uid;
     final revision = ++_privateCloudSyncRevision;
     try {
       final enabled = await _privateCloudSyncFetcher();
@@ -283,6 +286,7 @@ class UserProvider with ChangeNotifier {
       // (and lose recordings the user meant to keep) on a transient error.
       if (enabled != null) {
         _privateCloudSyncEnabled = enabled;
+        SyncUploadGate.confirmAccountSync(owner, enabled);
         _privateCloudSyncKnown = true;
       }
     } catch (e) {
@@ -491,6 +495,7 @@ class UserProvider with ChangeNotifier {
 
   Future<bool> setPrivateCloudSync(bool value, {bool Function()? ownerIsCurrent}) async {
     final generation = _sessionGeneration;
+    final owner = SharedPreferencesUtil().uid;
     final current = ownerIsCurrent ?? capturePrivateCloudSyncOwner();
     if (_privateCloudSyncSaving || !current()) return false;
     _privateCloudSyncSaving = true;
@@ -504,6 +509,7 @@ class UserProvider with ChangeNotifier {
       // Outstanding reads may have captured the setting before the write.
       _privateCloudSyncRevision++;
       _privateCloudSyncEnabled = value;
+      SyncUploadGate.confirmAccountSync(owner, value);
       _privateCloudSyncKnown = true;
       if (value) {
         unawaited(_resumePendantJournal(generation));

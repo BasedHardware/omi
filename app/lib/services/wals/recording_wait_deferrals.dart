@@ -23,6 +23,48 @@ class RecordingWaitDeferrals {
   final Map<String, ({int deadlineMs, int baseSeconds, int firstMs})> _waits = {};
   // Keep the persisted wait tuples readable by clients that predate daily probes.
   final Set<String> _daily = {};
+  // Keep the original -1 deadline for older clients. A missing, malformed
+  // or unrecognised tag never turns a permanent park into a retry.
+  final Map<String, ({String fingerprint, int nextMs})> _accountHolds = {};
+  String? _enabledOwner;
+  int _revision = 0;
+  int get accountRevision => _revision;
+
+  bool confirmAccountSync(String owner, bool enabled) {
+    _loadOwner();
+    if (owner != _owner || owner.isEmpty || (enabled && owner == _enabledOwner)) return false;
+    _revision++;
+    _enabledOwner = enabled ? owner : null;
+    return enabled && _accountHolds.isNotEmpty;
+  }
+
+  bool canResume(String owner, int revision) {
+    _loadOwner();
+    return owner == _enabledOwner && owner == _owner && _revision == revision;
+  }
+
+  bool _due(String id) =>
+      _enabledOwner != null &&
+      _accountHolds.containsKey(id) &&
+      _accountHolds[id]!.nextMs <= _now().millisecondsSinceEpoch;
+
+  /// Reserve a bounded metadata check. Keep the actual park until an upload
+  /// succeeds, including across timeouts, account changes and process restarts.
+  Future<bool> reserveAccountCheck(Map<String, String> fingerprints) async {
+    _loadOwner();
+    final next = _now().add(const Duration(minutes: 15)).millisecondsSinceEpoch;
+    var matched = fingerprints.isNotEmpty;
+    for (final entry in fingerprints.entries) {
+      final id = _storageKey(entry.key);
+      final hold = _accountHolds[id];
+      if (hold == null || !_due(id)) return false;
+      _accountHolds[id] = (fingerprint: hold.fingerprint, nextMs: next);
+      if (entry.value != hold.fingerprint) matched = false;
+    }
+    await _save();
+    return matched;
+  }
+
   int _maxDeadlineMs = 0;
   bool _hasParked = false;
   String? _owner;
@@ -57,7 +99,7 @@ class RecordingWaitDeferrals {
   }
 
   bool blocksRecovery(String? key) =>
-      isParked(key) || (key != null && _daily.contains(_storageKey(key)) && isWaiting(key));
+      key != null && (isParked(key) || _daily.contains(_storageKey(key))) && isWaiting(key);
 
   bool isWaiting(String? key) {
     if (key == null) return false;
@@ -65,14 +107,19 @@ class RecordingWaitDeferrals {
     if (_waits.isEmpty) return false;
     final now = _now().millisecondsSinceEpoch;
     if (!_hasParked && now >= _maxDeadlineMs) return false;
-    final deadline = _waits[_storageKey(key)]?.deadlineMs;
-    return deadline != null && (deadline == _parked || deadline > now && deadline - now <= _maxBaseSeconds * 1000);
+    final id = _storageKey(key);
+    final deadline = _waits[id]?.deadlineMs;
+    if (deadline == _parked) return !_due(id);
+    return deadline != null && deadline > now && deadline - now <= _maxBaseSeconds * 1000;
   }
 
   /// Only a fresh refusal after 72 hours parks a file. Time spent offline
   /// alone must never strand a WAL. A group hold never parks unsent siblings.
   Future<void> defer(Set<String> keys, int? retryAfterSeconds,
-      {int? recordingWaitSeconds, bool park = false, bool allowDailyRetry = false}) async {
+      {int? recordingWaitSeconds,
+      bool park = false,
+      bool allowDailyRetry = false,
+      Map<String, String> accountHolds = const {}}) async {
     if (keys.isEmpty) return;
     _loadOwner();
     // Once every submitted file is on a daily probe, renewing the shared
@@ -87,7 +134,16 @@ class RecordingWaitDeferrals {
       if (dailyProbe && key.startsWith('group:')) continue;
       final id = _storageKey(key);
       final previous = _waits[id];
-      if (previous?.deadlineMs == _parked) continue;
+      if (previous?.deadlineMs == _parked) {
+        // A later unconditional privacy/BYOK refusal revokes the exception.
+        if (!park || accountHolds.containsKey(key)) continue;
+        if (_accountHolds.remove(id) == null || !allowDailyRetry) continue;
+        // After a positive recheck, an ordinary recording conflict gets its
+        // existing daily delay. An older unmarked park can never get here.
+      }
+      if (park && accountHolds[key] != null) {
+        _accountHolds[id] = (fingerprint: accountHolds[key]!, nextMs: 0);
+      }
       final first = min(now, previous?.firstMs ?? now);
       final terminal = key.startsWith('wal:') && (park || now - first >= _parkAfter.inMilliseconds);
       // A temporary 503 on a probe must not turn its old firstMs into a
@@ -118,6 +174,7 @@ class RecordingWaitDeferrals {
     for (final key in keys) {
       final id = _storageKey(key);
       _daily.remove(id);
+      _accountHolds.remove(id);
       if (_waits.remove(id) != null) changed = true;
     }
     if (changed) {
@@ -143,6 +200,9 @@ class RecordingWaitDeferrals {
     final owner = prefs.uid;
     if (_owner == owner) return;
     _owner = owner;
+    _revision++;
+    _enabledOwner = null;
+    _accountHolds.clear();
     _waits.clear();
     _daily.clear();
     _maxDeadlineMs = 0;
@@ -174,6 +234,16 @@ class RecordingWaitDeferrals {
           }
         }
       }
+      final holds = decoded['accountDisabled'];
+      if (holds is Map<String, dynamic>) {
+        for (final entry in holds.entries) {
+          if (_waits[entry.key]?.deadlineMs != _parked) continue;
+          if (entry.value case [String fingerprint, int nextMs]
+              when nextMs >= 0 && RegExp(r'^[a-f0-9]{64}$').hasMatch(fingerprint)) {
+            _accountHolds[entry.key] = (fingerprint: fingerprint, nextMs: nextMs);
+          }
+        }
+      }
       final daily = decoded['daily'];
       if (daily is List) _daily.addAll(daily.whereType<String>().where(_waits.containsKey));
     } on FormatException {
@@ -191,6 +261,10 @@ class RecordingWaitDeferrals {
         jsonEncode({
           'owner': owner,
           if (_daily.isNotEmpty) 'daily': _daily.toList(),
+          if (_accountHolds.isNotEmpty)
+            'accountDisabled': {
+              for (final entry in _accountHolds.entries) entry.key: [entry.value.fingerprint, entry.value.nextMs],
+            },
           'waits': {
             for (final entry in _waits.entries)
               entry.key: [entry.value.deadlineMs, entry.value.baseSeconds, entry.value.firstMs]

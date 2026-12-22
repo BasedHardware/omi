@@ -166,6 +166,7 @@ void main() {
             audioEndSeconds,
             claimLiveCapture = false,
             geolocation,
+            canResume,
             required abortTrigger}) async {
           if (!started.isCompleted) started.complete();
           if (finish != null) {

@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/http/api/sync_privacy_check.dart';
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/shared.dart';
@@ -42,6 +45,7 @@ typedef SyncAbortableFilesUploader = Future<UploadFilesResult> Function(
   bool claimLiveCapture,
   Geolocation? geolocation,
   required Future<void> abortTrigger,
+  bool Function()? canResume,
 });
 typedef FairUseStatusLoader = Future<Map<String, dynamic>?> Function();
 typedef UploadTelemetryEmitter = void Function(String eventName, Map<String, dynamic> properties);
@@ -76,9 +80,11 @@ class SyncUploadGate {
     UploadClock? clock,
     ClientTelemetry? clientTelemetry,
     RecordingWaitDeferrals? recordingWaits,
+    Future<bool> Function(String, String, bool Function()) privacyCheck = checkSyncPrivacy,
     bool Function()? dispatchHeld,
   })  : _limiter = limiter,
         _dispatchHeld = dispatchHeld,
+        _privacyCheck = privacyCheck,
         _uploader = uploader,
         _abortableUploader = abortableUploader,
         _fairUseStatusLoader = fairUseStatusLoader,
@@ -109,6 +115,40 @@ class SyncUploadGate {
   final UploadClock _clock;
   final ClientTelemetry? _clientTelemetry;
   final RecordingWaitDeferrals _recordingWaits;
+  final Future<bool> Function(String, String, bool Function()) _privacyCheck;
+
+  static void confirmAccountSync(String owner, bool enabled) {
+    if (owner.isEmpty || owner != SharedPreferencesUtil().uid) return;
+    if (instance._recordingWaits.confirmAccountSync(owner, enabled)) {
+      unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.phoneBacklogReady));
+    }
+  }
+
+  /// Bind the exception to the sealed files and their original target. Only the
+  /// conversation and session IDs are sent during a metadata check.
+  static Future<Map<String, String>> _fingerprints(
+      List<File> files, String owner, String? conversation, String? session) async {
+    if (owner.isEmpty ||
+        conversation == null ||
+        conversation.trim().isEmpty ||
+        session == null ||
+        session.trim().isEmpty) {
+      return const {};
+    }
+    final result = <String, String>{};
+    try {
+      for (final file in files) {
+        final key = RecordingWaitDeferrals.key(filePath: file.path);
+        if (key == null || result.containsKey(key)) return const {};
+        final digest = await sha256.bind(file.openRead()).first;
+        result[key] =
+            sha256.convert(utf8.encode(jsonEncode([owner, key, conversation, session, digest.toString()]))).toString();
+      }
+    } on FileSystemException {
+      return const {};
+    }
+    return result;
+  }
 
   /// True when `locked_uplink_park` holds the pass this upload belongs to. Asked after the mutex, at the
   /// last edge before the request: a pass queued here when the phone parked sends nothing.
@@ -260,11 +300,31 @@ class SyncUploadGate {
       }
 
       final owner = SharedPreferencesUtil().uid;
+      final revision = _recordingWaits.accountRevision;
+      final resuming = fileKeys.any(_recordingWaits.isParked);
+      bool current() => SharedPreferencesUtil().uid == owner && _recordingWaits.canResume(owner, revision);
+      if (resuming) {
+        final fingerprints = await _fingerprints(files, owner, conversationId, recordingSessionId);
+        if (fingerprints.isEmpty || !current()) throw const SyncRecordingWaitException();
+        fingerprints.removeWhere((key, _) => !_recordingWaits.isParked(key));
+        if (!await _recordingWaits.reserveAccountCheck(fingerprints) ||
+            !current() ||
+            !await _privacyCheck(conversationId!, recordingSessionId!, current) ||
+            !current()) {
+          throw const SyncRecordingWaitException();
+        }
+        // The file can change while awaiting permission. Never send replacement bytes.
+        final after = await _fingerprints(files, owner, conversationId, recordingSessionId);
+        if (!current() || fingerprints.entries.any((entry) => after[entry.key] != entry.value)) {
+          throw const SyncRecordingWaitException();
+        }
+      }
       final attemptId = _attemptIdFactory();
       final startedAt = _clock();
       final totalBytes = await RecordingUploadTelemetry.totalBytes(files);
       // A park can begin during the awaits above (fair-use check, sizing): nothing is sent yet.
       if (_dispatchHeld?.call() == true) throw SyncParkedUplinkHeldException();
+      if (resuming && !current()) throw const SyncRecordingWaitException();
       _emitTelemetry(
         RecordingUploadTelemetry.startedEvent,
         RecordingUploadTelemetry.startedPayload(
@@ -285,7 +345,7 @@ class SyncUploadGate {
 
       try {
         onDispatch?.call();
-        final abortableUploader = abortTrigger == null ? null : _abortableUploader;
+        final abortableUploader = abortTrigger == null && !resuming ? null : _abortableUploader;
         final result = abortableUploader == null
             ? await _uploader(
                 files,
@@ -308,7 +368,8 @@ class SyncUploadGate {
                 audioEndSeconds: audioEndSeconds,
                 claimLiveCapture: claimLiveCapture,
                 geolocation: geolocation,
-                abortTrigger: abortTrigger!,
+                abortTrigger: abortTrigger ?? Completer<void>().future,
+                canResume: resuming ? current : null,
               );
         SyncJobPoller.instance.validateOwner(result);
         if (owner == SharedPreferencesUtil().uid) await _recordingWaits.clear(attemptWaitKeys);
@@ -405,7 +466,16 @@ class SyncUploadGate {
           if (error.statusCode == 503) {
             await _recordingWaits.defer(fileKeys, error.retryAfterSeconds);
           } else if (error.statusCode == 409 && error.reasonCode == 'retain_local_audio') {
-            await _recordingWaits.defer(fileKeys, null, park: true, allowDailyRetry: error.allowDailyRetry);
+            final holds = error.accountSyncDisabled
+                ? await _fingerprints(files, owner, conversationId, recordingSessionId)
+                : const <String, String>{};
+            if (owner == SharedPreferencesUtil().uid) {
+              if (error.accountSyncDisabled && revision == _recordingWaits.accountRevision) {
+                _recordingWaits.confirmAccountSync(owner, false);
+              }
+              await _recordingWaits.defer(fileKeys, null,
+                  park: true, allowDailyRetry: error.allowDailyRetry, accountHolds: holds);
+            }
           }
         }
         if (error is SyncUploadHttpException && isRecordingScopedSyncWaitReasonCode(error.reasonCode)) {

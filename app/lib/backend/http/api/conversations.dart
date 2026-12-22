@@ -1528,6 +1528,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   bool claimLiveCapture = false,
   Geolocation? geolocation,
   Future<void>? abortTrigger,
+  bool Function()? canResume,
 }) async {
   final work = lagWork.begin(LagWork.upload);
   try {
@@ -1596,6 +1597,10 @@ Future<UploadFilesResult> uploadLocalFilesV2(
           headersAtSend: () {
             if (SharedPreferencesUtil().uid != owner) {
               throw const SyncUploadHttpException(401, 'Upload account changed');
+            }
+            if (canResume?.call() == false) {
+              throw const SyncUploadHttpException(503, 'Recording is held locally',
+                  reasonCode: recordCapturePending, localWait: true);
             }
             final holdEnabled = MobileBatchUploadHoldGate.enabled();
             return {
