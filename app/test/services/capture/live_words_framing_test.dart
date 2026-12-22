@@ -22,12 +22,13 @@ void main() {
     DeviceType.fieldy,
     DeviceType.plaud,
     DeviceType.limitless,
-    DeviceType.appleWatch
+    DeviceType.appleWatch,
+    DeviceType.raybanMeta,
   ]) {
     test('live words sends one intact audio packet from ${type.name} across End and reconnect', () async {
       final directory = await Directory.systemTemp.createTemp('live_words_framing_');
       final watch = type == DeviceType.appleWatch;
-      final codec = watch ? BleAudioCodec.pcm16 : BleAudioCodec.opusFS320;
+      final codec = watch || type == DeviceType.raybanMeta ? BleAudioCodec.pcm16 : BleAudioCodec.opusFS320;
       final world = await CaptureReplayWorld.boot(tempDir: directory, pendantCodec: codec);
       addTearDown(() async {
         await world.dispose();
@@ -53,8 +54,9 @@ void main() {
       addTearDown(vendor.dispose);
       world.controller
           .addCaptureFrameListener((frame) => vendor.onCaptureFrame(frame, world.controller.pendantTapCodec));
-      final packet =
-          watch ? List<int>.filled(640, 7) : [0xb8, 2, 3, ...List<int>.filled(type == DeviceType.plaud ? 77 : 37, 7)];
+      final packet = codec == BleAudioCodec.pcm16
+          ? List<int>.generate(640, (i) => i & 0xff)
+          : [0xb8, 2, 3, ...List<int>.filled(type == DeviceType.plaud ? 77 : 37, 7)];
       final raw = [
         if (type == DeviceType.omi) ...[42, 0, 0],
         if (watch) ...[0, 0, 0],

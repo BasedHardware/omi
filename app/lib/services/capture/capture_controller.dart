@@ -2599,8 +2599,8 @@ class CaptureController extends ChangeNotifier
           blePayload = null;
         }
 
-        // Fieldy, Plaud and Limitless deliver complete Opus packets without an Omi header.
-        if (source == null && codec.isOpusSupported()) {
+        // Ray-Ban PCM and third-party Opus arrive headerless. Apple Watch PCM has a three-byte prefix.
+        if (source == null && (codec.isOpusSupported() || _recordingDevice?.type == DeviceType.raybanMeta)) {
           _captureFrameListeners.emit(snapshot, null);
         } else if (blePayload == null && snapshot.length > BleDeviceSource.headerSize) {
           _captureFrameListeners.emit(Uint8List.sublistView(snapshot, BleDeviceSource.headerSize), null);
