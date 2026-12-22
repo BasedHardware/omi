@@ -202,15 +202,39 @@ func TestUploadWaveRoutesBeforeMutation(t *testing.T) {
 	f.counts(t, 0, 0)
 }
 
+func TestUploadWaveClosedOwnerNeverForwards(t *testing.T) {
+	item := recordedUploads(t)[0]
+	for _, engine := range []string{"go", "to_go", "to_python"} {
+		t.Run(engine, func(t *testing.T) {
+			f := openUpload(t)
+			key := fmt.Sprintf("batch_pipeline_prod_owners/%x", sha256.Sum256([]byte(uploadOwner)))
+			f.put(t, key, map[string]any{"batch_engine": engine, "go_batch_external": true, "batch_engine_epoch": 2})
+			if engine != "to_python" {
+				f.ramp(t, 0)
+			}
+			f.wave(t, func(_ *http.Request) (*http.Response, error) {
+				t.Error("closed owner forwarded to Python")
+				return incumbentReply(202, "incumbent"), nil
+			})
+			out := f.post(t, item, "")
+			p := f.owner(t)
+			if out.Code != 503 || f.objects.attempts != 0 || p["batch_engine"] != engine || p["batch_engine_epoch"] != int64(2) || p["go_batch_handback_cursor"] != nil || f.db.Exists(t, "users/"+uploadOwner+"/sync_content_ledger/"+item.Content) {
+				t.Fatalf("status %d, staged %d, owner %v", out.Code, f.objects.attempts, p)
+			}
+			f.counts(t, 0, 0)
+		})
+	}
+}
+
 func TestUploadWaveOwnerAndDecode(t *testing.T) {
 	item := recordedUploads(t)[0]
-	for _, name := range []string{"established", "python", "to_go", "to_python", "byok", "staging-error", "terminal", "retry"} {
+	for _, name := range []string{"established", "python", "to_go", "byok", "staging-error", "terminal", "retry"} {
 		t.Run(name, func(t *testing.T) {
 			f := openUpload(t)
 			input := item
 			want, forward := 202, false
 			switch name {
-			case "python", "to_go", "to_python":
+			case "python", "to_go":
 				f.put(t, fmt.Sprintf("batch_pipeline_prod_owners/%x", sha256.Sum256([]byte(uploadOwner))), map[string]any{"batch_engine": name, "go_batch_external": name != "python", "batch_engine_epoch": 2})
 				forward = true
 			case "byok":

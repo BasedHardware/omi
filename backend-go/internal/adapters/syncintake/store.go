@@ -207,6 +207,9 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 // also decodes and enrolls here, and reads again before its epoch stages.
 func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (authority, []session.Audio, error) {
 	auth, err := s.admit(ctx, a, b)
+	if errors.Is(err, errOwnerClosed) {
+		return authority{}, nil, api.ErrUnavailable
+	}
 	// The only handoff point under the barriers. No SQL admission, owner
 	// transition, decode or object creation has run, even on an uncertain read.
 	if s.OrdinaryOnly && !errors.Is(err, api.ErrPrivacyBlocked) && (err != nil || auth.epoch <= 0) {

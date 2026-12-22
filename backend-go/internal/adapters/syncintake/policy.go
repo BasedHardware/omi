@@ -20,6 +20,9 @@ import (
 
 type row = map[string]any
 
+// Older Python incumbents can initiate or resume a handback on a forwarded retry.
+var errOwnerClosed = errors.New("external owner closed")
+
 type authority struct {
 	uploadRamp        row
 	epoch, generation int64
@@ -119,7 +122,7 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		return authority{}, api.ErrPrivacyBlocked
 	}
-	if err != nil && !errors.Is(err, api.ErrPrivacyBlocked) {
+	if err != nil && !errors.Is(err, api.ErrPrivacyBlocked) && !errors.Is(err, errOwnerClosed) {
 		return authority{}, api.ErrUnavailable
 	}
 	return auth, err
@@ -200,17 +203,20 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, err
 	epoch, external := externalEpoch(owner)
 	engine, pinned := owner["batch_engine"]
 	established := engine == "go" && external
-	if s.OrdinaryOnly && !established {
-		return authority{}, api.ErrUnavailable
-	}
 	if engine == "to_python" {
+		return authority{}, errOwnerClosed
+	}
+	if s.OrdinaryOnly && !established && !(external && engine == "to_go") {
 		return authority{}, api.ErrUnavailable
 	}
 	ramp, err = stageRamp(tx, ramp)
 	if err != nil {
 		return authority{}, err
 	}
-	if s.CheckRamp(ramp, uid, false) != nil {
+	if external && (engine == "go" || engine == "to_go") && s.CheckRamp(ramp, uid, true) == nil {
+		return authority{}, errOwnerClosed
+	}
+	if (s.OrdinaryOnly && !established) || s.CheckRamp(ramp, uid, false) != nil {
 		return authority{}, api.ErrUnavailable
 	}
 	if !s.Enabled {
