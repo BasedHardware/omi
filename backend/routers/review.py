@@ -3,7 +3,6 @@
 import os
 import re
 from datetime import datetime
-from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
@@ -25,7 +24,6 @@ from models.review import (
     ReviewAnswer,
     ReviewAnswerReceipt,
     ReviewChange,
-    ReviewChangesResponse,
     ReviewItemsResponse,
     ReviewItemsResponseV2,
     ReviewAnswerV2,
@@ -161,11 +159,6 @@ def answer_review_open_loop(date: str, card_id: str, request: OpenLoopAnswerRequ
     return OpenLoopAnswerResponse(card_id=str(card.get('id')), date=date, state=OPEN_LOOP_ANSWER_STATE[request.action])
 
 
-@router.get('/v1/review/changes', response_model=ReviewChangesResponse, tags=['review'])
-def get_review_changes(cursor: str | None = Query(default=None, max_length=256), uid: str = ReadUser):
-    return _call(review_changes.list_changes, uid, cursor)
-
-
 @router.post('/v1/review/changes/{change_id}/undo', response_model=ReviewChange, tags=['review'])
 def undo_review_change(change_id: str, uid: str = WriteUser):
     return _call(review_changes.set_undone, uid, change_id, True)
@@ -174,11 +167,6 @@ def undo_review_change(change_id: str, uid: str = WriteUser):
 @router.post('/v1/review/changes/{change_id}/redo', response_model=ReviewChange, tags=['review'])
 def redo_review_change(change_id: str, uid: str = WriteUser):
     return _call(review_changes.set_undone, uid, change_id, False)
-
-
-@router.get('/v1/entities', response_model=EntitiesResponse, tags=['entity_pages'])
-def get_entities(type: Literal['project'] = Query(...), uid: str = ReadUser):
-    return EntitiesResponse(entities=_call(entity_pages.project_refs, uid))
 
 
 @router.get('/v1/entities/{entity_id}/page', response_model=EntityPage, tags=['entity_pages'])
