@@ -39,3 +39,8 @@ def packet_diff_mode(uid: str) -> str:
         return 'off'
     bucket = int.from_bytes(hashlib.sha256(f'record-wal-packet-diff:{uid}'.encode()).digest()[:8], 'big') % 100
     return mode if bucket < _percent() else 'off'
+
+
+def unsigned_rollover_enabled(uid: str) -> bool:
+    """Independent, default-off switch. Never extend the packet proof cohort."""
+    return os.getenv('RECORD_WAL_UNSIGNED_ROLLOVER_ENABLED') == 'true' and packet_diff_mode(uid) == 'enforce'
