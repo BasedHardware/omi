@@ -737,7 +737,7 @@ def test_legacy_cursor_catch_up_revalidates_unvisited_statuses(store):
 
 def test_dropped_position_does_not_starve_the_next_status(store):
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    store.rows[('account_deletions', 'user-1')] = {'wipe_status': 'pending_deletion'}
+    store.rows[('account_deletions', 'user-1')] = {'wipe_status': 'running'}
     _put(store, 'sticky', now=now, available_at=now + timedelta(hours=1))
     other = ('users', 'other', 'candidate_integration_outbox', 'live')
     store.rows[other] = {'status': 'processing', 'claimed_at': now, 'lease_token': 'active'}
@@ -780,4 +780,23 @@ def test_cursor_retry_rechecks_row_after_concurrent_removal(store, monkeypatch):
     monkeypatch.setattr(integration_outbox_db.firestore, 'transactional', retry_once)
     integration_outbox_db.write_candidate_integration_sweep_cursors({'failed': '/'.join(row)}, firestore_client=store)
     assert attempted == [{'failed': '/'.join(row)}]
+    assert store.rows[key] == {}
+
+
+@pytest.mark.parametrize('grace', ['pending_deletion', 'pending'])
+def test_full_grace_page_resumes_at_next_owner_in_same_status(store, monkeypatch, grace):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    _forbid_provider(monkeypatch)
+    store.rows[('account_deletions', 'user-1')] = {'wipe_status': grace}
+    for index in range(sweeper.MAX_ROWS):
+        _put(store, f'{index:03d}', now=now, available_at=now + timedelta(hours=2))
+    other = ('users', 'user-2', 'candidate_integration_outbox', 'next')
+    seed = _put(store, 'next', now=now, account_generation=0, available_at=now + timedelta(hours=2))
+    store.rows[other] = store.rows.pop(seed)
+    first, _ = _sweep(store, now=now)
+    assert first['inspected'] == sweeper.MAX_ROWS
+    key = ('candidate_integration_sweep_state', 'cursor')
+    assert store.rows[key] == {'failed': 'users/user-1/candidate_integration_outbox/199'}
+    second, _ = _sweep(store, now=now + timedelta(minutes=15))
+    assert second['inspected'] == second['skipped_not_due'] == 1
     assert store.rows[key] == {}

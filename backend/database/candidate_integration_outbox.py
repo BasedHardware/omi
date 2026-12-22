@@ -12,7 +12,11 @@ from config.explicit_reminders import POLICY_REVISION, enabled as reminders_enab
 from database import dream_dirty
 from database._client import db, get_firestore_client
 from database.account_deletion_marker import account_deletion_document
-from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.account_deletion_policy import (
+    account_deletion_blocks_access,
+    account_deletion_restorable,
+    normalize_account_deletion_status,
+)
 from database.action_items_cache import bump_action_items_list_version
 from database.candidates import (
     TASK_INTELLIGENCE_CONTROL_COLLECTION,
@@ -684,9 +688,12 @@ def write_candidate_integration_sweep_cursors(
             if not client.document(path).get(transaction=write_transaction, field_paths=['status']).exists:
                 continue
             marker = account_deletion_document(uid, firestore_client=client).get(transaction=write_transaction)
-            if not account_deletion_marker_blocks_access(
+            wipe_status = normalize_account_deletion_status(
                 marker_exists=marker.exists, raw_status=_snapshot_dict(marker).get('wipe_status')
-            ):
+            )
+            # A restorable account still owns its rows. Retain scan progress
+            # through grace without changing provider dispatch eligibility.
+            if account_deletion_restorable(wipe_status) or not account_deletion_blocks_access(wipe_status):
                 payload[status] = path
         write_transaction.set(ref, payload)
         return True
