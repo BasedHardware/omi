@@ -116,10 +116,6 @@ def enrich_conversation(
 
         require_transcript_decoded(conversation_data)
 
-    if recording_source.owes_no_summary(conversation_data):
-        recording_source.settle(uid, conversation_id, conversation_data, context)
-        return sync_result('no_op')
-
     if repair_fenced(conversation_data):
         raise SummaryRepairSuperseded(
             'summary repair ownership changed',
@@ -265,6 +261,8 @@ def enrich_conversation(
             context['defer_reason'] = 'privacy_blocked'
         logger.info('event=sync_reprocess_callback outcome=privacy_blocked reason=%s', error.reason.value)
         return sync_result('deferred')
+    if recording_source.settle_if_recording(uid, conversation_id, conversation_data, context):
+        return sync_result('no_op')
     started = time.monotonic()
     try:
         with permit, go_finalization.notes_for_processing(uid, conversation_id, conversation_data):

@@ -27,7 +27,17 @@ def owes_no_summary(row: dict) -> bool:
     )
 
 
-def settle(uid: str, conversation_id: str, row: dict, context: dict | None) -> None:
+def settle_if_recording(uid: str, conversation_id: str, row: dict, context: dict | None) -> bool:
+    """Called where ``process_conversation`` would run, after every gate the full run passes (repair fence,
+    bound live finalizer, processing hold, rule discard, snapshot claim, privacy precall). Settles a recording
+    source and returns True; False leaves the delivery to the full run."""
+    if not owes_no_summary(row):
+        return False
+    _settle(uid, conversation_id, row, context)
+    return True
+
+
+def _settle(uid: str, conversation_id: str, row: dict, context: dict | None) -> None:
     """The short path's effects, once: close the processing/merging status edge, then wake the v3 builder."""
     persisted = True if row.get('status') == 'completed' else lifecycle_service.complete(uid, conversation_id)
     if persisted:
