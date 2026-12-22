@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   test('a recording wait holds only its own conversation until it expires', () async {
@@ -90,6 +92,52 @@ void main() {
     expect(waits.isWaiting('wal:two'), isFalse);
     await waits.clear(keys);
     expect(waits.hasActiveWaits, isFalse);
+  });
+
+  test('a daily probe survives restart without reviving old parks or holding siblings', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'first'});
+    await SharedPreferencesUtil.init();
+    final prefs = SharedPreferencesUtil();
+    var now = DateTime.utc(2026, 12, 1);
+    RecordingWaitDeferrals restart() => RecordingWaitDeferrals(() => now, persist: true);
+    const file = 'wal:delayed';
+    const old = 'wal:old';
+    await restart().defer({old}, null, park: true);
+    await restart().defer({file, old}, null, park: true, allowDailyRetry: true);
+    final waits = restart();
+    expect(waits.isParked(file), isFalse);
+    expect(waits.isWaiting(file), isTrue);
+    expect(waits.blocksRecovery(file), isTrue);
+    expect(waits.isWaiting('wal:sibling'), isFalse);
+    expect(waits.isWaiting('group:session'), isFalse);
+    await prefs.saveString('uid', 'second');
+    expect(waits.blocksRecovery(file), isFalse);
+    await prefs.saveString('uid', 'first');
+    now = now.add(const Duration(hours: 23));
+    expect(waits.blocksRecovery(file), isTrue);
+    now = now.add(const Duration(hours: 1));
+    expect(waits.blocksRecovery(file), isFalse);
+    expect(waits.isWaiting(file), isFalse);
+    expect(waits.isParked(old), isTrue);
+    await waits.clear({file});
+    await waits.defer({file}, 30);
+    expect(restart().blocksRecovery(file), isFalse);
+    expect(restart().isParked(old), isTrue);
+  });
+
+  test('a daily file still parks on an explicit privacy or BYOK refusal', () async {
+    var now = DateTime.utc(2026, 12, 1);
+    final waits = RecordingWaitDeferrals(() => now);
+    const file = 'wal:delayed';
+    await waits.defer({file}, null, park: true, allowDailyRetry: true);
+    now = now.add(const Duration(days: 1));
+    await waits.defer({file}, 30);
+    expect(waits.blocksRecovery(file), isTrue);
+    now = now.add(const Duration(days: 1));
+    expect(waits.blocksRecovery(file), isFalse);
+    await waits.defer({file}, null, park: true);
+    now = now.add(const Duration(days: 90));
+    expect(waits.isParked(file), isTrue);
   });
 
   test('only a record_capture_pending body carries recording pacing', () {

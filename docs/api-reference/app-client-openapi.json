@@ -26797,6 +26797,39 @@
       "OnboardingPaywallTestsResponse": {
         "description": "Each test's arm; an absent arm means the reader is not in that test (the shipped paywall, no exposure).",
         "properties": {
+          "hard_position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hard Position"
+          },
+          "paywall_dismissible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paywall Dismissible"
+          },
+          "paywall_position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paywall Position"
+          },
           "placement": {
             "anyOf": [
               {
@@ -73912,6 +73945,18 @@
             }
           },
           {
+            "description": "True from a build that places and locks the onboarding paywall as told; only such a build is assigned to the hard/soft, start/end test.",
+            "in": "query",
+            "name": "paywall_plan",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "True from a build that places and locks the onboarding paywall as told; only such a build is assigned to the hard/soft, start/end test.",
+              "title": "Paywall Plan",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "X-App-Platform",
             "required": false,
@@ -73938,6 +73983,15 @@
           },
           {
             "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -73951,15 +74005,6 @@
             "required": false,
             "schema": {
               "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
               "type": "string"
             }
           }

@@ -76,6 +76,9 @@ class World:
         self.sent: List[Any] = []
         self.delivered = 1
         self.reads: List[str] = []
+        # The Omi rules as the flag store serves them; none written unless a test writes one.
+        self.rules: Dict[str, FlagRule] = {}
+        monkeypatch.setattr(push.push_rule.omi_flags, 'snapshot', lambda: Snapshot(rules=dict(self.rules)))
 
         async def run_blocking(_executor: Any, fn: Any, *args: Any) -> Any:
             return fn(*args)
@@ -152,6 +155,17 @@ class World:
         if at is not None:
             self.now = at
         return asyncio.run(push.run_silent_device_push(self.now))
+
+    def rule(self, active: bool = True, variant: Optional[str] = None, **payload: Any) -> None:
+        """Write this push's rule, its payload carrying the given fields."""
+        key = push.RULE_KEY
+        self.rules[key] = FlagRule(
+            key,
+            active=active,
+            rollout_percentage=100.0,
+            variant=variant,
+            payload=json.dumps(payload) if payload else None,
+        )
 
 
 @pytest.fixture
@@ -535,7 +549,7 @@ def test_the_first_day_on_leaves_the_backlog_of_long_silent_owners_alone(world: 
 
 
 def test_no_more_than_the_daily_cap_goes_out_in_one_utc_day(world: World, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    world.rule(daily_cap=10)
     world.newest[UID] = NOW - timedelta(hours=30)
     for index in range(2, 26):
         world.add_silent_owner(f'uid-{index}')
@@ -557,7 +571,7 @@ def test_no_more_than_the_daily_cap_goes_out_in_one_utc_day(world: World, monkey
 
 
 def test_a_dry_run_stops_at_the_daily_cap_too_and_spends_none_of_it(world: World, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    world.rule(daily_cap=10)
     monkeypatch.setenv(push.MODE_ENV, 'dry_run')
     for index in range(2, 26):
         world.add_silent_owner(f'uid-{index}')
@@ -570,7 +584,7 @@ def test_the_cap_is_counted_in_redis_so_a_second_runner_cannot_go_past_it(
     world: World, monkeypatch: pytest.MonkeyPatch
 ):
     """The day's count moved after this pass read it: the atomic reserve still refuses."""
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    world.rule(daily_cap=10)
     world.add_silent_owner('uid-2')
     world.day_counts[NOW.strftime('%Y-%m-%d')] = 9
     monkeypatch.setattr(push.claims, 'daily_count', lambda day: 0)
@@ -680,7 +694,7 @@ def test_a_pass_that_runs_over_utc_midnight_takes_from_the_new_days_pushes(
     world: World, monkeypatch: pytest.MonkeyPatch, step: str
 ):
     """Adelaide is 10:29 at 23:59 UTC. The push is taken 40 s later, on the next UTC date, and counts there."""
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    world.rule(daily_cap=10)
     start = datetime(2026, 12, 2, 23, 59, 30, tzinfo=timezone.utc)
     world.users[UID] = _user(time_zone='Australia/Adelaide')
     world.newest[UID] = start - timedelta(hours=30)
@@ -703,7 +717,7 @@ def test_the_room_left_is_the_new_days_once_the_pass_crosses_utc_midnight(
     world: World, monkeypatch: pytest.MonkeyPatch
 ):
     """Two of yesterday's three used, none of today's: the accounts reached after midnight get today's three."""
-    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 3)
+    world.rule(daily_cap=3)
     monkeypatch.setattr(push, '_BATCH_SIZE', 1)
     start = datetime(2026, 12, 2, 23, 59, 30, tzinfo=timezone.utc)
     world.users.clear()
@@ -1255,7 +1269,8 @@ def morning_world(world: World, monkeypatch: pytest.MonkeyPatch):
     def snapshot() -> Snapshot:
         # The rule as the store serves it: on for everyone, with whatever payload the test wrote.
         key = push.morning.MORNING_FLAG_KEY
-        return Snapshot(rules={key: FlagRule(key, active=True, rollout_percentage=100.0, payload=state.payload)})
+        morning_rule = FlagRule(key, active=True, rollout_percentage=100.0, payload=state.payload)
+        return Snapshot(rules={**world.rules, key: morning_rule})
 
     monkeypatch.setattr(push.morning.omi_flags, 'snapshot', snapshot)
     monkeypatch.setattr(push.claims, 'lessons_had', lambda uid: list(state.had))
@@ -1619,3 +1634,120 @@ def test_morning_transport_expires_and_replaces_yesterdays_lesson_only(world, mo
     assert 'ttl' not in usual['android']
     assert 'apns-expiration' not in usual['apns']['headers']
     assert 'TTL' not in usual['webpush']['headers']
+
+
+# ------------------------------------------------------------------ the rule: the switch and the payload
+
+_BUILT_IN_FINGERPRINT = push.push_config.fingerprint_of(push.RULE_KEY, push.BUILT_IN)
+
+
+def test_with_no_rule_the_pass_says_it_ran_on_the_built_in_values(world: World, caplog):
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    assert (
+        f'silent_device_push config source=built_in fingerprint={_BUILT_IN_FINGERPRINT} '
+        'send_hour_local=10 daily_cap=300 silent_hours=24-72'
+    ) in caplog.text
+
+
+def test_the_built_in_values_written_as_a_payload_send_the_same_push(world: World, caplog):
+    world.rule(**push.push_config.silent_device_payload(push.BUILT_IN))
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    (intent,) = world.sent
+    assert (intent.title, intent.body) == ("Omi hasn't heard anything for 2 days", 'Tap to check it.')
+    assert dict(intent.data) == push.PUSH_DATA
+    assert f'silent_device_push config source=payload fingerprint={_BUILT_IN_FINGERPRINT} ' in caplog.text
+
+
+def test_the_payload_sets_what_the_push_says_and_where_it_opens(world: World):
+    world.rule(
+        title_one_day='A quiet day', title_days='{days} quiet days', body='Open the device page.', route='/settings'
+    )
+    world.add_silent_owner('uid-2')
+    world.run()
+    said = {intent.user_id: (intent.title, intent.body, dict(intent.data)) for intent in world.sent}
+    opens = {'type': 'silent_device', 'navigate_to': '/settings'}
+    assert said == {
+        UID: ('2 quiet days', 'Open the device page.', opens),
+        'uid-2': ('A quiet day', 'Open the device page.', opens),
+    }
+
+
+def test_an_account_gets_the_push_in_its_language_when_the_payload_has_it(world: World):
+    world.rule(text={'es': {'title_one_day': 'Un día', 'title_days': '{days} días', 'body': 'Toca para revisarlo.'}})
+    world.users[UID] = _user(language='es-MX')
+    world.add_silent_owner('uid-2')
+    world.users['uid-2'] = _user(language='fr')
+    world.run()
+    said = {intent.user_id: (intent.title, intent.body) for intent in world.sent}
+    assert said == {
+        UID: ('2 días', 'Toca para revisarlo.'),
+        'uid-2': ("Omi hasn't heard anything for a day", 'Tap to check it.'),
+    }
+
+
+def test_the_payload_moves_the_send_hour(world: World):
+    world.rule(send_hour_local=11)
+    assert world.run() == {'not_send_hour': 1}
+    assert world.run(NOW + timedelta(hours=1))[push.SENT] == 1
+
+
+def test_a_send_hour_moved_during_the_day_sends_no_second_push(world: World):
+    assert world.run()[push.SENT] == 1
+    world.rule(send_hour_local=12, body='Second copy.')
+    assert world.run(NOW + timedelta(hours=2)) == {'already_sent': 1}
+    assert len(world.sent) == 1
+
+
+def test_the_payload_moves_the_hours_of_silence(world: World):
+    world.rule(silent_after_hours=48, silent_until_hours=120)
+    world.add_silent_owner('uid-2', timedelta(hours=30))
+    world.add_silent_owner('uid-3', timedelta(hours=100))
+    outcomes = world.run()
+    assert outcomes[push.SENT] == 2 and outcomes['recorded_recently'] == 1
+    assert sorted(intent.user_id for intent in world.sent) == [UID, 'uid-3']
+    assert {intent.user_id: intent.title for intent in world.sent}['uid-3'] == "Omi hasn't heard anything for 4 days"
+
+
+def test_a_payload_that_does_not_read_leaves_the_push_as_it_was(world: World, monkeypatch: pytest.MonkeyPatch, caplog):
+    fallbacks: List[Dict[str, Any]] = []
+    monkeypatch.setattr(push.push_rule, 'record_fallback', lambda **fields: fallbacks.append(fields))
+    # One field reads and one does not: none of it is used.
+    world.rule(body='New body.', send_hour_local=23)
+    with caplog.at_level(logging.INFO):
+        assert world.run()[push.SENT] == 1
+    assert world.sent[0].body == 'Tap to check it.'
+    assert 'silent_device_push payload_refused field=send_hour_local' in caplog.text
+    assert f'silent_device_push config source=built_in fingerprint={_BUILT_IN_FINGERPRINT} ' in caplog.text
+    assert [(f['component'], f['from_mode'], f['to_mode'], f['outcome']) for f in fallbacks] == [
+        ('feature_flags', 'silent_device_push_payload', 'silent_device_push_built_in', 'degraded')
+    ]
+
+
+def test_an_inactive_rule_turns_the_push_off(world: World):
+    world.rule(active=False)
+    assert push.mode() == 'off' and world.run() is None
+    assert world.reads == [] and world.sent == [] and world.claims == {}
+
+
+def test_a_dry_run_rule_makes_the_pass_a_dry_run(world: World):
+    world.rule(variant='dry_run', daily_cap=100)
+    assert push.mode() == 'dry_run'
+    assert world.run()[push.WOULD_SEND] == 1
+    assert world.sent == [] and world.claims == {} and world.day_counts == {}
+
+
+@pytest.mark.parametrize('variant', [None, 'dry_run'])
+def test_the_env_var_off_is_off_whatever_the_rule_says(world: World, monkeypatch: pytest.MonkeyPatch, variant):
+    world.rule(variant=variant)
+    monkeypatch.setenv(push.MODE_ENV, 'off')
+    assert push.mode() == 'off' and world.run() is None
+    assert world.reads == [] and world.sent == []
+
+
+def test_an_active_rule_never_raises_a_dry_run_env_to_on(world: World, monkeypatch: pytest.MonkeyPatch):
+    world.rule()
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+    assert push.mode() == 'dry_run'
+    assert world.run()[push.WOULD_SEND] == 1 and world.sent == []

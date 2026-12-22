@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 import hashlib
 
+from config.capture_retention import RETAINED_AT
 from config.record_audio import record_identity
 from database.record_recovery_gate import publication_ready, WAITING_STATE
 from database.batch_pipeline_privacy import assert_batch_write_allowed
@@ -23,6 +24,10 @@ def prepare_recovery(client, tx, uid, cid, row, revision, now):
     immutable projection bindings alone. Partial continuation fills empty audio
     spans, including interior gaps, and preserves existing annotated text.
     """
+    # The caller read this row in the same transaction as the upload revision
+    # and receipt. Accept the bytes without reopening the sealed capture.
+    if RETAINED_AT in row:
+        return {}, None
     finish = row.get('finished_at')
     if not isinstance(finish, datetime):
         return {}, None

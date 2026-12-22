@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -641,3 +642,11 @@ def test_preview_scales_a_pendant_audience_from_a_sample_and_prints_no_account()
     # Even accounts were last active 60 hours ago, so none of the wearers is in the first day.
     assert found['expected']['first_day'] == 0
     assert 'account-' not in json.dumps(found)
+
+
+def test_the_runbook_names_an_emulator_check_that_compiles():
+    """The store-shape check needs the Firestore emulator, so no unit run executes it: the runbook is how it runs."""
+    backend = Path(__file__).resolve().parents[2]
+    script = backend / 'scripts' / 'flag_experiments_emulator_test.py'
+    compile(script.read_text(), str(script), 'exec')
+    assert 'backend/scripts/flag_experiments_emulator_test.py' in (backend / 'docs/runbooks/omi-flags.md').read_text()

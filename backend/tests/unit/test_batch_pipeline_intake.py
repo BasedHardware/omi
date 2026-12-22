@@ -88,6 +88,28 @@ def submit(store, works, binding, now=100):
     )
 
 
+@pytest.mark.parametrize('marked', [True, False])
+def test_retained_desktop_record_origin_admission(cohort, marked):
+    store = MemoryStore()
+    works, binding = proposal()
+    binding = replace(
+        binding, source='desktop', record_origin=True, native_record=False, target_conversation_id='capture'
+    )
+    target = store.rows['conversations', 'synthetic-owner/capture'] = {
+        'status': 'in_progress',
+        'record_lane_owner': 'batch_sync_v1',
+        'record_audio_closed': True,
+    }
+    if marked:
+        target['retained_without_transcription_at'] = None
+        before = dict(store.rows)
+        with pytest.raises(ValueError, match='registered record target unavailable'):
+            submit(store, works, binding)
+        assert store.rows == before
+    else:
+        assert submit(store, works, binding)['outcome'] == 'batch'
+
+
 def test_competing_uploads_seal_one_protocol_and_one_public_job(cohort):
     store = MemoryStore()
     with ThreadPoolExecutor(max_workers=2) as pool:
