@@ -475,4 +475,3 @@ cutoff ships first.
 - Free owners: 300 minutes per UTC month. Released units get `process_now: {month}`; admission funds a unit that
   carries this month's marker. An older month's marker is ignored, so such a unit follows the ordinary rules.
 - Rollback: set `BATCH_ALLOWANCE_PROCESS_NOW_ENABLED=off`. Held audio stays held and released units are held again at admission.
-
