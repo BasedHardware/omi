@@ -763,6 +763,7 @@ async def _registered_record_response(
     replay_pin=None,
     rollover_target=None,
     rollover_skip=None,
+    rollover_s1=False,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -1034,7 +1035,7 @@ async def _registered_record_response(
                 outcome = 'skip_no_jobs'
             elif coalesced:
                 outcome = 'skip_coalesced'
-            elif claims:
+            elif positioned or bool(claims) != rollover_s1:
                 outcome = 'skip_capture_evidence'
             elif coverage_recovery_handle is not None or recovery_file_ids:
                 outcome = 'skip_recovery'
@@ -1044,7 +1045,7 @@ async def _registered_record_response(
                 outcome = 'skip_not_selected'
             else:
                 status, outcome = await record_wal_rollover.completed(
-                    *proof_args, binding['conversation_id'], paths, lambda: artifacts_for(store)
+                    *proof_args, binding['conversation_id'], paths, lambda: artifacts_for(store), claims=claims or None
                 )
                 if status:
                     response = start_response(status)
