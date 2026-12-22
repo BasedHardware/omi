@@ -48,7 +48,7 @@ from utils.batch_pipeline.retention import (
     BATCH_OBJECT_BUCKET_ENV,
     batch_object_address,
     delete_batch_object,
-    purge_batch_storage_owner,
+    purge_go_staging_owner,
 )
 from utils.other.local_storage import create_storage_client
 
@@ -748,10 +748,11 @@ def _run(client, event, now, origin=None):
             changes = park({'after': page[-1].id, 'execute_at': now + PAGE_RETRY})
         else:
             if reason == 'account_deleted':
-                # A worker that held a lease during the wipe could still write its result.
+                # A worker that held a lease during the wipe could still write to its staging prefix.
+                # Artifacts are erased above, only through a receipt that names this owner.
                 staging = rpc_deadline.bind_storage_client(create_storage_client())
                 authority.remote(
-                    lambda: purge_batch_storage_owner(uid, namespace, go_staging=True, storage_client=staging),
+                    lambda: purge_go_staging_owner(uid, namespace, storage_client=staging),
                     target=f'late-batch-storage:{namespace}',
                 )
                 POST_WINDOW_OPERATIONS.labels(reason, 'object_storage').inc()
