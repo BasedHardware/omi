@@ -2,6 +2,7 @@
 
 from google.cloud import firestore
 
+from config.capture_retention import RETAINED_AT
 from config.record_audio import record_identity
 from database._client import run_transactional
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked
@@ -29,6 +30,13 @@ def publication_ready(client, tx, namespace, uid, cid, original_job):
     return not original_job or original_job.get('state') == 'committed'
 
 
+def target_allows_recovery(client, tx, uid, cid):
+    """A privacy generation may be cached across a tag-only write. Read just the live marker."""
+    target = client.collection('users').document(uid).collection('conversations').document(cid)
+    row = target.get(transaction=tx, field_paths=[RETAINED_AT]).to_dict()
+    return row is not None and RETAINED_AT not in row
+
+
 def promote(client, namespace, segment, now):
     """CAS once original output is settled; deliberately independent of lease mode.
 
@@ -53,6 +61,7 @@ def promote(client, namespace, segment, now):
         except BatchPrivacyBlocked:
             tx.update(ref, {'state': 'privacy_blocked'})
             return False
+        ready = ready and target_allows_recovery(client, tx, uid, cid)
         tx.update(
             ref,
             {

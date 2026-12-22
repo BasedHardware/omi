@@ -713,11 +713,21 @@ only under `RECORD_PRODUCER_PROOF_COVERAGE=pusher,pushd` (chart value
 operator file above, cover `pusher` only and always hold a pushd token; run the operator
 scripts only from a checkout whose probe passes
 (`.github/scripts/admit_producer_proof.py contract --source backend --probe .github/scripts/producer_proof_contract_probe.py`).
-Order: C0 `SERVING:` and its 24 h readback, then the permanent floor
-(`producer-proof-floor.json` plus `PRODUCER_PROOF_FLOOR_REQUIRED: "1"` in
-`gcp_diarizer.yml`), then the coverage key, then pushd live custody, which refuses to
-start until the key names pushd. Setting the key back to `pusher` is safe at any time on
-a contract-2 image.
+
+Release verifies C0 `SERVING:` and two continuous clean hours (R-20261215-01) before
+enforcing the permanent floor. The main workflow checkout supplies
+`producer-proof-floor.json` and `PRODUCER_PROOF_FLOOR_REQUIRED: "1"` in
+`gcp_diarizer.yml`. Every distinct Helm digest, preserve-live target and T4 repin
+must pass contract 2 or higher, including rollback and rehearsal. The separate
+record-seal image job checks both pins. If a target fails, use an attested
+compatible digest and keep the floor in place.
+
+Keep worker coverage at `pusher` through floor enforcement. On a subsequent worker
+train, Release can enable dual coverage after checking the index and producer
+labels. Confirm the running repair and sweeper settings, a successful repair and
+a complete LIST covering both populations before considering pushd's separate
+`recordProducerProofCoverage` serve gate. Narrowing coverage holds pushd tokens
+on contract 2. Follow the inventory gate below before retiring dual coverage.
 
 **Pushd rollback inventory (custody C2).** Release first routes capture back to Python,
 confirms that the pushd Deployment has zero desired and observed replicas, and
@@ -794,9 +804,25 @@ HTTP 503 `sync_batch_byok_unavailable`, with no sync-job creation or ledger clai
 Eligible server-STT WALs return the native public job only after exact
 PCM interval/byte coverage is proven against its pinned references. A successful
 proof aliases the existing upload-content ledger to that public job, so retries
-survive artifact expiry and producer rollback. Missing tails, clock/byte conflicts and pending capture uploads return retryable
-503 with local audio retained. Privacy refusals return terminal 409. Neither
-creates a legacy twin. Desktop uploads targeting an existing
+survive artifact expiry and producer rollback. Upload 503s carry `Retry-After`.
+A record wait uses an HTTP-date plus per-recording `retry_after_seconds` so
+integer-only clients avoid an account-wide pause. One hour after capture end,
+existing authorized coverage and receipt paths still run. Unresolved ownership,
+missing prior receipts and unproven coverage return 409 `record_capture_conflict`
+with local retention. A [bounded exception](changes/2026-12-21-coverage-recovery-deadline.md)
+keeps a verified Python coverage miss retryable for recovery-capable uploads in
+a default-empty subset of the recovery cohort for up to three daily attempts.
+New canary custody stops before the oldest WAL or committed unit reaches 29 days.
+Age cannot authorize new custody or override rollout pins.
+Privacy refusals stay closed. Storage failures remain paced.
+A matching mobile session on the Python path can still have an open
+server-batch recording with no jobs. From the one-hour deadline until 29
+days after server creation, a private-sync recording in this state returns
+503 `record_capture_pending` with `X-Omi-Record-Retry: missing-jobs-v1`
+and a one-hour retry hint. The current session, device and source must
+match. A retry rechecks custody. The hint is never a receipt or permission
+to start another pipeline. Released clients can ignore the header.
+No path creates a legacy twin. Desktop uploads targeting an existing
 from-segments row use the same projection contract and atomically reserve
 `batch_sync_v1`; sync upload metering remains on the existing sync path. Native
 live record projection does not charge the same live speech a second time.
@@ -816,9 +842,20 @@ automatic smart merge. Producer flag rollback never grants the old owner anew.
 `GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED` defaults off. When enabled,
 externally Go-pinned uploads for registered live recordings can replay existing
 receipts after checking the exact files and current authority. A miss, batch-sync
-owner or legacy owner returns `record_capture_pending` with body-only pacing.
+owner or legacy owner gets a paced wait until the custody deadline above.
 Signed retry and recovery requests grant no new cross-engine custody. This
 path never seals an epoch, transfers ownership, or submits audio to Go. See [external Go Record retries](changes/2026-12-17-external-record-replay.md).
+
+`GO_BATCH_RECORD_WAL_ROUTE=on` additionally enables [new WAL handling](changes/2026-12-18-go-record-wal.md)
+in the external settlement cohort. Unset and all other values are off.
+Only fresh, trusted, matching non-desktop `batch_sync_v1` uploads with
+supported bound language and no end checkpoint can enter the external
+content journal. Workerd keeps its plan, epoch and privacy gates. A live
+WAL can bind its original content ID to completed Go work only after the
+canonical handle, seal, owner and generation agree. The request never
+resubmits live audio. Other tails retain existing coverage and retry rules.
+Disable the WAL switch to stop new routes. Keep settlement on during drain
+and use the existing epoch seal and receipt projection for owner rollback.
 
 ### Rollout and read envelope
 

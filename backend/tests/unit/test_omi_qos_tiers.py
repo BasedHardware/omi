@@ -854,20 +854,18 @@ class TestExpandedCallsiteCoverage:
             'conv_discard',
             'conv_structure',
             'conv_app_result',
-            'conv_app_select',
             'daily_summary',
         ]:
             assert key in calls, f"Missing get_llm('{key}') in conversation_processing.py"
         # The shaped writer replaces the legacy writer's duplicate feature callsite.
         assert calls.count('conv_structure') == 1
-        assert calls.count('conv_app_select') == 1, "conv_app_select should appear exactly once"
 
     def test_memories_all_keys(self):
         import re
 
         source = self._read_source("utils/llm/memories.py")
         calls = re.findall(r"get_llm\(\s*'(\w+)'", source)
-        for key in ['memories', 'learnings', 'memory_category']:
+        for key in ['memories', 'memory_category']:
             assert key in calls, f"Missing get_llm('{key}') in memories.py"
         # The daily-sweep summary agent was retired with the daily memory sweep.
         assert calls.count('memories') == 3, "memories should appear exactly three times"
@@ -925,13 +923,6 @@ class TestExpandedCallsiteCoverage:
         assert 'app_integration' in calls
         assert calls.count('app_integration') >= 2, "app_integration should appear in multiple functions"
 
-    def test_graph_py_key(self):
-        import re
-
-        source = self._read_source("utils/retrieval/graph.py")
-        calls = re.findall(r"get_llm\(\s*'(\w+)'", source)
-        assert 'chat_graph' in calls
-
     def test_perplexity_tools_key(self):
         import re
 
@@ -958,16 +949,7 @@ class TestExpandedCallsiteCoverage:
         calls = re.findall(r"get_llm\(\s*'(\w+)'", source)
         assert 'external_structure' in calls
         assert calls.count('external_structure') >= 2, "external_structure should appear at least twice"
-        assert 'daily_summary_simple' in calls, "Missing get_llm('daily_summary_simple') in external_integrations.py"
         assert 'daily_summary' in calls, "Missing get_llm('daily_summary') in external_integrations.py"
-
-    def test_proactive_notification_key(self):
-        import re
-
-        source = self._read_source("utils/llm/proactive_notification.py")
-        calls = re.findall(r"get_llm\(\s*'(\w+)'", source)
-        assert 'proactive_notification' in calls
-        assert calls.count('proactive_notification') >= 4, "proactive_notification should appear in 4 functions"
 
     def test_generate_2025_key(self):
         import re

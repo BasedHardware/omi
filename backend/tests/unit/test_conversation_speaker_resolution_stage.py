@@ -1872,3 +1872,35 @@ def test_pacer_and_order_are_pure_scheduling():
     assert not pacer.exhausts(1, 0.0) and not pacer.exhausts(5, 10.0) and pacer.exhausts(6, 10.0)
     ordered = longest_first([('a', 1.0), ('b', 5.0), ('c', 1.0), ('d', 5.0)], lambda item: item[1])
     assert [name for name, _ in ordered] == ['b', 'd', 'a', 'c']
+
+
+def test_manual_me_saved_during_resolution_reaches_the_notes_transcript(env, monkeypatch):
+    plan = [0, 1] * 3
+    _install_audio(monkeypatch, plan)
+    me = {'speakers': {'0': {'generation': 2, 'person_id': None, 'is_user': True}}}
+    reads = iter([{}, me])
+    monkeypatch.setattr(stage.conversations_db, 'get_manual_speaker_receipt', lambda uid, cid: next(reads))
+    conversation = _conversation(plan, pcs=False)
+
+    assert stage.resolve_speakers_for_processing('u1', conversation) is True
+
+    labeled = [s for s in conversation.transcript_segments if s.speaker_id == 0]
+    assert labeled and all(s.is_user for s in labeled)
+
+
+def test_failed_receipt_reread_keeps_the_receipt_already_read(env, monkeypatch):
+    receipt = {'speakers': {'0': {'generation': 1, 'person_id': 'nick', 'is_user': False}}}
+    calls = []
+
+    def read(uid, cid):
+        calls.append(cid)
+        if len(calls) > 1:
+            raise RuntimeError('receipt store unavailable')
+        return receipt
+
+    monkeypatch.setattr(stage.conversations_db, 'get_manual_speaker_receipt', read)
+    conversation = _conversation([0], pcs=False)
+
+    assert stage.resolve_speakers_for_processing('u1', conversation) is True
+    assert len(calls) == 2
+    assert conversation.transcript_segments[0].person_id == 'nick'

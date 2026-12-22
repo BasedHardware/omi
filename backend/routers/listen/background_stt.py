@@ -8,6 +8,7 @@ from typing import Any
 from prometheus_client import Counter, Histogram
 
 from config import listen_background_stt
+from database import record_pause_custody as custody
 from config.audio_archive import admitted as archive_admitted
 from routers.listen.realtime_demand import MAX_STATE_REPORTS
 from utils.observability.demand_cohort import telemetry_call
@@ -81,6 +82,7 @@ class BackgroundSTT:
         self._seen: set[str] = set()
         self._observe_once('selected')
         self.covered_id: str | None = None
+        self.exposed_id: str | None = None
         self.paused = False
         self.stopping = False
         self.task: asyncio.Task[Any] | None = None
@@ -114,6 +116,8 @@ class BackgroundSTT:
             and not any(row.get(key) for key in ('deleted', 'discarded', 'is_locked', 'deferred', 'uses_custom_stt'))
             else None
         )
+        if row and custody.exposed(row):
+            self.exposed_id = conversation_id
         if self.covered_id is not None:
             self._observe_once('covered')
         self.kick()
@@ -190,6 +194,17 @@ class BackgroundSTT:
         self.next_retry_at = 0.0
         receiver.raw_archive.background_stt_exposed = True
         SOCKET_CLOSES.inc()
+        # Capture the binding before drain or rotation can change it. Never await telemetry.
+        if self.covered_id and self.covered_id != self.exposed_id:
+            self.exposed_id = self.covered_id
+            # detached() reads the switch and queues its own Firestore write; hand it to the
+            # db executor so the loop makes no custody call at all.
+            try:
+                from utils.executors import db_executor, submit_with_context
+
+                submit_with_context(db_executor, custody.detached, receiver.host.request.uid, self.covered_id)
+            except (Exception, asyncio.CancelledError):
+                pass  # The exposure is telemetry; a refused submit must never block a pause.
         drain_task = None
         try:
             note_stream_close_intent(socket, US_BACKGROUND)

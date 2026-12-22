@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 def _custody_503(detail: str, reason: str) -> HTTPException:
     # Same answer as before; the bounded reason only names it for upload attribution (SCA-3376).
-    error = HTTPException(status_code=503, detail=detail)
+    error = HTTPException(status_code=503, headers={'Retry-After': '30'}, detail=detail)
     capture_receipt_telemetry.mark(error, reason=reason, branch='custody_lease', memo='-')
     return error
 
@@ -197,6 +197,11 @@ async def archive(fn: Archive, uid: str, paths: list[str], metadata: dict[str, A
         if committed:
             await _renew_after_append(uid, cid, state)
     return archived
+
+
+def upload_session(uid: str, cid: str) -> str | None:
+    state = _upload.get()
+    return state.get('session') if state and owns_upload(uid, cid) else None
 
 
 def owns_upload(uid: str, cid: str) -> bool:

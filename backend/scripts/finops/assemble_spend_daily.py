@@ -13,12 +13,11 @@ import re
 import sys
 
 from mercury_costs import (
-    CODING_PLAN_VENDORS,
     classify,
-    coding_plan_rows,
     days,
     infra_rows,
     load_map,
+    saas_groups,
     spend_saas_rows,
 )
 import finops_config
@@ -191,7 +190,6 @@ def pinecone_day(day: str, cash: dict[str, float], end: str) -> tuple[float, str
     )
 
 
-SAAS_CLASSES = ('product_runtime', 'engineering_tooling', 'unknown', 'company_overhead')
 RUN_RATE_DAYS = 30.4375  # mercury_costs.DAYS_PER_MONTH: the run-rate divisor of saas_tooling
 
 
@@ -220,37 +218,30 @@ def one_time_day(rule: dict, day: str) -> float:
     return total
 
 
-def saas_split(rule: dict, day: str, saas_total: float, posthog_bank: float) -> dict | None:
-    """Split the Mercury SaaS run rate into the ruled classes (ruling 18, R4, 2026-11-22 shares).
-
-    PostHog is its own product-runtime line at its bank run rate; the listed one-time charges
-    leave all-in as a memo; the recurring remainder splits by the dated class shares, with
-    company overhead a memo. Pinecone is already outside saas_tooling (ruling i).
-    """
-    shares = {k: float(rule['shares'][k]) for k in SAAS_CLASSES}
-    if abs(sum(shares.values()) - 1) > 1e-6:
-        raise ValueError('SaaS class shares must sum to 1')
-    # PostHog is outside saas_total (spend_saas_rows filters it before cadence detection), so
-    # its bank rate is added once and never subtracted from other vendors' run rate.
-    one_time = one_time_day(rule['one_time'], day) if rule['one_time'].get('exclude') else 0.0
-    if one_time > saas_total + 0.01:
-        return None  # the list and the aggregate disagree: unavailable, never a shifted split
-    recurring = max(saas_total - one_time, 0.0)
-    out = {'saas_' + k: recurring * shares[k] for k in SAAS_CLASSES}
-    out['saas_posthog'] = posthog_bank
-    out['saas_one_time'] = one_time
-    return out
-
-
-def split_coding_plans(split: dict, day: str, daily: float, coding_one_time: dict) -> None:
-    """Move only the named recurring amount; listed one-time coding charges already sit in memo."""
-    recurring = round(max(0.0, daily - one_time_day(coding_one_time, day)), 2)
-    engineering = split["saas_engineering_tooling"]
-    if recurring > engineering:
-        sys.stderr.write(f"WARNING: SaaS coding-plan classification unavailable for {day}: exceeds engineering split\n")
-        return
-    split["saas_engineering_tooling"] = engineering - recurring
-    split["saas_coding_plans"] = recurring
+def saas_split(rule: dict, rate: dict, posthog_bank: float, config: dict) -> dict | None:
+    """Charge named vendors once, moving listed one-offs out of their own recurring group."""
+    groups = saas_groups(rule)
+    recurring = {group: amount(rate[group]) for group in groups}
+    one_time = rule['one_time']
+    day = rate['date']
+    memo = one_time_day(one_time, day) if one_time.get('exclude') else 0.0
+    if memo:
+        for charge in one_time['charges']:
+            deduction = one_time_day({'charges': [charge]}, day)
+            if deduction:
+                vendor, _ = classify({'kind': 'cardPayment', 'counterpartyName': charge['merchant']}, config)
+                for group, members in groups.items():
+                    if vendor in members:
+                        recurring[group] = max(0.0, recurring[group] - deduction)
+    overhead = amount(rate['amount_usd']) - memo - math.fsum(recurring.values())
+    if overhead < -0.01:
+        return None  # inconsistent one-time list; never shift a shortfall into Product COGS
+    return {
+        **{'saas_' + group: usd for group, usd in recurring.items()},
+        'saas_company_overhead': max(0.0, overhead),
+        'saas_posthog': posthog_bank,
+        'saas_one_time': memo,
+    }
 
 
 def assemble(
@@ -444,27 +435,10 @@ def assemble(
             by_vendor[r['date'], r['vendor']] += amount(r['amount_usd'])
         # The loader supplies the exact rates it just computed with retained annual
         # history. Offline assembly derives the same rates from the raw window alone.
-        rates = mercury_rates or {
-            'saas': spend_saas_rows(cash['rows'], window, config),
-            'coding_plans': coding_plan_rows(cash['rows'], window, config),
-            'infra': infra_rows(cash['rows'], window, config),
-        }
         saas_rule = basis['adjustments']['saas_classes']
-        one_time = saas_rule['one_time']
-        coding_one_time = {
-            **one_time,
-            'charges': [
-                charge
-                for charge in one_time['charges']
-                if one_time.get('exclude')
-                and classify({'kind': 'cardPayment', 'counterpartyName': charge['merchant']}, config)[0]
-                in CODING_PLAN_VENDORS
-            ],
-        }
-        coding_rates = {
-            r['date']: amount(r['amount_usd'])
-            for r in rates.get('coding_plans', [])
-            if r['coverage_days'] == 30 and r['inputs_complete']
+        rates = mercury_rates or {
+            'saas': spend_saas_rows(cash['rows'], window, config, saas_rule),
+            'infra': infra_rows(cash['rows'], window, config),
         }
         for kind in ('saas', 'infra'):
             for r in rates[kind]:
@@ -480,12 +454,10 @@ def assemble(
                 day = r['date']
                 trailing = days((dt.date.fromisoformat(day) - dt.timedelta(days=29)).isoformat(), day)
                 posthog = sum(by_vendor[d, 'posthog'] for d in trailing) / RUN_RATE_DAYS
-                split = saas_split(saas_rule, day, amount(r['amount_usd']), posthog)
+                split = saas_split(saas_rule, r, posthog, config)
                 if split is None:
                     sys.stderr.write('WARNING: SaaS class split unavailable for %s (one-time list > run rate)\n' % day)
                     continue
-                if day in coding_rates:
-                    split_coding_plans(split, day, coding_rates[day], coding_one_time)
                 for line, usd in split.items():
                     add(
                         day,
@@ -493,7 +465,7 @@ def assemble(
                         'mercury',
                         'measured' if line == 'saas_posthog' else 'estimate',
                         usd,
-                        note + '; class split %s (shares as of %s)' % (line, saas_rule['shares']['as_of']),
+                        note + '; named SaaS vendors; ' + line,
                     )
         prepaid = basis['adjustments']['prepaid_run_rate']
         run_days = int(prepaid['days'])

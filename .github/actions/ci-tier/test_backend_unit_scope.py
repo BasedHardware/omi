@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
 
+import yaml
+
 HERE = Path(__file__).resolve().parent
 WORKFLOW = HERE.parents[1] / "workflows" / "backend-unit-tests.yml"
 SHARD_PLANNER = HERE.parents[2] / "backend" / "scripts" / "prepare_backend_unit_shards.sh"
@@ -334,6 +336,12 @@ class MergeGroupDiff(unittest.TestCase):
         self.assertIn("\n  merge_group:\n    types: [checks_requested]\n", go)
         self.assertIn("(github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1'", EMULATOR)
 
+    def test_the_group_diff_reads_the_checkout_base_ref_without_a_network_fetch(self):
+        # Same root cause as the emulator pull-request diff: a full-history
+        # checkout already has every branch head, so the redundant live fetch
+        # is only a network failure surface during a github.com outage.
+        self.assertNotIn("git fetch", self.SCRIPT.read_text(encoding="utf-8"))
+
 
 class EmulatorWorkflow(unittest.TestCase):
     """The proof check reports on every pull request instead of going absent."""
@@ -354,6 +362,75 @@ class EmulatorWorkflow(unittest.TestCase):
     def test_no_pull_request_target_and_no_manual_dispatch(self):
         self.assertNotIn("pull_request_target", EMULATOR)
         self.assertNotIn("workflow_dispatch", EMULATOR[EMULATOR.index("\non:"):EMULATOR.index("\nconcurrency:")])
+
+    def test_pull_request_diff_reads_the_checkout_base_ref_without_a_network_fetch(self):
+        """Run 50423874951 attempt 1: a redundant base fetch timed out the scope job.
+
+        The pull_request checkout already fetched every branch head at
+        fetch-depth 0, so re-fetching origin/$BASE_REF in the diff step added
+        a network call that a transient github.com egress outage turned into
+        a five-minute step timeout on a clean commit; attempt 2 of the same
+        commit passed. Run the real step with an unreachable origin and require
+        it to read the changed paths from the checkout's local base ref.
+        """
+        document = yaml.safe_load(EMULATOR)
+        steps = document["jobs"]["scope"]["steps"]
+        checkout = next(step for step in steps if step.get("id") == "checkout")
+        self.assertIn("'0'", str(checkout["with"]["fetch-depth"]))
+        pr_diff = next(step for step in steps if step.get("id") == "pr-diff")
+        script = pr_diff["run"]
+        self.assertNotIn("git fetch", script)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            repo.mkdir()
+            local_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).split()
+            env = {key: value for key, value in os.environ.items() if key not in [*local_vars, "GIT_NAMESPACE"]}
+            env["GIT_CONFIG_NOSYSTEM"] = "1"
+
+            def git(*argv):
+                done = subprocess.run(["git", "-C", str(repo), *argv], env=env,
+                                      capture_output=True, text=True, check=True)
+                return done.stdout.strip()
+
+            subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True, env=env)
+            git("config", "user.name", "Workflow test")
+            git("config", "user.email", "workflow-test@example.invalid")
+            git("config", "core.hooksPath", "/nonexistent-omi-test-hooks")
+            git("config", "commit.gpgsign", "false")
+            (repo / "scripts").mkdir()
+            changed_files_helper = repo / "scripts/changed-files"
+            changed_files_helper.write_bytes((HERE.parents[2] / "scripts/changed-files").read_bytes())
+            changed_files_helper.chmod(0o755)
+            (repo / "backend/database").mkdir(parents=True)
+            (repo / "backend/database/seed.py").write_text("seed\n", encoding="utf-8")
+            (repo / "README.md").write_text("base\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", base)
+            # Same shape as a full-history checkout: the base branch ref is
+            # present locally, while a network fetch would fail immediately.
+            git("remote", "add", "origin", "https://127.0.0.1:9/omi.git")
+            git("switch", "-qc", "feature")
+            (repo / "backend/database/users.py").write_text("changed\n", encoding="utf-8")
+            git("add", "--", "backend/database/users.py")
+            git("commit", "-qm", "feature")
+            head = git("rev-parse", "HEAD")
+
+            output = root / "github-output"
+            done = subprocess.run(
+                ["bash", "-e", "-c", script],
+                cwd=repo,
+                env={**env, "BASE_REF": "main", "HEAD_SHA": head,
+                     "RUNNER_TEMP": str(root), "GITHUB_OUTPUT": str(output)},
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            declared = next(line.split("=", 1)[1] for line in output.read_text().splitlines()
+                            if line.startswith("changed_files_file="))
+            self.assertEqual(Path(declared).read_bytes(), b"backend/database/users.py\0")
 
     def test_the_scope_step_argv_runs_the_cli(self):
         # Run the step's exact argument list: argparse must accept it on every

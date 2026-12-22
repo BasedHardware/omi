@@ -70,7 +70,7 @@ async def test_mint_classifies_provider_quota_error(monkeypatch):
 
     assert response.status_code == 429
     assert json.loads(response.body) == {
-        "error": "Quota exhausted",
+        "error": "Realtime provider quota is exhausted",
         "reason": "provider_quota_exceeded",
         "backend_route": "/v2/realtime/session",
         "retryable": True,
@@ -78,6 +78,56 @@ async def test_mint_classifies_provider_quota_error(monkeypatch):
         "code": "RESOURCE_EXHAUSTED",
         "upstream_status_code": 429,
     }
+
+
+@pytest.mark.parametrize("failure", ["transport", "upstream", "invalid_json"])
+def test_gemini_mint_never_returns_upstream_details(monkeypatch, failure):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    synthetic = "synthetic-provider-marker"
+    client_class = httpx.AsyncClient
+    call_count = 0
+
+    def handle(request):
+        nonlocal call_count
+        call_count += 1
+        assert request.url.query == b""
+        assert request.headers["x-goog-api-key"] == synthetic
+        if failure == "transport":
+            raise httpx.ReadError(f"unexpected upstream detail: {synthetic}", request=request)
+        if failure == "upstream":
+            return httpx.Response(403, json={"error": {"message": synthetic, "code": synthetic}})
+        return httpx.Response(200, content=b"\xff" + synthetic.encode("ascii"))
+
+    async def run(_executor, function, *_args, **_kwargs):
+        assert function is desktop_realtime.enforce_desktop_chat_quota
+
+    monkeypatch.setenv("GEMINI_API_KEY", synthetic)
+    monkeypatch.setattr(desktop_realtime, "generated_compute_configured", lambda: False)
+    monkeypatch.setattr(desktop_realtime, "run_blocking", run)
+    monkeypatch.setattr(
+        desktop_realtime.httpx,
+        "AsyncClient",
+        lambda **kwargs: client_class(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    app = FastAPI()
+    app.include_router(desktop_realtime.router)
+    app.dependency_overrides[desktop_realtime.get_current_user_uid] = lambda: "synthetic-owner"
+
+    with TestClient(app) as client:
+        response = client.post("/v2/realtime/session", json={"provider": "gemini"})
+
+    assert call_count == 1
+    assert synthetic not in response.text
+    if failure == "upstream":
+        assert response.status_code == 403
+        assert response.json()["reason"] == "provider_auth_failed"
+        assert "code" not in response.json()
+    else:
+        assert response.status_code == 502
+        assert response.json()["reason"] == "provider_mint_transport_error"
+        assert response.json()["retryable"] is True
 
 
 @pytest.mark.asyncio

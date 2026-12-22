@@ -88,6 +88,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
     ),
+    'backend/database/apps.py::apply_versioned_app_review': _writer(
+        NOT_LIVE,
+        'The guarded update targets a plugins_data app document. Its status is the Marketplace review state.',
+    ),
     'backend/database/apps.py::change_app_approval_status': _writer(
         NOT_LIVE,
         "Updates the `apps` collection doc (apps.py:337-339). 'status' is the app approval state",
@@ -172,6 +176,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/conversation_finalization_jobs.py::_mark_finalization_completed_txn': _writer(
         NOT_LIVE,
         'Updates only the job doc (conversation_finalization_jobs.py:1100)',
+    ),
+    'backend/database/conversation_finalization_jobs.py::_mark_finalization_fenced_txn': _writer(
+        NOT_LIVE,
+        "The privacy terminal requires status=='processing' and the current job ID and revision before updating the row",
     ),
     'backend/database/conversation_finalization_jobs.py::_mark_finalization_retryable_txn': _writer(
         NOT_LIVE,
@@ -346,6 +354,14 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) import_jobs/{job_id} doc (import_jobs.py:51,59)',
     ),
+    'backend/database/import_jobs.py::claim_import_job_for_processing': _writer(
+        NOT_LIVE,
+        '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
+    ),
+    'backend/database/import_jobs.py::reap_stale_import_job_if_stale': _writer(
+        NOT_LIVE,
+        '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
+    ),
     'backend/database/listen_batch_reconnect.py::claim': _writer(
         BUMP,
         'Takeover: writes a new listen_batch_producer token/phase active/boundary_at on an open in_progress row (listen_batch_reconnect.py:105-119; _open :27-33)',
@@ -485,10 +501,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) the users/{uid} doc (users.py:2527-2528)',
     ),
-    'backend/database/vector_db.py::upsert_memory_vector': _writer(
-        NOT_LIVE,
-        "The 'status' key is Pinecone memory-vector metadata (vector_db.py:494), upserted to Pinecone at :505. No Firestore conversation row is written.",
-    ),
     'backend/database/vector_db.py::upsert_memory_vectors_batch': _writer(
         NOT_LIVE,
         "The 'status' key is Pinecone metadata in a batch upsert (vector_db.py:547). No conversation row is written.",
@@ -570,10 +582,17 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'A pure in-memory row mutator with no I/O, applied to batch projection rows. It sets only historical-tier enrichment fields (processing_tier, terminal_no_derived_effects, summary_*, idle_backlog, deferred, structured title), never status, deleted, closed or the producer token',
     ),
-    'backend/utils/conversations/lifecycle.py::complete_orphan_batch_capture': _writer(
+    'backend/database/record_retry_partial.py::prepare': _writer(
         BUMP,
-        "A transaction helper that sets an in_progress row to status=completed (lifecycle.py:420-447). It requires status=='in_progress' (:421).",
-        'backend/utils/batch_pipeline/record_orphan_repair.py::apply_repair',
+        'Claims a stale active producer before staging the first WAL bundle.',
+    ),
+    'backend/utils/conversations/lifecycle.py::_finish_registered_capture': _writer(
+        BUMP,
+        'Both guarded registration transactions retire an in_progress capture and publish its Home state.',
+        (
+            'backend/utils/batch_pipeline/record_orphan_repair.py::apply_repair',
+            'backend/utils/batch_pipeline/record_retry_partial.py::commit',
+        ),
     ),
     'backend/utils/conversations/paid_lock_recovery.py::PaidLockRecovery.heal': _writer(
         NOT_LIVE,
@@ -698,6 +717,42 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/sync/legacy_segment_core.py::_reprocess_conversation_after_update': _writer(
         NOT_LIVE,
         "Duplicate of enrich_conversation. 'discarded' goes only into PROCESS_CONTEXT. Rule-discard requires status=='completed'. The process_conversation call is covered by persist_processing_result_with_lifecycle.",
+    ),
+    'backend/database/llm_gateway_accounting.py::record_selfheal_pilot_cost': _writer(
+        NOT_LIVE,
+        'Writes cost totals to the selfheal_pilot_runs ledger and its cohort-row documents, never to users/{uid}/conversations.',
+    ),
+    'backend/database/llm_gateway_accounting.py::halt_selfheal_pilot_cost_meter': _writer(
+        NOT_LIVE,
+        'Halts only the selfheal_pilot_runs ledger document; no conversation row is written.',
+    ),
+    'backend/services/selfheal_pilot.py::acquire_scan': _writer(
+        NOT_LIVE,
+        'Writes scan phase and lease state only to selfheal_pilot_runs, not to conversation rows.',
+    ),
+    'backend/services/selfheal_pilot.py::confirm_admission': _writer(
+        NOT_LIVE,
+        'Writes admission status to the selfheal_pilot_runs cohort manifest, not to a conversation row.',
+    ),
+    'backend/services/selfheal_pilot.py::record_result': _writer(
+        NOT_LIVE,
+        'Writes recovery outcome and Home readback to the selfheal_pilot_runs cohort manifest and run document.',
+    ),
+    'backend/services/selfheal_pilot.py::refuse_candidate': _writer(
+        NOT_LIVE,
+        'Writes refusal status and histogram only to the selfheal_pilot_runs cohort manifest and run document.',
+    ),
+    'backend/services/selfheal_pilot.py::settle_admission_refusal': _writer(
+        NOT_LIVE,
+        'Releases pilot budget and writes refusal status only in selfheal_pilot_runs.',
+    ),
+    'backend/services/selfheal_pilot.py::try_reserve_admission': _writer(
+        NOT_LIVE,
+        'Reserves pilot budget in selfheal_pilot_runs and the cohort manifest, not on the conversation row.',
+    ),
+    'backend/services/selfheal_pilot.py::write_prepared_cohort': _writer(
+        NOT_LIVE,
+        'Creates the immutable selfheal_pilot_runs cohort manifest and ready-state record.',
     ),
 }
 

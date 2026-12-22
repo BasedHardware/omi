@@ -97,14 +97,11 @@ def test_upgrade_uses_promotion_code_id_not_coupon():
 
 
 def test_upgrade_applies_promo_to_schedule_phases():
-    """Same-plan interval changes must apply promo discount to the target phase."""
+    """Same-plan interval changes must apply promo discount to the target phase (SCA-9621)."""
     source = _read_source(PAYMENT_SOURCE)
-    upgrade_start = source.index("def upgrade_subscription_endpoint")
-    upgrade_section = source[upgrade_start:]
-    assert "SubscriptionSchedule.modify" in upgrade_section
-    schedule_pos = upgrade_section.index("SubscriptionSchedule.modify")
-    after_schedule = upgrade_section[schedule_pos:]
-    assert "resolved_promo_id" in after_schedule
+    upgrade_section = source[source.index("def upgrade_subscription_endpoint") :]
+    after_create = upgrade_section[upgrade_section.index("SubscriptionSchedule.create") :]
+    assert "resolved_promo_id=resolved_promo_id" in after_create
 
 
 def test_checkout_helper_uses_discounts_when_promo_provided():
@@ -664,6 +661,9 @@ def _setup_payment_module(include_client: bool = True) -> Any:
 
     from routers import payment as payment_router
 
+    payment_router.redemptions_db = MagicMock()
+    payment_router.redemptions_db.get.return_value = None
+
     if not include_client:
         return payment_router
 
@@ -721,6 +721,27 @@ def test_checkout_valid_promo_passes_id_to_session():
     assert call_kwargs[1].get("promotion_code_id") == "promo_abc123" or (
         len(call_kwargs[0]) > 4 and call_kwargs[0][4] == "promo_abc123"
     )
+
+
+def test_checkout_refuses_a_code_omi_already_redeemed():
+    """A code with a redemption claim stays used even if its Stripe deactivation failed."""
+    client, router = _setup_payment_module()
+    router.redemptions_db.get.return_value = {'uid': 'other-uid', 'subscription_id': 'sub_other'}
+
+    with patch.object(router.stripe, "PromotionCode") as mock_promo:
+        mock_promo.list.return_value = MagicMock(data=[MagicMock(id="promo_abc123")])
+        router.subscription_utils.can_user_make_payment.return_value = (True, None)
+        router.stripe_utils.create_subscription_checkout_session.reset_mock()
+        with patch.object(router, "_try_reactivate_subscription", return_value=None) as reactivate:
+            response = client.post(
+                "/v1/payments/checkout-session", json={"price_id": "price_123", "promotion_code": "WELCOME50"}
+            )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "This code has already been used."
+    router.redemptions_db.get.assert_called_once_with("promo_abc123")
+    reactivate.assert_not_called()
+    router.stripe_utils.create_subscription_checkout_session.assert_not_called()
 
 
 def test_native_preapplied_code_uses_server_provenance_and_ignores_forged_client_fields():

@@ -27489,6 +27489,30 @@ abstract class AppLocalizations {
   /// **'Your payment is pending. Omi Pro starts as soon as Google Play confirms it.'**
   String get playPurchasePending;
 
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi Pro is on another sign-in. Sign in with the account you used to buy it, or contact support.'**
+  String get playRestoreOtherSignIn;
+
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t verify your purchase. Try again or contact support.'**
+  String get playRestoreUnavailable;
+
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Switch Account'**
+  String get playRestoreSwitch;
+
+  /// Android Google Play restore result on the Plans sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Contact Support'**
+  String get playRestoreSupport;
+
   /// Google Play Billing (Android): playPurchaseOtherAccount
   ///
   /// In en, this message translates to:
@@ -30626,6 +30650,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Omi Pro is active until {date}.'**
   String shopifyClaimSuccess(String date);
+
+  /// Title of the Android Plans sheet screen shown after Restore finds a verified Google Play purchase of Omi Pro that belongs to a different Omi sign-in. The body below explains it is on another sign-in.
+  ///
+  /// In en, this message translates to:
+  /// **'We found your Omi Pro'**
+  String get playRestoreOtherSignInTitle;
+
+  /// Title of the Android Plans sheet screen shown after Restore could not verify a Google Play purchase. The body below says to try again or contact support.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore didn’t finish'**
+  String get playRestoreUnavailableTitle;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -324,7 +324,7 @@ def test_company_total_reaches_existing_bq_loader_and_date_replacement(stt, monk
     monkeypatch.setattr(loader, "bq", lambda args, stdin=None: calls.append((args, stdin)))
     monkeypatch.setattr(loader.subprocess, "run", lambda *a, **kw: None)
     assert loader.load_replace("unit_cost_daily", measured, days) == 2
-    sql = next(stdin for _, stdin in calls if stdin)
+    sql = calls[-1][1]
     assert "BEGIN TRANSACTION" in sql and "DELETE FROM" in sql and "INSERT INTO" in sql
     assert "2026-04-01" in sql and "2026-04-02" in sql
     assert "stt_soniox_measured" not in sql  # replaces the whole date, no append/double counting

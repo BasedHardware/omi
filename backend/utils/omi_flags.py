@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 from threading import Lock
 from typing import Any, Mapping
 
+from config.flag_evaluations import record as record_evaluation
 from config.reliability_experiments import RECEIPT_LONG_POLL_FLAG_KEY
 from database import omi_flags as store
 from database.omi_flags import FLAG_PLATFORMS, InvalidFlagPlatformsError, parse_platforms
@@ -97,6 +98,12 @@ def rollout_hash(key: str, uid: str) -> float:
 
 
 def evaluate(rule: FlagRule, uid: str, platform: str | None = None) -> Resolved:
+    resolved = _evaluate(rule, uid, platform)
+    record_evaluation(rule.key, resolved.enabled)
+    return resolved
+
+
+def _evaluate(rule: FlagRule, uid: str, platform: str | None) -> Resolved:
     if rule.platforms and platform not in rule.platforms:
         return Resolved(False)
     if not rule.active or uid in rule.deny_uids:

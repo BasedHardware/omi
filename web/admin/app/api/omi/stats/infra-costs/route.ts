@@ -371,14 +371,14 @@ async function fetchLlmCostsPerDay(
     cutoff.setUTCDate(cutoff.getUTCDate() - (days - 1));
     const cutoffKey = formatDate(cutoff);
 
-    const snap = await db
+    const docs = db
       .collectionGroup("llm_usage")
       .where("date", ">=", cutoffKey)
-      .get();
+      .stream() as unknown as AsyncIterable<FirebaseFirestore.QueryDocumentSnapshot>;
 
     const byDay: Record<string, Record<Platform, number>> = {};
 
-    for (const doc of snap.docs) {
+    for await (const doc of docs) {
       const data = doc.data();
       const date = (data?.date as string | undefined) ?? doc.id;
       if (!date) continue;
@@ -617,7 +617,7 @@ export async function computeBillingInfraCosts(
     .map((d) => ledgerByDay.get(d.date))
     .filter(Boolean) as GatewayLedgerDay[];
   const ledgerSummary =
-    windowLedgerDays.length > 0
+    windowLedgerDays.length > 0 && windowLedgerDays.length === daily.length
       ? {
           windowUsd: round(
             windowLedgerDays.reduce((s, d) => s + d.totalUsd, 0)

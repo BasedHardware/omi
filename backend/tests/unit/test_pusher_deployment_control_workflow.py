@@ -583,6 +583,15 @@ def test_prod_canary_reuses_the_workload_identity_bound_shared_ksa() -> None:
     assert '--live-deployment prod-omi-pusher' in install
 
 
+def test_development_qualification_does_not_start_a_second_production_writer():
+    production = yaml.load(MANUAL, Loader=yaml.BaseLoader)
+    development = yaml.load(AUTO, Loader=yaml.BaseLoader)
+    assert set(production['on']) == {'workflow_dispatch'}
+    assert 'push' in development['on']
+    inputs = production['on']['workflow_dispatch']['inputs']
+    assert {'pusher_image_digest', 'pusher_dev_qualification_run_id'} <= inputs.keys()
+
+
 def test_verify_only_selects_read_only_job_and_shares_dispatch_config():
     jobs = yaml.safe_load(MANUAL)['jobs']
     verify = jobs['pusher-verify-only']

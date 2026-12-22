@@ -1,0 +1,4 @@
+{
+  "change": "Fixed a crash during on-device transcription on some older phones.",
+  "platforms": ["android"]
+}

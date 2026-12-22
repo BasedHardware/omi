@@ -4742,6 +4742,10 @@
     "playManageSubscription": "Aboneliği yönet",
     "playBilledByGoogle": "Google Play üzerinden faturalandırılır",
     "playPurchasePending": "Ödemeniz beklemede. Google Play onayladığında Omi Pro başlar.",
+    "playRestoreOtherSignIn": "Omi Pro başka bir hesapta. Satın aldığınız hesapla oturum açın veya destek ekibiyle iletişime geçin.",
+    "playRestoreUnavailable": "Satın alma işleminizi doğrulayamadık. Tekrar deneyin veya destek ekibiyle iletişime geçin.",
+    "playRestoreSwitch": "Hesap değiştir",
+    "playRestoreSupport": "Destekle İletişime Geç",
     "playPurchaseOtherAccount": "Bu Google Play satın alımı başka bir Omi hesabına ait.",
     "playPurchaseNotConfirmed": "Satın alımınızı henüz doğrulayamadık. Otomatik olarak yeniden deneyeceğiz.",
     "playRenewalTerms": "İptal edene kadar gösterilen fiyattan otomatik olarak yenilenir. Google Play'den istediğiniz zaman yönetin veya iptal edin.",
@@ -5274,5 +5278,7 @@
     "shopifyClaimRevoked": "Bu teklif artık mevcut değil.",
     "shopifyClaimInvalid": "Bu bağlantı geçersiz. Orijinal bağlantı için sipariş e-postanızı kontrol edin.",
     "shopifyClaimFailed": "Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.",
-    "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif."
+    "shopifyClaimSuccess": "Omi Pro {date} tarihine kadar aktif.",
+    "playRestoreOtherSignInTitle": "Omi Pro’nuzu bulduk",
+    "playRestoreUnavailableTitle": "Geri yükleme tamamlanmadı"
 }

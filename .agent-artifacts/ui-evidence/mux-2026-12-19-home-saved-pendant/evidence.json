@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-saved-omi-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Home after a relaunch and its first tap, main (left two) and this change (right two), light. The saved Omi has a valid, matching Bluetooth locator on both.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-home-saved-omi-dark.png",
+      "platform": "mobile-ios",
+      "description": "The same in dark mode.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-home-saved-omi-ax5.png",
+      "platform": "mobile-ios",
+      "description": "The same at the largest text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-home-saved-omi-states.png",
+      "platform": "mobile-ios",
+      "description": "This change, left to right: Connect running, no Omi in range, another account, removed under the open sheet, a saved Omi with no locator, session expired under the open sheet, and connected.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-saved-omi-replacement-before.png",
+      "platform": "mobile-ios",
+      "description": "Flutter widget capture with simulated Bluetooth. Before this correction, a replacement connected and the open sheet showed the old Omi with the replacement battery.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-saved-omi-replacement-after.png",
+      "platform": "mobile-ios",
+      "description": "Flutter widget capture with simulated Bluetooth. After the same replacement the stale card is gone and the sheet stays open.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-saved-omi-matching.png",
+      "platform": "mobile-ios",
+      "description": "Flutter widget capture with simulated Bluetooth. The saved Omi reconnects under the original account. Its own battery appears before the sheet closes.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

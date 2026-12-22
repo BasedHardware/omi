@@ -46,7 +46,7 @@ from database.batch_pipeline_projection import ProjectionBlocked, ProjectionRepl
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
-from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics
+from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics, wal_pair_sample
 from utils.batch_pipeline.projection_closing_retry import OwnerHints
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE as PROJECTION_HEAD_BLOCK_TYPE
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCKED_SINCE
@@ -134,6 +134,7 @@ class WalkHint:
     parallel_candidate: bool = False
     # The walk step's monotonic deadline: checked between parts, caps waits.
     deadline: float | None = None
+    wal_step: wal_pair_sample.Step | None = None
 
 
 class StepDeadline(Exception):
@@ -355,42 +356,11 @@ def build_incoming(
     return incoming
 
 
-def record_speech_step(binding, source: str, previous: float, committed: float) -> None:
-    """Fair-use speech for one durable charge step, exactly once per step."""
-    if committed <= previous:
-        return
-    from utils.fair_use import record_speech_ms
-
-    record_speech_ms(
-        binding.owner_id,
-        int(committed * 1000) - int(previous * 1000),
-        source=source,
-        # The first charge keeps the historical key; a later one is keyed by
-        # what was already charged, so each step lands once.
-        idempotency_key=binding.content_id if not previous else f'{binding.content_id}:{int(previous * 1000)}',
-        raise_on_error=True,
-    )
-
-
-def reissue_window_seconds() -> float:
-    """Re-issue a step only while its once-key is certainly live (TTL less a two-day margin)."""
-    from utils.fair_use import FAIR_USE_REDIS_RETENTION_SECONDS
-
-    return max(0.0, FAIR_USE_REDIS_RETENTION_SECONDS - 2 * 86400)
-
-
-def record_speech_steps(binding, source: str, steps, times, now: float) -> None:
-    """Re-issue every recent durable charge step; each once-key lands at most once.
-
-    A step whose Redis write was lost after its commit is repaired by any later
-    attempt, even one that charges a newer step. A step of unknown age, or older
-    than the window, is skipped: its once-key may have expired, and re-admitting
-    it would count the same speech twice (it is outside the fair-use read anyway).
-    """
-    window = reissue_window_seconds()
-    for (previous, committed), at in zip(zip(steps, steps[1:]), times):
-        if at is not None and now - at <= window:
-            record_speech_step(binding, source, previous, committed)
+from utils.batch_pipeline.speech_steps import (
+    record_speech_step as record_speech_step,
+    record_speech_steps,
+    reissue_window_seconds as reissue_window_seconds,
+)
 
 
 def record_speech(binding, accounting: dict, now: float) -> None:
@@ -488,8 +458,11 @@ class Projector:
 
     @property
     def owes_followups(self) -> bool:
-        """Walk-owed follow-ups are waiting even if no async row was seen this pass."""
-        return bool(self.chain_followups) or bool(self.followups is not None and self.followups.owed)
+        """Walk-owed or queued follow-ups are waiting even if no async row was seen this pass."""
+        f = self.followups
+        return bool(self.chain_followups) or bool(
+            f is not None and (f.owed or f.pending or f.targeted_pending or f.recent_pending)
+        )
 
     @property
     def owes_drains(self) -> bool:
@@ -771,9 +744,10 @@ class Projector:
             binding,
             policy=policy,
             silence=entry.get('result', {}).get('outcome') == 'silence',
+            **({'handback': True} if job.get('record_go_handback') else {}),
         )
 
-    def complete_content(self, segment_id, binding, *, policy=None, silence=False):
+    def complete_content(self, segment_id, binding, *, policy=None, silence=False, handback=False):
         policy = policy or self.store.policy(segment_id)
         entries = None
         eligible = silence and not binding.record_origin and not binding.native_record
@@ -818,9 +792,11 @@ class Projector:
             result = self.store.complete(segment_id, binding, self.clock(), accounting, policy=policy)
         if result is not None:
             record_silent_completion_reads(outcome)
-        return self.publish_completion(binding, result, policy=policy, segment_id=segment_id)
+        return self.publish_completion(
+            binding, result, policy=policy, segment_id=segment_id, **({'handback': True} if handback else {})
+        )
 
-    def publish_completion(self, binding, result, *, policy, segment_id=None):
+    def publish_completion(self, binding, result, *, policy, segment_id=None, handback=False):
         if result is not None:
             # complete() aggregated every part before setting this disposition.
             # Never call the publisher, even with empty IDs, for a deleted job.
@@ -835,9 +811,16 @@ class Projector:
                     continue
                 count_this_ack = sibling == binding.segment_ids[0]
                 with projection_phase('retention', policy, unit_key=sibling):
-                    if not expire_completed_segment(self.store.store, binding.owner_id, sibling, self.clock()):
-                        raise ProjectionBlocked('completion retention receipt unavailable')
-                    acknowledged = self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
+                    if handback:
+                        # The rollback route has already paid for two drain leases.
+                        # Commit expiry and delivery under the same live privacy fence.
+                        acknowledged = self.store.acknowledge(
+                            sibling, binding, self.clock(), policy=policy, expire=True
+                        )
+                    else:
+                        if not expire_completed_segment(self.store.store, binding.owner_id, sibling, self.clock()):
+                            raise ProjectionBlocked('completion retention receipt unavailable')
+                        acknowledged = self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
                 if acknowledged and count_this_ack:
                     # The binding order is stable across attempts. Only its first sibling can claim the
                     # unit sample, so a retry that applies a later sibling after this ack committed
@@ -1326,6 +1309,7 @@ class Projector:
                         )
                         receipt = receipt_box[0]
                         self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)
+                        wal_pair_sample.observe_commit(hint, context, session, manifest, receipt, assigned, entry)
                 if experiment('batch_frame_outcomes', binding.owner_id):
                     # Experiment batch_frame_outcomes: this part settled above (assigned, or empty),
                     # so record its text spans for the upload's status. Best-effort and after the
@@ -1731,7 +1715,10 @@ class Projector:
             return Walk(
                 list(dict.fromkeys(sid for group in groups.values() for sid in group)), advanced, stop='owe_error'
             )
+        wal_step = None
         for _ in range(max(1, limit)):
+            prior_count = wal_step.created_count if wal_step is not None else 0
+            wal_step = None
             if time.monotonic() >= deadline:
                 more = True
                 stop = 'deadline'
@@ -1777,7 +1764,10 @@ class Projector:
                 else:
                     job, entry, binding = self.store.read(segment_id)
                 policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+                if drain and wal_pair_sample.enabled():
+                    wal_step = wal_pair_sample.Step(prior_count if previous == entry.get('previous_segment_id') else 0)
                 hint = WalkHint(
+                    wal_step=wal_step,
                     successor=drain,
                     prefetched=inputs,
                     defer_index=deferred,

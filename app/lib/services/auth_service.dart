@@ -310,6 +310,17 @@ class AuthService {
         _sessionGeneration == snapshot.generation;
   }
 
+  /// The live session of the account cached on this phone. Null while signed out, anonymous or expired,
+  /// and while Firebase, the last auth event and the cached uid name different accounts: a null auth
+  /// event keeps the cached uid. Only reads, so a build can call it; [captureSessionSnapshot] may reset
+  /// the account's stores. Firebase is not asked before the first auth event.
+  AuthSessionSnapshot? get cachedAccountSession {
+    final uid = SharedPreferencesUtil().uid;
+    if (uid.isEmpty || _refreshUserUid != uid) return null;
+    final session = AuthSessionSnapshot(ownerUid: uid, generation: _sessionGeneration);
+    return isSessionSnapshotCurrent(session) ? session : null;
+  }
+
   /// Profile data belongs to this exact authenticated session, not a cache left by another account.
   AuthUserSnapshot? userForSession(AuthSessionSnapshot snapshot) {
     return isSessionSnapshotCurrent(snapshot) ? _tokenGateway.currentUser : null;

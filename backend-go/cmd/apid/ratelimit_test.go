@@ -106,7 +106,8 @@ func TestEffectiveMaxMatchesPythonVectors(t *testing.T) {
 		name string
 		base int
 		want int64
-	}{{"knowledge_graph:canonical", 120, 12000}, {"review:read", 120, 12000}, {"proactivity:api", 120, 12000}, {"static_map:get", 240, 240}} {
+	}{{"knowledge_graph:canonical", 120, 12000}, {"review:read", 120, 12000}, {"proactivity:api", 120, 12000}, {"static_map:get", 240, 240},
+		{"mcp:read", 300, 300}, {"mcp:sse", 2000, 2000}} {
 		if got := prod.effectiveMax(apix.RateLimit{Name: tc.name, Max: tc.base}); got != tc.want {
 			t.Errorf("%s at boost 100: %d, Python %d", tc.name, got, tc.want)
 		}
@@ -123,7 +124,8 @@ func TestBatchTakeReportsTheBoostedMax(t *testing.T) {
 		name string
 		base int
 		want int64
-	}{{"review:read", 120, 12000}, {"static_map:get", 240, 240}} {
+	}{{"review:read", 120, 12000}, {"static_map:get", 240, 240},
+		{"mcp:read", 300, 300}, {"mcp:sse", 2000, 2000}} {
 		limit := apix.RateLimit{Name: tc.name, Window: time.Hour, Max: tc.base}
 		got, err := b.Take(ctx, limit, redistest.Unique(t, "apid-boost-"))
 		if err != nil || got.Max != tc.want || got.Current != 1 {
