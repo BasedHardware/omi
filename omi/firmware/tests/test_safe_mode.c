@@ -244,6 +244,15 @@ static void crash_after_recovery(void)
     assert(active && retained.latch_reason && disk.state == STATE_TRIAL);
 }
 
+static void expect_dfu_reset(void)
+{
+    if (!setjmp(watchdog_reset)) {
+        dfu(MGMT_CB_OK);
+        assert(false);
+    }
+    assert(!k_mutex_unlock(&bootstate_lock)); /* reset drops worker state */
+}
+
 static void test_repeated_recovery(void)
 {
     const uint32_t reasons[] = {
@@ -251,12 +260,8 @@ static void test_repeated_recovery(void)
     for (unsigned i = 0; i < sizeof(reasons) / sizeof(reasons[0]); ++i) {
         crash_after_recovery();
         reset_before_trial = true;
-        if (!setjmp(watchdog_reset)) {
-            dfu(MGMT_CB_OK);
-            assert(false);
-        }
+        expect_dfu_reset();
         reset_before_trial = false;
-        assert(!k_mutex_unlock(&bootstate_lock)); /* reset drops worker state */
         boot(reasons[i], true);
         assert(active && retained.latch_reason && retained.dfu_pending == DFU_IDLE);
         assert(disk.state == STATE_TRIAL && !disk.fw[0]);
@@ -283,12 +288,8 @@ static void test_repeated_recovery(void)
     boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
     assert(active && retained.dfu_pending == DFU_RETRY_TWO);
     init_hang = true;
-    if (!setjmp(watchdog_reset)) {
-        dfu(MGMT_CB_OK);
-        assert(false);
-    }
+    expect_dfu_reset();
     init_hang = false;
-    assert(!k_mutex_unlock(&bootstate_lock));
     boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
     assert(active && retained.latch_reason && retained.dfu_pending == DFU_IDLE);
 
