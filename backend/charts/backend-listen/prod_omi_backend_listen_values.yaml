@@ -1299,4 +1299,5 @@ podMonitoring:
     - omi_sync_bridge_absorbed
     - omi_sync_bridge_kept_source
     - omi_sync_custody_cohort_signals
+    - omi_sync_custody_telemetry_errors
     - omi_sync_published_rows

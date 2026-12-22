@@ -126,16 +126,63 @@ def test_cohort_signal_counts_membership_and_ignores_unknown_signals(monkeypatch
     assert all(s.labels['signal'] in keep_metrics.CUSTODY_COHORT_SIGNALS for s in family.samples)
 
 
+def test_only_closed_aggregate_series_receive_the_canary_events(monkeypatch):
+    # Synthetic owner inside the first five buckets. No conversation key enters telemetry.
+    owner = next(str(i) for i in range(1000) if int(hashlib.sha256(str(i).encode()).hexdigest()[:8], 16) % 100 < 5)
+    tag = hashlib.sha256(owner.encode()).hexdigest()[:12]
+    counts = {
+        label: keep_metrics.OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL.labels(reason='v3_custody', admission=label)
+        for label in ADMISSIONS
+    }
+    before = {label: counter._value.get() for label, counter in counts.items()}
+    for config, events in [('pct:5', 500), (f'{tag},pct:5', 1), ('*', 1), ('pct:0', 1), ('pct:bad', 1), ('', 1)]:
+        monkeypatch.setenv(ENV, config)
+        admission = custody_keep_admission(owner)
+        if admission is not None:
+            for _ in range(events):
+                keep_metrics.record_custody_keep(admission)
+    assert {k: counter._value.get() - before[k] for k, counter in counts.items()} == {
+        'fixed_tag': 1,
+        'percent': 500,
+        'wildcard': 1,
+    }
+
+
+def test_unrecognized_admission_cannot_create_a_series():
+    lost = keep_metrics.OMI_SYNC_CUSTODY_TELEMETRY_ERRORS_TOTAL
+    before = lost._value.get()
+    keep_metrics.record_custody_keep('unexpected')
+    assert lost._value.get() == before + 1
+    (family,) = keep_metrics.OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL.collect()
+    assert {s.labels['admission'] for s in family.samples} == set(ADMISSIONS)
+
+
 def test_cohort_signal_never_fails_the_caller(monkeypatch):
     def boom(_uid):
         raise RuntimeError('fixture')
 
     monkeypatch.setattr(keep_metrics, 'custody_keep_cohort', boom)
+    lost = keep_metrics.OMI_SYNC_CUSTODY_TELEMETRY_ERRORS_TOTAL
+    before = lost._value.get()
     keep_metrics.record_custody_cohort_signal('u', 'summary_first')
+    assert lost._value.get() == before + 1
+
+
+def test_registry_failure_emits_only_a_static_warning(monkeypatch, caplog):
+    def boom():
+        raise RuntimeError('sensitive exception detail')
+
+    monkeypatch.setattr(keep_metrics.OMI_SYNC_CUSTODY_TELEMETRY_ERRORS_TOTAL, 'inc', boom)
+    keep_metrics.record_custody_keep('unexpected')
+    assert caplog.messages == ['event=sync_custody_telemetry outcome=unknown']
 
 
 BACKEND = Path(__file__).resolve().parents[2]
-NAMES = ('omi_sync_bridge_kept_source_total', 'omi_sync_custody_cohort_signals_total')
+NAMES = (
+    'omi_sync_bridge_kept_source_total',
+    'omi_sync_custody_cohort_signals_total',
+    'omi_sync_custody_telemetry_errors_total',
+)
 
 
 def _keep_regexes(node):
@@ -150,9 +197,15 @@ def _keep_regexes(node):
 
 
 @pytest.mark.parametrize(
-    'profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml', 'cloud_run_gmp_backend_integration.yaml']
+    'profile',
+    [
+        'cloud_run_gmp_sidecar.yaml',
+        'cloud_run_gmp_sync.yaml',
+        'cloud_run_gmp_backend_sync.yaml',
+        'cloud_run_gmp_backend_integration.yaml',
+    ],
 )
-def test_cloud_run_profiles_keep_both_counters_wherever_they_keep_the_bridge_counters(profile):
+def test_cloud_run_profiles_keep_all_counters_wherever_they_keep_the_bridge_counters(profile):
     docs = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
     keeping = [r for doc in docs for r in _keep_regexes(doc) if re.fullmatch(r, 'omi_sync_bridge_retraction_total')]
     assert keeping, f'{profile} no longer keeps the bridge counters; update this test'
@@ -164,12 +217,12 @@ def test_cloud_run_profiles_keep_both_counters_wherever_they_keep_the_bridge_cou
 @pytest.mark.parametrize(
     'values', ['charts/pusher/prod_omi_pusher_values.yaml', 'charts/backend-listen/prod_omi_backend_listen_values.yaml']
 )
-def test_gke_allowlists_name_both_counters(values):
+def test_gke_allowlists_name_all_counters(values):
     text = (BACKEND / values).read_text()
     for name in NAMES:
         assert f'- {name.removesuffix("_total")}\n' in text, (values, name)
 
 
-def test_both_counters_are_declared_in_the_inventory():
+def test_all_counters_are_declared_in_the_inventory():
     inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
     assert set(NAMES) <= set(inventory['declared_metrics'])

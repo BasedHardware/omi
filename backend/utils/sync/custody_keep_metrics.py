@@ -5,11 +5,23 @@ entry that admitted the owner. ``omi_sync_custody_cohort_signals_total`` splits 
 signals by the same cohort; membership only, never proof that a keep caused the event.
 """
 
+from contextlib import suppress
+import logging
+
 from prometheus_client import Counter
 
 from config.sync_finalize import ADMISSIONS as CUSTODY_KEEP_ADMISSIONS
 from config.sync_finalize import COHORTS as CUSTODY_KEEP_COHORTS
 from config.sync_finalize import custody_keep_cohort
+
+logger = logging.getLogger(__name__)
+
+# Independent of label lookup on either event counter. A nonzero value
+# invalidates coverage even if the affected event series still reads zero.
+OMI_SYNC_CUSTODY_TELEMETRY_ERRORS_TOTAL = Counter(
+    'omi_sync_custody_telemetry_errors_total',
+    'Lost keep-source keep or cohort observations. Treat affected windows as unknown.',
+)
 
 # Unsampled keep count for the keep-source canary. The INFO log line is
 # kept at 10% by the _Default exclusion, so it cannot certify volume.
@@ -51,18 +63,32 @@ for _cohort in CUSTODY_KEEP_COHORTS:
         OMI_SYNC_CUSTODY_COHORT_SIGNALS_TOTAL.labels(cohort=_cohort, signal=_signal)
 
 
+def _lost_observation() -> None:
+    # Never forward the exception or caller data, even when the registry fails.
+    try:
+        OMI_SYNC_CUSTODY_TELEMETRY_ERRORS_TOTAL.inc()
+    except Exception:
+        with suppress(Exception):
+            logger.warning('event=sync_custody_telemetry outcome=unknown')
+
+
 def record_custody_keep(admission: str) -> None:
     """Best effort: a counter failure never interrupts the admitted keep."""
     try:
+        if admission not in CUSTODY_KEEP_ADMISSIONS:
+            _lost_observation()
+            return
         OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL.labels(reason='v3_custody', admission=admission).inc()
     except Exception:
-        pass
+        _lost_observation()
 
 
 def record_custody_cohort_signal(uid: str, signal: str) -> None:
     """Best effort: telemetry never fails the caller."""
     try:
-        if signal in CUSTODY_COHORT_SIGNALS:
-            OMI_SYNC_CUSTODY_COHORT_SIGNALS_TOTAL.labels(cohort=custody_keep_cohort(uid), signal=signal).inc()
+        if signal not in CUSTODY_COHORT_SIGNALS:
+            _lost_observation()
+            return
+        OMI_SYNC_CUSTODY_COHORT_SIGNALS_TOTAL.labels(cohort=custody_keep_cohort(uid), signal=signal).inc()
     except Exception:
-        pass
+        _lost_observation()

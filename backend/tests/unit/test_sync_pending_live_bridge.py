@@ -30,7 +30,7 @@ from tests.unit.test_sync_donor_tombstone_visibility import _install_listing, _r
 from utils.capture.shadow import SHADOW
 from utils.conversations.recorded_time import conversation_span, segment_span
 from utils.metrics import OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL
-from utils.sync import bridge, bridge_pending
+from utils.sync import bridge, bridge_pending, custody_keep_metrics
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentConflictReason,
@@ -870,9 +870,9 @@ def test_other_pending_bridge_conflicts_still_raise(monkeypatch, pending):
 
 
 def _kept(admission):
-    from utils.sync.custody_keep_metrics import OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL
-
-    return OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL.labels(reason='v3_custody', admission=admission)._value.get()
+    return custody_keep_metrics.OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL.labels(
+        reason='v3_custody', admission=admission
+    )._value.get()
 
 
 def _kept_all():
@@ -892,6 +892,9 @@ def test_each_keep_is_counted_once_by_its_admission_before_log_sampling(monkeypa
     store, _, _, _ = pending
     _hold_custody_on_both_sides(store)
     before = _kept_all()
+    # No identifier or retention deadline crosses the telemetry boundary, even on a retry.
+    record = MagicMock(wraps=bridge.record_custody_keep)
+    monkeypatch.setattr(bridge, 'record_custody_keep', record)
 
     with caplog.at_level(logging.INFO):
         assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
@@ -899,6 +902,8 @@ def test_each_keep_is_counted_once_by_its_admission_before_log_sampling(monkeypa
     # A retry is a second keep event (no persistent dedupe): counted again, never twice per keep.
     assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
     second = _kept_all()
+    assert [call.args for call in record.call_args_list] == [(admission,), (admission,)]
+    assert all(not call.kwargs for call in record.call_args_list)
 
     assert {k: first[k] - before[k] for k in before} == {k: int(k == admission) for k in before}
     assert {k: second[k] - first[k] for k in before} == {k: int(k == admission) for k in before}
@@ -906,8 +911,6 @@ def test_each_keep_is_counted_once_by_its_admission_before_log_sampling(monkeypa
 
 
 def test_a_metrics_failure_still_returns_the_kept_conversation(monkeypatch, caplog, pending):
-    from utils.sync import custody_keep_metrics
-
     class Boom:
         def labels(self, **_):
             raise RuntimeError('fixture metrics failure')
@@ -915,10 +918,13 @@ def test_a_metrics_failure_still_returns_the_kept_conversation(monkeypatch, capl
     _admit(monkeypatch, 'pct:47')
     store, _, _, _ = pending
     _hold_custody_on_both_sides(store)
+    lost = custody_keep_metrics.OMI_SYNC_CUSTODY_TELEMETRY_ERRORS_TOTAL
+    before = lost._value.get()
     monkeypatch.setattr(custody_keep_metrics, 'OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL', Boom())
 
     with caplog.at_level(logging.INFO):
         assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+    assert lost._value.get() == before + 1
     assert 'event=sync_bridge outcome=kept_source reason=v3_custody admission=percent' in caplog.text
 
 
