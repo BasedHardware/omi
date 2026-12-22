@@ -291,6 +291,28 @@ def python_intake_reason(uid, pin, mode, batch_enabled, **exclusions: bool) -> s
     return 'other'
 
 
+_HANDBACK_REASONS = {
+    'timeout': 'timeout',
+    'connect': 'connection',
+    'transport': 'connection',
+    'identity': 'auth',
+    'unauthorized': 'auth',
+    'forbidden': 'auth',
+    'receipt_body': 'malformed_reply',
+    'receipt_mismatch': 'malformed_reply',
+    'http': 'http_status',
+    'missing': 'http_status',
+    'gone': 'http_status',
+}
+
+
+def handback_failure_reason(error) -> str:
+    """A closed reason for a handback that raised: never an id, a message or a status text."""
+    if isinstance(error, GoAdmissionUnavailable):
+        return _HANDBACK_REASONS.get(str(getattr(error, 'reason', '')), 'other_workerd')
+    return 'other_local'
+
+
 async def resume_external_handback(uid, store, pin) -> EnginePin:
     """Return only after the external epoch is sealed and Python owns admission."""
     if step0_session_cohort_contains(uid):
@@ -319,8 +341,11 @@ async def resume_external_handback(uid, store, pin) -> EnginePin:
         raise GoAdmissionUnavailable('Go Batch owner cannot hand back') from error
     except BatchPrivacyBlocked:
         raise
-    except Exception:
+    except Exception as error:
         batch_rollout.handback_error.inc()
+        reason = handback_failure_reason(error)
+        batch_rollout.handback_failure(reason)
+        logger.warning('event=go_handback_failed reason=%s error_class=%s', reason, type(error).__name__)
         raise
     GO_HANDBACK.labels('pending').inc()
     raise GoReceiptPagePending('Go Batch receipt scan incomplete')

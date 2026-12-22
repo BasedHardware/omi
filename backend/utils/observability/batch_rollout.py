@@ -66,6 +66,17 @@ go_admission_required = FAILURES.labels('python', 'go_admission_required', _REVI
 invalid_engine_pin = FAILURES.labels('python', 'invalid_engine_pin', _REVISION)
 custody_conflict = FAILURES.labels('python', 'custody_conflict', _REVISION)
 handback_error = FAILURES.labels('python', 'handback_error', _REVISION)
+# Why a handback attempt raised, from a closed set (no ids): see go_session_intake.handback_failure_reason.
+HANDBACK_FAILURES = Counter(
+    'omi_batch_handback_failures_total',
+    'Handback attempts that raised, by bounded reason',
+    ('reason', 'serving_revision'),
+)
+
+
+def handback_failure(reason: str) -> None:
+    HANDBACK_FAILURES.labels(reason, _REVISION).inc()
+
 
 for _engine in ('go', 'python'):
     CLOSED_TO_SUMMARY.labels(_engine, _REVISION)

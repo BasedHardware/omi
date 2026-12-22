@@ -444,10 +444,13 @@ def sealed_receipts(uid, epoch, after):
         or not isinstance(reply.get('receipts'), list)
         or len(reply['receipts']) > 100
     ):
-        raise GoAdmissionUnavailable('session seal receipt mismatch')
+        raise GoAdmissionUnavailable(
+            'session seal receipt mismatch',
+            reason=AdmissionFailure.MISSING if reply is None else AdmissionFailure.RECEIPT_MISMATCH,
+        )
     if not reply['drained']:
         if reply['receipts']:
-            raise GoAdmissionUnavailable('session seal receipt mismatch')
+            raise GoAdmissionUnavailable('session seal receipt mismatch', reason=AdmissionFailure.RECEIPT_MISMATCH)
         raise GoEpochDraining('Go Batch custody still draining')
     receipts = []
     for row in reply['receipts']:
