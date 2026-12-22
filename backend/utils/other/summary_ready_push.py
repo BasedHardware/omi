@@ -65,6 +65,7 @@ import utils.other.retention_push_rule as push_rule
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, run_blocking
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
+from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 
 logger = logging.getLogger(__name__)
 
@@ -402,6 +403,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     if not outcome.delivered:
         return NOT_DELIVERED
     SENT_TOTAL.inc()
+    record_custody_cohort_signal(uid, 'summary_ready_push_sent')
     logger.info('summary_ready_push sent uid=%s conversation_id=%s slot=%d', uid, fresh.id, slot)
     return SENT
 
