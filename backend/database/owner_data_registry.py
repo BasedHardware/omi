@@ -3,7 +3,8 @@
 The account wipe erases these and its verifier looks for them, from one list. CI requires an
 ``owner`` for every root collection the backend opens (check_storage_retention_registry.py).
 A store with ``keep`` (ratings) is unlinked, not just erased: in one commit each row is replaced
-by a new one holding only those fields, which no later wipe can match.
+by a new one holding only those fields, which no later wipe can match. ``keep: ["*"]`` (cost rows)
+leaves the row in place and removes only the account field.
 """
 
 from datetime import datetime
@@ -12,10 +13,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 import yaml
+from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 REGISTRY = Path(__file__).resolve().parents[1] / 'config' / 'storage_retention_registry.yaml'
 _PAGE = 200  # an unlinked row costs two of a batch's 500 writes
+_WHOLE_ROW = ('*',)  # keep everything but the account field
 
 
 @lru_cache(maxsize=1)
@@ -33,7 +36,12 @@ def owner_stores() -> tuple[tuple[str, str | None, tuple[str, ...]], ...]:
 
 
 def _matches(client: Any, collection: str, field: str, uid: str, limit: int, keep: tuple[str, ...] = ()) -> list:
-    query = client.collection(collection).where(filter=FieldFilter(field, '==', uid)).select(list(keep)).limit(limit)
+    query = (
+        client.collection(collection)
+        .where(filter=FieldFilter(field, '==', uid))
+        .select([] if keep == _WHOLE_ROW else list(keep))
+        .limit(limit)
+    )
     return list(query.stream())
 
 
@@ -59,7 +67,9 @@ def erase_owner_records(uid: str, client: Any, delete_collection: Callable) -> N
         while page := _matches(client, collection, field, uid, _PAGE, keep):
             batch = client.batch()
             for row in page:
-                if keep:
+                if keep == _WHOLE_ROW:
+                    batch.update(row.reference, {field: firestore.DELETE_FIELD})
+                elif keep:
                     batch.set(client.collection(collection).document(), _unlinked(row.to_dict() or {}))
                     batch.delete(row.reference, option=client.write_option(exists=True))
                 else:

@@ -595,7 +595,7 @@ def test_t7_leftovers_hand_the_wipe_back_unless_the_sign_in_exists_again(monkeyp
             raise recheck.firebase_auth.UserNotFoundError('absent')
 
     monkeypatch.setattr(recheck.firebase_auth, 'get_user', get_user)
-    monkeypatch.setattr(recheck, 'reopen_user_deletion_wipe', lambda uid, _check: reopened.append(uid) or True)
+    monkeypatch.setattr(recheck, 'reopen_user_deletion_wipe', lambda uid, _check, **_kw: reopened.append(uid) or True)
     monkeypatch.setattr(recheck.recheck_db, 'list_due_t7_rechecks', lambda **_kw: [{'uid': UID}])
     monkeypatch.setattr(recheck.recheck_db, 'record_t7_recheck', lambda *_a, **_kw: 'residual_found')
     monkeypatch.setattr(recheck, '_storage_targets', lambda *_a, **_kw: [])

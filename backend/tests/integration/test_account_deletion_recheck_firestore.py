@@ -24,6 +24,7 @@ def client(monkeypatch):
     if not host.startswith(('127.0.0.1:', 'localhost:')):
         pytest.skip('loopback Firestore emulator required; no cloud fallback')
     monkeypatch.setenv('OMI_ENV_STAGE', 'offline')  # storage and vectors are off; Firestore is real
+    monkeypatch.setattr(recheck, '_sign_in_exists', lambda _uid: False)  # no live Firebase Auth
     return firestore.Client(project=f'demo-deletion-{uuid.uuid4().hex[:12]}', credentials=AnonymousCredentials())
 
 

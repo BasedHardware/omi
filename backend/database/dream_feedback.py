@@ -3,10 +3,11 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import unicodedata
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 from google.cloud import firestore
@@ -14,6 +15,11 @@ from google.cloud import firestore
 from database._client import get_firestore_client
 from models.dream_agent import Feedback
 from utils.agent_capabilities.guards import feedback_rejection
+
+logger = logging.getLogger(__name__)
+
+_FIRST_WEEK = date(2026, 10, 5)  # the collection did not exist before this ISO week
+_IN_LIMIT = 30  # Firestore's cap on values in one `in` filter
 
 
 def words(text):
@@ -158,6 +164,36 @@ def validate(report: Feedback, inputs, vocabulary, *, uid='') -> None:
             raise ValueError('feedback_vocabulary_overlap')
 
 
+def _distinct(secret: str, epoch: str, uid: str) -> str:
+    return hmac.new(secret.encode(), f'{epoch}:{uid}'.encode(), hashlib.sha256).hexdigest()
+
+
+def erase(uid: str, firestore_client, *, now=None) -> None:
+    """Delete an account's rows. They carry only a weekly HMAC, so recompute it for every week since launch."""
+    secret = os.getenv('DREAM_AGENT_FEEDBACK_SALT', '')
+    if len(secret) < 32:
+        # Do not block the account wipe on this: the rows hold no account id and are unreadable without the salt.
+        logger.error('event=dream_feedback_erase_skipped reason=salt_unconfigured')
+        return
+    week, last = _FIRST_WEEK, (now or datetime.now(timezone.utc)).date()
+    hashes = []
+    while week <= last:
+        hashes.append(_distinct(secret, week.strftime('%G-W%V'), uid))
+        week += timedelta(weeks=1)
+    for start in range(0, len(hashes), _IN_LIMIT):
+        query = (
+            firestore_client.collection('dream_feedback')
+            .where(filter=firestore.FieldFilter('distinct', 'in', hashes[start : start + _IN_LIMIT]))
+            .select([])
+            .limit(400)
+        )
+        while page := list(query.stream()):
+            batch = firestore_client.batch()
+            for row in page:
+                batch.delete(row.reference)
+            batch.commit()
+
+
 def store(uid, report: Feedback, inputs, vocabulary, *, now=None, firestore_client=None):
     validate(report, inputs, vocabulary, uid=uid)
     secret = os.getenv('DREAM_AGENT_FEEDBACK_SALT', '')
@@ -165,7 +201,7 @@ def store(uid, report: Feedback, inputs, vocabulary, *, now=None, firestore_clie
         raise ValueError('feedback_salt_unconfigured')
     now = now or datetime.now(timezone.utc)
     epoch = now.strftime('%G-W%V')
-    distinct = hmac.new(secret.encode(), f'{epoch}:{uid}'.encode(), hashlib.sha256).hexdigest()
+    distinct = _distinct(secret, epoch, uid)
     pattern = hashlib.sha256(json.dumps([report.component, report.failure_class, report.severity]).encode()).hexdigest()
     database = firestore_client if firestore_client is not None else get_firestore_client()
     # uid never appears in the document path or stored payload.

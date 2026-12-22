@@ -13,6 +13,7 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 import pytest
 
+from database import dream_feedback
 from database import owner_data_registry as registry
 
 pytestmark = pytest.mark.integration
@@ -116,3 +117,32 @@ def test_ratings_outlive_the_account_once_and_without_anything_pointing_back(mon
         assert row.to_dict() == {**kept, 'created_at': day}
         assert uid not in row.id and row.id != f'seed-{uid}'
     assert registry.remaining_owner_records(uid, client) == []
+
+
+def test_cost_rows_stay_but_no_longer_name_the_account():
+    client = _client()
+    uid = f'gone-{uuid4().hex[:8]}'
+    row = client.collection('llm_gateway_attempts').document('attempt-1')
+    row.set({'user_uid': uid, 'feature': 'chat', 'estimated_cost_micro_usd': 7})
+
+    registry.erase_owner_records(uid, client, _delete_collection)
+    registry.erase_owner_records(uid, client, _delete_collection)
+
+    assert row.get().to_dict() == {'feature': 'chat', 'estimated_cost_micro_usd': 7}
+    assert registry.remaining_owner_records(uid, client) == []
+
+
+def test_dream_feedback_rows_of_every_week_are_erased_and_nobody_elses(monkeypatch):
+    client = _client()
+    salt = 's' * 32
+    monkeypatch.setenv('DREAM_AGENT_FEEDBACK_SALT', salt)
+    uid, other = f'gone-{uuid4().hex[:8]}', f'stays-{uuid4().hex[:8]}'
+    now = datetime(2027, 8, 1, tzinfo=timezone.utc)  # more than 30 weeks, so more than one `in` filter
+    rows = client.collection('dream_feedback')
+    for week in ('2026-W41', '2026-W52', '2027-W30'):
+        for owner in (uid, other):
+            rows.document(f'{owner}-{week}').set({'distinct': dream_feedback._distinct(salt, week, owner)})
+
+    dream_feedback.erase(uid, client, now=now)
+
+    assert sorted(row.id for row in rows.stream()) == [f'{other}-{w}' for w in ('2026-W41', '2026-W52', '2027-W30')]

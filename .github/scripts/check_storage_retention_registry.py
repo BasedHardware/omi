@@ -236,13 +236,28 @@ def extract_root_collections(source: str) -> set[str]:
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args):
             continue
-        if node.func.attr != "collection" or not CLIENT_RECEIVER_RE.search(ast.unparse(node.func.value)):
+        if node.func.attr not in ("collection", "document") or not CLIENT_RECEIVER_RE.search(
+            ast.unparse(node.func.value)
+        ):
             continue
         arg = node.args[0]
         if isinstance(arg, ast.Name):
-            found.update(_extract_collection_segments_from_literal(constants.get(arg.id, "")))
+            raw = constants.get(arg.id, "")
         elif isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-            found.update(_extract_collection_segments_from_literal(arg.value))
+            raw = arg.value
+        elif isinstance(arg, ast.JoinedStr):
+            raw = "".join(
+                (
+                    str(part.value)
+                    if isinstance(part, ast.Constant)
+                    else constants.get(getattr(part.value, "id", ""), "{DYNAMIC}")
+                )
+                for part in arg.values
+            )
+        else:
+            continue
+        # In a full path only the first segment is a root collection.
+        found.update(_extract_collection_segments_from_literal(raw.strip("/").split("/")[0]))
     return found
 
 

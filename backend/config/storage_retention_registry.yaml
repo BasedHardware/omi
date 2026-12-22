@@ -15,7 +15,8 @@
 #   - none          : holds nothing about an account
 #   - unreviewed    : not yet classified; may not be added
 # Optional keep (with field:<name>): the wipe replaces each match with a new row under a random
-# id holding only these fields, so created_at loses its time of day.
+# id holding only these fields, so created_at loses its time of day. ["*"] keeps the row and
+# removes only <name>.
 schema_version: 1
 
 firestore_collections:
@@ -82,14 +83,14 @@ firestore_collections:
   dev_api_keys: {"retention_class": "user_data", "owner": "code"}
   dream_canary_health: {"retention_class": "user_data", "owner": "none"}
   dream_control: {"retention_class": "user_data", "owner": "none"}
-  dream_feedback: {"retention_class": "user_data", "owner": "none"}
+  dream_feedback: {"retention_class": "user_data", "owner": "code", "notes": "Weekly HMAC of the account id; the account wipe recomputes it per week and deletes the matches"}
   dream_global_spend: {"retention_class": "user_data", "owner": "none"}
   dream_scheduler: {"retention_class": "user_data", "owner": "none"}
   dream_spend: {"retention_class": "user_data", "owner": "none"}
   dream_users: {"retention_class": "user_data", "owner": "doc_id"}
   experiments: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   feedback_events: {"retention_class": "user_data", "owner": "field:uid", "keep": ["surface", "target_kind", "feedback_kind", "value", "created_at", "model_name", "model_version", "prompt_name", "prompt_commit"], "notes": "Ratings; the account wipe keeps them unlinked"}
-  feedback_reports: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  feedback_reports: {"retention_class": "user_data", "owner": "none", "notes": "No writer; prod collection empty on 2026-12-22. A new writer must classify its account data"}
   go_paid_releases: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   held_summary_credits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   lake_upload_candidates: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
@@ -97,7 +98,8 @@ firestore_collections:
   legal_holds: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   lifecycle_alarm_scan: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   listen_measurements: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
-  llm_gateway_attempts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Wipe erases only keyed-notes claim rows; ordinary ledger rows carry user_uid and are not reviewed"}
+  memory_control: {"retention_class": "user_data", "owner": "none", "notes": "The root document is the global read gate; per-account control lives under users/{uid}"}
+  llm_gateway_attempts: {"retention_class": "user_data", "owner": "field:user_uid", "keep": ["*"], "notes": "Cost ledger; the account wipe removes the account id and keeps the row. Keyed-notes claims are deleted"}
   llm_gateway_user_days: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   maintenance: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   maintenance_state: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

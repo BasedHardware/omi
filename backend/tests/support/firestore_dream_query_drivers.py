@@ -172,6 +172,12 @@ def entries():
             base={'uid': UID},
             neutrals={'caps': (Caps(), 'post-query policy only')},
         ),
+        DriverEntry(
+            'database.dream_feedback.erase',
+            base={'uid': UID},
+            neutrals={'now': (datetime(2026, 10, 9, tzinfo=timezone.utc), 'bounds which hashes are listed')},
+            patchers=(lambda _client: patch.dict('os.environ', {'DREAM_AGENT_FEEDBACK_SALT': 's' * 32}),),
+        ),
         DriverEntry('database.dream_feedback.read_patterns', neutrals={'k': (20, 'post-query threshold only')}),
     )
 

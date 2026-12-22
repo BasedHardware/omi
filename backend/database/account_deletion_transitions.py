@@ -171,9 +171,9 @@ def _reopen_wipe_txn(transaction, doc_ref, check_result: dict[str, Any], *, oper
 
 
 @cache_writer('deletion_marker_cache')
-def reopen_user_deletion_wipe(uid: str, check_result: dict[str, Any]) -> bool:
+def reopen_user_deletion_wipe(uid: str, check_result: dict[str, Any], *, firestore_client: Any = None) -> bool:
     """A completed wipe left data behind: hand it back to the reconciler once, after its retry delay."""
-    client = account_deletion_firestore_client()
+    client = account_deletion_firestore_client(firestore_client=firestore_client)
     reopened = _reopen_wipe_txn(
         client.transaction(),
         account_deletion_document(uid, firestore_client=client),

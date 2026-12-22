@@ -199,12 +199,15 @@ class OwnerDeclarationTest(unittest.TestCase):
             "db.collection('declared').document(uid).collection('nested')\n"
             "client.collection(NAME)\n"
             "get_firestore_client().collection('by_call')\n"
+            "client.document('by_path/row/nested/row')\n"
+            "db.document(f'by_template/{uid}')\n"
+            "db.document(f'declared/{uid}/nested/row')\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
             errors = mod.check_owners(self._tree(tmp, source), self.REGISTRY, None)
-        self.assertEqual(len(errors), 2, errors)
-        self.assertIn("'by_call'", errors[0])
-        self.assertIn("'by_constant'", errors[1])
+        self.assertEqual(
+            [error.split("'")[1] for error in errors], ['by_call', 'by_constant', 'by_path', 'by_template'], errors
+        )
 
     def test_unreviewed_is_a_closed_backlog(self) -> None:
         before = 'firestore_collections:\n  declared: {"owner": "doc_id"}\n'
