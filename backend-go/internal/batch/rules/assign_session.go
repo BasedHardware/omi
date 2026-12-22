@@ -16,8 +16,8 @@ type SessionSpan struct {
 	Incoming   AssignmentRow
 }
 
-// sessionSeam absorbs clock rounding where chunks touch and the small overrun
-// decodeSpeech allows a result. No word fits in it.
+// sessionSeam absorbs clock rounding where two chunks touch. It only joins
+// chunks. Time past their outer edges is never covered.
 const sessionSeam = 0.1
 
 // sessionCover merges the spans into the time their results can replace.
@@ -39,8 +39,9 @@ func sessionCover(spans []SessionSpan) []assignmentRange {
 }
 
 // sessionReplaces reports whether span owns an existing segment. A chunk always
-// owns its own earlier output. Any other line must lie wholly inside the merged
-// cover: one that runs past it holds words that no result carries.
+// owns its own earlier output. Any other line must share time with the span and
+// lie wholly inside the merged cover: outside it, a line holds words that no
+// result carries. The seam only picks the owner of a line centered on a join.
 func sessionReplaces(segment AssignmentRow, span SessionSpan, cover []assignmentRange, origin float64) bool {
 	source := assignText(segment, "speaker_id_scope")
 	if source == span.Scope {
@@ -48,8 +49,9 @@ func sessionReplaces(segment AssignmentRow, span SessionSpan, cover []assignment
 	}
 	start, end := assignNumber(segment, "start")+origin, assignNumber(segment, "end")+origin
 	mid := (start + end) / 2
-	return !strings.HasPrefix(source, "final:batch:") && mid >= span.Start-sessionSeam && mid < span.End+sessionSeam &&
-		slices.ContainsFunc(cover, func(c assignmentRange) bool { return start >= c.start-sessionSeam && end <= c.end+sessionSeam })
+	return !strings.HasPrefix(source, "final:batch:") && start < span.End && end > span.Start &&
+		mid >= span.Start-sessionSeam && mid < span.End+sessionSeam &&
+		slices.ContainsFunc(cover, func(c assignmentRange) bool { return start >= c.start && end <= c.end })
 }
 
 // RebuildSession applies the existing record-placement and protected remap

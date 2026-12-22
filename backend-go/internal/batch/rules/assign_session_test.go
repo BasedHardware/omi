@@ -45,7 +45,16 @@ func TestRebuildSessionKeepsLinesNoResultCovers(t *testing.T) {
 		"earlier Python sync inside":  {sessionLine{5, 9, "old", "sync:x"}, []SessionSpan{a}, []string{"a"}},
 		"past the end":                {sessionLine{11, 17, "old", ""}, []SessionSpan{a}, []string{"a", "old"}},
 		"past the start":              {sessionLine{0, 6, "old", ""}, []SessionSpan{a}, []string{"old", "a"}},
-		"rounding past the end":       {sessionLine{11, 16.05, "old", ""}, []SessionSpan{a}, []string{"a"}},
+		"just over the end":           {sessionLine{11, 16.05, "old", ""}, []SessionSpan{a}, []string{"a", "old"}},
+		"short, just past the end":    {sessionLine{16.02, 16.09, "old", ""}, []SessionSpan{a}, []string{"a", "old"}},
+		"short, just before start":    {sessionLine{0.93, 0.99, "old", ""}, []SessionSpan{a}, []string{"old", "a"}},
+		"touching the end":            {sessionLine{16, 16.05, "old", ""}, []SessionSpan{a}, []string{"a", "old"}},
+		"touching the start":          {sessionLine{0.95, 1, "old", ""}, []SessionSpan{a}, []string{"old", "a"}},
+		"up to both edges":            {sessionLine{1, 16, "old", ""}, []SessionSpan{a}, []string{"a"}},
+		"no duration, inside":         {sessionLine{5, 5, "old", ""}, []SessionSpan{a}, []string{"a"}},
+		"no duration, at the end":     {sessionLine{16, 16, "old", ""}, []SessionSpan{a}, []string{"a", "old"}},
+		"no duration, at the start":   {sessionLine{1, 1, "old", ""}, []SessionSpan{a}, []string{"old", "a"}},
+		"no duration, just outside":   {sessionLine{16.05, 16.05, "old", ""}, []SessionSpan{a}, []string{"a", "old"}},
 		"join":                        {sessionLine{14, 19, "old", ""}, []SessionSpan{a, b}, []string{"a", "b"}},
 		"join, middle on the seam":    {sessionLine{14, 18, "old", ""}, []SessionSpan{a, b}, []string{"a", "b"}},
 		"gap in the middle":           {sessionLine{14, 20, "old", ""}, []SessionSpan{a, far}, []string{"a", "old", "far"}},
@@ -75,9 +84,19 @@ func TestRebuildSessionKeepsLinesNoResultCovers(t *testing.T) {
 func TestRebuildSessionSeamBetweenChunksLeavesNoCopy(t *testing.T) {
 	a := sessionChunk(1, 15.96, sessionLine{2, 15, "a", ""})
 	b := sessionChunk(16.04, 31, sessionLine{17, 30, "b", ""})
-	current := AssignmentRow{"started_at": partAt(0), "transcript_segments": sessionRows(sessionLine{14, 18, "old", ""})}
-	if rows := RebuildSession(current, partAt(0), []SessionSpan{a, b}); len(rows) != 2 {
-		t.Fatalf("seam kept a copy: %v", rows)
+	for name, tc := range map[string]struct {
+		old  sessionLine
+		want int
+	}{
+		"long, across the seam":  {sessionLine{14, 18, "old", ""}, 2},
+		"short, across the seam": {sessionLine{15.93, 16.07, "old", ""}, 2},
+		// Neither chunk heard this time, so the line may hold a word of its own.
+		"only in the seam": {sessionLine{15.98, 16.02, "old", ""}, 3},
+	} {
+		current := AssignmentRow{"started_at": partAt(0), "transcript_segments": sessionRows(tc.old)}
+		if rows := RebuildSession(current, partAt(0), []SessionSpan{a, b}); len(rows) != tc.want {
+			t.Errorf("%s: got %v, want %d lines", name, rows, tc.want)
+		}
 	}
 }
 
