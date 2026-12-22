@@ -87,10 +87,26 @@ MEMORY_FIELDS = tuple(
 )
 
 
-def _compact_memory(row: Dict[str, Any], fields: Optional[list[str]], include_evidence: bool) -> Dict[str, Any]:
-    evidence = [
-        e for e in row.get("evidence") or [] if isinstance(e, dict) and e.get("redaction_status", "active") == "active"
+def _visible_provenance(row: Dict[str, Any]) -> Dict[str, Any]:
+    evidence = row.get("evidence") or []
+    visible = [
+        e
+        for e in evidence
+        if isinstance(e, dict)
+        and e.get("redaction_status", "active") == "active"
+        and e.get("source_state", "active") == "active"
+        and e.get("encryption_or_redaction_status", "active") == "active"
+        and e.get("provenance_visibility", "visible") == "visible"
     ]
+    if len(visible) == len(evidence):
+        return row
+    # The compatibility adapter can also derive the conversation id from evidence.
+    conversation = next((e.get("source_id") for e in reversed(visible) if e.get("source_type") == "conversation"), None)
+    return {**row, "evidence": visible, "conversation_id": conversation, "capture_confidence": None, "veracity": None}
+
+
+def _compact_memory(row: Dict[str, Any], fields: Optional[list[str]], include_evidence: bool) -> Dict[str, Any]:
+    evidence = row.get("evidence") or []
     first = evidence[0] if evidence else {}
     conversation = row.get("conversation_id") or first.get("conversation_id")
     kind = first.get("source_type") or ""
@@ -123,7 +139,9 @@ def _compact_memory(row: Dict[str, Any], fields: Optional[list[str]], include_ev
 
 def _without_backfill(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [
-        row for row in rows if not is_backfill(row.get("created_at"), memory_provenance_timestamps(row)["source_at"])
+        row
+        for row in rows
+        if not is_backfill(row.get("created_at"), memory_provenance_timestamps(_visible_provenance(row))["source_at"])
     ]
 
 
@@ -654,7 +672,15 @@ def memories_page_core(
             result['limit'] = limit
             if resume_uml is not None:
                 continuation = {'uml': resume_uml}
-    if result.get('scan_truncated') and use_keyset and 'coverage' not in result and not result.get('memories'):
+    # A fully filtered keyset page is still useful when the source cursor advanced.
+    resumable_backfill = exclude_backfill and resume_uml is not None and resume_uml != uml_cursor
+    if (
+        result.get('scan_truncated')
+        and use_keyset
+        and 'coverage' not in result
+        and not result.get('memories')
+        and not resumable_backfill
+    ):
         raise ToolExecutionError(
             'memory_scan_incomplete: no complete empty page can be established; narrow updated_after or use updated_desc and a cursor.',
             code=-32009,
@@ -678,7 +704,10 @@ def memories_page_core(
 
     if continuation is not None:
         result["next_cursor"] = encode_cursor(kind=cursor_kind, uid=uid, position=continuation, filters=filters)
-    result["memories"] = [_memory_list_payload(memory) for memory in result["memories"]]
+    result["memories"] = [
+        _memory_list_payload(_visible_provenance(memory) if cursor_kind == "get_memories" else memory)
+        for memory in result["memories"]
+    ]
     result["effective_limit"] = limit
     shape = present or (lambda value: value)
     if max_response_chars is None:

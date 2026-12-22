@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from database import action_items as action_items_db
 from models.memories import MemoryCategory
 from utils.mcp_data import clean_action_item
 from utils.mcp_server.helpers import conversation_card
@@ -430,3 +431,63 @@ def test_action_item_owner_and_conversation_backfill():
     card = {"id": "c", "arrival_at": NOW, "started_at": NOW - timedelta(days=8)}
     assert conversation_card(card)["is_backfill"]
     assert not conversation_card({**card, "finished_at": NOW - timedelta(days=7)})["is_backfill"]
+
+
+def test_excluded_backfill_can_page_through_an_empty_keyset(monkeypatch):
+    stored = _rows(5)
+    for row in stored[:4]:
+        row["evidence"] = [{"captured_at": NOW - timedelta(days=9)}]
+
+    def read_page(uid, *, limit, cursor=None, **kwargs):
+        start = int(cursor or 0)
+        chunk = stored[start : start + limit]
+        return SimpleNamespace(
+            memories=[SimpleNamespace(model_dump=lambda row=row, **k: row) for row in chunk],
+            next_cursor=str(start + limit) if start + limit < len(stored) else None,
+            truncated=False,
+        )
+
+    monkeypatch.setattr(memories, "MemoryService", lambda **kw: SimpleNamespace(read_page=read_page))
+    options = dict(
+        limit=2,
+        sort="updated_desc",
+        cursor_kind="get_memories",
+        exclude_backfill=True,
+        budget=ListReadBudget(deadline_monotonic=time.monotonic() + 24),
+    )
+    page = memories.memories_page_core(OWNER, **options)
+    assert page["memories"] == [] and page["has_more"]
+    following = memories.memories_page_core(OWNER, cursor_token=page["next_cursor"], **options)
+    assert [m["id"] for m in following["memories"]] == ["memory-0004"]
+
+
+def test_redacted_memory_evidence_does_not_supply_confidence_or_backfill(monkeypatch):
+    row = _rows(1)[0]
+    row.update(
+        conversation_id="hidden",
+        evidence=[
+            {
+                "source_id": "hidden",
+                "source_type": "conversation",
+                "capture_confidence": 0.9,
+                "redaction_status": "redacted",
+                "captured_at": NOW - timedelta(days=10),
+            }
+        ],
+    )
+    monkeypatch.setattr(memories, "MemoryService", lambda **kw: _window_service([row]))
+    monkeypatch.setattr(
+        memories, "authorize_memory_external_default_memory_read", lambda *a, **k: SimpleNamespace(allowed=True)
+    )
+    result = memories.get_memories(OWNER, {"exclude_backfill": True, "include_evidence": True}, SimpleNamespace())
+    memory = result["memories"][0]
+    assert memory["evidence"] == [] and memory["source_id"] is None and not memory["is_backfill"]
+    assert memory["capture_confidence"] is None and memory["veracity"] is None
+
+
+def test_mcp_action_query_preserves_absent_owner(monkeypatch):
+    doc = SimpleNamespace(id="task", to_dict=lambda: {"description": "task"})
+    monkeypatch.setattr(action_items_db, "budgeted_stream_iter", lambda *args: [doc])
+    for preserve, expected in ((True, None), (False, "unknown")):
+        rows, _ = action_items_db._stream_action_items_bounded(MagicMock(), max_docs=1, preserve_missing_owner=preserve)
+        assert clean_action_item(rows[0])["owner"] == expected

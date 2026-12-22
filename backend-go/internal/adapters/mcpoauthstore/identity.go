@@ -16,23 +16,9 @@ type Identity struct {
 	Scopes        []string
 }
 
-func keyScopes(d Doc) []string {
-	defaults := rules.DefaultScopes()
-	if d["explicit_scopes"] == true {
-		values := list(d["scopes"])
-		defaults = slices.DeleteFunc(defaults, func(s string) bool { return !slices.Contains(values, s) })
-	}
-	for _, scope := range rules.OptInScopes() {
-		if slices.Contains(list(d["scopes"]), scope) {
-			defaults = append(defaults, scope)
-		}
-	}
-	slices.Sort(defaults)
-	if d["explicit_scopes"] == true && validScopes(d["scopes"]) {
-		created, _ := d["created_at"].(time.Time)
-		return rules.UpgradeLegacyReadScopes(defaults, created)
-	}
-	return defaults
+func keyScopes(doc Doc) []string {
+	created, _ := doc["created_at"].(time.Time)
+	return rules.EffectiveKeyScopes(doc["scopes"], doc["explicit_scopes"] == true, created)
 }
 
 // Identify uses authoritative storage on every call. No positive Redis

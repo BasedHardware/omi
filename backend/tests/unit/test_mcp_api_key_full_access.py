@@ -715,5 +715,8 @@ def test_only_legacy_connector_keys_upgrade_from_stale_cache(monkeypatch):
             auth = mcp_api_key_db.get_user_and_scopes_by_api_key("omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
             assert auth["scopes"] == expected
         assert "people.cleanup" not in auth["scopes"]
+        if created == old and scopes == preset:
+            keys, repairs = mcp_api_key_db.get_mcp_keys_for_user_with_repair_info("user-1")
+            assert keys[0].scopes == expected and mcp_api_key_db.ApiKeyMetadataRepair.SCOPES not in repairs
         if scopes == preset:
             assert doc.get().to_dict()["scopes"] == preset

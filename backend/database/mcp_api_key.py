@@ -295,7 +295,7 @@ def get_mcp_keys_for_user_with_repair_info(
         projected["scopes"] = effective_mcp_key_scopes(data)
         if api_key_scopes_need_repair(
             data.get("scopes"),
-            projected["scopes"],
+            normalize_mcp_scopes(data.get("scopes"), explicit_scopes=_has_explicit_mcp_scopes(data)),
             allowed_scopes=MCP_SUPPORTED_SCOPES,
             missing_is_valid=False,
         ):

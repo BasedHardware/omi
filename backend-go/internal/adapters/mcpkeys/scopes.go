@@ -29,35 +29,13 @@ func scopeList(value any) ([]any, bool) {
 	}
 }
 
-func supported(scope string) bool {
-	return slices.Contains(mcpscopes.SupportedScopes(), scope)
-}
-
 func normalizeScopes(raw any, explicit bool) []string {
-	scopes := make([]string, 0)
-	if !explicit {
-		scopes = defaultScopes()
-	}
-	items, _ := scopeList(raw)
-	for _, item := range items {
-		scope, ok := item.(string)
-		if ok && supported(scope) && !slices.Contains(scopes, scope) {
-			scopes = append(scopes, scope)
-		}
-	}
-	slices.Sort(scopes)
-	return scopes
+	return mcpscopes.EffectiveKeyScopes(raw, explicit, time.Time{})
 }
 
 func effectiveScopes(doc map[string]any) []string {
-	raw := doc["scopes"]
-	explicit := doc["explicit_scopes"] == true
-	scopes := normalizeScopes(raw, explicit)
 	created, _ := doc["created_at"].(time.Time)
-	if explicit && !scopeRepair(raw, scopes) {
-		return mcpscopes.UpgradeLegacyReadScopes(scopes, created)
-	}
-	return scopes
+	return mcpscopes.EffectiveKeyScopes(doc["scopes"], doc["explicit_scopes"] == true, created)
 }
 
 func scopeRepair(raw any, normalized []string) bool {
