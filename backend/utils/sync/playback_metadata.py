@@ -23,7 +23,6 @@ COOLDOWN_SECONDS = 30.0
 EMPTY_COOLDOWN_SECONDS = 900.0  # nothing stored: do not relist on every reopen
 MAX_HISTORY = 1024
 DETAIL_TIMEOUT_SECONDS = 3.0
-MAX_CARD_SOURCES = 4
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +132,7 @@ def _derive(uid: str, cid: str):
         return False
     if any(row.get(field) for field in ('is_locked', *ERASED_AUDIO_FIELDS)):
         return None
-    recordings = [rid for rid in row.get('v3_recording_ids') or () if rid != cid][:MAX_CARD_SOURCES]
+    recordings = [rid for rid in row.get('v3_recording_ids') or () if rid != cid]
     results = []
     for target in recordings or [cid]:
         result = rebuild(uid, target, hold_erased=True)

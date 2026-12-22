@@ -611,7 +611,7 @@ def precache_conversation_audio_endpoint(
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
-    conversation = playback_metadata.with_index(uid, conversation)
+    conversation = playback_metadata.with_index(uid, conversation, timeout=playback_metadata.DETAIL_TIMEOUT_SECONDS)
     return sync_playback.precache_audio_files(
         uid,
         conversation_id,

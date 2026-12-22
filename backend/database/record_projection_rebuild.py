@@ -171,8 +171,6 @@ def apply_projection(
         row = snapshot.to_dict() or {}
         if row.get('deleted') or row.get('discarded') or row.get('private_cloud_sync_enabled') is False:
             return False
-        if hold_erased and any(row.get(field) for field in ERASED_AUDIO_FIELDS):
-            return None
         try:
             assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,))
         except BatchPrivacyBlocked as blocked:
@@ -187,6 +185,9 @@ def apply_projection(
             raise AudioFilesChanged('audio projection changed')
         current = row.get('audio_files') or []
         projected = retain_aliases(payload['audio_files'], current)
+        if hold_erased and any(row.get(field) for field in ERASED_AUDIO_FIELDS):
+            # Never write: an erased row gains nothing on read. An index it already has still owes its cards a wake.
+            return ('wake_pending' if row.get('recording') else 'unchanged') if current else None
         if skip_unchanged and projected == current:
             if row.get('record_upload_sessions'):
                 return None

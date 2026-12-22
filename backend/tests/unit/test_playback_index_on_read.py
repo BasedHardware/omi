@@ -10,7 +10,7 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import record_projection_rebuild as repair
 from utils.other import storage
-from utils.sync import playback_metadata
+from utils.sync import playback, playback_metadata
 
 ROW = ('users', 'u', 'conversations', 'c')
 RECORDING = ('users', 'u', 'conversations', 'rec')
@@ -124,6 +124,43 @@ def test_card_indexes_its_recording_and_wakes_the_planner(world):
     assert not _open(client)['audio_files']  # the planner, not this read, writes the card's pieces
     assert [part['id'] for part in client.rows[RECORDING]['audio_files']] == ['part']
     assert client.rows[ROW]['audio_files'] == [] and wakes == ['rec']
+
+
+def test_erased_but_indexed_recording_still_wakes_its_card(world):
+    client, _, wakes = world
+    client.rows[ROW]['v3_recording_ids'] = ['rec']
+    client.rows[RECORDING] = {
+        'audio_files': [{'id': 'part', 'chunk_timestamps': [100.0]}],
+        'recording': True,
+        'deleted_spans': [{'start': 1, 'end': 2}],
+    }
+
+    _open(client)
+
+    assert wakes == ['rec']
+
+
+def test_every_claimed_recording_is_indexed(world):
+    client, _, wakes = world
+    ids = [f'rec{number}' for number in range(5)]
+    client.rows[ROW]['v3_recording_ids'] = ids
+    for rid in ids:
+        client.rows[('users', 'u', 'conversations', rid)] = {'audio_files': [], 'recording': True}
+
+    _open(client)
+
+    assert wakes == ids
+
+
+def test_urls_read_of_an_empty_card_indexes_its_recording(world, monkeypatch):
+    client, _, wakes = world
+    client.rows[ROW].update(v3_recording_ids=['rec'], recording_pieces=[])
+    client.rows[RECORDING] = {'audio_files': [], 'recording': True, 'status': 'completed'}
+
+    response = playback.get_audio_signed_urls('u', 'c', [], conversation={**client.rows[ROW], 'id': 'c'})
+
+    assert response == {'audio_files': [], 'poll_after_ms': 5000}
+    assert wakes == ['rec']
 
 
 def test_empty_storage_is_listed_once_across_reopens(world):
