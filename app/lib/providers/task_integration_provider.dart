@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:omi/providers/account_scope.dart';
 import 'package:omi/services/integrations/connection_read.dart';
 
 import 'package:omi/backend/http/api/task_integrations.dart';
@@ -13,7 +14,7 @@ import 'package:omi/services/integrations/todoist_service.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
-class TaskIntegrationProvider extends ChangeNotifier {
+class TaskIntegrationProvider extends ChangeNotifier with AccountScoped {
   final Future<bool> Function(String appKey) _setDefaultTaskIntegration;
   final Future<TaskIntegrationsResponse?> Function() _fetchStatus;
   final bool _supportsAppleReminders;
@@ -30,7 +31,6 @@ class TaskIntegrationProvider extends ChangeNotifier {
   bool _hasLoaded = false;
   bool _appleRemindersPermission = false;
   bool _appleRemindersPermissionManuallySet = false;
-  int _sessionGeneration = 0;
 
   TaskIntegrationProvider({
     Future<bool> Function(String appKey)? setDefaultTaskIntegrationFn,
@@ -67,8 +67,7 @@ class TaskIntegrationProvider extends ChangeNotifier {
 
   Future<void> _loadFromBackendBody(int readGeneration,
       {required bool silent, required bool refreshApplePermission}) async {
-    final generation = _sessionGeneration;
-    bool isCurrent() => generation == _sessionGeneration && readGeneration == _readGeneration;
+    bool isCurrent() => !retired && readGeneration == _readGeneration;
     if (!silent) {
       _isLoading = true;
       notifyListeners();
@@ -166,14 +165,13 @@ class TaskIntegrationProvider extends ChangeNotifier {
   /// earlier one is in flight waits for it; a choice replaced before it is sent
   /// is skipped, and a replaced choice never publishes.
   Future<bool> setSelectedApp(TaskIntegrationApp app) async {
-    final generation = _sessionGeneration;
     final choice = ++_defaultChoice;
     final previous = _defaultWrites;
     final written = Completer<void>();
     _defaultWrites = written.future;
     try {
       await previous;
-      if (generation != _sessionGeneration || choice != _defaultChoice) return false;
+      if (retired || choice != _defaultChoice) return false;
       final read = ConnectionRead(() => _setDefaultTaskIntegration(app.key), statusTimeout);
       _activeReads.add(read);
       bool success;
@@ -182,7 +180,7 @@ class TaskIntegrationProvider extends ChangeNotifier {
       } finally {
         _activeReads.remove(read);
       }
-      if (generation != _sessionGeneration || choice != _defaultChoice || !success) return false;
+      if (retired || choice != _defaultChoice || !success) return false;
 
       // A status read issued before this write cannot restore the prior default.
       _readGeneration++;
@@ -203,10 +201,9 @@ class TaskIntegrationProvider extends ChangeNotifier {
   /// Resolve the saved choice before a bulk export. A platform default or the
   /// first connected app is presentation state, never export authorization.
   Future<TaskIntegrationApp?> resolveExportTarget() async {
-    final generation = _sessionGeneration;
     final writes = _defaultWrites;
     await writes;
-    if (generation != _sessionGeneration || !identical(writes, _defaultWrites)) return null;
+    if (retired || !identical(writes, _defaultWrites)) return null;
     final choice = _defaultChoice;
     final loading = loadFromBackend(forceRefresh: true, silent: true, refreshApplePermission: false);
     final readGeneration = _readGeneration;
@@ -220,14 +217,14 @@ class TaskIntegrationProvider extends ChangeNotifier {
     try {
       await read.future;
     } catch (_) {
-      if (generation == _sessionGeneration && readGeneration == _readGeneration) {
+      if (!retired && readGeneration == _readGeneration) {
         _hasLoadError = true;
       }
       return null;
     } finally {
       _activeReads.remove(read);
     }
-    if (generation != _sessionGeneration ||
+    if (retired ||
         choice != _defaultChoice ||
         readGeneration != _readGeneration ||
         _hasLoadError ||
@@ -239,10 +236,9 @@ class TaskIntegrationProvider extends ChangeNotifier {
 
   /// Save connection details to backend
   Future<bool> saveConnectionDetails(String appKey, Map<String, dynamic> details) async {
-    final generation = _sessionGeneration;
     try {
       final success = await saveTaskIntegration(appKey, details);
-      if (generation != _sessionGeneration) return false;
+      if (retired) return false;
       if (success) {
         _connectionDetails[appKey] = details;
         notifyListeners();
@@ -257,10 +253,9 @@ class TaskIntegrationProvider extends ChangeNotifier {
 
   /// Delete connection details from backend
   Future<bool> deleteConnection(String appKey) async {
-    final generation = _sessionGeneration;
     try {
       final success = await deleteTaskIntegration(appKey);
-      if (generation != _sessionGeneration) return false;
+      if (retired) return false;
       if (success) {
         _connectionDetails.remove(appKey);
         notifyListeners();
@@ -292,16 +287,15 @@ class TaskIntegrationProvider extends ChangeNotifier {
   }
 
   Future<void> updateAppleRemindersPermission({bool? granted}) async {
-    final generation = _sessionGeneration;
     if (_supportsAppleReminders) {
       if (granted != null) {
         _appleRemindersPermission = granted;
         _appleRemindersPermissionManuallySet = true;
       } else {
         _appleRemindersPermission = await AppleRemindersService().hasPermission();
-        if (generation != _sessionGeneration) return;
+        if (retired) return;
       }
-      if (generation != _sessionGeneration) return;
+      if (retired) return;
       notifyListeners();
     }
   }
@@ -316,33 +310,16 @@ class TaskIntegrationProvider extends ChangeNotifier {
     loadFromBackend();
   }
 
-  void clearUserData() {
-    _sessionGeneration++;
-    _readGeneration++;
-    for (final read in _activeReads) {
-      read.cancel();
-    }
-    _activeReads.clear();
-    _inFlightLoad = null;
-    _hasLoadError = false;
-    _selectedApp = _supportsAppleReminders ? TaskIntegrationApp.appleReminders : TaskIntegrationApp.googleTasks;
-    _hasConfirmedDefault = false;
-    _connectionDetails = {};
-    _isLoading = false;
-    _hasLoaded = false;
-    _appleRemindersPermission = false;
-    _appleRemindersPermissionManuallySet = false;
+  @override
+  void onRetire() {
     TodoistService().setAuthenticated(false);
     AsanaService().setAuthenticated(false);
     GoogleTasksService().setAuthenticated(false);
     ClickUpService().setAuthenticated(false);
-    notifyListeners();
   }
 
   @override
   void dispose() {
-    _sessionGeneration++;
-    _readGeneration++;
     for (final read in _activeReads) {
       read.cancel();
     }

@@ -197,25 +197,11 @@ void main() {
       expect(provider.links, hasLength(1));
     });
 
-    test('sign-out forgets the links and the 60s cache; a load in flight cannot restore them', () async {
+    test('a load in flight at account retirement cannot fill the old instance', () async {
       final backend = FakeMessagingBackend()..links = [linkJson(id: linkIdTelegram, channel: 'telegram')];
       final provider = backend.provider();
-      await provider.load();
-      expect(provider.links, hasLength(1));
-
-      provider.clearUserData();
-      expect(provider.links, isEmpty);
-      expect(provider.linksLoaded, isFalse);
-      expect(provider.configLoaded, isFalse);
-
-      backend.links = [];
-      await provider.load();
-      expect(backend.count('GET', 'v1/messaging/links'), 2, reason: 'the cache belonged to the previous account');
-
-      backend.links = [linkJson(id: linkIdTelegram, channel: 'telegram')];
-      provider.clearUserData();
       final stale = provider.refreshLinks();
-      provider.clearUserData();
+      provider.retire();
       await stale;
       expect(provider.links, isEmpty);
       expect(provider.linksLoaded, isFalse);

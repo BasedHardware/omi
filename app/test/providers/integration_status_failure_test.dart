@@ -94,7 +94,6 @@ void main() {
     }, defaultApp: 'todoist');
     final provider = TaskIntegrationProvider(fetchStatus: () async => response);
     addTearDown(provider.dispose);
-    provider.clearUserData();
     await provider.loadFromBackend();
     expect(provider.isAppConnected(TaskIntegrationApp.todoist), isTrue);
     response = null;
@@ -116,19 +115,17 @@ void main() {
     final provider =
         TaskIntegrationProvider(fetchStatus: () => pending.future, statusTimeout: const Duration(seconds: 1));
     addTearDown(provider.dispose);
-    provider.clearUserData();
     final load = provider.loadFromBackend();
     await tester.pump(const Duration(seconds: 2));
     await load;
     expect(provider.hasLoaded, isTrue);
     expect(provider.isLoading, isFalse);
     expect(provider.hasLoadError, isTrue);
-    provider.clearUserData();
+    provider.retire();
     pending.complete(TaskIntegrationsResponse(integrations: {
       'todoist': {'app_key': 'todoist', 'connected': true}
     }));
     await tester.pump();
-    expect(provider.hasLoaded, isFalse);
     expect(provider.isAppConnected(TaskIntegrationApp.todoist), isFalse);
   });
 
@@ -184,7 +181,6 @@ void main() {
     });
     final provider = TaskIntegrationProvider(fetchStatus: () async => reply);
     addTearDown(provider.dispose);
-    provider.clearUserData();
     await provider.loadFromBackend();
     expect(provider.hasLoadError, isFalse);
     for (final app in [

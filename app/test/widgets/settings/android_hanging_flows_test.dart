@@ -116,7 +116,6 @@ void main() {
     TaskIntegrationsResponse? reply;
     final provider = TaskIntegrationProvider(fetchStatus: () async => reply);
     addTearDown(provider.dispose);
-    provider.clearUserData();
     await pumpPage(tester, ChangeNotifierProvider.value(value: provider, child: const TaskIntegrationsPage()));
     expect(provider.hasLoadError, isTrue);
     expect(find.text('Try Again'), findsNWidgets(4));
@@ -147,7 +146,6 @@ void main() {
       },
     );
     addTearDown(provider.dispose);
-    provider.clearUserData();
     await pumpPage(tester,
         ChangeNotifierProvider.value(value: provider, child: TaskIntegrationsPage(authenticate: (app) async => true)));
     await tester.tap(find.text('Todoist'));
@@ -181,7 +179,6 @@ void main() {
           return true;
         });
     addTearDown(provider.dispose);
-    provider.clearUserData();
     await pumpPage(tester,
         ChangeNotifierProvider.value(value: provider, child: TaskIntegrationsPage(authenticate: (_) async => true)));
     await tester.tap(find.text('Todoist'));
@@ -210,7 +207,6 @@ void main() {
       return true;
     });
     addTearDown(provider.dispose);
-    provider.clearUserData();
     await pumpPage(tester,
         ChangeNotifierProvider.value(value: provider, child: TaskIntegrationsPage(authenticate: (_) async => true)));
     await tester.tap(find.text('Todoist'));
@@ -238,7 +234,6 @@ void main() {
           return true;
         });
     addTearDown(provider.dispose);
-    provider.clearUserData();
     await pumpPage(tester,
         ChangeNotifierProvider.value(value: provider, child: TaskIntegrationsPage(authenticate: (_) async => true)));
     await tester.tap(find.text('Todoist'));
@@ -266,7 +261,6 @@ void main() {
           defaults.add(key);
           return true;
         });
-    provider.clearUserData();
     return provider;
   }
 
@@ -381,7 +375,6 @@ void main() {
           return (pending[key] = Completer<bool>()).future;
         });
     addTearDown(provider.dispose);
-    provider.clearUserData();
     await pumpPage(tester,
         ChangeNotifierProvider.value(value: provider, child: TaskIntegrationsPage(authenticate: (_) async => true)));
     await tester.tap(find.text('Todoist'));

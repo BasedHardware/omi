@@ -42,6 +42,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:opus_dart/opus_dart.dart';
 import 'package:opus_flutter/opus_flutter.dart' as opus_flutter;
 import 'package:provider/provider.dart';
+import 'package:provider/single_child_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:talker_flutter/talker_flutter.dart';
 
@@ -73,8 +74,8 @@ import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
-import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/backend/http/action_items_api_contract.dart';
+import 'package:omi/providers/account_scope.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/announcement_provider.dart';
 import 'package:omi/providers/appearance_provider.dart';
@@ -90,14 +91,11 @@ import 'package:omi/providers/conversation_task_presence_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/device_provider.dart';
-import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/goals_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
-import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/locale_provider.dart';
-import 'package:omi/providers/mcp_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
@@ -105,7 +103,6 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
-import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
@@ -605,6 +602,107 @@ final _preparedUpdates = PatchUpdates.prepare(
   onError: (error) => Logger.warning('Patch check failed: ${error.runtimeType}'),
 );
 
+/// The root provider tree. `account_scope_test.dart` reads it to check that no provider can carry
+/// one account's state into the next.
+List<SingleChildWidget> appProviders() => [
+      ...accountScopedProviders(),
+      ListenableProvider(create: (context) => ConnectivityProvider()),
+      ChangeNotifierProvider(create: (context) => AuthenticationProvider()),
+      ChangeNotifierProvider(create: (context) => createProductionConversationProvider()),
+      // Recordings and conversations (v3): the conversation in progress and the finish row.
+      ChangeNotifierProvider(create: (context) => ConversationsV3Provider()),
+      ListenableProvider(create: (context) => AppProvider()),
+      ChangeNotifierProvider(create: (context) => PeopleProvider()),
+      ChangeNotifierProvider(create: (context) => SpeakerTagPromptsProvider()),
+      ChangeNotifierProvider(create: (context) => ReviewProvider()),
+      // Live episodes overlay; reads the server capability on first use (Home's live row). Silent
+      // for a v3 account, which has no episodes.
+      ChangeNotifierProvider(
+        create: (context) {
+          final v3 = context.read<ConversationsV3Provider>();
+          return EpisodeProvider()..suppressed = (() => v3.suppressesLegacy);
+        },
+      ),
+      ChangeNotifierProvider(
+        create: (context) {
+          final usage = UsageProvider();
+          // Superwall follows the account and its plan; only for accounts its flag enrolls.
+          SuperwallSession.start(usage);
+          return usage;
+        },
+      ),
+      ChangeNotifierProxyProvider<AppProvider, MessageProvider>(
+        create: (context) => MessageProvider(),
+        update: (BuildContext context, value, MessageProvider? previous) =>
+            (previous?..updateAppProvider(value)) ?? MessageProvider(),
+      ),
+      ChangeNotifierProxyProvider5<ConversationProvider, MessageProvider, PeopleProvider, UsageProvider,
+          EpisodeProvider, CaptureProvider>(
+        create: (context) => composeProductionCaptureProvider(localSegmentStore: LocalSegmentStore.appSupport()),
+        update: (BuildContext context, conversation, message, people, usage, episodes, CaptureProvider? previous) {
+          final externalActions = ProviderCaptureExternalActions(
+            conversationProvider: conversation,
+            messageProvider: message,
+            peopleProvider: people,
+            usageProvider: usage,
+            episodeProvider: episodes,
+            conversationsV3: context.read<ConversationsV3Provider>(),
+          );
+          return (previous?..updateExternalActions(externalActions)) ??
+              composeProductionCaptureProvider(
+                externalActions: externalActions,
+                localSegmentStore: LocalSegmentStore.appSupport(),
+              );
+        },
+      ),
+      ChangeNotifierProxyProvider<ConversationProvider, LocalRecordingsProvider>(
+        create: (context) => LocalRecordingsProvider(),
+        update: (BuildContext context, conversation, LocalRecordingsProvider? previous) =>
+            (previous?..setConversationProvider(conversation)) ?? LocalRecordingsProvider(),
+      ),
+      ChangeNotifierProxyProvider2<CaptureProvider, LocalRecordingsProvider, DeviceProvider>(
+        create: (context) => DeviceProvider()..nativeLink.bindAppLifecycle(),
+        update: (BuildContext context, captureProvider, localRecordings, DeviceProvider? previous) =>
+            (previous?..setProviders(captureProvider, localRecordings)) ??
+            (DeviceProvider()..nativeLink.bindAppLifecycle()),
+      ),
+      ChangeNotifierProxyProvider<DeviceProvider, OnboardingProvider>(
+        create: (context) => OnboardingProvider(),
+        update: (BuildContext context, value, OnboardingProvider? previous) =>
+            (previous?..setDeviceProvider(value)) ?? OnboardingProvider(),
+      ),
+      ListenableProvider(create: (context) => HomeProvider()),
+      ChangeNotifierProxyProvider2<AppProvider, ConversationProvider, ConversationDetailProvider>(
+        create: (context) => ConversationDetailProvider(),
+        update: (BuildContext context, app, conversation, ConversationDetailProvider? previous) =>
+            (previous?..setProviders(app, conversation)) ?? ConversationDetailProvider(),
+      ),
+      ChangeNotifierProxyProvider<AppProvider, AddAppProvider>(
+        create: (context) => AddAppProvider(),
+        update: (BuildContext context, value, AddAppProvider? previous) =>
+            (previous?..setAppProvider(value)) ?? AddAppProvider(),
+      ),
+      ChangeNotifierProxyProvider<ConnectivityProvider, MemoriesProvider>(
+        create: (context) => MemoriesProvider(),
+        update: (context, connectivity, previous) =>
+            (previous?..setConnectivityProvider(connectivity)) ?? MemoriesProvider(),
+      ),
+      ChangeNotifierProvider(create: (context) => UserProvider()),
+      ChangeNotifierProvider(lazy: true, create: (context) => createProductionActionItemsProvider()),
+      ChangeNotifierProxyProvider2<ConversationProvider, ActionItemsProvider, ConversationTaskPresenceProvider>(
+        create: (_) => ConversationTaskPresenceProvider(),
+        update: (_, conversations, tasks, previous) => previous!..bind(conversations, tasks),
+      ),
+      ChangeNotifierProvider(lazy: true, create: (context) => GoalsProvider()..init()),
+      ChangeNotifierProvider(create: (context) => SyncProvider()),
+      ChangeNotifierProvider(lazy: true, create: (context) => IntegrationProvider()),
+      ChangeNotifierProvider(create: (context) => VoiceRecorderProvider()..checkPendingRecording()),
+      ChangeNotifierProvider(create: (context) => LocaleProvider()),
+      ChangeNotifierProvider(create: (context) => AppearanceProvider()),
+      ChangeNotifierProvider(create: (context) => AnnouncementProvider()),
+      ChangeNotifierProvider(lazy: true, create: (context) => PhoneCallProvider()),
+    ];
+
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
 
@@ -784,108 +882,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
-      providers: [
-        ListenableProvider(create: (context) => ConnectivityProvider()),
-        ChangeNotifierProvider(create: (context) => AuthenticationProvider()),
-        ChangeNotifierProvider(create: (context) => createProductionConversationProvider()),
-        // Recordings and conversations (v3): the conversation in progress and the finish row.
-        ChangeNotifierProvider(create: (context) => ConversationsV3Provider()),
-        ListenableProvider(create: (context) => AppProvider()),
-        ChangeNotifierProvider(create: (context) => PeopleProvider()),
-        ChangeNotifierProvider(create: (context) => SpeakerTagPromptsProvider()),
-        ChangeNotifierProvider(create: (context) => ReviewProvider()),
-        // Live episodes overlay; reads the server capability on first use (Home's live row). Silent
-        // for a v3 account, which has no episodes.
-        ChangeNotifierProvider(
-          create: (context) {
-            final v3 = context.read<ConversationsV3Provider>();
-            return EpisodeProvider()..suppressed = (() => v3.suppressesLegacy);
-          },
-        ),
-        ChangeNotifierProvider(
-          create: (context) {
-            final usage = UsageProvider();
-            // Superwall follows the account and its plan; only for accounts its flag enrolls.
-            SuperwallSession.start(usage);
-            return usage;
-          },
-        ),
-        ChangeNotifierProxyProvider<AppProvider, MessageProvider>(
-          create: (context) => MessageProvider(),
-          update: (BuildContext context, value, MessageProvider? previous) =>
-              (previous?..updateAppProvider(value)) ?? MessageProvider(),
-        ),
-        ChangeNotifierProxyProvider5<ConversationProvider, MessageProvider, PeopleProvider, UsageProvider,
-            EpisodeProvider, CaptureProvider>(
-          create: (context) => composeProductionCaptureProvider(localSegmentStore: LocalSegmentStore.appSupport()),
-          update: (BuildContext context, conversation, message, people, usage, episodes, CaptureProvider? previous) {
-            final externalActions = ProviderCaptureExternalActions(
-              conversationProvider: conversation,
-              messageProvider: message,
-              peopleProvider: people,
-              usageProvider: usage,
-              episodeProvider: episodes,
-              conversationsV3: context.read<ConversationsV3Provider>(),
-            );
-            return (previous?..updateExternalActions(externalActions)) ??
-                composeProductionCaptureProvider(
-                  externalActions: externalActions,
-                  localSegmentStore: LocalSegmentStore.appSupport(),
-                );
-          },
-        ),
-        ChangeNotifierProxyProvider<ConversationProvider, LocalRecordingsProvider>(
-          create: (context) => LocalRecordingsProvider(),
-          update: (BuildContext context, conversation, LocalRecordingsProvider? previous) =>
-              (previous?..setConversationProvider(conversation)) ?? LocalRecordingsProvider(),
-        ),
-        ChangeNotifierProxyProvider2<CaptureProvider, LocalRecordingsProvider, DeviceProvider>(
-          create: (context) => DeviceProvider()..nativeLink.bindAppLifecycle(),
-          update: (BuildContext context, captureProvider, localRecordings, DeviceProvider? previous) =>
-              (previous?..setProviders(captureProvider, localRecordings)) ??
-              (DeviceProvider()..nativeLink.bindAppLifecycle()),
-        ),
-        ChangeNotifierProxyProvider<DeviceProvider, OnboardingProvider>(
-          create: (context) => OnboardingProvider(),
-          update: (BuildContext context, value, OnboardingProvider? previous) =>
-              (previous?..setDeviceProvider(value)) ?? OnboardingProvider(),
-        ),
-        ListenableProvider(create: (context) => HomeProvider()),
-        ChangeNotifierProxyProvider2<AppProvider, ConversationProvider, ConversationDetailProvider>(
-          create: (context) => ConversationDetailProvider(),
-          update: (BuildContext context, app, conversation, ConversationDetailProvider? previous) =>
-              (previous?..setProviders(app, conversation)) ?? ConversationDetailProvider(),
-        ),
-        ChangeNotifierProxyProvider<AppProvider, AddAppProvider>(
-          create: (context) => AddAppProvider(),
-          update: (BuildContext context, value, AddAppProvider? previous) =>
-              (previous?..setAppProvider(value)) ?? AddAppProvider(),
-        ),
-        ChangeNotifierProxyProvider<ConnectivityProvider, MemoriesProvider>(
-          create: (context) => MemoriesProvider(),
-          update: (context, connectivity, previous) =>
-              (previous?..setConnectivityProvider(connectivity)) ?? MemoriesProvider(),
-        ),
-        ChangeNotifierProvider(create: (context) => UserProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => createProductionActionItemsProvider()),
-        ChangeNotifierProxyProvider2<ConversationProvider, ActionItemsProvider, ConversationTaskPresenceProvider>(
-          create: (_) => ConversationTaskPresenceProvider(),
-          update: (_, conversations, tasks, previous) => previous!..bind(conversations, tasks),
-        ),
-        ChangeNotifierProvider(lazy: true, create: (context) => GoalsProvider()..init()),
-        ChangeNotifierProvider(create: (context) => SyncProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => TaskIntegrationProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => IntegrationProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => MessagingChannelsProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => FolderProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => McpProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => PaymentMethodProvider()),
-        ChangeNotifierProvider(create: (context) => VoiceRecorderProvider()..checkPendingRecording()),
-        ChangeNotifierProvider(create: (context) => LocaleProvider()),
-        ChangeNotifierProvider(create: (context) => AppearanceProvider()),
-        ChangeNotifierProvider(create: (context) => AnnouncementProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => PhoneCallProvider()),
-      ],
+      providers: appProviders(),
       builder: (context, child) {
         final mode = context.watch<AppearanceProvider>().mode;
         final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;

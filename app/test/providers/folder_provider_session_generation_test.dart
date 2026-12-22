@@ -6,18 +6,17 @@ import 'package:omi/backend/schema/folder.dart';
 import 'package:omi/providers/folder_provider.dart';
 
 void main() {
-  test('clearUserData invalidates an older in-flight folder load', () async {
+  test('retiring the account discards an older in-flight folder load', () async {
     final response = Completer<List<Folder>>();
     final provider = FolderProvider(foldersFetcher: () => response.future);
     addTearDown(provider.dispose);
 
     final load = provider.loadFolders();
-    provider.clearUserData();
+    provider.retire();
     response.complete([_folder('old-account')]);
     await load;
 
     expect(provider.folders, isEmpty);
-    expect(provider.isLoading, isFalse);
     expect(provider.error, isNull);
   });
 }

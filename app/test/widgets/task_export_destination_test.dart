@@ -64,7 +64,7 @@ void main() {
     addTearDown(other.dispose);
     final stale = other.resolveExportTarget();
     await Future<void>.value();
-    other.clearUserData();
+    other.retire();
     next.complete(status('todoist'));
     expect(await stale, isNull);
   });

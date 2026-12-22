@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import 'package:omi/providers/account_scope.dart';
 import 'package:omi/backend/http/api/messaging_channels.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
@@ -176,7 +177,7 @@ bool isSeatCapProblem(ApiProblem problem) => problem.statusCode == 409;
 ///
 /// Every server call returns its [ApiResult] so a page can tell "not allowed" (403), "gone" (404)
 /// and "try again" apart. The list is never blanked by a failed refresh.
-class MessagingChannelsProvider extends ChangeNotifier {
+class MessagingChannelsProvider extends ChangeNotifier with AccountScoped {
   MessagingChannelsProvider({
     MessagingChannelsApi api = const MessagingChannelsApi(),
     Future<ChatAppsConfig> Function()? readConfig,
@@ -203,9 +204,6 @@ class MessagingChannelsProvider extends ChangeNotifier {
   ApiProblem? _linksProblem;
   Future<void>? _loadInFlight;
   DateTime? _lastLoad;
-
-  /// Bumped by [clearUserData]; a load that started under an older epoch writes nothing.
-  int _loadEpoch = 0;
 
   ChatAppsConfig get config => _config;
   bool get configLoaded => _configLoaded;
@@ -261,28 +259,11 @@ class MessagingChannelsProvider extends ChangeNotifier {
     return _loadInFlight = current;
   }
 
-  /// Forgets the signed-out account's links, gate and 60s cache. A failed refresh still keeps a
-  /// signed-in account's links; this is the only place the list is blanked.
-  void clearUserData() {
-    _loadEpoch++;
-    _loadInFlight = null;
-    _lastLoad = null;
-    _config = ChatAppsConfig.off;
-    _configLoaded = false;
-    _links = const [];
-    _availability = const {};
-    _linksLoaded = false;
-    _loadingLinks = false;
-    _linksProblem = null;
-    notifyListeners();
-  }
-
   Future<void> _load() async {
-    final epoch = _loadEpoch;
     final configFuture = _readConfig();
     await refreshLinks();
     final config = await configFuture;
-    if (epoch != _loadEpoch) return;
+    if (retired) return;
     _config = config;
     _configLoaded = true;
     _lastLoad = DateTime.now();
@@ -291,12 +272,11 @@ class MessagingChannelsProvider extends ChangeNotifier {
 
   /// Re-reads the links. Returns the result so a waiting flow can react to a failure.
   Future<ApiResult<List<ChannelLink>>> refreshLinks() async {
-    final epoch = _loadEpoch;
     _loadingLinks = true;
     notifyListeners();
     final result = await _api.listLinks();
     // Signed out meanwhile: the answer belongs to the previous account.
-    if (epoch != _loadEpoch) {
+    if (retired) {
       return switch (result) {
         ApiSuccess() => const ApiSuccess<List<ChannelLink>>([]),
         ApiFailure(:final problem) => ApiFailure<List<ChannelLink>>(problem),

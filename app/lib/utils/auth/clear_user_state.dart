@@ -3,30 +3,26 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/providers/account_scope.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
-import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/goals_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/providers/message_provider.dart';
-import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/providers/people_provider.dart';
-import 'package:omi/providers/mcp_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
-import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
-import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/services/home_widgets_service.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -36,6 +32,8 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// conversations, memories, messages, action items, etc.
 Future<void> clearAllUserState(BuildContext context, {Future<bool>? captureRetirement}) async {
   final sync = context.read<SyncProvider>();
+  // Account-scoped providers are replaced, not cleared: see account_scope.dart.
+  context.read<AccountScope>().retireAccount();
   context.read<ConversationProvider>().clearUserData();
   context.read<MessageProvider>().clearUserData();
   context.read<MemoriesProvider>().clearUserData();
@@ -46,18 +44,13 @@ Future<void> clearAllUserState(BuildContext context, {Future<bool>? captureRetir
   context.read<ActionItemsProvider>().clearUserData();
   context.read<UsageProvider>().clearUserData();
   context.read<UserProvider>().clearUserData();
-  context.read<FolderProvider>().clearUserData();
   context.read<HomeProvider>().clearUserData();
   context.read<GoalsProvider>().clearUserData();
   context.read<PhoneCallProvider>().clearUserData();
   context.read<LocalRecordingsProvider>().clearUserData();
   context.read<DeviceProvider>().clearUserData();
-  context.read<TaskIntegrationProvider>().clearUserData();
   context.read<IntegrationProvider>().clearUserData();
-  context.read<McpProvider>().clearUserData();
-  context.read<PaymentMethodProvider>().clearUserData();
   unawaited(context.read<ReviewProvider>().clearUserData());
-  context.read<MessagingChannelsProvider>().clearUserData();
   // A pending or in-flight voice note must not be retried or transcribed into the next account.
   unawaited(context.read<VoiceRecorderProvider>().clearUserData());
   // No tasks or conversation titles stay on the Home Screen after signing out.
