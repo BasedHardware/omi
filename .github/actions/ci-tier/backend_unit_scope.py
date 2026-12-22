@@ -55,6 +55,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/testing/replay_harness/**",
     "backend/testing/hermetic_network.py",
     "backend/testing/store_fixtures.py",
+    "backend/tests/integration/test_recording_session_transactions_emulator.py",
     "backend/tests/integration/test_replay_harness_firestore.py",
     "backend/tests/unit/test_replay_harness*.py",
     "backend/utils/conversations/**",

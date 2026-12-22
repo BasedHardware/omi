@@ -11,6 +11,15 @@ processing placeholder.
 fence and measured operations. `TestSessionLiveReplaceKeepsTextAndSpeakerEdits`
 verifies replacement against an edited live row on the emulator.
 
+For a new external upload matching a closed native recording, both named
+and device lookups apply `rules.BatchTargetContains`. An overflow gets its
+own processing placeholder with the full range. `TestSessionNativeBounds`
+and `TestSessionNativeAssignment` cover selection, publication and replay.
+`TestSessionOverflowRejectsProtectionDowngrade` covers enhanced protection.
+Keep external Go intake off. Closure during recognition and later growth
+bypass initial selection. Named uploads can still block native admission
+with HTTP 422 (`bind_kind`). Existing rows remain unchanged.
+
 ## Provisional-record replacement
 
 `ReplaceRecord` is an additive mode for the native-record lane. Session and

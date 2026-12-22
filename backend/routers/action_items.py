@@ -14,7 +14,6 @@ import database.action_items as action_items_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
-from database.firestore_transaction_retry import FirestoreContentionExhausted
 from utils.task_intelligence.task_source_validation import TaskSourceValidationError
 from utils.retrieval.tool_services.action_items import (
     create_action_item as create_task,
@@ -77,6 +76,15 @@ from utils.observability.fallback import record_fallback
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+
+
+def _index_saved_tasks(uid: str, items: list[dict]) -> None:
+    """The tasks are already saved, so a refused index write must not fail the request (SCA-6490)."""
+    try:
+        upsert_action_item_vectors_batch(uid, items)
+    except Exception:
+        logger.exception('task index write failed uid=%s count=%d (tasks saved, vectors missing)', uid, len(items))
+
 
 # Import-compatible aliases; canonical ownership lives in models.action_item.
 CreateActionItemRequest = ActionItemCreateRequest
@@ -317,7 +325,7 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
     updated_ids = set(result.updated_ids)
     desc_updates = [u for u in updates if u['id'] in updated_ids and 'description' in u['data']]
     if desc_updates:
-        upsert_action_item_vectors_batch(
+        _index_saved_tasks(
             uid,
             [{'action_item_id': u['id'], 'description': u['data']['description']} for u in desc_updates],
         )
@@ -416,8 +424,6 @@ def create_action_item(
         action_item_id = create_task(uid, action_item_data, idempotency_key=_client_idempotency_key(idempotency_key))
     except TaskSourceValidationError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except FirestoreContentionExhausted as exc:
-        raise HTTPException(status_code=503, detail="Service temporarily unavailable") from exc
     except action_items_db.TaskRelationshipConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     action_item = action_items_db.get_action_item(uid, action_item_id)
@@ -808,8 +814,6 @@ def update_action_item(
     # Update the action item
     try:
         success = action_items_db.update_action_item(uid, action_item_id, update_data)
-    except FirestoreContentionExhausted as exc:
-        raise HTTPException(status_code=503, detail="Service temporarily unavailable") from exc
     except action_items_db.TaskRelationshipConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not success:
@@ -1039,8 +1043,6 @@ def create_action_items_batch(
         created_ids = create_tasks(uid, action_items_data)
     except TaskSourceValidationError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except FirestoreContentionExhausted as exc:
-        raise HTTPException(status_code=503, detail="Service temporarily unavailable") from exc
     except action_items_db.TaskRelationshipConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -1064,7 +1066,7 @@ def create_action_items_batch(
                     deleted=bool(item.get('deleted')),
                 )
 
-    upsert_action_item_vectors_batch(
+    _index_saved_tasks(
         uid,
         [
             {'action_item_id': aid, 'description': data['description']}

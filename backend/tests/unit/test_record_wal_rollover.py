@@ -1,14 +1,17 @@
 """Synthetic rollover across two Listen generations, through the multipart upload route."""
 
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import json
 import socket
 import hashlib
 from time import time, monotonic
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from prometheus_client import REGISTRY
 
 from config.record_audio import record_identity
 from database import batch_pipeline_reads, listen_batch_reconnect, record_wal_handoff as receipts, server_batch_audio
@@ -30,7 +33,10 @@ from utils.batch_pipeline import (
     record_wal_handoff,
     record_wal_packet_diff as packets,
     record_wal_sample,
+    record_wal_rollover,
 )
+from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+from utils.sync import upload_response_attribution as attribution
 from utils.sync.capture_manifest import issue_capture_manifest
 from utils.sync.content_id import compute_sync_content_id
 
@@ -149,13 +155,29 @@ def rollover(client, world, monkeypatch):
 
     monkeypatch.setattr(batch_pipeline_reads, '_snapshot', snapshot)
 
-    def post(data=None, headers=None, params=None, extra=()):
+    def post(data=None, headers=None, params=None, extra=(), route='sync'):
         raw = data if data is not None else _make_opus_pack_bytes(payloads[1:-1])
         files = [('files', (name, raw, 'application/octet-stream')), *extra]
         claims = [dict(name=n, sha256=hashlib.sha256(body).hexdigest()) for _, (n, body, _) in files]
         token = issue_capture_manifest(UID, DEVICE, CID, claims)
+        if route == 'receipt':
+            shared = router.shared_receipt_http
+            monkeypatch.setattr(shared, 'limit_capture_query', lambda _: None)
+            monkeypatch.setattr(shared.receipts, 'check_read', lambda *_: True)
+            monkeypatch.setattr(shared.receipts, 'recover', lambda *_: raw)
+            descriptor = dict(
+                **claims[0],
+                conversation=CID,
+                root='00000000-0000-0000-0000-000000000001',
+                hour=1,
+                epoch=0,
+                first=1,
+                count=10,
+            )
+            headers = {'X-Omi-Shared-Receipt': json.dumps(descriptor), **(headers or {})}
+            files = [('files', (name, bytes(40), 'application/octet-stream'))]
         return client.post(
-            '/v2/sync-local-files',
+            '/v2/sync-local-files' if route == 'sync' else '/v2/capture-receipts/upload',
             params=params or dict(conversation_id=CID, recording_session_id=ORIGIN),
             headers={
                 'X-App-Platform': 'android',
@@ -171,10 +193,40 @@ def rollover(client, world, monkeypatch):
     return case
 
 
-def test_completed_rollover_replays_without_writes(rollover, client):
+def outcomes():
+    return Counter(
+        {
+            (sample.labels['route'], sample.labels['outcome']): sample.value
+            for metric in attribution.ROLLOVER.collect()
+            for sample in metric.samples
+            if sample.name.endswith('_total')
+        }
+    )
+
+
+def observed_post(case, expected, route='sync', **kwargs):
+    before = outcomes()
+    path = '/v2/sync-local-files' if route == 'sync' else '/v2/capture-receipts/upload'
+    labels = (
+        ('202', 'accepted', '-')
+        if expected in ('replayed', 's1_replayed')
+        else ('409', 'record_capture_conflict', 'session_mismatch')
+    )
+    series = dict(zip(('status', 'reason', 'branch'), labels), route=path, memo='-')
+    original = 'omi_sync_upload_responses_total'
+    count = REGISTRY.get_sample_value(original, series) or 0
+    response = case.post(route=route, **kwargs)
+    assert outcomes() - before == ({(route, expected): 1} if expected else {})
+    if expected:
+        assert REGISTRY.get_sample_value(original, series) == count + 1
+    return response
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+def test_completed_rollover_replays_without_writes(rollover, client, route):
     before = deepcopy(rollover.rows)
     for _ in range(2):
-        result = rollover.post()
+        result = observed_post(rollover, 'replayed', route)
         assert result.status_code == 202, result.text
         assert result.json() == dict(
             job_id=JOB, status='completed', total_files=1, total_segments=1, poll_after_ms=0, lane='fresh'
@@ -264,10 +316,14 @@ def test_refuse_before_storage(rollover, path, change):
 @pytest.mark.parametrize('mode', ['off', 'shadow'])
 def test_no_work_outside_enforce(rollover, monkeypatch, mode):
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', mode)
-    conflict(rollover.post())
+    mode_gate = Mock(wraps=live.packet_diff_mode)
+    monkeypatch.setattr(live, 'packet_diff_mode', mode_gate)
+    conflict(observed_post(rollover, 'skip_not_selected'))
+    mode_gate.assert_called_once_with(UID)
     assert rollover.snapshots == 0
 
 
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
 @pytest.mark.parametrize(
     'header',
     [
@@ -277,8 +333,12 @@ def test_no_work_outside_enforce(rollover, monkeypatch, mode):
         {'X-Omi-Upload-Journal-Recovery': 'mixed'},
     ],
 )
-def test_no_recovery_or_position_requests(rollover, header):
-    conflict(rollover.post(headers=header))
+def test_no_recovery_or_position_requests(rollover, header, route, monkeypatch):
+    gate = Mock(side_effect=AssertionError('ineligible request checked cohort'))
+    monkeypatch.setattr(live, 'packet_diff_mode', gate)
+    expected = 'skip_capture_evidence' if 'X-Omi-Capture-Evidence' in header else 'skip_recovery'
+    conflict(observed_post(rollover, expected, route, headers=header))
+    gate.assert_not_called()
     assert rollover.snapshots == 0
 
 
@@ -345,7 +405,7 @@ def _conflict_after_match(rollover, monkeypatch, mutate):
 
     fired = Mock(side_effect=race)
     monkeypatch.setattr(packets, 'recheck_manifest_inventory', fired)
-    conflict(rollover.post())
+    conflict(observed_post(rollover, 'authority_refused'))
     fired.assert_called_once()
 
 
@@ -358,30 +418,119 @@ def test_no_chunk_window_fallback(rollover):
         )
     )
     rollover.artifacts = artifacts
-    conflict(rollover.post())
+    conflict(observed_post(rollover, 'not_attested'))
 
 
 def test_slot_busy_and_missing_or_empty_proof(rollover, monkeypatch):
     assert packets._slot.acquire(blocking=False)
     try:
-        conflict(rollover.post())
+        conflict(observed_post(rollover, 'skipped_busy'))
+        assert rollover.snapshots == 0
     finally:
         packets._slot.release()
     for outcome in [
         packets.PacketDiff('matched'),
         packets.PacketDiff('matched', 0.02),
+        packets.PacketDiff('matched', 0.2, 0.02),
+        packets.PacketDiff('matched', 0.2, unmatched_runs={'private': ((0, 1),)}),
         packets.PacketDiff('timed_out'),
     ]:
         monkeypatch.setattr(packets, 'verdict', Mock(return_value=outcome))
-        conflict(rollover.post())
+        conflict(observed_post(rollover, 'inexact_match' if outcome.state == 'matched' else 'timed_out'))
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+@pytest.mark.parametrize('state', ['unmatched', 'partial', 'no_live_packets', 'unsupported', 'authority_refused'])
+def test_packet_refusals(rollover, monkeypatch, route, state):
+    monkeypatch.setattr(packets, 'verdict', Mock(return_value=packets.PacketDiff(state)))
+    conflict(observed_post(rollover, state, route))
+
+
+@pytest.mark.parametrize(
+    'error,expected',
+    [
+        (ArtifactReadLimit('artifact read deadline'), 'timed_out'),
+        (ArtifactReadLimit('WAL sample packet count'), 'over_limit'),
+        (TimeoutError(), 'timed_out'),
+        (PermissionError(), 'authority_refused'),
+        (RuntimeError('private'), 'check_failed'),
+    ],
+)
+def test_failure_preserves_shared_packet_counter(rollover, monkeypatch, error, expected):
+    monkeypatch.setattr(record_wal_rollover, 'read_staged_packets', Mock(side_effect=error))
+    shared = 'omi_record_wal_handoff_packet_diff_total'
+    labels = dict(mode='enforce', state='check_failed')
+    before = REGISTRY.get_sample_value(shared, labels) or 0
+    conflict(observed_post(rollover, expected))
+    assert REGISTRY.get_sample_value(shared, labels) == before + 1
+    assert rollover.snapshots == 0
+
+
+@pytest.mark.parametrize(
+    'expected',
+    [
+        'skip_missing_binding',
+        'skip_no_jobs',
+        'skip_coalesced',
+        'skip_lease',
+        'invalid_identity',
+        'skip_routing',
+        'skip_source_or_device',
+        'skip_pin_or_checkpoint',
+        'skip_prior',
+    ],
+)
+def test_mismatch_without_proof(rollover, monkeypatch, expected, tmp_path):
+    params = dict(conversation_id=CID, recording_session_id=ORIGIN)
+    if expected == 'skip_routing':
+        monkeypatch.setattr(router.legacy_dark, 'read_ledger_row', lambda *_: dict(engine='python'))
+    elif expected == 'skip_source_or_device':
+        rollover.source = 'sdcard'
+        monkeypatch.setattr(router, 'detect_source_from_filenames', lambda _: SimpleNamespace(value='sdcard'))
+    elif expected == 'skip_pin_or_checkpoint':
+        params['end_id'] = 'invalid'
+    elif expected == 'skip_prior':
+        path = tmp_path / rollover.name
+        path.write_bytes(_make_opus_pack_bytes(rollover.payloads[1:-1]))
+        rollover.rows[(*rollover.ledger[:-1], compute_sync_content_id(UID, [path]))] = dict(status='pending')
+    elif expected == 'skip_missing_binding':
+        del rollover.rows[session(ORIGIN)]
+    elif expected == 'skip_no_jobs':
+        rollover.rows[INTAKE]['segment_ids'] = []
+    elif expected == 'skip_coalesced':
+        rollover.rows[INTAKE]['coalesce_group'] = 'group'
+    elif expected == 'skip_lease':
+        monkeypatch.setattr(router.custody_lease, 'upload_session', lambda *_: 'active')
+    else:
+        rollover.rows[session(ORIGIN)]['conversation_id'] = '-'
+    conflict(observed_post(rollover, expected, params=params))
+    assert rollover.snapshots == 0
+
+
+def test_only_final_completed_answer_counts(rollover, monkeypatch):
+    start = live.start_response
+    monkeypatch.setattr(live, 'start_response', lambda status: start(dict(status, status='failed')))
+    assert observed_post(rollover, None).json()['status'] == 'failed'
+    monkeypatch.setattr(live, 'start_response', start)
+    monkeypatch.setenv(attribution.SWITCH, 'off')
+    assert observed_post(rollover, None).json()['status'] == 'completed'
+
+
+def test_other_session_refusal_and_unlisted_outcomes(rollover, monkeypatch):
+    monkeypatch.setattr(live.recording_sessions, 'get_recording_session', Mock(side_effect=ValueError))
+    conflict(observed_post(rollover, None))
+    monkeypatch.setattr(live.recording_sessions, 'get_recording_session', lambda *a, **kw: dict(conversation_id=ORIGIN))
+    monkeypatch.setattr(packets, 'bounded_check', AsyncMock(return_value=(packets.PacketDiff('private'), None)))
+    conflict(observed_post(rollover, 'unknown'))
 
 
 def test_no_release_for_incomplete_or_overlapping_multipart(rollover):
     sibling = f"audio_omi_opus_16000_1_fs320_{int(time()) - 7199}.bin"
     first = _make_opus_pack_bytes(rollover.payloads[1:6])
     second = _make_opus_pack_bytes(rollover.payloads[6:-1])
-    for data in [second + b'\x01', first, b'']:
-        conflict(rollover.post(first, extra=[('files', (sibling, data, 'application/octet-stream'))]))
+    for data, expected in [(second + b'\x01', 'unsupported'), (first, 'partial'), (b'', 'skip_multipart')]:
+        extra = [('files', (sibling, data, 'application/octet-stream'))]
+        conflict(observed_post(rollover, expected, data=first, extra=extra))
     assert rollover.post(first, extra=[('files', (sibling, second, 'application/octet-stream'))]).status_code == 202
 
 
@@ -434,6 +583,7 @@ async def test_only_explicit_original_target_can_replay_at_expiry(rollover, tmp_
     now = time()
     assert not live.record_wait_expired(now - 3599)
     for target in (None, ORIGIN, CID):
+        before = outcomes()
         response = await live.registered_record_response(
             uid=UID,
             conversation_id=CID,
@@ -447,6 +597,8 @@ async def test_only_explicit_original_target_can_replay_at_expiry(rollover, tmp_
             audio_end_seconds=now - 3600,
             rollover_target=target,
         )
+        attribution.begin('/v2/sync-local-files').finish(response)
+        assert outcomes() - before == {('sync', 'replayed' if target == CID else 'skip_target'): 1}
         if target == CID:
             assert response.status_code == 202
         else:

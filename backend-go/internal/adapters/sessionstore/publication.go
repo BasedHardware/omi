@@ -34,13 +34,15 @@ func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int
 }
 
 // InitRecovery recovers a conversation target from an earlier initialization attempt.
+// On ErrMissingBinding a nonempty live ID identifies a committed device match
+// solely for the notice check. It does not authorize publication.
 type InitRecovery interface {
 	Recover(context.Context, queue.Admitting, session.Session) (session.Conversation, error)
 }
 
 const sessionColumns = `uid,session_id,COALESCE(conversation_id,''),live,capture_start_s,capture_end_s,last_chunk_at,
 dirty_since,last_result_at,revision,flushed,deleted_at,summary_at,initialize_started_at,COALESCE(protection_level,''),first_flush_started_at,conversation_version,empty_at IS NOT NULL,revision=0 AND ` + noActiveChunks + `,
-kind,record_ranges,finish,finished_at,journal_generation,` + noActiveChunks
+kind,record_ranges,finish,finished_at,journal_generation,target_conversation_id,` + noActiveChunks
 
 func readSession(ctx context.Context, db database, uid, id string, lock bool) (session.Session, bool, error) {
 	var row session.Session
@@ -53,7 +55,7 @@ func readSession(ctx context.Context, db database, uid, id string, lock bool) (s
 	err := db.QueryRow(ctx, q, uid, id).Scan(&row.UID, &row.ID, &row.ConversationID, &row.Live,
 		&row.CaptureStart, &row.CaptureEnd, &row.LastChunkAt, &dirty, &latest, &row.Revision, &row.Flushed,
 		&deleted, &summary, &init, &row.Protection, &firstFlush, &version, &row.Empty, &row.DrainedEmpty,
-		&row.Kind, &ranges, &finish, &finished, &row.Metadata.JournalGeneration, &row.Drained)
+		&row.Kind, &ranges, &finish, &finished, &row.Metadata.JournalGeneration, &row.Metadata.ConversationID, &row.Drained)
 	if err == nil && (json.Unmarshal(ranges, &row.RecordRanges) != nil ||
 		(finish != nil && json.Unmarshal(finish, &row.Finish) != nil)) {
 		err = session.ErrInvalid
@@ -114,7 +116,9 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	if err != nil || !row.DeletedAt.IsZero() || row.Empty {
 		return err
 	}
-	if row.DrainedEmpty {
+	// An unacknowledged placeholder still needs recovery before empty cleanup.
+	recoverEmpty := row.Kind == session.ExternalUpload && attempted && row.ConversationID == ""
+	if row.DrainedEmpty && !recoverEmpty {
 		return s.discardEmpty(ctx, a, id, writer)
 	}
 	if row.ConversationID == "" {
@@ -134,17 +138,91 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	return s.flush(ctx, a, row, now, writer)
 }
 
-func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
-	var target session.Conversation
+func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) (err error) {
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT metadata FROM session_chunks WHERE uid=$1 AND session_id=$2
-		ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw)
+	err = s.pool.QueryRow(ctx, `SELECT metadata FROM session_chunks WHERE uid=$1 AND session_id=$2
+        ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw)
 	if err != nil {
 		return err
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &row.Metadata) != nil {
 		return session.ErrInvalid
 	}
+	// Keep the attempt marker durable even when the Firestore commit reply is lost.
+	if !attempted {
+		tag, markErr := s.pool.Exec(ctx, `UPDATE sessions SET initialize_started_at=clock_timestamp()
+            WHERE uid=$1 AND session_id=$2 AND initialize_started_at IS NULL AND deleted_at IS NULL`, a.Tenant(), row.ID)
+		if markErr != nil || tag.RowsAffected() != 1 {
+			return markErr
+		}
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer rollbackSession(ctx, tx, &err)
+	if row.Kind == session.ExternalUpload {
+		allowed, lockErr := lockInitialization(ctx, tx, row, attempted)
+		if lockErr != nil {
+			return lockErr
+		}
+		if !allowed {
+			return tx.Commit(ctx)
+		}
+		current, _, readErr := readSession(ctx, tx, row.UID, row.ID, true)
+		if readErr != nil || !current.DeletedAt.IsZero() || current.Empty || current.ConversationID != "" {
+			return readErr
+		}
+		current.Metadata = row.Metadata
+		row = current
+	}
+	err = initializeTarget(ctx, tx, a, row, attempted, writer)
+	if err == nil {
+		return tx.Commit(ctx)
+	}
+	// Only the first call can prove there was never a commit. An error
+	// during recovery says nothing about that earlier transaction.
+	if attempted || row.Kind != session.ExternalUpload || !errors.Is(err, session.ErrInitializeRefused) {
+		return err
+	}
+	if clearErr := clearInitialization(ctx, tx, row); clearErr != nil {
+		return errors.Join(err, clearErr)
+	}
+	return errors.Join(err, tx.Commit(ctx))
+}
+
+// Serialize creation and acknowledgement with notice enqueue and purge.
+// A publisher can have passed its scope check before either one.
+func lockInitialization(ctx context.Context, tx pgx.Tx, row session.Session, attempted bool) (bool, error) {
+	var locked, blocked bool
+	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", row.UID).Scan(&locked); err != nil {
+		return false, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)
+        OR EXISTS (SELECT FROM sessions s JOIN session_privacy_purges p ON p.uid=s.uid
+            AND p.conversation_id IN (s.session_id, NULLIF(s.target_conversation_id,''))
+            WHERE s.uid=$1 AND s.session_id=$2)`, row.UID, row.ID).Scan(&blocked); err != nil {
+		return false, err
+	}
+	if locked && !blocked {
+		return true, nil
+	}
+	if attempted {
+		return false, nil
+	}
+	// No external call was made. Leave first initialization eligible on retry.
+	return false, clearInitialization(ctx, tx, row)
+}
+
+func clearInitialization(ctx context.Context, tx pgx.Tx, row session.Session) error {
+	_, err := tx.Exec(ctx, `UPDATE sessions SET initialize_started_at=NULL
+        WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL AND conversation_id IS NULL`, row.UID, row.ID)
+	return err
+}
+
+func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
+	var target session.Conversation
+	var err error
 	if attempted {
 		recoverer, ok := writer.(InitRecovery)
 		if !ok {
@@ -152,18 +230,11 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 		}
 		target, err = recoverer.Recover(ctx, a, row)
 	} else {
-		tag, markErr := s.pool.Exec(ctx, `UPDATE sessions SET initialize_started_at=clock_timestamp()
-			WHERE uid=$1 AND session_id=$2 AND initialize_started_at IS NULL AND deleted_at IS NULL`, a.Tenant(), row.ID)
-		if markErr != nil || tag.RowsAffected() != 1 {
-			return markErr
-		}
 		target, err = writer.Initialize(ctx, a, row)
 	}
+	err = deviceNotice(ctx, tx, row, target, err)
 	if errors.Is(err, session.ErrDeleted) {
-		uid := a.Tenant()
-		return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-			return markSessionDeleted(ctx, tx, uid, row.ID)
-		})
+		return deleteInitialization(ctx, tx, row, err)
 	}
 	if err != nil {
 		return err
@@ -171,9 +242,43 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 	if target.ID == "" {
 		return session.ErrInvalid
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE sessions SET conversation_id=$3,live=$4,protection_level=NULLIF($5,''),conversation_version=$6
-		WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL`, a.Tenant(), row.ID, target.ID, target.Live, target.Protection, nonzero(target.Version))
+	_, err = tx.Exec(ctx, `UPDATE sessions SET conversation_id=$3,live=$4,protection_level=NULLIF($5,''),conversation_version=$6
+        WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL`, a.Tenant(), row.ID, target.ID, target.Live, target.Protection, nonzero(target.Version))
 	return err
+}
+
+// A device match can outlive the native purge. A witnessed target plus
+// an explicit notice is conclusive even if the document is gone.
+func deviceNotice(ctx context.Context, tx pgx.Tx, row session.Session, target session.Conversation, err error) error {
+	if row.Kind != session.ExternalUpload || row.Metadata.ConversationID != "" || !target.Live ||
+		target.ID == "" || (err != nil && !errors.Is(err, session.ErrMissingBinding)) {
+		return err
+	}
+	var noticed bool
+	if readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_privacy_purges
+		WHERE uid=$1 AND conversation_id=$2 AND NOT inferred)`, row.UID, target.ID).Scan(&noticed); readErr != nil {
+		return readErr
+	}
+	if noticed {
+		return session.InitializationDeletionError{ID: row.ID}
+	}
+	return err
+}
+
+func deleteInitialization(ctx context.Context, tx pgx.Tx, row session.Session, err error) error {
+	var deleted session.InitializationDeletionError
+	if row.Kind == session.ExternalUpload && errors.As(err, &deleted) {
+		// The SQL trigger skips unacknowledged sessions. Only a positive
+		// witness for one of this session's purge identities can replace it.
+		if deleted.ID == "" || (deleted.ID != row.ID && (row.Metadata.UntrustedCapture || deleted.ID != row.Metadata.ConversationID)) {
+			return session.ErrMissingBinding
+		}
+		if _, purgeErr := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id)
+                VALUES ($1,$2) ON CONFLICT DO NOTHING`, row.UID, deleted.ID); purgeErr != nil {
+			return purgeErr
+		}
+	}
+	return markSessionDeleted(ctx, tx, row.UID, row.ID)
 }
 
 // Lock in the same order as undo (retention, then session). A block must

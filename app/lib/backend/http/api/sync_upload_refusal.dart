@@ -191,6 +191,9 @@ class SyncUploadHttpException implements Exception {
   /// A record can still gain processing jobs after the ordinary wait deadline.
   final bool allowDailyRetry;
 
+  /// Only an explicit account opt-out can be reconsidered after enabling sync.
+  final bool accountSyncDisabled;
+
   /// The body code of a 4xx refusal ([SyncUploadRefusalBody.serverCode]). Analytics only;
   /// [reasonCode] stays the closed token the ledger and the cooldown read.
   final String? serverCode;
@@ -201,6 +204,7 @@ class SyncUploadHttpException implements Exception {
       this.recordingWaitSeconds,
       this.serverCode,
       this.localWait = false,
+      this.accountSyncDisabled = false,
       this.allowDailyRetry = false});
 
   factory SyncUploadHttpException.refused(http.Response response) {
@@ -210,6 +214,8 @@ class SyncUploadHttpException implements Exception {
       'Upload failed unexpectedly',
       reasonCode: _retainLocalCodes.contains(conflict) ? 'retain_local_audio' : null,
       allowDailyRetry: conflict == 'record_capture_conflict',
+      accountSyncDisabled: (conflict == 'record_capture_privacy_blocked' || conflict == 'sync_batch_privacy_blocked') &&
+          response.headers['x-omi-sync-disabled'] == 'account',
       serverCode: syncUploadRefusalServerCode(response),
     );
   }

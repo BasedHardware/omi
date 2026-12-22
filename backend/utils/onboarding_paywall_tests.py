@@ -21,6 +21,11 @@ are the rule's payload, not code:
   which is how a new arm is added without an app build: the phone is told ``position`` and
   ``dismissible``, never an arm name it has to know.
 - A payload that does not parse, or has no positive weight, enrolls nobody.
+- ``"max_version": {"ios": "1.0.618"}`` beside ``arms`` is the highest released app version per
+  platform. A phone of that platform on a higher version (a build under App Review or in testing), or
+  one that sends no readable version, is outside the test for that call: nothing is assigned and a
+  stored arm is not returned, until the same account asks from a released version. A platform
+  without a value has no limit.
 
 Unlike Tests 1 and 3 it includes readers Superwall reserves: the phone moves and locks whichever
 paywall the reader gets. Where it enrolls a reader, Test 3 (the same placement question) steps aside
@@ -55,11 +60,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_INTERVALS, configured_ladder_prices
+from database.announcements import compare_versions
 from utils import new_owner_offer, omi_flags
 from utils.subscription import get_paid_plan_definitions
 
@@ -93,6 +100,10 @@ BUILT_IN_PAYWALL_ARMS = {
 }
 MAX_PAYWALL_ARMS = 12
 MAX_ARM_NAME_LENGTH = 40
+# Payload key: platform -> the highest released app version the test runs on.
+MAX_VERSION_KEY = 'max_version'
+# What ``compare_versions`` reads exactly: 1.0.618 or 1.0.618+1890. Anything else it would read as 0.0.0.
+_APP_VERSION = re.compile(r'v?\d+(\.\d+){0,2}(\+\d+)?')
 
 # The stored field on ``users/{uid}`` per test (``database.users.get_onboarding_paywall_test_arms``).
 TRIAL_TERMS_FIELD = 'trial_terms'
@@ -163,6 +174,36 @@ def paywall_arms(payload: Optional[str]) -> tuple[PaywallArm, ...]:
             return ()
         arms.append(PaywallArm(name, float(weight), position, dismissible))
     return tuple(arms) if sum(arm.weight for arm in arms) > 0 else ()
+
+
+def _app_version(value: object) -> Optional[str]:
+    text = value.strip() if isinstance(value, str) else ''
+    return text if _APP_VERSION.fullmatch(text) else None
+
+
+def within_max_version(payload: Optional[str], platform: Optional[str], version: Optional[str]) -> bool:
+    """False for a phone a ``HARD_POSITION_FLAG_KEY`` rule payload's ``max_version`` leaves out: its
+    platform has a highest released version there, and the phone's own is above it, missing or
+    unreadable. That is a build nobody outside App Review and testing has, and App Review must see the
+    shipped flow. A limit that is not ``{platform: version}`` leaves every phone out: a typo never lets
+    a build in."""
+    try:
+        raw = json.loads(payload) if payload else None
+    except ValueError:
+        return True  # no arms either: ``paywall_arms`` enrolls nobody
+    if not isinstance(raw, dict) or MAX_VERSION_KEY not in raw:
+        return True
+    limits = raw[MAX_VERSION_KEY]
+    if not isinstance(limits, dict) or not all(
+        name in omi_flags.FLAG_PLATFORMS and _app_version(limit) for name, limit in limits.items()
+    ):
+        return False
+    named = platform.strip().lower() if isinstance(platform, str) else None
+    limit = _app_version(limits.get(named))
+    if limit is None:
+        return True
+    asked = _app_version(version)
+    return asked is not None and compare_versions(asked, limit) <= 0
 
 
 def paywall_arm_for(arms: tuple[PaywallArm, ...], uid: str) -> PaywallArm:

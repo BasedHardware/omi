@@ -55,11 +55,13 @@ The application therefore starts a second Prometheus HTTP listener bound specifi
 
 ## Backend collector CPU
 
-The `backend` service collector uses **0.25 vCPU / 512Mi** with its existing broad
-**30s** scrape configuration. Seven days of native Cloud Monitoring
-`run.googleapis.com/container/cpu/usage` (2026-10-19..25, `container_name=collector`,
-hourly `ALIGN_PERCENTILE_99`, then `REDUCE_MAX` across revisions) peaked at
-**1.60 CPU-seconds per 60s sample**; 0.25 CPU supplies 15 CPU-seconds/minute.
+The `backend` service collector uses **0.08 vCPU / 512Mi** (was 0.25 until 2026-12-22)
+with its existing broad scrape configuration, now every 120s. Seven days of native Cloud Monitoring
+`run.googleapis.com/container/cpu/usage` (2026-12-15..22, `container_name=collector`,
+hourly p99, then the maximum across revisions) peaked at
+**1.14 CPU-seconds per 60s sample** (1.41 at the highest sample); 0.08 CPU supplies 4.8 CPU-seconds/minute.
+The earlier 0.25 CPU sizing came from a 1.60 peak at the 30s cadence (2026-10-19..25).
+Split deploys apply this value through `stage_split_image.py`, which also applies the ops memory limit.
 The matching memory p99 peaked at **211 MiB**, so its 512Mi limit stays.
 Application resources, billing mode, probes, scrape configuration and metric
 families keep their existing settings. Desktop uses its separately qualified
@@ -71,7 +73,7 @@ reducing the total instance CPU denominator can increase autoscaling and absorb
 some savings. Book only the net service bill after instance growth is measured.
 
 The lead owns rollout. Qualify a zero-traffic candidate in dev first, verifying
-collector readiness and fresh metric timestamps at the same 30s cadence. Then
+collector readiness and fresh metric timestamps at the 120s scrape cadence. Then
 route production **5% -> 25% -> 100%**, holding each step for **one hour**, through
 one peak-load window. Before expanding, compare the candidate with the old
 revision for application request p95, live first-text p95, 5xx, collector probe
@@ -318,7 +320,7 @@ There are three costs:
 
 1. GMP ingestion: at a 30-second interval, `S` exported series across `I` average active instances produce approximately `86,400 * S * I` samples per 30-day month. At the documented first-tier $0.06/million samples, 100 series across 10 instances is about $5.18/month.
 2. Cloud Monitoring reads: the isolated 30-second exporter reduces API series reads by about 30x compared with the existing 1-second exporter. Keep the `omi_` metric relabel and service filter narrow.
-3. Cloud Run resources: backend and desktop-backend default to a 0.25-vCPU / 512Mi collector with independent 1-CPU rollback options; the three sync/integration services use their smaller profile above. Always-allocated CPU is retained because Google warns request-based CPU can miss low-QPS scrapes. Instance CPU is the sum of container limits; the general fractional-instance restrictions do not alone establish that a fractional collector is invalid on a multi-container instance above 1 vCPU. The recorded sync control-plane validation is configuration evidence for that shape, not desktop qualification or runtime load acceptance. With prod min scale 1, desktop's application and sidecar are billed while idle; measure total service cost after the rollout.
+3. Cloud Run resources: backend defaults to a 0.08-vCPU and desktop-backend to a 0.25-vCPU, both 512Mi collector, with independent 1-CPU rollback options; the three sync/integration services use their smaller profile above. Always-allocated CPU is retained because Google warns request-based CPU can miss low-QPS scrapes. Instance CPU is the sum of container limits; the general fractional-instance restrictions do not alone establish that a fractional collector is invalid on a multi-container instance above 1 vCPU. The recorded sync control-plane validation is configuration evidence for that shape, not desktop qualification or runtime load acceptance. With prod min scale 1, desktop's application and sidecar are billed while idle; measure total service cost after the rollout.
 
 The 10,000-sample and 30-label scrape limits cap accidental explosions. A limit breach fails the scrape and should be treated as an observability incident, not raised without a label review.
 

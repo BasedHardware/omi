@@ -257,7 +257,7 @@ func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.Cli
 	if err != nil {
 		return errors.Join(errProbeCredentials, err)
 	}
-	err = batchobjects.CheckStagingLifecycle(ctx, client, service.BasePath, bucket, strings.TrimSuffix(prefix, "owners/"))
+	err = batchobjects.CheckStagingLifecycle(ctx, client, service.BasePath, bucket, strings.TrimSuffix(prefix, "owners/"), time.Now())
 	if errors.Is(err, batchobjects.ErrStagingLifecycle) {
 		return errProbeInvalid
 	}
