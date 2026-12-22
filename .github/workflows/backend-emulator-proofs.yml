@@ -234,7 +234,7 @@ jobs:
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
           needs.scope.outputs.applies != 'false' }}
     name: Backend emulator proofs shard ${{ matrix.shard }}/3
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     env:
       LIFECYCLE_PACKAGES: redis-server=5:7.0.15-1ubuntu0.24.04.6 ffmpeg=7:6.1.1-3ubuntu5 libopus0=1.4-1build1
     timeout-minutes: 45
@@ -344,6 +344,8 @@ jobs:
         # Resolve every shard from the same signed snapshot. Keep the retry
         # budget under the step ceiling (FC-wall-clock-kill-of-progressing-install).
         run: |
+          . /etc/os-release
+          [[ "$VERSION_CODENAME" == noble ]] || { echo "::error::Refresh lifecycle pins for $VERSION_CODENAME"; exit 1; }
           mkdir -p "$RUNNER_TEMP"/lifecycle-{lists,archives}/partial
           cat > "$RUNNER_TEMP/lifecycle-ubuntu.sources" <<EOF
           Types: deb
