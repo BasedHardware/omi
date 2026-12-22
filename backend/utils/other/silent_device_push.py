@@ -156,8 +156,9 @@ def _local_hour(time_zone: Any, now: datetime) -> Optional[int]:
         return None
 
 
-def account_refusal(user: Mapping[str, Any], now: datetime) -> Optional[str]:
-    """Why this account gets no push now, from its user document alone; None when it may."""
+def account_refusal(user: Mapping[str, Any], now: datetime, send_hour: int = SEND_LOCAL_HOUR) -> Optional[str]:
+    """Why this account gets no push now, from its user document alone; None when it may.
+    ``send_hour``: the local hour its push goes out in (a trial member's is the lessons')."""
     subscription = user.get('subscription')
     if not isinstance(subscription, Mapping) or subscription.get('plan') not in PAID_PLAN_IDS:
         return 'free_plan'
@@ -173,7 +174,7 @@ def account_refusal(user: Mapping[str, Any], now: datetime) -> Optional[str]:
     local_hour = _local_hour(user.get('time_zone'), now)
     if local_hour is None:
         return 'time_zone_unknown'
-    if local_hour != SEND_LOCAL_HOUR:
+    if local_hour != send_hour:
         return 'not_send_hour'
     return None
 
@@ -197,6 +198,8 @@ class _PassClock:
 
     def __init__(self, now: datetime, started: float) -> None:
         self.members: Mapping[str, Any] = {}
+        # What the trial lessons send and when, as the rule read at the start of the pass.
+        self.lessons = morning.config.BUILT_IN_LESSONS
         self._now = now
         self._started = started
         self._claim_until = started + PASS_BUDGET_SECONDS + CLAIM_GRACE_SECONDS
@@ -227,7 +230,9 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     # A trial owner on the roster. Its admission proved the pendant and a lesson does not wait
     # for silence, so the newest conversation is not asked for either here: a conversation still
     # being recorded names no platform yet, and that used to cost an owner wearing it the lesson.
-    member = morning.member(clock.members, uid, user, now)
+    member = morning.member(clock.members, uid, user, now, clock.lessons)
+    # A trial member's push, lesson or usual reminder, goes out in the lessons' hour.
+    send_hour = member.send_hour if member is not None else SEND_LOCAL_HOUR
     if member is None:
         refusal = silence_refusal(newest, now)
         if newest is None or refusal:
@@ -253,8 +258,8 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     at = clock.admission_time()
     if at is None:
         return PAST_CUTOFF
-    refusal = account_refusal(fresh, at)
-    if not refusal and member is not None and morning.member(clock.members, uid, fresh, at) != member:
+    refusal = account_refusal(fresh, at, send_hour)
+    if not refusal and member is not None and morning.member(clock.members, uid, fresh, at, clock.lessons) != member:
         return 'eligibility_changed'
     if not refusal and member is None:
         refusal = silence_refusal(newest, at)
@@ -282,7 +287,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
         if not member.record(uid, at, zone):
             return 'morning_not_assigned'
         if member.arm == morning.TEST:
-            lesson = morning.lesson_for(member.start, at, zone)
+            lesson = morning.todays_lesson(uid, member, at, zone, clock.lessons, fresh.get('language'))
             if lesson is None:
                 return 'lesson_not_started'
         else:
@@ -303,6 +308,8 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
         local_day = at.astimezone(pytz.timezone(zone)).date().isoformat()
         if not claims.claim_morning(uid, local_day, day, cap=morning.MAX_LESSONS_PER_DAY):
             return 'morning_claim_declined'
+        # Kept with the claim, before the send: a lesson is never sent to the same member twice.
+        claims.keep_lesson(uid, lesson.slug)
     else:
         if not claims.reserve_daily_slot(day, MAX_SENDS_PER_DAY):
             return DAILY_CAP
@@ -311,7 +318,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     # Redis can be slow too. If the cutoff, the UTC date or the 10:00 hour passed while the slot
     # and the claim were taken, nothing is sent; both stay spent, which costs a push, never adds one.
     at = clock.admission_time()
-    if at is None or _utc_day(at) != day or _local_hour(fresh.get('time_zone'), at) != SEND_LOCAL_HOUR:
+    if at is None or _utc_day(at) != day or _local_hour(fresh.get('time_zone'), at) != send_hour:
         return PAST_CUTOFF
     # The dispatcher reads the deletion marker and the tokens itself, and those reads can be slow
     # as well. It asks this once more after them, right before FCM, so no push leaves on another
@@ -320,9 +327,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
 
     def still_admitted() -> bool:
         last = clock.admission_time()
-        admitted = (
-            last is not None and _utc_day(last) == day and _local_hour(fresh.get('time_zone'), last) == SEND_LOCAL_HOUR
-        )
+        admitted = last is not None and _utc_day(last) == day and _local_hour(fresh.get('time_zone'), last) == send_hour
         if admitted and member is not None and last is not None:
             admitted = member.in_trial(last)
         if not admitted:
@@ -403,6 +408,18 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
     # day that has used up its usual reminders still owes the trial owners theirs.
     if not dry_run:
         clock.members = await run_blocking(db_executor, morning.roster, now)
+    if clock.members:
+        clock.lessons = await run_blocking(db_executor, morning.plan)
+        # What this pass sends trial members and when, and whether the rule's payload said so.
+        logger.info(
+            'wear_morning config source=%s fingerprint=%s lessons=%d tips=%d send_hour_local=%d window_days=%d',
+            clock.lessons.source,
+            morning.config.fingerprint(morning.config.lessons_payload(clock.lessons)),
+            len(clock.lessons.lessons),
+            len(clock.lessons.tips),
+            clock.lessons.send_hour_local,
+            clock.lessons.window_days,
+        )
     if room <= 0 and not clock.members:
         logger.info('silent_device_push pass mode=%s skipped reason=daily_cap day=%s', current_mode, day)
         outcomes['daily_cap_reached'] = 1
@@ -414,10 +431,11 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
     trial: List[Tuple[str, Mapping[str, Any]]] = []
     due: List[Tuple[str, Mapping[str, Any]]] = []
     for uid, user in users:
-        refusal = account_refusal(user, now)
+        member = morning.member(clock.members, uid, user, now, clock.lessons)
+        refusal = account_refusal(user, now, member.send_hour if member is not None else SEND_LOCAL_HOUR)
         if refusal is not None:
             outcomes[refusal] += 1
-        elif morning.member(clock.members, uid, user, now) is not None:
+        elif member is not None:
             trial.append((uid, user))
         else:
             due.append((uid, user))
