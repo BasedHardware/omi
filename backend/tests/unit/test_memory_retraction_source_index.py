@@ -380,7 +380,7 @@ def test_account_wipe_erases_head_recreated_after_state_collection(monkeypatch, 
         rows.discard(path)
 
     user_ref = SimpleNamespace(
-        get=lambda: SimpleNamespace(exists=root_exists),
+        get=lambda: SimpleNamespace(exists=root_exists, to_dict=lambda: {}),
         collections=lambda: [
             SimpleNamespace(id='memory_state'),
             SimpleNamespace(id='list_serving_versions'),

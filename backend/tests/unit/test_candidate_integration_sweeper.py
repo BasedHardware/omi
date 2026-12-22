@@ -434,7 +434,7 @@ def test_blocking_dispatch_uses_the_injected_client_for_claim_and_completion(sto
 
 
 def test_row_and_wall_clock_budgets_stop_the_pass(store, monkeypatch):
-    now = _now()
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     _forbid_provider(monkeypatch)
     first = _put(store, 'a-stale', now=now, created_at=now - timedelta(days=8))
     second = _put(store, 'b-stale', now=now, created_at=now - timedelta(days=9))
@@ -598,7 +598,7 @@ def test_sweep_cursor_moves_past_rows_that_stay_in_the_same_status(store, monkey
 
 
 def test_two_sweeps_reach_a_processing_row_behind_a_full_future_failed_page(store, monkeypatch):
-    now = _now()
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     calls = _allow_sync(monkeypatch, {'synced': True, 'provider_attempt_outcome': 'accepted'})
     for index in range(sweeper.MAX_ROWS):
         _put(
@@ -712,3 +712,72 @@ def test_sweep_route_rejects_unauthenticated_callers(client, monkeypatch, token)
     )
     headers = {} if token is None else {'Authorization': 'Bearer ' + token}
     assert client.post('/v2/candidate-integrations/sweep', headers=headers).status_code == 403
+
+
+def test_legacy_cursor_catch_up_revalidates_unvisited_statuses(store):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    key = ('candidate_integration_sweep_state', 'cursor')
+    other = ('users', 'other', 'candidate_integration_outbox', 'live')
+    store.rows[other] = {'status': 'processing'}
+    store.rows[key] = {
+        'failed': 'users/gone/candidate_integration_outbox/a',
+        'processing': '/'.join(other),
+        'pending': 'users/gone/candidate_integration_outbox/b',
+    }
+    for index in range(4):
+        _put(store, str(index), now=now, available_at=now + timedelta(hours=1))
+    for last in ('1', '3'):
+        counts, _ = _sweep(store, now=now, max_rows=2)
+        assert counts['inspected'] == 2
+        assert store.rows[key] == {
+            'failed': f'users/user-1/candidate_integration_outbox/{last}',
+            'processing': '/'.join(other),
+        }
+
+
+def test_dropped_position_does_not_starve_the_next_status(store):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    store.rows[('account_deletions', 'user-1')] = {'wipe_status': 'pending_deletion'}
+    _put(store, 'sticky', now=now, available_at=now + timedelta(hours=1))
+    other = ('users', 'other', 'candidate_integration_outbox', 'live')
+    store.rows[other] = {'status': 'processing', 'claimed_at': now, 'lease_token': 'active'}
+    _sweep(store, now=now, max_rows=1)
+    assert store.rows[('candidate_integration_sweep_state', 'cursor')] == {}
+    _sweep(store, now=now + timedelta(minutes=15), max_rows=1)
+    assert store.rows[('candidate_integration_sweep_state', 'cursor')] == {'processing': '/'.join(other)}
+
+
+def test_cursor_retry_rechecks_row_after_concurrent_removal(store, monkeypatch):
+    row = _put(store, 'a', now=_now())
+    key = ('candidate_integration_sweep_state', 'cursor')
+    attempted = []
+
+    def retry_once(apply):
+        def run(transaction):
+            original_get = type(store.document('/'.join(row))).get
+            reads = []
+
+            def record_get(ref, *args, **kwargs):
+                if ref.path == row:
+                    reads.append(kwargs.get('transaction'))
+                return original_get(ref, *args, **kwargs)
+
+            monkeypatch.setattr(type(store.document('/'.join(row))), 'get', record_get)
+
+            def conflict(ref, payload):
+                assert reads == [transaction]
+                attempted.append(payload.copy())
+                del store.rows[row]
+
+            transaction.set = conflict
+            apply(transaction)
+            retry = store.transaction()
+            apply(retry)
+            assert reads == [transaction, retry]
+
+        return run
+
+    monkeypatch.setattr(integration_outbox_db.firestore, 'transactional', retry_once)
+    integration_outbox_db.write_candidate_integration_sweep_cursors({'failed': '/'.join(row)}, firestore_client=store)
+    assert attempted == [{'failed': '/'.join(row)}]
+    assert store.rows[key] == {}
