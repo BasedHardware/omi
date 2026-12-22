@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from fastapi import HTTPException, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
 from database.ladder_v1 import claim_cap_nudge
 from database.redis_db import bounded_redis
@@ -1141,19 +1141,14 @@ async def handle_post_request(
         )
 
 
-def _sse_response(responses: List[Dict[str, Any]]) -> StreamingResponse:
-    """Wrap JSON-RPC payloads as ``event: message`` SSE frames."""
-
-    async def event_generator():
-        for resp in responses:
-            yield f"event: message\ndata: {json.dumps(resp, default=str)}\n\n"
-
-    return StreamingResponse(
-        event_generator(),
+def _sse_response(responses: List[Dict[str, Any]]) -> Response:
+    """Return buffered ``event: message`` SSE frames with an explicit Content-Length."""
+    body = "".join(f"event: message\ndata: {json.dumps(resp, default=str)}\n\n" for resp in responses).encode("utf-8")
+    return Response(
+        content=body,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
     )
