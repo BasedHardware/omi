@@ -179,26 +179,26 @@
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/knowledge-ledger/mirror-snapshot"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/rollout-decision"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/trigger-snapshot"},
-        {"unit": "edge", "method": "GET", "pattern": "/v1/proactivity/feed", "boostedRateLimit": "proactivity:api"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/proactivity/feed", "boostedRateLimit": "proactivity:api", "graduated": true},
         {"unit": "edge", "method": "GET", "pattern": "/v1/flags"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/trends"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/frame-requests/temporary/{request_id}/image", "urlPath": "/v1/frame-requests/temporary/*"},
         {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/releases/{release_id}", "urlPath": "/v2/desktop/releases/*"},
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/paywall"},
-        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/trial"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/trial", "graduated": true},
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/top-features"},
-        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/total"},
-        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/usage"},
-        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/all"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/total", "graduated": true},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/usage", "graduated": true},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/all", "graduated": true},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/canonical/list"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/daily-score"},
-        {"unit": "goals", "method": "GET", "pattern": "/v1/scores"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/scores", "graduated": true},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/profile"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages"},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/profile", "graduated": true},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages", "graduated": true},
         {"unit": "action-items", "method": "GET", "pattern": "/v1/action-items/shared/{token}", "urlPath": "/v1/action-items/shared/*"},
         {"unit": "user-content", "method": "GET", "pattern": "/v1/daily-summaries/{summary_id}/shared", "urlPath": "/v1/daily-summaries/*"},
-        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/changelogs"},
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/changelogs", "graduated": true},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/features"},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/general"},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/all"}
@@ -226,8 +226,8 @@
         "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)"
       ],
       "routes": [
-        {"unit": "review", "method": "GET", "pattern": "/v1/entities", "boostedRateLimit": "review:read"},
-        {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read"},
+        {"unit": "review", "method": "GET", "pattern": "/v1/entities", "boostedRateLimit": "review:read", "graduated": true},
+        {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read", "graduated": true},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"}
       ]
     },
@@ -291,7 +291,7 @@
         "apid-reader-grants.sql applied to that user as workerd_migrator, 2026-12-15T01:18Z (approved by David, anx event:ev-f651242d0ac191f997d3; omi-workspace data/run-2026-12-15-apid-reader-role)"
       ],
       "routes": [
-        {"unit": "synchttp-receipts-wait", "method": "POST", "pattern": "/v2/sync-local-files/receipts/wait"}
+        {"unit": "synchttp-receipts-wait", "method": "POST", "pattern": "/v2/sync-local-files/receipts/wait", "graduated": true}
       ]
     },
     {
@@ -488,15 +488,15 @@
       ],
       "iam": ["datastore.entities.list on projects/based-hardware/databases/omi-uc1", "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)", "roles/cloudsql.instanceUser on prod-jobs, condition prod-jobs-only (applied 2026-12-15T01:18Z, same record)", "IAM database user apid-runtime@based-hardware.iam on prod-jobs (created 2026-12-15T01:18Z, same record)", "apid-reader-grants.sql applied to that user as workerd_migrator, 2026-12-15T01:18Z (approved by David, anx event:ev-f651242d0ac191f997d3; omi-workspace data/run-2026-12-15-apid-reader-role)"],
       "routes": [
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/assistant-settings"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/language"},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/assistant-settings", "graduated": true},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/language", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/location-context-consent"},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/private-cloud-sync"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/store-recording-permission"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/training-data-opt-in"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/transcription-preferences"},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/store-recording-permission", "graduated": true},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/training-data-opt-in", "graduated": true},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/transcription-preferences", "graduated": true},
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage"},
-        {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates"},
+        {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates", "graduated": true},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/{candidate_id}"},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/staged-tasks"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals"},
