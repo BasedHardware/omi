@@ -14,7 +14,7 @@ def framed_pack(uid: str) -> bool:
     return bool(uid) and 0 < percent <= 100 and cohort_bucket(uid, 'audio-custody', bits=64) < percent
 
 
-def packet_projection(uid: str) -> bool:
+def packet_projection(uid: str | None) -> bool:
     """One explicit QA owner only. No percentage or wildcard can opt in."""
     target = os.getenv('LISTEN_PACKET_PROJECTION_QA_OWNER_SHA256')
     return bool(

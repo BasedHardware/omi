@@ -61,8 +61,14 @@ class ProjectedChunk:
         """Clip a verified chunk to an already-selected OMIRECORD1 reference."""
         start, offset, count = (ref.get(key) for key in ('start_frame', 'offset_frame', 'frames'))
         if (
-            any(type(n) is not int or n < 0 for n in (start, offset, count, ref.get('generation')))
-            or not count
+            type(start) is not int
+            or start < 0
+            or type(offset) is not int
+            or offset < 0
+            or type(count) is not int
+            or count <= 0
+            or type(ref.get('generation')) is not int
+            or ref['generation'] < 0
             or type(ref.get('sample_rate')) is not int
             or ref['sample_rate'] != 16000
             or (ref.get('bucket'), ref.get('path'), ref['generation'], ref.get('pcm_sha256'))
@@ -243,7 +249,7 @@ class PacketProjectionWriter:
             digest.update(pcm)
             packet = ListenPacket(
                 self.owner,
-                receipt.conversation_id,
+                conversation,
                 self.stream,
                 sequence,
                 byte_offset,

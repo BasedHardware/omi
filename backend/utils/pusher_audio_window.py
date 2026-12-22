@@ -29,7 +29,7 @@ def append_window_run(
     session runs the outbox; legacy sessions buffer the same bytes for the
     batched .batch.enc projection without a checkpoint.
     """
-    checkpoint = None
+    checkpoint: dict[str, object] | None = None
     if durable:
         # The per-message commit rejected non-sample-aligned PCM as a protocol
         # error; keep that contract at the buffer edge so odd payloads cannot

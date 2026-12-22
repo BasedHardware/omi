@@ -308,9 +308,9 @@ class ListenReceiver(ReplayFilterMixin):
             host.state.stt_cap_admission = self.cap_admission
             self.cap_admission.capture_observer = self._observe_cap_capture
         self._cap_decided_spans = []
-        self.raw_archive = LiveAudioArchive(
-            host, packet_tags=not getattr(host.request, 'listen_edge', False) and packet_projection(host.request.uid)
-        )
+        uid = getattr(host.request, 'uid', None)
+        packet_tags = not getattr(host.request, 'listen_edge', False) and packet_projection(uid)
+        self.raw_archive = LiveAudioArchive(host, packet_tags=packet_tags)
         try:
             self.lane_meter = LiveLaneMeter()
             self.lane_meter.demand_cohort = host_cohort(host)

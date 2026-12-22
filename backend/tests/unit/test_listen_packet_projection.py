@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from google.api_core.exceptions import NotFound
 
+from config.audio_custody import packet_projection
 from tests.unit.test_audio_durable_outbox import host, remote  # noqa: F401
 from tests.unit.test_batch_pipeline_artifacts import item, setup as artifact_store
 from utils.batch_pipeline.source_audio import MAGIC, materialize
@@ -26,6 +27,13 @@ from utils.pusher_protocol import ByteBudget
 def enable_packet_qa(monkeypatch, uid='owner'):
     monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '100')
     monkeypatch.setenv('LISTEN_PACKET_PROJECTION_QA_OWNER_SHA256', hashlib.sha256(uid.encode()).hexdigest())
+
+
+def test_packet_projection_requires_an_identified_owner(monkeypatch):
+    enable_packet_qa(monkeypatch)
+    assert packet_projection('owner')
+    assert not packet_projection(None)
+    assert not packet_projection('')
 
 
 def _write_chunk(bucket, data, start, cuts, sequence):
@@ -192,6 +200,10 @@ def test_continuous_packs_split_packet_and_clipped_committed_refs(capture, remot
         dict(path='chunks/owner/record/2.batch.bin'),
         dict(pcm_sha256='0' * 64),
         dict(offset_frame=1),
+        dict(offset_frame=None),
+        dict(offset_frame=False),
+        dict(frames=True),
+        dict(start_frame=-1),
         dict(frames=0),
         dict(start_frame=False),
         dict(sample_rate=8000),
