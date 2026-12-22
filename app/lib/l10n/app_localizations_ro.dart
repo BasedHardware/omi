@@ -17655,4 +17655,13 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Restaurarea nu s-a finalizat';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Dispozitivul tău Omi nu s-a conectat de 3 zile';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Poartă-l din nou și reconectează-l, ca Omi să continue să înregistreze.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Reconectează';
 }

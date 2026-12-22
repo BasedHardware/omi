@@ -17727,4 +17727,13 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Hindi natapos ang pag-restore';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Hindi nakakonekta ang Omi mo sa loob ng 3 araw';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Isuot at ikonekta itong muli para patuloy na makapag-record ang Omi.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Kumonekta muli';
 }

@@ -17604,4 +17604,13 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Obnovitev ni bila dokončana';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Tvoj Omi se ni povezal že 3 dni';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Znova si ga nadeni in poveži, da bo Omi še naprej snemal.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Znova poveži';
 }

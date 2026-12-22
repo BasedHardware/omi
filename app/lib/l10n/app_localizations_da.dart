@@ -17575,4 +17575,13 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Gendannelsen blev ikke fuldført';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Din Omi har ikke været forbundet i 3 dage';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Tag den på igen, og opret forbindelse, så Omi kan fortsætte med at optage.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Opret forbindelse igen';
 }

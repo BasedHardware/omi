@@ -147,6 +147,7 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
     await _migrateAppearanceDefault();
+    await _migratePendantReconnectNudgeCap(_preferences!);
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
     await _loadCapturePolicy();
     await _reconcileNativeCapturePolicy();
@@ -810,6 +811,7 @@ class SharedPreferencesUtil {
     if (id.isEmpty) return;
     bool matches(BtDevice device) => device.id.toUpperCase() == id.toUpperCase();
     // Read the list first: an install from before the list existed has only the active entry.
+    if (uid.isNotEmpty) unawaited(remove(_offlineKey(id)));
     final remaining = btDevices.where((device) => !matches(device)).toList();
     if (matches(btDevice)) {
       final removal = _preferences?.remove('btDevice');
@@ -949,6 +951,57 @@ class SharedPreferencesUtil {
   int get lastSyncAlertTimestamp => getInt('lastSyncAlertTimestamp', defaultValue: 0);
 
   set lastSyncAlertTimestamp(int value) => saveInt('lastSyncAlertTimestamp', value);
+
+  // An open link has no offline interval. After a process death with a live
+  // link, start counting at the first observed absence, never at link start.
+  String _offlineKey(String id) => 'pendant_offline_since:${_pairedReceipt(id, uid)}';
+
+  int get pendantOfflineSince {
+    final saved = savedDeviceOwnership;
+    if (saved == null || saved.paired != true) return 0;
+    return getInt(_offlineKey(saved.id));
+  }
+
+  void recordPendantLink(BtDevice device, {DateTime? disconnectedAt}) {
+    if (!device.isPendant || uid.isEmpty) return;
+    final key = _offlineKey(device.id);
+    if (disconnectedAt == null) {
+      if (getInt(key) != 0) unawaited(remove(key));
+    } else if (getInt(key) == 0) {
+      unawaited(saveInt(key, disconnectedAt.millisecondsSinceEpoch));
+    }
+  }
+
+  static const _pendantReconnectNudgeLastShownKey = 'pendant_reconnect_nudge_last_shown_at';
+
+  int get pendantReconnectNudgeLastShownAt => getInt(_pendantReconnectNudgeLastShownKey);
+
+  set pendantReconnectNudgeLastShownAt(int value) => unawaited(saveInt(_pendantReconnectNudgeLastShownKey, value));
+
+  static Future<void> _migratePendantReconnectNudgeCap(SharedPreferences prefs) async {
+    if (prefs.containsKey(_pendantReconnectNudgeLastShownKey)) return;
+    var latest = 0;
+    for (final key in prefs.getKeys().where((key) => key.startsWith('$_pendantReconnectNudgeLastShownKey:'))) {
+      final value = prefs.get(key);
+      if (value is int && value > latest) latest = value;
+    }
+    if (latest > 0) await prefs.setInt(_pendantReconnectNudgeLastShownKey, latest);
+  }
+
+  int get pendantReconnectNudgeLastEnrolledAt =>
+      uid.isEmpty ? 0 : getInt(_userScopedKey('pendant_reconnect_nudge_last_enrolled_at', uid));
+
+  set pendantReconnectNudgeLastEnrolledAt(int value) {
+    if (uid.isNotEmpty) unawaited(saveInt(_userScopedKey('pendant_reconnect_nudge_last_enrolled_at', uid), value));
+  }
+
+  // Shared with SCA-4815's drop-off question. Both surfaces check and claim
+  // this same local calendar day (yyyy-MM-dd) when showing, in one sync turn.
+  static const _pendantDropoffSurfaceLastDayKey = 'pendant_dropoff_surface_last_day';
+
+  String get pendantDropoffSurfaceLastDay => getString(_pendantDropoffSurfaceLastDayKey);
+
+  set pendantDropoffSurfaceLastDay(String value) => unawaited(saveString(_pendantDropoffSurfaceLastDayKey, value));
 
   // Per-provider config storage
   CustomSttConfig? getConfigForProvider(SttProvider provider) {
@@ -2057,7 +2110,9 @@ class SharedPreferencesUtil {
     // belongs to the recording index and must survive until its stamp commits.
     final keys = prefs.getKeys();
     if (keep.isEmpty) {
-      if (!keys.any(isRecordingWaitsKey) && !prefs.containsKey(ownerStampPendingKey)) {
+      if (!keys.contains(_pendantReconnectNudgeLastShownKey) &&
+          !keys.any(isRecordingWaitsKey) &&
+          !prefs.containsKey(ownerStampPendingKey)) {
         final cleared = prefs.clear();
         _noteAccountBtDevice('uid');
         return cleared;
@@ -2065,7 +2120,7 @@ class SharedPreferencesUtil {
       keep = const {ownerStampPendingKey};
     }
     for (final key in keys.difference(keep)) {
-      if (isRecordingWaitsKey(key)) continue;
+      if (isRecordingWaitsKey(key) || key == _pendantReconnectNudgeLastShownKey) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;

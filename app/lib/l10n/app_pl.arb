@@ -5280,5 +5280,8 @@
     "shopifyClaimFailed": "Nie udało się odebrać Omi Pro. Spróbuj ponownie.",
     "shopifyClaimSuccess": "Omi Pro jest aktywny do {date}.",
     "playRestoreOtherSignInTitle": "Znaleźliśmy Twoje Omi Pro",
-    "playRestoreUnavailableTitle": "Przywracanie nie zostało ukończone"
+    "playRestoreUnavailableTitle": "Przywracanie nie zostało ukończone",
+    "pendantReconnectNudgeTitle": "Twój Omi nie łączył się od 3 dni",
+    "pendantReconnectNudgeBody": "Załóż go i połącz ponownie, aby Omi nadal nagrywał.",
+    "pendantReconnectNudgeAction": "Połącz ponownie"
 }

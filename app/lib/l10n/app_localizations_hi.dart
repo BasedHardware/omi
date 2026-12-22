@@ -17561,4 +17561,13 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'रीस्टोर पूरा नहीं हुआ';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'आपका Omi 3 दिनों से कनेक्ट नहीं हुआ है';
+
+  @override
+  String get pendantReconnectNudgeBody => 'इसे फिर से पहनें और कनेक्ट करें, ताकि Omi रिकॉर्डिंग जारी रख सके।';
+
+  @override
+  String get pendantReconnectNudgeAction => 'फिर से कनेक्ट करें';
 }

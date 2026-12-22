@@ -5245,5 +5245,8 @@
     "shopifyClaimFailed": "No se pudo canjear Omi Pro. Inténtalo de nuevo.",
     "shopifyClaimSuccess": "Omi Pro está activo hasta el {date}.",
     "playRestoreOtherSignInTitle": "Encontramos tu Omi Pro",
-    "playRestoreUnavailableTitle": "La restauración no se completó"
+    "playRestoreUnavailableTitle": "La restauración no se completó",
+    "pendantReconnectNudgeTitle": "Tu Omi lleva 3 días sin conectarse",
+    "pendantReconnectNudgeBody": "Vuelve a ponértelo y conéctalo para que Omi siga grabando.",
+    "pendantReconnectNudgeAction": "Volver a conectar"
 }

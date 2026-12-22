@@ -5245,5 +5245,8 @@
     "shopifyClaimFailed": "Gagal menuntut Omi Pro. Sila cuba lagi.",
     "shopifyClaimSuccess": "Omi Pro aktif sehingga {date}.",
     "playRestoreOtherSignInTitle": "Kami jumpa Omi Pro anda",
-    "playRestoreUnavailableTitle": "Pemulihan tidak selesai"
+    "playRestoreUnavailableTitle": "Pemulihan tidak selesai",
+    "pendantReconnectNudgeTitle": "Omi anda belum bersambung selama 3 hari",
+    "pendantReconnectNudgeBody": "Pakai semula dan sambungkan supaya Omi terus merakam.",
+    "pendantReconnectNudgeAction": "Sambung semula"
 }

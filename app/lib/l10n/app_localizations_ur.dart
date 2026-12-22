@@ -17593,4 +17593,13 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'بحالی مکمل نہیں ہو سکی';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'آپ کا Omi 3 دن سے منسلک نہیں ہوا';
+
+  @override
+  String get pendantReconnectNudgeBody => 'اسے دوبارہ پہنیں اور جوڑیں تاکہ Omi ریکارڈنگ جاری رکھے۔';
+
+  @override
+  String get pendantReconnectNudgeAction => 'دوبارہ جوڑیں';
 }

@@ -5245,5 +5245,8 @@
     "shopifyClaimFailed": "Nepodarilo sa uplatniť Omi Pro. Skúste to prosím znova.",
     "shopifyClaimSuccess": "Omi Pro je aktívny do {date}.",
     "playRestoreOtherSignInTitle": "Našli sme vaše Omi Pro",
-    "playRestoreUnavailableTitle": "Obnovenie nebolo dokončené"
+    "playRestoreUnavailableTitle": "Obnovenie nebolo dokončené",
+    "pendantReconnectNudgeTitle": "Tvoje Omi sa už 3 dni nepripojilo",
+    "pendantReconnectNudgeBody": "Znova si ho nasaď a pripoj, aby Omi ďalej nahrávalo.",
+    "pendantReconnectNudgeAction": "Znova pripojiť"
 }

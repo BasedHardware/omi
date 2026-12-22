@@ -12719,5 +12719,8 @@
     "shopifyClaimFailed": "Hindi ma-claim ang Omi Pro. Subukan ulit.",
     "shopifyClaimSuccess": "Aktibo ang Omi Pro hanggang {date}.",
     "playRestoreOtherSignInTitle": "Nahanap namin ang iyong Omi Pro",
-    "playRestoreUnavailableTitle": "Hindi natapos ang pag-restore"
+    "playRestoreUnavailableTitle": "Hindi natapos ang pag-restore",
+    "pendantReconnectNudgeTitle": "Hindi nakakonekta ang Omi mo sa loob ng 3 araw",
+    "pendantReconnectNudgeBody": "Isuot at ikonekta itong muli para patuloy na makapag-record ang Omi.",
+    "pendantReconnectNudgeAction": "Kumonekta muli"
 }

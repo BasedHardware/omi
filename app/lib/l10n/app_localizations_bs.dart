@@ -17604,4 +17604,13 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Vraćanje nije završeno';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Tvoj Omi nije bio povezan 3 dana';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Ponovo ga stavi i poveži da Omi nastavi snimati.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Poveži ponovo';
 }

@@ -12719,5 +12719,8 @@
     "shopifyClaimFailed": "Omi Pro ni bilo mogoče uveljaviti. Prosimo, poskusite ponovno.",
     "shopifyClaimSuccess": "Omi Pro je aktiven do {date}.",
     "playRestoreOtherSignInTitle": "Našli smo vaš Omi Pro",
-    "playRestoreUnavailableTitle": "Obnovitev ni bila dokončana"
+    "playRestoreUnavailableTitle": "Obnovitev ni bila dokončana",
+    "pendantReconnectNudgeTitle": "Tvoj Omi se ni povezal že 3 dni",
+    "pendantReconnectNudgeBody": "Znova si ga nadeni in poveži, da bo Omi še naprej snemal.",
+    "pendantReconnectNudgeAction": "Znova poveži"
 }

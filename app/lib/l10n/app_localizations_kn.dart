@@ -17636,4 +17636,13 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'ಮರುಸ್ಥಾಪನೆ ಪೂರ್ಣಗೊಂಡಿಲ್ಲ';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'ನಿಮ್ಮ Omi 3 ದಿನಗಳಿಂದ ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Omi ರೆಕಾರ್ಡಿಂಗ್ ಮುಂದುವರಿಸಲು ಅದನ್ನು ಮತ್ತೆ ಧರಿಸಿ ಮತ್ತು ಸಂಪರ್ಕಿಸಿ.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'ಮತ್ತೆ ಸಂಪರ್ಕಿಸಿ';
 }

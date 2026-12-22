@@ -17616,4 +17616,13 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Аднаўленне не завяршылася';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Ваша Omi не падключалася 3 дні';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Надзеньце яе зноў і падключыце, каб Omi працягвала запісваць.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Падключыць зноў';
 }

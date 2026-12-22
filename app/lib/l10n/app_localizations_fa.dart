@@ -17572,4 +17572,13 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'بازیابی کامل نشد';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'دستگاه Omi شما ۳ روز است که متصل نشده';
+
+  @override
+  String get pendantReconnectNudgeBody => 'آن را دوباره بپوشید و وصل کنید تا Omi به ضبط ادامه دهد.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'اتصال دوباره';
 }

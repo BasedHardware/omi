@@ -5245,5 +5245,8 @@
     "shopifyClaimFailed": "No s'ha pogut obtenir Omi Pro. Torneu-ho a provar.",
     "shopifyClaimSuccess": "Omi Pro està actiu fins al {date}.",
     "playRestoreOtherSignInTitle": "Hem trobat el vostre Omi Pro",
-    "playRestoreUnavailableTitle": "La restauració no s'ha completat"
+    "playRestoreUnavailableTitle": "La restauració no s'ha completat",
+    "pendantReconnectNudgeTitle": "El teu Omi fa 3 dies que no es connecta",
+    "pendantReconnectNudgeBody": "Torna-te'l a posar i connecta'l perquè Omi continuï gravant.",
+    "pendantReconnectNudgeAction": "Torna a connectar"
 }

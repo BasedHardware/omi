@@ -5245,5 +5245,8 @@
     "shopifyClaimFailed": "Det gick inte att aktivera Omi Pro. Försök igen.",
     "shopifyClaimSuccess": "Omi Pro är aktivt till {date}.",
     "playRestoreOtherSignInTitle": "Vi hittade ditt Omi Pro",
-    "playRestoreUnavailableTitle": "Återställningen slutfördes inte"
+    "playRestoreUnavailableTitle": "Återställningen slutfördes inte",
+    "pendantReconnectNudgeTitle": "Din Omi har inte varit ansluten på 3 dagar",
+    "pendantReconnectNudgeBody": "Ta på dig den igen och återanslut så att Omi fortsätter spela in.",
+    "pendantReconnectNudgeAction": "Återanslut"
 }

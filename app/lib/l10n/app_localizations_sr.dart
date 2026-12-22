@@ -17586,4 +17586,13 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Обнављање није завршено';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Твој Omi није био повезан 3 дана';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Поново га стави и повежи да Omi настави са снимањем.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Повежи поново';
 }

@@ -5245,5 +5245,8 @@
     "shopifyClaimFailed": "Omi Pro aktiveerimine ebaõnnestus. Palun proovige uuesti.",
     "shopifyClaimSuccess": "Omi Pro kehtib kuni {date}.",
     "playRestoreOtherSignInTitle": "Leidsime teie Omi Pro",
-    "playRestoreUnavailableTitle": "Taastamine ei lõppenud"
+    "playRestoreUnavailableTitle": "Taastamine ei lõppenud",
+    "pendantReconnectNudgeTitle": "Sinu Omi pole 3 päeva ühendust loonud",
+    "pendantReconnectNudgeBody": "Pane see uuesti külge ja ühenda, et Omi saaks salvestamist jätkata.",
+    "pendantReconnectNudgeAction": "Ühenda uuesti"
 }

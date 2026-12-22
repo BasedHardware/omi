@@ -17595,4 +17595,13 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Geri yükleme tamamlanmadı';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Omi cihazın 3 gündür bağlanmadı';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Omi\'nin kayda devam etmesi için cihazını yeniden tak ve bağla.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Yeniden bağlan';
 }

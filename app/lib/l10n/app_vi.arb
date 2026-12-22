@@ -5245,5 +5245,8 @@
     "shopifyClaimFailed": "Không thể nhận Omi Pro. Vui lòng thử lại.",
     "shopifyClaimSuccess": "Omi Pro có hiệu lực đến {date}.",
     "playRestoreOtherSignInTitle": "Chúng tôi đã tìm thấy Omi Pro của bạn",
-    "playRestoreUnavailableTitle": "Khôi phục chưa hoàn tất"
+    "playRestoreUnavailableTitle": "Khôi phục chưa hoàn tất",
+    "pendantReconnectNudgeTitle": "Omi của bạn đã 3 ngày không kết nối",
+    "pendantReconnectNudgeBody": "Đeo lại và kết nối để Omi tiếp tục ghi âm.",
+    "pendantReconnectNudgeAction": "Kết nối lại"
 }

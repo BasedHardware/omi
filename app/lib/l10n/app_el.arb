@@ -5245,5 +5245,8 @@
     "shopifyClaimFailed": "Δεν ήταν δυνατή η εξαργύρωση του Omi Pro. Παρακαλώ δοκιμάστε ξανά.",
     "shopifyClaimSuccess": "Το Omi Pro είναι ενεργό έως {date}.",
     "playRestoreOtherSignInTitle": "Βρήκαμε το Omi Pro σας",
-    "playRestoreUnavailableTitle": "Η επαναφορά δεν ολοκληρώθηκε"
+    "playRestoreUnavailableTitle": "Η επαναφορά δεν ολοκληρώθηκε",
+    "pendantReconnectNudgeTitle": "Το Omi σου δεν έχει συνδεθεί εδώ και 3 ημέρες",
+    "pendantReconnectNudgeBody": "Φόρεσέ το ξανά και σύνδεσέ το, ώστε το Omi να συνεχίσει την καταγραφή.",
+    "pendantReconnectNudgeAction": "Επανασύνδεση"
 }

@@ -12719,5 +12719,8 @@
     "shopifyClaimFailed": "Omi Pro حاصل نہیں ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔",
     "shopifyClaimSuccess": "Omi Pro {date} تک فعال ہے۔",
     "playRestoreOtherSignInTitle": "ہمیں آپ کا Omi Pro مل گیا",
-    "playRestoreUnavailableTitle": "بحالی مکمل نہیں ہو سکی"
+    "playRestoreUnavailableTitle": "بحالی مکمل نہیں ہو سکی",
+    "pendantReconnectNudgeTitle": "آپ کا Omi 3 دن سے منسلک نہیں ہوا",
+    "pendantReconnectNudgeBody": "اسے دوبارہ پہنیں اور جوڑیں تاکہ Omi ریکارڈنگ جاری رکھے۔",
+    "pendantReconnectNudgeAction": "دوبارہ جوڑیں"
 }

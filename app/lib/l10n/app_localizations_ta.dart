@@ -17726,4 +17726,13 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'மீட்டமைப்பு முடிக்கப்படவில்லை';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'உங்கள் Omi 3 நாட்களாக இணைக்கப்படவில்லை';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Omi தொடர்ந்து பதிவுசெய்ய, அதை மீண்டும் அணிந்து இணைக்கவும்.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'மீண்டும் இணைக்கவும்';
 }

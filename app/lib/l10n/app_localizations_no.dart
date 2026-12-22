@@ -17577,4 +17577,13 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Gjenopprettingen ble ikke fullført';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Omi-en din har ikke vært tilkoblet på 3 dager';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Ta den på igjen og koble til, så Omi kan fortsette å ta opp.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Koble til på nytt';
 }

@@ -21871,5 +21871,17 @@
     "playRestoreUnavailableTitle": "Restore didn’t finish",
     "@playRestoreUnavailableTitle": {
         "description": "Title of the Android Plans sheet screen shown after Restore could not verify a Google Play purchase. The body below says to try again or contact support."
+    },
+    "pendantReconnectNudgeTitle": "Your Omi hasn't connected in 3 days",
+    "@pendantReconnectNudgeTitle": {
+        "description": "Title of a Home reminder after three days without a pendant connection."
+    },
+    "pendantReconnectNudgeBody": "Put it back on and reconnect so Omi keeps capturing.",
+    "@pendantReconnectNudgeBody": {
+        "description": "Home reminder to wear and reconnect the Omi pendant so it can keep recording."
+    },
+    "pendantReconnectNudgeAction": "Reconnect",
+    "@pendantReconnectNudgeAction": {
+        "description": "Button that opens device settings to reconnect the Omi pendant."
     }
 }

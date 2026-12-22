@@ -17642,4 +17642,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'A visszaállítás nem fejeződött be';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Az Omi 3 napja nem kapcsolódott';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Vedd fel újra, és csatlakoztasd, hogy az Omi folytassa a rögzítést.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Újracsatlakozás';
 }

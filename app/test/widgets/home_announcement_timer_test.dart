@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart' show User, UserMetadata;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,10 @@ import 'package:nested/nested.dart';
 import 'package:provider/provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'package:omi/app_globals.dart';
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -34,15 +39,89 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
-import 'package:omi/ui/prompts/prompt_queue.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
 
 import '../../integration_test/journeys/support/hermetic_boot.dart';
+import '../helpers/render_shells.dart';
 import '../support/crashlytics_recorder.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('pendant reconnect on HomePage', () {
+    setUpAll(loadFonts);
+    for (final brightness in Brightness.values) {
+      testWidgets('treatment ${brightness.name}', (tester) async {
+        _stubPlugins();
+        await installCrashlyticsRecorder();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        tester.view.physicalSize = defaultRenderViewport;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final palette = OmiColors.active;
+        OmiColors.active = OmiColors.forBrightness(brightness);
+        addTearDown(() => OmiColors.active = palette);
+        AnalyticsManager.resetForTesting();
+        addTearDown(AnalyticsManager.resetForTesting);
+        PromptQueue.instance.reset();
+        addTearDown(PromptQueue.instance.reset);
+        const uid = 'fixture-1';
+        PackageInfo.setMockInitialValues(
+            appName: 'Omi', packageName: 'com.omi.test', version: '1', buildNumber: '1', buildSignature: '');
+        await tester.runAsync(() async {
+          await JourneyHermeticBoot.start(uid: uid, extraPrefs: {
+            'onboardingCompleted': true,
+            'aiConsentGiven': true,
+            'pairedDeviceIds:$uid': [sampleRenderPendant.id],
+          });
+          try {
+            await ServiceManager.init();
+          } catch (_) {}
+        });
+        addTearDown(JourneyHermeticBoot.stop);
+        final prefs = SharedPreferencesUtil()..btDevice = sampleRenderPendant;
+        prefs.recordPendantLink(sampleRenderPendant, disconnectedAt: DateTime.now().subtract(const Duration(days: 4)));
+        final analytics = _NudgeAnalytics();
+        AnalyticsManager.configure(analytics);
+        AnalyticsManager().bindIdentity(uid);
+        await AnalyticsManager.init();
+        const boundary = ValueKey('home_nudge_render');
+        await JourneyHermeticBoot.pumpPage(tester,
+            page: const HomePage(),
+            providers: [
+              ..._homeProviders(),
+              ChangeNotifierProvider(
+                  create: (_) => AuthenticationProvider(initializeListeners: false)..user = _NudgeUser()),
+              ChangeNotifierProvider<ConversationProvider>(create: (_) => seededHomeConversationProvider()),
+            ],
+            appBuilder: (page) => RepaintBoundary(
+                key: boundary,
+                child: MaterialApp(
+                  navigatorKey: globalNavigatorKey,
+                  debugShowCheckedModeBanner: false,
+                  localizationsDelegates: AppLocalizations.localizationsDelegates,
+                  supportedLocales: const [Locale('en')],
+                  theme: renderEvidenceTheme(brightness: brightness),
+                  home: page,
+                )));
+        await settleRenderFrames(tester);
+        expect(find.byKey(const ValueKey('pendant_reconnect_nudge')), findsOneWidget);
+        await captureRenderFrame(tester, 'home-${brightness.name}', boundaryKey: boundary);
+        AnalyticsManager().deviceConnected(sampleRenderPendant);
+        await AnalyticsManager.flushPending(force: true);
+        final eligible = analytics.events['Pendant Reconnect Nudge Eligible']!;
+        final connection = analytics.events['Device Connected']!;
+        expect(eligible['arm'], 'treatment');
+        expect(connection['type'], 'omi');
+        final start = DateTime.parse(eligible['occurred_at'] as String);
+        final end = DateTime.parse(connection['occurred_at'] as String);
+        expect(start.isUtc && end.isUtc && !end.isBefore(start), isTrue);
+        expect(analytics.events['Pendant Reconnect Nudge Shown']!['event_id'], isNotEmpty);
+        await _disposeHomePage(tester);
+      });
+    }
+  });
 
   testWidgets('HomePage announcement delay is cancelled on dispose', (tester) async {
     await _pumpHomePage(tester);
@@ -386,4 +465,45 @@ void _stubPlugins() {
     const EventChannel('com.omi/phone_calls/events'),
     MockStreamHandler.inline(onListen: (args, sink) {}, onCancel: (args) {}),
   );
+}
+
+class _NudgeUser extends Fake implements User {
+  @override
+  String get uid => 'fixture-1';
+  @override
+  bool get isAnonymous => false;
+  @override
+  UserMetadata get metadata => UserMetadata(1700000000000, null);
+  @override
+  String get displayName => 'Taylor';
+  @override
+  String get email => 'taylor@example.test';
+}
+
+class _NudgeAnalytics extends _SurveyAnalytics
+    implements AnalyticsFeatureFlagAdapter, AnalyticsBooleanFlagAdapter, AnalyticsDeliveryAdapter {
+  final events = <String, Map<String, Object>>{};
+
+  @override
+  Future<void> deliver({required String eventName, required Map<String, Object> properties}) async {
+    events[eventName] = properties;
+  }
+
+  @override
+  Future<bool> reloadFeatureFlags() async => true;
+
+  @override
+  bool isBooleanFeatureEnabledCached(String key) => key == 'pendant-reconnect-nudge';
+
+  @override
+  Future<bool> isBooleanFeatureEnabled(String key) async => isBooleanFeatureEnabledCached(key);
+
+  @override
+  Future<bool> isFeatureEnabled(String key) async => false;
+
+  @override
+  Future<String?> getFeatureFlagVariant(String key) async => null;
+
+  @override
+  Future<Object?> getFeatureFlagPayload(String key) async => null;
 }

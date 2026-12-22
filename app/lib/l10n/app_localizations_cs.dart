@@ -17573,4 +17573,13 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Obnovení nebylo dokončeno';
+
+  @override
+  String get pendantReconnectNudgeTitle => 'Tvoje Omi se už 3 dny nepřipojilo';
+
+  @override
+  String get pendantReconnectNudgeBody => 'Znovu si ho nasaď a připoj, aby Omi dál nahrávalo.';
+
+  @override
+  String get pendantReconnectNudgeAction => 'Znovu připojit';
 }

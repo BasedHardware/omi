@@ -12719,5 +12719,8 @@
     "shopifyClaimFailed": "دریافت Omi Pro انجام نشد. لطفاً دوباره تلاش کنید.",
     "shopifyClaimSuccess": "Omi Pro تا {date} فعال است.",
     "playRestoreOtherSignInTitle": "Omi Pro شما را پیدا کردیم",
-    "playRestoreUnavailableTitle": "بازیابی کامل نشد"
+    "playRestoreUnavailableTitle": "بازیابی کامل نشد",
+    "pendantReconnectNudgeTitle": "دستگاه Omi شما ۳ روز است که متصل نشده",
+    "pendantReconnectNudgeBody": "آن را دوباره بپوشید و وصل کنید تا Omi به ضبط ادامه دهد.",
+    "pendantReconnectNudgeAction": "اتصال دوباره"
 }
