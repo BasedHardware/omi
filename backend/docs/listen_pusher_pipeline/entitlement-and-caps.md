@@ -391,4 +391,3 @@ a day for plan saves and the review together; past that the audio waits for a la
 `event=go_cover_review` totals per group. `BATCH_GO_COVER_RELEASE_GROUPS` limits it to named groups
 (`billed`, `prepaid`, `granted`, `metered_plan`, `support_credit`, `marketplace_reviewer`,
 `trial_charge_declined`).
-
