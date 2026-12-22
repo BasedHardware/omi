@@ -24,7 +24,7 @@ func TestSessionNativeBounds(t *testing.T) {
 		{"earlier start", 99, 101, 102, true, "batch_live_v1", "", false},
 		{"unknown finish", 101, 103, 0, true, "batch_live_v1", "", false},
 		{"open", 101, 103, 102, false, "batch_live_v1", "", true},
-		{"open earlier start", 99, 101, 102, false, "batch_live_v1", "", false},
+		{"open earlier start", 99, 101, 102, false, "batch_live_v1", "", true},
 		{"ordinary", 99, 103, 102, true, "", session.ExternalUpload, true},
 		{"wal", 99, 103, 102, true, "batch_live_v1", session.WAL, true},
 	} {
@@ -133,5 +133,29 @@ func TestSessionNativeAssignment(t *testing.T) {
 				t.Fatalf("recover after deletion: %v", err)
 			}
 		})
+	}
+}
+
+func TestSessionOverflowRejectsProtectionDowngrade(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	user := db.Raw.Collection("users").Doc(testSessionOwner)
+	if _, err := user.Set(ctx, map[string]any{"data_protection_level": "standard"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := user.Collection("conversations").Doc("native").Set(ctx, map[string]any{
+		"record_lane_owner": "batch_live_v1", "record_audio_closed": true,
+		"started_at": partTime(100), "finished_at": partTime(102), "data_protection_level": "enhanced",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writer := testSessionWriter(t, db, map[string]int{})
+	row := session.Session{UID: testSessionOwner, ID: "sync", Kind: session.ExternalUpload, CaptureStart: 101, CaptureEnd: 103}
+	row.Metadata.ConversationID = "native"
+	if _, err := writer.Initialize(ctx, queuetest.Admitting(t, testSessionOwner), row); !errors.Is(err, ErrPrivacy) {
+		t.Fatalf("privacy: %v", err)
+	}
+	if db.Exists(t, "users/"+testSessionOwner+"/conversations/sync") {
+		t.Fatal("created weaker placeholder")
 	}
 }

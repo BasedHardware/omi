@@ -183,7 +183,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return
 	}
 	details.AcceptBy = proof.expires
-	input, spans, reason, detail := s.admissionChunks(wire.Chunks, proof.funding)
+	input, spans, reason, detail := s.admissionChunks(uid, details.Kind, wire.Chunks, proof.funding)
 	if reason != "" {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, reason, detail)
 		return
@@ -286,7 +286,7 @@ func (s sessionHTTP) recordIntake(err error) {
 // admissionChunks stamps every chunk with the proof's funding. Funding in the
 // unsigned body is refused, so a caller cannot widen an exemption it was not
 // signed for. A retry of an admitted chunk keeps its first funding decision.
-func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string, string) {
+func (s sessionHTTP) admissionChunks(uid string, kind session.Kind, chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string, string) {
 	input := make([]session.Audio, len(chunks))
 	spans := make([]sessionprivacy.Capture, len(chunks))
 	for i, c := range chunks {
@@ -322,6 +322,11 @@ func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire, funding session.
 		spans[i] = sessionprivacy.Capture{Start: c.Capture, End: c.Capture + duration}
 		if !c.Meta.UntrustedCapture {
 			spans[i].Target = c.Meta.ConversationID
+		}
+		// Fence an exact named replay against its standalone ID before staging.
+		if kind == session.ExternalUpload && spans[i].Target != "" {
+			key := session.Key(uid, c.Capture, sha256.Sum256(c.Bytes))
+			spans = append(spans, sessionprivacy.Capture{Target: key.SessionID()})
 		}
 	}
 	return input, spans, "", ""

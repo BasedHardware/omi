@@ -11,23 +11,14 @@ processing placeholder.
 fence and measured operations. `TestSessionLiveReplaceKeepsTextAndSpeakerEdits`
 verifies replacement against an edited live row on the emulator.
 
-For a new external upload, both the explicit conversation and the device
-lookup must pass `rules.BatchTargetContains`. A native batch recording has a
-fixed start and a fixed end once closed. An out-of-bounds session gets its
+For a new external upload matching a closed native recording, both named
+and device lookups apply `rules.BatchTargetContains`. An overflow gets its
 own processing placeholder with the full range. `TestSessionNativeBounds`
 and `TestSessionNativeAssignment` cover selection, publication and replay.
-Before the first publication, `Flush` rechecks the full interval in its
-transaction. If the recording closed or more chunks arrived, an overflow
-leaves SQL dirty and switches back to witnessed recovery. Firestore moves
-the unpublished binding and creates its locked or unlocked placeholder in
-one transaction. A retry finds that same row. Missing or deleted bindings
-stay deleted. The SQL row lock spans recovery. Only the publication
-destination changes. Device matches keep their empty admission key,
-so an adjacent upload still finds the session or its deletion marker.
-See `TestSessionClosesDuringRecognition` in workerd.
-
-External intake must stay off until growth **after** a published revision
-can be routed without repeating words, metering, or a summary.
+`TestSessionOverflowRejectsProtectionDowngrade` covers enhanced protection.
+Keep external Go intake off. Closure during recognition and later growth
+bypass initial selection. Named uploads can still block native admission
+with HTTP 422 (`bind_kind`). Existing rows remain unchanged.
 
 ## Provisional-record replacement
 

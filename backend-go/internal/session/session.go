@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 )
@@ -24,6 +25,9 @@ func Key(uid string, captureStart float64, content [sha256.Size]byte) Idempotenc
 	h.Write(content[:])
 	return IdempotencyKey(hex.EncodeToString(h.Sum(nil)))
 }
+
+// SessionID is the standalone ID when this chunk starts a session.
+func (k IdempotencyKey) SessionID() string { return "bss_" + string(k) }
 
 // UploadID derives the public upload handle for the chunk key.
 func (k IdempotencyKey) UploadID() string { return "bp_go_" + string(k) }
@@ -161,11 +165,10 @@ var (
 	ErrAbsent = errors.New("session: row absent")
 	// ErrLease indicates a missing or superseded compute reservation.
 	ErrLease = errors.New("session: reservation absent or superseded")
-	// ErrRebind requests recovery of an unpublished external binding. No
-	// revision has been written to the original conversation.
-	ErrRebind = errors.New("session: provisional binding outside native capture")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
+	// ErrMissingBinding distinguishes an absent recovery witness from a revoked journal or owner.
+	ErrMissingBinding = fmt.Errorf("session: missing initialization binding: %w", ErrDeleted)
 )
 
 // CaptureGap bounds the gap between chunks in one session.

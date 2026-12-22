@@ -8,7 +8,7 @@ import (
 )
 
 func TestPublicationPageMatchesReplayEligibility(t *testing.T) {
-	if !strings.Contains(publicationRebindSchema, publicationEligibility) {
+	if !strings.Contains(publicationParkedSchema, publicationEligibility) {
 		t.Fatal("workerd's eligibility predicate diverged from the replay function")
 	}
 	s := openTestStore(t)
@@ -167,63 +167,4 @@ func TestPublicationSkipsParkedCompute(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("free/mixed", "free/results", "free/reserved", "free/gpu", "gated/byok", "free/released", "free/placeholder")
-}
-
-func TestPublicationRebindMigrationRollback(t *testing.T) {
-	s := openTestStore(t)
-	ctx := t.Context()
-	if err := s.Ready(ctx); err != nil {
-		t.Fatal(err)
-	}
-	for _, old := range []string{publicationParkedSchema, purgeSchema} {
-		if _, err := s.pool.Exec(ctx, old); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Ready(ctx); err == nil || !strings.Contains(err.Error(), "publication fence") {
-			t.Fatalf("accepted rollback without the rebind fence: %v", err)
-		}
-		if err := s.Migrate(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Ready(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func TestStandalonePurgeOnlyAliasesUnacknowledgedExternalMove(t *testing.T) {
-	s := openTestStore(t)
-	ctx := t.Context()
-	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO queue_tenants(uid) VALUES ('owner');
-		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,live,
-		    kind,revision,flushed,dirty_since,first_flush_started_at)
-		VALUES ('owner','published','a',1,2,true,'external_upload',2,1,now(),now()),
-		       ('owner','native','b',1,2,true,'native_record',1,0,now(),now()),
-		       ('owner','unattempted','c',1,2,true,'external_upload',1,0,now(),NULL),
-		       ('owner','other','d',1,2,false,'external_upload',1,0,now(),now());
-		INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions`); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().Add(time.Hour)
-	if page, _, err := s.PublicationPage(ctx, now, PublicationCursor{}); err != nil || len(page) != 4 {
-		t.Fatalf("worker returned %d: %v", len(page), err)
-	}
-	targets, err := s.PublicationTargets(ctx, now, 10)
-	if err != nil || len(targets) != 4 {
-		t.Fatalf("replay returned %d: %v", len(targets), err)
-	}
-	for _, target := range targets {
-		if refused, err := s.PublicationRefused(ctx, target.UID, target.ID); err != nil || refused {
-			t.Fatalf("refused %s: %v", target.ID, err)
-		}
-	}
-	for range 8 {
-		if worked, err := s.Purge(ctx, nil, nil); err != nil || !worked {
-			t.Fatalf("purge: %t %v", worked, err)
-		}
-	}
-	if kept, err := s.PublicationTargets(ctx, now, 10); err != nil || len(kept) != 4 {
-		t.Fatalf("unrelated sessions lost: %v %v", kept, err)
-	}
 }

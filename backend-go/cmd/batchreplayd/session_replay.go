@@ -53,7 +53,7 @@ func openSessionReplay(ctx context.Context, k *replayDatabase, corpus batchstub.
 		erased: make(map[string]bool),
 		claims: make(map[string]replayClaim), paused: make(map[string]bool),
 	}
-	r.privacy.DiscardRebind = batchconv.SessionWriter{Docs: k.docs}.RebindCleanup(k.queue)
+	r.privacy.DiscardProvisional = batchconv.SessionWriter{Docs: k.docs}.ProvisionalCleanup(k.queue)
 	r.attempts = r.SessionMaxAttempts()
 	if r.attempts <= 0 {
 		r.attempts = sessionstore.DefaultMaxAttempts

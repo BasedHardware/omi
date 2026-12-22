@@ -82,7 +82,7 @@ func TestAPIDGrantContract(t *testing.T) {
 	// These SQL functions run with the caller's privileges.
 	for _, path := range []string{
 		"../../internal/queue/migrations/002_tenant_admission.sql",
-		adapters + "sessionprivacy/migrations/008_publication_rebind.sql",
+		adapters + "sessionprivacy/migrations/007_publication_parked.sql",
 	} {
 		check(path, read(path), false)
 	}

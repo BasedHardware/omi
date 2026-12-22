@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
@@ -210,6 +211,14 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 	return relativeConversation(matches[0].Path), matches[0].Fields, nil
 }
 
+func outsideNative(doc map[string]any, row session.Session) bool {
+	kind, _ := row.Kind.Normalize()
+	return kind == session.ExternalUpload && truthy(doc["record_audio_closed"]) &&
+		!rules.BatchTargetContains(doc, rules.AssignmentRow{
+			"started_at": partTime(row.CaptureStart), "finished_at": partTime(row.CaptureEnd),
+		})
+}
+
 func liveOverlap(doc map[string]any, row session.Session) bool {
 	if truthy(doc["deleted"]) || truthy(doc["uses_custom_stt"]) || truthy(doc[sessionBinding]) {
 		return false
@@ -217,6 +226,45 @@ func liveOverlap(doc map[string]any, row session.Session) bool {
 	from, to := partTime(row.CaptureStart), partTime(row.CaptureEnd)
 	start, finish := value[time.Time](doc, "started_at"), value[time.Time](doc, "finished_at")
 	return !start.IsZero() && !start.After(to) && (finish.IsZero() || !finish.Before(from))
+}
+
+func relativeConversation(path string) string {
+	_, id, _ := strings.Cut(path, "/conversations/")
+	return id
+}
+
+// Recover only rebinds a witnessed row after an ambiguous initialization. An
+// absent row may have been deleted after a successful create, so it is final.
+func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row session.Session) (session.Conversation, error) {
+	if err := a.Err(); err != nil {
+		return session.Conversation{}, err
+	}
+	if a.Tenant() != row.UID {
+		return session.Conversation{}, docstore.ErrOwnerMismatch
+	}
+	user, err := docstore.Doc("users", row.UID)
+	if err != nil {
+		return session.Conversation{}, err
+	}
+	var target session.Conversation
+	err = s.tx(ctx, a, "initialize_recover", func(tx *docstore.Tx) error {
+		if fenceErr := s.journal(tx, row, "initialize_recover"); fenceErr != nil {
+			return fenceErr
+		}
+		query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", "data_protection_level"},
+			Filters: []docstore.Filter{{Field: sessionBinding, Operator: "==", Value: row.ID}}}
+		rows, queryErr := s.scan(tx, "initialize_recover", user, query)
+		if queryErr != nil {
+			return queryErr
+		}
+		if len(rows) == 0 || truthy(rows[0].Fields["deleted"]) {
+			return session.ErrMissingBinding
+		}
+		id := relativeConversation(rows[0].Path)
+		target = session.Conversation{ID: id, Live: id != row.ID, Protection: value[string](rows[0].Fields, "data_protection_level")}
+		return nil
+	})
+	return target, err
 }
 
 // Flush publishes a session revision while the selected conversation still exists.
@@ -254,11 +302,11 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 		if readErr != nil {
 			return readErr
 		}
-		if !found {
+		if !found || truthy(stored["deleted"]) || value[string](stored, sessionBinding) != row.ID {
 			return session.ErrDeleted
 		}
-		if skip, checkErr := checkSessionWrite(row, stored); skip {
-			return checkErr
+		if value[int64](stored, "sync_batch_session_revision") >= row.Revision {
+			return nil
 		}
 		fields, readErr := s.sessionFields(row, spans, stored, added)
 		if readErr != nil {
@@ -402,35 +450,4 @@ func sessionSpans(row session.Session, chunks []session.Chunk) ([]rules.SessionS
 		spans = append(spans, rules.SessionSpan{Start: c.CaptureStart, End: c.CaptureEnd, Scope: "final:batch:" + string(c.Key), Incoming: incoming})
 	}
 	return spans, nil
-}
-
-// DiscardEmpty removes only this session's untouched generated placeholder.
-// A live row or a user edit survives an empty recognition result.
-func (s SessionWriter) DiscardEmpty(ctx context.Context, a queue.Admitting, row session.Session) error {
-	if err := a.Err(); err != nil {
-		return err
-	}
-	if a.Tenant() != row.UID {
-		return docstore.ErrOwnerMismatch
-	}
-	ref, err := docstore.Doc("users", row.UID, "conversations", row.ConversationID)
-	if err != nil {
-		return err
-	}
-	const path = "discard_empty"
-	return s.tx(ctx, a, path, func(tx *docstore.Tx) error {
-		var fields map[string]any
-		found, err := s.read(tx, path, ref, &fields)
-		if err != nil {
-			return err
-		}
-		if !found || truthy(fields["deleted"]) || fields[sessionBinding] != row.ID {
-			return session.ErrDeleted
-		}
-		s.count(path, "write", 1)
-		if row.Live || truthy(fields["has_content"]) || truthy(fields["has_transcript_corrections"]) || fields["status"] != "processing" {
-			return tx.Update(ref, map[string]any{sessionBinding: nil})
-		}
-		return tx.Delete(ref)
-	})
 }

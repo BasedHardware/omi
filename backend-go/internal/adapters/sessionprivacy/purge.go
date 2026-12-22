@@ -152,7 +152,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 		return nil
 	}
 	if conversation != "" {
-		if err = s.discardRebind(ctx, tx, uid, conversation); err != nil {
+		if err = s.discardProvisional(ctx, tx, uid, conversation); err != nil {
 			*cleanupErr = err
 			return retryPurge(ctx, tx, uid, conversation)
 		}
@@ -160,30 +160,37 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	return finishPurge(ctx, tx, uid, conversation)
 }
 
-// The original (uid, conversation_id) is unique. The session stays fenced
-// across retries, including a lost reply from Firestore cleanup itself.
-func (s Store) discardRebind(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
-	var id string
-	err := tx.QueryRow(ctx, `SELECT session_id FROM sessions s WHERE uid=$1 AND conversation_id=$2
-        AND session_id<>$2 AND deleted_at IS NOT NULL AND `+pendingRebind, uid, conversation).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
+// Initialize may have created a standalone document without acknowledging it
+// in SQL. Several journal generations can name the same recording. Retain
+// their fenced session rows until every cleanup has been acknowledged.
+func (s Store) discardProvisional(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	rows, err := tx.Query(ctx, `SELECT session_id FROM sessions
+        WHERE uid=$1 AND target_conversation_id=$2 AND session_id<>$2
+          AND kind='external_upload' AND conversation_id IS NULL
+          AND initialize_started_at IS NOT NULL AND deleted_at IS NOT NULL
+        ORDER BY session_id`, uid, conversation)
 	if err != nil {
 		return err
 	}
-	if s.DiscardRebind == nil {
-		return errors.New("missing session placeholder cleanup")
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
 	}
-	return s.DiscardRebind(ctx, uid, id)
+	for _, id := range ids {
+		if s.DiscardProvisional == nil {
+			return errors.New("missing session placeholder cleanup")
+		}
+		if err := s.DiscardProvisional(ctx, uid, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-const matchesPurge = `uid=$1 AND ($2='' OR conversation_id=$2
-    OR (conversation_id IS NULL AND (session_id=$2 OR target_conversation_id=$2))
-    OR (session_id=$2 AND ` + pendingRebind + `))`
+const matchesPurge = "uid=$1 AND ($2='' OR conversation_id=$2 OR (conversation_id IS NULL AND (session_id=$2 OR target_conversation_id=$2)))"
 
 func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
-	if _, err := tx.Exec(ctx, "UPDATE sessions s SET deleted_at=clock_timestamp() WHERE deleted_at IS NULL AND "+matchesPurge, uid, conversation); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE deleted_at IS NULL AND "+matchesPurge, uid, conversation); err != nil {
 		return err
 	}
 	// Existing external workers may still be returning results. Allow their
@@ -193,8 +200,8 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 			SELECT LEAST(COALESCE(max(c.lease_until),clock_timestamp()),clock_timestamp()+interval '15 minutes')
 			FROM session_chunks c JOIN sessions s USING (uid,session_id)
 			WHERE s.`+matchesPurge+`),clock_timestamp())),
-		capture_start_s=CASE WHEN $2<>'' THEN (SELECT min(capture_start_s) FROM sessions s WHERE `+matchesPurge+`) END,
-		capture_end_s=CASE WHEN $2<>'' THEN (SELECT max(capture_end_s) FROM sessions s WHERE `+matchesPurge+`) END
+		capture_start_s=CASE WHEN $2<>'' THEN (SELECT min(capture_start_s) FROM sessions WHERE `+matchesPurge+`) END,
+		capture_end_s=CASE WHEN $2<>'' THEN (SELECT max(capture_end_s) FROM sessions WHERE `+matchesPurge+`) END
 		WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 	if err != nil || conversation == "" {
 		return err
@@ -275,7 +282,7 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 }
 
 func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
-	if _, err := tx.Exec(ctx, "DELETE FROM sessions s WHERE "+matchesPurge, uid, conversation); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE "+matchesPurge, uid, conversation); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM session_record_retention WHERE uid=$1 AND ($2='' OR conversation_id=$2)`, uid, conversation); err != nil {

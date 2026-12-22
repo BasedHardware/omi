@@ -1,26 +1,24 @@
-# Keep out-of-bounds Sync sessions separate from native recordings
+# Keep new Sync uploads within closed native recording bounds
 
 During [Sync assignment](../sync-and-recovery.md#sync-overlap-visibility-and-revision-fenced-finalization),
-a Go external upload could move a closed recording's finish past the native
-audio and block Record admission. Initial target selection now applies the
-existing batch containment rule for named and device-matched conversations.
-An unmatched session follows the normal standalone path with its full span.
+a Go external upload could extend a closed native recording past its audio.
+At initialization, a named or device match to a closed recording must now
+contain the full capture interval. Overflow gets a standalone conversation
+with its full span and the original lock and protection safeguards.
 
-If a recording closes during recognition, the first publication rechecks
-the entire session. On overflow it leaves the revision pending and retains
-the original purge target. The next worker uses the existing recovery query,
-bounded to two matches to reject ambiguity. A single provisional binding
-can move to a new placeholder atomically. A retry after a lost response
-finds the placeholder. The SQL destination switches under the session
-lock after recovery. The admission key stays unchanged so nearby uploads
-still find a device session or its deletion marker. A successful flush
-is still required for receipt publication.
+A lost initialization reply can leave SQL without a conversation ID.
+Purging the named recording retires every matching untouched placeholder
+before removing the session rows. Cleanup detaches edited documents and
+retries unconfirmed writes. If the standalone disappears before recovery,
+the worker requests verification of the generated ID only. Exact replay of
+the initiating chunk checks that ID before staging.
 
-Keep external Go intake off. This does not repair existing rows or route
-growth after a successful publication. Before rollback, drain pending
-rebindings. Reverting restores the overlap-only rule and removes the
-first-publication check. No new flag or schema migration.
+Keep external Go intake off. Closure during recognition and later growth of
+a bound session can still extend the native finish. A named upload keeps
+its original admission key, so later native Record admission can still
+return HTTP 422 (`bind_kind`). No historical repair, migration or traffic
+change. Reverting restores overlap-only selection and removes this cleanup.
 
-See [the boundary and publication tests](../../../../backend-go/internal/adapters/batchconv/session_bounds_test.go).
+[Assignment tests](../../../../backend-go/internal/adapters/batchconv/session_bounds_test.go)
 
-[Close, deletion and replay test](../../../../backend-go/cmd/workerd/session_close_test.go).
+[Deletion and replay tests](../../../../backend-go/cmd/workerd/session_initial_purge_test.go)
