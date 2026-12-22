@@ -10,6 +10,13 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 )
 
+// Keep storage errors identifiable without returning object paths or provider text.
+var (
+	ErrStagingList   = errors.New("list session staging versions")
+	ErrStagingDelete = errors.New("delete session staging version")
+	ErrStagingChunk  = errors.New("invalid session staging chunk")
+)
+
 // RemoveStaged addresses only the session staging subtree. A chunk key comes from the
 // owner's SQL rows and narrows a conversation purge to that chunk's versions.
 func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string) error {
@@ -20,7 +27,7 @@ func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string) err
 	prefix := s.sessionOwnerRoot(uid)
 	if chunk != "" {
 		if len(chunk) != 64 || strings.Trim(chunk, "0123456789abcdef") != "" {
-			return errors.New("invalid session staging chunk")
+			return ErrStagingChunk
 		}
 		prefix += chunk + "/"
 	}
@@ -38,7 +45,7 @@ func (s SessionObjects) deletePage(ctx context.Context, prefix string) (bool, er
 		page, err := s.Objects.List(s.Bucket).Prefix(prefix).Versions(true).PageToken(token).
 			MaxResults(100).Fields("items(name,generation)", "nextPageToken").Context(ctx).Do()
 		if err != nil {
-			return false, errors.New("list session staging versions")
+			return false, ErrStagingList
 		}
 		for _, object := range page.Items {
 			if err := s.deleteVersion(ctx, prefix, object); err != nil {
@@ -69,7 +76,7 @@ func (s SessionObjects) deleteVersion(ctx context.Context, prefix string, object
 		return nil
 	}
 	if err != nil {
-		return errors.New("delete session staging version")
+		return ErrStagingDelete
 	}
 	return nil
 }
