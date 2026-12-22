@@ -539,29 +539,12 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
     return _safe_build_app(dict(raw_app)) if raw_app else None
 
 
-def _app_is_available(app: Dict[str, Any], uid: str | None) -> bool:
-    creator_uid = app.get('uid')
-    if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
-        return False
-    return bool(
-        (uid and creator_uid == uid)
-        or (app.get('approved') is True and not app.get('private'))
-        or (uid and is_tester(uid))
-    )
-
-
-def app_for_viewer(app: dict, uid: str | None):
-    if not _app_is_available(app, uid):
+def app_for_viewer(app: dict, uid: str | None) -> dict | None:
+    owner = app.get('uid')
+    if isinstance(owner, str) and account_deletion_blocks_user_work(owner):
         return None
-    preview = bool(
-        uid
-        and (
-            app.get('uid') == uid
-            or app.get('private')
-            or not app.get('approved')
-            or (app.get('has_draft') and is_tester(uid))
-        )
-    )
+    restricted = app.get('private') or app.get('approved') is not True or app.get('has_draft')
+    preview = bool(uid and (owner == uid or (restricted and is_tester(uid))))
     return resolve_marketplace_app(app, preview)
 
 

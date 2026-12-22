@@ -866,14 +866,6 @@ def search_apps(
         enabled_app_ids=enabled_app_ids,
     )
     apps_data = active_app_creator_records(apps_data)
-    if installed_apps or my_apps or any(a.get('has_draft') for a in apps_data):
-        preview_all = any(
-            a.get('uid') != uid and (a.get('has_draft') or a.get('private') or not a.get('approved')) for a in apps_data
-        ) and is_tester(uid)
-        apps_data = [
-            view for app in apps_data if (view := resolve_marketplace_app(app, preview_all or app.get('uid') == uid))
-        ]
-
     user_enabled = set(get_enabled_apps(uid))
 
     # Drop any malformed record missing an id before enrichment: id drives the installs/reviews/

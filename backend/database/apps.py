@@ -258,6 +258,12 @@ def search_apps_db(
             if user_app.get('id') in enabled_set and user_app.get('id') not in existing_ids:
                 apps.append(user_app)
 
+    if installed_apps or my_apps or any(a.get('has_draft') for a in apps):
+        preview_all = any(
+            a.get('uid') != uid and (a.get('has_draft') or a.get('private') or not a.get('approved')) for a in apps
+        ) and is_tester_db(uid)
+        apps = [view for app in apps if (view := resolve_marketplace_app(app, preview_all or app.get('uid') == uid))]
+
     # Post-filter category/capability whenever the primary read did not push them to Firestore
     # (cached public-set reads, >30 installed_apps user_apps merge, and my_apps).
     if reads_public_set or my_apps:
