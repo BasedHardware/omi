@@ -70,7 +70,7 @@ def sync_post(client, monkeypatch, *, gate, allowance):
         '/v2/sync-local-files', files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))]
     )
     assert response.status_code == 202
-    return accept.await_args.kwargs['allowance_claim']
+    return accept.await_args.kwargs['allowance_claim']()
 
 
 def test_the_sync_edge_hands_go_its_own_allowance_resolution(client, monkeypatch):

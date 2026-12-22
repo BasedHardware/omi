@@ -143,7 +143,7 @@ func TestUploadStatusPlans(t *testing.T) {
 	for name, query := range map[string]string{"heldAudio": heldAudioSQL, "release": releaseHeldSQL, "authorize": authorizeSQL, "recheck": recheckGPUSQL} {
 		checkTenantKey(t, name, uploadPlans(t, s, query, tenantArgs(name)...))
 	}
-	checkTenantKey(t, "park", uploadPlans(t, s, parkSQL, "u1", []string{"hp7-0"}, false, int64(0), 1.0))
+	checkTenantKey(t, "park", uploadPlans(t, s, parkSQL, "u1", []string{"hp7-0"}, false, int64(0), 1.0, ""))
 	checkTenantKey(t, "claim", uploadPlans(t, s, claimSQL(false, 1, 0), session.GPU, 4, 10.0, int64(60_000_000), 1, 3))
 }
 

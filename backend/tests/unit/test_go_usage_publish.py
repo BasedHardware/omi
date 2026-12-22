@@ -59,6 +59,8 @@ def merged(current, data):
     for key, value in data.items():
         if isinstance(value, firestore.Increment):
             out[key] = out.get(key, 0) + value.value
+        elif value is firestore.DELETE_FIELD:
+            out.pop(key, None)
         elif isinstance(value, dict):
             out[key] = merged(out.get(key, {}), value)
         else:
@@ -161,8 +163,9 @@ def test_the_edge_signs_what_was_left_before_go_work(published):
     usage = {'transcription_seconds': 12000 + published, 'go_published_seconds': published}
     allowance = subscription._monthly_allowance('u', 18000, usage, None)
     seconds, _ = go_session_intake.allowance_claim(allowance, '2026-12') or (0, '')
-    # Published or not, the edge signs what was left before Go's work; Go's own 6000 seconds take all of it.
-    assert seconds == 6000
+    # What was left before Go's work is 6000 either way. Fully published, the edge itself sees nothing
+    # left and signs a refusal; otherwise it signs the 6000, and Go's own 6000 reserved seconds take it all.
+    assert seconds == (0 if published == 6000 else 6000)
     assert max(0, seconds - 6000) == 0
 
 

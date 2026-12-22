@@ -151,11 +151,12 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
             if updates:
                 tx.set(owner.collection('hourly_usage').document(hour_key), updates, merge=True)
                 monthly_usage_totals.queue_increment(tx, owner, stamp, updates)
-            tx.set(
-                monthly_usage_totals.month_ref(owner, stamp),
-                {monthly_usage_totals.GO_PUBLISHED_FIELD: firestore.Increment(metered_delta)},
-                merge=True,
-            )
+            if metered_delta:
+                tx.set(
+                    monthly_usage_totals.month_ref(owner, stamp),
+                    {monthly_usage_totals.GO_PUBLISHED_FIELD: firestore.Increment(metered_delta)},
+                    merge=True,
+                )
             cursor = {
                 'seconds': cumulative,
                 'fresh': fresh_cum,
