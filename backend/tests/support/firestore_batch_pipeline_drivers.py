@@ -383,6 +383,11 @@ def entries():
             neutrals={'limit': (10, 'bounded page size')},
         ),
         DriverEntry(
+            'database.batch_pipeline_quarantine_recovery.parked_since',
+            domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}]},
+            neutrals={'limit': (10, 'bounded page size'), 'before': (10.0, 'parking-time upper bound operand only')},
+        ),
+        DriverEntry(
             'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates',
             domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}]},
             profiles=(
@@ -427,7 +432,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_quarantine_recovery.held_candidates',
-            domains={'namespace': namespaces, 'after_id': [None, 'held-09'], 'parked': [False, True]},
+            domains={'namespace': namespaces, 'after_id': [None, 'held-09']},
             neutrals={'limit': (32, 'bounded page size')},
         ),
         DriverEntry(

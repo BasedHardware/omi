@@ -46,8 +46,8 @@ from database.batch_pipeline_projection import ProjectionBlocked, ProjectionRepl
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
+from utils.batch_pipeline import parked_settle
 from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics, wal_pair_sample
-from utils.batch_pipeline import upload_entitlement
 from utils.batch_pipeline.projection_closing_retry import OwnerHints
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE as PROJECTION_HEAD_BLOCK_TYPE
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCKED_SINCE
@@ -781,7 +781,10 @@ class Projector:
                 else self.store.prepare_accounting(binding, self.clock())
             )
         if accounting is None:
-            self.store.hold_for_quarantine(segment_id, binding, self.clock(), policy=policy)
+            parked: set = set()
+            self.store.hold_for_quarantine(segment_id, binding, self.clock(), policy=policy, parked=parked)
+            if parked:  # This sibling finished after a piece of the upload was parked.
+                parked_settle.settle_upload(self, binding)
             return None
         if not accounting.get('source_deleted'):
             with projection_phase('usage', policy, unit_key=segment_id):
@@ -851,6 +854,9 @@ class Projector:
             record_speech_steps(binding, accounting['source'], steps, times, self.clock())
         return result
 
+    def settle_parked(self) -> dict[str, int]:
+        return parked_settle.settle_newly_parked(self)
+
     def sweep_held(
         self, limit: int = HELD_PARTIAL_PAGE, *, deadline: float | None = None, max_pages: int | None = None
     ) -> dict[str, int]:
@@ -908,12 +914,9 @@ class Projector:
         too — and resets only when a short page wraps the cursor.
         """
         counts = {'partial': 0, 'waiting': 0, 'error': 0, 'units': 0, 'reads': 0, 'more': 0, 'pages': 0}
-        paid: dict[str, bool] = {}
         while True:
             try:
-                page = held_candidates(
-                    self.store.client, self.store.store.namespace, limit, after_id=self.held_after, parked=True
-                )
+                page = held_candidates(self.store.client, self.store.store.namespace, limit, after_id=self.held_after)
             except Exception as error:
                 # A failed fetch bills nothing but must not lose the pages the
                 # pass already served: end the segment resumable, not by raise.
@@ -933,15 +936,6 @@ class Projector:
                     binding = normalized_binding(job['projection_binding'])
                     if (binding.owner_id, binding.content_id) in self.held_pass_seen:
                         continue
-                    if job.get('recovery_state') == 'parked':
-                        # Only a paid owner's parked upload is processed automatically. A free owner,
-                        # or a failed plan lookup, leaves it as it is and a later pass asks again.
-                        # Skipped before the dedupe, so a held sibling still settles as before.
-                        if binding.owner_id not in paid:
-                            counts['reads'] += 1
-                            paid[binding.owner_id] = upload_entitlement.classify(binding.owner_id) == 'paid'
-                        if not paid[binding.owner_id]:
-                            continue
                     self.held_pass_seen.add((binding.owner_id, binding.content_id))
                     # 5 reads per sibling and 7 more per attempt bound both
                     # accounting passes; the floor keeps a one-segment upload

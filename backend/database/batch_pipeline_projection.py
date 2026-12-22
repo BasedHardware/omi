@@ -81,6 +81,7 @@ from database.batch_pipeline_projection_usage import (
     extend_chain,
     usage_stamp,
     billing_parts,
+    received_or_captured_long_ago,
 )
 from database.batch_pipeline_legacy_period import stamped_period, legacy_period
 from database.batch_pipeline_projection_protocol import (
@@ -625,7 +626,9 @@ class ProjectionStore:
             operation_name='batch_projection',
         )
 
-    def hold_for_quarantine(self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None) -> bool:
+    def hold_for_quarantine(
+        self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None, parked: set | None = None
+    ) -> bool:
         """Stop re-sweeping a persisted sibling; keep ledger/assignment fences intact."""
 
         policy = policy or self.policy(segment_id)
@@ -647,6 +650,8 @@ class ProjectionStore:
                 job = self.ref('jobs', sibling).get(transaction=transaction).to_dict() or {}
                 result = self.ref('results', sibling).get(transaction=transaction).to_dict() or {}
                 quarantined = False
+                if parked is not None and job.get('state') == 'quarantine_parked':
+                    parked.add(sibling)
                 if (result.get('projection') or {}).get('state') == 'quarantined':
                     if not job.get('projection_binding') or normalized_binding(job['projection_binding']) != binding:
                         raise ProjectionBlocked('quarantined sibling binding mismatch')
@@ -772,6 +777,7 @@ class ProjectionStore:
         sibling_jobs = []
         nonidle_seconds: dict[str, float] = {}
         idle_execution_seconds = 0.0
+        old_seconds = 0.0
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -801,6 +807,8 @@ class ProjectionStore:
             period = stamped_period(job)
             if marker:
                 idle_execution_seconds += value
+            elif received_or_captured_long_ago(job, now):
+                old_seconds += value
             if marker and period is None:
                 period = marker['period']
                 if usage_stamp(datetime.fromtimestamp(now, timezone.utc), period).timestamp() >= now:
@@ -820,6 +828,9 @@ class ProjectionStore:
         ):
             # Charge nothing for a partial that cannot commit.
             return None
+        # A partial settles days after the speech was spoken: it must not count as speech spoken now.
+        if not (held or ledger.get('status') == BATCH_PARTIAL_STATUS):
+            old_seconds = 0.0
         if source_deleted:
             if not projection_source_deleted_enabled():
                 raise ProjectionBlocked('privacy disposition requires a source deletion tombstone')
@@ -902,7 +913,7 @@ class ProjectionStore:
             'previous_idle': previous_idle,
             'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
             **({'nonidle_periods': nonidle_seconds} if held else {}),
-            'fair_use_seconds': seconds - idle_execution_seconds,
+            'fair_use_seconds': seconds - idle_execution_seconds - old_seconds,
             'completed': ledger.get('status') == 'completed',
             'charged': charged,
             'steps': steps,

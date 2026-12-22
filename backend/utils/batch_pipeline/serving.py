@@ -141,6 +141,7 @@ class Serving:
         # Held units change only on a recovery or operator settle: scan them
         # at a slow cadence, not every maintenance pass.
         self.held_partial_due = 0.0
+        self.parked_settle_due = 0.0
         # Restore redrives are rarer still: one bounded page per slow tick.
         self.release_held_due = 0.0
         # Share one cadence across the dedicated loop and skipped-expiry maintenance.
@@ -686,6 +687,15 @@ class Serving:
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_held_partial action=sweep outcome=retry exception_type=%s', type(error).__name__
+                )
+        settle_parked = getattr(self.projector, 'settle_parked', None)
+        if settle_parked is not None and time.monotonic() >= self.parked_settle_due and held_partial_enabled():
+            self.parked_settle_due = time.monotonic() + HELD_PARTIAL_INTERVAL_SECONDS
+            try:
+                settle_parked()  # One page of newly parked pieces, so its reads are bounded by the interval.
+            except Exception as error:
+                logging.getLogger(__name__).error(
+                    'event=batch_parked_settle outcome=retry exception_type=%s', type(error).__name__
                 )
         release_held = getattr(self.projector, 'release_held_scan', None)
         if release_held is not None and time.monotonic() >= self.release_held_due:

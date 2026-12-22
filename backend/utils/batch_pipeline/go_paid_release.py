@@ -74,6 +74,20 @@ def release_key(source: str) -> str:
     return key
 
 
+def _settle_parked(uid: str) -> None:
+    from utils.batch_pipeline import parked_settle
+
+    parked_settle.settle_owner(uid)
+
+
+def _queue_parked_settle(uid: str) -> None:
+    """Python's parked uploads are settled now that the owner pays (SCA-6641). Best effort; never raises."""
+    try:
+        submit_with_context(db_executor, _settle_parked, uid)
+    except Exception as error:  # noqa: BLE001 - billing must never fail on a settlement
+        logger.warning('event=batch_parked_settle outcome=not_queued exception_type=%s', type(error).__name__)
+
+
 def after_paid_save(uid: str, source: str, previous, current) -> Future | None:
     """Call after a subscription write; never raises.
 
@@ -84,7 +98,10 @@ def after_paid_save(uid: str, source: str, previous, current) -> Future | None:
     armed = False
     try:
         now = time.time()
-        if not uid or not became_paid(previous, current, now) or not session_log_configured():
+        if not uid or not became_paid(previous, current, now):
+            return None
+        _queue_parked_settle(uid)
+        if not session_log_configured():
             return None
         key = release_key(source)
         try:

@@ -1220,6 +1220,18 @@ def fresh_recovery_candidates(
     return rows
 
 
+@read_origin('job:batch_pipeline_quarantine_recovery:parked_since')
+def parked_since(client, namespace: str, limit: int, *, after: dict | None, before: float):
+    """Parked units in parking order. Only parked rows carry the clock, so no state filter or composite index."""
+    collection = client.collection(f'{namespace}_jobs')
+    query = collection.where('quarantine_parked_at', '<', before)
+    query = query.order_by('quarantine_parked_at').order_by('__name__')
+    if after:
+        query = query.start_after({'quarantine_parked_at': after['at'], '__name__': collection.document(after['id'])})
+    fields = ('state', 'projection_binding', 'quarantine_parked_at')
+    return [(doc.id, doc.to_dict() or {}) for doc in query.select(fields).limit(max(1, min(limit, 128))).stream()]
+
+
 PARKED_EMPTY_ASR_SELECT_FIELDS = (
     'owner_id',
     'recovery_state',
@@ -1263,14 +1275,10 @@ def parked_language_candidates(client, namespace: str, owner_id: str | None, lim
 
 
 @read_origin('job:batch_pipeline_quarantine_recovery:held_candidates')
-def held_candidates(client, namespace: str, limit: int = 32, *, after_id: str | None = None, parked: bool = False):
-    """Held/failed_held units in document order; eligibility is rechecked per upload.
-
-    The partial scan also takes parked units, so a paid owner's parked piece does not hold back its finished siblings.
-    """
+def held_candidates(client, namespace: str, limit: int = 32, *, after_id: str | None = None):
+    """Held/failed_held units in document order for the partial scan; eligibility is rechecked per upload."""
     collection = client.collection(f'{namespace}_jobs')
-    states = ['held', 'failed_held', 'parked'] if parked else ['held', 'failed_held']
-    query = collection.where('recovery_state', 'in', states).order_by('__name__')
+    query = collection.where('recovery_state', 'in', ['held', 'failed_held']).order_by('__name__')
     if after_id is not None:
         # A document-reference cursor requires no extra document read.
         query = query.start_after({'__name__': collection.document(after_id)})

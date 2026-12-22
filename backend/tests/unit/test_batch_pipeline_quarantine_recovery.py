@@ -1731,66 +1731,105 @@ def test_partial_accounting_charges_only_the_remainder(setup, monkeypatch):
     assert again['charged'] == 3 and charged[-1] == {'transcription_seconds': 5, 'speech_seconds': 5}
 
 
-@pytest.mark.parametrize(
-    'plans, settles',
-    [
-        (['paid'], True),
-        (['free'], False),
-        (['unknown'], False),  # a failed plan lookup
-        (['free', 'paid'], True),  # upgraded while parked: the next pass settles it
-    ],
-)
-def test_parked_upload_is_settled_automatically_only_for_a_paid_owner(setup, monkeypatch, plans, settles):
-    from database import batch_pipeline_store
-    from database.batch_pipeline_quarantine_recovery import held_candidates
-    from utils.batch_pipeline.projection import Projector
+def park_bad(setup, monkeypatch):
+    """Park the held unit, and serve the newly-parked query (which StrictFirestore does not model) from its rows."""
+    from database import batch_pipeline_store, hourly_usage_updates, llm_usage
 
     monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *_: 0.0)
-    client, store, binding, artifacts, _, recovery = setup
+    # Usage rows are out of scope here, and the strict fixture does not model their merge writes.
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'synthetic-plan')
+    monkeypatch.setattr(hourly_usage_updates, 'prepare_hourly_usage_updates', lambda *args, **kwargs: {})
+    client, _, _, _, _, recovery = setup
     row(client).update(
         audio_uri='gs://based-hardware-batch-pipeline-staging/synthetic.enc#1', enqueued_at=10, quarantined_at=20
     )
     assert recovery.protocol.park_quarantined('bad', 100, before=21)
-    parked = deepcopy(row(client))
 
-    class JobQuery:
-        """The one query shape ``held_candidates`` issues, which StrictFirestore does not model."""
+    def parked_since(_client, _namespace, limit, *, after, before):
+        rows = sorted(
+            ((value['quarantine_parked_at'], key[1]), value)
+            for key, value in client.rows.items()
+            if key[0] == 'batch_pipeline_prod_jobs' and value.get('quarantine_parked_at', before) < before
+        )
+        seen = (after['at'], after['id']) if after else (0, '')
+        return [(order[1], deepcopy(value)) for order, value in rows if order > seen][:limit]
 
-        def collection(self, name):
-            self.name, self.states = name, ()
-            return self
+    monkeypatch.setattr('utils.batch_pipeline.parked_settle.parked_since', parked_since)
 
-        def where(self, field, op, states):
-            assert (field, op) == ('recovery_state', 'in')
-            self.states = states
-            return self
 
-        def order_by(self, field):
-            return self
+def plan_is(monkeypatch, plan):
+    monkeypatch.setattr('utils.batch_pipeline.upload_entitlement.classify', lambda _uid: plan)
 
-        def limit(self, count):
-            return self
 
-        def stream(self):
-            return [
-                SimpleNamespace(id=key[1], to_dict=lambda value=value: deepcopy(value))
-                for key, value in sorted(client.rows.items())
-                if key[0] == self.name and value.get('recovery_state') in self.states
-            ]
+@pytest.mark.parametrize('plan, settles', [('paid', True), ('free', False), ('trial', False), ('unknown', False)])
+def test_parked_piece_is_settled_once_and_only_for_a_paid_owner(setup, monkeypatch, plan, settles):
+    from utils.batch_pipeline.projection import Projector
 
-    monkeypatch.setattr(
-        'utils.batch_pipeline.projection.held_candidates',
-        lambda _client, *args, **kwargs: held_candidates(JobQuery(), *args, **kwargs),
-    )
-    projector = Projector(store, artifacts.load_result, clock=lambda: 101)
-    projector.store.prepare_accounting = lambda *args, **kwargs: dict(PARTIAL_ACCOUNTING)
-    before = ledger_row(client, binding)['status']
-    for plan in plans:
-        monkeypatch.setattr('utils.batch_pipeline.upload_entitlement.classify', lambda _uid, plan=plan: plan)
-        projector.sweep_held()
+    client, store, binding, artifacts, _, _ = setup
+    park_bad(setup, monkeypatch)
+    plan_is(monkeypatch, plan)
+    parked, before = deepcopy(row(client)), ledger_row(client, binding)['status']
+    projector = Projector(store, artifacts.load_result, clock=lambda: 10_000)
+    accounting = Mock(return_value=dict(PARTIAL_ACCOUNTING))
+    projector.store.prepare_accounting = accounting
+
+    projector.settle_parked()
 
     assert ledger_row(client, binding)['status'] == ('partial' if settles else before)
     assert row(client) == parked
+    attempts = accounting.call_count
+    # Steady state: everything already walked costs one cursor read and no per-unit work.
+    assert projector.settle_parked()['reads'] == 1
+    assert accounting.call_count == attempts
+
+
+def test_parked_piece_is_settled_when_its_owner_becomes_paid(setup, monkeypatch):
+    from utils.batch_pipeline import parked_settle
+    from utils.batch_pipeline.projection import Projector
+
+    client, store, binding, artifacts, _, _ = setup
+    park_bad(setup, monkeypatch)
+    plan_is(monkeypatch, 'free')
+    Projector(store, artifacts.load_result, clock=lambda: 10_000).settle_parked()
+    monkeypatch.setattr(parked_settle, 'FirestoreStore', lambda _namespace: store)
+    monkeypatch.setattr(
+        parked_settle,
+        'parked_language_candidates',
+        lambda _client, _namespace, owner, limit, *, after_id: [] if after_id else [('bad', owner)],
+    )
+    plan_is(monkeypatch, 'paid')
+
+    parked_settle.settle_owner(binding.owner_id)
+
+    assert ledger_row(client, binding)['status'] == 'partial'
+
+
+def test_a_sibling_finishing_after_the_piece_was_parked_settles_the_upload(setup, monkeypatch):
+    from utils.batch_pipeline.projection import Projector
+
+    client, store, binding, artifacts, _, _ = setup
+    park_bad(setup, monkeypatch)
+    plan_is(monkeypatch, 'paid')
+    projector = Projector(store, artifacts.load_result, clock=lambda: 10_000)
+
+    assert projector.complete_content('good', binding) is None
+
+    assert ledger_row(client, binding)['status'] == 'partial'
+
+
+@pytest.mark.parametrize('now, counted', [(10_000, 3), (400_000, 0)])
+def test_old_speech_in_a_partial_upload_stays_out_of_fair_use(setup, monkeypatch, now, counted):
+    client, store, binding, _, _, _ = setup
+    park_bad(setup, monkeypatch)
+    projection = ProjectionStore(store)
+    accounting = projection.prepare_accounting(binding, now, held=True)
+    # Usage is charged as before; only the live fair-use windows skip old speech.
+    assert accounting['seconds'] == 3 and accounting['fair_use_seconds'] == counted
+    # The later completion of that partial leaves the old speech out too.
+    ledger_row(client, binding).update(status='partial', usage_committed_seconds=3, usage_steps=[0.0])
+    client.rows[('batch_pipeline_prod_results', 'bad')] = {'projection': {'state': 'ready', 'speech_seconds': 2}}
+    later = projection.prepare_accounting(binding, now)
+    assert later['seconds'] == 5 and later['fair_use_seconds'] == (5 if counted else 0)
 
 
 def test_held_sweep_completes_each_upload_once_and_contains_failures(setup, monkeypatch):
@@ -1931,7 +1970,7 @@ def test_peer_wrap_and_advance_drops_dedupe_from_the_previous_pass(setup, monkey
     client, store, _, artifacts, _, _ = setup
     rows = held_unit_rows(client, 3)
 
-    def candidates(_client, _namespace, limit, *, after_id, **_kwargs):
+    def candidates(_client, _namespace, limit, *, after_id):
         return [(key, row) for key, row in rows if after_id is None or key > after_id][:limit]
 
     monkeypatch.setattr('utils.batch_pipeline.projection.held_candidates', candidates)
