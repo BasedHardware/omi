@@ -1592,7 +1592,7 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
     forbidden.assert_not_called()
 
 
-@pytest.mark.parametrize('erase', ['account', 'conversation', 'manual'])
+@pytest.mark.parametrize('erase', ['account', 'conversation', 'manual', 'late_slot', 'retiring', 'abandoned'])
 def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkeypatch, tmp_path, erase):
     from database import conversations_v3
     from utils.batch_pipeline.record_wal_original import Original, ORIGINAL_FIELD
@@ -1624,6 +1624,47 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
     rows = [item.transaction(store), item.transaction(store)]
     assert capacity.sample(client)['files'] == 1
     _, path = _destination(rows[0])
+    if erase == 'late_slot':
+        # The empty create arrives only after erasure removed its reservation.
+        create = local_storage.LocalBlob.upload_from_string
+
+        def delayed(blob, data, **opts):
+            assert not data
+            purge.purge_batch_owner(uid, namespaces=(namespace,), firestore_client=client)
+            return create(blob, data, **opts)
+
+        monkeypatch.setattr(local_storage.LocalBlob, 'upload_from_string', delayed)
+        with pytest.raises(handoff.HandoffConflict):
+            item.archive(store, rows[0], raw)
+        assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
+        assert capacity.sample(client) == {'bytes': 0, 'files': 0}
+        return
+
+    if erase in ('retiring', 'abandoned'):
+        from utils.batch_pipeline.record_wal_cleanup import discard, reap_originals
+
+        retained_original(rows[0], raw, lambda: None)
+        client.collection('users').document(uid).update({'private_cloud_sync_enabled': False})
+        monkeypatch.delenv('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY')
+        if erase == 'retiring':
+            with monkeypatch.context() as patch:
+
+                def unavailable(*args, **kwargs):
+                    raise TimeoutError()
+
+                patch.setattr(local_storage.LocalBlob, 'delete', unavailable)
+                with pytest.raises(TimeoutError):
+                    discard(store, rows[0])
+        assert capacity.sample(client)['files'] == 1
+        assert list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
+        due = datetime.fromtimestamp(time.time() + 1900, timezone.utc)
+        reap_originals(store, due)
+        reap_originals(store, due)
+        assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
+        assert not list(handoff.intake_collection(client, namespace).stream())
+        assert capacity.sample(client) == {'bytes': 0, 'files': 0}
+        assert ORIGINAL_FIELD not in conversation.get().to_dict()
+        return
     slot = bucket.blob(path)
     slot.metadata = {'wal_slot': rows[0]['reservation_id']}
     slot.upload_from_string(b'', if_generation_match=0)

@@ -119,7 +119,19 @@ def retained_original(row, raw=None, authorize=None):
                     raise ValueError('invalid original slot')
                 blob = bucket.blob(path)
                 blob.metadata = provenance(raw, expected)
-                authorize()
+                try:
+                    authorize()
+                except Exception:
+                    # The initial create itself may have arrived after a complete
+                    # purge. Remove only this zero-byte generation, never a winner.
+                    try:
+                        generation = int(slot.generation)
+                        bucket.blob(path, generation=generation).delete(
+                            if_generation_match=generation, timeout=10, retry=None
+                        )
+                    except (NotFound, PreconditionFailed):
+                        pass
+                    raise
                 try:
                     blob.upload_from_string(payload, if_generation_match=int(slot.generation), **options)
                 except PreconditionFailed:
@@ -142,6 +154,13 @@ def discard_original(row):
         if storage.uses_real_gcs_bucket(bucket)
         else nullcontext()
     ):
+        if storage.uses_real_gcs_bucket(bucket):
+            # Versioned storage retains the superseded empty slot. Sweep this
+            # reservation's exact path, including that old generation.
+            from utils.batch_pipeline.record_wal_erasure import _purge_bucket
+
+            _purge_bucket(bucket, path)
+            return
         for _ in range(3):
             blob = bucket.blob(path)
             try:

@@ -9,13 +9,19 @@ recreating it. Only the final completed response counts as `s1_stored`.
 This counts responses and makes no claim about transcript coverage or local cleanup.
 
 The reservation and conversation marker precede storage. A failed write can
-leave a charged reservation and defer merges until a retry succeeds or erasure
-runs. Merges for retained originals remain deferred. Only an empty slot may be created
+leave a charged reservation and defer merges until acceptance or cleanup. Merges for retained originals remain deferred. Only an empty slot may be created
 without a previous generation. The payload requires that slot's exact live
 generation, so deleting the slot also fences a late payload. Revocation
 retires the unaccepted reservation before removing its object and releasing
 capacity. A competing accepted receipt wins against cleanup. An interrupted
-cleanup keeps its reservation until retry or erasure. Status polling checks
+cleanup keeps a durable due time. The periodic staging maintenance pass
+reads up to two due reservations per tick, independent of upload permission
+or rollout flags. It retries retirement after 60 seconds and reclaims
+abandoned unaccepted reservations after 30 minutes. The deadline never
+licenses a late audio write. A delayed initial create whose response is
+observed after erasure deletes only the empty generation. A lost response
+followed by a crash can still leave an empty object name until a later
+prefix sweep. Such a slot cannot receive audio without a live reservation. Status polling checks
 authority on both sides of full generation, digest and decode verification. Existing account grace and legal holds
 apply. Turning sync off stops new admissions and preserves earlier originals.
 The signed S1 and separate archive keys must both identify the same owner

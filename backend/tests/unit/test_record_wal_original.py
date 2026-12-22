@@ -347,3 +347,42 @@ def test_reservation_cannot_authorize_a_late_payload(chunks, world, monkeypatch,
     assert not world.bucket.rows and not world.bucket.attempts
     if change != 'slot_deleted':
         assert original.capacity.sample(world.client)['files'] == 0
+
+
+def test_opted_out_retry_cannot_prevent_independent_cleanup(chunks, world, monkeypatch):
+    from utils.batch_pipeline.record_wal_cleanup import discard
+
+    world.bucket.after_upload = lambda: chunks.rows[('users', UID)].update(private_cloud_sync_enabled=False)
+    with monkeypatch.context() as patch:
+
+        def timeout(*args, **kwargs):
+            raise TimeoutError()
+
+        patch.setattr(Blob, 'delete', timeout)
+        assert chunks.post(headers=chunks.signed).status_code in {409, 503}
+    assert chunks.post(headers=chunks.signed).status_code == 409
+    assert world.bucket.attempts == 1 and len(world.bucket.rows) == 1
+    (retiring,) = [r for r in chunks.rows.values() if r.get('state') == 'retiring']
+    discard(world.store, retiring)
+    discard(world.store, retiring)
+    assert not world.bucket.rows
+    assert original.capacity.sample(world.client) == {'bytes': 0, 'files': 0}
+
+
+def test_cleanup_cannot_erase_a_concurrent_accepted_original(chunks, world, monkeypatch):
+    from utils.batch_pipeline.record_wal_cleanup import discard
+
+    reservations = []
+
+    def observe():
+        reservations.extend(deepcopy(r) for r in chunks.rows.values() if r.get('purpose') == original.PURPOSE)
+
+    world.bucket.after_upload = observe
+    result = chunks.post(headers=chunks.signed)
+    assert result.status_code == 202
+    (row,) = reservations
+    discard(world.store, row)
+    job = result.json()['job_id']
+    assert 'original_cleanup_at' not in chunks.rows[(NS + '_intakes', job)]
+    assert receipts.read_status(world.client, NS, UID, job, poll=True)['status'] == 'completed'
+    assert len(world.bucket.rows) == 1

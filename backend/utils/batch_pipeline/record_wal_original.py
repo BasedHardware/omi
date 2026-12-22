@@ -20,7 +20,8 @@ from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
 from utils.other.raw_audio import WAL_FORMAT, decode_capture
 from utils.other import storage
-from utils.other.record_wal_readback import discard_original, retained_original
+from utils.other.record_wal_readback import retained_original
+from utils.batch_pipeline.record_wal_cleanup import discard
 
 PURPOSE = receipts.ORIGINAL_ONLY
 CHECK = object()
@@ -79,6 +80,7 @@ class Original:
                     state='preparing',
                     archive_bucket=new_record_wal_route(uid) or storage.private_cloud_sync_bucket,
                     reservation_id=uuid.uuid4().hex,
+                    original_cleanup_at=time.time() + 1800,
                     quota_bytes=self.file['size'] + capacity.ENCRYPTION_OVERHEAD,
                 )
                 tx.update(target, {ORIGINAL_FIELD: count + 1})
@@ -112,6 +114,7 @@ class Original:
                 raise receipts.HandoffConflict('original route changed')
             refs, counts = capacity.read_ledgers(store.client, tx, uid)
             capacity.write_release(tx, refs, counts, [row.pop('quota_bytes')])
+            row.pop('original_cleanup_at')
             # No provider work, revision change, wake, transcript or projection.
             accepted = dict(
                 row,
@@ -145,41 +148,9 @@ class Original:
             raise ValueError('incomplete original')
         return raw
 
-    def discard(self, store, row):
-        ref = FirestoreTransaction.intake_reference(store.client, store.namespace, row['job_id'])
-
-        @firestore.transactional
-        def retire(tx):
-            current = ref.get(transaction=tx).to_dict() or {}
-            if current == dict(row, state='retiring'):
-                return True
-            if current != row or current.get('state') != 'preparing':
-                return False  # A competing commit or erasure owns the result.
-            tx.update(ref, {'state': 'retiring'})
-            return True
-
-        if not run_transactional(store.client, retire, transient=True):
-            return
-        discard_original(row)
-
-        @firestore.transactional
-        def release(tx):
-            current = ref.get(transaction=tx).to_dict() or {}
-            if current != dict(row, state='retiring'):
-                return
-            target = store.client.collection('users').document(self.uid).collection('conversations').document(self.cid)
-            count = (target.get(transaction=tx).to_dict() or {}).get(ORIGINAL_FIELD, 0)
-            refs, counts = capacity.read_ledgers(store.client, tx, self.uid)
-            capacity.write_release(tx, refs, counts, [row['quota_bytes']])
-            if type(count) is int and count > 0:
-                tx.update(target, {ORIGINAL_FIELD: count - 1 if count > 1 else firestore.DELETE_FIELD})
-            tx.delete(ref)
-
-        run_transactional(store.client, release, transient=True)
-
     def archive(self, store, row, raw):
         if row['state'] == 'retiring':
-            self.discard(store, row)
+            discard(store, row)
             raise receipts.HandoffConflict('original retired')
 
         # Re-read the reservation without creating one after a concurrent purge.
@@ -197,7 +168,7 @@ class Original:
                 try:
                     authorize()
                 except (receipts.HandoffConflict, receipts.BatchPrivacyBlocked):
-                    self.discard(store, row)
+                    discard(store, row)
             raise
 
     async def retain(self, store, path):
