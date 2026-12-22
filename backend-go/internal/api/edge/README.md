@@ -97,5 +97,8 @@ Trends and metrics:
 | Topics are ordered by mentions, stored order among equals; topics outside the fixed list are dropped | `TestShapeTopicsOrdersByMentionsAndDropsUnknownTopics`, `TestValidTopicIsExactlyPythonsValidItems` |
 | The response is a closed shape; absent optional fields are omitted | `TestTrendsListsKnownCategoriesWithTheirTopicsMostMentionedFirst` |
 | A store failure is a 500, never a shorter list | `TestTrendsStoreFailureIs500NotAShorterList` |
+| One answer serves every caller for 60 s; callers that find it expired share one read | `TestTrendsServesOneAnswerForSixtySeconds`, `TestConcurrentTrendsCallersShareOneRead` |
+| A failed read is not kept | `TestAFailedTrendsReadIsNotKept` |
+| A caller whose request ends stops waiting for the read | `TestATrendsCallerWhoseRequestEndsStopsWaiting` |
 | `/metrics` accepts only the configured bearer secret, compared in constant time; no secret refuses everything | `TestMetricsVerifierAcceptsOnlyTheConfiguredBearerSecret` |
 | `/metrics` serves the exposition as text; an unreadable registry is a 500 with its reason | `TestMetricsServesTheExpositionAsText` |
