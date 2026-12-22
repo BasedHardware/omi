@@ -2,18 +2,14 @@
 
 import asyncio
 import json
-from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
-from google.api_core.exceptions import DeadlineExceeded
-from google.cloud.firestore_v1.types import CommitResponse, WriteResult
 
 from database import firestore_document_probe as reads
 from database import firestore_read_pair as pair
 from database import firestore_tier_context as tier
-from database import firestore_write_probe as writes
-from tests.support.firestore_read_pair import paired
+from tests.support.firestore_read_pair import paired, total
 from utils.sync import legacy_dark
 
 
@@ -28,10 +24,10 @@ def test_no_live_assignment_or_series_even_with_env(monkeypatch):
     assert pair.begin() is None
     assert pair.assignment('u') == 'excluded'
     assert not pair.control(pair.UPLOAD)
-    before = list(pair.UPLOADS.collect()[0].samples)
+    before = list(next(iter(pair.UPLOADS.collect())).samples)
     pair.receipt('go', 'batch')
     pair.finish(None)
-    assert pair.UPLOADS.collect()[0].samples == before
+    assert next(iter(pair.UPLOADS.collect())).samples == before
 
 
 @pytest.mark.parametrize('lever', [*pair.LEVERS.values(), 'privacy_checks_shadow'])
@@ -68,9 +64,10 @@ async def test_two_simultaneous_owners_across_four_origins_retries_and_executor_
             else:
                 await asyncio.to_thread(tier.bind_request_owner, uid)
             await asyncio.sleep(0)
-            assert pair.current().arm == arm
+            state = pair.current()
+            assert state is not None and state.arm == arm
             assert pair.control(origin) == (arm == 'control')
-            await asyncio.to_thread(reads._record, ['users', uid], True, 3)
+            await asyncio.to_thread(reads.record_raw_count_aggregation, SimpleNamespace(), 2500)
             await send({'type': 'http.response.start', 'status': 202})
             await send({'type': 'http.response.body'})
             assert pair.current() is None
@@ -81,17 +78,17 @@ async def test_two_simultaneous_owners_across_four_origins_retries_and_executor_
 
     owners = [('u', 'control'), ('owner-a', 'treatment')]
     for origin in pair.LEVERS:
-        counts = [pair.READS.labels(arm, origin)._value for _, arm in owners]
-        before = [count.get() for count in counts]
+        counts = [pair.READS.labels(arm, origin) for _, arm in owners]
+        before = [total(count) for count in counts]
         for _ in range(2):
             await asyncio.gather(*(request(uid, arm, origin) for uid, arm in owners))
-        assert [count.get() - old for count, old in zip(counts, before)] == [6, 6]
+        assert [total(count) - old for count, old in zip(counts, before)] == [6, 6]
 
 
 def test_disjoint_receipts_and_conflicting_evidence(monkeypatch):
     for route, first in [('python', 'wal'), ('go', 'batch'), ('python', 'batch'), ('python', 'legacy')]:
-        value = pair.UPLOADS.labels('control', 'fresh', route, first)._value
-        before = value.get()
+        value = pair.UPLOADS.labels('control', 'fresh', route, first)
+        before = total(value)
         with paired(monkeypatch, 'u'):
             pair.lane('fresh')
             if first == 'legacy':
@@ -101,60 +98,28 @@ def test_disjoint_receipts_and_conflicting_evidence(monkeypatch):
         with paired(monkeypatch, 'u'):
             pair.lane('fresh')
             pair.receipt(route, 'retry')
-        assert value.get() == before + 1
+        assert total(value) == before + 1
     with paired(monkeypatch, 'u') as state:
         pair.receipt('python', 'wal')
         pair.receipt('python', 'batch')
         assert state.outcome == 'conflict'
 
 
-def test_mixed_owner_commit_reconcile_subset_delete_noop_and_ambiguity(monkeypatch):
-    committed = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    prefix = 'projects/p/databases/(default)/documents/users/'
-    update = {'update': {'name': prefix + 'u/conversations/c'}}
-    other = {'update': {'name': prefix + 'owner-a/conversations/d'}}
-    delete = {'delete': prefix + 'u/conversations/deleted'}
-    revision = WriteResult(update_time=committed)
-    response = CommitResponse(
-        commit_time=committed,
-        write_results=[
-            revision,
-            revision,
-            revision,
-            WriteResult(update_time=committed.replace(year=2025)),
-            WriteResult(),
-        ],
-    )
-    changed = pair.ROWS.labels('control', 'v3', 'reconcile', 'changed')._value
-    deleted = pair.ROWS.labels('control', 'v3', 'reconcile', 'delete')._value
-    ambiguous = pair.ROWS.labels('control', 'v3', 'reconcile', 'ambiguous')._value
-    foreign = pair.ROWS.labels('treatment', 'v3', 'reconcile', 'changed')._value
-    counters = (changed, deleted, ambiguous, foreign)
-    before = [v.get() for v in counters]
-    monkeypatch.setattr(writes, 'write_caller', lambda: 'database.conversations_v3:commit')
-    with paired(monkeypatch, 'u', pair.RECONCILE):
-        writes._after(
-            [update, update, other, {'update': {'name': prefix + 'u/conversations/noop'}}, delete], response, False
-        )
-        writes._record_ambiguous([update, update], DeadlineExceeded('lost reply'))
-    assert [v.get() - old for v, old in zip(counters, before)] == [1, 1, 1, 1]
-
-
 @pytest.mark.parametrize('owner,arm', [('u', 'control'), ('owner-a', 'treatment')])
 def test_first_terminal_only_and_recovery_coverage(monkeypatch, owner, arm):
     with paired(monkeypatch, owner):
-        valid = pair.TERMINALS.labels(arm, 'partial', 'valid')._value
-        upgraded = pair.TERMINALS.labels(arm, 'complete', 'valid')._value
-        missing = pair.TERMINALS.labels(arm, 'complete', 'missing')._value
-        recovery = pair.RECOVERY.labels(arm, 'recovered', 'match')._value
+        valid = pair.TERMINALS.labels(arm, 'partial', 'valid')
+        upgraded = pair.TERMINALS.labels(arm, 'complete', 'valid')
+        missing = pair.TERMINALS.labels(arm, 'complete', 'missing')
+        recovery = pair.RECOVERY.labels(arm, 'recovered', 'match')
         counts = (valid, upgraded, missing, recovery)
-        before = [v.get() for v in counts]
+        before = [total(v) for v in counts]
         pair.recovery('recovered', '1')
         pair.terminal(owner, {'created_at': 1}, 'partial', 5)
         pair.terminal(owner, {'created_at': 1, 'status': 'partial'}, 'complete', 9)
         pair.terminal(owner, {'created_at': 1, 'status': 'completed'}, 'complete', 10)
         pair.terminal(owner, {'created_at': 15}, 'complete', 10)
-        assert [v.get() - old for v, old in zip(counts, before)] == [1, 0, 1, 1]
+        assert [total(v) - old for v, old in zip(counts, before)] == [1, 0, 1, 1]
 
 
 def test_coverage_fails_closed_in_each_arm():
@@ -210,9 +175,9 @@ def test_scrape_profiles_keep_every_pair_series():
             pair.PAGES,
             pair.TERMINALS,
         ):
-            assert kept(rules, counter._name + '_total')
+            assert kept(rules, next(iter(counter.collect())).name + '_total')
         for suffix in ('_bucket', '_sum', '_count'):
-            assert kept(rules, pair.LATENCY._name + suffix)
+            assert kept(rules, next(iter(pair.LATENCY.collect())).name + suffix)
 
 
 def test_follow_on_is_excluded_and_telemetry_failure_cannot_change_admission(monkeypatch):

@@ -672,3 +672,41 @@ def test_acknowledged_conversation_changes_exclude_noops_deletes_and_duplicate_r
     batch.delete(conversations.document('gone'))
     batch.commit()
     assert count.get() == before + 1
+
+
+def test_mixed_owner_commit_reconcile_subset_delete_noop_and_ambiguity(client, transport, monkeypatch):
+    from google.api_core.exceptions import DeadlineExceeded
+    from tests.support.firestore_read_pair import pair, paired, total
+
+    committed = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    revision = WriteResult(update_time=committed)
+    transport.response = CommitResponse(
+        commit_time=committed,
+        write_results=[
+            revision,
+            revision,
+            revision,
+            WriteResult(update_time=committed.replace(year=2025)),
+            WriteResult(),
+        ],
+    )
+    changed = pair.ROWS.labels('control', 'v3', 'reconcile', 'changed')
+    deleted = pair.ROWS.labels('control', 'v3', 'reconcile', 'delete')
+    ambiguous = pair.ROWS.labels('control', 'v3', 'reconcile', 'ambiguous')
+    foreign = pair.ROWS.labels('treatment', 'v3', 'reconcile', 'changed')
+    counters = (changed, deleted, ambiguous, foreign)
+    before = [total(v) for v in counters]
+    monkeypatch.setattr(probe, 'write_caller', lambda: 'database.conversations_v3:commit')
+    with paired(monkeypatch, 'u', pair.RECONCILE):
+        conversations = client.collection('users').document('u').collection('conversations')
+        batch = client.batch()
+        batch.set(conversations.document('changed'), {'x': 1})
+        batch.update(conversations.document('changed'), {'x': 2})
+        batch.set(client.document('users/owner-a/conversations/foreign'), {'x': 1})
+        batch.set(conversations.document('noop'), {'x': 1})
+        batch.delete(conversations.document('gone'))
+        batch.commit()
+        transport.fail = DeadlineExceeded('lost reply')
+        with pytest.raises(DeadlineExceeded):
+            conversations.document('lost').set({'x': 1}, retry=None)
+    assert [total(v) - old for v, old in zip(counters, before)] == [1, 1, 1, 1]

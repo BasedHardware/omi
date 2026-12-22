@@ -15,7 +15,15 @@ def paired(monkeypatch, uid, origin=pair.UPLOAD):
         token = pair.begin()
         try:
             pair.bind(uid)
-            yield pair.current()
+            state = pair.current()
+            assert state is not None
+            yield state
         finally:
             pair.finish(token)
             reset_read_scope(scope)
+
+
+def total(counter):
+    return next(
+        sample.value for metric in counter.collect() for sample in metric.samples if sample.name.endswith('_total')
+    )

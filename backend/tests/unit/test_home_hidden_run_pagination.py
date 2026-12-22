@@ -890,20 +890,20 @@ def test_day_cursor_resume_reads_current_rows_and_has_an_independent_kill_switch
     assert response.headers['X-Omi-Day-Cursor'] == '1'
     cursor = response.headers['X-Omi-Next-Cursor']
 
-    from tests.support.firestore_read_pair import pair, paired
+    from tests.support.firestore_read_pair import pair, paired, total
 
-    control_count = pair.PAGES.labels('control', 'opt_in', 'fallback')._value
-    before = control_count.get()
+    control_count = pair.PAGES.labels('control', 'opt_in', 'fallback')
+    before = total(control_count)
     with paired(monkeypatch, 'u', pair.LIST) as control:
         page, response = call_route(routes, **params, cursor=cursor, offset=3)
         assert 'X-Omi-Day-Cursor' not in response.headers
         assert not control.cursor_used
         assert [row['id'] for row in page] == expected[3:6]
 
-    assert control_count.get() == before + 1
+    assert total(control_count) == before + 1
     for supplied, used in ((cursor, True), ('stale', False)):
-        metric = pair.PAGES.labels('treatment', 'opt_in', 'cursor' if used else 'fallback')._value
-        before = metric.get()
+        metric = pair.PAGES.labels('treatment', 'opt_in', 'cursor' if used else 'fallback')
+        before = total(metric)
         with paired(monkeypatch, 'owner-a', pair.LIST) as treatment:
             options = {**params, 'uid': 'owner-a'}
             _, first_response = call_route(routes, **options)
@@ -911,7 +911,7 @@ def test_day_cursor_resume_reads_current_rows_and_has_an_independent_kill_switch
             page, response = call_route(routes, **options, cursor=value, offset=3)
             assert response.headers['X-Omi-Day-Cursor'] == '1'
             assert treatment.cursor_used is used
-            assert metric.get() == before + 1
+            assert total(metric) == before + 1
             assert [row['id'] for row in page] == expected[3:6]
 
     # Delete the cursor anchor and another unseen row, update an unseen row,
