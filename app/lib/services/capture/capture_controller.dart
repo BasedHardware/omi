@@ -2974,7 +2974,7 @@ class CaptureController extends ChangeNotifier
       _offlineMuteStartedAt = isPaused ? _nowSeconds : null;
     }
     if (_deviceIdentityStale(deviceRevision)) return note(changed);
-    note(RecordingStartStep.awaitingAudio);
+    note(isPaused ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio);
     updateRecordingState(isPaused ? RecordingState.pause : RecordingState.deviceRecord);
     if (connection is LimitlessDeviceConnection && connection.supportsCustomLiveRecovery) {
       _limitlessAudioConnection = connection;
