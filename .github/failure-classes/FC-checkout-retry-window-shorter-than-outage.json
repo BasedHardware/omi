@@ -8,7 +8,9 @@
     ".github/workflows/mobile-app-checks.yml",
     "backend/tests/unit/test_workflow_contracts.py",
     "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py",
-    ".github/scripts/test_desktop_swift_ci_contract.py"
+    ".github/scripts/test_desktop_swift_ci_contract.py",
+    ".github/scripts/ci_preflight_fast.py",
+    ".github/scripts/test_ci_preflight_fast.py"
   ],
   "evidence_prs": [],
   "scope_hints": [
