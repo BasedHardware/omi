@@ -94,6 +94,7 @@ from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
 from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
 from services.users.account_deletion import reconcile_pending_deletion_wipes
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
+from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.local_storage import local_storage_root_from_env
 
 # Log LangSmith tracing status at startup
@@ -121,6 +122,7 @@ else:
 # Bind private cohort resolution once at the serving composition root.
 configure_rollout_runtime()
 app = FastAPI()
+register_account_gate_handlers(app)
 
 
 @app.exception_handler(ErasedAccountMutationRefused)
