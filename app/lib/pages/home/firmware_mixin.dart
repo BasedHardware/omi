@@ -215,6 +215,29 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
+  Future<bool> _prepareDfu(FirmwareUpdateTelemetry attempt) async {
+    final provider = Provider.of<DeviceProvider>(context, listen: false);
+    try {
+      // Wait for the disconnect call and keep the settling delay for asynchronous radio teardown.
+      await Future.wait([
+        provider.prepareDFU().timeout(mcuCleanupTimeout),
+        Future<void>.delayed(const Duration(seconds: 2)),
+      ]);
+      return mounted && identical(attempt, _firmwareTelemetry);
+    } catch (error) {
+      Logger.debug('DFU disconnect failed: $error');
+      attempt.failed(failureClass: 'disconnected');
+      if (identical(attempt, _firmwareTelemetry)) _fail(FirmwareUpdateFailure.install);
+      return false;
+    }
+  }
+
+  Future<void> _failMcu(FirmwareUpdateTelemetry attempt, String classification) async {
+    attempt.failed(failureClass: classification);
+    await _awaitMcuCleanup('DFU manager cleanup timed out after failure');
+    if (identical(attempt, _firmwareTelemetry)) _fail(FirmwareUpdateFailure.install);
+  }
+
   Future<void> startMCUDfu(BtDevice btDevice, {bool fileInAssets = false, String? zipFilePath}) async {
     if (!firmwareUpdatePolicy.allowsOmiFirmwareUpdate) {
       Logger.debug('MCU firmware updates are unavailable in the Ray-Ban DAT build');
@@ -230,9 +253,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       observedFirmwareVersion = null;
       updateFailure = null;
     });
-    await Provider.of<DeviceProvider>(context, listen: false).prepareDFU();
-    await Future.delayed(const Duration(seconds: 2));
-    if (!mounted) return;
+    if (!await _prepareDfu(telemetry)) return;
 
     String firmwareFile = zipFilePath ?? '${(await getApplicationDocumentsDirectory()).path}/firmware.zip';
     final file = File(firmwareFile);
@@ -278,13 +299,11 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
 
         bool isActive() => mounted && identical(_mcuUpdateManager, manager) && !transportFinished;
 
-        void failTransport(String classification, [Object? error]) {
+        Future<void> failTransport(String classification, [Object? error]) async {
           if (!isActive()) return;
           transportFinished = true;
           if (error != null) Logger.debug('update error: $error');
-          unawaited(killMcuUpdateManager());
-          telemetry.failed(failureClass: classification);
-          _fail(FirmwareUpdateFailure.install);
+          await _failMcu(telemetry, classification);
         }
 
         _mcuSubscriptions.add(manager.setup().listen(
@@ -332,7 +351,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
               error.code == 'UpdateManagerDoesNotExist' &&
               !transportAdvanced;
           if (!canRetry) {
-            failTransport(failureClass(), error);
+            await failTransport(failureClass(), error);
             return;
           }
           await _awaitMcuCleanup('DFU manager cleanup timed out before retrying update');
@@ -341,11 +360,8 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
         }
       }
     } catch (e) {
-      unawaited(killMcuUpdateManager());
-      if (!mounted) return;
-      telemetry.failed(failureClass: 'native_dfu_error');
       Logger.debug('update preparation failed: $e');
-      _fail(FirmwareUpdateFailure.install);
+      await _failMcu(telemetry, 'native_dfu_error');
     }
   }
 
@@ -362,8 +378,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       observedFirmwareVersion = null;
       updateFailure = null;
     });
-    await Provider.of<DeviceProvider>(context, listen: false).prepareDFU();
-    await Future.delayed(const Duration(seconds: 2));
+    if (!await _prepareDfu(_firmwareTelemetry!)) return;
     String firmwareFile = zipFilePath ?? '${(await getApplicationDocumentsDirectory()).path}/firmware.zip';
     if (!fileInAssets && !await File(firmwareFile).exists()) {
       _firmwareTelemetry?.failed(failureClass: 'firmware_file_missing');

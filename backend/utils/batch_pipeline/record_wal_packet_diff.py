@@ -386,6 +386,7 @@ def verdict(
     coalesced=False,
     files=None,
     source_claims=None,
+    retained=None,
     allow_chunk_windows=True,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
@@ -443,19 +444,25 @@ def verdict(
             versions=versions,
             max_listed=MAX_LISTED_OBJECTS,
             max_packs=MAX_PACKS,
-            strict_s1=source_claims is not None,
+            strict_s1=source_claims is not None or retained is not None,
         )
         # Owner, consent and privacy must not have moved while the manifests were read.
         authority_reads.authority(store, uid, cid, source, device, budget, reads, expected_generation=generation)
         ordered = sorted(versions, key=lambda item: item[2][0].start)
         runs = [item[2] for item in ordered]
         admitted = admitted_positions(slices, ordered, budget, allow_chunk_windows=allow_chunk_windows)
-        qualify = (
-            rollover_qualifier(source_claims, runs, admitted, ordered, budget) if source_claims is not None else None
-        )
+        qualify = None
+        if retained is not None:
+            if not retained.disjoint(slices, ordered):
+                return PacketDiff('not_attested')
+            qualify = retained.qualifier(source_claims, runs, admitted, ordered, budget)
+        elif source_claims is not None:
+            qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget)
         result = diff(files, runs, budget.timeout, admitted, qualify=qualify)
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
+            if retained is not None and not retained.verify(ordered, budget):
+                return PacketDiff('not_attested')
             recheck_manifest_inventory(versions, budget)
         return result
     except (BatchPrivacyBlocked, HandoffConflict, PermissionError):

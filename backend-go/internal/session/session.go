@@ -206,6 +206,10 @@ type Metadata struct {
 	// Funding is set by the edge from the owner proof. A request body that
 	// supplies it is refused.
 	Funding Funding `json:"funding,omitempty"`
+	// GPUHandover is the speech to transcribe in a chunk the GPU failed and a
+	// vendor now owns. Only the store sets it. It is separate from VendorSpans so
+	// that a worker built before handovers finds no spans and sends nothing.
+	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
 }
 
 // SpeechSpan is a strict local VAD interval on a normalized chunk's clock.
