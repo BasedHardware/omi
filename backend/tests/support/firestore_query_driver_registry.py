@@ -1125,6 +1125,14 @@ _add(
         neutrals={'review_versions': (False, 'adds revision metadata to returned snapshots after the same query')},
     )
 )
+_add(
+    CoveredByEntry(
+        'database.marketplace_drafts.queue',
+        covered_by=('database.apps.get_unapproved_public_apps_db',),
+        reason='The public moderation queue streams submissions alongside legacy records.',
+        expect_observed=True,
+    )
+)
 _add(DriverEntry('database.apps.get_user_persona_by_uid', base={'uid': UID}))
 _add(DriverEntry('database.apps.list_api_keys_db', base={'app_id': 'app-1'}))
 _add(DriverEntry('database.apps.migrate_app_owner_id_db', base={'new_id': 'new-1', 'old_id': 'old-1'}))

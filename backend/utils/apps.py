@@ -15,6 +15,7 @@ from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
     get_app_reviews_from_db,
+    resolve_marketplace_app,
     username_owner_db,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     get_private_apps_db,
@@ -81,7 +82,7 @@ from database.redis_db import (
     set_persona_update_timestamp,
 )
 from database.users import get_stripe_connect_account_id
-from models.app import App, UsageHistoryItem, UsageHistoryType, has_mcp_integration, redact_app_credentials
+from models.app import App, UsageHistoryItem, UsageHistoryType, redact_app_credentials
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.render import conversations_to_string
 from utils import stripe
@@ -447,8 +448,7 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     """
     memory_cache = get_memory_cache()
 
-    # Cache tester flag per user (30s TTL) to avoid Firestore lookup every 1s (#5439 sub-task 3)
-    tester = memory_cache.get_or_fetch(f"is_tester:{uid}", lambda: is_tester(uid), ttl=30)
+    tester = is_tester(uid)
 
     # Shared process copy of the catalog; records are copied below before any per-user field is set.
     public_approved_data: List[Dict[str, Any]] = get_public_approved_apps_cached_db()
@@ -458,11 +458,7 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
         return {
             'private_data': [redact_app_credentials(app) for app in get_private_apps(uid)],
             'public_unapproved_data': [redact_app_credentials(app) for app in get_public_unapproved_apps(uid)],
-            'tester_apps': (
-                [redact_app_credentials(app) for app in get_apps_for_tester_db(uid) if not has_mcp_integration(app)]
-                if tester
-                else []
-            ),
+            'tester_apps': ([redact_app_credentials(app) for app in get_apps_for_tester_db(uid)] if tester else []),
         }
 
     user_slice_raw = memory_cache.get_or_fetch(f"user_apps_slice:{uid}:{int(tester)}", fetch_user_apps_slice, ttl=30)
@@ -481,6 +477,9 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
         + public_unapproved_data
         + tester_apps
     )
+    if tester:
+        missing = user_enabled - {app.get('id') for app in combined_records}
+        combined_records.extend(record for key in missing if (record := get_app_by_id_db(key)))
     seen_ids: Set[str] = set()
     all_apps: List[Dict[str, Any]] = []
     for record in _records_with_ids(combined_records):
@@ -503,8 +502,9 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     for app in all_apps:
         if app.get('disabled'):
             continue
-        # Copy dict to avoid mutating cached objects
-        app_dict = dict(app)
+        app_dict = resolve_marketplace_app(app, tester or app.get('uid') == uid)
+        if not app_dict:
+            continue
         app_dict['enabled'] = app['id'] in user_enabled
         app_dict['rejected'] = app.get('approved') is False
         app_dict['installs'] = apps_install.get(app['id'], 0)
@@ -543,33 +543,41 @@ def _app_is_available(app: Dict[str, Any], uid: str | None) -> bool:
     creator_uid = app.get('uid')
     if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
         return False
-    if creator_uid == uid:
-        return True
-    if has_mcp_integration(app):
-        return bool(app.get('approved') and not app['private'])
-    return not app['private'] or bool(uid and is_tester(uid))
+    return bool(
+        (uid and creator_uid == uid)
+        or (app.get('approved') is True and not app.get('private'))
+        or (uid and is_tester(uid))
+    )
+
+
+def app_for_viewer(app: dict, uid: str | None):
+    if not _app_is_available(app, uid):
+        return None
+    preview = bool(
+        uid
+        and (
+            app.get('uid') == uid
+            or app.get('private')
+            or not app.get('approved')
+            or (app.get('has_draft') and is_tester(uid))
+        )
+    )
+    return resolve_marketplace_app(app, preview)
 
 
 def get_available_app_by_id(app_id: str, uid: str | None, *, fresh: bool = False) -> Dict[str, Any] | None:
     app = None if fresh else get_app_cache_by_id(app_id)
-    from_cache = bool(app)
-    if from_cache:
-        logger.info('get_app_cache_by_id from cache')
-    else:
+    if not app:
         app = get_app_by_id_db(app_id)
-    if not app or not _app_is_available(app, uid):
-        return None
-    app = redact_app_credentials(app)
-    if not fresh and not from_cache:
-        set_app_cache_by_id(app_id, app)
-    return app
+        if app and not fresh and app.get('approved') and not app.get('private'):
+            set_app_cache_by_id(app_id, redact_app_credentials(app))
+    return app_for_viewer(app, uid) if app else None
 
 
 def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[str, Any] | None:
-    app = get_app_by_id_db(app_id)
-    if not app or not _app_is_available(app, uid):
+    app = get_available_app_by_id(app_id, uid, fresh=True)
+    if not app:
         return None
-    app = redact_app_credentials(app)
     app['money_made'] = get_app_money_made_amount(app['id']) if not app['private'] else None
     app['usage_count'] = get_app_usage_count(app['id']) if not app['private'] else None
     reviews = get_app_reviews(app['id'])
@@ -796,7 +804,8 @@ def upsert_app_payment_link(
         logger.warning(f"App is not found, app_id: {app_id}")
         return None
 
-    app = _safe_build_app(app_data)
+    projection = resolve_marketplace_app(app_data, app_data.get('uid') == uid and not app_data.get('approved'))
+    app = _safe_build_app(projection) if projection else None
     if not app:
         logger.warning(f"Cannot upsert payment link for malformed app, app_id: {app_id}")
         return None

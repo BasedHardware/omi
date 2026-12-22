@@ -41,7 +41,7 @@ def test_migration_continues_past_a_bad_persona(monkeypatch):
     monkeypatch.setattr(apps_router, 'get_omi_persona_apps_by_uid_db', lambda uid: personas)
     monkeypatch.setattr(apps_router, 'generate_persona_prompt', _prompt)
     monkeypatch.setattr(apps_router, 'generate_persona_desc', lambda uid, name: 'desc')
-    monkeypatch.setattr(apps_router, 'update_app_in_db', lambda data: written.append(dict(data)))
+    monkeypatch.setattr(apps_router, 'update_persona_profile', lambda data: written.append(dict(data)))
     monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda pid: None)
 
     asyncio.run(apps_router.update_omi_persona_connected_accounts('uid-1'))

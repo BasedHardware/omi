@@ -10,12 +10,12 @@ from pydantic import BaseModel, Field
 import firebase_admin.auth
 import httpx
 
-from database.apps import get_app_by_id_db
+from utils.apps import get_available_app_by_id
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.other.endpoints import enforce_account_deletion_http_access
 from utils.http_client import safe_request_target, get_auth_client, get_pinned_delivery_client, UnsafeWebhookURLError
 from utils.plugin_transport import plugin_transport, replace_query_params
-from database.redis_db import enable_app, increase_app_installs_count
+from database.redis_db import enable_app
 from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
 from models.app import App as AppModel, ActionType
 
@@ -59,7 +59,7 @@ def oauth_authorize(
     state: Optional[str] = None,
 ):
     # A malformed stored app cannot be authorized; treat it as missing rather than a 500.
-    app = AppModel.deserialize_safe(get_app_by_id_db(app_id))
+    app = AppModel.deserialize_safe(get_available_app_by_id(app_id, None, fresh=True))
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -192,7 +192,7 @@ async def oauth_token(
 
     await run_blocking(db_executor, enforce_account_deletion_http_access, uid)
 
-    app = AppModel.deserialize_safe(await run_blocking(db_executor, get_app_by_id_db, app_id))
+    app = AppModel.deserialize_safe(await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True))
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -261,14 +261,13 @@ async def oauth_token(
             )
 
         try:
-            newly_enabled = await run_blocking(db_executor, enable_app, uid, app_id)
-            if (
-                newly_enabled
-                and (app.private is None or not app.private)
-                and (app.uid is None or app.uid != uid)
+            counted = bool(
+                app.approved
+                and not app.private
+                and app.uid != uid
                 and not await run_blocking(db_executor, is_tester, uid)
-            ):
-                await run_blocking(db_executor, increase_app_installs_count, app_id)
+            )
+            await run_blocking(db_executor, enable_app, uid, app_id, counted)
         except Exception as e:
             raise HTTPException(
                 status_code=500,

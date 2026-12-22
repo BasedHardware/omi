@@ -5,7 +5,7 @@ from utils import apps
 
 @pytest.mark.parametrize(
     'private, tester, expected',
-    [(True, False, False), (True, True, True), (False, False, True)],
+    [(True, False, False), (True, True, True), (False, False, False)],
 )
 def test_app_without_creator_uid(monkeypatch, private, tester, expected):
     monkeypatch.setattr(apps, 'is_tester', lambda uid: tester)

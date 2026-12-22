@@ -99,12 +99,13 @@ def _enable(app, client=None, *, user_paid=False, tester=False):
                 lambda url: [(url, {'headers': {}, 'extensions': {}})],
             )
         )
-        stack.enter_context(patch.object(apps_router, 'get_available_app_by_id', lambda _id, _uid: app))
+        stack.enter_context(patch.object(apps_router, 'get_available_app_by_id', lambda _id, _uid, **kw: app))
         stack.enter_context(patch.object(apps_router, 'get_pinned_delivery_client', lambda: client))
         stack.enter_context(patch.object(apps_router, 'is_tester', lambda _uid: tester))
         stack.enter_context(patch.object(apps_router, 'get_is_user_paid_app', lambda _id, _uid: user_paid))
-        stack.enter_context(patch.object(apps_router, 'enable_app', lambda _uid, _id: enable_calls.append(_id) or True))
-        stack.enter_context(patch.object(apps_router, 'increase_app_installs_count', lambda _id: None))
+        stack.enter_context(
+            patch.object(apps_router, 'enable_app', lambda _uid, _id, counted: enable_calls.append(_id) or True)
+        )
         response = TestClient(fastapi_app).post('/v1/apps/enable', params={'app_id': 'app-1'})
     return response, client, enable_calls
 
@@ -266,13 +267,14 @@ def test_setup_probe_uses_the_pinned_target():
     fastapi_app.include_router(target_router)
     fastapi_app.dependency_overrides[auth.get_current_user_uid] = lambda: 'user-1'
     with ExitStack() as stack:
-        stack.enter_context(patch.object(apps_router, 'get_available_app_by_id', lambda _id, _uid: _external_app()))
+        stack.enter_context(
+            patch.object(apps_router, 'get_available_app_by_id', lambda _id, _uid, **kw: _external_app())
+        )
         stack.enter_context(patch.object(apps_router, 'get_pinned_delivery_client', lambda: _CaptureClient()))
         stack.enter_context(patch.object(apps_router, 'safe_request_targets', _pin))
         stack.enter_context(patch.object(apps_router, 'is_tester', lambda _uid: False))
         stack.enter_context(patch.object(apps_router, 'get_is_user_paid_app', lambda _id, _uid: False))
-        stack.enter_context(patch.object(apps_router, 'enable_app', lambda _uid, _id: True))
-        stack.enter_context(patch.object(apps_router, 'increase_app_installs_count', lambda _id: None))
+        stack.enter_context(patch.object(apps_router, 'enable_app', lambda _uid, _id, counted: True))
         response = TestClient(fastapi_app).post('/v1/apps/enable', params={'app_id': 'app-1'})
 
     assert response.status_code == 200
@@ -314,13 +316,14 @@ def test_setup_probe_tries_every_safe_address_before_reporting_unavailable():
     fastapi_app.include_router(target_router)
     fastapi_app.dependency_overrides[auth.get_current_user_uid] = lambda: 'user-1'
     with ExitStack() as stack:
-        stack.enter_context(patch.object(apps_router, 'get_available_app_by_id', lambda _id, _uid: _external_app()))
+        stack.enter_context(
+            patch.object(apps_router, 'get_available_app_by_id', lambda _id, _uid, **kw: _external_app())
+        )
         stack.enter_context(patch.object(apps_router, 'get_pinned_delivery_client', lambda: _FlakyClient()))
         stack.enter_context(patch.object(apps_router, 'safe_request_targets', _pin))
         stack.enter_context(patch.object(apps_router, 'is_tester', lambda _uid: False))
         stack.enter_context(patch.object(apps_router, 'get_is_user_paid_app', lambda _id, _uid: False))
-        stack.enter_context(patch.object(apps_router, 'enable_app', lambda _uid, _id: True))
-        stack.enter_context(patch.object(apps_router, 'increase_app_installs_count', lambda _id: None))
+        stack.enter_context(patch.object(apps_router, 'enable_app', lambda _uid, _id, counted: True))
         response = TestClient(fastapi_app).post('/v1/apps/enable', params={'app_id': 'app-1'})
 
     assert response.status_code == 200

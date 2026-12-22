@@ -58,7 +58,7 @@ def calls(monkeypatch):
     monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda pid, uid: dict(EXISTING))
     monkeypatch.setattr(apps_router, 'claim_username', _save_username)
     monkeypatch.setattr(apps_router, 'generate_persona_desc', _generate_desc)
-    monkeypatch.setattr(apps_router, 'update_app_in_db', lambda data: recorded['updates'].append(data))
+    monkeypatch.setattr(apps_router, 'update_persona_profile', lambda data: recorded['updates'].append(data))
     monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda pid: None)
     monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
     return recorded

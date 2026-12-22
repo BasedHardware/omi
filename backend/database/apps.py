@@ -1,16 +1,12 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, cast
 
-from google.api_core.exceptions import FailedPrecondition, NotFound
-from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud.firestore_v1.base_query import BaseCompositeFilter, FieldFilter
 from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
-
-from pydantic import TypeAdapter, ValidationError
-
-from models.app import App, ChatTool, UsageHistoryType, has_mcp_integration, redact_app_credentials
+from . import marketplace_drafts
+from models.app import App, UsageHistoryType, redact_app_credentials
 from .cache import get_memory_cache, get_pubsub_manager
 from .apps_catalog_cache import (
     delete_public_approved_apps_cache,
@@ -24,7 +20,6 @@ from .redis_db import (
     delete_generic_cache,
 )
 from ._client import db, get_firestore_client
-import json
 import logging
 import math
 import time
@@ -92,16 +87,12 @@ def get_private_apps_db(uid: str) -> List[Dict[str, Any]]:
 def get_unapproved_public_apps_db(*, review_versions: bool = False) -> List[Dict[str, Any]]:
     filters = [FieldFilter('approved', '==', False), FieldFilter('private', '==', False)]
     public_apps = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
-    if review_versions:
-        return [
-            {
-                **_typed_doc(doc),
-                'id': doc.id,
-                'review_version': doc.update_time.rfc3339() if doc.update_time else None,
-            }
-            for doc in public_apps
-        ]
-    return [_typed_doc(doc) for doc in public_apps]
+    return marketplace_drafts.queue(get_firestore_client(), public_apps, review_versions)
+
+
+def resolve_marketplace_app(app, preview):
+    client = get_firestore_client() if preview and app.get('has_draft') else None
+    return marketplace_drafts.resolve(client, app, preview=preview)
 
 
 def get_public_approved_apps_db() -> List[Dict[str, Any]]:
@@ -275,12 +266,6 @@ def search_apps_db(
         if capability:
             apps = [app for app in apps if capability in (app.get('capabilities') or [])]
 
-    if installed_apps and not my_apps:
-        apps = [
-            app
-            for app in apps
-            if app.get('uid') == uid or not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
-        ]
     return apps
 
 
@@ -304,12 +289,16 @@ def get_apps_for_tester_db(uid: str) -> List[Dict[str, Any]]:
     return []
 
 
+def add_persona_to_db(data: Dict[str, Any]) -> None:
+    # Persona profiles have their own readers and publication lifecycle.
+    get_firestore_client().collection(apps_collection).document(data['id']).create(data)
+
+
 def add_app_to_db(app_data: Dict[str, Any]) -> None:
     app_id = app_data.get('id')
     if not app_id:
         raise ValueError("app_data must include 'id'")
-    app_ref = db.collection(apps_collection)
-    app_ref.add(app_data, app_id)
+    marketplace_drafts.save(get_firestore_client(), {'private': False, **app_data, 'approved': False}, creating=True)
 
 
 def upsert_app_to_db(app_data: Dict[str, Any]) -> None:
@@ -369,34 +358,6 @@ def set_mcp_code_verifier(app_id: str, code_verifier: str, *, firestore_client: 
     )
 
 
-_CHAT_TOOL_LIST = TypeAdapter(List[ChatTool])
-
-
-def _tool_list_key(chat_tools: Any) -> str:
-    try:
-        normalized = _CHAT_TOOL_LIST.dump_python(_CHAT_TOOL_LIST.validate_python(chat_tools or []), mode='json')
-    except ValidationError:
-        normalized = chat_tools
-    return json.dumps(normalized, sort_keys=True, default=str)
-
-
-def _oauth_completion_status(current: Dict[str, Any], chat_tools: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Status fields an OAuth completion writes alongside the discovered tools."""
-    is_public = not current.get('private')
-    if (
-        is_public
-        and current.get('approved')
-        and _tool_list_key(current.get('chat_tools')) != _tool_list_key(chat_tools)
-    ):
-        # A reconnect replaced the reviewed tool surface of a public app.
-        return {'approved': False, 'status': 'under-review'}
-    if current.get('status') == 'pending_mcp_auth':
-        # Released clients use this status to detect that a private connection is ready.
-        # Marketplace approval is tracked separately by the approved flag.
-        return {'status': 'under-review' if is_public and not current.get('approved') else 'approved'}
-    return {}
-
-
 def complete_mcp_oauth_authorization(
     app_id: str,
     uid: str,
@@ -426,20 +387,15 @@ def complete_mcp_oauth_authorization(
         tokens = integration.get('mcp_oauth_tokens') or {}
         if current.get('uid') != uid or tokens.get('code_verifier') != oauth_tokens.get('code_verifier'):
             return False
-        updates: Dict[str, Any] = {
-            'external_integration': {
-                **integration,
-                'mcp_server_url': server_url,
-                'mcp_oauth_tokens': oauth_tokens,
-                'mcp_sign_in_required': False,
-            },
-            'chat_tools': chat_tools,
-        }
-        updates.update(_oauth_completion_status(current, chat_tools))
-        transaction.update(app_ref, updates)
+        return marketplace_drafts.stage_connection(
+            transaction, client, app_ref, current, server_url, oauth_tokens, chat_tools
+        )
         return True
 
-    return _complete(client.transaction())
+    committed = _complete(client.transaction())
+    if committed:
+        marketplace_drafts.invalidate_owner(uid)
+    return committed
 
 
 def _positive_finite_number(value: Any) -> Optional[float]:
@@ -521,7 +477,11 @@ def commit_mcp_oauth_token_refresh(
     return _commit(client.transaction())
 
 
-def update_app_in_db(app_data: Dict[str, Any]) -> None:
+def update_persona_profile(data: Dict[str, Any]) -> None:
+    update_app_in_db(data, persona=True)
+
+
+def update_app_in_db(app_data: Dict[str, Any], *, persona: bool = False) -> None:
     app_id = app_data.get('id')
     if not app_id:
         raise ValueError("app_data must include 'id'")
@@ -533,22 +493,19 @@ def update_app_in_db(app_data: Dict[str, Any]) -> None:
     for field in ('name', 'category', 'author', 'description', 'image', 'capabilities'):
         if sanitized.get(field) is None and field in sanitized:
             sanitized.pop(field)
-    app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.update(sanitized)
+    marketplace_drafts.save(get_firestore_client(), sanitized, persona=persona)
 
 
 def delete_app_from_db(app_id: str) -> None:
-    app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.delete()
+    client = get_firestore_client()
+    batch = client.batch()
+    batch.delete(client.collection(apps_collection).document(app_id))
+    batch.delete(client.collection('marketplace_drafts').document(app_id))
+    batch.commit()
 
 
 def update_app_visibility_in_db(app_id: str, private: bool) -> None:
-    app_ref = db.collection(apps_collection).document(app_id)
-    # Update in place: re-minting the document id orphans everything keyed on the
-    # old id — reviews, api_keys, usage history, per-user installed entries, and
-    # the Redis reviews mirror — because Firestore does not cascade. The
-    # '-private' suffix staying in a now-public app's id is cosmetic.
-    app_ref.update({'private': private})
+    update_app_in_db({'id': app_id, 'private': private})
 
 
 def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str, Any]]:
@@ -560,6 +517,8 @@ def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str
         snapshot = ref.get(transaction=tx)
         if not snapshot.exists:
             return None
+        if _typed_doc(snapshot).get('has_draft'):
+            return None
         tx.update(ref, {'approved': approved, 'status': 'approved' if approved else 'rejected'})
         return _typed_doc(snapshot)
 
@@ -568,32 +527,7 @@ def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str
 
 def apply_versioned_app_review(app_id: str, uid: str, approved: bool, review_version: str) -> Optional[str]:
     """Update the exact public submission reviewed and return its name for notification."""
-    try:
-        version = DatetimeWithNanoseconds.from_rfc3339(review_version)
-    except ValueError:
-        return None
-    client = get_firestore_client()
-    ref = client.collection(apps_collection).document(app_id)
-    snapshot = ref.get()
-    app = _typed_doc(snapshot)
-    if (
-        snapshot.update_time is None
-        or snapshot.update_time.rfc3339() != review_version
-        or app.get('status') != 'under-review'
-        or app.get('approved') is not False
-        or app.get('private') is not False
-        or app.get('uid') != uid
-        or not isinstance(app.get('name'), str)
-    ):
-        return None
-    try:
-        ref.update(
-            {'approved': approved, 'status': 'approved' if approved else 'rejected'},
-            option=client.write_option(last_update_time=version),
-        )
-    except (FailedPrecondition, NotFound):
-        return None
-    return app['name']
+    return marketplace_drafts.moderate(get_firestore_client(), app_id, uid, approved, review_version)
 
 
 def get_app_usage_history_db(app_id: str) -> List[Dict[str, Any]]:

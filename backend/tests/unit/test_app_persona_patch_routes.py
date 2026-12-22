@@ -103,10 +103,12 @@ def test_app_patch_upload_failure_keeps_old_logo_and_db_and_cleans_staging(monke
     assert not list(staging.iterdir())
 
 
-def test_app_patch_success_deletes_old_logo_only_after_db_write(monkeypatch, storage, staging):
+def test_app_patch_keeps_published_logo_during_review(monkeypatch, storage, staging):
     assert _app_patch(monkeypatch, storage) == {'status': 'ok'}
 
-    assert storage == [('upload', 'app-1'), ('db', NEW_LOGO), ('delete', OLD_LOGO)]
+    upload, write = storage
+    assert upload[0] == 'upload' and upload[1].startswith('app-1-')
+    assert write == ('db', NEW_LOGO)
     assert not list(staging.iterdir())
 
 
@@ -137,6 +139,7 @@ def _persona_patch(monkeypatch, events, payload, stored=None, file=None):
     stored = dict(PERSONA if stored is None else stored)
     monkeypatch.setattr(apps_router, 'run_blocking', _run_blocking)
     _stub_app_store(monkeypatch, events, stored)
+    monkeypatch.setattr(apps_router, 'update_persona_profile', apps_router.update_app_in_db)
     monkeypatch.setattr(apps_router, 'claim_username', lambda *a: None)
     monkeypatch.setattr(apps_router, 'generate_persona_desc', lambda uid, name: 'generated')
     monkeypatch.setattr(apps_router, 'generated_compute_configured', lambda: False)
