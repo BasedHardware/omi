@@ -297,6 +297,31 @@ void main() {
     });
   }
 
+  // past_due and unpaid are served as Free with the Stripe subscription id kept; a trial is served as paid.
+  for (final (name, plan, id, visible) in [
+    ('past_due or unpaid served as Free', PlanType.basic, 'sub_123', true),
+    ('a trial served as paid', PlanType.unlimitedV2, 'sub_123', true),
+    ('a granted plan', PlanType.unlimitedV2, null, true),
+    ('a reader with no billing record', PlanType.basic, null, false),
+    ('a one-time grant id on Free', PlanType.basic, 'pi_123', false),
+  ]) {
+    testWidgets('Manage Plan visibility for $name', (tester) async {
+      final provider = UsageProvider();
+      provider.debugSetSubscription(UserSubscriptionResponse(
+        subscription: Subscription(plan: plan, status: SubscriptionStatus.active, stripeSubscriptionId: id),
+        transcriptionSecondsUsed: 0,
+        transcriptionSecondsLimit: 0,
+        wordsTranscribedUsed: 0,
+        insightsGainedUsed: 0,
+      ));
+      provider.debugSetUsage('today', stats(), []);
+      await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Manage Plan'), visible ? findsOneWidget : findsNothing);
+      expect(find.text('Upgrade'), plan.isPaid ? findsNothing : findsOneWidget);
+    });
+  }
+
   testWidgets('plan card is a child of the period scroll view', (tester) async {
     final provider = UsageProvider();
     final now = DateTime.now().toUtc();

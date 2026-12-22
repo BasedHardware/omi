@@ -537,6 +537,25 @@ void main() {
     expect(find.byKey(const Key('storefront_manage')), findsNothing);
   });
 
+  testWidgets('a Stripe subscription with no current storefront plan keeps Manage billing', (tester) async {
+    final data = PlanStorefront.fromJson(fixture()..['current'] = null);
+    for (final hasBilling in [false, true]) {
+      await pumpSheet(tester,
+          content: StorefrontPlansContent(
+            storefront: data,
+            loading: false,
+            failed: false,
+            hasStripeBilling: hasBilling,
+            onRetry: () async {},
+            onManage: () async {},
+            onSelect: (_, __) async {},
+          ));
+      await tester.drag(find.byKey(const Key('storefront_scroll')), const Offset(0, -2000));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('storefront_manage')), hasBilling ? findsOneWidget : findsNothing);
+    }
+  });
+
   testWidgets('cancel scheduled offers only Resubscribe and tells other tiers to resubscribe first', (tester) async {
     await pumpSheet(tester, data: PlanStorefront.fromJson(fixture('cancel_scheduled_plus')));
     expect(find.text('Your Plus plan ends Nov 1'), findsOneWidget);

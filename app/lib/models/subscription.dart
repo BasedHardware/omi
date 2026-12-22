@@ -215,6 +215,10 @@ class Subscription {
       stripeSubscriptionId!.isNotEmpty &&
       !stripeSubscriptionId!.startsWith('pi_');
 
+  /// True when the reader must be able to reach plan management. A past_due or unpaid Stripe plan is served
+  /// as Free but keeps its subscription id and can still bill.
+  bool get hasManageableBilling => plan.isPaid || billedByPlay || hasRecurringStripeSubscription;
+
   factory Subscription.fromJson(Map<String, dynamic> json) {
     return Subscription.fromGenerated(wire.GeneratedSubscription.fromJson(json));
   }

@@ -17,6 +17,7 @@ class StorefrontPlansContent extends StatefulWidget {
     this.busy = false,
     this.livePlan,
     this.cancelScheduled = false,
+    this.hasStripeBilling = false,
     this.prepaidCodeEntry,
     required this.onRetry,
     required this.onSelect,
@@ -29,6 +30,9 @@ class StorefrontPlansContent extends StatefulWidget {
   final bool busy;
   final PlanType? livePlan;
   final bool cancelScheduled;
+
+  /// A Stripe subscription exists, even one the storefront shows no current plan for (past_due, unpaid).
+  final bool hasStripeBilling;
   final Widget? prepaidCodeEntry;
   final Future<void> Function() onRetry;
   final Future<void> Function(StorefrontTier tier, StorefrontPrice price) onSelect;
@@ -103,7 +107,11 @@ class _StorefrontPlansContentState extends State<StorefrontPlansContent> {
             )
           else if (!legacy)
             ..._plans(data),
-          if (data == null || data.current?.legacy == true || data.current?.priceId != null || widget.failed) ...[
+          if (widget.hasStripeBilling ||
+              data == null ||
+              data.current?.legacy == true ||
+              data.current?.priceId != null ||
+              widget.failed) ...[
             const SizedBox(height: OmiSpacing.sm),
             OmiButton.tertiary(
               key: const Key('storefront_manage'),

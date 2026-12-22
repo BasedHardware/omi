@@ -486,6 +486,8 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     }
 
     final isPaid = provider.subscription!.subscription.plan.isPaid;
+    final canManage =
+        provider.subscription!.subscription.hasManageableBilling || provider.subscription!.paymentIssue != null;
     // The backend's name for the plan ("Plus", "Operator", …); "Free Plan" for the free tier.
     final planLabel = currentPlanDisplayName(context, provider.subscription);
 
@@ -499,7 +501,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     final managePlan = Semantics(
       button: true,
       child: InkWell(
-        onTap: () => _showPlansSheet(source: 'usage_page', trackOpen: true),
+        onTap: () => _showPlansSheet(source: 'usage_page', trackOpen: true, manageBilling: true),
         borderRadius: OmiRadius.smAll,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
@@ -533,14 +535,14 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
         children: [
           // At the accessibility text sizes the badge and Manage Plan stack, so the plan name is not
           // squeezed to one letter per line.
-          if (isPaid && MediaQuery.textScalerOf(context).scale(1) >= 1.6)
+          if (canManage && MediaQuery.textScalerOf(context).scale(1) >= 1.6)
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [badge, managePlan])
           else
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Flexible(child: badge),
-                if (isPaid) managePlan,
+                if (canManage) managePlan,
               ],
             ),
           if (!isPaid) ...[
@@ -560,11 +562,14 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     );
   }
 
-  Future<void> _showPlansSheet({required String source, required bool trackOpen}) async {
+  Future<void> _showPlansSheet({required String source, required bool trackOpen, bool manageBilling = false}) async {
     if (!context.read<UsageProvider>().showSubscriptionUI) {
       return;
     }
-    if (!widget.forceNativePaywall && await PaywallRouter.openVariant(context, source: source, trackOpen: trackOpen)) {
+    // Manage Plan always opens the sheet: a paywall page has no route to billing or cancel.
+    if (!manageBilling &&
+        !widget.forceNativePaywall &&
+        await PaywallRouter.openVariant(context, source: source, trackOpen: trackOpen)) {
       return;
     }
     if (!mounted) return;

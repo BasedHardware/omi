@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-usage-past-due.png",
+      "platform": "mobile-ios",
+      "description": "Plan and Usage for a Free-projected account with a Stripe subscription",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
