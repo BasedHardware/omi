@@ -37,12 +37,12 @@ def managed(seconds, reason='plan_within_allowance'):
     ],
 )
 def test_only_the_monthly_allowance_becomes_a_grant(allowance, want):
-    assert go_session_intake.free_monthly_grant(allowance) == want
+    assert go_session_intake.free_monthly_grant(allowance, PERIOD) == want
 
 
 def test_the_ops_kill_stops_the_grant(monkeypatch):
     monkeypatch.setenv('BATCH_FREE_MONTHLY_GRANT_ENABLED', 'false')
-    assert go_session_intake.free_monthly_grant(managed(600)) is None
+    assert go_session_intake.free_monthly_grant(managed(600), PERIOD) is None
 
 
 def sync_post(client, monkeypatch, *, gate, allowance):
@@ -115,3 +115,7 @@ def test_the_grant_is_signed_over_the_request_and_the_proof_subject(monkeypatch)
 )
 def test_no_grant_header_without_a_platform_funded_grant(monkeypatch, kwargs):
     assert 'X-Omi-Free-Grant' not in call_headers(monkeypatch, **kwargs)
+
+
+def test_the_grant_carries_the_month_taken_before_the_allowance_was_read():
+    assert go_session_intake.free_monthly_grant(managed(600), '2020-01') == (600, '2020-01')

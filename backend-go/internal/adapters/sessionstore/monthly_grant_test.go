@@ -16,7 +16,14 @@ var grantNow = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 // admitGranted admits one pending chunk of the given length under the edge's grant.
 func admitGranted(t *testing.T, s *Store, uid string, start, duration float64, grant *session.FreeGrant) {
 	t.Helper()
-	err := s.queue.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+	if err := tryAdmitGranted(t, s, uid, start, duration, grant); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tryAdmitGranted(t *testing.T, s *Store, uid string, start, duration float64, grant *session.FreeGrant) error {
+	t.Helper()
+	return s.queue.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
 		key := session.Key(uid, start, sha256.Sum256([]byte("clip")))
 		_, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), key.UploadID(), []session.Chunk{{
 			UID: uid, Key: key, CaptureStart: start, CaptureEnd: start + duration,
@@ -24,9 +31,6 @@ func admitGranted(t *testing.T, s *Store, uid string, start, duration float64, g
 		}}, session.UploadDetails{Files: 1, Lane: "fresh", FreeGrant: grant})
 		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 }
 
 // chunkSeconds sums chunk seconds of one owner that are held (parked) or claimable.
@@ -88,7 +92,11 @@ func TestMonthlyGrantHoldsUnderConcurrentUploads(t *testing.T) {
 	grant := &session.FreeGrant{Seconds: 600, Period: "2026-12"}
 	var g sync.WaitGroup
 	for i := range 12 {
-		g.Go(func() { admitGranted(t, s, "existing", float64(1000*(i+1)), 200, grant) })
+		g.Go(func() {
+			if err := tryAdmitGranted(t, s, "existing", float64(1000*(i+1)), 200, grant); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 	g.Wait()
 	if got := chunkSeconds(t, s, "existing", false); got != 600 {
@@ -99,20 +107,23 @@ func TestMonthlyGrantHoldsUnderConcurrentUploads(t *testing.T) {
 	}
 }
 
-func TestMonthlyGrantIsCappedByTheFirstObservationAndShrinksWithLaterOnes(t *testing.T) {
+// Python used 200 of the 300 free minutes, so the edge says 100 minutes (6000 s) remain.
+// Go's own 100 minutes never reach that number: the next upload gets nothing.
+func TestMonthlyGrantCountsEverythingGoAdmittedAgainstTheEdgeRemainder(t *testing.T) {
 	s, _ := audioStore(t, grantNow)
-	admitGranted(t, s, "existing", 1000, 300, &session.FreeGrant{Seconds: 600, Period: "2026-12"})
-	// Python later reports less remaining (usage landed): the smaller bound wins.
-	admitGranted(t, s, "existing", 2000, 100, &session.FreeGrant{Seconds: 100, Period: "2026-12"})
-	admitGranted(t, s, "existing", 3000, 100, &session.FreeGrant{Seconds: 100, Period: "2026-12"})
-	if got := chunkSeconds(t, s, "existing", false); got != 500 {
-		t.Fatalf("claimable = %v, want 500", got)
+	grant := &session.FreeGrant{Seconds: 6000, Period: "2026-12"}
+	admitGranted(t, s, "existing", 1000, 6000, grant)
+	admitGranted(t, s, "existing", 20000, 60, grant)
+	if got := chunkSeconds(t, s, "existing", false); got != 6000 {
+		t.Fatalf("claimable = %v, want 6000", got)
 	}
-	// A larger later observation cannot lift the first one's ceiling: 600 - 500 = 100 left.
-	admitGranted(t, s, "existing", 4000, 200, &session.FreeGrant{Seconds: 18000, Period: "2026-12"})
-	admitGranted(t, s, "existing", 5000, 100, &session.FreeGrant{Seconds: 18000, Period: "2026-12"})
-	if got := chunkSeconds(t, s, "existing", false); got != 600 {
-		t.Fatalf("claimable = %v, want 600", got)
+	if got := chunkSeconds(t, s, "existing", true); got != 60 {
+		t.Fatalf("held = %v, want 60", got)
+	}
+	// A smaller remainder later in the month (Python spent more) shrinks it further.
+	admitGranted(t, s, "existing", 30000, 60, &session.FreeGrant{Seconds: 100, Period: "2026-12"})
+	if got := chunkSeconds(t, s, "existing", false); got != 6000 {
+		t.Fatalf("claimable = %v, want 6000", got)
 	}
 }
 

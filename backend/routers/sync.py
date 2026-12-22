@@ -1090,6 +1090,7 @@ async def sync_local_files_v2(
     # Set only below, where monthly admission still applies: it stays None wherever the
     # cloud admission policy covers the owner, so Go is never given free monthly minutes there.
     grant_allowance = None
+    grant_period = datetime.now(timezone.utc).strftime('%Y-%m')  # before any allowance read
     if cloud_admission_enabled():
         should_lock = False
         allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
@@ -1683,7 +1684,7 @@ async def sync_local_files_v2(
                 client_device_id=client_device_context.client_device_id,
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
-                free_grant=go_session_intake.free_monthly_grant(grant_allowance),
+                free_grant=go_session_intake.free_monthly_grant(grant_allowance, grant_period),
                 intake_context={
                     **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
                     **({'end_id': checkpoint_id} if checkpoint_id else {}),

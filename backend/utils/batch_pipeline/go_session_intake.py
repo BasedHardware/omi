@@ -1,7 +1,6 @@
 """Submit decoded batches to the Go session log while preserving the Go ownership fence."""
 
 from dataclasses import replace
-from datetime import datetime, timezone
 from functools import partial
 import hashlib
 import logging
@@ -353,7 +352,7 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, free_g
         raise BatchPrivacyBlocked('recording_privacy_changed') from None
 
 
-def free_monthly_grant(allowance):
+def free_monthly_grant(allowance, period):
     """``(seconds, 'YYYY-MM')`` a free owner's sync audio may spend in Go this month, or None.
 
     Only the sync edge's own resolution is trusted: managed under the plan's monthly
@@ -368,8 +367,8 @@ def free_monthly_grant(allowance):
         return None
     if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
         return None
-    # After the read, so a month turning in between only shrinks the grant (Go also needs it to be its month).
-    return remaining, datetime.now(timezone.utc).strftime('%Y-%m')
+    # `period` was taken before the allowance was read; Go refuses a grant for any other month.
+    return remaining, period
 
 
 def _refuse_denied_recording_policy(user):
