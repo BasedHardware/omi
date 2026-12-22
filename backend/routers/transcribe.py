@@ -29,7 +29,6 @@ from utils.client_device import (
 )
 from utils.other import endpoints as auth
 from utils.executors import db_executor, run_blocking
-from utils.ws_drain import DRAIN_CLOSE_CODE, LISTEN_DRAIN
 
 logger = logging.getLogger(__name__)
 
@@ -64,28 +63,21 @@ async def _watch_account_deletion(request: ListenRequest) -> None:
             return
 
 
-async def _close_for_drain(request: ListenRequest) -> None:
-    # A jittered rolling-update close (utils/ws_drain.py). The session is not
-    # cancelled: it reads the client's echoed 1012 and runs its ordinary teardown.
-    await request.websocket.close(code=DRAIN_CLOSE_CODE, reason='server restart')
-
-
 async def _run_listen_session_with_deletion_fence(request: ListenRequest) -> None:
     await warm_rollout_cohorts(request.uid)
-    with LISTEN_DRAIN.track(lambda: _close_for_drain(request)):
-        session = asyncio.create_task(run_listen_session(request), name=f'listen:{request.uid}:session')
-        deletion_watcher = asyncio.create_task(
-            _watch_account_deletion(request),
-            name=f'listen:{request.uid}:deletion-fence',
-        )
-        done, pending = await asyncio.wait((session, deletion_watcher), return_when=asyncio.FIRST_COMPLETED)
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        if deletion_watcher in done:
-            await asyncio.gather(deletion_watcher, return_exceptions=True)
-        if session in done:
-            await session
+    session = asyncio.create_task(run_listen_session(request), name=f'listen:{request.uid}:session')
+    deletion_watcher = asyncio.create_task(
+        _watch_account_deletion(request),
+        name=f'listen:{request.uid}:deletion-fence',
+    )
+    done, pending = await asyncio.wait((session, deletion_watcher), return_when=asyncio.FIRST_COMPLETED)
+    for task in pending:
+        task.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+    if deletion_watcher in done:
+        await asyncio.gather(deletion_watcher, return_exceptions=True)
+    if session in done:
+        await session
 
 
 async def _stream_handler(

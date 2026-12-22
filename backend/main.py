@@ -47,6 +47,7 @@ install_firebase_auth_mutation_guard()
 from utils.observability.sync_upload import SyncUploadMetricsMiddleware
 from utils.observability.external_lists import ExternalListMetricsMiddleware
 from utils.observability import listen_rollout
+from utils.ws_drain import LISTEN_DRAIN, ListenDrainMiddleware
 
 # app_roles imports every router (the route table) in the original order.
 from app_roles import AppRole, mount_routers, role_from_env
@@ -216,6 +217,7 @@ from database.firestore_tier_context import FirestoreTierMiddleware
 app.add_middleware(FirestoreTierMiddleware)
 app.add_middleware(SyncUploadMetricsMiddleware)
 app.add_middleware(ExternalListMetricsMiddleware)
+app.add_middleware(ListenDrainMiddleware)
 if listen_rollout.ENABLED:
     app.add_middleware(listen_rollout.ListenRolloutMiddleware)
 
@@ -254,7 +256,7 @@ install_loop_lease_sigterm_handler()
 from utils.stt.pod_drain import install_drain_signal_marker
 from utils.listen_finalization_local import drain_local_byok_finalizations
 
-install_drain_signal_marker()
+install_drain_signal_marker(LISTEN_DRAIN)
 
 
 @app.on_event("startup")  # type: ignore[reportDeprecated]  # FastAPI on_event still functional; lifespan migration would change app wiring
