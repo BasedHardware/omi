@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -15,6 +16,29 @@ _DELETE_TIMEOUT = 10
 _PREFIXES = frozenset(
     ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal', 'raw-sync', 'raw-mobile-batch')
 )
+
+
+def recoverable() -> bool:
+    # Pack rewrites include uploads. Only GCS prefix deletes support exact version replay.
+    return not (os.getenv('BUCKET_CANONICAL_AUDIO') or os.getenv('OMI_LOCAL_STORAGE_ROOT'))
+
+
+def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs):
+    # Original sync files may span conversations; deleting a linked
+    # conversation removes the shared original too, so its audio cannot
+    # remain in another conversation's canonical object.
+    for prefix in ('raw-sync', 'raw-mobile-batch'):
+        for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
+            metadata = blob.metadata or {}
+            try:
+                links = json.loads(metadata.get('conversation_ids', '[]'))
+            except (TypeError, ValueError):
+                links = []
+            if metadata.get('conversation_id') == conversation_id or conversation_id in links:
+                if real_gcs and holds.audio_purge_authority() is not None:
+                    delete_generation(blob)
+                else:
+                    blob.delete()
 
 
 def _check_target(uid, path, generation, metageneration):

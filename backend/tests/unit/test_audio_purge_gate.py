@@ -251,7 +251,7 @@ def test_reclaimed_gate_cannot_erase_routes_after_listing(db, monkeypatch):
     assert route.get().exists
 
 
-def test_worker_loss_with_outstanding_delete_needs_no_original_process(db, monkeypatch):
+def test_worker_loss_with_outstanding_delete_needs_no_original_process(db):
     holds.acquire_destructive_operation(UID, kind=KIND, token='lost', recoverable_audio=True)
     holds.mark_remote_erasure(
         UID,
@@ -262,14 +262,13 @@ def test_worker_loss_with_outstanding_delete_needs_no_original_process(db, monke
         target='["private", "record-wal/owner/c/wal", 17, 3]',
     )
     client = Mock()
-    monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
     start = Clock.now()
     Clock.advance(89)
-    storage.reconcile_audio_purges()
+    audio_purge.reconcile(lambda: client, {'private'}, firestore_client=db)
     client.bucket.assert_not_called()
     excluded(db)
     Clock.advance(60)
-    storage.reconcile_audio_purges()
+    audio_purge.reconcile(lambda: client, {'private'}, firestore_client=db)
     client.bucket.return_value.blob.assert_called_once_with('record-wal/owner/c/wal', generation=17)
     assert db.rows[GATE]['finished_at'] - start == timedelta(seconds=149)
     assert write(db) == 'admitted'
@@ -298,7 +297,7 @@ def test_due_scan_from_prior_owner_cannot_retire_replacement(db, monkeypatch):
         assert db.rows[GATE]['token'] == token
 
 
-def test_recovery_rejects_cross_owner_target(db, monkeypatch):
+def test_recovery_rejects_cross_owner_target(db):
     holds.acquire_destructive_operation(UID, kind=KIND, token='lost', recoverable_audio=True)
     holds.mark_remote_erasure(
         UID,
@@ -309,8 +308,7 @@ def test_recovery_rejects_cross_owner_target(db, monkeypatch):
         target='["private", "raw-live/other/c/pack", 17, 3]',
     )
     client = Mock()
-    monkeypatch.setattr(storage, '_get_storage_client', client)
     Clock.advance(90)
-    storage.reconcile_audio_purges()
+    audio_purge.reconcile(client, {'private'}, firestore_client=db)
     client.assert_not_called()
     excluded(db)
