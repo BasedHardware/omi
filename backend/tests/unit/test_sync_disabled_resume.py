@@ -1,6 +1,8 @@
 """Account opt-out stops audio retries. Only an authenticated policy read can wake a file."""
 
 from copy import deepcopy
+import json
+from unittest.mock import Mock
 
 import pytest
 
@@ -125,3 +127,35 @@ def test_limited_and_retryable(check, monkeypatch):
     response = check()
     assert response.status_code == 503
     assert 'never expose' not in response.text
+
+
+def test_disabled_account_sparse_miss_then_full_upload_parks(client, rollover, monkeypatch):
+    shared = sync.shared_receipt_http
+    monkeypatch.setattr(shared, 'limit_capture_query', lambda _: None)
+    monkeypatch.setattr(shared.receipts, 'framed_pack', lambda _: True)
+    rollover.rows[ACCOUNT][FIELD] = False
+    read = Mock(return_value=False)
+    monkeypatch.setattr(shared.receipts.users, 'get_user_private_cloud_sync_enabled', read)
+    before = deepcopy(rollover.rows)
+    descriptor = dict(
+        name=rollover.name,
+        sha256='a' * 64,
+        conversation=CID,
+        root='00000000-0000-0000-0000-000000000001',
+        hour=1,
+        epoch=0,
+        first=1,
+        count=10,
+    )
+    sparse = client.post(
+        '/v2/capture-receipts/upload',
+        params=dict(conversation_id=CID, recording_session_id=ORIGIN),
+        headers={'X-Omi-Shared-Receipt': json.dumps(descriptor)},
+        files=[('files', (rollover.name, bytes(40), 'application/octet-stream'))],
+    )
+    read.assert_called_once_with(UID)
+    assert sparse.status_code == 409 and sparse.headers['X-Omi-Shared-Receipt'] == 'miss'
+    assert HEADER not in sparse.headers
+    full = rollover.post()
+    assert full.status_code == 409 and full.headers[HEADER] == 'account'
+    assert rollover.rows == before
