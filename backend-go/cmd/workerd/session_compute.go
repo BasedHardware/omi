@@ -141,18 +141,18 @@ func (s sessionGPU) Settle(ctx context.Context, report batch.Settlement) (batch.
 			return s.complete(ctx, a, key, token, report, &receipt)
 		}
 		if report.Action == rules.ComputeFail {
-			return s.fail(ctx, a, key, token, report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0, measuredSpeech(report.Evidence), &receipt)
+			return s.fail(ctx, a, key, token, report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0, measuredSpeech(report.Evidence), gpuFailureReason(report.Evidence), &receipt)
 		}
 		return s.release(ctx, a, key, token, report, &receipt)
 	})
 	return receipt, err
 }
 
-func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, quarantine bool, speech *float64, receipt *batch.SettlementReceipt) error {
+func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, quarantine bool, speech *float64, reason string, receipt *batch.SettlementReceipt) error {
 	if done, err := s.handover(ctx, a, key, token, quarantine, speech, receipt); done || err != nil {
 		return err
 	}
-	state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), quarantine)
+	state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), quarantine, reason)
 	if err != nil {
 		return err
 	}
@@ -201,6 +201,21 @@ func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.
 // backend/config/batch_language_recovery.py: less speech than this has nothing
 // a second recognizer can transcribe.
 const speechFloorSeconds = 1.0
+
+// gpuFailureReason is the closed code saved on a chunk the GPU failed for good.
+func gpuFailureReason(ev rules.ComputeEvidence) string {
+	var failure struct {
+		Reason string `json:"reason"`
+	}
+	switch {
+	case len(ev.WorkerFailure) > 0 && rules.ValidFailureEvidence(ev) && json.Unmarshal(ev.WorkerFailure, &failure) == nil:
+		return failure.Reason
+	case ev.Quarantine:
+		return "quarantined"
+	default:
+		return "attempts_exhausted"
+	}
+}
 
 // measuredSpeech is the most speech the GPU worker's VAD evidence reports, or
 // nil when it reports none.
@@ -301,7 +316,7 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	}
 	if err = s.store.JournalOpen(ctx, a, meta.JournalGeneration); err != nil {
 		if errors.Is(err, session.ErrDeleted) {
-			return s.fail(ctx, a, key, token, true, nil, receipt)
+			return s.fail(ctx, a, key, token, true, nil, "recording_closed", receipt)
 		}
 		return err
 	}
@@ -389,7 +404,7 @@ func (s sessionGPU) checkJournalLease(ctx context.Context, held sessionstore.Lea
 		a := sc.Admitting()
 		err := s.store.JournalOpen(ctx, a, meta.JournalGeneration)
 		if errors.Is(err, session.ErrDeleted) {
-			if _, failErr := s.store.FailGPU(ctx, a, held.Chunk.Key, held.Reservation(), s.attemptCap(), true); failErr != nil {
+			if _, failErr := s.store.FailGPU(ctx, a, held.Chunk.Key, held.Reservation(), s.attemptCap(), true, "recording_closed"); failErr != nil {
 				return failErr
 			}
 		}

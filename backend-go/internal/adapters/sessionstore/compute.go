@@ -52,14 +52,17 @@ const eligible = `c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
 // The three disjoint updates use session_compute_reclaim, session_unfunded_expiry
 // and session_claim_attempts. Keep the same snapshot and clock as the claim.
 const expireClaims = `WITH expired_lease AS (
-        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
+        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),
+          metadata=COALESCE(metadata,'{}'::jsonb)||'{"failure_reason":"never_granted"}'::jsonb
         WHERE route=$1 AND state='reserved' AND authorized_at IS NULL
           AND lease_until<=statement_timestamp() AND attempts >= $6
     ), expired_allowance AS (
-        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
+        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),
+          metadata=COALESCE(metadata,'{}'::jsonb)||'{"failure_reason":"hold_expired"}'::jsonb
         WHERE route=$1 AND state='pending' AND allowance_deadline<=statement_timestamp()
     ), exhausted AS (
-        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
+        UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),
+          metadata=COALESCE(metadata,'{}'::jsonb)||'{"failure_reason":"attempts_exhausted"}'::jsonb
         WHERE route=$1 AND state='pending' AND allowance_deadline IS NULL AND ready_at < 'infinity' AND attempts >= $6
     ), `
 
@@ -303,9 +306,9 @@ func (s *Store) DeferAuthorizedGPU(ctx context.Context, a queue.Admitting, key s
 	return tag.RowsAffected() == 1, err
 }
 
-// FailGPU records a definitive failed GPU report. ExpireAuthorized retries a
+// FailGPU records a definitive failed GPU report, with a bounded reason once it is final. ExpireAuthorized retries a
 // grant whose worker never reported.
-func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool) (session.State, error) {
+func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool, reason string) (session.State, error) {
 	if err := a.Err(); err != nil {
 		return "", err
 	}
@@ -313,10 +316,11 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
         state=CASE WHEN $5 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
         reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
-        ready_at=statement_timestamp()+`+gpuBackoff+`
+        ready_at=statement_timestamp()+`+gpuBackoff+`,
+        metadata=CASE WHEN ($5 OR attempts >= $4) AND $6<>'' THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('failure_reason',$6::text) ELSE c.metadata END
         FROM sessions s
         WHERE c.route='gpu' AND `+liveComputeReservation+`
-        RETURNING c.state`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state)
+        RETURNING c.state`, a.Tenant(), key, token, maxAttempts, terminal, reason).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrLease
 	}

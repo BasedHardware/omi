@@ -436,7 +436,9 @@ func TestHandoverKillSwitchRestoresFailure(t *testing.T) {
 	f.gpu.store.SecondTranscriber = false
 	f.admit()
 	f.failGPU(new(6.0))
-	f.want(session.Failed, session.GPU)
+	if row := f.want(session.Failed, session.GPU); !strings.Contains(string(row.Metadata), `"failure_reason": "empty_asr"`) {
+		t.Fatalf("no reason saved: %s", row.Metadata)
+	}
 	if f.deletes.Load() != 1 || f.vendor(session.Modulate, &countingVendor{}) || f.reupload(&restagedObjects{}).Inserted {
 		t.Fatalf("kill switch: %d deletes", f.deletes.Load())
 	}

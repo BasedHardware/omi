@@ -56,7 +56,7 @@ func (s *Store) reopenChunks(ctx context.Context, tx pgx.Tx, due string, cause V
 				attempts=CASE WHEN d.next=d.route AND NOT `+neverSent+` THEN c.attempts ELSE 0 END,
 				allowance_deadline=CASE WHEN NOT `+neverSent+` THEN c.allowance_deadline END,
 				ready_at=CASE WHEN c.ready_at='infinity' AND NOT `+neverSent+` THEN c.ready_at ELSE statement_timestamp() END,
-				metadata=`+retryMetadata(cause)+`||CASE WHEN c.paid AND NOT `+byokChunk+` THEN '{"metered":true}'::jsonb ELSE '{}'::jsonb END
+				metadata=`+retryMetadata(cause)+`-'failure_reason'||CASE WHEN c.paid AND NOT `+byokChunk+` THEN '{"metered":true}'::jsonb ELSE '{}'::jsonb END
 			FROM due d WHERE c.uid=d.uid AND c.chunk_key=d.chunk_key
 			RETURNING c.uid,c.session_id,d.route,d.next
 		), sessions_reopened AS (
