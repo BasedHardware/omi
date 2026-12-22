@@ -468,6 +468,8 @@ for _outcome in (
     'skipped_no_structured',
     'skipped_stale',
     'skipped_pinecone_disabled',
+    'skipped_processing_deferred',
+    'skipped_custom_stt_budget_exhausted',
     'error',
 ):
     OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome=_outcome)
