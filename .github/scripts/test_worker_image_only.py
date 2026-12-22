@@ -1666,7 +1666,7 @@ class WorkflowTests(unittest.TestCase):
         }
         digests = {key: self.step_digest(step) for key, step in reachable.items()}
         self.assertEqual(digests, self.DRY_RUN_REACHABLE_RUN_STEPS)
-        self.assertEqual(reachable[("deploy", 13, None)]["run"].strip(), "gcloud auth configure-docker")
+        self.assertEqual(reachable[("deploy", 14, None)]["run"].strip(), "gcloud auth configure-docker")
         for key, step in reachable.items():
             with self.subTest(step=key):
                 self.assertFalse(self.writes(step["run"]))

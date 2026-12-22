@@ -950,7 +950,7 @@ class WorkflowContractTests(unittest.TestCase):
                              WORKERD_DIGEST=digest, NAMESPACE="test", REPOSITORY="repo", RUNNER_TEMP=tmp,
                              GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", GITHUB_STEP_SUMMARY=os.devnull,
                              PLAN=plan, PROBE=str(probe), WAIT=str(wait),
-                             APPROVED_PENDING="".join(approved)))
+                             APPROVED="".join(approved)))
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
                 self.assertEqual((root / "applied").exists(), applied)
                 self.assertEqual((root / "probe").exists(), not full)
