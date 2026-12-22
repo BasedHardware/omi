@@ -185,6 +185,8 @@ class ListReadBudget:
         # Aggregate counters (telemetry only — never user-identifying).
         self.docs_scanned = 0
         self.strict_documents = strict_documents
+        # Opt in only for routes whose nested SDK queries all have known bounds.
+        self.require_bounded_queries = False
 
     @classmethod
     def for_request(
@@ -261,6 +263,10 @@ class ListReadBudget:
     def reserve_scan_rows(self, documents: int) -> None:
         """Keep part of the search allowance for a later read stage."""
         self._scan_reserve = max(0, int(documents))
+
+    def mark_partial(self) -> None:
+        """A bounded source has more candidates. Other stages can still read."""
+        self._scan_truncated = True
 
     def mark_scan_truncated(self) -> None:
         """Record a partial search page when a stage uses its reserved allowance."""
