@@ -116,6 +116,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
 
   private var modelLoadTask: Task<Void, Never>?
   private var pumpTask: Task<Void, Never>?
+  private var finalDrain: Task<Void, Never>?
   @MainActor private var sleepSegments: [TranscriptionService.BackendSegment]?
 
   init(
@@ -234,54 +235,44 @@ final class LocalTranscriptionService: @unchecked Sendable {
   @MainActor
   func retireForSleep() -> Task<[TranscriptionService.BackendSegment], Never> {
     sleepSegments = []
-    lock.withLock { acceptingAudio = false }
-    let pump = pumpTask
-    pumpTask = nil
+    let draining = beginFinalDrain()
     return Task {
+      await draining.value
+      // Sleep alone waits for a model that was still loading at stop.
       await modelLoadTask?.value
-      await pump?.value
       await drainAll()
       return sleepSegments ?? []
     }
   }
 
-  /// Fire-and-forget stop. Prefer `await finish()` whenever the session lifecycle allows it —
-  /// `finish()` guarantees the final tail is persisted before the caller rotates/clears the
-  /// session. `stop()` only drains on a detached Task, so a caller that mutates session state
-  /// right after (e.g. the 4-hour restart path) can still race; it exists for teardown sites
-  /// that don't have an async context.
+  /// Fire-and-forget teardown for callers without an async context.
   func stop() {
-    pumpTask?.cancel()
-    pumpTask = nil
-    lock.withLock { acceptingAudio = false }
-    // Strong `self` (not weak): the caller (AppState) nils its reference immediately after
-    // stop(), so a weak capture could deallocate the service before the final tail is
-    // transcribed. The strong reference keeps it alive until drainAll() finishes.
-    Task { await self.drainAll() }
+    _ = beginFinalDrain()
   }
 
-  /// Awaitable flush. Cancels the pump and transcribes ALL remaining audio, delivering the
-  /// final segments (synchronously on the main actor) before returning. Callers must `await`
-  /// this before clearing/rotating the session so the last words persist to the right
-  /// conversation instead of racing the async drain.
   func finish() async {
-    pumpTask?.cancel()
-    pumpTask = nil
-    // Stop buffering new audio first so final draining sees the complete buffer —
-    // capture can still be running (finishConversation rotation) and would otherwise append
-    // past the drain snapshot.
-    lock.withLock { acceptingAudio = false }
-    await drainAll()
+    await beginFinalDrain().value
   }
 
-  /// Flush every remaining buffered sample (called on stop). Waits out any in-flight window
-  /// flush first, then transcribes the sub-window tail so the last words aren't dropped.
-  private func drainAll() async {
-    for _ in 0..<50 {
-      let busy = lock.withLock { isFlushing }
-      if !busy { break }
-      try? await Task.sleep(nanoseconds: 100_000_000)
+  /// Rotation and sleep may overlap. Join the same drain, including its live
+  /// pump callback, instead of guessing when recognition will have finished.
+  private func beginFinalDrain() -> Task<Void, Never> {
+    lock.withLock {
+      if let finalDrain { return finalDrain }
+      acceptingAudio = false
+      let pump = pumpTask
+      pumpTask = nil
+      if !isFlushing { pump?.cancel() }
+      let task = Task {
+        await pump?.value
+        await self.drainAll()
+      }
+      finalDrain = task
+      return task
     }
+  }
+
+  private func drainAll() async {
     // A capture gap can split the buffered tail into several windows. A filtered window
     // still consumes audio; keep going until no further window can be taken.
     while await drain(force: true) {}
@@ -292,6 +283,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
   private func drain(force: Bool) async -> Bool {
     guard
       let snapshot = lock.withLock({
+        guard force || acceptingAudio else { return nil as DrainSnapshot? }
         guard let transcribe = transcribeWindow, !isFlushing else { return nil as DrainSnapshot? }
         // Drop silence sitting ahead of the first speech, advancing the cursor over it so
         // absolute timestamps stay exact. Otherwise quiet counts against the 10 s cap and

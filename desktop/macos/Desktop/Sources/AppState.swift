@@ -911,14 +911,20 @@ class AppState: ObservableObject {
       }
   }
 
+  /// A long sleep can age an in-flight row past the abandoned-recording cutoff.
+  /// Keep all outstanding attempts protected until their final database write.
+  static private(set) var pendingSleepAttempts: Set<String> = []
+
   /// A quick wake can begin recording before local recognition finishes. Retire
   /// the old capture before yielding, then finish only its database row.
   @discardableResult
   func stopCaptureForSleep() async -> Task<Void, Never>? {
+    guard isTranscribing else { return nil }
     if sttSession.useLocalSTT {
       recordingGeneration &+= 1
       let owner = RewindDatabase.currentUserId
       let attempt = captureAttempt?.attemptId
+      if let attempt { Self.pendingSleepAttempts.insert(attempt) }
       let stoppedAt = Date()
       let bound = currentSessionId
       let creating = sessionCreationTask
@@ -936,6 +942,7 @@ class AppState: ObservableObject {
       clearTranscriptionState(
         finalizationReason: .systemSleep, runFinalizer: false, allowCloudForceProcess: false, finishSession: false)
       return Task {
+        defer { if let attempt { Self.pendingSleepAttempts.remove(attempt) } }
         var session = bound
         if session == nil { session = await creating?.value }
         await previousWrites?.value
