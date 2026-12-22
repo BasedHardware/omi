@@ -69,6 +69,7 @@ _load_resolver: Callable[[str], Any] | None = None
 _warm_resolver: Callable[[str], Any] | None = None
 _percent_resolver: Callable[[str, float], float] | None = None
 _legacy_sync_resolver: Callable[[str | None], str] | None = None
+_ceiling_resolver: Callable[[str], float] | None = None
 
 
 def configured() -> bool:
@@ -124,10 +125,14 @@ async def warm_rollout_cohorts(uid: str) -> None:
         await _warm_resolver(uid)
 
 
-def configure_runtime_percent(percent: Callable[[str, float], float], legacy_sync: Callable[[str | None], str]) -> None:
+def configure_runtime_percent(
+    percent: Callable[[str, float], float],
+    legacy_sync: Callable[[str | None], str],
+    ceiling: Callable[[str], float] | None = None,
+) -> None:
     """Bind the runtime `_ramp` reader (utils.rollout.runtime_percent); unbound processes keep env values."""
-    global _percent_resolver, _legacy_sync_resolver
-    _percent_resolver, _legacy_sync_resolver = percent, legacy_sync
+    global _percent_resolver, _legacy_sync_resolver, _ceiling_resolver
+    _percent_resolver, _legacy_sync_resolver, _ceiling_resolver = percent, legacy_sync, ceiling
 
 
 def runtime_percent(name: str, *, env_default: float) -> float:
@@ -138,6 +143,13 @@ def runtime_percent(name: str, *, env_default: float) -> float:
     if _percent_resolver is None:
         return env_default
     return _percent_resolver(name, env_default)
+
+
+def runtime_ceiling(name: str) -> float:
+    """Lower-only ceiling on an env percent (`_ramp_ceiling`); 100 means none, and unbound means none."""
+    if _ceiling_resolver is None:
+        return 100.0
+    return _ceiling_resolver(name)
 
 
 def legacy_sync_mode(uid: str | None = None) -> str:

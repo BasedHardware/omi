@@ -160,6 +160,26 @@ On permission failure, missing or mismatched bytes, hold/erasure failure or
 custody regression, return `AUDIO_CANONICAL_REGIONAL_WAL_PERCENT` and
 `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT` to 0. Retain both bindings
 and discovery for prior assignments. No historical audio moves.
+**Raw-live without a deploy (`_ramp_ceiling`, SCA-6559).** The reader takes
+`min(env percent, ceiling)`, so this only lowers. From `backend/`, on the
+`prod-operator` tier:
+
+```bash
+python scripts/rollout/ramp_set.py --env prod --show-ceiling
+python scripts/rollout/ramp_set.py --env prod --ceiling canonical-regional-raw-live=0 \
+  --expected-revision <revision> --actor <who> --reason <token> --apply
+```
+
+New reservations go to the private bucket within 60 s; earlier reservations keep
+their bucket. Verify `omi_ramp_ceiling{name="canonical-regional-raw-live"}` is 0
+on every backend, sync, integration, listen and pusher revision, and no new
+regional reservation. A process whose image predates the gauge ignores the
+ceiling. Go `pushd` live custody and `listend` direct read only env: neither may
+serve raw-live writes until it reads this document. WAL is not covered.
+Set git's env percent to match, then clear with `--clear-ceiling
+canonical-regional-raw-live --release-go <receipt>`. Never delete the document:
+an absent document means the env percent applies.
+
 The cohort applies to new conversation-linked custody packs and their
 manifests. Retries keep the destination reserved before the first PUT.
 Unlinked and non-custody archive writes continue on the private bucket.

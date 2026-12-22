@@ -265,12 +265,25 @@ def test_consumer_entrypoints_bind_runtime_exporter(path):
         assert 'cloud_run_gmp_sync.yaml' in action and 'cloud_run_gmp_sidecar.yaml' in action
 
 
-@pytest.mark.parametrize('config_name', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'])
+@pytest.mark.parametrize(
+    'config_name',
+    [
+        'cloud_run_gmp_sidecar.yaml',
+        'cloud_run_gmp_sync.yaml',
+        'cloud_run_gmp_backend_sync.yaml',
+        'cloud_run_gmp_backend_integration.yaml',
+    ],
+)
 def test_cloud_run_scrape_keeps_every_runtime_family(config_name):
     config = yaml.safe_load((BACKEND / 'deploy' / config_name).read_text())
     endpoint = config['spec']['endpoints'][0]
     assert endpoint['port'] == 9090 and endpoint['path'] == '/metrics'
-    for name in ('omi_runtime_percent', 'omi_runtime_percent_source', 'omi_runtime_percent_read_error_seconds'):
+    for name in (
+        'omi_runtime_percent',
+        'omi_runtime_percent_source',
+        'omi_runtime_percent_read_error_seconds',
+        'omi_ramp_ceiling',
+    ):
         for rule in endpoint['metricRelabeling']:
             label_values = ';'.join({'__name__': name}.get(k, '') for k in rule['sourceLabels'])
             match = re.fullmatch(rule['regex'], label_values)

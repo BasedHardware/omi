@@ -1,6 +1,6 @@
 """Firestore transport for private cohorts; all clients remain lazy."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 import math
 import re
 from typing import Any
@@ -101,6 +101,11 @@ SERVING_READ_TIMEOUT_SECONDS = 1.0
 OPERATOR_READ_TIMEOUT_SECONDS = 10.0
 # rollout_environment() values plus the staging deployment identity (OMI_DEPLOYMENT).
 RAMP_ENVS = ('prod', 'staging', 'dev', 'local', 'offline')
+# `_ramp_ceiling` (SCA-6559): a lower-only ceiling on an env percent. A separate document because
+# `_ramp` readers reject names they do not know and old writers drop unknown keys.
+CEILING_DOC_ID = '_ramp_ceiling'
+CEILING_SCHEMA_VERSION = 1
+CEILING_NAMES = ('canonical-regional-raw-live',)
 _CHANGE_KEYS = frozenset({'percents', 'legacy_sync', 'locked_by'})
 _TOKEN_RE = re.compile(r'[a-z][a-z0-9_]{0,39}')
 _ACTOR_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:@|-]{0,63}')
@@ -183,8 +188,8 @@ def normalize_ramp_env(raw: Any) -> dict[str, Any]:
     }
 
 
-def normalize_ramp_document(raw: Any) -> dict[str, Any]:
-    if not isinstance(raw, dict) or raw.get('schema_version') != RAMP_SCHEMA_VERSION:
+def _normalize_document(raw: Any, schema_version: int, normalize_env: Callable[[Any], dict]) -> dict[str, Any]:
+    if not isinstance(raw, dict) or raw.get('schema_version') != schema_version:
         raise RampDocumentError('ramp schema_version unsupported')
     revision = raw.get('revision')
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
@@ -193,10 +198,37 @@ def normalize_ramp_document(raw: Any) -> dict[str, Any]:
     if not isinstance(envs, dict) or any(env not in RAMP_ENVS for env in envs):
         raise RampDocumentError('ramp envs malformed')
     return {
-        'schema_version': RAMP_SCHEMA_VERSION,
+        'schema_version': schema_version,
         'revision': revision,
-        'envs': {env: normalize_ramp_env(value) for env, value in envs.items()},
+        'envs': {env: normalize_env(value) for env, value in envs.items()},
     }
+
+
+def normalize_ramp_document(raw: Any) -> dict[str, Any]:
+    return _normalize_document(raw, RAMP_SCHEMA_VERSION, normalize_ramp_env)
+
+
+def normalize_ceiling_env(raw: Any) -> dict[str, Any]:
+    """Validate one ceiling env object. A name this build does not know is kept, so a rewrite never drops it."""
+    ceilings = raw.get('ceilings') if isinstance(raw, dict) else None
+    if not isinstance(ceilings, dict) or any(not isinstance(name, str) for name in ceilings):
+        raise RampDocumentError('ramp ceilings malformed')
+    return {
+        'ceilings': {name: _percent_value(value) for name, value in ceilings.items()},
+        'updated_at': _optional_str(raw.get('updated_at'), 'updated_at', 40),
+        'updated_by': _optional_str(raw.get('updated_by'), 'updated_by', 64),
+        'reason': _optional_str(raw.get('reason'), 'reason', 40),
+    }
+
+
+def normalize_ceiling_document(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict) or 'envs' not in raw:
+        raise RampDocumentError('ramp ceiling document malformed')
+    return _normalize_document(raw, CEILING_SCHEMA_VERSION, normalize_ceiling_env)
+
+
+def empty_ceiling_env() -> dict[str, Any]:
+    return {'ceilings': {}, 'updated_at': None, 'updated_by': None, 'reason': None}
 
 
 def check_ramp_nesting(env_doc: dict[str, Any]) -> None:
@@ -258,15 +290,31 @@ def _ramp_ref(client: Any) -> Any:
     return client.collection(COLLECTION).document(RAMP_DOC_ID)
 
 
+def _ceiling_ref(client: Any) -> Any:
+    return client.collection(COLLECTION).document(CEILING_DOC_ID)
+
+
+def _read_control(ref: Any, normalize: Callable[[Any], dict], timeout: float) -> dict[str, Any] | None:
+    doc = ref.get(timeout=timeout, retry=None)
+    if not doc.exists:
+        return None
+    return normalize(doc.to_dict())
+
+
 def read_ramp(
     *, firestore_client: Any | None = None, timeout: float = SERVING_READ_TIMEOUT_SECONDS
 ) -> dict[str, Any] | None:
     """Point read of the control document (SDK retries off). None when absent; raises on malformed."""
     client = firestore_client or get_data_plane_firestore_client()
-    doc = _ramp_ref(client).get(timeout=timeout, retry=None)
-    if not doc.exists:
-        return None
-    return normalize_ramp_document(doc.to_dict())
+    return _read_control(_ramp_ref(client), normalize_ramp_document, timeout)
+
+
+def read_ramp_ceiling(
+    *, firestore_client: Any | None = None, timeout: float = SERVING_READ_TIMEOUT_SECONDS
+) -> dict[str, Any] | None:
+    """Point read of the ceiling document. None when absent; raises on malformed."""
+    client = firestore_client or get_data_plane_firestore_client()
+    return _read_control(_ceiling_ref(client), normalize_ceiling_document, timeout)
 
 
 def read_ramp_history(revisions: Iterable[int], *, firestore_client: Any | None = None) -> list[dict[str, Any]]:
@@ -303,7 +351,100 @@ def write_ramp(
     if not _is_revision(expected_revision):
         raise RampDocumentError('ramp expected_revision malformed')
     client = firestore_client or get_data_plane_firestore_client()
-    ref = _ramp_ref(client)
+
+    def change_env(before: dict[str, Any]) -> dict[str, Any]:
+        after = apply_ramp_change(before, change)
+        after.update(updated_at=at, updated_by=actor, reason=base_reason)
+        return after
+
+    return _write_control(
+        client,
+        _ramp_ref(client),
+        env,
+        expected_revision=expected_revision,
+        normalize=normalize_ramp_document,
+        schema_version=RAMP_SCHEMA_VERSION,
+        empty_env=empty_ramp_env,
+        change_env=change_env,
+        history={
+            'actor': actor,
+            'reason': reason,
+            'gate_verdict': dict(gate_verdict) if gate_verdict is not None else None,
+            'at': at,
+        },
+    )
+
+
+def write_ramp_ceiling(
+    env: str,
+    name: str,
+    value: float | None,
+    *,
+    expected_revision: int,
+    actor: str,
+    reason: str,
+    release_go: str | None = None,
+    at: str,
+    firestore_client: Any | None = None,
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    """CAS set (`value` 0) or clear (`value` None) of one ceiling, with its history row.
+
+    Setting only ever lowers. Clearing restores the reviewed env percent, so it needs a Release GO.
+    """
+    if env not in RAMP_ENVS:
+        raise RampDocumentError('ramp env unsupported')
+    if name not in CEILING_NAMES:
+        raise RampDocumentError('ramp ceiling name unsupported')
+    if not _is_token(actor, _ACTOR_RE):
+        raise RampDocumentError('ramp actor malformed')
+    if not _is_token(reason, _TOKEN_RE):
+        raise RampDocumentError('ramp reason malformed')
+    if not _is_revision(expected_revision):
+        raise RampDocumentError('ramp expected_revision malformed')
+    audit_reason = reason
+    if value is None:
+        go = (release_go or '').strip()
+        if len(go) < 15 or any(ord(c) < 32 for c in go):
+            raise RampDocumentError('clearing a ramp ceiling needs a Release GO')
+        audit_reason = f'{reason} release_go:{go}'
+    elif isinstance(value, bool) or value != 0:
+        raise RampDocumentError('ramp ceiling accepts only 0')
+    client = firestore_client or get_data_plane_firestore_client()
+
+    def change_env(before: dict[str, Any]) -> dict[str, Any]:
+        ceilings = dict(before['ceilings'])
+        if value is not None:
+            ceilings[name] = 0.0
+        elif ceilings.pop(name, None) is None:
+            raise RampDocumentError('ramp ceiling is not set')
+        return {'ceilings': ceilings, 'updated_at': at, 'updated_by': actor, 'reason': reason}
+
+    return _write_control(
+        client,
+        _ceiling_ref(client),
+        env,
+        expected_revision=expected_revision,
+        normalize=normalize_ceiling_document,
+        schema_version=CEILING_SCHEMA_VERSION,
+        empty_env=empty_ceiling_env,
+        change_env=change_env,
+        history={'actor': actor, 'reason': audit_reason, 'at': at},
+    )
+
+
+def _write_control(
+    client: Any,
+    ref: Any,
+    env: str,
+    *,
+    expected_revision: int,
+    normalize: Callable[[Any], dict],
+    schema_version: int,
+    empty_env: Callable[[], dict],
+    change_env: Callable[[dict], dict],
+    history: Mapping[str, Any],
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    """One control document's CAS on `revision`, plus its history row in the same transaction."""
 
     @firestore.transactional
     def commit(transaction):
@@ -311,28 +452,18 @@ def write_ramp(
         current_revision = 0
         current_envs: dict[str, Any] = {}
         if snapshot.exists:
-            current = normalize_ramp_document(snapshot.to_dict())
+            current = normalize(snapshot.to_dict())
             current_revision, current_envs = current['revision'], current['envs']
         if current_revision != expected_revision:
             raise RampRevisionConflict(expected_revision, current_revision)
-        before: dict[str, Any] = current_envs.get(env) or empty_ramp_env()
-        after = apply_ramp_change(before, change)
-        after.update(updated_at=at, updated_by=actor, reason=base_reason)
+        before: dict[str, Any] = current_envs.get(env) or empty_env()
+        after = change_env(before)
         revision = expected_revision + 1
         envs = {**current_envs, env: after}
-        transaction.set(ref, {'schema_version': RAMP_SCHEMA_VERSION, 'revision': revision, 'envs': envs})
+        transaction.set(ref, {'schema_version': schema_version, 'revision': revision, 'envs': envs})
         transaction.create(
             ref.collection(RAMP_HISTORY_COLLECTION).document(f'{revision:010d}'),
-            {
-                'revision': revision,
-                'env': env,
-                'before': before,
-                'after': after,
-                'actor': actor,
-                'reason': reason,
-                'gate_verdict': dict(gate_verdict) if gate_verdict is not None else None,
-                'at': at,
-            },
+            {'revision': revision, 'env': env, 'before': before, 'after': after, **history},
         )
         return revision, before, after
 
