@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 _WORD = re.compile(r'\w+', re.UNICODE)
@@ -30,6 +31,7 @@ def tokenize(text: str) -> List[str]:
     return _WORD.findall(re.sub(r"['’$%.,-]", '', fold(text)))
 
 
+@lru_cache(maxsize=None)
 def _within(a: str, b: str, limit: int) -> Optional[int]:
     """Damerau-Levenshtein distance when it is at most ``limit``."""
     if abs(len(a) - len(b)) > limit:
@@ -97,6 +99,7 @@ class SimulatedTypesense:
         self.collections = self
         self.multi_search = self
         self._tokens: Dict[Tuple[int, str], List[str]] = {}
+        self._distances: Dict[Tuple[str, int, str, bool, int], Optional[int]] = {}
 
     def __getitem__(self, name: str) -> Any:
         client = self
@@ -169,9 +172,11 @@ class SimulatedTypesense:
         for index, token in enumerate(tokens):
             best: Optional[Tuple[int, int]] = None
             for field, weight in zip(fields, weights):
-                distance = _match(
-                    token, self._words(document, field), prefix=prefix and index == len(tokens) - 1, max_typos=max_typos
-                )
+                last = prefix and index == len(tokens) - 1
+                key = (token, id(document), field, last, max_typos)
+                if key not in self._distances:
+                    self._distances[key] = _match(token, self._words(document, field), prefix=last, max_typos=max_typos)
+                distance = self._distances[key]
                 if distance is not None and (best is None or (distance, -weight) < best):
                     best = (distance, -weight)
             if best is None:

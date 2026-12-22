@@ -357,6 +357,32 @@ CONVERSATIONS: tuple[Conv, ...] = (
         'The accountant said to file an extension and to collect receipts for the home office deduction.',
         (('Accountant', 'File the extension by April fifteenth.'),),
     ),
+    # Near misses for the traps: each shares one real word with a question it does not answer.
+    # Added after the first run, when traps with no overlap at all proved too easy.
+    Conv('n_warehouse', 13, 'Warehouse Safety Walk', 'Walked the Reno warehouse and marked two blocked fire exits.'),
+    Conv('n_berlin', 54, 'Berlin Weekend Recap', 'Jo described a weekend in Berlin: museums, a flea market and rain.'),
+    Conv(
+        'n_hockey',
+        46,
+        'Kids Hockey Signup',
+        'Compared hockey clubs for Noah. Practice is on Tuesdays and gear can be rented.',
+    ),
+    Conv('n_migration', 10, 'Database Migration Check', 'Reviewed the Postgres migration. Indexes rebuild overnight.'),
+    Conv('n_drone', 57, 'Drone Photos of the Roof', 'A neighbour offered to photograph the roof with a drone.'),
+    Conv('n_inventory', 42, 'Pantry Inventory', 'Listed what is in the pantry and what to throw away.'),
+    Conv('n_paint', 7, 'Paint Colours for the Hallway', 'Chose a warm white paint for the hallway.'),
+    Conv('n_fence', 63, 'Fence Height Rules', 'The city allows a fence of up to two metres at the back.'),
+    Conv('n_crypto', 51, 'Article on Cryptocurrency Tax', 'Read an article on how cryptocurrency gains are taxed.'),
+    Conv('n_tennis', 5, 'Tennis Shoes', 'Returned the tennis shoes because they were a size too small.'),
+    Conv('n_uncle', 59, 'Uncle Pedro Visits', 'Uncle Pedro arrives on Saturday and stays for four nights.'),
+    Conv('n_surgery', 64, 'Podcast About Surgery Robots', 'A podcast on robots that assist in surgery.'),
+    Conv('n_snake', 71, 'Snake at the Zoo', 'Noah watched the keeper feed a snake at the zoo.'),
+    Conv('n_airport', 6, 'Airport Parking', 'Compared airport parking prices for the weekend.'),
+    Conv('n_dentist', 77, 'Dentist Reminder', 'The dentist office called to confirm a cleaning on the 9th.'),
+    Conv('n_diving', 82, 'Diving Documentary', 'Watched a documentary about free diving champions.'),
+    Conv('n_hotel', 4, 'Hotel Points', 'Asked how hotel points expire. They last two years.'),
+    Conv('n_auction', 79, 'Estate Auction Lamp', 'Saw a lamp at an estate auction and did not bid.'),
+    Conv('n_piano', 53, 'Moving the Piano', 'Asked two movers about carrying the piano upstairs.'),
     # Speaker names that only the transcript holds: title/overview search cannot reach these.
     Conv(
         'c_transcript_only',
@@ -459,6 +485,10 @@ MEMORIES: tuple[Mem, ...] = (
     Mem('m_fear', 130, 'The user is afraid of flying.'),
     Mem('m_music', 65, 'The user plays guitar and loves the Beatles.'),
     Mem('m_phone', 35, 'The user bought a Pixel phone in November.'),
+    Mem('m_near_blood', 45, 'The user donated blood in May.'),
+    Mem('m_near_boat', 55, 'The user took a boat tour in Lisbon.'),
+    Mem('m_near_grand', 105, "The user's grandmother grew roses."),
+    Mem('m_near_uni', 115, 'The user gave a talk at a university.'),
     Mem('m_es', 85, 'La hermana del usuario se llama Lucía y vive en Sevilla.'),
     Mem('m_fr', 88, "L'utilisateur préfère travailler à la bibliothèque."),
 )

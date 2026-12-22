@@ -30,11 +30,6 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
-# Set before the readers import: these modules must never build a real client here.
-os.environ.setdefault('OPENAI_API_KEY', 'offline-eval')
-os.environ.setdefault('ENCRYPTION_SECRET', 'offline-eval-offline-eval-offline-eval')
-os.environ['OMI_PINECONE_ENABLED'] = 'false'
-
 from testing.evals.mcp_chat_search_corpus import CASES, CONVERSATIONS, MEMORIES, Case, Conv, Mem
 from testing.evals.typesense_sim import SimulatedTypesense
 
@@ -50,8 +45,8 @@ MEMORY_COLLECTION = 'canonical_memory_atoms'
 class Outcome:
     case: Case
     ids: tuple[str, ...]
-    quoted: bool  # MCP only: the right conversation came back with a verbatim snippet
     chars: int  # size of the tool result the model reads
+    warned: bool = False  # the result names query words that nothing returned contains
 
     @property
     def trap(self) -> bool:
@@ -245,8 +240,8 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
         arguments = {'query': case.query, 'limit': LIMIT, 'timezone': 'UTC', **window(case)}
         result = mcp_conversations.search_conversations(UID, arguments)
         cards = result['conversations']
-        quoted = any(card['id'] in case.expected and card['match_snippets'] for card in cards)
-        return Outcome(case, tuple(c['id'] for c in cards), quoted, len(json.dumps(result, default=str)))
+        warned = bool(result.get('unmatched_query_words'))
+        return Outcome(case, tuple(c['id'] for c in cards), len(json.dumps(result, default=str)), warned)
 
     search_tool: Any = conversation_tools.search_conversations_tool
     search = search_tool.func if isinstance(search_tool, BaseTool) else search_tool
@@ -255,13 +250,14 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
         collected: List[Dict[str, Any]] = []
         config = {'configurable': {'user_id': UID, 'user_timezone': 'UTC', 'conversations_collected': collected}}
         text = search(query=case.query, limit=LIMIT, config=config, **window(case))
-        return Outcome(case, tuple(str(card['id']) for card in collected), False, len(text))
+        warned = 'Not found in any of them:' in text
+        return Outcome(case, tuple(str(card['id']) for card in collected), len(text), warned)
 
     service = MemoryService(db_client=MagicMock())
 
     def run_memory(case: Case) -> Outcome:
         found = service.search_mcp(UID, case.query, limit=LIMIT)
-        return Outcome(case, tuple(m['id'] for m in found), False, len(json.dumps(found, default=str)))
+        return Outcome(case, tuple(m['id'] for m in found), len(json.dumps(found, default=str)))
 
     with (
         patch.object(conversation_search, 'client', typesense_client),
@@ -296,14 +292,17 @@ def _mean(values: Sequence[float]) -> float:
 def metrics(outcomes: Sequence[Outcome]) -> Dict[str, float]:
     answerable = [o for o in outcomes if not o.trap]
     traps = [o for o in outcomes if o.trap]
-    mcp = [o for o in answerable if o.case.surface == 'mcp']
+    found = [o for o in answerable if o.rank is not None and o.case.surface != 'memory']
     return {
         'recall@5': _mean([float(o.rank is not None) for o in answerable]),
         'hit@1': _mean([float(o.rank == 1) for o in answerable]),
         'mrr': _mean([1.0 / o.rank if o.rank else 0.0 for o in answerable]),
         'trap_abstention': _mean([float(not o.ids) for o in traps]),
+        # Empty, or handed over with the words it lacks named. Memory hits carry only a score.
+        'trap_empty_or_warned': _mean([float(not o.ids or o.warned) for o in traps]),
+        # The cost of that warning: how often it also lands on a result set holding the answer.
+        'warned_on_correct': _mean([float(o.warned) for o in found]),
         'irrelevant_per_answer': _mean([float(o.noise) for o in answerable]),
-        'quoted_evidence': _mean([float(o.quoted) for o in mcp]),
         'result_chars': _mean([float(o.chars) for o in answerable]),
     }
 
@@ -313,7 +312,7 @@ MOUNT_RULES: tuple[tuple[str, str, str], ...] = (
     ('too verbose', 'answer comes first', 'answer in the first sentence'),
     ('too verbose', 'default length bound', '1-3 sentences'),
     ('too verbose', 'no restating or padding', 'do not restate the question'),
-    ('hallucinated', 'a returned card is not evidence by itself', 'shares words with the query'),
+    ('hallucinated', 'a returned card is not evidence by itself', 'only share words with the query'),
     ('hallucinated', 'who-said needs a named source', 'name a speaker only when'),
     ('hallucinated', 'short abstention', 'say so in one sentence'),
     ('not helpful', 'retry with other words before giving up', 'search again with different words'),
@@ -379,6 +378,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument('--typesense-url', help='run against a real, empty, local Typesense server')
     parser.add_argument('--typesense-key', default='local')
     options = parser.parse_args(argv)
+    # Set here, not at import: a test importing this module must not change its process. The
+    # readers import later, inside run_cases, and must never build a real client.
+    os.environ.setdefault('OPENAI_API_KEY', 'offline-eval')
+    os.environ.setdefault('ENCRYPTION_SECRET', 'offline-eval-offline-eval-offline-eval')
+    os.environ['OMI_PINECONE_ENABLED'] = 'false'
     logging.disable(logging.CRITICAL)
     started = time.monotonic()
     if options.typesense_url:
