@@ -78,6 +78,11 @@ func (w RecordWriter) Flush(ctx context.Context, a queue.Admitting, row session.
 		}
 		keys[i] = string(c.Key)
 	}
+	if row.Metadata.CoverRelease {
+		if err := w.markCoverRelease(ctx, a, row); err != nil {
+			return err
+		}
+	}
 	binding := RecordBinding{TargetID: row.ConversationID, SegmentIDs: keys, Native: true}
 	for _, c := range chunks {
 		request, err := w.recordRequest(row, binding, c)
@@ -93,6 +98,30 @@ func (w RecordWriter) Flush(ctx context.Context, a queue.Admitting, row session.
 		}
 	}
 	return nil
+}
+
+// markCoverRelease marks the recording before its first released words appear.
+func (w RecordWriter) markCoverRelease(ctx context.Context, a queue.Admitting, row session.Session) error {
+	ref, err := docstore.Doc("users", row.UID, "conversations", row.ConversationID)
+	if err != nil {
+		return err
+	}
+	const path = "record_cover_release"
+	return w.tx(ctx, a, path, func(tx *docstore.Tx) error {
+		var stored map[string]any
+		found, readErr := w.read(tx, path, ref, &stored)
+		if readErr != nil {
+			return readErr
+		}
+		if !found || truthy(stored["deleted"]) {
+			return session.ErrDeleted
+		}
+		if truthy(stored[coverReleased]) {
+			return nil
+		}
+		w.count(path, "write", 1)
+		return tx.Update(ref, map[string]any{coverReleased: true})
+	})
 }
 
 // isTerminalRecordError reports target lifecycle refusals that cannot succeed

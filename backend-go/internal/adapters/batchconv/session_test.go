@@ -86,6 +86,9 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	if ops["initialize/read"] != initReads || ops["initialize/write"] != 1 || ops["flush/read"] != flushReads || ops["flush/write"] != 1 {
 		t.Fatalf("operations: %v", ops)
 	}
+	if snap.Data()[coverReleased] != nil {
+		t.Fatal("ordinary audio was marked as released from a hold")
+	}
 	t.Logf("first session publication operations %v", ops)
 	row.FirstFlush = false
 	for _, revision := range []int64{1, 2} {

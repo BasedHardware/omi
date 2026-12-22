@@ -22,7 +22,7 @@ Who gets it:
   (``source == 'onboarding'``). A locked one takes its place in the three but is never pushed;
 - its first usable summary was committed (``summary_completed_at``) within the last hour, so a
   summary from before the switch went on, or one the night hid, is never announced late;
-- it was recorded within the last 24 hours, so audio released from a hold is never announced as new;
+- none of its audio was released from a Go Batch allowance hold (``go_batch_cover_released``);
 - notifications are on, the account has a usable time zone and it is 08:00 to 22:00 there.
 
 An account is first asked one cheap question (any summary committed in the last hour, one
@@ -86,8 +86,6 @@ FIRST_CONVERSATIONS = 3
 _FIRST_ROWS = 100
 # Wider than one 15-minute tick, so a failed or skipped tick does not lose a push.
 FRESH_FOR = timedelta(hours=1)
-# A summary finished this long after its recording is not announced: audio released from a hold can be days old.
-RECORDING_FOR = timedelta(hours=24)
 
 # Hard ceiling on pushes per UTC day. The prod dry run on 2026-12-08 logged 3 distinct pairs in
 # 45 minutes of the US night (about 100 a day at that rate); this leaves room for daytime and growth.
@@ -214,6 +212,8 @@ def conversation_refusal(row: Optional[summary_db.EarlyConversation], now: datet
         return 'conversation_gone'
     if _excluded(row):
         return 'conversation_excluded'
+    if row.cover_released:
+        return 'released_from_hold'
     if row.locked:
         return 'conversation_locked'
     if row.status != 'completed':
@@ -224,8 +224,6 @@ def conversation_refusal(row: Optional[summary_db.EarlyConversation], now: datet
     stored_at = datetime.fromtimestamp(row.summary_completed_at, tz=timezone.utc)
     if not timedelta(0) <= now - stored_at <= FRESH_FOR:
         return 'summary_not_fresh'
-    if now - row.created_at > RECORDING_FOR:
-        return 'recording_old'
     return None
 
 

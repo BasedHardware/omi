@@ -17,6 +17,10 @@ import (
 
 const sessionBinding = "sync_batch_session_id"
 
+// coverReleased tells the summary-ready push that this conversation holds audio
+// released from an allowance hold (backend/database/summary_ready_push.py).
+const coverReleased = "go_batch_cover_released"
+
 // SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
 	CheckJournal       func(*docstore.Tx, string, int64) error
@@ -437,6 +441,9 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	}
 	if row.Metadata.UntrustedCapture {
 		fields["capture_time_trust"] = "untrusted"
+	}
+	if row.Metadata.CoverRelease {
+		fields[coverReleased] = true
 	}
 	if isPrePairingQuarantined(stored) {
 		clear(added)

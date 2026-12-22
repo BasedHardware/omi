@@ -47,7 +47,8 @@ const stillReopenable = `(s.journal_generation IS NULL
  AND COALESCE((o.metadata->>'engine_epoch')::bigint,1)<=e.sealed_through)))`
 
 // $2 is the seconds this call may release and $3 the pace. Oldest first, so a
-// finite allowance pays for the audio closest to deletion.
+// finite allowance pays for the audio closest to deletion. cover_release follows
+// the audio to its conversation, whose summary is then not announced as new.
 const releaseCoveredSQL = `WITH candidates AS (
  SELECT c.chunk_key,c.capture_start_s,c.state,c.capture_end_s-c.capture_start_s AS duration,
  CASE WHEN c.state='pending' THEN CASE WHEN t.entitlement_check_at IS NULL THEN 'ready' ELSE 'blocked' END
@@ -61,7 +62,8 @@ const releaseCoveredSQL = `WITH candidates AS (
  ), released AS (
  UPDATE session_chunks c SET state='pending',settled_at=NULL,allowance_deadline=NULL,attempts=0,
  ready_at=statement_timestamp()+(r.through-r.duration)/$3::float8*interval '1 second',
- metadata=CASE WHEN $4::bigint>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint) ELSE c.metadata END
+ metadata=COALESCE(c.metadata,'{}'::jsonb)||'{"cover_release": true}'::jsonb
+ ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
  FROM ranked r WHERE c.uid=$1 AND c.chunk_key=r.chunk_key AND r.through<=$2 AND c.state=r.state
  RETURNING c.session_id,r.state,r.duration
  ), sessions_reopened AS (

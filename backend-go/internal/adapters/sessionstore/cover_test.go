@@ -61,6 +61,10 @@ func TestCoveredReleaseReopensExpiredAudioOnce(t *testing.T) {
 	if got := coverRelease(t, s, "review", funded, false); got != want {
 		t.Fatalf("release = %+v", got)
 	}
+	var marked int
+	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM session_chunks WHERE metadata @> '{"cover_release": true}' AND uid='owner'`).Scan(&marked); err != nil || marked != 3 {
+		t.Fatalf("marked chunks = %d %v", marked, err)
+	}
 	leases, err := s.Claim(t.Context(), session.GPU, 5, 120, time.Minute)
 	if err != nil || len(leases) != 1 || leases[0].Chunk.CaptureStart != 1000 || leases[0].Chunk.UID != "owner" || leases[0].Attempt != 1 {
 		t.Fatalf("expired chunk was not claimable first: %+v %v", leases, err)

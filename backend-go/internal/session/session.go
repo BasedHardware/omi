@@ -212,6 +212,9 @@ type Metadata struct {
 	// vendor now owns. Only the store sets it. It is separate from VendorSpans so
 	// that a worker built before handovers finds no spans and sends nothing.
 	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
+	// CoverRelease marks audio a covered release returned to work. Only the store
+	// sets it, and the conversation keeps it as go_batch_cover_released.
+	CoverRelease bool `json:"cover_release,omitempty"`
 }
 
 // SpeechSpan is a strict local VAD interval on a normalized chunk's clock.
