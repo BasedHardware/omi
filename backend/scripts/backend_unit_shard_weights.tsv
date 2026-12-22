@@ -2799,7 +2799,6 @@ tests/unit/test_transcript_strict_decode.py	3.0
 tests/unit/test_transcription_allowance.py	4.0
 tests/unit/test_transcription_outcomes.py	2.0
 tests/unit/test_transcription_pending_retry.py	15.0
-tests/unit/test_transcription_shadow.py	12.0
 tests/unit/test_transcription_vocabulary_limit.py	11.0
 tests/unit/test_transcription_wait_repair.py	3.0
 tests/unit/test_translation_byok_deadline.py	5.0
