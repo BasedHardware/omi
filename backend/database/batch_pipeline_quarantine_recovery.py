@@ -1266,7 +1266,7 @@ def parked_language_candidates(client, namespace: str, owner_id: str | None, lim
 def held_candidates(client, namespace: str, limit: int = 32, *, after_id: str | None = None, parked: bool = False):
     """Held/failed_held units in document order; eligibility is rechecked per upload.
 
-    The partial scan also takes parked units: a parked piece must not hold back its finished siblings.
+    The partial scan also takes parked units, so a paid owner's parked piece does not hold back its finished siblings.
     """
     collection = client.collection(f'{namespace}_jobs')
     states = ['held', 'failed_held', 'parked'] if parked else ['held', 'failed_held']

@@ -47,6 +47,7 @@ from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbi
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
 from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics, wal_pair_sample
+from utils.batch_pipeline import upload_entitlement
 from utils.batch_pipeline.projection_closing_retry import OwnerHints
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE as PROJECTION_HEAD_BLOCK_TYPE
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCKED_SINCE
@@ -907,6 +908,7 @@ class Projector:
         too — and resets only when a short page wraps the cursor.
         """
         counts = {'partial': 0, 'waiting': 0, 'error': 0, 'units': 0, 'reads': 0, 'more': 0, 'pages': 0}
+        paid: dict[str, bool] = {}
         while True:
             try:
                 page = held_candidates(
@@ -931,6 +933,15 @@ class Projector:
                     binding = normalized_binding(job['projection_binding'])
                     if (binding.owner_id, binding.content_id) in self.held_pass_seen:
                         continue
+                    if job.get('recovery_state') == 'parked':
+                        # Only a paid owner's parked upload is processed automatically. A free owner,
+                        # or a failed plan lookup, leaves it as it is and a later pass asks again.
+                        # Skipped before the dedupe, so a held sibling still settles as before.
+                        if binding.owner_id not in paid:
+                            counts['reads'] += 1
+                            paid[binding.owner_id] = upload_entitlement.classify(binding.owner_id) == 'paid'
+                        if not paid[binding.owner_id]:
+                            continue
                     self.held_pass_seen.add((binding.owner_id, binding.content_id))
                     # 5 reads per sibling and 7 more per attempt bound both
                     # accounting passes; the floor keeps a one-segment upload

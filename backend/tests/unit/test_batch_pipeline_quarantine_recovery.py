@@ -1731,7 +1731,16 @@ def test_partial_accounting_charges_only_the_remainder(setup, monkeypatch):
     assert again['charged'] == 3 and charged[-1] == {'transcription_seconds': 5, 'speech_seconds': 5}
 
 
-def test_parked_unit_does_not_hold_back_its_finished_siblings(setup, monkeypatch):
+@pytest.mark.parametrize(
+    'plans, settles',
+    [
+        (['paid'], True),
+        (['free'], False),
+        (['unknown'], False),  # a failed plan lookup
+        (['free', 'paid'], True),  # upgraded while parked: the next pass settles it
+    ],
+)
+def test_parked_upload_is_settled_automatically_only_for_a_paid_owner(setup, monkeypatch, plans, settles):
     from database import batch_pipeline_store
     from database.batch_pipeline_quarantine_recovery import held_candidates
     from utils.batch_pipeline.projection import Projector
@@ -1775,9 +1784,12 @@ def test_parked_unit_does_not_hold_back_its_finished_siblings(setup, monkeypatch
     )
     projector = Projector(store, artifacts.load_result, clock=lambda: 101)
     projector.store.prepare_accounting = lambda *args, **kwargs: dict(PARTIAL_ACCOUNTING)
-    projector.sweep_held()
+    before = ledger_row(client, binding)['status']
+    for plan in plans:
+        monkeypatch.setattr('utils.batch_pipeline.upload_entitlement.classify', lambda _uid, plan=plan: plan)
+        projector.sweep_held()
 
-    assert ledger_row(client, binding)['status'] == 'partial'
+    assert ledger_row(client, binding)['status'] == ('partial' if settles else before)
     assert row(client) == parked
 
 
