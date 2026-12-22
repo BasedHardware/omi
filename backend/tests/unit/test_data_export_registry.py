@@ -38,7 +38,9 @@ def subcollection_names(sources: dict[str, str]) -> dict[str, str]:
             elif isinstance(argument, (ast.Name, ast.Attribute)):
                 key = argument.id if isinstance(argument, ast.Name) else argument.attr
                 value = local.get(path, {}).get(key)
-                names = {value} if value else everywhere.get(key, set())
+                # An imported constant resolves only when one value in the backend bears its name.
+                candidates = {value} if value else everywhere.get(key, set())
+                names = candidates if len(candidates) == 1 else set()
             for name in names:
                 found.setdefault(name, path)
     return found

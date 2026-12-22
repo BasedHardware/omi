@@ -4284,6 +4284,15 @@ _add(
 
 _add(
     SkipEntry(
+        'services.users.data_export_iterators.iter_user_child_collections',
+        reason='Export walk: streams whole subcollections of one owner, named at run time by '
+        'DocumentReference.collections(); no filter or order, so no composite index.',
+        body_digest='89e5400cc05d958c7ba6fb949cb5e60c333d3a4e7d120f70b497d80f5c1cf50f',
+    )
+)
+
+_add(
+    SkipEntry(
         'database.client_telemetry.recent_owner_ids',
         reason='Ops helper streams the rate-limit collection by document id only '
         '(no query filters); the ingest path is the registered driver via '

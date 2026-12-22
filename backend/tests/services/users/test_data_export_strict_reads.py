@@ -266,16 +266,24 @@ def test_late_sections_follow_chat_messages_in_both_variants(fake_db, monkeypatc
     streaming_body = _export_body(True)
     streaming_payload = json.loads(streaming_body)
     assert streaming_body.endswith(',\n  "export_complete": true\n}\n')
-    assert list(streaming_payload)[-4:] == [
+    assert list(streaming_payload)[-6:] == [
         'chat_messages',
         'conversation_photo_manifest',
         'frame_requests',
+        'nested_records',
+        'export_manifest',
         'export_complete',
     ]
 
     legacy_payload = json.loads(_export_body(False))
     assert 'export_complete' not in legacy_payload
-    assert list(legacy_payload)[-3:] == ['chat_messages', 'conversation_photo_manifest', 'frame_requests']
+    assert list(legacy_payload)[-5:] == [
+        'chat_messages',
+        'conversation_photo_manifest',
+        'frame_requests',
+        'nested_records',
+        'export_manifest',
+    ]
 
 
 def _corrupt(payload: Dict[str, Any], field: str) -> Dict[str, Any]:

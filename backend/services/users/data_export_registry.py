@@ -53,6 +53,14 @@ def _proactivity(uid: str, row: Row) -> Row:
     return row
 
 
+def _phone_number(uid: str, row: Row) -> Row:
+    return _prepare_phone_number_for_read(row, uid)
+
+
+def _screen_frame(uid: str, row: Row) -> Row:
+    return _prepare_screen_frame_for_read(row, uid)
+
+
 def decode_row(uid: str, entry: Export, row: Mapping[str, Any]) -> Row:
     """One stored document as the user's data: decrypted, without the fields declared as dropped."""
     result = dict(row)
@@ -164,12 +172,12 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'proactivity_items': Export(decode=_proactivity),
     'proactivity_preferences': _OTHER,
     'budget_choice': _OTHER,
-    'phone_numbers': Export(decode=_prepare_phone_number_for_read),
+    'phone_numbers': Export(decode=_phone_number),
     'channel_links': _OTHER,
     'client_devices': _OTHER,
     'hourly_usage': _OTHER,
     'desktop_daily_usage': _OTHER,
-    'conversations/screen_frames': Export('nested_records', decode=_prepare_screen_frame_for_read),
+    'conversations/screen_frames': Export('nested_records', decode=_screen_frame),
     'conversations/deepgram_streaming': _NESTED,
     'conversations/soniox_streaming': _NESTED,
     'conversations/speechmatics_streaming': _NESTED,
@@ -262,6 +270,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'processing_attention_items': _OUTBOX,
     'processing_backlog': _OUTBOX,
     'processing_backlog_items': _OUTBOX,
+    'processing_backlog_requests': _OUTBOX,
     'processing_retry_batches': _OUTBOX,
     'processing_retry_claims': _LEASE,
     'pushd_app_integration_requests': _OUTBOX,

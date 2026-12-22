@@ -88,9 +88,10 @@ def test_every_declared_collection_is_exported_and_unknown_or_token_collections_
     ]
     assert not missing
     assert 'orphan-segment' in body
-    assert payload['export_manifest'] == {
-        'left_out': {'integrations': registry.USER_COLLECTIONS['integrations']},
-        'undeclared': ['goals/not_declared_child', 'not_declared_yet'],
-    }
+    manifest = payload['export_manifest']
+    assert manifest['undeclared'] == ['goals/not_declared_child', 'not_declared_yet']
+    # Importing the database layer makes seeding also write projections, which are left out too.
+    assert manifest['left_out']['integrations'] == registry.USER_COLLECTIONS['integrations']
+    assert '$undecodable' not in body
     for secret in ('token-contents', 'unknown-contents', 'unknown-child-contents'):
         assert secret not in body
