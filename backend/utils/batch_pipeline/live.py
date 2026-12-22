@@ -57,6 +57,7 @@ from config.record_drain import (
     deterministic_record_admission_refusal,
     failure_backs_off,
     failure_retry_delay,
+    inventory_limit_retry_delay,
     record_drain_barrier_backoff_enabled,
     record_drain_failure_backoff_enabled,
     record_tail_refusal_reuse_enabled,
@@ -1301,12 +1302,13 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             # Both strict inventories use a count limit and no wall-clock
             # deadline. Repeating an oversized scan every minute re-lists
             # both chunk buckets and can fetch thousands of manifests.
-            not_ready = failure_backs_off(error) or (
+            inventory_limit = (
                 _admission_stage.get() in ('discovery', 'partial')
                 and type(error) is TimeoutError
                 and _attempt_reason(error) == 'inventory_limit'
                 and default_on('RECORD_DRAIN_INVENTORY_BACKOFF')
             )
+            not_ready = failure_backs_off(error) or inventory_limit
             barrier_error = error
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, run=pending.get('partial_run'))
@@ -1396,7 +1398,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 # SCA-6215). Young rows keep the fast retry, the delay is capped at
                 # 15 min, transient failures stay at 60 s, and a seal wake still
                 # pulls a row forward.
-                delay = failure_retry_delay(age)
+                delay = inventory_limit_retry_delay(age) if inventory_limit else failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.
             current = latest.get('available_at', 0)
