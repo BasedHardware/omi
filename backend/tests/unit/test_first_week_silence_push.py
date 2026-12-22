@@ -180,6 +180,10 @@ class World:
         def old_hold(uid: str, gap: int) -> None:
             self.old_claims[uid] = self.now + timedelta(seconds=gap)
 
+        def old_claimed_within(uid: str, gap: int, within: int) -> bool:
+            left = (self.old_claims[uid] - self.now).total_seconds() if uid in self.old_claims else 0
+            return left > 0 and gap - left < within
+
         class _Client:
             pass
 
@@ -218,6 +222,7 @@ class World:
         monkeypatch.setattr(old_push.claims, 'account_claimed', old_claimed)
         monkeypatch.setattr(old_push.claims, 'claim_account', old_claim)
         monkeypatch.setattr(old_push.claims, 'hold_account', old_hold, raising=False)
+        monkeypatch.setattr(old_push.claims, 'claimed_within', old_claimed_within)
         monkeypatch.setattr(
             push.claims, 'take_due', lambda uid, epoch: self.dues.get(uid, {}).pop(epoch, None) is not None
         )
@@ -1026,6 +1031,21 @@ def test_no_24h_push_within_seven_days_of_a_daily_push(world: World):
 
 def test_the_old_push_gap_is_the_24h_push_gap():
     assert push.OLD_PUSH_GAP == old_push.MIN_GAP
+
+
+def test_no_push_on_a_day_another_wear_push_went(world: World):
+    """A trial lesson or a reactivation step whose rule sends it before 10:00 went an hour ago:
+    this rule could not hold it back, so it sends nothing. Still a due moment in both arms."""
+    world.add(TEST_UID, first_days_ago=2)
+    world.old_claims[TEST_UID] = NOW - timedelta(hours=1) + push.OLD_PUSH_GAP
+    outcomes = asyncio.run(push.run_first_week_silence_push(NOW))
+    assert outcomes[push.OTHER_PUSH_SENT_TODAY] == 1 and world.sent == []
+    assert world.exposure_counts == {TEST_UID: 1}
+    # One that went the day before does not stop the next day's push.
+    world.now = NOW + timedelta(days=1)
+    world.old_claims[TEST_UID] = NOW + push.OLD_PUSH_GAP
+    assert asyncio.run(push.run_first_week_silence_push(world.now))[push.SENT] == 1
+    assert push.OTHER_PUSH_TODAY == timedelta(hours=20)
 
 
 # ------------------------------------------------------------------ the first due moment

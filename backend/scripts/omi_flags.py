@@ -32,6 +32,7 @@ import json
 import os
 import socket
 import sys
+import time
 import urllib.request
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
@@ -49,6 +50,7 @@ from scripts import flag_experiment_preview  # noqa: E402
 from scripts.rollout import live_preflight  # noqa: E402
 from utils import flag_experiments  # noqa: E402
 from utils.omi_flags import FlagRule, evaluate  # noqa: E402
+from utils.other import wear_sequence_config as sequence_config  # noqa: E402
 from posthog_flag_sync import list_feature_flags  # noqa: E402
 
 REGISTRY_PATH = ROOT / 'config' / 'feature-flags.yaml'
@@ -218,6 +220,7 @@ def _print_set_receipt(
     reason: str,
     current: dict[str, Any] | None,
     mirror: tuple[int, dict[str, Any]] | None,
+    payload_reading: dict[str, Any] | None = None,
 ) -> None:
     target = store.store_target()
     if target is None:
@@ -246,6 +249,14 @@ def _print_set_receipt(
     }
     if mirror is not None:
         receipt['posthog_patch'] = {'path': f'feature_flags/{mirror[0]}/', 'body': mirror[1]}
+    if payload_reading is not None:
+        # A wear sequence: how its pass would read this payload, and who stands where (counts only).
+        from utils.other import wear_sequence_preview
+
+        receipt['payload_reading'] = payload_reading
+        receipt['next_pass'] = wear_sequence_preview.next_pass(
+            key, (current or {}).get('payload'), rule.get('payload'), client, int(time.time())
+        )
     _print(receipt)
 
 
@@ -301,6 +312,12 @@ def cmd_set(args: argparse.Namespace) -> None:
         rule['payload'] = None
     rule['allow_uids'] = sorted((set(rule['allow_uids']) | set(args.allow or ())) - set(args.unallow or ()))
     rule['deny_uids'] = sorted((set(rule['deny_uids']) | set(args.deny or ())) - set(args.undeny or ()))
+    try:
+        # A wear sequence reads its payload whole or runs on its built-in values: one it would
+        # refuse is not written (backend/docs/runbooks/wear-sequences.md).
+        payload_reading = sequence_config.reading(args.key, rule.get('payload'))
+    except sequence_config.PayloadError as problem:
+        raise FlagCliError(f'{args.key}: its sequence would refuse this payload; nothing written ({problem})') from None
     if args.mirror_posthog and rule['platforms']:
         raise FlagCliError('platform targeting cannot be mirrored to PostHog')
     if args.mirror_posthog and (entry.get('posthog') or {}).get('role') == 'readout':
@@ -334,7 +351,7 @@ def _apply_set(
         if not args.dry_run:
             _print({'posthog_patch': mirror[1]})
     if args.dry_run:
-        _print_set_receipt(client, args.key, rule, reason, current, mirror)
+        _print_set_receipt(client, args.key, rule, reason, current, mirror, payload_reading)
         return
     if not args.yes and input('write? [y/N] ').strip().lower() != 'y':
         print('aborted')

@@ -1256,3 +1256,74 @@ def test_set_dry_run_widening_and_mirror_keep_stdout_json(dry_run_store, monkeyp
     preflight.assert_called_once_with(fake.key, 10.0, None)
     rows.assert_called_once_with()
     fake.client.transaction.assert_not_called()
+
+
+# ------------------------------------------------------------------ a wear sequence's payload
+
+
+def _sequence_cli(monkeypatch, key, rule):
+    monkeypatch.setattr(cli, 'load_registry', lambda: {key: {**ENTRY, 'key': key, 'surfaces': ['backend']}})
+    monkeypatch.setattr(cli, '_client', lambda args: SimpleNamespace())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (5, {key: rule}))
+    write = Mock(return_value=6)
+    monkeypatch.setattr(cli.store, 'write_rule', write)
+    return write
+
+
+@pytest.mark.parametrize(
+    'key, payload, field',
+    [
+        (
+            'wear-reactivation-v1',
+            '{"steps": [{"id": "a", "title": "T", "body": "B", "route": "/billing"}]}',
+            'steps[0].route',
+        ),
+        ('wear-reactivation-v1', '{"send_hours_local": [6, 9]}', 'send_hours_local[0]'),
+        ('wear-trial-morning-v1', '{"send_hour": 9}', 'payload'),
+        ('wear-trial-morning-v1', '{"lessons": []}', 'lessons'),
+    ],
+)
+@pytest.mark.parametrize('dry_run', [[], ['--dry-run']])
+def test_set_writes_no_payload_a_wear_sequence_would_refuse(monkeypatch, capsys, key, payload, field, dry_run):
+    rule = {'active': True, 'rollout_percentage': 0, 'variant': 'on', 'payload': '{"daily_cap": 10000}', 'version': 5}
+    write = _sequence_cli(monkeypatch, key, rule)
+    assert cli.main(['set', key, '--payload', payload, '--reason', 'r', '--yes', *dry_run]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == '' and f'nothing written ({field}:' in captured.err
+    write.assert_not_called()
+
+
+def test_set_keeps_a_payload_another_rule_reads_its_own_way(monkeypatch, capsys):
+    write = _sequence_cli(monkeypatch, 'k', {'active': True, 'rollout_percentage': 0, 'version': 5})
+    assert cli.main(['set', 'k', '--payload', '{"steps": "anything"}', '--reason', 'r', '--yes']) == 0
+    write.assert_called_once()
+
+
+def test_set_dry_run_says_how_a_wear_sequence_reads_the_payload(monkeypatch, capsys):
+    key = 'wear-trial-morning-v1'
+    _sequence_cli(monkeypatch, key, {'active': True, 'rollout_percentage': 100, 'payload': None, 'version': 5})
+    roster = Mock()
+    started = int(datetime.now(timezone.utc).timestamp()) - 40 * 86400
+    roster.collection.return_value.document.return_value.get.return_value.to_dict.return_value = {
+        'members': {'a': [started, 2**40], 'b': [started, 2**40]}
+    }
+    monkeypatch.setattr(cli, '_client', lambda args: roster)
+    monkeypatch.setattr(cli.store, 'store_target', lambda: ('p', 'd'))
+    planned = SimpleNamespace(
+        before=None, previous_version=5, version=6, writes=((SimpleNamespace(path=f'omi_flags/{key}'), {'key': key}),)
+    )
+    monkeypatch.setattr(cli.store, 'plan_rule_write', lambda *args, **kwargs: planned)
+    payload = json.dumps({'send_hour_local': 9, 'window_days': 60})
+    assert cli.main(['set', key, '--payload', payload, '--reason', 'r', '--dry-run']) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    reading = receipt['payload_reading']
+    assert reading['source'] == 'payload' and len(reading['fingerprint']) == 12
+    assert (reading['values']['send_hour_local'], reading['values']['window_days']) == (9, 60)
+    assert len(reading['values']['lessons']) == 8 and len(reading['values']['tips']) == 7
+    counts = receipt['next_pass']
+    assert counts['trials_on_roster'] == 2 and counts['send_hour_local'] == {'now': 10, 'proposed': 9}
+    # A trial this old is past the 31 days of lessons today and inside the 60 proposed.
+    assert [(g['trial_day'], g['lesson_now'], g['lesson_proposed'], g['trials']) for g in counts['groups']] == [
+        (41, 'nothing', 'tip_5', 2)
+    ]
+    assert counts['trials_whose_next_lesson_changes'] == 2

@@ -121,6 +121,8 @@ OUTCOME_RETRY = timedelta(hours=1)
 # The 24 to 72 h silent-device push's gap (silent_device_push.MIN_GAP; tests pin the two). A
 # test-arm push starts it, so that push never follows one of these within 7 days (day 8 included).
 OLD_PUSH_GAP = timedelta(days=7)
+# Another wear push started that gap this recently: it went today, so this one does not.
+OTHER_PUSH_TODAY = timedelta(hours=20)
 
 # Hard ceiling on due moments per UTC day, both arms together, so about half of it is pushes.
 # Several times the flow the prod read on 2026-12-12 found (see the PR); it only binds when
@@ -165,7 +167,8 @@ PAST_WINDOW = 'past_window'
 # Refusals of an account whose audio reached the server without a conversation, by record
 # (``notification_db.capture_since``); the pass line sums them as connected_no_conversation.
 CONNECTED_PREFIX = 'connected_'
-_DUE_OUTCOMES = frozenset({SENT, WOULD_SEND, NOT_DELIVERED, CONTROL_DUE})
+OTHER_PUSH_SENT_TODAY = 'silence_push_today'
+_DUE_OUTCOMES = frozenset({SENT, WOULD_SEND, NOT_DELIVERED, CONTROL_DUE, OTHER_PUSH_SENT_TODAY})
 # Outcomes that used up one of the day's due moments.
 _SPENDS_A_SLOT = _DUE_OUTCOMES | {EXPOSURE_NOT_ACCEPTED}
 
@@ -572,6 +575,12 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     if arm_name != TEST:
         logger.info('first_week_silence_push would_send uid=%s day=%d arm=%s', uid, day, arm_name)
         return CONTROL_DUE
+    # One wear push of any kind per local day. The passes before this one hold theirs back on a
+    # day this rule serves (``handles``), which they can only ask in this rule's own hour: a
+    # trial lesson or a reactivation step whose rule sends it in an earlier hour has gone already.
+    if silent_claims.claimed_within(uid, int(OLD_PUSH_GAP.total_seconds()), int(OTHER_PUSH_TODAY.total_seconds())):
+        logger.info('first_week_silence_push not_sent uid=%s reason=silence_push_today', uid)
+        return OTHER_PUSH_SENT_TODAY
     # The 24 to 72 h push counts this one: none of those for 7 days from now. Taken before the
     # send and never refunded, like the claims above.
     silent_claims.hold_account(uid, int(OLD_PUSH_GAP.total_seconds()))
