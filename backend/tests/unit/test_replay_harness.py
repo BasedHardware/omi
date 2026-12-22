@@ -256,3 +256,15 @@ def test_observer_preserves_admission_return_errors_and_drain_boundaries():
     assert [e['operation'] for e in errors] == ['admit', 'due', 'defer']
     assert errors[0]['transaction'].endswith('.commit')
     assert 'PRIVATE' not in json.dumps(errors)
+
+
+def test_batch_unit_events_are_a_closed_vocabulary():
+    from testing.replay_harness.stages.batch_unit import token, validated_events
+    from testing.replay_harness.stages.worker import COMMIT, EVENTS
+
+    assert validated_events({}, EVENTS, COMMIT) == COMMIT
+    assert validated_events({'events': ['admit', 'admit']}, EVENTS, COMMIT) == ['admit', 'admit']
+    for events in ([], ['job'], ['run'], 'admit', ['admit'] * 65):
+        with pytest.raises(ValueError):
+            validated_events({'events': events}, EVENTS, COMMIT)
+    assert [token(value, {'ready'}) for value in ('ready', 'PRIVATE', None)] == ['ready', 'other', 'missing']
