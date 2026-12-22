@@ -7,6 +7,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/message_event.dart';
+import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
@@ -957,6 +960,67 @@ void main() {
       await world.settle();
     });
 
+    ServerConversation open(String id) =>
+        ServerConversation(id: id, createdAt: world.clock.now(), structured: Structured('t', 'o'));
+
+    /// Parks, then taps Finish while the parked tail's upload is still running.
+    Future<(Future<void>, Completer<void>)> finishDuringTailUpload() async {
+      await lockAndPark();
+      world.controller.applyInProgressConversation(open('open'));
+      final upload = Completer<void>();
+      world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
+      final finish = world.controller.forceProcessingCurrentConversation(manualFinish: true);
+      await pumpEventQueue();
+      expect(world.processCalls, 0, reason: 'the End waits for the tail');
+      return (finish, upload);
+    }
+
+    Future<void> reconnectPendant() async {
+      world.controller.updateRecordingDevice(null);
+      await world.settle();
+      world.controller.updateRecordingDevice(pendant);
+      await world.controller.streamDeviceRecording(device: pendant);
+      await world.settle();
+    }
+
+    test('a Finish tapped during the tail upload survives a pendant reconnect', () async {
+      final (finish, upload) = await finishDuringTailUpload();
+      await reconnectPendant();
+      upload.complete();
+      await finish;
+      await world.settle();
+      expect(world.processCalls, 1);
+    });
+
+    test('a waiting Finish never closes a conversation opened after the tap', () async {
+      final (finish, upload) = await finishDuringTailUpload();
+      world.controller.onMessageEventReceived(ConversationProcessingStartedEvent(memory: open('open')));
+      await world.settle();
+      world.controller.applyInProgressConversation(open('newer'));
+      upload.complete();
+      await finish;
+      await world.settle();
+      expect(world.processCalls, 0);
+    });
+
+    for (final stillOpen in ['open', 'newer']) {
+      test('a Finish cut off by an app restart is carried out only on its own conversation ($stillOpen)', () async {
+        await finishDuringTailUpload();
+        world.killProcess();
+        await world.reconstructProcess();
+        world.controller.applyInProgressConversation(open(stillOpen));
+        // The replayed End drains the disk before its request: real IO the virtual world does not track.
+        for (var i = 0; i < 100 && world.processCalls == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(world.processCalls, stillOpen == 'open' ? 1 : 0);
+        // Once: the next snapshot does not replay it.
+        world.controller.applyInProgressConversation(open(stillOpen));
+        await world.settle();
+        expect(world.processCalls, stillOpen == 'open' ? 1 : 0);
+      });
+    }
+
     test('parks after 30 s locked: socket closed intentionally, BLE and WAL untouched, no reconnect', () async {
       final socket = world.socket!;
       expect(socket.closeCalls, 0);
@@ -1407,29 +1471,6 @@ void main() {
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
       expect(world.controller.lockedUplinkParkForTesting.blocker, LockedUplinkParkBlocker.autoSyncOff);
       expect(socket.closeCalls, 0);
-    });
-
-    test('an End whose capture was replaced while the parked tail uploaded does not close the new capture', () async {
-      await lockAndPark();
-      final upload = Completer<void>();
-      world.controller.lockedUplinkParkForTesting.wake = () async {
-        events.add('burst');
-        await upload.future;
-      };
-      world.onProcessInProgress = () => events.add('end_forwarded');
-
-      final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
-      for (var i = 0; i < 200 && events.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(events, ['burst'], reason: 'the End is awaiting the parked tail');
-      // A device change replaces the capture (and retires its End barrier) while the tail uploads.
-      world.controller.updateRecordingDevice(null);
-      upload.complete();
-      await end;
-      await world.settle();
-      expect(events, ['burst'], reason: 'the stale End is dropped, never forwarded');
-      expect(world.processCalls, 0);
     });
 
     test('an End whose capture survived the parked-tail wait is still forwarded', () async {
