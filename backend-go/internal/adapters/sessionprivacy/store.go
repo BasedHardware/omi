@@ -188,8 +188,9 @@ func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) 
 		// An expired reservation may already be failed and accounted for, and a
 		// transcribed chunk keeps its source audio.
 		// Schedule its cleanup without touching usage or an existing purge due time.
+		// It is never due before now, so its age counts from this refusal.
 		_, err = tx.Exec(ctx, `UPDATE session_chunks
-			SET staging_purge_at=COALESCE(staging_purge_if_refused_at,statement_timestamp()),
+			SET staging_purge_at=GREATEST(staging_purge_if_refused_at,statement_timestamp()),
 				staging_purge_if_refused_at=NULL
 			WHERE uid=$1 AND state IN ('failed','complete') AND object_uri IS NOT NULL AND staging_purge_at IS NULL`, uid)
 	}

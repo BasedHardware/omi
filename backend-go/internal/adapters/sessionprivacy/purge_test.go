@@ -171,6 +171,29 @@ func TestOldestPendingAges(t *testing.T) {
 	}
 }
 
+// Cleanup that a refusal schedules is new work, however long ago the chunk settled.
+func TestRefusalStartsThePurgeAgeOfAnOldChunk(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO session_chunks(uid,chunk_key,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,staging_purge_if_refused_at)
+		VALUES ('owner','kept',1,2,'complete',now()-interval '9 days','gs://fixture/kept',1,NULL),
+			('owner','deferred',2,3,'failed',now()-interval '9 days','gs://fixture/deferred',1,now()-interval '9 days')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Apply(ctx, Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true, PurgeStaging: true}); err != nil {
+		t.Fatal(err)
+	}
+	var due int
+	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM session_chunks WHERE staging_purge_at<=statement_timestamp()").Scan(&due); err != nil || due != 2 {
+		t.Fatalf("chunks due = %d, %v; want 2", due, err)
+	}
+	if ages, err := s.OldestPendingAges(ctx); err != nil || ages.Staging > time.Hour {
+		t.Fatalf("staging age = %v, %v; want it to start at the refusal", ages.Staging, err)
+	}
+}
+
 // A worker that still holds a lease can write its result until the lease ends.
 func TestAccountPurgeWaitsForLeasedWork(t *testing.T) {
 	for name, refusedFirst := range map[string]bool{"deletion": false, "refusal before the deletion": true} {
