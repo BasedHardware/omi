@@ -460,11 +460,12 @@ async def admit_session_upload(
     backfill=None,
     wal_target=None,
     byok=False,
+    record_cause=None,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
     if record_owned:
-        return target_refusal(record_owned)
+        return target_refusal(record_cause)
     if unsupported:
         return sync_unavailable_response('go_unsupported_target')
     if not session_log_configured() or not session_cohort_contains(uid):
