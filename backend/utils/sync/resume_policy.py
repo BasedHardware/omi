@@ -1,5 +1,7 @@
 """Recheck a parked file's policy without receiving audio or issuing a receipt."""
 
+from typing import TYPE_CHECKING, TypeGuard
+
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from config.capture_retention import RETAINED_AT
@@ -7,8 +9,11 @@ from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_retained_custody
 from database.batch_engine_pin import requires_python_byok
 from database.batch_pipeline_privacy import read_batch_owner_snapshot
 
+if TYPE_CHECKING:
+    from database.batch_pipeline_store import FirestoreTransaction
 
-def _valid(key):
+
+def _valid(key: object) -> TypeGuard[str]:
     return (
         isinstance(key, str)
         and key.strip() == key
@@ -31,8 +36,8 @@ class ResumeCheck(BaseModel):
         return key
 
 
-def _binding(view, uid, sid):
-    if not _valid(sid):
+def _binding(view: 'FirestoreTransaction', uid: str, sid: object) -> str | None:
+    if not _valid(sid) or view.read_budget is None:
         return None
     ref = view.client.collection('users').document(uid).collection('recording_sessions').document(sid)
     data = ref.get(transaction=view.transaction, timeout=view.read_budget.timeout(2), retry=None).to_dict() or {}
@@ -48,7 +53,7 @@ def _binding(view, uid, sid):
     return None
 
 
-def _eligible(row, uid, cid):
+def _eligible(row: dict, uid: str, cid: str) -> bool:
     return (
         row.get('id') == cid
         and row.get('owner_id', uid) == uid
@@ -76,7 +81,7 @@ def _eligible(row, uid, cid):
     )
 
 
-def may_resume(view, uid: str, body: ResumeCheck) -> bool:
+def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> bool:
     """Advisory permission to retry. The upload still runs all normal checks."""
     sid, cid = body.recording_session_id, body.conversation_id
     first = _binding(view, uid, sid)
