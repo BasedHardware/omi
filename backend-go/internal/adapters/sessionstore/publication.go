@@ -33,6 +33,23 @@ func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[PublicationTarget])
 }
 
+const unpublishedLimit = 10000
+
+// UnpublishedSessions counts sessions whose finished text has waited over an
+// hour to reach a conversation, split by whether that conversation exists yet.
+// Refused and deleted work is not owed. The scan stops at unpublishedLimit.
+func (s *Store) UnpublishedSessions(ctx context.Context, now time.Time) (create, update int64, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE conversation_id IS NULL), count(*) FILTER (WHERE conversation_id IS NOT NULL)
+		FROM (SELECT s.conversation_id FROM sessions s
+			WHERE s.deleted_at IS NULL AND s.empty_at IS NULL AND s.dirty_since < $1::timestamptz-interval '1 hour'
+			  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
+			  AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=s.uid
+			    AND (p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))
+			      OR (p.conversation_id='' AND p.finished_at IS NULL)))
+			LIMIT $2) owed`, now, unpublishedLimit).Scan(&create, &update)
+	return create, update, err
+}
+
 // InitRecovery recovers a conversation target from an earlier initialization attempt.
 // On ErrMissingBinding a nonempty live ID identifies a committed device match
 // solely for the notice check. It does not authorize publication.
@@ -180,7 +197,14 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 	if err == nil {
 		return tx.Commit(ctx)
 	}
-	// Only the first call can prove there was never a commit. An error
+	if attempted && errors.Is(err, session.ErrInitializeAbsent) {
+		restarted, restartErr := restartInitialization(ctx, tx, row)
+		if restartErr != nil || !restarted {
+			return errors.Join(err, restartErr)
+		}
+		return tx.Commit(ctx)
+	}
+	// Only the first call can prove there was never a commit. Any other error
 	// during recovery says nothing about that earlier transaction.
 	if attempted || row.Kind != session.ExternalUpload || !errors.Is(err, session.ErrInitializeRefused) {
 		return err
@@ -218,6 +242,18 @@ func clearInitialization(ctx context.Context, tx pgx.Tx, row session.Session) er
 	_, err := tx.Exec(ctx, `UPDATE sessions SET initialize_started_at=NULL
         WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL AND conversation_id IS NULL`, row.UID, row.ID)
 	return err
+}
+
+// restartInitialization lets the next pass create the conversation after a first
+// write that never landed. Firestore ends a transaction after 270 seconds, so
+// past five minutes the earlier attempt can no longer commit: not as a second
+// conversation, and not over a later deletion. The document ID is the session ID,
+// and its create still refuses an existing document.
+func restartInitialization(ctx context.Context, tx pgx.Tx, row session.Session) (bool, error) {
+	tag, err := tx.Exec(ctx, `UPDATE sessions SET initialize_started_at=NULL
+        WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL AND conversation_id IS NULL
+          AND initialize_started_at <= clock_timestamp()-interval '5 minutes'`, row.UID, row.ID)
+	return tag.RowsAffected() == 1, err
 }
 
 func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {

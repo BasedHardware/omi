@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 )
@@ -178,6 +179,9 @@ var (
 	ErrDeleted = errors.New("session: conversation deleted")
 	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
 	ErrMissingBinding = errors.New("session: missing initialization binding")
+	// ErrInitializeAbsent is a missing binding with no trace of a write or a
+	// deletion. Once the earlier transaction has expired, that proves it never landed.
+	ErrInitializeAbsent = fmt.Errorf("%w: no write or deletion found", ErrMissingBinding)
 	// ErrInitializeRefused means the writer rejected initialization before commit.
 	ErrInitializeRefused = errors.New("session: initialization refused before commit")
 )

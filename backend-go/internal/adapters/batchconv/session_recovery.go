@@ -2,6 +2,8 @@ package batchconv
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -106,8 +108,37 @@ func (s SessionWriter) recoverDevice(tx *docstore.Tx, row session.Session, targe
 	return nil
 }
 
-// Recover only accepts a witnessed binding. An absent one cannot distinguish
-// a failed request from a committed write followed by a hard delete.
+// Python commits this notice with every hard delete of a session's conversation
+// (database/go_conversation_purge.py) and removes it only after SQL has the purge.
+func deletionNotice(uid, id string) (docstore.Ref, error) {
+	key := sha256.Sum256([]byte("go-conversation-notice\x00" + uid + "\x00" + id))
+	return docstore.Doc("conversation_batch_purge_jobs", hex.EncodeToString(key[:]))
+}
+
+// absentBinding reports ErrInitializeAbsent when nothing was written and nothing
+// was deleted. recoverTarget has already read the tombstones, and the caller
+// holds the privacy lock that a delivered notice needs.
+func (s SessionWriter) absentBinding(tx *docstore.Tx, row session.Session) error {
+	if kind, _ := row.Kind.Normalize(); kind != session.ExternalUpload {
+		return session.ErrMissingBinding
+	}
+	ref, err := deletionNotice(row.UID, row.ID)
+	if err != nil {
+		return err
+	}
+	s.count(recoveryPath, "read", 1)
+	found, err := tx.Get(ref, &struct{}{})
+	if err != nil {
+		return err
+	}
+	if found {
+		return session.ErrMissingBinding
+	}
+	return session.ErrInitializeAbsent
+}
+
+// Recover accepts only a witnessed binding. A missing one is ErrInitializeAbsent
+// when no write or deletion left a trace, and stays ambiguous otherwise.
 func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row session.Session) (session.Conversation, error) {
 	if err := a.Err(); err != nil {
 		return session.Conversation{}, err
@@ -169,7 +200,7 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 		if row.ConversationID != "" {
 			return target, session.ErrDeleted
 		}
-		return target, session.ErrMissingBinding
+		return target, s.absentBinding(tx, row)
 	}
 	id := relativeConversation(rows[0].Path)
 	if rows[0].Fields["deleted"] == true {

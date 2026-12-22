@@ -299,6 +299,20 @@ for the next pass. A restart resets cursors,
 owner turns and cooldowns. The session revision, privacy checks, subject lock
 and handback barrier still govern every attempt.
 
+A conversation's ID is its session ID. If the create fails with no reply, later
+passes look for the conversation, its tombstone and its purge notice in one
+transaction. Finding none, five minutes after the attempt, they clear the
+attempt and the next pass creates it. Firestore ends a transaction after 270
+seconds, so the first write can no longer land by then. Attempts on a missing
+conversation are spaced by how long it has waited, from 30 seconds to 15
+minutes. This applies to external uploads. A shutdown starts no new attempt and
+lets the current one finish within its four seconds.
+
+`omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
+text has waited over an hour: `create` has no conversation yet, `update` has one
+that is behind. Refused owners and pending deletions are excluded. Every replica
+reads the same database, so take the max.
+
 Use `omi_go_batch_publication_selected_age_seconds` by cohort for selection
 age and count, and `omi_go_batch_publication_retry_deferred_total` for
 deferred failures. Selection includes retries and initialization and does
@@ -313,6 +327,9 @@ not prove a transcript reached a conversation.
 | A session that fails after discovery is revisited during continuous intake | `TestPublishRevisitsLateDrainUnderContinuousIntake` |
 | An idle class lends its slots and owners rotate | `TestPublishRotatesOwnersAndBorrowsVacancies` |
 | A quiet owner progresses behind a failing prefix during fresh ingest | `TestPublishWalkReachesQuietOwnerDuringFreshIngest` |
+| Only a missing conversation backs off, to 15 minutes at most | `TestPublicationDelayBacksOffOnlyAMissingConversation` |
+| A shutdown during the first create does not cut it off | `TestShutdownLetsTheFirstCreateFinish` |
+| Text unpublished for an hour is counted, without refused or deleted work | `TestUnpublishedSessionsGauge` |
 | Handback waits for the exact outstanding revision | `TestPublishHandbackWaitsForSelectedRevision` |
 | At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
 
