@@ -38,7 +38,7 @@ histogram_quantile(0.95, sum by (arm, le) (increase(omi_read_pair_terminal_secon
 ```
 
 Compute each rate by arm after checking coverage. Substitute the four exact route templates
-from `database/firestore_read_pair.py` as the origin keys. Cross-check read totals including
+from `config/firestore_read_pair.py` as the origin keys. Cross-check read totals including
 exclusions with `omi_firestore_billed_reads_by_origin_total` and changed rows with
 `omi_conversation_rows_changed_total` using the same increase and service filter.
 

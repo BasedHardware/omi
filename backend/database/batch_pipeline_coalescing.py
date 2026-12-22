@@ -8,7 +8,7 @@ Group/member/source writes recheck live authority in their own transaction.
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from config import batch_pipeline_coalescing as config
 from config.go_batch import record_wal_route_enabled
 from database.batch_engine_pin import read_pin

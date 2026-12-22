@@ -3,8 +3,8 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
 
-from database import firestore_read_pair as pair
-from database.firestore_read_origin import bind_read_scope, reset_read_scope
+from config import firestore_read_pair as pair
+from database.firestore_read_origin import bind_read_scope, current_read_origin, reset_read_scope
 
 
 @contextmanager
@@ -12,7 +12,7 @@ def paired(monkeypatch, uid, origin=pair.UPLOAD):
     with monkeypatch.context() as patch:
         patch.setattr(pair, 'CONTROL_PERCENT', 50)
         scope = bind_read_scope({'type': 'http', 'route': SimpleNamespace(path=origin.removeprefix('http:'))})
-        token = pair.begin()
+        token = pair.begin(current_read_origin)
         try:
             pair.bind(uid)
             state = pair.current()

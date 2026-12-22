@@ -15,7 +15,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore

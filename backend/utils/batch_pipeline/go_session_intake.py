@@ -8,7 +8,7 @@ import time
 
 from prometheus_client import Counter
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from config.batch_pipeline import Priority
 from config.batch_pipeline_providers import provider_config
 from config.go_batch import (

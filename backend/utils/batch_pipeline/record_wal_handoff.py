@@ -6,7 +6,7 @@ from pathlib import Path
 
 import logging
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from config.batch_pipeline_record_wal_handoff import handoff_enabled
 from database import record_wal_handoff as receipts
 from database.record_wal_capacity import CapacityExceeded

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from database import firestore_document_probe as reads
-from database import firestore_read_pair as pair
+from config import firestore_read_pair as pair
 from database import firestore_tier_context as tier
 from tests.support.firestore_read_pair import paired, total
 from utils.sync import legacy_dark
@@ -21,7 +21,7 @@ def defaults(monkeypatch):
 def test_no_live_assignment_or_series_even_with_env(monkeypatch):
     monkeypatch.setenv('CONTROL_PERCENT', '50')
     assert pair.CONTROL_PERCENT == 0
-    assert pair.begin() is None
+    assert pair.begin(lambda: pair.UPLOAD) is None
     assert pair.assignment('u') == 'excluded'
     assert not pair.control(pair.UPLOAD)
     before = list(next(iter(pair.UPLOADS.collect())).samples)

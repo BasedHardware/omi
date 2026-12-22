@@ -15,7 +15,7 @@ import wave
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
 from config.batch_pipeline import python_intake_refused
 from config.batch_pipeline_language import (

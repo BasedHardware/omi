@@ -4,7 +4,7 @@ No transcript bodies are copied into scheduler metadata. Durable completion is
 separate from the Redis client projection, and can repair a lost Redis reply.
 """
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from database.batch_coalescing_capabilities import advertise
 from database.batch_pipeline_upload_metrics import observe_completion
 

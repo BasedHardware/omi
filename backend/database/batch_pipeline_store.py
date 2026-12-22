@@ -17,7 +17,7 @@ from typing import Any, Callable, Protocol, TypeVar
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from config.batch_ready_count_cap import effective as ready_count_cap

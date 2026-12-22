@@ -1,6 +1,6 @@
 """Atomic batch protocol ownership, durable projection binding and queue admission."""
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from database import batch_privacy_cert, record_pause_custody as custody
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields

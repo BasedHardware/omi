@@ -32,7 +32,7 @@ from enum import StrEnum
 from typing import Any, Mapping, Optional
 
 from fastapi.responses import JSONResponse
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from prometheus_client import Counter, Gauge
 
 logger = logging.getLogger(__name__)

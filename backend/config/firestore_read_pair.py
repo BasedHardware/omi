@@ -6,6 +6,7 @@ are retained beyond the request.
 """
 
 import math
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,7 +15,6 @@ from prometheus_client import Counter, Histogram
 
 from config import firestore_read_levers
 from config.policy.batch import cohort_bucket
-from database.firestore_read_origin import current_read_origin
 
 # Offline tests override this constant. Changing it requires a separate RELEASE_GO.
 CONTROL_PERCENT = 0
@@ -68,6 +68,7 @@ def assignment(uid):
 
 @dataclass
 class Observation:
+    origin: Callable[[], str]
     owner: str | None = None
     arm: str = 'excluded'
     closed: bool = False
@@ -81,8 +82,8 @@ class Observation:
 _request: ContextVar[Observation | None] = ContextVar('firestore_read_pair', default=None)
 
 
-def begin():
-    return _request.set(Observation()) if CONTROL_PERCENT else None
+def begin(origin):
+    return _request.set(Observation(origin)) if CONTROL_PERCENT else None
 
 
 def current():
@@ -94,7 +95,7 @@ def current():
 
 def bind(uid):
     state = current()
-    if state is None or current_read_origin() not in LEVERS:
+    if state is None or state.origin() not in LEVERS:
         return
     if state.owner is None:
         state.owner = uid
@@ -105,9 +106,7 @@ def bind(uid):
 
 def control(origin, uid=None):
     state = current()
-    return bool(
-        state and state.arm == 'control' and current_read_origin() == origin and (uid is None or state.owner == uid)
-    )
+    return bool(state and state.arm == 'control' and state.origin() == origin and (uid is None or state.owner == uid))
 
 
 def _inc(metric, *labels, amount=1):
@@ -131,7 +130,7 @@ def finish(token):
     if state is None:
         return
     state.closed = True
-    origin = current_read_origin()
+    origin = state.origin()
     if origin in LEVERS:
         _inc(REQUESTS, state.arm, origin, state.engine, state.response)
     if origin == UPLOAD:
@@ -151,7 +150,7 @@ def lane(value):
 def receipt(engine, outcome):
     """Only post-commit evidence can supply a first receipt. Never sum overlapping signals."""
     state = current()
-    if not state or current_read_origin() != UPLOAD:
+    if not state or state.origin() != UPLOAD:
         return
     if engine not in ('go', 'python') or outcome not in ('batch', 'wal', 'legacy', 'retry', 'follow_on', 'unresolved'):
         return
@@ -183,10 +182,10 @@ def page(opted_in, requested, offset):
         _inc(PAGES, state.arm, 'opt_in' if opted_in else 'absent', paging)
 
 
-def rows(paths, caller, outcome):
+def rows(paths, caller, outcome, origin):
     if not paths or outcome not in ('changed', 'delete', 'unclassified', 'ambiguous'):
         return
-    source = 'reconcile' if current_read_origin() == RECONCILE else 'other'
+    source = 'reconcile' if origin == RECONCILE else 'other'
     module = caller.partition(':')[0]
     writer = {
         'database.conversations_v3': 'v3',

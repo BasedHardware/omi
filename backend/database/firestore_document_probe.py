@@ -73,7 +73,7 @@ from typing import Any, Callable
 
 from prometheus_client import Counter
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from database.batch_custody_lane import observe as observe_batch_custody_read
 from database.firestore_tier_context import current_tier
 from database.firestore_read_origin import current_read_origin

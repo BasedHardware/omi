@@ -8,7 +8,7 @@ external artifact cleanup belongs to orchestrators (backend/database/ARCHITECTUR
 backend/docs/storing-conversations.md).
 """
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from utils.conversations import phase_shadow
 
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes

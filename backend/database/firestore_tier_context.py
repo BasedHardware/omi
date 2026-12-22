@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from config.plan_catalog import PLAN_TYPE_VALUES, WIRE_PLAN_ALIASES
-from database.firestore_read_origin import bind_read_scope, reset_read_scope
+from database.firestore_read_origin import bind_read_scope, current_read_origin, reset_read_scope
 
 TIER_VALUES = PLAN_TYPE_VALUES | frozenset(WIRE_PLAN_ALIASES) | {'unattributed', 'other'}
 _TTL_SECONDS = 60
@@ -155,7 +155,7 @@ class FirestoreTierMiddleware:
         owner = _RequestOwner()
         token = _request_owner.set(owner)
         origin_token = bind_read_scope(scope)
-        pair_token = read_pair.begin()
+        pair_token = read_pair.begin(current_read_origin)
 
         async def send_with_lifetime(message: Any) -> None:
             if pair_token is not None and message['type'] == 'http.response.start':

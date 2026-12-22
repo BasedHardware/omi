@@ -9,7 +9,7 @@ import json
 import time
 from uuid import uuid4
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from prometheus_client import Counter

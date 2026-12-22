@@ -7,7 +7,7 @@ remains the authority for completion. No poll or surviving hold row is needed.
 
 from datetime import datetime, timedelta, timezone
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from config.batch_pipeline_coalescing_protocol import MAX_COMPLETION_MEMBERS
 from config.request_clock import context_fields
 from database.sync_ledger import LEDGER_RETENTION_DAYS, is_valid_completed_sync_content_result, sync_content_ledger_ref

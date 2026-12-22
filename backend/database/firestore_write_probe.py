@@ -60,7 +60,7 @@ from threading import Lock
 
 from prometheus_client import Counter
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 
 from database.firestore_document_probe import call_site, collection_pattern
 from database.firestore_read_origin import current_read_origin
@@ -358,8 +358,9 @@ def _pair_unclassified(writes, caller, *, acknowledged=False):
             if len(parts) == 4 and parts[0] == 'users' and parts[2] == 'conversations':
                 target = deletes if acknowledged and op == 'delete' else paths
                 target.add((database, *parts))
-        read_pair.rows(deletes, caller, 'delete')
-        read_pair.rows(paths, caller, 'unclassified' if acknowledged else 'ambiguous')
+        origin = current_read_origin()
+        read_pair.rows(deletes, caller, 'delete', origin)
+        read_pair.rows(paths, caller, 'unclassified' if acknowledged else 'ambiguous', origin)
     except Exception:
         pass
 
@@ -393,7 +394,7 @@ def _record_commit_changes(writes: list, response: Any, caller: str) -> None:
             source = 'reconcile' if current_read_origin() == 'http:/v1/conversations-v3/reconcile' else 'other'
             CONVERSATION_ROWS_CHANGED.labels(source).inc(len(changed))
         if read_pair.CONTROL_PERCENT:
-            read_pair.rows(changed, caller, 'changed')
+            read_pair.rows(changed, caller, 'changed', current_read_origin())
             _pair_unclassified(without_revision, caller, acknowledged=True)
         for collection, amount in tally.items():
             FIRESTORE_NOOP_WRITES_BY_CALLER.labels(collection=collection, caller=caller).inc(amount)

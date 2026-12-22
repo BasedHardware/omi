@@ -7,7 +7,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 2026-10 edge 429 storm (app/docs/sync-poll-storm.md documents the mechanism).
 """
 
-from database import firestore_read_pair as read_pair
+from config import firestore_read_pair as read_pair
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import backfill_hours_cap
