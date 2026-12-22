@@ -1062,6 +1062,8 @@ class TestUsersLockEnforcement:
         )
         monkeypatch.setattr(data_export.conversations_db, 'iter_all_conversation_photos', lambda uid: iter(()))
         monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', lambda uid: iter(()))
+        monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+        monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
 
         memory_service = MagicMock()
         exported_memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-1"}))

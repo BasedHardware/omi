@@ -1,0 +1,349 @@
+"""Every collection under ``users/{uid}``, and whether the data export includes it.
+
+A path is the collection names below the user document, without document ids. Add a new collection here when you
+add its writer: ``tests/unit/test_data_export_registry.py`` fails until it is declared, and an export lists an
+undeclared collection it meets in ``export_manifest`` without its contents. When unsure, do not export: the file
+must never carry a token, a key or another person's data.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping, Optional
+
+from database.open_loops import _reveal as reveal_open_loop
+from database.phone_calls import _prepare_phone_number_for_read
+from database.review_store import decode_doc
+from database.screen_frames import _prepare_screen_frame_for_read
+from utils import encryption
+
+logger = logging.getLogger(__name__)
+
+Row = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Export:
+    # Where the rows go in the file. 'reader' collections have their own decrypting/filtering reader in
+    # data_export.py; 'other_data' is one array per collection; nested ones default to 'nested_records'.
+    section: str = 'other_data'
+    key: str = ''
+    decode: Optional[Callable[[str, Row], Row]] = None
+    drop: tuple[str, ...] = ()
+
+
+def _review(uid: str, row: Row) -> Row:
+    return decode_doc(uid, row) or {}
+
+
+def _loop(uid: str, row: Row) -> Row:
+    decoded = dict(row)
+    if 'data' in decoded:
+        decoded['data'] = reveal_open_loop(decoded['data'], uid)
+        decoded.pop('data_compressed', None)
+    return decoded
+
+
+def _proactivity(uid: str, row: Row) -> Row:
+    content = row.get('content')
+    if isinstance(content, str) and content:
+        return {**row, 'content': json.loads(encryption.decrypt(content, uid))}
+    return row
+
+
+def decode_row(uid: str, entry: Export, row: Mapping[str, Any]) -> Row:
+    """One stored document as the user's data: decrypted, without the fields declared as dropped."""
+    result = dict(row)
+    if entry.decode is not None:
+        try:
+            result = entry.decode(uid, result)
+        except Exception as exc:  # one damaged row must not deny the whole export
+            logger.error('data_export_row_undecodable uid=%s error=%s', uid, type(exc).__name__)
+            return {'id': row.get('id'), '$undecodable': True}
+    for field in entry.drop:
+        result.pop(field, None)
+    return result
+
+
+_READER = Export('reader')
+_TASK = Export('task_data')
+_REVIEW_DATA = Export('memory_review_data')
+_LEDGER = Export('memory_ledger_data')
+_JIT = Export('jit_data')
+_TOP = Export('top')
+_OTHER = Export()
+_REVIEWED = Export(decode=_review)
+_NESTED = Export('nested_records')
+
+_SECRET = 'holds sign-in tokens, keys or one-time link proofs'
+_LEASE = 'lease, claim or retry state'
+_OUTBOX = 'outbox or work queue'
+_RECEIPT = 'idempotency receipt or internal checkpoint'
+_DERIVED = 'derived copy of data exported elsewhere'
+_INTERNAL = 'internal bookkeeping'
+_BILLING = 'internal usage metering and entitlement accounting'
+_OTHERS = 'voice biometrics, which can describe other people'
+_UNSURE = 'not yet cleared for export'
+
+# Order is the order of keys inside each section of the file.
+USER_COLLECTIONS: dict[str, Export | str] = {
+    # Read by dedicated readers in data_export.py.
+    'conversations': _READER,
+    'conversations/photos': _READER,
+    'messages': _READER,
+    'memories': _READER,
+    'people': _READER,
+    'action_items': _READER,
+    'frame_requests': _READER,
+    # Sections the file already had.
+    'frame_vision_receipts': _TOP,
+    'conversation_keyframe_jobs': _TOP,
+    'memory_review_queue': _REVIEW_DATA,
+    'memory_corrections': _REVIEW_DATA,
+    'memory_items': _LEDGER,
+    'memory_operations': _LEDGER,
+    'memory_commits': _LEDGER,
+    'memory_deletion_receipts': _LEDGER,
+    'memory_source_replacements': _LEDGER,
+    'memory_ledger_reopens': _LEDGER,
+    'memory_lineage': _LEDGER,
+    'memory_historical_overrides': _LEDGER,
+    'memory_evidence': _LEDGER,
+    'jit_trigger_feedback': _JIT,
+    'jit_proactivity_events': _JIT,
+    'jit_proactivity_daily_budgets': _JIT,
+    'jit_proactivity_candidate_turns': _JIT,
+    'candidates': _TASK,
+    'goals': _TASK,
+    'workstreams': _TASK,
+    'staged_tasks': _TASK,
+    'task_recurrence_inbox': _TASK,
+    'task_feedback': _TASK,
+    'task_outcomes': _TASK,
+    'task_interventions': _TASK,
+    'task_attention_overrides': _TASK,
+    'task_context_snapshots': _TASK,
+    'task_open_loop_snapshots': _TASK,
+    'chat_first_proactive_intents': _TASK,
+    'chat_first_dead_letters': _TASK,
+    'chat_first_deferrals': _TASK,
+    'goals/events': Export('task_data', 'goal_events'),
+    'goals/goal_history': Export('task_data', 'goal_history'),
+    'workstreams/events': Export('task_data', 'workstream_events'),
+    'workstreams/artifact_refs': Export('task_data', 'workstream_artifact_refs'),
+    'workstreams/continuation_checkpoints': Export('task_data', 'workstream_continuation_checkpoints'),
+    # Model output derived from transcripts, so it is the user's data.
+    'daily_memory_sweep_sources': _TASK,
+    'daily_memory_sweep_daily_summary_staged': _TASK,
+    'daily_memory_sweep_onboarding_staged': _TASK,
+    'daily_memory_sweep_model_invocations': _TASK,
+    # Everything else the user made, said, connected or can see.
+    'folders': _OTHER,
+    'meetings': _OTHER,
+    'screen_activity': _OTHER,
+    'knowledge_nodes': _OTHER,
+    'knowledge_edges': _OTHER,
+    'memory_graph_assertions': _OTHER,
+    'entity_pages': _OTHER,
+    'short_term': _OTHER,
+    'files': _OTHER,
+    'chat_sessions': Export(drop=('shaped_context',)),  # a model-context cache
+    'daily_summaries': _OTHER,
+    'wrapped': _OTHER,
+    'x_posts': _OTHER,
+    'open_loops': Export(decode=_loop),
+    'open_loop_cards': Export(decode=_loop),
+    'dream_vocabulary': _REVIEWED,
+    'review_proposals': _REVIEWED,
+    'review_answers': _REVIEWED,
+    'review_changes': _REVIEWED,
+    'review_do_not_redo': _REVIEWED,
+    'transcript_corrections': _REVIEWED,
+    'proactivity_items': Export(decode=_proactivity),
+    'proactivity_preferences': _OTHER,
+    'budget_choice': _OTHER,
+    'phone_numbers': Export(decode=_prepare_phone_number_for_read),
+    'channel_links': _OTHER,
+    'client_devices': _OTHER,
+    'hourly_usage': _OTHER,
+    'desktop_daily_usage': _OTHER,
+    'conversations/screen_frames': Export('nested_records', decode=_prepare_screen_frame_for_read),
+    'conversations/deepgram_streaming': _NESTED,
+    'conversations/soniox_streaming': _NESTED,
+    'conversations/speechmatics_streaming': _NESTED,
+    'conversations/fal_whisperx': _NESTED,
+    'conversations/prerecorded': _NESTED,
+    # Left out.
+    'integrations': _SECRET,
+    'task_integrations': _SECRET,
+    'fcm_tokens': _SECRET,
+    'channel_link_proofs': _SECRET,
+    'realtime_sessions': _SECRET,
+    'api_keys': _SECRET,
+    'chat_receipt_payloads': _UNSURE,
+    'chat_receipts': _UNSURE,
+    'chat_edit_audit': _UNSURE,
+    'chat_sessions/channel_events': _UNSURE,
+    'chat_sessions/channel_event_fences': _RECEIPT,
+    'chat_sessions/channel_undo': _UNSURE,
+    'conversations/transcript_parts': _DERIVED,
+    'conversations/transcription_shadow_results': _UNSURE,
+    'conversations/memory-accuracy-eval': _UNSURE,
+    'conversations/analytics_markers': _INTERNAL,
+    'conversations/mutation_receipts': _RECEIPT,
+    'conversations/speaker_evidence': _OTHERS,
+    'speaker_recurring_voices': _OTHERS,
+    'speaker_tag_prompts': _OTHERS,
+    'recording_speaker_decisions': _OTHERS,
+    'speaker_learning_jobs': _OUTBOX,
+    'deleted_conversations': 'records of deletions the user asked for',
+    'fair_use_state': _UNSURE,
+    'fair_use_events': _UNSURE,
+    'lifecycle_email_sends': _UNSURE,
+    'dismissed_announcements': _INTERNAL,
+    'llm_usage': _BILLING,
+    'chat_quota_events': _BILLING,
+    'monthly_usage_totals': _BILLING,
+    'free_allowance_months': _BILLING,
+    'free_allowance_operations': _BILLING,
+    'free_allowance_receipts': _BILLING,
+    'ladder_v1_api_days': _BILLING,
+    'llm_gateway_idempotency_claims': _RECEIPT,
+    'llm_gateway_idempotency_results': _RECEIPT,
+    'account_authority': _INTERNAL,
+    'account_cutover': _INTERNAL,
+    'account_operations': _RECEIPT,
+    'agentVmMigrations': _INTERNAL,
+    'backfill_state': _INTERNAL,
+    'candidate_idempotency_aliases': _RECEIPT,
+    'candidate_integration_outbox': _OUTBOX,
+    'candidate_pending_claims': _LEASE,
+    'candidate_resolution_claims': _LEASE,
+    'capture_boundary_signals': _INTERNAL,
+    'capture_boundary_state': _INTERNAL,
+    'capture_coverage': _INTERNAL,
+    'capture_group_notes_refresh_state': _INTERNAL,
+    'channel_lines': _INTERNAL,
+    'channel_turn_leases': _LEASE,
+    'channel_waitlist': _INTERNAL,
+    'chat_first_delivery_attempts': _LEASE,
+    'chat_first_e2e_harness': _INTERNAL,
+    'chat_first_proactive_state': _INTERNAL,
+    'client_telemetry_days': _INTERNAL,
+    'conversation_recovery_state': _INTERNAL,
+    'conversation_v3_end_requests': _OUTBOX,
+    'conversation_v3_leases': _LEASE,
+    'conversation_v3_manual_cuts': _DERIVED,
+    'conversations_v3_backfill_runs': _INTERNAL,
+    'conversations_v3_backfill_runs/conversations_v3_rederive_priors': _DERIVED,
+    'conversations_v3_backfill_starts': _INTERNAL,
+    'conversations_v3_sync_custody_repairs': _INTERNAL,
+    'conversations_v3_undo_removals': _INTERNAL,
+    'daily_summary_generation': _LEASE,
+    'dream_runs': _INTERNAL,
+    'episode_links': _DERIVED,
+    'frame_deletion_outbox': _OUTBOX,
+    'frame_upload_orphans': _INTERNAL,
+    'from_segments_chunks': _RECEIPT,
+    'home_list_index': _DERIVED,
+    'list_serving_versions': _INTERNAL,
+    'locked_content_recovery': _INTERNAL,
+    'maintenance_state': _INTERNAL,
+    'memory_control': _INTERNAL,
+    'memory_outbox': _OUTBOX,
+    'memory_state': _INTERNAL,
+    'mobile_chunk_diagnostics': _INTERNAL,
+    'people_meta': _INTERNAL,
+    'pipeline_ledger': _INTERNAL,
+    'port_mutations': _RECEIPT,
+    'proactivity_budget_days': _INTERNAL,
+    'processing_attention_items': _OUTBOX,
+    'processing_backlog': _OUTBOX,
+    'processing_backlog_items': _OUTBOX,
+    'processing_retry_batches': _OUTBOX,
+    'processing_retry_claims': _LEASE,
+    'pushd_app_integration_requests': _OUTBOX,
+    'raw_live_routes': _INTERNAL,
+    'recording_sessions': _INTERNAL,
+    'review_attention': _INTERNAL,
+    'smart_merge_audit': _INTERNAL,
+    'stt_cap_fragment_claims': _LEASE,
+    'stt_cap_hold_reservations': _LEASE,
+    'stt_cap_hold_summary': _OUTBOX,
+    'stt_cap_holds': _OUTBOX,
+    'stt_cap_live_storage': _OUTBOX,
+    'summary_auto_retry': _OUTBOX,
+    'sync_assignment': _INTERNAL,
+    'sync_content_ledger': _RECEIPT,
+    'task_intelligence_control': _INTERNAL,
+    'task_recommendation_decisions': _DERIVED,
+    'task_recommendation_projections': _DERIVED,
+    'task_snapshot_receipts': _RECEIPT,
+    'work_intent_receipts': _RECEIPT,
+    'workflow_mutation_receipts': _RECEIPT,
+    'workstreams/artifact_heads': _DERIVED,
+}
+
+# Subcollection names the backend only opens below documents outside users/{uid}.
+NOT_UNDER_USERS = frozenset(
+    {
+        'assignments',  # experiments
+        'attempts',  # processing attention
+        'batch_inputs',  # pendant journal
+        'chat_agent_turns',  # usage rows
+        'cost_events',  # LLM gateway accounting
+        'delivery_chats',
+        'dirty',  # dream scheduler
+        'epochs',  # pendant journal
+        'history',  # rollout cohorts
+        'inbound',
+        'inbound_chat_heads',
+        'inbox',
+        'intents',
+        'keys',
+        'ledger',  # batch ramp
+        'lines',
+        'maintenance/first_week_summary_outcomes/counts',
+        'members',
+        'operational_hold_release_plan_shards',
+        'operational_hold_releases',
+        'operations',
+        'pages',
+        'pendant_journal_prior_attempts',
+        'pendant_journal_work',
+        'quota',
+        'receipts',
+        'record_custody_recoveries',
+        'reservations',
+        'retry_accounts',
+        'reviews',  # apps
+        'rows',
+        'segments',  # purge jobs
+        'speaker_evidence_verification_runs',
+        'spend',
+        'topics',
+        'usage_history',  # apps
+        'users',
+    }
+)
+
+
+def section(name: str) -> dict[str, str]:
+    """``{key in the file: path}`` for one section, in declaration order."""
+    return {
+        entry.key or path: path
+        for path, entry in USER_COLLECTIONS.items()
+        if isinstance(entry, Export) and entry.section == name
+    }
+
+
+def children(parent: str) -> set[str]:
+    return {path.split('/', 1)[1] for path in USER_COLLECTIONS if path.startswith(f'{parent}/')}
+
+
+# Exported collections whose documents have declared subcollections; the export lists each document's.
+PARENTS = tuple(
+    path for path, entry in USER_COLLECTIONS.items() if '/' not in path and isinstance(entry, Export) and children(path)
+)

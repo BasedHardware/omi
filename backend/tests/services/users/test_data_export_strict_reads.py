@@ -207,6 +207,8 @@ def fake_db(monkeypatch):
     monkeypatch.setattr(data_export, 'get_people', MagicMock(return_value=[]))
     monkeypatch.setattr(data_export, 'export_plugin_user_state', MagicMock(return_value={}))
     monkeypatch.setattr(data_export, 'iter_all_action_items', MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+    monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
     _install_memory_history(monkeypatch, [])
     return db
 
