@@ -14,7 +14,7 @@ import re
 from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_FRAMES, MAX_MANIFEST_BYTES, validate_frames
 from utils.other.audio_opus import _get_opuslib  # type: ignore[reportPrivateUsage]  # shared lazy binding
 from utils.other.audio_outbox import AudioReceipt
-from utils.other.raw_audio import MAX_PACK_BYTES, WAL_FORMAT, wal_packets
+from utils.other.raw_audio import MAX_PACK_BYTES, WAL_FORMAT, decode_capture, wal_packets
 
 
 def _digest(payload: bytes) -> str:
@@ -175,6 +175,9 @@ class PacketProjectionWriter:
             manifest.get('schema') != 'audio_custody_v1'
             or manifest['media'] != {k: getattr(receipt, k) for k in ('bucket', 'path', 'generation', 'sha256')}
             or capture['conversation_id'] != cid
+            or capture.get('consent_state') != 'private_cloud_sync_enabled'
+            or capture.get('clock_source') != 'server_projected'
+            or capture['capture_start'] != receipt.start
             or type(capture['channel_index']) is not int
             or capture['channel_index'] != 0
             or type(capture['channels']) is not int
@@ -257,15 +260,24 @@ class PacketProjectionWriter:
         self._sequence = sequence
         return iter(verified)
 
-    def _cuts(self, window, chunk):
+    def _cuts(self, window, chunk, path):
         capture, frames = self._manifest(window)
+        suffix = 'enc' if path.endswith('.enc') else 'bin'
+        original = (
+            f'chunks/{self.owner}/{window.conversation_id}/'
+            f'{frames[0]["start"]:.3f}-{frames[-1]["start"]:.3f}.batch.{suffix}'
+        )
         if (
-            capture.get('frame_schema') != FRAME_SCHEMA
+            path != original
+            or capture.get('frame_schema') != FRAME_SCHEMA
             or capture['codec'] not in ('pcm16', 'flac')
             or window.pcm_sha256 != _digest(chunk)
             or window.samples * 2 != len(chunk)
         ):
             raise ValueError('different Pusher window')
+        raw = self.read(window.bucket, window.path, int(window.generation))
+        if len(raw) > MAX_PACK_BYTES or _digest(raw) != window.sha256 or decode_capture(raw, capture) != chunk:
+            raise ValueError('different Pusher media')
         if self._pusher_stream is None:
             self._pusher_stream = capture['capture_session_id']
         if capture['capture_session_id'] != self._pusher_stream:
@@ -310,7 +322,7 @@ class PacketProjectionWriter:
         chunk, window = self.read_chunk(self.chunk_bucket, path, generation)
         if window.conversation_id != conversation or len(chunk) > MAX_PACK_BYTES:
             raise ValueError('invalid Pusher window')
-        cuts = self._cuts(window, chunk)
+        cuts = self._cuts(window, chunk, path)
         cursor = 0
         parts = []
         for cut in cuts:

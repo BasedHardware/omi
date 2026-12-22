@@ -20,7 +20,8 @@ from grpc import StatusCode
 from collections import deque
 from typing import Any, AsyncIterator, Awaitable, Callable, Deque, Dict, List, Optional, Tuple, cast
 from utils.pusher_audio_window import append_window_run, v2_overlap_conflict, AUDIO_TIMELINE_CONTINUITY_TOLERANCE
-from config.audio_custody import framed_pack
+from config.audio_custody import framed_pack, packet_projection
+from utils import listen_packet_wire
 from config.audio_outbox import enabled as audio_outbox_enabled
 from utils.pusher_audio_projection import PusherAudioProjection
 from utils.batch_pipeline.record_projection_rebuild import projection_owner_gone
@@ -534,8 +535,19 @@ async def _run_websocket_util_trigger(
     logger.info(f'_websocket_util_trigger {uid}')
     resolved_client_kind = bounded_client_kind(client_kind)
 
+    tagged = (
+        audio_timeline == AUDIO_TIMELINE_PROTOCOL
+        and sample_rate == 16000
+        and audio_outbox_enabled()
+        and packet_projection(uid)
+        and _trigger_auth_outcome(os.getenv('PUSHER_SHARED_SECRET', ''), websocket.headers.get('X-Pusher-Secret'), True)
+        == PusherTriggerAuthOutcome.VERIFIED
+    )
     try:
-        await websocket.accept()
+        if tagged:
+            await websocket.accept(headers=[(listen_packet_wire.CAPABILITY.encode(), b'1')])
+        else:
+            await websocket.accept()
     except RuntimeError as e:
         logger.error(e)
         await websocket.close(code=1011, reason="Dirty state")
@@ -1450,6 +1462,7 @@ async def _run_websocket_util_trigger(
         # buffered in private_cloud_sync_buffer, pinned verbatim into one
         # manifest when the window commits at a flush boundary.
         durable_window_frames: List[Dict[str, Any]] = []
+        window_cut_count = 0
         private_cloud_window_opened_at: Optional[float] = None
         durable_tail_has_receipt = False
         durable_commit_unresolved = False
@@ -1778,11 +1791,12 @@ async def _run_websocket_util_trigger(
                 audio_bytes_event.set()
 
         async def process_frame(data: bytes) -> None:
-            nonlocal conversation_generation, custody_sequence
+            nonlocal conversation_generation, custody_sequence, window_cut_count
             nonlocal audiobuffer, trigger_audiobuffer, private_cloud_chunk_start_time, private_cloud_window_opened_at
             nonlocal current_conversation_id, audio_timeline_last_end
             try:
-                header_type = frame_header(data)
+                tagged_frame = tagged and data.startswith(listen_packet_wire.PREFIX)
+                header_type = 101 if tagged_frame else frame_header(data)
             except (ValueError, struct.error):
                 observation.frame(None)
                 raise
@@ -1960,9 +1974,14 @@ async def _run_websocket_util_trigger(
 
             # Audio bytes
             if header_type == 101:
-                # Parse: header(4) | timestamp(8 bytes double) | audio_data
-                buffer_start_timestamp = struct.unpack("d", data[4:12])[0]
-                audio_data = data[12:]
+                if tagged_frame:
+                    buffer_start_timestamp, audio_data, packet_cuts = listen_packet_wire.decode_audio(
+                        data, uid, current_conversation_id
+                    )
+                else:
+                    packet_cuts = None
+                    buffer_start_timestamp = struct.unpack("d", data[4:12])[0]
+                    audio_data = data[12:]
                 if close_protocol is not None:
                     close_protocol.audio(current_conversation_id, len(audio_data))
                 run_gap_before = False
@@ -2026,12 +2045,14 @@ async def _run_websocket_util_trigger(
                                 v2_flushed_runs=v2_flushed_runs,
                                 frames=durable_window_frames if framed_audio else None,
                             ):
+                                packet_cuts = None
                                 OMI_AUDIO_TIMELINE_REPLAY_CONFLICTS_TOTAL.inc()
                                 logger.warning(
                                     f'Conflicting v2 audio for an accepted range '
                                     f'start={run_start:.3f}s overlap={overlap_bytes}B; '
                                     f'dropping the unverified overlap, keeping the new tail {uid}'
                                 )
+                            packet_cuts = listen_packet_wire.trim_prefix(packet_cuts, overlap_bytes)
                             audio_data = audio_data[overlap_bytes:]
                             run_start = audio_timeline_last_end
                             run_end = run_start + len(audio_data) / (sample_rate * 2)
@@ -2091,7 +2112,15 @@ async def _run_websocket_util_trigger(
                         private_cloud_chunk_start_time = buffer_start_timestamp
                         private_cloud_window_opened_at = time.monotonic()
 
+                    if not durable_window_frames:
+                        window_cut_count = 0
+                    if packet_cuts and (
+                        not framed_audio or window_cut_count + len(packet_cuts) > listen_packet_wire.MAX_WINDOW_CUTS
+                    ):
+                        # An oversized recording window retains PCM with no complete mapping.
+                        packet_cuts = None
                     frame_checkpoint, stored_capture = append_window_run(
+                        packet_cuts=packet_cuts,
                         durable=durable_audio,
                         sequence=custody_sequence,
                         buffer=private_cloud_sync_buffer,
@@ -2106,6 +2135,8 @@ async def _run_websocket_util_trigger(
                             await record_barrier.fail_recording(current_conversation_id)
                     elif frame_checkpoint is not None:
                         durable_window_frames.append(frame_checkpoint)
+                        if packet_cuts:
+                            window_cut_count += len(packet_cuts)
                     # Queue chunk every PRIVATE_CLOUD_CHUNK_DURATION seconds
                     if len(private_cloud_sync_buffer) >= sample_rate * 2 * PRIVATE_CLOUD_CHUNK_DURATION:
                         await _queue_private_cloud_chunk()

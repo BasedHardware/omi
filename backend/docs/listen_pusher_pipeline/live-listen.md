@@ -1075,22 +1075,25 @@ behind the same gate, flag and caller identity. The body is the batched raw PCM
 account-deletion check, app lookup, delivery, breaker and health. Pushd makes one
 attempt per batch and never retries, as the Python pusher drops optional audio.
 
-### Listen packet projection writer (inert)
+### Listen packet projection writer
 
-Only an explicit in-process `packet_tags=True` on a durable mono 16 kHz Opus archive
-returns a tag from append. It identifies the owner, recording, capture stream, packet
-sequence, WAL prefix offset, sample count and SHA-256 of the packet and live PCM.
-No deployed caller requests tags. There is no socket protocol or rollout switch yet.
+`LISTEN_PACKET_PROJECTION_QA_OWNER_SHA256` defaults unset. Only an exact lowercase
+SHA-256 of one synthetic QA uid in framed custody opts in. The authenticated Python
+Pusher advertises `x-omi-listen-cuts: 1` on a timeline-v2 16 kHz upgrade. Python
+Listen may send opcode 106 on that socket for durable mono Opus. Ordinary 101
+remains valid. Legacy, Go, mirror and unsupported producers supply no proof.
+Timeline, close watermarks (PCM bytes) and custody ACKs are unchanged.
 
-A tagged Pusher checkpoint stores ordered `listen_cuts_v1` (packet tag, offset and
-sample count) in the framed custody manifest. The writer requires the create-only
-chunk generation paired with its original window receipt, plus the ordered Listen
-receipts from sequence zero. It verifies the pinned manifests, actual WAL payloads
-and processed bytes using one Opus decoder across objects. Any missing cut,
-sequence discontinuity or mismatch invalidates the stream.
+Little-endian `<Id16sHH` carries opcode, projected start, stream UUID, recording ID
+length and cut count. The ID follows, then up to 512 `<QIHHH32s32s` rows (packet
+sequence, WAL prefix offset, packet samples, offset, count, packet and PCM SHA-256),
+then PCM16. Retry and overlap trim cuts with the accepted bytes. Pusher persists
+`listen_cuts_v1` on framed checkpoints. The create-only chunk carries the original
+`framed_receipt` and a `listen_stream_v1` lookup key.
 
-For an already selected chunk reference, `bind` returns a copy with `pusher_window_v1`
-and `listen_packets_v1`. Each range pins the source and manifest, inclusive packet
-numbers, half-open WAL bytes including length prefixes, and exact PCM offsets in
-the first packet, pack, chunk and job. All PCM coordinates count mono samples.
-A partial packet describes only those samples. No reader grants replay from this data.
+After selection the Python writer checks published regional routes, current original
+generations, manifests and media, decoding from sequence zero across Listen packs.
+Only complete proof adds `pusher_window_v1` and `listen_packets_v1` to encrypted
+references. Each range pins media and manifest, inclusive packet numbers, half-open
+WAL bytes including prefixes and exact mono sample offsets in packet, pack, chunk
+and job. No reader grants replay from this evidence.

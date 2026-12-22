@@ -35,11 +35,15 @@ def upload_projection(
         suffix = 'enc' if protection == 'enhanced' else 'bin'
         path = f'chunks/{uid}/{conversation_id}/{frames[0]["start"]:.3f}-{frames[-1]["start"]:.3f}.batch.{suffix}'
         blob = bucket.blob(path)
-        blob.metadata = {
+        metadata = {
             'framed_receipt': json.dumps(receipt, sort_keys=True, separators=(',', ':')),
             'record_sample_rate': str(rate),
             'pcm_sha256': digest,
         }
+        # A lookup key only. Readback verifies every cut in the pinned manifest.
+        if cuts := frames[0].get('listen_cuts_v1'):
+            metadata['listen_stream_v1'] = cuts[0]['packet']['stream']
+        blob.metadata = metadata
         data = encryption.encrypt_audio_chunk(payload, uid) if protection == 'enhanced' else payload
         with write_gate(uid, bucket):
             try:

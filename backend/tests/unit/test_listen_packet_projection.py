@@ -23,6 +23,11 @@ from utils.pusher_audio_window import append_window_run
 from utils.pusher_protocol import ByteBudget
 
 
+def enable_packet_qa(monkeypatch, uid='owner'):
+    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '100')
+    monkeypatch.setenv('LISTEN_PACKET_PROJECTION_QA_OWNER_SHA256', hashlib.sha256(uid.encode()).hexdigest())
+
+
 def _write_chunk(bucket, data, start, cuts, sequence):
     buffer = bytearray()
     frame, stored = append_window_run(

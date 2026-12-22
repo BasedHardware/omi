@@ -5,6 +5,7 @@ import logging
 
 from prometheus_client import Counter
 
+from utils.other.listen_packet_projection import ListenPacket
 from config.live_stt_preview_custody import preview_batch_custody_enabled
 from config.server_batch import capture_language, SUPPORTED as SERVER_BATCH_LANGUAGES
 from config.batch_live_preview import capture_snapshot
@@ -110,7 +111,7 @@ async def claim_preview_batch_custody(receiver) -> bool:
     return True
 
 
-async def archive_preview_frame(receiver, *args, **kwargs) -> bool:
+async def archive_preview_frame(receiver, *args, **kwargs) -> tuple[bool, ListenPacket | None]:
     """Join the first-frame handoff even if its receive owner is cancelled.
 
     Return cancellation to the caller, which synchronously enqueues the decoded
@@ -119,12 +120,11 @@ async def archive_preview_frame(receiver, *args, **kwargs) -> bool:
     Firestore SDK RPC deadlines/retry limits and archive I/O bounds still apply.
     """
     if not _needs_claim(receiver):
-        await receiver.raw_archive.append(*args, **kwargs)
-        return False
+        return False, await receiver.raw_archive.append(*args, **kwargs)
 
     async def handoff():
         await claim_preview_batch_custody(receiver)
-        await receiver.raw_archive.append(*args, **kwargs)
+        return await receiver.raw_archive.append(*args, **kwargs)
 
     # Global tracking logs failures without enrolling this critical transfer in
     # the session supervisor's cancellation set. The receiver owns its join.
@@ -135,5 +135,4 @@ async def archive_preview_frame(receiver, *args, **kwargs) -> bool:
             await asyncio.shield(task)
         except asyncio.CancelledError:
             cancelled = True  # A second owner cancellation must not cancel the transfer.
-    task.result()
-    return cancelled
+    return cancelled, task.result()

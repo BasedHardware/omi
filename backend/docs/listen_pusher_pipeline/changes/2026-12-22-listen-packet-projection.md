@@ -1,16 +1,28 @@
 # Exact packet cuts for new recordings (#29267)
 
-Listen packs, Pusher windows and job references can end at different samples.
-The [inert writer](../live-listen.md#listen-packet-projection-writer-inert) records explicit
-cuts and checks continuous decoding. No serving caller opts in. ACKs, selection,
-replay and existing recordings stay unchanged. The
-[synthetic tests](../../../tests/unit/test_listen_packet_projection.py) exercise
-real custody writes, a split packet, identical PCM from different Opus padding,
-and an encrypted source-table round trip with in-memory storage.
+[Python Listen and Pusher](../live-listen.md#listen-packet-projection-writer) can
+carry ordered packet cuts with PCM through buffering, uncertain sends and overlap.
+The QA owner setting is unset by default. No rollout, admission changes, new ACKs,
+replay permission or backfill. Go needs no change for this slice. Go producers
+lack the negotiated format and supply no mapping.
 
-Before use, negotiate transport of tags with PCM, trim both together through
-retry and overlap handling, and durably associate the create-only chunk write
-with its window and ordered Listen receipts. Fence readback on owner, deletion
-and privacy generation. Bound late commits, reordering and manifest sizes.
-Bind only final slices after all admission cuts, including partial and resumed
-jobs. Cover the Go producers and test disconnects and mixed versions before rollout.
+For a single closed Python unit, the writer verifies each selected generation and
+its original metadata against the published regional window and Listen receipts.
+It checks actual payloads and continuous decoding, then clips to the final slices.
+Reads are fenced by sync consent, deletion and privacy generation. Evidence lives
+in existing custody objects and encrypted job references under their existing
+deletion paths. Removing the QA setting stops new writes.
+
+The [transport tests](../../../tests/unit/test_listen_packet_transport.py) exercise
+synthetic Opus through the receiver, authenticated upgrade, Pusher, regional
+custody, discovery and selection. [Mutation tests](../../../tests/unit/test_listen_packet_projection.py)
+cover split packets, changed payloads with identical decoded audio, and encrypted
+source-table round trips. Require exact samples for every mapped range and zero
+mappings for unsupported or mutated cases. No live QA data is required.
+
+Incomplete or late publication, mixed sources, a new decoder or Pusher stream,
+nonzero origins, Go handback, partial and multi-unit jobs remain unbound. Limits
+are 3,072 cuts per window, eight references, 64 published receipts, and 64 object
+reads with a 32 MiB budget and six-second read deadline. Before wider use, cover
+these paths, private-only archive publication, and Go writers. The existing overlap
+calculation can retain a repeated sample. Affected windows receive no mapping.
