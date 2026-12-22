@@ -313,6 +313,34 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  test('the scope API tells a failed or unproven page apart from an empty one', () async {
+    final row = _conversation('partial', 'Available conversation');
+    Future<ConversationScopePage> load({
+      List<ServerConversation> items = const [],
+      int stored = 0,
+      bool ok = true,
+      bool truncated = false,
+      ConversationPageHeaders headers = const ConversationPageHeaders(),
+      int offset = 0,
+    }) =>
+        ApiGlobalSearchSource(
+            fetchScope: ({limit = 50, offset = 0, cursor, folderId, starred, onStorageCount, onPageHeaders}) async {
+          onStorageCount?.call(stored);
+          onPageHeaders?.call(headers);
+          return (items: items, ok: ok, truncated: truncated);
+        }).conversationsIn(starred: true, offset: offset);
+
+    await expectLater(load(ok: false), throwsStateError);
+    await expectLater(load(truncated: true), throwsStateError);
+    expect((await load()).nextOffset, isNull);
+    final partial = await load(items: [row], stored: 1, truncated: true);
+    expect(partial.items, [row]);
+    expect(partial.nextOffset, isNull);
+    final next = await load(
+        items: [row], stored: 50, offset: 50, headers: const ConversationPageHeaders(hasMore: true, nextCursor: 'n'));
+    expect((next.nextOffset, next.nextCursor), (100, 'n'));
+  });
+
   for (final scope in [
     (tile: 'starred', title: 'Starred', folder: null, starred: true),
     (tile: 'folder_work', title: 'Work', folder: 'work', starred: false),
