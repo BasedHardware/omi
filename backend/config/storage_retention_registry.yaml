@@ -14,6 +14,8 @@
 #   - code          : erased by dedicated code in the account wipe
 #   - none          : holds nothing about an account
 #   - unreviewed    : not yet classified; may not be added
+# Optional keep (with field:<name>): the wipe replaces each match with a new row under a random
+# id holding only these fields, so created_at loses its time of day.
 schema_version: 1
 
 firestore_collections:
@@ -43,7 +45,7 @@ firestore_collections:
   mcp_oauth_authorization_codes: {"retention_class": "internal_ttl:1d", "notes": "Short-lived OAuth auth codes", "owner": "code"}
   dream_runs: {"retention_class": "internal_ttl:30d", "notes": "Dream agent run logs"}
   dream_due: {"retention_class": "internal_ttl:14d", "notes": "Dream scheduling queue", "owner": "doc_id"}
-  analytics: {"retention_class": "user_data", "owner": "field:uid"}
+  analytics: {"retention_class": "user_data", "owner": "field:uid", "keep": ["type", "value", "created_at", "notification_kind"], "notes": "Ratings; the account wipe keeps them unlinked"}
   announcements: {"retention_class": "user_data", "owner": "none"}
   app_review_config: {"retention_class": "user_data", "owner": "none"}
   batch_pipeline_privacy: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
@@ -86,7 +88,7 @@ firestore_collections:
   dream_spend: {"retention_class": "user_data", "owner": "none"}
   dream_users: {"retention_class": "user_data", "owner": "doc_id"}
   experiments: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
-  feedback_events: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  feedback_events: {"retention_class": "user_data", "owner": "field:uid", "keep": ["surface", "target_kind", "feedback_kind", "value", "created_at", "model_name", "model_version", "prompt_name", "prompt_commit"], "notes": "Ratings; the account wipe keeps them unlinked"}
   feedback_reports: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   go_paid_releases: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   held_summary_credits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

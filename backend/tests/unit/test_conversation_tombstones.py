@@ -17,7 +17,7 @@ from fastapi import HTTPException, Response
 import pytest
 
 from database import conversation_tombstones as tombstones
-from database import user_data_deletion
+from database import owner_data_registry, user_data_deletion
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -388,6 +388,7 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
     monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())  # this fake selects ids only
     data_plane.rows['llm_gateway_attempts/own'] = {'keyed_notes_owner': 'u'}
     data_plane.rows['llm_gateway_attempts/other'] = {'keyed_notes_owner': 'other'}
     job_path = 'conversation_finalization_jobs'

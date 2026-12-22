@@ -190,9 +190,9 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
-    'database.owner_data_registry.erase_owner_records': '775e0459b6b5bf51bfd6123aa015f21038563d3ae9043e21a515e57098d82009',
-    'database.owner_data_registry.remaining_owner_records': '5ae3ca4eca432dee0521ae818aecc89e24fb3d63daba9d8e9384b9db726202a8',
-    'database.owner_data_registry._matches': '89c61f0c9b727fe68df1f111bd1b841163f0456c883da1c9737eee6ef271a5c6',
+    'database.owner_data_registry.erase_owner_records': '236b524eee37c20f0dab0a00f18f2f6e58e0df7440ae94b53e1c40e9c02e8436',
+    'database.owner_data_registry.remaining_owner_records': '88c6af0deefda572203ffe1ad5920abab2c1c8df0b7f9ec317835dbbb8eefa36',
+    'database.owner_data_registry._matches': '3ff5277de568e3053ef38906ed48eeed7aed2b3a916173eadd647d7315c9ffac',
     'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
     'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
