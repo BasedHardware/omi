@@ -18,6 +18,7 @@ from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from database import mcp_auth_read
+from database.mcp_auth_read import mcp_auth_budget
 from database.ladder_v1 import claim_cap_nudge
 from database.redis_db import bounded_redis
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
@@ -1011,7 +1012,7 @@ async def handle_post_request(
     try:
         try:
             # Include saturation retries and queue time in the worker's Firestore budget.
-            with mcp_auth_read.mcp_auth_budget():
+            with mcp_auth_budget():
                 async with db_preflight_budget(timeout=mcp_auth_read.MCP_AUTH_DB_TIMEOUT_SECONDS):
                     executor = db_executor if os.getenv("MCP_AUTH_EXECUTOR") == "db" else mcp_auth_executor
                     auth_context = await run_blocking(executor, authenticate)

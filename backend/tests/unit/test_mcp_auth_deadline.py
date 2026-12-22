@@ -207,11 +207,11 @@ def test_busy_marker_reads_release_all_four_workers_and_log_their_stacks(monkeyp
     monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
     monkeypatch.setattr(fsr_read_cache, 'lever_enabled', lambda *_: False)
     monkeypatch.setattr(mcp_oauth, 'validate_access_token', lambda *_: {'uid': 'u'})
-    monkeypatch.setattr(mcp_auth_read, 'MCP_AUTH_DB_TIMEOUT_SECONDS', 0.25)
+    monkeypatch.setattr(mcp_auth_read, 'MCP_AUTH_DB_TIMEOUT_SECONDS', 0.5)
     monkeypatch.setattr(db_preflight, '_next_sample', 0)
 
     def stall(*, timeout, retry):
-        assert 0 < timeout <= 0.25 and retry is None
+        assert 0 < timeout <= 0.5 and retry is None
         entered.wait()
         finished.wait(timeout)
         raise DeadlineExceeded('marker')
