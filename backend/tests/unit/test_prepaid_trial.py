@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+from threading import current_thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -26,8 +27,14 @@ END = NOW + 7 * DAY
 @pytest.fixture
 def trial(world, monkeypatch, subscription_locks):
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID', MONTHLY['id'])
-    monkeypatch.setattr(subscription_mutation, 'trial_overlap_enabled', lambda uid: True)
-    monkeypatch.setattr(prepaid_trial.auth, 'get_user_from_uid', lambda uid: {'uid': uid, 'email_verified': True})
+    monkeypatch.setenv(codes.prepaid_config.ENV, 'on')
+    world.overlap_enabled = True
+    world.verified = True
+    monkeypatch.setattr(subscription_mutation, 'trial_overlap_enabled', lambda uid: world.overlap_enabled)
+    monkeypatch.setattr(
+        prepaid_trial.auth, 'get_user_from_uid', lambda uid: {'uid': uid, 'email_verified': world.verified}
+    )
+    monkeypatch.setattr(codes.users_db, 'get_user_subscription', lambda uid: world.row)
     monkeypatch.setattr(prepaid_trial, 'stripe', world.stripe)
     monkeypatch.setattr(promotion_redemption, 'stripe', world.stripe)
     world.customer_id = 'cus_owner'
@@ -78,8 +85,6 @@ def test_prepaid_trial_code_replay_preserves_term(trial):
 
 @pytest.mark.parametrize('path,expected', [('redeem-code', 'applied'), ('prepaid-code/redeem', 'redeemed')])
 def test_prepaid_trial_http(trial, monkeypatch, path, expected):
-    monkeypatch.setattr(codes.users_db, 'get_user_subscription', lambda uid: trial.row)
-    monkeypatch.setattr(codes.prepaid_config, 'enabled_for', lambda uid: True)
     monkeypatch.setattr(redeem_code.auth, '_enforce_rate_limit', lambda *a, **kw: None)
     monkeypatch.setattr(redeem_code.auth, 'check_rate_limit_inline', lambda *a, **kw: None)
     app = FastAPI()
@@ -92,9 +97,7 @@ def test_prepaid_trial_http(trial, monkeypatch, path, expected):
     assert trial.live['cancel_at'] == END
 
 
-def test_prepaid_trial_existing_plan_form_uses_same_claim(trial, monkeypatch):
-    monkeypatch.setattr(codes.users_db, 'get_user_subscription', lambda uid: trial.row)
-    monkeypatch.setattr(codes.prepaid_config, 'enabled_for', lambda uid: True)
+def test_prepaid_trial_existing_plan_form_uses_same_claim(trial):
     assert promotion_redemption.redeem_promotion_code(UID, CODE)['status'] == 'applied'
     assert trial.ledger.docs['promo_1']['subscription_id'] == trial.stripe.created[0]['id']
     trial.stop.assert_called_once()
@@ -123,8 +126,8 @@ def test_prepaid_trial_ineligible_plan_is_untouched(trial, change):
     assert trial.stripe.created == [] and not trial.ledger.docs
 
 
-def test_prepaid_trial_unverified_reader(trial, monkeypatch):
-    monkeypatch.setattr(prepaid_trial.auth, 'get_user_from_uid', lambda uid: {'uid': uid, 'email_verified': False})
+def test_prepaid_trial_unverified_reader(trial):
+    trial.verified = False
     with pytest.raises(codes.PrepaidCodeError):
         codes.redeem_prepaid_code(UID, CODE)
     trial.stop.assert_not_called()
@@ -224,17 +227,17 @@ def test_prepaid_trial_concurrent_token_and_auto_claim(trial, shopify, monkeypat
     trial.stop.assert_called_once()
 
 
-def test_prepaid_trial_rollback_keeps_access_and_disables_retry(trial, monkeypatch):
+def test_prepaid_trial_rollback_keeps_access_and_disables_retry(trial):
     trial.stop.side_effect = stripe.APIConnectionError('timeout')
     first = codes.redeem_prepaid_code(UID, CODE)
-    monkeypatch.setattr(subscription_mutation, 'trial_overlap_enabled', lambda uid: False)
+    trial.overlap_enabled = False
     assert codes.redeem_prepaid_code(UID, CODE) == first
     assert len(trial.stripe.created) == 1
     trial.stop.assert_called_once()
 
 
-def test_prepaid_trial_off_refuses_live_plan(trial, monkeypatch):
-    monkeypatch.setattr(subscription_mutation, 'trial_overlap_enabled', lambda uid: False)
+def test_prepaid_trial_off_refuses_live_plan(trial):
+    trial.overlap_enabled = False
     with pytest.raises(codes.PrepaidCodeError) as e:
         codes.redeem_prepaid_code(UID, CODE)
     assert e.value.reason == codes.HAS_PLAN
@@ -271,8 +274,7 @@ def test_prepaid_trial_annual_discount_is_not_a_free_month(trial):
 
 
 def test_normal_promo_cannot_race_auto_claim_commit(trial, shopify, monkeypatch):
-    monkeypatch.setattr(promotion_redemption.users_db, 'get_user_subscription', lambda uid: trial.row)
-    monkeypatch.setattr(promotion_redemption.prepaid_code_redeem, 'enabled_for', lambda uid: False)
+    monkeypatch.setenv(codes.prepaid_config.ENV, 'off')
     apply_discount = Mock()
     monkeypatch.setattr(promotion_redemption, '_redeem_on_subscription', apply_discount)
     commit = grants.grants_db.claim_grant
@@ -292,8 +294,6 @@ def test_normal_promo_cannot_race_auto_claim_commit(trial, shopify, monkeypatch)
 
 def test_promo_fallback_holds_account_lock_until_discount_lands(trial, shopify, monkeypatch):
     token, _ = shopify
-    monkeypatch.setattr(promotion_redemption.users_db, 'get_user_subscription', lambda uid: trial.row)
-    monkeypatch.setattr(promotion_redemption.prepaid_code_redeem, 'enabled_for', lambda uid: True)
     trial.stripe.promos[0]['coupon'] = dict(
         trial.stripe.promos[0]['coupon'], currency='usd', amount_off=7091, percent_off=None, duration='once'
     )
@@ -312,8 +312,6 @@ def test_promo_fallback_holds_account_lock_until_discount_lands(trial, shopify, 
 
 
 def test_cancelled_get_finishes_unlock_and_stop_on_separate_workers(trial, shopify, monkeypatch, env):
-    from threading import current_thread
-
     workers = []
     commit = grants.grants_db.claim_grant
     stop = trial.stop.side_effect
