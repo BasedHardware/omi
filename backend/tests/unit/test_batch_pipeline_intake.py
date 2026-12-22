@@ -110,6 +110,16 @@ def test_retained_desktop_record_origin_admission(cohort, marked):
         assert submit(store, works, binding)['outcome'] == 'batch'
 
 
+def test_pair_counts_winning_commit_once_even_when_the_job_id_is_reused(cohort, monkeypatch):
+    from tests.support.firestore_read_pair import paired
+
+    store = MemoryStore()
+    for expected in ('batch', 'retry'):
+        with paired(monkeypatch, 'synthetic-owner') as state:
+            assert submit(store, *proposal())['outcome'] == 'batch'
+            assert state.outcome == expected
+
+
 def test_competing_uploads_seal_one_protocol_and_one_public_job(cohort):
     store = MemoryStore()
     with ThreadPoolExecutor(max_workers=2) as pool:

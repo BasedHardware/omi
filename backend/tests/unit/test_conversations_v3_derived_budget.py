@@ -1965,5 +1965,11 @@ def test_reconcile_reuses_full_lookahead_snapshot_as_linked_source(monkeypatch, 
         assert after == before
         assert 'q' in after[0]
         assert len(point_reads) == legacy_reads - 1
+        from tests.support.firestore_read_pair import paired
+
+        point_reads.clear()
+        with paired(monkeypatch, 'u', 'http:/v1/conversations-v3/reconcile'):
+            assert load() == before
+        assert len(point_reads) == legacy_reads
     finally:
         reset_read_scope(scope)

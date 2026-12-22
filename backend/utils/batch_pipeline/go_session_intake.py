@@ -8,6 +8,7 @@ import time
 
 from prometheus_client import Counter
 
+from database import firestore_read_pair as read_pair
 from config.batch_pipeline import Priority
 from config.batch_pipeline_providers import provider_config
 from config.go_batch import (
@@ -229,6 +230,7 @@ def check_replay_target(store, uid, cid, receipt):
 
 async def prior_go_response(uid, previous, cid, *, store=None):
     """Preserve the original Go handle after crossing the Python custody fence."""
+    read_pair.receipt('go', 'retry')
     if previous.get('status') != 'go_session_receipt':
         return sync_content_in_progress_response(previous.get('job_id'))
     if cid:
@@ -518,6 +520,7 @@ async def admit_session_upload(
             raise
         if receipt is None:
             return sync_unavailable_response('go_submit_not_sent')
+        read_pair.receipt('go', 'batch' if receipt['disposition'] == 'accepted' else 'retry')
         batch_rollout.go_intake_ok.inc()
         if receipt['disposition'] == 'accepted':  # a cache_hit retry is not a new admission
             batch_rollout.observe_byok_intake('go', byok, user)

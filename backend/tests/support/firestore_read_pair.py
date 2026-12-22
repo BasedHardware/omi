@@ -1,0 +1,21 @@
+"""Synthetic request boundary for exercising the offline pair through real code."""
+
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+from database import firestore_read_pair as pair
+from database.firestore_read_origin import bind_read_scope, reset_read_scope
+
+
+@contextmanager
+def paired(monkeypatch, uid, origin=pair.UPLOAD):
+    with monkeypatch.context() as patch:
+        patch.setattr(pair, 'CONTROL_PERCENT', 50)
+        scope = bind_read_scope({'type': 'http', 'route': SimpleNamespace(path=origin.removeprefix('http:'))})
+        token = pair.begin()
+        try:
+            pair.bind(uid)
+            yield pair.current()
+        finally:
+            pair.finish(token)
+            reset_read_scope(scope)

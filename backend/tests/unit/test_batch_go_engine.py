@@ -242,30 +242,37 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
         }
 
     monkeypatch.setattr(go_session, '_call', workerd)
-    response = asyncio.run(
-        go_session_intake.admit_session_upload(
-            OWNER,
-            ['two-hour.bin'],
-            decode,
-            EnginePin('go', 1),
-            SimpleNamespace(generation=0),
-            staged_work()[0],
-            POLICY,
-            'multi',
-            'omi',
-            None,
-            False,
-            'backfill',
-            None,
-            intake_context=None,
-            store=None,
-            vendor_table=False,
-            unsupported=False,
-            record_owned=False,
-            user={},
-            byok=byok,
+    from tests.support.firestore_read_pair import paired
+
+    def submit():
+        return asyncio.run(
+            go_session_intake.admit_session_upload(
+                OWNER,
+                ['two-hour.bin'],
+                decode,
+                EnginePin('go', 1),
+                SimpleNamespace(generation=0),
+                staged_work()[0],
+                POLICY,
+                'multi',
+                'omi',
+                None,
+                False,
+                'backfill',
+                None,
+                intake_context=None,
+                store=None,
+                vendor_table=False,
+                unsupported=False,
+                record_owned=False,
+                user={},
+                byok=byok,
+            )
         )
-    )
+
+    with paired(monkeypatch, OWNER) as state:
+        response = submit()
+        assert (state.engine, state.outcome) == ('go', 'batch')
     payload = json.loads(response.body)
     assert response.status_code == 202 and payload['total_segments'] == 2
     assert batch_rollout.go_byok_intake._value.get() - byok_before == int(byok)
@@ -273,30 +280,9 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
     before = batch_rollout.go_byok_intake._value.get()
     cached = True
     posts.clear()
-    asyncio.run(
-        go_session_intake.admit_session_upload(
-            OWNER,
-            ['two-hour.bin'],
-            decode,
-            EnginePin('go', 1),
-            SimpleNamespace(generation=0),
-            staged_work()[0],
-            POLICY,
-            'multi',
-            'omi',
-            None,
-            False,
-            'backfill',
-            None,
-            intake_context=None,
-            store=None,
-            vendor_table=False,
-            unsupported=False,
-            record_owned=False,
-            user={},
-            byok=byok,
-        )
-    )
+    with paired(monkeypatch, OWNER) as state:
+        submit()
+        assert (state.engine, state.outcome) == ('go', 'retry')
     assert batch_rollout.go_byok_intake._value.get() == before
     assert len(posts) == 2 and posts[0][0] == posts[1][0]
     assert len(posts[0][0]['chunk_keys']) == 2
