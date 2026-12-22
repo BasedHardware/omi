@@ -8,6 +8,13 @@
 # 3. Verify no draining 409 responses under live retry traffic. Check epoch
 #    draining 503 responses separately. A quiet interval alone proves nothing.
 # Recheck these conditions before #29555 or #29558 removes recovery paths.
+# At 2026-12-22 14:00 UTC, 21,299 pending allowance deadlines were extended
+# by 168 hours. All remained held. Next deadline 2026-12-29 16:08:52 UTC.
+# Production bucket based-hardware-batch-pipeline-staging, metageneration 21,
+# Delete age 7, sole prefix batch-pipeline/batch_pipeline_prod/session-staging/.
+# Temporary target age 14 after compatible apid startup and workerd preflight.
+# Restore age 7 by 2027-01-05 14:00 UTC or earlier once to_go and holds clear.
+# Verify no dependent objects first. Preserve explicit erasure and Coldline.
 # Only a reviewed change to the last line can authorize a single increase.
 # See backend/docs/runbooks/batch-runtime-ramp.md for the exact entry.
 #29267 prod go-batch-bucket-percent HOLD
