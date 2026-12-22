@@ -597,8 +597,8 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     test time, and sharing processes across files is blocked by dense
     sys.modules contamination (see the BACKEND_PYTEST_PARALLEL_SESSION
     measurement in backend/test.sh). Eligible PRs use weighted LPT to choose
-    the smallest shard count with a 40% cushion under the existing wall budget;
-    full-CI paths keep eight. The weighted partitions still cover the selected
+    the smallest shard count with a 40% cushion under the existing wall budget,
+    for a full run too; main pushes keep eight. The weighted partitions still cover the selected
     file list exactly, and the literal-named gate preserves the required check.
     """
     repo = BACKEND_DIR.parent
@@ -710,6 +710,40 @@ def test_backend_unit_pr_shards_follow_the_selection_on_every_tier(
     assert f"shards={expected_shards}" in outputs
     assert f"history_required={expected_history}" in outputs
     assert (runner_temp / "backend-unit-selection/changed-files.txt").read_text().strip() == (changed_path)
+
+
+def test_backend_unit_full_suite_uses_the_planned_shard_count(tmp_path):
+    output = tmp_path / "github-output"
+    one_core = tmp_path / "bin"
+    one_core.mkdir()
+    (one_core / "getconf").write_text("#!/bin/sh\necho 1\n", encoding="utf-8")
+    (one_core / "getconf").chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(BACKEND_DIR / "scripts/prepare_backend_unit_shards.sh")],
+        cwd=BACKEND_DIR.parent,
+        env={
+            **os.environ,
+            "GITHUB_OUTPUT": str(output),
+            "PATH": f"{one_core}{os.pathsep}{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp_path),
+            "UNIT_MODE": "all",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    assert outputs["mode"] == "all"
+    assert outputs["has_changed_files"] == "false"
+    assert outputs["history_required"] == "true"
+    count = int(outputs["shard_count"])
+    assert outputs["shards"] == "[" + ",".join(str(index) for index in range(1, count + 1)) + "]"
+    # The planner runs on a one-core runner and once planned with its own core count, which always asked for
+    # all eight.
+    assert 2 <= count < 8
+    assert '"target_met":true' in result.stdout
 
 
 def test_backend_unit_merge_group_uses_exact_head_diff_and_dynamic_matrix(tmp_path):

@@ -1748,6 +1748,21 @@
       "invariants": [
         "a workflows/web-checks.yml edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
       ]
+    },
+    {
+      "id": "ci_file_readers_openapi_contract",
+      "risk": "high",
+      "sources": [
+        ".github/workflows/openapi-contract.yml"
+      ],
+      "tests": [
+        "tests/unit/test_app_client_openapi_compatibility.py",
+        "tests/unit/test_workflow_contracts.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a workflows/openapi-contract.yml edit selects every backend unit test that reads it, by path, Path-joined parts or module import, in PR and merge-group selection alike (SCA-9202)"
+      ]
     }
   ]
 }

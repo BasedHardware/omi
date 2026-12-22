@@ -32,10 +32,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout exact SHA
+        id: checkout
+        # History without blobs, as Repo Checks runs the same manifest: every
+        # blob of every branch took 144 s of each run. The hydration inside this
+        # action has no retry, so the next step retries it and fails closed.
+        continue-on-error: true
+        timeout-minutes: 10
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          filter: blob:none
+
+      - name: Recover checkout after a truncated blob fetch
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 10
+        run: |
+          deadline=$(( SECONDS + 480 ))
+          until rm -f .git/index.lock &&
+                git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --filter=blob:none origin \
+                  '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$GITHUB_SHA" &&
+                git checkout --progress --force "$GITHUB_SHA" &&
+                git diff --quiet HEAD --; do
+            if (( SECONDS >= deadline )); then
+              echo "::error::checkout still fails after ${SECONDS}s; see the git error above"
+              exit 1
+            fi
+            echo "::warning::checkout failed; retrying in 20s"
+            sleep 20
+          done
 
       - name: Resolve deterministic-check range
         id: range

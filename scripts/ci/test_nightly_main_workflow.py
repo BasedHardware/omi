@@ -188,7 +188,9 @@ INTENTIONAL_BUDGET_CHANGES = {
     # work; 30 keeps a recovering checkout inside the line.
     ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "30",
     # #25814 adds locked Python setup and an emulator replay to the Go check.
-    ("backend-go-checks.yml", "check", "timeout-minutes"): "30",
+    # SCA-9202: its checkout is blobless with a 10-minute hydration recovery, as
+    # in port-task-tests; 45 keeps a recovering checkout plus make check inside.
+    ("backend-go-checks.yml", "check", "timeout-minutes"): "45",
     # SCA-8664 adds the always-reporting "Backend Go gate" job: a few seconds
     # of shell on pull requests and merge groups, skipped on the pinned nightly.
     ("backend-go-checks.yml", "gate", "runs-on"): SLIM_RUNNER,
