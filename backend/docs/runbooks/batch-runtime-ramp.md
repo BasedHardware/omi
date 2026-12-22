@@ -159,6 +159,11 @@ upload services below; open. Target 30 minutes from merge to open, hard limit 6 
 Conditions that must hold before opening, besides the proofs below:
 - Go saves playable audio for the uploads it transcribes. It never has: this is a new
   condition, and the fix is owned by agent a33e718bc05352265. Do not open before it is live.
+- Before apid takes the sync-upload wave, it must accept `batch_sync_v1` targets for owners already on
+  Go, with the same source, device, session, lock and time checks as Python's `sync_target_refusal`.
+  Until then apid refuses those uploads (`backend-go/internal/adapters/syncintake/policy.go:330`).
+  The load balancer sends `POST /v2/sync-local-files` to `backend-sync` today, so this is not a
+  condition for opening intake now.
 - The seal is not failing for a reason nobody has named. At 2026-12-22 21:30Z workerd's
   publication failures ran at about 2,300 an hour (causes `unknown`, `rejected`, `timeout`) and a
   privacy purge had been failing on `staging_delete` for about 3.4 days. Both stop an owner from
