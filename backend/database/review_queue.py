@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, cast
 
@@ -24,8 +25,8 @@ from database.memory_non_active_routes import (
     persist_non_active_route_outcome,
 )
 from database.read_boundary import parse_snapshot_or_none
-from models.memory_review import build_memory_review_conflict
-from models.product_memory import MemoryItem, MemoryItemStatus
+from models.memory_review import build_memory_review_conflict, is_review_target
+from models.product_memory import MAX_MEMORY_ARGUMENTS_JSON_BYTES, MemoryItem, MemoryItemStatus
 from ._client import db, get_firestore_client
 
 users_collection = 'users'
@@ -823,6 +824,48 @@ def record_correction(
     return record
 
 
+def _validate_correction_value(value: object, depth: int = 0) -> None:
+    if isinstance(value, str):
+        if len(value) > 2048 or len(value.encode("utf-8")) > 2048:
+            raise ValueError
+    elif isinstance(value, dict):
+        fields = cast(Dict[str, Any], value)
+        if depth >= 4 or len(fields) > 16:
+            raise ValueError
+        for key, child in fields.items():
+            _validate_correction_value(key)
+            _validate_correction_value(child, depth + 1)
+    elif isinstance(value, list):
+        elements = cast(List[Any], value)
+        if depth >= 4 or len(elements) > 32768:
+            raise ValueError
+        for element in elements:
+            _validate_correction_value(element, depth + 1)
+
+
+def _validated_correction(item: Dict[str, Any], correction: Dict[str, Any]) -> Dict[str, Any]:
+    # Check the entire audit payload, including extension fields. Match the
+    # compact ASCII encoding used by the canonical arguments read projection.
+    try:
+        _validate_correction_value(correction)
+        target = correction.get("target_fact_id", item.get("fact_id"))
+        changes = correction.get("arg_changes", {})
+        if not is_review_target(item, target) or not isinstance(changes, dict):
+            raise ValueError
+        encoder = json.JSONEncoder(separators=(",", ":"), allow_nan=False)
+        for payload, remaining in (
+            (cast(Dict[str, Any], changes), MAX_MEMORY_ARGUMENTS_JSON_BYTES),
+            (correction, 32 * 1024),
+        ):
+            for part in encoder.iterencode(payload):
+                remaining -= len(part)
+                if remaining < 0:
+                    raise ValueError
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid review correction") from exc
+    return copy.deepcopy(correction)
+
+
 def resolve_review_conflict(
     uid: str,
     review_id: str,
@@ -851,6 +894,9 @@ def resolve_review_conflict(
         effective_decision = timeout_decision(
             item, current_veracity if current_veracity is not None else item.get('veracity') or 0.0
         )
+
+    if correction is not None:
+        correction = _validated_correction(item, correction)
 
     canonical_review = _is_canonical_review_item(item)
     mutations: List[Dict[str, Any]] = []

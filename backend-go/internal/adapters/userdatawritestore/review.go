@@ -128,6 +128,9 @@ func (m *mutation) resolve(c command) (doc, error) {
 	if row["status"] != "pending" && row["status"] != "pending_review" {
 		return doc{"status": "already_resolved", "item": row, "commit": nil, "correction": nil}, nil
 	}
+	if correction, ok := c.Fields["correction"].(doc); ok && !validCorrection(row, correction) {
+		return nil, userdatawrite.Refusal(400, "Invalid review correction")
+	}
 	action := decision(c, row)
 	if row["authority"] == "canonical_memory" {
 		d, readErr := m.get(items, id)
