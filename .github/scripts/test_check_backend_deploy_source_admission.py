@@ -682,19 +682,19 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotIn("ledger", steps[name]["if"])
             self.assertRegex(steps[name]["if"], r"env.ACTION == '(install|migrate|rollback)'")
 
-        pinned = "b4d2a4807169622e35b6157ac68e78a04fb163f8e871cb961d5596469b6218f7"
-        identity = json.dumps({"rendered_sha256": pinned})
+        rendered = "b" * 64
+        identity = json.dumps({"rendered_sha256": rendered})
         env = dict(os.environ, ACTION="ledger", MODE="workerd-install", RELEASE="prod-omi-workerd",
-                   ADMITTED_SHA="1844835ab5463b6da4bea4185d2853e0cce934ca", GITHUB_RUN_ATTEMPT="1",
+                   ADMITTED_SHA=SHA, GITHUB_RUN_ATTEMPT="1",
                    IDENTITY=identity, EXPECTED_IDENTITY=identity, WORKERD_DIGEST="sha256:" + "a" * 64,
                    RELEASE_VALUES="", CHART="chart", REPOSITORY="repo", GITHUB_STEP_SUMMARY=os.devnull,
-                   MIGRATION_ADMISSION="ledger-before:" + pinned)
+                   MIGRATION_ADMISSION="ledger-before:" + rendered)
         for changes, ok in (
-            ({}, True), ({"MIGRATION_ADMISSION": "ledger-after:" + pinned}, True),
-            ({"MIGRATION_ADMISSION": "ledger-other:" + pinned}, False),
+            ({}, True), ({"MIGRATION_ADMISSION": "ledger-after:" + rendered}, True),
+            ({"MIGRATION_ADMISSION": "ledger-other:" + rendered}, False),
             ({"MIGRATION_ADMISSION": "ledger-before:" + "f" * 64}, False),
-            ({"MODE": "workerd-rollback"}, False), ({"GITHUB_RUN_ATTEMPT": "2"}, False),
-            ({"ADMITTED_SHA": SHA}, False), ({"EXPECTED_IDENTITY": "different"}, False),
+            ({"MODE": "workerd-rollback"}, False), ({"RELEASE": "prod-omi-batchshadow"}, False),
+            ({"GITHUB_RUN_ATTEMPT": "2"}, False), ({"EXPECTED_IDENTITY": "different"}, False),
             ({"IDENTITY": "{}", "EXPECTED_IDENTITY": "{}"}, False),
         ):
             with self.subTest(changes=changes):
@@ -706,38 +706,49 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_workerd_ledger_evidence(self) -> None:
         reader = load_module("workerd_ledger", SCRIPT_DIR / "workerd_ledger.py")
-        utc = "2026-12-21T21:55:00Z"
-        expected = {(ledger, f"{i}.sql"): "a" * 64 for ledger, n in (("session", 16), ("queue", 6))
-                    for i in range(n)}
-        before = [(ledger, name, sha) for (ledger, name), sha in expected.items()]
-        targets = [("session", "015_summary_cohort.sql", "b" * 64),
-                   ("session", "020_summary_cohort_deletions.sql", "c" * 64)]
-        expected.update({(ledger, name): sha for ledger, name, sha in targets})
-        after = before + targets
+        utc = "2026-12-22T06:30:00Z"
+        names = {"queue": [f"{i:03}.sql" for i in range(1, 7)],
+                 "session": [f"{i:03}.sql" for i in (*range(1, 19), 20)]}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for ledger, path in (("queue", "queue"), ("session", "adapters/sessionstore")):
+                (root / path / "migrations").mkdir(parents=True)
+                with self.assertRaises(ValueError):
+                    reader.inventory(root)
+                for name in names[ledger]:
+                    (root / path / "migrations" / name).write_text(f"-- {ledger} {name}\n")
+            expected = reader.inventory(root)
+        self.assertEqual(sorted(expected), sorted((ledger, name) for ledger in names for name in names[ledger]))
+
+        after = [(ledger, name, sha) for (ledger, name), sha in expected.items()]
+        before = [row for row in after if row[:2] != ("session", "018.sql")]
+        sha = expected["session", "018.sql"]
+        drifted = [("session", "018.sql", "d" * 64)]
+        extra = [("session", "019.sql", "a" * 64)]
         for phase, rows, ok, evidence in (
-            ("ledger-before", before, True, "queue=6/6 session=16/18"),
-            ("ledger-after", after, True, "queue=6/6 session=18/18"),
-            ("ledger-after", before, False, "missing"),
-            ("ledger-before", after, False, "session=18/18"),
-            ("ledger-after", after[:-1], False, '020_summary_cohort_deletions.sql" missing'),
-            ("ledger-before", before[:-1], False, 'queue "5.sql" missing'),
-            ("ledger-after", after + [("session", "018.sql", "a" * 64)], False, '018.sql" unexpected'),
-            ("ledger-before", before[1:] + [("session", "0.sql", "bad")], False, "drift recorded=invalid"),
-            ("ledger-after", after[:-1] + [("session", targets[1][1], "d" * 64)], False, "drift recorded=" + "d" * 64),
+            ("ledger-before", before, True, "missing files: session/018.sql\nmatches queue=6/6 session=18/19"),
+            ("ledger-after", after, True, "missing files: none\nmatches queue=6/6 session=19/19"),
+            ("ledger-after", after, True, f'"018.sql" match recorded={sha} pinned={sha}'),
+            ("ledger-after", before, False, "missing files: session/018.sql"),
+            ("ledger-before", after, False, "missing files: none"),
+            ("ledger-before", before + extra, False, '"019.sql" unexpected'),
+            ("ledger-after", after + extra, False, '"019.sql" unexpected'),
+            ("ledger-before", before[1:] + [(*before[0][:2], "d" * 64)], False, "drift recorded=" + "d" * 64),
+            ("ledger-after", before + drifted, False, "drift recorded=" + "d" * 64),
+            ("ledger-after", before + [("session", "018.sql", "bad")], False, "drift recorded=invalid"),
         ):
             with self.subTest(phase=phase, evidence=evidence):
                 passed, report = reader.compare(phase, expected, [utc, rows])
                 self.assertEqual(passed, ok)
                 self.assertIn(utc, report)
                 self.assertIn(evidence, report)
-                if ok and phase == "ledger-after":
-                    for _, name, sha in targets:
-                        self.assertIn(f'{name}" match recorded={sha}', report)
-        for rows in (None, after + targets):
+        # A second pending file passes before, so the report has to name it.
+        passed, report = reader.compare("ledger-before", expected, [utc, before[1:]])
+        self.assertTrue(passed)
+        self.assertIn(f"missing files: {before[0][0]}/{before[0][1]}, session/018.sql", report)
+        for rows in (None, after + drifted):
             with self.assertRaises(ValueError):
                 reader.compare("ledger-after", expected, [utc, rows])
-        with tempfile.TemporaryDirectory() as empty, self.assertRaises(ValueError):
-            reader.inventory(Path(empty))
 
     def test_workerd_ledger_reader(self) -> None:
         from unittest.mock import patch
@@ -758,6 +769,11 @@ class WorkflowContractTests(unittest.TestCase):
             reader, "observe", side_effect=subprocess.CalledProcessError(1, "private")
         ), self.assertRaisesRegex(SystemExit, "unreadable"):
             reader.main("ledger-before")
+        with tempfile.TemporaryDirectory() as empty, patch.object(reader, "Path", lambda _: Path(empty)), patch.object(
+            reader, "observe"
+        ) as observe, self.assertRaisesRegex(SystemExit, "unreadable"):
+            reader.main("ledger-after")
+        observe.assert_not_called()
 
     def test_workerd_migration_is_a_separate_admission(self) -> None:
         job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]

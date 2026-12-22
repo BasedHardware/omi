@@ -7,3 +7,9 @@ exists and makes the wake idempotent by session and conversation.
 
 `TestSessionSummaryEnqueuesOnce` verifies a repeated wake retains the same
 outbox revision and due time.
+
+A pending account deletion defers external Sync summaries for the existing
+retry interval. Only a missing or deleted conversation retires the session
+on this path. `TestSummaryDeletionFence` checks the capture kinds and
+`TestExternalSummaryAfterCancelledDeletion` in workerd verifies that the
+summary runs once after cancellation and the next upload is admitted.

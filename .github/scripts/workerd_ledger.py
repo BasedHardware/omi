@@ -1,5 +1,9 @@
-"""Read the #29421 ledgers from a short-lived Job. Never relay raw client logs."""
+"""Compare the runtime ledgers with the admitted release's migrations, read by a short-lived Job.
 
+Never relay raw client logs.
+"""
+
+from collections import Counter
 import hashlib
 import json
 import os
@@ -8,10 +12,7 @@ import re
 import subprocess
 import sys
 
-# SHA-256 of the sorted ledger/filename and checksum lines from SCA-10220 ledger-check.sql.
-INVENTORY = "b7f64b6ebb838f291ef1dff3471b06608c872ab2654a59483a1b1bd31f2e67af"
-TARGETS = {("session", "015_summary_cohort.sql"), ("session", "020_summary_cohort_deletions.sql")}
-PHASES = {"ledger-before": TARGETS, "ledger-after": set()}
+PHASES = ("ledger-before", "ledger-after")
 
 # Return one complete JSON document, including for empty ledgers. A truncated log cannot pass.
 SQL = """
@@ -33,11 +34,11 @@ ROLLBACK;
 def inventory(root):
     expected = {}
     for ledger, path in (("queue", "queue"), ("session", "adapters/sessionstore")):
-        for file in (root / path / "migrations").glob("*.sql"):
+        files = list((root / path / "migrations").glob("*.sql"))
+        if not files:
+            raise ValueError(f"empty {ledger} inventory")
+        for file in files:
             expected[ledger, file.name] = hashlib.sha256(file.read_bytes()).hexdigest()
-    manifest = "".join(f"{ledger}/{name} {sha}\n" for (ledger, name), sha in sorted(expected.items()))
-    if hashlib.sha256(manifest.encode()).hexdigest() != INVENTORY:
-        raise ValueError("inventory differs from #29421")
     return expected
 
 
@@ -86,10 +87,11 @@ def compare(phase, expected, observation):
             raise ValueError("invalid ledger row")
         actual[key] = sha if isinstance(sha, str) and re.fullmatch("[a-f0-9]{64}", sha) else "invalid"
 
-    missing = expected.keys() - actual.keys()
+    missing = sorted(expected.keys() - actual.keys())
     counts = {"queue": 0, "session": 0}
     lines = [f"{phase} observed {utc}"]
-    ok = missing == PHASES[phase]
+    # Before a migration something must be pending; after it nothing may be.
+    ok = bool(missing) if phase == "ledger-before" else not missing
     for key in sorted(expected.keys() | actual.keys()):
         ledger, name = key
         if key in missing:
@@ -102,11 +104,12 @@ def compare(phase, expected, observation):
             ok = False
         else:
             counts[ledger] += 1
-            if key not in TARGETS:
-                continue
             result = "match"
         lines.append(f"{ledger} {json.dumps(name)} {result} recorded={actual.get(key, '-')} pinned={expected.get(key, '-')}")
-    lines.append(f"matches queue={counts['queue']}/6 session={counts['session']}/18")
+    pending = ", ".join(f"{ledger}/{name}" for ledger, name in missing)
+    lines.append(f"missing files: {pending or 'none'}")
+    totals = Counter(ledger for ledger, _ in expected)
+    lines.append("matches " + " ".join(f"{ledger}={counts[ledger]}/{totals[ledger]}" for ledger in counts))
     return ok, "\n".join(lines)
 
 
@@ -117,7 +120,8 @@ def main(phase):
         expected = inventory(Path("backend-go/internal"))
         ok, report = compare(phase, expected, observe())
     except (OSError, ValueError, TypeError, subprocess.CalledProcessError):
-        raise SystemExit("Ledger or pinned inventory unreadable. Hold migration and installs.") from None
+        raise SystemExit("Ledger or release inventory unreadable. Hold migration and installs.") from None
+    print(report)  # Step summaries are not readable through the API; the job log is.
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print("\n".join("    " + line for line in report.splitlines()), file=summary)
     if not ok:

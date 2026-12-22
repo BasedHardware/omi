@@ -147,3 +147,25 @@ func TestPurgePreservesOnlyFlushedBackfillUsage(t *testing.T) {
 		t.Fatalf("receipts %d %v", count, err)
 	}
 }
+
+func TestOldestPendingAges(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if ages, err := s.OldestPendingAges(ctx); err != nil || ages != (PendingAges{}) {
+		t.Fatalf("empty: %+v %v", ages, err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid) VALUES ('owner');
+ INSERT INTO session_privacy_purges(uid,conversation_id,enqueued_at,finished_at) VALUES
+ ('owner','',now()-interval '1 hour',NULL),
+ ('owner','conv',now()-interval '2 hours',NULL),
+ ('owner','done',now()-interval '1 day',now());
+ INSERT INTO session_chunks(uid,chunk_key,capture_start_s,capture_end_s,state,settled_at,staging_purge_at)
+ VALUES ('owner','chunk',1,2,'silent',now()-interval '3 hours',now()+interval '30 seconds');`); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.OldestPendingAges(ctx)
+	if err != nil || a.Account.Truncate(time.Hour) != time.Hour || a.Conversation.Truncate(time.Hour) != 2*time.Hour || a.Staging.Truncate(time.Hour) != 3*time.Hour || a.Oldest() != a.Staging {
+		t.Fatalf("ages: %+v %v", a, err)
+	}
+}
