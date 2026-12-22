@@ -53,7 +53,6 @@ void main() {
           'plaud_company',
           'bee_service',
           'bee_service_short',
-          'bee_company',
         ]),
       );
     });
@@ -64,8 +63,6 @@ void main() {
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: beeServiceUuid), DeviceType.bee);
       // A factory-reset Bee advertises its 16-bit short service; it maps to the Bee too.
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: beeAdvertisedServiceUuid), DeviceType.bee);
-      // And a Bee found by its company id alone (0xBEEF) still maps to the Bee.
-      expect(AccessoryCatalog.deviceTypeFor(companyId: beeCompanyId), DeviceType.bee);
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: fieldyServiceUuid), DeviceType.fieldy);
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: friendPendantServiceUuid), DeviceType.friendPendant);
       // CoreBluetooth reports Bluetooth-base UUIDs in their 16-bit form.

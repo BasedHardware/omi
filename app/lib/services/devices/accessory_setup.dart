@@ -83,10 +83,6 @@ abstract final class AccessoryCatalog {
     // Bee entry in OmiAccessoryCatalog (native).
     AccessoryCatalogEntry(
         deviceType: DeviceType.bee, name: 'Bee', serviceUuid: beeAdvertisedServiceUuid, keySuffix: 'short'),
-    // Also by its Bluetooth company id alone (0xBEEF), the way a reset Bee's manufacturer data was seen in
-    // a Myna find log. A second way in beside the service descriptors, not a proven fix. Only the company
-    // id is matched, never the remaining manufacturer bytes, which may be unique to one bracelet.
-    AccessoryCatalogEntry(deviceType: DeviceType.bee, name: 'Bee', companyId: beeCompanyId),
     AccessoryCatalogEntry(deviceType: DeviceType.fieldy, name: 'Fieldy', serviceUuid: fieldyServiceUuid),
     AccessoryCatalogEntry(deviceType: DeviceType.friendPendant, name: 'Friend', serviceUuid: friendPendantServiceUuid),
   ];

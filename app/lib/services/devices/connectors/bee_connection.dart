@@ -85,8 +85,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// as live. A null status is firmware older than 0.6.1 on the plain-AAC path,
   /// which needs no key. Every other status means no decoded audio yet, so
   /// capture must not read as listening.
-  static bool beeCaptureVerified(BeeEncryptionStatus? status) =>
-      status == null || status == BeeEncryptionStatus.ready;
+  static bool beeCaptureVerified(BeeEncryptionStatus? status) => status == null || status == BeeEncryptionStatus.ready;
 
   /// Capture is stuck on the key and only the user can move it (open the Bee
   /// audio key page, fetch or re-fetch the token). [BeeEncryptionStatus.ready]
@@ -178,7 +177,12 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   void _trace(String step, [Map<String, Object?> fields = const {}]) {
     final ms = _sinceConnect.isRunning ? _sinceConnect.elapsedMilliseconds : null;
     Logger.debug('[Bee] $step${fields.isEmpty ? '' : ' $fields'}${ms == null ? '' : ' at ${ms}ms'}');
-    final event = <String, Object?>{'t': DateTime.now().toUtc().toIso8601String(), 'step': step, if (ms != null) 'ms': ms, ...fields};
+    final event = <String, Object?>{
+      't': DateTime.now().toUtc().toIso8601String(),
+      'step': step,
+      if (ms != null) 'ms': ms,
+      ...fields
+    };
     _setupTrace.add(event);
     if (_setupTrace.length > _setupTraceMax) {
       _setupTrace.removeRange(0, _setupTrace.length - _setupTraceMax);

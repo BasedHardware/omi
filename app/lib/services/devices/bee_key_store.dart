@@ -3,6 +3,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/utils/logger.dart';
 
+// Owns persistence of each bracelet's Bee audio key in platform secure storage.
+// Invariant: one slot per bracelet ID, deleted on forget even when the cache is cold.
+
 /// Where the key store keeps its values. Swappable so tests need no plugin.
 abstract class BeeSecureBackend {
   Future<String?> read(String key);

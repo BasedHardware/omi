@@ -73,11 +73,6 @@ enum OmiAccessoryCatalog {
         // descriptor for each. keySuffix keeps its telemetry key distinct. Mirrors AccessoryCatalog (Dart).
         Entry(deviceType: "bee", name: "Bee", asset: "assets/images/bee_device.webp",
               serviceUuid: "D5C4", companyId: nil, manufacturerData: nil, keySuffix: "short"),
-        // Also by its Bluetooth company id alone (0xBEEF), the way a reset Bee's manufacturer data was seen
-        // in a Myna find log. A second way in beside the service descriptors, not a proven fix. Only the
-        // company id matches (manufacturerData nil), never the remaining bytes, which may be bracelet-unique.
-        Entry(deviceType: "bee", name: "Bee", asset: "assets/images/bee_device.webp",
-              serviceUuid: nil, companyId: 0xBEEF, manufacturerData: nil),
         Entry(deviceType: "fieldy", name: "Fieldy", asset: "assets/images/fieldy.webp",
               serviceUuid: "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", companyId: nil, manufacturerData: nil),
         Entry(deviceType: "friendPendant", name: "Friend", asset: "assets/images/friend-pendant.webp",

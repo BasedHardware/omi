@@ -53,10 +53,6 @@ const String beeServiceUuid = "03d5d5c4-a86c-11ee-9d89-8f2089a49e7e";
 // form; the full GATT service above appears only after connecting. On iOS 18+ the picker sheet is the
 // only way to find a new device, with no scan behind it, so the sheet must carry a descriptor for each.
 const String beeAdvertisedServiceUuid = "d5c4";
-// A reset Bee also advertises manufacturer data under this Bluetooth company id (0xBEEF, seen in a Myna
-// find log). An extra descriptor beside the service ones, not a proven fix. Only the company id is
-// matched, never the remaining manufacturer bytes, which may be unique to one bracelet.
-const int beeCompanyId = 0xBEEF;
 const String beeAudioCharacteristicUuid = "b189a505-a86c-11ee-a5fb-8f2089a49e7e";
 
 const String fieldyServiceUuid = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
