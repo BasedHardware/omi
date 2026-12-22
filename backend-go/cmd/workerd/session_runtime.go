@@ -109,13 +109,17 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, logger, store)
+	coverChunks := newCoverChunks(registry)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
 		nativeRecord:   s.nativeRecord,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
 		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() },
-		observeRelease: func(state string) { paidReleases.WithLabelValues(state).Inc() }}
+		observeRelease: func(release sessionstore.PaidRelease) {
+			paidReleases.WithLabelValues(release.State).Inc()
+			coverChunks.observe(release)
+		}}
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
@@ -129,6 +133,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	registerSessionPrivacy(mux, privacyAuth, privacy)
 	registerRecordRetention(mux, privacyAuth, store)
+	registerSessionCover(mux, privacyAuth, store)
 	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, purgeMetrics: newPurgeMetrics(registry)}
 	outbox, err := openSessionOutbox(ctx, s.summary, writer)
 	if err != nil {

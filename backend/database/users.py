@@ -36,7 +36,7 @@ from database.account_deletion_marker import (
     get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
-from database import guarded_scan, stripe_checkout
+from database import go_paid_release, guarded_scan, stripe_checkout
 from utils.observability.fallback import record_fallback
 from database.batch_account_authority import (
     account_authority_writer_enabled,
@@ -2167,7 +2167,10 @@ def update_user_subscription(
     checkout_token: str | None = None,
     checkout_customer: str | None = None,
 ) -> StripeGraceWriteOutcome | None:
-    """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
+    """Store commercial fields, optionally fencing an invoice-grace downgrade at commit.
+
+    A changed plan above Free owes the release of audio Go holds, in the same commit.
+    """
     subscription_data_to_store = subscription_data.copy()
     subscription_data_to_store.pop('features', None)
     subscription_data_to_store.pop('limits', None)
@@ -2216,9 +2219,6 @@ def update_user_subscription(
     guard = check_stripe_grace if expected_stripe_grace is not None else None
     invalidate_subscription(uid)
     try:
-        if not feature_enabled and guard is None and checkout_token is None:
-            user_ref.update({'subscription': subscription_data_to_store})
-            return None
 
         @transactional
         def apply_paid_subscription(transaction):
@@ -2257,6 +2257,8 @@ def update_user_subscription(
                     stored_user_pending_paid_start=stored_pending,
                 )
                 trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+            if go_paid_release.plan_changed(stored, subscription_data_to_store):
+                go_paid_release.owe(transaction, client, uid)
             transaction.update(
                 user_ref,
                 {

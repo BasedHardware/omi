@@ -243,6 +243,7 @@ def _submit_failure(status, phase, error, detail=None):
 
 
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
+COVER_DUE_PATH = '/internal/batch/session-cover-due'
 PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
 
 
@@ -282,7 +283,7 @@ def _call(
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
     grant_header = {}
-    if grant is not None and byok is False:
+    if grant is not None and byok is not True:
         # Its own header, signed over the proof's subject: an older workerd never reads it.
         claim = f'{grant[0]}:{grant[1]}'
         signature = _b64(
@@ -348,14 +349,34 @@ def _call(
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
 
 
-def release_paid_held(uid, key, *, timeout, dry_run=False):
-    """Run workerd's ProcessHeld for an owner whose paid plan is saved; workerd reads the plan itself.
+def cover_due(after, limit):
+    """Owners whose held audio is due within a day or expired with its audio kept, in uid order."""
+    origin, audience = workerd_endpoint()
+    try:
+        response = httpx.post(
+            origin + COVER_DUE_PATH,
+            json={'version': 1, 'after': after, 'limit': limit},
+            headers={'Authorization': 'Bearer ' + fetch_id_token(partial(GoogleRequest(), timeout=2), audience)},
+            timeout=30,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        reply = response.json()
+        if reply['version'] != 1:
+            raise ValueError
+        return [owner['uid'] for owner in reply['owners'] or []]
+    except Exception as error:
+        raise GoAdmissionUnavailable(f'cover listing unavailable: {type(error).__name__}') from None
+
+
+def release_paid_held(uid, key, *, timeout, dry_run=False, grant=None):
+    """Release a covered owner's held audio. ``grant`` is the signed allowance decision; without it workerd reads the plan.
 
     A dry run answers what the release would do and writes nothing. None when workerd has
     erased the owner. Raises GoAdmissionUnavailable when the call may be retried.
     """
     body = {'key': key, 'dry_run': True} if dry_run else {'key': key}
-    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2)
+    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2, grant=grant)
     if reply is None:
         return None
     if (

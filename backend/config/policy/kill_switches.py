@@ -21,6 +21,8 @@ KILL_SWITCHES = {
     'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED': True,
     # SCA-7612: a free owner's Go-held sync audio is bounded by the edge's monthly allowance, not parked.
     'BATCH_FREE_MONTHLY_GRANT_ENABLED': True,
+    # Off: the held-audio review only counts what it would release, and a paid save releases as workerd's own plan read allows.
+    'BATCH_GO_COVER_RELEASE_ENABLED': True,
     'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED': True,
     'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED': True,
     'BATCH_ALLOWANCE_HELD_SUMMARY_ENABLED': True,

@@ -41,8 +41,8 @@ type sessionHTTP struct {
 	observeIntake  func(outcome string)
 	observeInvalid func(detail string)
 	observeCustody func(reason string)
-	// observeRelease counts paid-release calls by the state ReleasePaid returned.
-	observeRelease func(state string)
+	// observeRelease counts a release call's state and its chunks' outcomes.
+	observeRelease func(sessionstore.PaidRelease)
 	admitUpload    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
 	// byok admits uploads whose owner proof claims BYOK funding. When false
 	// (the GO_BATCH_SESSION_BYOK=off kill switch) they are refused with 403.
@@ -59,7 +59,7 @@ type sessionOwnerProof struct {
 	// expires is the proof's own expiry. An admission must be accepted by then
 	// (SCA-9064): the caller anchors it to its send-time cohort check.
 	expires time.Time
-	// allowance is the edge's signed allowance decision for this upload. It
+	// allowance is the edge's signed allowance decision for this upload or release. It
 	// rides a header of its own, so an older workerd ignores it and an older
 	// edge sends none; either way the plan is read here, as before.
 	allowance *session.AllowanceClaim
@@ -127,7 +127,7 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if funding == "byok" {
 		proved.funding = session.BYOKFunded
 	}
-	if admission && funding == "platform" {
+	if admission && funding == "platform" || r.Method == http.MethodPost && r.URL.Path == sessionPaidRelease {
 		proved.allowance = s.allowanceClaim(r, encoded)
 	}
 	return proved
@@ -140,7 +140,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
-	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	mux.Handle("POST "+sessionPaidRelease, s.authFunded(s.paidRelease))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{
@@ -492,10 +492,12 @@ func (s sessionHTTP) tenantHash(uid string) string {
 }
 
 // paidRelease unparks the proved owner's held chunks once Python has saved a
-// paid plan. workerd reads the plan itself; the key makes a retry return the
+// paid plan. A signed allowance decision says what is covered; without one
+// workerd reads the plan itself. The key makes a retry return the
 // first call's state without releasing anything again. A dry run answers the
 // same and writes nothing, so an operator can see what a release would do.
-func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid string) {
+func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
+	uid := proof.uid
 	var request struct {
 		Key    string `json:"key"`
 		DryRun bool   `json:"dry_run"`
@@ -509,7 +511,7 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid str
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	release, err := s.store.ReleasePaid(ctx, uid, request.Key, request.DryRun)
+	release, err := s.store.ReleasePaid(ctx, uid, request.Key, proof.allowance, request.DryRun)
 	switch {
 	// An owner being deleted never gets a release; a retry would only wait out the park window.
 	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrOwnerDeleting):
@@ -519,12 +521,14 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid str
 		batchComputeError(w, http.StatusServiceUnavailable)
 	default:
 		if s.observeRelease != nil && !request.DryRun {
-			s.observeRelease(release.State)
+			s.observeRelease(release)
 		}
 		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
 			"chunks", release.Chunks, "seconds", release.Seconds, "dry_run", request.DryRun)
 		writeBatchCompute(w, http.StatusOK, map[string]any{
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
+			"held": release.Held, "reopened": release.Reopened, "over_limit": release.OverLimit,
+			"no_audio": release.NoAudio, "blocked": release.Blocked,
 		})
 	}
 }
