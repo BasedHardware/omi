@@ -107,10 +107,9 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		if err := json.Unmarshal(c.Metadata, &m); err != nil {
 			return err
 		}
-		duration := c.CaptureEnd - c.CaptureStart
-		speechSeconds, err := session.SpeechLength(m.VendorSpans, duration)
-		if err != nil || speechSeconds <= 0 || m.VendorSkip {
-			return session.ErrInvalid
+		spans, speechSeconds, err := vendorSpeech(m, c.CaptureEnd-c.CaptureStart)
+		if err != nil {
+			return err
 		}
 		if err = s.store.JournalOpen(call, a, m.JournalGeneration); err != nil {
 			return err
@@ -131,18 +130,49 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		}
 		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint})
 		if err != nil {
-			// A lost vendor response offers no evidence that another call is
-			// safe. Record the attempt and never send this chunk again.
-			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: speech.ReservedSendMayBePaid(err), Failed: true})
-			return errors.Join(err, settleErr)
+			return s.failSend(ctx, a, held, m.GPUHandover != nil, err)
 		}
-		return s.finishVendor(ctx, a, held, transcript, speechSeconds, m.VendorSpans)
+		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
+}
+
+// vendorSpeech is the speech a vendor chunk may be sent for.
+func vendorSpeech(m session.Metadata, duration float64) ([]session.SpeechSpan, float64, error) {
+	spans := m.VendorSpans
+	if m.GPUHandover != nil {
+		spans = m.GPUHandover
+	}
+	seconds, err := session.SpeechLength(spans, duration)
+	if err != nil || seconds <= 0 || m.VendorSkip {
+		return nil, 0, session.ErrInvalid
+	}
+	return spans, seconds, nil
+}
+
+func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessionstore.Lease, handedOver bool, sendErr error) error {
+	c, token := held.Chunk, held.Reservation()
+	paid := speech.ReservedSendMayBePaid(sendErr)
+	if handedOver && c.Route == session.Modulate && !paid {
+		// Modulate did no work, so the chunk still gets its Soniox send.
+		if moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token, false); moved || err != nil {
+			return errors.Join(sendErr, err)
+		}
+	}
+	// A lost vendor response offers no evidence that another call is
+	// safe. Record the attempt and never send this chunk again.
+	_, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: paid, Failed: true})
+	return errors.Join(sendErr, err)
 }
 
 func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, spans []session.SpeechSpan) error {
 	c, token := held.Chunk, held.Reservation()
 	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
+	if err != nil && len(transcript.Utterances) == 0 {
+		var m session.Metadata
+		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil {
+			return s.emptyHandover(ctx, a, held, transcript, speechSeconds)
+		}
+	}
 	if err != nil {
 		_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
 		if transcript.Release != nil {
@@ -173,6 +203,28 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 		return err
 	}
 	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
+		return err
+	}
+	return s.objects.Delete(ctx, a, c.Key, c.Object)
+}
+
+// emptyHandover settles an empty reply for audio the GPU failed as Python
+// does: Modulate's gets one Soniox try, and Soniox's closes the chunk complete
+// with no words.
+func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64) error {
+	c, token := held.Chunk, held.Reservation()
+	if transcript.Release != nil {
+		defer transcript.Release()
+	}
+	if c.Route == session.Modulate {
+		moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token, true)
+		if err == nil && !moved {
+			err = session.ErrLease
+		}
+		return err
+	}
+	// Match the phone retention threshold in batch_pipeline_projection.
+	if _, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: speechSeconds >= 2}); err != nil {
 		return err
 	}
 	return s.objects.Delete(ctx, a, c.Key, c.Object)
