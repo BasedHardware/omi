@@ -803,6 +803,28 @@ def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypa
     assert attempts.call_count == 3
 
 
+@pytest.mark.parametrize('deployment', ['prod', 'staging', None, 'unknown'])
+def test_external_admission_only_bypasses_ownership_on_explicit_staging(monkeypatch, deployment):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
+    monkeypatch.delenv('GO_BATCH_WORKERD_URL', raising=False)
+    if deployment is None:
+        monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    else:
+        monkeypatch.setenv('OMI_DEPLOYMENT', deployment)
+    point_read = MagicMock(return_value=EnginePin('to_python', 4))
+    monkeypatch.setattr(go_session_intake, 'owner_pin', point_read)
+    if deployment == 'staging':
+        assert asyncio.run(go_session_intake.admission_pin('external')) == EnginePin()
+        point_read.assert_not_called()
+    else:
+        with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='parked'):
+            asyncio.run(go_session_intake.admission_pin('external'))
+        point_read.assert_called_once_with('external', None)
+        point_read.return_value = EnginePin('to_go', 4)
+        assert asyncio.run(go_session_intake.admission_pin('external')) == EnginePin('to_go', 4)
+
+
 def test_external_owner_uses_one_point_read_without_step0_budget(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)

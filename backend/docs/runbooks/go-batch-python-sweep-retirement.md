@@ -8,6 +8,29 @@ On failure pause new intake, restore the previous Go image and verify existing
 handles and cancellation state before resuming. Never reset pins or replay
 an uncertain submission through Python.
 
+Merge and deploy [apid #29558](https://github.com/BasedHardware/omi/pull/29558) first.
+Verify every serving apid revision contains that change, old requests have
+drained and no rollback writer is running. Keep the shared key at 100.
+Immediately before merging, use the active production Firestore database
+and record these aggregate counts on SCA-10339 after budgeting the reads.
+
+```python
+owners = db.collection('batch_pipeline_prod_owners')
+for engine in ('to_python', 'to_go'):
+    print(engine, owners.where('batch_engine', '==', engine).count().get()[0][0].value)
+print('imports', owners.order_by('go_batch_handback_cursor').count().get()[0][0].value)
+```
+
+Require zero `to_python` and zero import cursors. A parked owner would
+otherwise receive retryable refusals indefinitely. Complete outstanding
+handbacks with the old Python tooling, preserving handles and cancellations.
+A failed or incomplete read blocks deletion. The `to_go` count may be nonzero.
+These pins admit new Go uploads and allow existing Python work to drain.
+Verify valid epochs, no handback in progress and no active Go pin with
+`session_engine_seals.sealed_through >= batch_engine_epoch` for its owner.
+Counts alone cannot prove this. Require the epoch reconciliation readback.
+Never rewrite pins or drop pending work to satisfy a count.
+
 ## Removed functions and their callers
 
 | Function | Caller and remaining authority |
@@ -40,6 +63,5 @@ a route returns an existing external pin to Python.
   Python jobs, old handles, quarantine and cancellation evidence. Drain those
   jobs and move the readers before retiring Python recovery. Step 0 still
   calls sealed_receipts independently.
-* Go apid syncintake still checks the stored percentage and can initiate
-  handback. Keep the shared document readable until Go and old binaries no
-  longer consume it. This Python change does not graduate that separate edge.
+* Go apid still checks the stored percentage for admission. Keep the shared
+  document readable until Go and old binaries no longer consume it.

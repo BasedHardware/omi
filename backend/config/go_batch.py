@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from config.policy.batch import cohort_bucket
 from config.rollout_cohorts import valid_uid
+from utils.staging_fence import is_staging
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,9 @@ def step0_session_cohort_contains(uid: str) -> bool:
 
 
 def external_session_cohort_contains(uid: str) -> bool:
-    return production_session_cohort() and valid_uid(uid)
+    # Production can omit OMI_DEPLOYMENT. Only explicit staging may bypass
+    # the owner read. Missing edge configuration must leave Go pins fenced.
+    return production_session_cohort() and not is_staging() and valid_uid(uid)
 
 
 def session_cohort_contains(uid: str) -> bool:
