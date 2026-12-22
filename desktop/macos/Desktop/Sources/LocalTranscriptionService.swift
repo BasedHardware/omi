@@ -395,6 +395,10 @@ final class LocalTranscriptionService: @unchecked Sendable {
       }
       logError("LocalTranscriptionService: window recognition failed", error: error)
       let gap = snapshot.startSec..<(snapshot.startSec + snapshot.durSec)
+      await MainActor.run {
+        DesktopDiagnosticsManager.shared.recordFallback(
+          area: "transcription_retry", from: "local", to: "none", reason: "engine_failed", outcome: .exhausted)
+      }
       await onWindowGap?(gap)
       return .gap
     }

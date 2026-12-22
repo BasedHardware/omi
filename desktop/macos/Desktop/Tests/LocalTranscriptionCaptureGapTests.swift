@@ -23,6 +23,26 @@ private actor CaptureGapDecoder {
   func sampleCounts() -> [Int] { counts }
 }
 
+/// Holds the first call until `release()`, then fails it.
+private actor HeldFailingDecoder {
+  private(set) var counts: [Int] = []
+  private var held: CheckedContinuation<Void, Never>?
+
+  func transcribe(_ samples: [Float]) async throws -> LocalTranscriptionService.WindowTranscript {
+    counts.append(samples.count)
+    if counts.count == 1 {
+      await withCheckedContinuation { held = $0 }
+      throw CocoaError(.fileReadUnknown)
+    }
+    return .init(text: "heard \(samples.count)", confidence: 1, rtfx: 1)
+  }
+
+  func release() {
+    held?.resume()
+    held = nil
+  }
+}
+
 @MainActor
 final class LocalTranscriptionCaptureGapTests: XCTestCase {
   private func speech() -> Data {
@@ -90,6 +110,63 @@ final class LocalTranscriptionCaptureGapTests: XCTestCase {
     XCTAssertEqual(received.map(\.end), [152])
     let counts = await decoder.sampleCounts()
     XCTAssertEqual(counts, [16000, 16000, 16000])
+  }
+
+  /// A running pump with one gap-closed window stuck in the recognizer.
+  private func pumpingService(
+    _ decoder: HeldFailingDecoder, onSegments: @escaping LocalTranscriptionService.SegmentsHandler
+  ) async -> LocalTranscriptionService {
+    let service = LocalTranscriptionService(transcribeWindow: { try await decoder.transcribe($0) })
+    service.appendAudio(speech())
+    let off = Date(timeIntervalSince1970: 1001)
+    service.setCapturePaused(true, at: off)
+    service.setCapturePaused(false, at: off.addingTimeInterval(150))
+    service.start(onSegments: onSegments)
+    await waitUntil { await decoder.counts.count == 1 }
+    return service
+  }
+
+  private func waitUntil(_ condition: () async -> Bool) async {
+    for _ in 0..<500 {
+      if await condition() { return }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    XCTFail("timed out")
+  }
+
+  /// finish() is both Stop and conversation rotation: the pump's window fails while the service is
+  /// being retired, and its words must still reach the retiring conversation.
+  func testFinishWhileThePumpWindowIsFailingDeliversItBeforeReturning() async {
+    let decoder = HeldFailingDecoder()
+    var received: [TranscriptionService.BackendSegment] = []
+    let service = await pumpingService(decoder) { received += $0 }
+
+    let finishing = Task { await service.finish() }
+    // finish() cancels the pump before it first suspends; let it run that far.
+    try? await Task.sleep(nanoseconds: 50_000_000)
+    service.appendAudio(speech())  // a retired service takes no new audio
+    await decoder.release()
+    await finishing.value
+
+    XCTAssertEqual(received.map(\.text), ["heard 16000"])
+    XCTAssertEqual(received.map(\.start), [0])
+    let counts = await decoder.counts
+    XCTAssertEqual(counts, [16000, 16000])
+  }
+
+  func testStopDuringAFailureDeliversTheWindowOnce() async {
+    let decoder = HeldFailingDecoder()
+    var received: [TranscriptionService.BackendSegment] = []
+    let service = await pumpingService(decoder) { received += $0 }
+
+    service.stop()
+    await decoder.release()
+    await waitUntil { !received.isEmpty }
+    await service.finish()
+
+    XCTAssertEqual(received.map(\.text), ["heard 16000"])
+    let counts = await decoder.counts
+    XCTAssertEqual(counts, [16000, 16000])
   }
 
   func testFilteredPreGapTranscriptDoesNotStopFinalDraining() async {
