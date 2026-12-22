@@ -1726,6 +1726,12 @@ def _wrapped_transient():
     return error
 
 
+def _gate_refusal():
+    from database.legal_holds import DestructiveOperationInProgress
+
+    return DestructiveOperationInProgress('external data write blocked by destructive operation')
+
+
 def _exhausted_sdk_retry():
     from google.api_core.exceptions import RetryError, ServiceUnavailable
 
@@ -1740,6 +1746,8 @@ def _exhausted_sdk_retry():
         (23, lambda: TimeoutError('transient'), False),
         (None, _wrapped_transient, False),
         (None, _exhausted_sdk_retry, False),
+        (None, _gate_refusal, False),
+        (25, _gate_refusal, True),
         (25, lambda: TimeoutError('transient'), True),
         (25, _wrapped_transient, True),
         (None, lambda: RuntimeError('poison'), True),
@@ -1749,6 +1757,8 @@ def _exhausted_sdk_retry():
         'inside_bound_retries',
         'wrapped_transient_retries',
         'exhausted_sdk_retry_retries',
+        'deletion_gate_refusal_retries',
+        'deletion_gate_refusal_past_bound_closes',
         'past_24h_bound_closes',
         'wrapped_past_bound_closes',
         'non_transient_closes',
