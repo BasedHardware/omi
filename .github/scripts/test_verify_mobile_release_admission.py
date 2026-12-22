@@ -348,8 +348,8 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
         self.assertEqual(queue_job["name"], GUARD.ANDROID_QUEUE_CHECK_NAME)
         self.assertEqual([step.get("name") for step in queue_job["steps"]].count(GUARD.ANDROID_EMULATOR_STEP), 1)
         triggers = parsed.get("on", parsed.get(True, {}))
-        self.assertNotIn("push", triggers)
-        self.assertTrue({"merge_group", "schedule", "workflow_call", "workflow_dispatch"}.issubset(triggers))
+        self.assertNotIn("merge_group", triggers)
+        self.assertTrue({"push", "schedule", "workflow_call", "workflow_dispatch"}.issubset(triggers))
         for job_id in (
             "journeys-hermetic",
             "android-compile-smoke",
