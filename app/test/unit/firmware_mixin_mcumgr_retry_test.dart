@@ -113,6 +113,70 @@ void main() {
     expect(analytics.events.last.properties['failure_class'], 'upload_error');
   });
 
+  for (final legacy in [false, true]) {
+    testWidgets('a wedged disconnect fails before firmware acquisition (legacy: $legacy)', (tester) async {
+      final factory = _Factory(_Manager(errorCode: null), _Manager(errorCode: null));
+      final provider = _DeviceProvider()..disconnect = Completer<void>();
+      final analytics = _Analytics();
+      final key = GlobalKey<_FirmwareState>();
+      await tester.pumpWidget(InheritedProvider<DeviceProvider>.value(
+        value: provider,
+        child: _FirmwareHarness(key: key, factory: factory, analytics: analytics),
+      ));
+      final state = key.currentState!..isLegacySecureDFU = legacy;
+      final attempt = state.startDfu(BtDevice.empty(), zipFilePath: 'unused');
+      await tester.pump(const Duration(seconds: 3));
+      await attempt;
+      expect(provider.resets, 1);
+      expect(state.updateFailure, FirmwareUpdateFailure.install);
+      expect(analytics.events.last.properties['failure_class'], 'disconnected');
+      provider.disconnect!.complete();
+      await tester.pump(const Duration(seconds: 3));
+      expect(provider.resets, 1);
+      expect(factory.acquisitions, 0);
+      expect(state.archiveReads, 0);
+    });
+  }
+
+  testWidgets('a transport error keeps reconnect paused until the manager releases BLE', (tester) async {
+    final first = _Manager(errorCode: null);
+    final factory = _Factory(first, _Manager(errorCode: null));
+    final provider = _DeviceProvider();
+    final analytics = _Analytics();
+    final key = GlobalKey<_FirmwareState>();
+    await tester.pumpWidget(InheritedProvider<DeviceProvider>.value(
+      value: provider,
+      child: _FirmwareHarness(key: key, factory: factory, analytics: analytics),
+    ));
+    final state = key.currentState!;
+    await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('firmware-error-');
+      final release = Completer<void>();
+      try {
+        final file = await File('${directory.path}/firmware.zip').writeAsBytes([1]);
+        await state.startMCUDfu(BtDevice.empty(), zipFilePath: file.path);
+        first.killCompleter = release;
+        first.states.add(mcumgr.FirmwareUpgradeState.upload);
+        first.states.addError(StateError('transfer failed'));
+        await Future<void>.delayed(Duration.zero);
+        expect(first.hasListeners, isFalse);
+        expect(provider.resets, 0);
+        expect(state.isInstalling, isTrue);
+        release.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(first.kills, 1);
+        expect(provider.resets, 1);
+        expect(state.updateFailure, FirmwareUpdateFailure.install);
+        expect(analytics.events.last.properties['failure_class'], 'upload_error');
+        expect(factory.acquisitions, 1);
+      } finally {
+        if (!release.isCompleted) release.complete();
+        await directory.delete(recursive: true);
+      }
+    });
+    await tester.pump();
+  });
+
   testWidgets('bounds a wedged kill cleanup so a subsequent update still starts', (tester) async {
     final hungKill = Completer<void>();
     final first = _Manager(errorCode: 'OtherError', killCompleter: hungKill);
@@ -197,7 +261,12 @@ class _DeviceProvider extends Fake implements DeviceProvider {
   BtDevice? get pairedDevice => null;
 
   @override
-  Future<void> prepareDFU() async => preparations++;
+  Future<void> prepareDFU() async {
+    preparations++;
+    await disconnect?.future;
+  }
+
+  Completer<void>? disconnect;
 
   @override
   void resetFirmwareUpdateState() => resets++;
@@ -234,7 +303,7 @@ class _Manager extends Fake implements mcumgr.FirmwareUpdateManager {
   final String? errorCode;
   final bool sendProgress;
   final mcumgr.FirmwareUpgradeState? emitState;
-  final Completer<void>? killCompleter;
+  Completer<void>? killCompleter;
   final states = StreamController<mcumgr.FirmwareUpgradeState>.broadcast(sync: true);
   final progress = StreamController<mcumgr.ProgressUpdate>.broadcast(sync: true);
   final logs = _Logger();

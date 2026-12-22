@@ -107,7 +107,7 @@ it('retains hits on search failure and clears them on a successful empty retry',
     await act(async () => result.current.search(step.query));
     expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ query: step.query }));
     expect(result.current.loading).toBe(false);
-    expect(result.current.error).toBe(step.error ? 'search' : null);
+    expect(result.current.error).toBe(step.error ? 'HTTP ' + step.status : null);
     expect(result.current.results.map((row) => row.id)).toEqual(step.visible);
   }
 });

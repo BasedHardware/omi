@@ -41,10 +41,11 @@ func TestPublishPassProtectsFreshAndRetriesAfterFailure(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	s := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{}}
+	s := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{publicationSchedule: newPublicationSchedule(prometheus.NewRegistry())}}
 	if err := s.publish(ctx); err == nil {
 		t.Fatal("failed writes must remain visible")
 	}
+	checkSessionFailures(t, s.records.failures.WithLabelValues("rejected"), 15)
 	if got := b.count("SELECT count(*) FROM sessions WHERE uid='z' AND empty_at IS NOT NULL"); got != 16 {
 		t.Fatalf("fresh publications = %d, want 16", got)
 	}

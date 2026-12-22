@@ -7,7 +7,7 @@ import type { Conversation } from '@/types/conversation';
 interface UseSearchConversationsReturn {
   results: Conversation[];
   loading: boolean;
-  error: 'search' | 'more' | null;
+  error: string | null;
   currentPage: number;
   totalPages: number;
   search: (query: string) => Promise<void>;
@@ -19,28 +19,25 @@ interface UseSearchConversationsReturn {
 export function useSearchConversations(): UseSearchConversationsReturn {
   const [results, setResults] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<UseSearchConversationsReturn['error']>(null);
+  const [error, setError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const currentQueryRef = useRef<string>('');
-  const replacementGeneration = useRef(0);
+  const requestId = useRef(0);
 
   const search = useCallback(async (query: string) => {
-    const generation = ++replacementGeneration.current;
+    const id = ++requestId.current;
     setError(null);
-    // Hits stay until a new response replaces them (contracts/parity); paging does not.
-    if (!query.trim()) setResults([]);
-    if (!query.trim() || currentQueryRef.current !== query) {
+    if (!query.trim()) {
+      setResults([]);
       setCurrentPage(1);
       setTotalPages(0);
-    }
-    if (!query.trim()) {
       setLoading(false);
       currentQueryRef.current = '';
       return;
     }
 
-    currentQueryRef.current = query;
+    currentQueryRef.current = '';
     setLoading(true);
     try {
       const response = await searchConversationsApi({
@@ -49,16 +46,17 @@ export function useSearchConversations(): UseSearchConversationsReturn {
         perPage: 20,
       });
 
-      if (generation !== replacementGeneration.current) return;
+      if (id !== requestId.current) return;
+      currentQueryRef.current = query;
       setResults(response.items);
       setCurrentPage(response.current_page);
       setTotalPages(response.total_pages);
     } catch (err) {
-      if (generation !== replacementGeneration.current) return;
-      setError('search');
+      if (id !== requestId.current) return;
+      setError(err instanceof Error ? err.message : 'Search failed');
       console.error('Search error:', err);
     } finally {
-      if (generation === replacementGeneration.current) setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }, []);
 
@@ -70,7 +68,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
     setLoading(true);
     setError(null);
 
-    const generation = replacementGeneration.current;
+    const id = ++requestId.current;
     try {
       const response = await searchConversationsApi({
         query: currentQueryRef.current,
@@ -78,25 +76,31 @@ export function useSearchConversations(): UseSearchConversationsReturn {
         perPage: 20,
       });
 
-      if (generation !== replacementGeneration.current) return;
+      if (id !== requestId.current) return;
       setResults((prev) => [...prev, ...response.items]);
       setCurrentPage(response.current_page);
       setTotalPages(response.total_pages);
     } catch (err) {
-      if (generation !== replacementGeneration.current) return;
-      setError('more');
+      if (id !== requestId.current) return;
+      setError(err instanceof Error ? err.message : 'Failed to load more results');
       console.error('Load more error:', err);
     } finally {
-      if (generation === replacementGeneration.current) setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }, [loading, currentPage, totalPages]);
 
   const clear = useCallback(() => {
-    void search('');
-  }, [search]);
+    requestId.current += 1;
+    setLoading(false);
+    setResults([]);
+    setCurrentPage(1);
+    setTotalPages(0);
+    setError(null);
+    currentQueryRef.current = '';
+  }, []);
 
   const replaceConversation = useCallback((updated: Conversation) => {
-    replacementGeneration.current += 1;
+    requestId.current += 1;
     setLoading(false);
     setResults((rows) => rows.map((row) => (row.id === updated.id ? updated : row)));
   }, []);

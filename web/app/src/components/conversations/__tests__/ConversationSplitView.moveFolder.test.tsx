@@ -362,21 +362,27 @@ it('distinguishes failed search from no hits and retries the same query', async 
   });
 });
 
-it('keeps earlier results and retries the failed next page', async () => {
+it('keeps earlier results when the next page fails and retries the search', async () => {
   harness.search
     .mockResolvedValueOnce({ items: [row('first')], current_page: 1, total_pages: 2 })
     .mockRejectedValueOnce(Error('offline'))
-    .mockResolvedValueOnce({ items: [row('next')], current_page: 2, total_pages: 2 });
+    .mockResolvedValueOnce({
+      items: [row('first'), row('next')],
+      current_page: 1,
+      total_pages: 1,
+    });
   render(<ConversationSplitView />);
   search();
   await screen.findByText('first');
   fireEvent.scroll(screen.getByTestId('conversation-gallery-scroller'));
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry search' }));
+  const retry = await screen.findByRole('button', { name: 'Retry search' });
+  expect(button('first')).toBeVisible();
+  fireEvent.click(retry);
   expect(await screen.findByText('next')).toBeVisible();
   expect(button('first')).toBeVisible();
   expect(harness.search).toHaveBeenLastCalledWith({
     query: 'matches',
-    page: 2,
+    page: 1,
     perPage: 20,
   });
 });

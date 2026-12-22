@@ -97,6 +97,24 @@ def _qualify(matches, wal, claim, data, source_counts):
     return identity([root, epoch, first, len(wal), versions])
 
 
+def rollover_qualifier(claims, runs, covered, versions, budget):
+    """Validate the packet diff's own anchors against the same generation-pinned inventory."""
+    sessions = tuple((obj.metadata or {}).get('capture_session_id') for obj, _, _ in versions)
+    data = Inventory(runs, covered, versions, sessions)
+    counts = Counter()
+    for run in runs:
+        for i, packet in enumerate(run):
+            if i % 128 == 0:
+                budget.timeout(2)
+            if packet.source is not None:
+                counts[packet.source] += 1
+
+    def qualify(name, wal, matches):
+        return _qualify(matches, wal, claims[name], data, counts) is not None
+
+    return qualify
+
+
 def _oracle(wal, claim, data, full_positions, source_counts, budget):
     # Independent of anchored indexing: enumerate exact contiguous packet
     # sequences from every possible occurrence of the first packet.

@@ -751,10 +751,6 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     return await connection?.playFindDevicePattern() ?? false;
   }
 
-  Future _bleDisconnectDevice(BtDevice btDevice) async {
-    await ServiceManager.instance().device.disconnectDevice(btDevice.id);
-  }
-
   Future<int> _retrieveBatteryLevel(String deviceId) async {
     try {
       final connection = await _chargingConnectionLoader(deviceId);
@@ -2147,12 +2143,13 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   @override
   void onStatusChanged(DeviceServiceStatus status) {}
 
-  prepareDFU() {
-    if (!FirmwareUpdateBuildPolicy.current.allowsOmiFirmwareUpdate || connectedDevice == null) {
+  Future<void> prepareDFU() async {
+    final device = connectedDevice;
+    if (!FirmwareUpdateBuildPolicy.current.allowsOmiFirmwareUpdate || device == null) {
       return;
     }
     setFirmwareUpdateInProgress(true);
-    _bleDisconnectDevice(connectedDevice!);
+    await ServiceManager.instance().device.disconnectDevice(device.id);
   }
 
   // Reset firmware update state when update completes or fails

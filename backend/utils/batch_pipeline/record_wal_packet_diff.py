@@ -36,6 +36,7 @@ from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactRead
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.input_retention import artifact_missing
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet, index_live, overlap, tick
+from utils.batch_pipeline.record_wal_duplicate import rollover_qualifier
 from utils.batch_pipeline.record_wal_sample import (
     SampleReads,
     admitted_positions,
@@ -168,7 +169,7 @@ def _holes(count: int, placed) -> tuple[tuple[int, int], ...]:
     return tuple(holes)
 
 
-def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None) -> PacketDiff:
+def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, qualify=None) -> PacketDiff:
     """Compare staged ``(name, size, packets)`` files with live packet runs.
 
     With ``admitted`` (``(run, packet)`` indexes the record jobs admitted), a packet placed on a
@@ -185,7 +186,10 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None) -> Packe
         if not wal:
             unsupported = True
             continue
-        placed = _extend(wal, runs, overlap(wal, runs, live_index, check), check)
+        anchors = overlap(wal, runs, live_index, check)
+        if qualify is not None and not qualify(name, wal, anchors):
+            return PacketDiff('not_attested')
+        placed = _extend(wal, runs, anchors, check)
         if admitted is not None:
             placed = {index: where for index, where in placed.items() if where in admitted}
         if claimed.intersection(placed.values()):
@@ -381,6 +385,8 @@ def verdict(
     artifacts: Any = None,
     coalesced=False,
     files=None,
+    source_claims=None,
+    retained=None,
     allow_chunk_windows=True,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
@@ -432,20 +438,31 @@ def verdict(
             files = read_staged_packets(paths, budget, normalize_opus_names=True)
         versions: list = []
         read_opus_manifest_inventory(
-            uid, cid, budget, versions=versions, max_listed=MAX_LISTED_OBJECTS, max_packs=MAX_PACKS
+            uid,
+            cid,
+            budget,
+            versions=versions,
+            max_listed=MAX_LISTED_OBJECTS,
+            max_packs=MAX_PACKS,
+            strict_s1=source_claims is not None or retained is not None,
         )
         # Owner, consent and privacy must not have moved while the manifests were read.
         authority_reads.authority(store, uid, cid, source, device, budget, reads, expected_generation=generation)
         ordered = sorted(versions, key=lambda item: item[2][0].start)
         runs = [item[2] for item in ordered]
-        result = diff(
-            files,
-            runs,
-            budget.timeout,
-            admitted_positions(slices, ordered, budget, allow_chunk_windows=allow_chunk_windows),
-        )
+        admitted = admitted_positions(slices, ordered, budget, allow_chunk_windows=allow_chunk_windows)
+        qualify = None
+        if retained is not None:
+            if not retained.disjoint(slices, ordered):
+                return PacketDiff('not_attested')
+            qualify = retained.qualifier(source_claims, runs, admitted, ordered, budget)
+        elif source_claims is not None:
+            qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget)
+        result = diff(files, runs, budget.timeout, admitted, qualify=qualify)
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
+            if retained is not None and not retained.verify(ordered, budget):
+                return PacketDiff('not_attested')
             recheck_manifest_inventory(versions, budget)
         return result
     except (BatchPrivacyBlocked, HandoffConflict, PermissionError):

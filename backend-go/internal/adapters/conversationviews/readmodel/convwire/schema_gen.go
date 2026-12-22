@@ -12,6 +12,7 @@ func modelSchema(name string) *model {
 
 func conversationSchema() *model {
 	return &model{name: "Conversation", forbidExtra: false, hooks: []string{"_validate_match_scores", "_validate_owner_diagnostics", "_collect_match_scores", "_project_capture_coverage", "_project_excluded_speakers", "_serialize_current_note_claims", "_serialize_match_scores", "__init__"}, fields: []field{
+		{name: "batch_ambient_clock", t: &typ{kind: kindOptional, elem: &typ{kind: kindDict, elem: &typ{kind: kindFloat}}}, def: "null", exclude: true},
 		{name: "title_content_units", t: &typ{kind: kindFloat}, def: "0", exclude: true},
 		{name: "notes_quality_filter_input_hash", t: &typ{kind: kindOptional, elem: &typ{kind: kindStr}}, def: "null", exclude: true},
 		{name: "notes_llm_input_hash", t: &typ{kind: kindOptional, elem: &typ{kind: kindStr}}, def: "null", exclude: true},
@@ -48,6 +49,7 @@ func conversationSchema() *model {
 		{name: "v3_recording_ids", t: &typ{kind: kindOptional, elem: &typ{kind: kindList, elem: &typ{kind: kindStr}}}, def: "null"},
 		{name: "v3_process_pending", t: &typ{kind: kindOptional, elem: &typ{kind: kindBool}}, def: "null"},
 		{name: "v3_rewrites", t: &typ{kind: kindOptional, elem: &typ{kind: kindInt}}, def: "null"},
+		{name: "v3_title_repeats", t: &typ{kind: kindOptional, elem: &typ{kind: kindBool}}, def: "null"},
 		{name: "backfilled", t: &typ{kind: kindOptional, elem: &typ{kind: kindBool}}, def: "null"},
 		{name: "processing_tier", t: &typ{kind: kindOptional, elem: &typ{kind: kindLiteral, lits: []any{"historical"}}}, def: "null"},
 		{name: "summary_on_open", t: &typ{kind: kindOptional, elem: &typ{kind: kindBool}}, def: "null"},
