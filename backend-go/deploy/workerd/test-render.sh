@@ -88,7 +88,8 @@ if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
 fi
 
 # SCA-9678: prod admits native Record and emits route depth only with intake on; both are closed-valued.
-for fragment in '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
+# SCA-10220: prod vendor slots stay above the binary default, which cannot keep up at 100% Go.
+for fragment in '{name: GO_BATCH_VENDOR_CONCURRENCY, value: "6"}' '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done
 quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string intake.routeMetrics=)"
@@ -132,7 +133,7 @@ if result="$(render "${intake[@]}" --set-string intake.summaryCohort=false 2>&1)
   echo 'expected boolean validation for intake.summaryCohort' >&2; exit 1
 fi
 
-# The workerd-install "Admit isolated claims" preflight must let these two toggles change on a
+# The workerd-install "Admit isolated claims" preflight must let these settings change on a
 # running worker, and still refuse any other env change.
 workflow="$(git -C "$chart" rev-parse --show-toplevel)/.github/workflows/gcp_backend.yml"
 claims_jq="$(awk '/--arg admission "\$LISTENER_ADMISSION"/{on=1; next} on && /^          '"'"' "\$RUNNER_TEMP\/live.json"/{exit} on' "$workflow")"
@@ -147,13 +148,13 @@ claims_ok() {
   jq -e --slurpfile target <(pod "$2") --arg image "gcr.io/based-hardware/workerd@sha256:0" --arg admission "" \
     --argjson identity '{"rendered_sha256":"x"}' "$claims_jq" <(pod "$1") >/dev/null 2>&1
 }
-toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"}]'
-claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the native Record toggles' >&2; exit 1; }
-claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the native Record toggles' >&2; exit 1; }
+toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"},{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"6"}]'
+claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
+claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
 off_switch='[{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the second transcriber kill switch' >&2; exit 1; }
-! claims_ok '[]' '[{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"3"}]' ||
+! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
   { echo 'claims preflight admitted a listed claim input change' >&2; exit 1; }

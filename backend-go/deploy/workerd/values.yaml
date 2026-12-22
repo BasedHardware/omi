@@ -34,7 +34,7 @@ intake:
   summaryQueue: ""
   summaryHandler: ""
   summaryInvoker: ""
-  # Optional override for GO_BATCH_VENDOR_CONCURRENCY (1..32; binary defaults to 2/pod, <=6 fleet-wide with maxSurge=1).
+  # Optional override for GO_BATCH_VENDOR_CONCURRENCY (1..32; the binary defaults to 2 per pod). Prod sets it in values-prod.yaml.
   vendorConcurrency: ""
   # GO_BATCH_SESSION_NATIVE_RECORD: "on" admits native_record/wal kinds and runs the promote pass; "" or "off" refuses them (403).
   # workerd only sees record kinds when Python routes them (GO_BATCH_NATIVE_RECORD_ROUTE + allowlist), so "on" alone changes no traffic.
