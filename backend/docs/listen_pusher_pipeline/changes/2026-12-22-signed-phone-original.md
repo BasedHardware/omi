@@ -44,6 +44,8 @@ exercise contention and deletion during late writes. Release requires two
 playable device successes with local cleanup after acceptance, plus a forced
 failure with the local file intact. Unsigned uploads stay out of scope.
 
+The [old unsigned original trial](2026-12-22-old-phone-original.md) adds a separate, default-off selector and requires one full file.
+
 ## Playing a separate original
 
 Deploy the playback and erasure readers before enabling the single-owner

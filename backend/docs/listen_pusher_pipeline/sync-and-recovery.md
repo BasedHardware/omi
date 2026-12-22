@@ -87,11 +87,7 @@ settlement from elapsed time. See the [rollout and verification note](changes/20
 
 ## Signed phone original retention
 
-`RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY` is empty by default.
-For an [old unsigned original](changes/2026-12-22-old-phone-original.md), the additional
-`RECORD_WAL_RETAIN_UNSIGNED_ORIGINAL_OWNER_KEY` must select the same QA owner.
-The server can acknowledge a verified separate copy only after a full file upload.
-Unsigned duplicate replay must remain disabled.
+[`RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY`](changes/2026-12-22-signed-phone-original.md) defaults off.
 
 ## Legacy sync staging and batch cleanup custody
 
