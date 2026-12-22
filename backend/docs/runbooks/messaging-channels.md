@@ -99,7 +99,7 @@ its existing localized "Omi Pro" marketing copy is unchanged by this logic-only 
 
 The committed prod configuration scopes these settings and the four secret bindings to
 Cloud Run `backend` in `based-hardware`, `us-central1`. Telegram admits all valid paid
-users; iMessage retains only `vi7SA9ckQCe4ccobWNxlbdcNdC23`. Adapter wakeups and pending recovery execute in
+users; iMessage admits Operator and Architect users with no seat cap. Adapter wakeups and pending recovery execute in
 that process; no GKE listen/pusher or other worker needs these settings. Prebind
 `TELEGRAM_BOT_TOKEN=TELEGRAM_BOT_TOKEN:latest`,
 `TELEGRAM_WEBHOOK_SECRET=TELEGRAM_WEBHOOK_SECRET:latest`,
