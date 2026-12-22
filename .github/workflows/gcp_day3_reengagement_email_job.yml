@@ -207,12 +207,14 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           current_main_sha="$(git rev-parse --verify 'origin/main^{commit}')"
-          if [[ "$current_main_sha" != "$ADMITTED_SHA" ]]; then
+          git merge-base --is-ancestor "$ADMITTED_SHA" "$current_main_sha" || {
+            status=$?
+            if (( status != 1 )); then exit "$status"; fi
             echo "superseded=true" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Superseded::main advanced to ${current_main_sha}; a newer run deploys it"
-            echo "Superseded: main advanced to ${current_main_sha}; a newer run deploys it" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Superseded::${ADMITTED_SHA} is no longer an ancestor of main (${current_main_sha})"
+            echo "Superseded: ${ADMITTED_SHA} is no longer an ancestor of main (${current_main_sha})" >> "$GITHUB_STEP_SUMMARY"
             exit 0
-          fi
+          }
 
       - name: Push verified runtime image
         if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' }}
@@ -229,12 +231,14 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           current_main_sha="$(git rev-parse --verify 'origin/main^{commit}')"
-          if [[ "$current_main_sha" != "$ADMITTED_SHA" ]]; then
+          git merge-base --is-ancestor "$ADMITTED_SHA" "$current_main_sha" || {
+            status=$?
+            if (( status != 1 )); then exit "$status"; fi
             echo "superseded=true" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Superseded::main advanced to ${current_main_sha}; a newer run deploys it"
-            echo "Superseded: main advanced to ${current_main_sha}; a newer run deploys it" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Superseded::${ADMITTED_SHA} is no longer an ancestor of main (${current_main_sha})"
+            echo "Superseded: ${ADMITTED_SHA} is no longer an ancestor of main (${current_main_sha})" >> "$GITHUB_STEP_SUMMARY"
             exit 0
-          fi
+          }
 
       - name: Render runtime env
         if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' && steps.superseded_before_deployment.outputs.superseded != 'true' }}
