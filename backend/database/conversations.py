@@ -262,8 +262,8 @@ def _decrypt_conversation_data(
     return data
 
 
-def _protect_json_value(value: Any, uid: str, level: str) -> Any:
-    payload = json.dumps(value)
+def _protect_json_value(value: Any, uid: str, level: str, *, compact: bool = False) -> Any:
+    payload = json.dumps(value, ensure_ascii=False, separators=(',', ':')) if compact else json.dumps(value)
     compressed = zlib.compress(payload.encode('utf-8'))
     if level == 'enhanced':
         return encryption.encrypt(compressed.hex(), uid)
