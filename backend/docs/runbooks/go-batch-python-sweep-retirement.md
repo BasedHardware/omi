@@ -21,6 +21,10 @@ an uncertain submission through Python.
 | `live._native_record_cohort_contains`, `external_native_record_candidate` | Record admission and drain lookup warmed the external percent. Keep the underlying protected and external eligibility checks in the direct predicate. |
 | `inline_quarantine_sweep_enabled` | Only the scheduled serving pass. With a positive interval the maintenance leader dispatches recovery. With dispatch off the pass recovers inline. Stock observation, fresh recovery and explicit reconcile remain. |
 
+The retained BYOK and native Record flag descriptions predate graduation.
+Their independent gates still apply. Neither a zero percentage nor disabling
+a route returns an existing external pin to Python.
+
 ## What still keeps Python alive
 
 * Backend, backend-sync and backfill share sync admission, ledger replay and
