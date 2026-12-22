@@ -152,28 +152,32 @@ Merge this change LAST, then open at once. Today, at percent 0, a waiting owner'
 retry is handed back to Python and the upload lands. After this change that retry
 gets a 503 until an operator opens intake, so the gap between deploy and open is a
 service gap for every enrolled owner (about 1,798 `to_go` or `go` owners were
-enrolled at 2026-12-22 20:28Z). Sequence: ship every other condition for opening first;
-merge; deploy the Python services with `backend-sync` last, then `apid`; prove all five
+enrolled at 2026-12-22 20:28Z). Sequence: the other three conditions for opening (#29738,
+#29742, #29700) are live first; merge this change last; deploy the Python services with `backend-sync` last, then `apid`; prove all five
 upload services below; open. Target 30 minutes from merge to open, hard limit 6 hours.
 
 Release steps and the 2-hour limit. Deploying this change with intake paused answers every upload from an owner
 already pinned `to_go` or `go` with a retryable 503 until intake opens (about 1,782 owners at 2026-12-22 21:40Z), so
 the deploy is the last step and opening follows its readback at once:
-1. Every condition below is live and proven first (parity change, playable audio, coalescing off, five services).
+1. The other three conditions for opening (#29738, #29742, #29700) are live and this change merges last. David approved
+   this shorter list at about 23:52Z on 2026-12-22. He still approves the exact one-way change and is asked again before
+   the lock is lifted: opening needs his recorded yes. Coalescing stays off and the five services are proven.
 2. Deploy, then read the serving revisions (`SERVING:` receipts) of all five upload services.
 3. Open with `go_batch_intake.py` as soon as that readback is done. Target: opened within 30 minutes of the deploy.
 4. If intake is still paused 2 hours after the deploy, do not wait longer. Opening at the live percent (0) is the
    fallback that keeps the one-way rule: owners already in Go continue whatever the percent says, and nobody new moves
-   to Go because a first move needs the bucket. Open at percent 0 if the only missing piece is the sync-target parity
-   change (its uploads then get a counted 503 and stay on the phone). If the playable-audio fix is the missing piece,
-   do not open: Go would transcribe uploads that never get playable audio, which an app user can see. Ask David, and
-   until he answers have Release revert this deploy to the previous revision. A revert restores the old automatic
-   handback at percent 0, so owners upload again through Python and none moves to Go; it is a revert, not a new move.
+   to Go because a first move needs the bucket. Uploads that Go still refuses (the follow-ups below) get a counted 503
+   and stay on the phone. Opening still needs David's yes: if it has not come by then, ask again and, until he
+   answers, have Release revert this deploy to the previous revision. A revert restores the old automatic handback at
+   percent 0, so owners upload again through Python and none moves to Go; it is a revert, not a new move.
 5. Never pause for more than this to "wait for a fix" with owners locked out: pausing is for stopping harm, not scheduling.
 
-Conditions that must hold before opening, besides the proofs below:
-- The Go sync-target parity change (agent a102e78926da5ffa8, branch `lane/go-sync-target-parity`) must be
-  live before this deploys. Without it `go_record_target` refuses uploads from owners already on Go, and
+Conditions for opening: #29738, #29742 and #29700 live, then this change merged last (David, 2026-12-22 23:52Z).
+Nothing else below is a condition: the items marked follow-up are watched after opening, not before. #29714, #29717,
+#29720, #29753, #29743 (which absorbs #29728), #29751, the bounds fix, #29741, #29755 and #29734 are follow-ups.
+Checks that still hold, besides the proofs below:
+- Follow-up, not a condition: the Go sync-target parity change (agent a102e78926da5ffa8, branch
+  `lane/go-sync-target-parity`). Until it is live `go_record_target` refuses uploads from owners already on Go, and
   because serving no longer starts a handback, percent 0 no longer gives them a way out. It makes Go accept
   `batch_sync_v1` conversations (any lane, language, partial, failed or `server_batch_only`). Still refused,
   by a counted cause (`omi_batch_pipeline_go_target_refusals_total{cause}`, log `event=go_target_refused`):
@@ -187,14 +191,14 @@ Conditions that must hold before opening, besides the proofs below:
   while the owner's quota count is nonzero.
 - Operator handbacks (`go_handback_start.py`, `go_handback_continue.py`) refuse unless Go intake is paused or
   the owner is outside the percent bucket.
-- Go saves playable audio for the uploads it transcribes. It never has: this is a new
-  condition, and the fix is owned by agent a33e718bc05352265. Do not open before it is live.
-- Before apid takes the sync-upload wave, it must accept `batch_sync_v1` targets for owners already on
+- Follow-up, not a condition: Go saves playable audio for the uploads it transcribes. It never has; the fix is owned by
+  agent a33e718bc05352265.
+- Follow-up: before apid takes the sync-upload wave, it must accept `batch_sync_v1` targets for owners already on
   Go, with the same source, device, session, lock and time checks as Python's `sync_target_refusal`.
   Until then apid refuses those uploads (`backend-go/internal/adapters/syncintake/policy.go:330`).
   The load balancer sends `POST /v2/sync-local-files` to `backend-sync` today, so this is not a
   condition for opening intake now.
-- The seal is not failing for a reason nobody has named. At 2026-12-22 21:30Z workerd's
+- Follow-up: the seal is not failing for a reason nobody has named. At 2026-12-22 21:30Z workerd's
   publication failures ran at about 2,300 an hour (causes `unknown`, `rejected`, `timeout`) and a
   privacy purge had been failing on `staging_delete` for about 3.4 days. Both stop an owner from
   sealing; see "Held audio and other seal blockers" below.
