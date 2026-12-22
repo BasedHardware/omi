@@ -11,7 +11,7 @@ What workerd's session cleanup now guarantees:
   owner with no leased work starts at once. The Python account wipe also sweeps the owner's Go staging prefix,
   and sweeps it again about ten minutes later.
 - **Refusal.** Unpublished transcript text leaves the publishable data at once, and the next pass erases it
-  after the same hold check. Source audio of transcribed and silent chunks is erased too.
+  after the same hold check.
 - **Inferred purge.** It erases only when the conversation is confirmed deleted or the owner's queue is already
   erased. An account deletion that can still be cancelled makes it wait.
 - **Waiting rows.** A row that waits or fails is backed off with its reason, and the rows after it carry on.

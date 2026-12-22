@@ -4,6 +4,7 @@
 | --- | --- |
 | Newer Firestore revisions win over late notices of the same generation | `TestLatestNoticeWins` |
 | The backstop visits owners with unpublished work or deferred staging cleanup, including a paid chunk fenced by a legacy notice on a published session | `TestRefreshSelectsOnlyInflightOwners` |
+| An owner whose settled chunks keep staged audio is read once every four hours, so a lost refusal still erases that audio | `TestRefreshFindsLostRefusalForRetainedAudio` |
 | A conversation purge keeps retryable SQL references until storage is gone, preserves other owners, and fences replayed captures | `TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay` |
 | Account deletion queues an owner prefix purge even if no session was committed | `TestDeletingNoticeQueuesOwnerWithoutSessionRows` |
 | Account deletion waits until work already leased can no longer write | `TestAccountPurgeWaitsForLeasedWork` |
@@ -13,9 +14,10 @@
 | A gate left by a crash, or kept because a delete's result is unknown, expires after 20 seconds. It delays only its own owner | `TestLeftoverEraseGateDelaysOnlyItsOwner` and `TestUnknownDeleteLeavesTheGateToExpire` in workerd |
 | A purge that publication inferred erases only after the conversation itself is confirmed deleted or the owner's queue is erased. An account deletion that can be cancelled is neither | `TestGracePurgeThenCancelKeepsEverything`, `TestGracePurgeThenWipeErases` and `TestErasedQueueFinishesTheRemainingPurge` in workerd |
 | A row that waits or fails is backed off with its reason and does not stop later rows or later kinds of cleanup | `TestStuckPurgeDoesNotStopLaterCleanup` in workerd |
-| A refusal also erases source audio kept by a transcribed or silent chunk | `TestCompletedChunkAudioIsErasedAfterARefusal` in workerd |
+| A refusal under a legal hold keeps a transcribed chunk's audio until the hold is released | `TestCompletedChunkAudioIsErasedAfterARefusal` in workerd |
 | E2EE and sync-off retire outstanding chunks, retain upload receipts, and retry chunk-scoped staging cleanup after a restore | `TestWorkerPurgesRefusedStaging` in workerd |
 | A deletion grace period fences compute and permits unpaid work to resume on restore | `TestDeletionGraceStopsAdmissionAndComputeAndRevokesReservations` in workerd |
+| Conversation deletion, account wipe and policy refusal erase the kept audio of completed chunks | `TestEveryPurgeErasesACompletedChunksAudio` |
 | Staging cleanup checks the exact chunk prefix and object generation | `TestStagingRemovesOnlyExactVersionInChunkPrefix` in batchobjects |
 | A refusal fence keeps a revoked BYOK grant's paid mark but meters only platform grants in `owner_usage` | `TestRefusalFenceMetersOnlyPlatformGrants` |
 | Every refusal (E2EE, sync-off, deletion grace) takes transcript text out of publication at once, and the next cleanup pass erases it. This covers the owner's fenced and failed chunks; E2EE and sync-off also cover settled text the session never flushed; published chunks and other owners keep theirs | `TestRefusalErasesUnpublishedVendorText` |
