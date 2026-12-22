@@ -14,6 +14,7 @@ from websockets.exceptions import ConnectionClosedError
 
 from database import raw_live_routes, raw_live_route_writes
 from routers import pusher
+from routers.listen.receiver import ListenReceiver
 from tests.unit.test_audio_durable_outbox import Bucket, Socket, _window_harness, remote  # noqa: F401
 from tests.unit.test_batch_pipeline_artifacts import item, setup
 from tests.unit.test_listen_audio_timeline_stack import UID, _Stack, _disconnect_frame, _frame, _run_receiver_frames
@@ -25,6 +26,40 @@ from utils.batch_pipeline.record_packet_projection import bind_packets
 from utils.other import storage, raw_audio_read
 from utils.other.audio_opus import _get_opuslib
 from utils.pusher_protocol import audio_timeline_ack_frame
+
+
+@pytest.mark.parametrize('mode', ['disabled', 'invalid', 'unframed', 'custom', 'multi', 'edge'])
+def test_receiver_skips_packet_identity_outside_scope(monkeypatch, mode):
+    enable_packet_qa(monkeypatch)
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false')
+    if mode == 'disabled':
+        monkeypatch.delenv('LISTEN_PACKET_PROJECTION_QA_OWNER_SHA256')
+    elif mode == 'invalid':
+        monkeypatch.setenv('LISTEN_PACKET_PROJECTION_QA_OWNER_SHA256', '*')
+    elif mode == 'unframed':
+        monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '0')
+
+    class Request:
+        sample_rate = 16000
+        listen_edge = mode == 'edge'
+
+        @property
+        def uid(self):
+            raise AssertionError('packet tagging touched uid')
+
+    class Host:
+        use_custom_stt = mode == 'custom'
+        is_multi_channel = mode == 'multi'
+        state = SimpleNamespace()
+
+        @property
+        def request(self):
+            if self.use_custom_stt or self.is_multi_channel:
+                raise AssertionError('packet tagging touched request')
+            return Request()
+
+    receiver = ListenReceiver(Host(), [], {})
+    assert receiver.raw_archive._packet_tags is False
 
 
 async def _session(ws, **kwargs):

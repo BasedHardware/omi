@@ -13,8 +13,7 @@ from config.stt_cap_dispatch import execution_admission_enabled as stt_cap_dispa
 from config.stt_cap_dispatch import execution_admission_configured as stt_cap_dispatch_configured
 from utils.stt_cap_dispatch import LiveAdmission, current_live_admission, suppress_socket_audio
 from utils.manual_speaker_assignments import acknowledged_teaching, manual_rejected_speakers
-from config.audio_custody import packet_projection
-from utils.other.live_audio_archive import LiveAudioArchive
+from utils.other.live_audio_archive import LiveAudioArchive, listen_packet_tags
 from utils.other.listen_packet_projection import ListenPacket
 from utils.pusher_protocol import AudioBackpressure
 from utils.sync.live_cap_hold import LiveHeldAudio
@@ -308,8 +307,9 @@ class ListenReceiver(ReplayFilterMixin):
             host.state.stt_cap_admission = self.cap_admission
             self.cap_admission.capture_observer = self._observe_cap_capture
         self._cap_decided_spans = []
-        uid = getattr(host.request, 'uid', None)
-        packet_tags = not getattr(host.request, 'listen_edge', False) and packet_projection(uid)
+        # Optional packet tagging must not require an identity on sockets
+        # that bypass admission. Active admission still requires one above.
+        packet_tags = listen_packet_tags(host)
         self.raw_archive = LiveAudioArchive(host, packet_tags=packet_tags)
         try:
             self.lane_meter = LiveLaneMeter()

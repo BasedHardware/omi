@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from config.refactor_modes import serving_for
 from config.audio_archive import admitted
 from config.audio_outbox import enabled as audio_outbox_enabled
-from config.audio_custody import framed_pack
+from config.audio_custody import framed_pack, packet_projection, packet_projection_configured
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 from database import record_projection_rebuild
 from utils.other.live_privacy_socket import SocketLease
@@ -35,6 +35,13 @@ def _receipt_frame(row):
     if source and ('ring_mark' in source or 'mic_sample' in source):
         return {**row, 'source': {key: source[key] for key in ('capture_root', 'clock_epoch', 'source_frame')}}
     return row
+
+
+def listen_packet_tags(host) -> bool:
+    if not packet_projection_configured() or host.use_custom_stt or host.is_multi_channel:
+        return False
+    request = getattr(host, 'request', None)
+    return not getattr(request, 'listen_edge', False) and packet_projection(getattr(request, 'uid', None))
 
 
 class LiveAudioArchive:
