@@ -6639,6 +6639,18 @@
       },
       "CancelSubscriptionRequest": {
         "properties": {
+          "expected_trial_end": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Trial End"
+          },
           "reason": {
             "anyOf": [
               {
@@ -42457,6 +42469,18 @@
               }
             ],
             "title": "Expected Amount Due"
+          },
+          "expected_trial_end": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Trial End"
           },
           "first_year_offer": {
             "default": false,
