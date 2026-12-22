@@ -1163,7 +1163,6 @@ def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -
 @_off_when_pinecone_disabled(_zero)
 @_post_commit_index_write(_zero)
 def upsert_action_item_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
-    """Index a batch of action items."""
     if index is None:
         logger.warning('Pinecone index not initialized, skipping action item vector batch upsert')
         return 0
