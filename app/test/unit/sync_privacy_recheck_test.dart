@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_privacy_check.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -15,6 +16,7 @@ import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
+import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/home_fixture_env.dart';
@@ -22,6 +24,26 @@ import '../helpers/home_fixture_env.dart';
 SyncUploadHttpException refused(String code, {String? disabled = 'account', int status = 409}) =>
     SyncUploadHttpException.refused(http.Response(jsonEncode({'code': code}), status,
         headers: {if (disabled != null) 'x-omi-sync-disabled': disabled}));
+
+class _SlowFingerprint implements File {
+  _SlowFingerprint(this.file);
+  final File file;
+  final started = Completer<void>();
+  final release = Completer<void>();
+  @override
+  String get path => file.path;
+  @override
+  Future<int> length() => file.length();
+  @override
+  Stream<List<int>> openRead([int? start, int? end]) async* {
+    started.complete();
+    await release.future;
+    yield* file.openRead(start, end);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError(invocation.memberName.toString());
+}
 
 class _NoJournal extends PendantJournal {
   @override
@@ -469,4 +491,90 @@ void main() {
     );
     await expectLater(guarded.upload([file], heldForUser: true), held);
   });
+
+  test('a tagged refusal is parked before hashing and survives logout mid-read', () async {
+    final delayed = _SlowFingerprint(file);
+    final refusedUpload = expectLater(upload(files: [delayed]), rejected);
+    await delayed.started.future;
+    final blockedWhileHashing = RecordingWaitDeferrals(() => now, persist: true).isParked('wal:original.bin');
+    await clearPreferencesForSignOut();
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveString('uid', 'other');
+    delayed.release.complete();
+    await refusedUpload;
+    expect(blockedWhileHashing, isTrue);
+    expect(gate.blocksFileRecovery(file.path), isFalse);
+    await prefs.saveString('uid', owner);
+    restart();
+    answer = null;
+    await expectLater(upload(), held);
+    waits.confirmAccountSync(owner, true);
+    expect((await upload()).jobId, 'accepted');
+    expect([posts, checks], [2, 1]);
+  });
+
+  for (final (code, tagged) in [(batch, true), (privacy, false), ('record_capture_byok_conflict', false)]) {
+    test('a late $code response is recorded for the original owner after sign out', () async {
+      final started = Completer<void>();
+      final late = Completer<UploadFilesResult>();
+      respond = () {
+        started.complete();
+        return late.future;
+      };
+      final uploading = expectLater(upload(), rejected);
+      await started.future;
+      await clearPreferencesForSignOut();
+      final prefs = SharedPreferencesUtil();
+      await prefs.saveString('uid', 'other');
+      late.completeError(refused(code, disabled: tagged ? 'account' : null));
+      await uploading;
+      expect(gate.blocksFileRecovery(file.path), isFalse);
+      final raw = await SharedPreferences.getInstance();
+      await raw.reload();
+      final key = raw.getKeys().singleWhere((key) => key.startsWith('recordingCustodyWaitsV2.'));
+      expect(raw.getString(key), isNot(contains(owner)));
+      await prefs.saveString('uid', owner);
+      restart();
+      respond = null;
+      answer = null;
+      await expectLater(upload(), held);
+      waits.confirmAccountSync(owner, true);
+      if (tagged) {
+        expect((await upload()).jobId, 'accepted');
+      } else {
+        await expectLater(upload(), held);
+      }
+      expect([posts, checks], tagged ? [2, 1] : [1, 0]);
+    });
+  }
+
+  test('sign-out processes large recording histories off the UI isolate', () async {
+    await waits.defer({for (var i = 0; i < 2000; i++) 'wal:file-$i'}, null, park: true);
+    final workers = offUiIsolateWorkerCompletions;
+    final fallbacks = offUiIsolateFallbacks;
+    await clearPreferencesForSignOut();
+    expect(offUiIsolateWorkerCompletions, greaterThan(workers));
+    expect(offUiIsolateFallbacks, fallbacks);
+    await SharedPreferencesUtil().saveString('uid', owner);
+    restart();
+    expect(waits.isParked('wal:file-1999'), isTrue);
+  });
+
+  for (final initialPark in [true, false]) {
+    test('a stale sign-out snapshot cannot replace or remove a newer park, existing park = $initialPark', () async {
+      await waits.defer({'wal:old'}, null, park: initialPark);
+      final raw = await SharedPreferences.getInstance();
+      final workers = offUiIsolateWorkerCompletions;
+      final cleanup = retainRecordingParks(raw);
+      await waits.defer({'wal:new'}, null, park: true);
+      await cleanup;
+      expect(offUiIsolateWorkerCompletions - workers, greaterThanOrEqualTo(2));
+      await raw.reload();
+      restart();
+      expect(waits.isParked('wal:new'), isTrue);
+      expect(waits.isParked('wal:old'), initialPark);
+      final key = raw.getKeys().singleWhere(isRecordingWaitsKey);
+      expect(raw.getString(key), isNot(contains(owner)));
+    });
+  }
 }

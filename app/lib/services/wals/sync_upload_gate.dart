@@ -482,21 +482,20 @@ class SyncUploadGate {
             reason: RateLimitReason.backendBusy,
           );
         }
-        if (error is SyncUploadHttpException &&
-            owner == SharedPreferencesUtil().uid &&
-            !isRecordingScopedSyncWaitReasonCode(error.reasonCode)) {
-          if (error.statusCode == 503) {
+        if (error is SyncUploadHttpException && !isRecordingScopedSyncWaitReasonCode(error.reasonCode)) {
+          if (error.statusCode == 503 && sameSession()) {
             await _recordingWaits.defer(fileKeys, error.retryAfterSeconds);
           } else if (error.statusCode == 409 && error.reasonCode == 'retain_local_audio') {
-            final holds = error.accountSyncDisabled
-                ? await _fingerprints(files, owner, conversationId, recordingSessionId)
-                : const <String, String>{};
-            if (owner == SharedPreferencesUtil().uid) {
-              if (error.accountSyncDisabled && revision == _recordingWaits.accountRevision) {
+            if (error.allowDailyRetry) {
+              if (sameSession()) await _recordingWaits.defer(fileKeys, null, park: true, allowDailyRetry: true);
+            } else {
+              if (error.accountSyncDisabled && sameSession() && revision == _recordingWaits.accountRevision) {
                 _recordingWaits.confirmAccountSync(owner, false);
               }
-              await _recordingWaits.defer(fileKeys, null,
-                  park: true, allowDailyRetry: error.allowDailyRetry, accountHolds: holds);
+              await _recordingWaits.parkRefusal(owner, fileKeys,
+                  fingerprints: error.accountSyncDisabled
+                      ? () => _fingerprints(files, owner, conversationId, recordingSessionId)
+                      : null);
             }
           }
         }

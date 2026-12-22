@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:path/path.dart' as path;
 
 /// Paces repeat custody probes for one recording. The WAL ledger owns audio and
@@ -15,7 +16,7 @@ class RecordingWaitDeferrals {
   static const _maxBaseSeconds = 24 * 60 * 60;
   static const _parkAfter = Duration(hours: 72);
   static const _parked = -1;
-  static const _prefKey = SharedPreferencesUtil.recordingWaitsKey;
+  static const _prefKey = recordingWaitsKey;
 
   final DateTime Function() _now;
   final SharedPreferencesUtil? _prefs;
@@ -114,13 +115,52 @@ class RecordingWaitDeferrals {
     return deadline != null && deadline > now && deadline - now <= _maxBaseSeconds * 1000;
   }
 
+  // While a response is in flight the next login can already be using this
+  // ledger. A late refusal belongs only to the original account.
+  RecordingWaitDeferrals _forOwner(String owner) {
+    final prefs = _prefs;
+    final target = prefs == null || owner == prefs.uid ? this : RecordingWaitDeferrals(_now, persist: true);
+    target._loadOwner(owner);
+    return target;
+  }
+
+  /// Install a permanent hold before opening any file. The gate serializes
+  /// uploads, so only this refusal can grant an exception for these new parks.
+  Future<void> parkRefusal(String owner, Set<String> keys,
+      {Future<Map<String, String>> Function()? fingerprints}) async {
+    if (keys.isEmpty) return;
+    final target = _forOwner(owner);
+    final now = _now().millisecondsSinceEpoch;
+    final added = <String>{};
+    for (final key in keys) {
+      final id = _storageKey(key);
+      if (fingerprints == null) target._accountHolds.remove(id);
+      if (target._waits[id]?.deadlineMs == _parked) continue;
+      target._daily.remove(id);
+      target._waits[id] = (deadlineMs: _parked, baseSeconds: defaultWaitSeconds, firstMs: now);
+      added.add(key);
+    }
+    target._recomputeMaxDeadline();
+    await target._save();
+    if (fingerprints == null || added.isEmpty) return;
+
+    final verified = await fingerprints();
+    if (verified.isEmpty) return;
+    // Sign-out can replace the active ledger during the file reads.
+    final latest = _forOwner(owner);
+    for (final key in added) {
+      final id = _storageKey(key);
+      final wait = latest._waits[id];
+      if (wait?.deadlineMs != _parked || wait?.firstMs != now || !verified.containsKey(key)) continue;
+      latest._accountHolds[id] = (fingerprint: verified[key]!, nextMs: 0);
+    }
+    await latest._save();
+  }
+
   /// Only a fresh refusal after 72 hours parks a file. Time spent offline
   /// alone must never strand a WAL. A group hold never parks unsent siblings.
   Future<void> defer(Set<String> keys, int? retryAfterSeconds,
-      {int? recordingWaitSeconds,
-      bool park = false,
-      bool allowDailyRetry = false,
-      Map<String, String> accountHolds = const {}}) async {
+      {int? recordingWaitSeconds, bool park = false, bool allowDailyRetry = false}) async {
     if (keys.isEmpty) return;
     _loadOwner();
     // Once every submitted file is on a daily probe, renewing the shared
@@ -137,7 +177,7 @@ class RecordingWaitDeferrals {
       final previous = _waits[id];
       if (previous != null && previous.deadlineMs == _parked) {
         final hold = _accountHolds[id];
-        if (hold == null || accountHolds.containsKey(key)) continue;
+        if (hold == null) continue;
         if (park && !allowDailyRetry) {
           // A permanent refusal revokes the exception, never the park.
           _accountHolds.remove(id);
@@ -149,9 +189,6 @@ class RecordingWaitDeferrals {
           _accountHolds[id] = (fingerprint: hold.fingerprint, nextMs: max(hold.nextMs, now + delay * 1000));
         }
         continue;
-      }
-      if (park && accountHolds[key] != null) {
-        _accountHolds[id] = (fingerprint: accountHolds[key]!, nextMs: 0);
       }
       final first = min(now, previous?.firstMs ?? now);
       final terminal = key.startsWith('wal:') && (park || now - first >= _parkAfter.inMilliseconds);
@@ -203,10 +240,10 @@ class RecordingWaitDeferrals {
 
   String _ownerKey(String owner) => '$_prefKey.${_storageKey(owner)}';
 
-  void _loadOwner() {
+  void _loadOwner([String? requestedOwner]) {
     final prefs = _prefs;
     if (prefs == null) return;
-    final owner = prefs.uid;
+    final owner = requestedOwner ?? prefs.uid;
     if (_owner == owner && _ownerSession == prefs.accountSession) return;
     _ownerSession = prefs.accountSession;
     _owner = owner;
@@ -269,7 +306,7 @@ class RecordingWaitDeferrals {
       await prefs.saveString(
         _ownerKey(owner),
         jsonEncode({
-          'owner': owner,
+          if (owner == prefs.uid) 'owner': owner else 'ownerHash': _storageKey(owner),
           if (_daily.isNotEmpty) 'daily': _daily.toList(),
           if (_accountHolds.isNotEmpty)
             'accountDisabled': {
