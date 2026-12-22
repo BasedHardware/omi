@@ -74,6 +74,21 @@ def test_ticket_is_bound_and_single_use_even_after_timeout(fleet):
     assert int(store.client.hget(gate.PREFIX + 'ledger', 'daily')) == 3000
 
 
+def test_missing_ledger_totals_rebuild_and_expired_ticket_refuses(fleet):
+    store = fleet.shared
+    client = store.client
+    ledger = gate.PREFIX + 'ledger'
+    assert not client.exists(ledger)
+    assert store.reserve('soniox', 3, 0, None, None, token='first') == vh.RESERVED
+    client.hdel(ledger, 'hourly', 'daily')
+    assert store.reserve('soniox', 2, 0, None, None, token='second') == vh.RESERVED
+    assert list(map(int, client.hmget(ledger, 'hourly', 'daily'))) == [5000, 5000]
+    client.expire(gate.ticket_key('soniox', 'first'), 0)
+    with gate.attempt('first'), pytest.raises(gate.AdmissionRefused, match='unavailable') as refused:
+        gate.before_post('soniox', 3)
+    assert str(refused.value.__cause__) == 'vendor ticket unavailable'
+
+
 def test_priority_renewal_and_funds(fleet):
     store = fleet.shared
     key = gate.policy_key('soniox')

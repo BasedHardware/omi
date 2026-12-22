@@ -68,6 +68,7 @@ MEASURED = {"STT measured": "#aab6c6", "STT cash (Mercury)": "#bfc9d6", "SaaS me
 # Cost vs revenue reads the one margin ledger (omi_finops.spend_daily via the
 # margin_daily view, SCA-5490); this is the basis its descriptions describe.
 LEDGER_BASIS = "2026-11-28.1"
+PROFIT_BASIS = "2026-12-18.1"  # the Software profit headline basis from 2026-12-19 (David Zhang)
 # Stack order: variable groups first (blue-greys, darkest at the base), then
 # fixed groups (warm neutrals). (API field, legend label, color.)
 COST_VARIABLE = [("gcpUsage", "GCP usage", "#5c6b80"), ("llm", "LLM", "#8494ab"),
@@ -84,6 +85,8 @@ COST_DETAIL = [("vertexPaygo", "Vertex/Gemini pay-go"), ("openai", "OpenAI"), ("
 # `gcpOneTimeMemo` is null until the ledger writes a gcp_one_time line.
 COST_MEMO = [("memoTotal", "Memo (not in totals)"), ("ptMemo", "Vertex PT (memo)"), ("devMemo", "Dev GCP (memo)"),
              ("modulateModelled", "Modulate model (cross-check)"), ("codingPlansMemo", "Coding plans (memo)"),
+             ("replicateMemo", "Replicate (memo)"), ("xaiMemo", "xAI (memo)"),
+             ("anthropicSeatsMemo", "Anthropic seats (memo)"),
              ("engineeringTooling", "Engineering tooling (memo)"), ("gcpOneTimeMemo", "One-time GCP (memo)")]
 GOOD_MARK, BAD_MARK = "​", "⁠"  # tone markers set by the series API
 # Cohort curve: one neutral ramp, oldest dimmest → newest brightest and thickest
@@ -160,6 +163,15 @@ def mrr_extra(panel):
     month reads as measured growth."""
     legend_right(panel)
     disconnect_after(1.5)(panel)
+
+
+def carried_from(name):
+    """The snapshot date a carried MRR day repeats, as a tooltip row only: an invisible,
+    unstacked line on its own hidden date scale, so it neither stacks nor moves the $ axis."""
+    return prop(name, ("displayName", name), ("unit", "time:YYYY-MM-DD"), ("custom.axisPlacement", "hidden"),
+                ("custom.drawStyle", "line"), ("custom.lineWidth", 0), ("custom.fillOpacity", 0),
+                ("custom.showPoints", "never"), ("custom.stacking", {"mode": "none", "group": "A"}),
+                ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": False}))
 
 
 def dashed(name, hex_):
@@ -419,11 +431,13 @@ def columns():
              [("headline", "mrr", "MRR", "currencyUSD", 1), ("headline", "arpmau", "Per user", "currencyUSD", 2),
               ("headline", "hardware", "Hardware", "currencyUSD", 0)]),
         (6, chart("MRR by plan",
-                   "Neo = legacy Unlimited (plan id unlimited), Unlimited = unlimited_v2, Pro = operator. Daily FinOps snapshots of the Stripe plan book (deduplicated by snapshot date; known gaps: an unmapped enterprise price and two JPY subscriptions). A day with no snapshot is a gap, never a line drawn across it (no book exists from 2026-10-07 to 2026-11-07). The final point is the live Stripe book, the MRR stat. Shopify plan prepay is cash and never included.",
+                   "Neo = legacy Unlimited (plan id unlimited), Unlimited = unlimited_v2, Pro = operator. Daily FinOps snapshots of the Stripe plan book (deduplicated by snapshot date; known gaps: an unmapped enterprise price and two JPY subscriptions). MRR is a stock: when a daily run failed, up to 3 missing days between two snapshots repeat the earlier book, and the tooltip names it (Carried from); a longer hole, or one the book moved more than 3% across, stays a gap (no book exists from 2026-10-07 to 2026-11-07). The final point is the live Stripe book, the MRR stat. Shopify plan prepay is cash and never included.",
                    [target("revenue", "mrr", [DATE, *[(k, n, "number") for k, n in PLAN_NAMES.items()],
-                                              ("other", "Other", "number")])],
+                                              ("other", "Other", "number"),
+                                              ("carriedFrom", "Carried from", "number")])],
                    unit="currencyUSD", stack=True, time_from="40d",
-                   overrides=[color(n, h) for n, h in PLANS.items()], extra=mrr_extra)),
+                   overrides=[*[color(n, h) for n, h in PLANS.items()], carried_from("Carried from")],
+                   extra=mrr_extra)),
         (5, chart("Shopify sales per week",
                    "Mon–Sun weeks. Net device sales (refunds restate their sale week, no tax/shipping) and Omi Unlimited plan prepay cash (reported separately, never MRR). Device units in the tooltip. The latest Hardware bar is the Hardware stat.",
                    [target("revenue", "hardware", [("date", "Week ending", "timestamp"),
@@ -532,18 +546,20 @@ def tooltip_only(name):
                 ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": False}))
 
 
-VARIABLE_MARGIN = (f"Software profit (David Zhang, 2026-12-16; basis {LEDGER_BASIS}): trial-adjusted monthly "
-                   "software profit and gross margin, 7-day settled, from omi_finops.margin_daily, which reads the one "
-                   "ledger omi_finops.spend_daily. Trial-adjusted revenue = cash revenue (revenue_day_usd, the Stripe "
-                   "plan book MRR ÷ 30.44) plus that day's trial credit (trial_credit_usd_day). Real Prod COGS = 100% "
+VARIABLE_MARGIN = (f"Software profit (Margin 50, David Zhang 2026-12-19: profit basis {PROFIT_BASIS}, goal 50% "
+                   "gross margin): trial-adjusted monthly software "
+                   "profit and gross margin, 7-day settled, from omi_finops.margin_daily over the one ledger "
+                   "omi_finops.spend_daily. Trial-adjusted revenue = cash MRR ÷ 30.44 plus organic trial credit plus "
+                   "recognized prepaid terms. Real Prod COGS = 100% "
                    "net prod GCP excluding prepaid Vertex provisioned throughput (PT) and one-time GCP drills, plus AI, "
                    "STT, Pinecone and Stripe fees, non-GCP infra, Product SaaS (saas_product_runtime: "
                    "Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog "
                    "(saas_posthog). Other SaaS stays memo: engineering tooling, coding plans, company-overhead and "
                    "one-time SaaS. Profit / mo = (trial-adjusted revenue − Real Prod COGS) × 30.44 over the trailing 7 "
                    "settled days. Gross margin = 100 × (1 − Real Prod COGS / trial-adjusted revenue) over the same 7 "
-                   "days. The 7-day median of each, and the paid-user cash-MRR variable margin, ride in the API "
-                   "(variableMargin profitMedianPerMonth, grossMarginMedianPct, marginPct; variableMarginStatus). "
+                   "days, as margin_daily computes them. A day without those 7-day figures shows — (unavailable), "
+                   "never another basis. The paid-user cash-MRR variable margin rides in the API "
+                   "(variableMargin marginPct; variableMarginStatus). "
                    "Two 7-day numbers sit side by side. Both are always the latest usable ledger day's 7-day figure. "
                    "A day is usable when it is on the current basis, complete, its cost stack reconciles with "
                    "margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. "
@@ -654,13 +670,14 @@ def margin_source_line():
     return panel
 
 
-def cost_tooltip_detail(name):
+def cost_tooltip_detail(name, *, cents=False):
     """Keep provider values hoverable without stacking them a second time.
 
     Grafana removes viz-hidden fields from its tooltip. An invisible unstacked
     line retains the field, on the same dollar scale, with no visible marks.
     """
-    return prop(name, ("custom.drawStyle", "line"), ("custom.lineWidth", 0),
+    return prop(name, *([("decimals", 2)] if cents else []),
+                ("custom.drawStyle", "line"), ("custom.lineWidth", 0),
                 ("custom.fillOpacity", 0), ("custom.showPoints", "never"),
                 ("custom.stacking", {"mode": "none", "group": "A"}),
                 ("custom.hideFrom", {"legend": True, "tooltip": False, "viz": False}))
@@ -733,7 +750,8 @@ COST_ORDER = ["date", "GCP", "LLM", "STT", "STT actual", "STT est/model", "Fees 
               "Stripe fees (subs)", "Pinecone", "STT measured", "STT cash (Mercury)", "Modulate modelled",
               "STT est.", "SaaS measured (Mercury)", "SaaS est.", "Trial-adj. revenue", "Cash revenue", "Revenue",
               "Memo (not in totals)",
-              "Vertex PT (memo)", "Dev GCP (memo)", "Coding plans (memo)", "Engineering tooling (memo)",
+              "Vertex PT (memo)", "Dev GCP (memo)", "Coding plans (memo)", "Replicate (memo)",
+              "xAI (memo)", "Anthropic seats (memo)", "Engineering tooling (memo)",
               "One-time GCP (memo)", "Modulate model (cross-check)", "One-time excluded", "Real prod COGS",
               "All-in total"]
 # Infinity's backend JSONata (Grafana 13.1.3, Infinity 4.1.1) reports an empty
@@ -755,6 +773,7 @@ _LEDGER_FIELDS = (
     '"vertexPaygo": vertexPaygo, "openai": openai, "anthropic": anthropic, "soniox": soniox, '
     '"modulate": modulate, "stripeSubscription": stripeSubscription, "pinecone": pinecone, '
     '"memoTotal": memoTotal, "ptMemo": ptMemo, "devMemo": devMemo, "modulateModelled": modulateModelled, '
+    '"replicateMemo": replicateMemo, "xaiMemo": xaiMemo, "anthropicSeatsMemo": anthropicSeatsMemo, '
     '"codingPlansMemo": codingPlansMemo, "engineeringTooling": engineeringTooling, '
     '"gcpOneTimeMemo": gcpOneTimeMemo, "realProdCogs": realProdCogs, "total": total}'
 )
@@ -800,10 +819,10 @@ LEDGER_COST = ("Bars: Real Prod COGS of each settled ledger day, stacked as GCP 
                "its flags, never dropped; a SaaS line the ledger still flags into all-in stacks as Other fixed, never "
                "as infra, except Product SaaS and PostHog, which stack in their own group. A day whose all-in stack does not "
                "add up to margin_daily's totals within $0.01 is a gap. Violet line: trial-adjusted revenue = "
-               "margin_daily cash revenue (MRR ÷ 30.44) plus trial credit. The gap between that line and the stack is "
-               "the daily software profit behind Sw profit/mo. Cash revenue, vendor detail, the memo lines (PT, dev "
-               "GCP, coding plans, engineering tooling, one-time GCP) and the cross-check are in the tooltip only. "
-               "An empty day is a gap: old method, incomplete, unreconciled, or no 7-day margin yet (a day in its "
+               "margin_daily cash revenue (MRR ÷ 30.44) plus trial credit; profit basis "
+               f"{PROFIT_BASIS} (Sw profit/mo) also adds organic trial credit and recognized prepaid terms. Cash revenue, vendor detail, the memo lines (PT, dev "
+               "GCP, coding plans, Replicate, xAI, Anthropic seats, engineering tooling, one-time GCP) and the cross-check are in the tooltip only. "
+               "An empty day is a gap: unavailable (not on the current ledger basis), incomplete, unreconciled, or no 7-day margin yet (a day in its "
                "window is missing). This is the same usable-day rule as the Software profit tile, so the chart and "
                "the tile never disagree about a day. When the ledger cannot be read or margin_daily returns no rows, "
                "the chart is empty and the tile says Ledger unavailable. ")
@@ -830,7 +849,8 @@ def cost_vs_revenue():
     ] + [
         o for o in [variable_line(), line("Trial-adj. revenue", REVENUE, 3),
                     cost_tooltip_detail("Cash revenue"), hidden("Real prod COGS"),
-                    *[cost_tooltip_detail(n) for _, n in COST_DETAIL + COST_MEMO]]
+                    *[cost_tooltip_detail(n) for _, n in COST_DETAIL],
+                    *[cost_tooltip_detail(n, cents=True) for _, n in COST_MEMO]]
         if o["matcher"]["options"] not in legacy_names]
     # Organize does not order fields across two frames; merging first leaves
     # one frame (the inactive target has no fields), and the legacy render is
@@ -848,8 +868,9 @@ def cost_vs_revenue():
 # ledger-only `costSource` frame and the pre-ledger text, verbatim, otherwise.
 # The legacy API payload is unchanged (it never carries `costSource`).
 HEALTH_ALL_IN_DAY = ("Sw profit/mo: the newest usable ledger day's 7-day settled trial-adjusted monthly "
-                     "software profit (trial-adjusted revenue minus Real Prod COGS, including Product SaaS and PostHog, "
-                     "excluding prepaid Vertex PT and one-time GCP, × 30.44). Green when positive or improving, red "
+                     f"software profit on the headline profit basis ({PROFIT_BASIS} from 2026-12-19: cash MRR plus "
+                     "organic trial credit plus recognized prepaid terms, minus Real Prod COGS, including Product SaaS "
+                     "and PostHog, excluding prepaid Vertex PT and one-time GCP, × 30.44). Green when positive or improving, red "
                      "when negative or worsening; change vs the prior usable day, relative %. No absolute cap is "
                      "printed on the wall. ")
 LEGACY_HEALTH_ALL_IN_DAY = ("All-in/day: the settled day D−2, every line of the all-in stack above (it excludes the "

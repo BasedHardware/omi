@@ -170,14 +170,24 @@ def _recovery_wait_key(device: str, target: str, content_id: str) -> str:
     return 'sync:record_recovery_wait:v1:' + hashlib.sha256(scope.encode()).hexdigest()
 
 
-def remember_recovery_waits(device: str, target: str, content_ids: list[str], seen_at: int) -> None:
+def remember_recovery_waits(
+    device: str, target: str, content_ids: list[str], seen_at: int, *, read_first: bool = False
+) -> int | None:
+    """When deciding expiry, require a bounded first observation for every file in the bundle."""
     try:
         with _marker_client().pipeline(transaction=False) as pipe:
             for content_id in content_ids:
                 pipe.set(
                     _recovery_wait_key(device, target, content_id), seen_at, ex=_RECOVERY_EVIDENCE_SECONDS, nx=True
                 )
-            pipe.execute()
+            if read_first:
+                for content_id in content_ids:
+                    pipe.get(_recovery_wait_key(device, target, content_id))
+            results = pipe.execute()
+            if read_first:
+                waits = [int(value) for value in results[len(content_ids) :]]
+                if waits and all(0 < value <= seen_at for value in waits):
+                    return min(waits)
     except Exception:
         record_fallback(
             component='sync_dispatch',
@@ -186,6 +196,8 @@ def remember_recovery_waits(device: str, target: str, content_ids: list[str], se
             reason='unavailable',
             outcome='degraded',
         )
+
+    return None
 
 
 def first_recovery_wait(device: str, target: str, content_id: str) -> int | None:

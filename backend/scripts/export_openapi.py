@@ -80,6 +80,7 @@ APP_CLIENT_PREFIXES = (
     '/v1/dev',
     '/v1/dream/runs',
     '/v1/episodes',
+    '/v1/experiments',
     '/v1/fair-use',
     '/v1/flags',
     '/v1/frame-requests',

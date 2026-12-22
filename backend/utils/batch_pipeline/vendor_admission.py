@@ -96,11 +96,11 @@ local budget = math.min(100000000, tonumber(redis.call('HGET', policy, 'daily_mi
 if not rate or rate <= 0 or cost <= 0 or budget <= 0 then return 0 end
 local charge = math.ceil(cost * rate / 3600)
 local minute = math.floor(now/60)
-local hourly, daily = 0, 0
-if tonumber(redis.call('HGET', ledger, 'minute')) == minute then
-    hourly = tonumber(redis.call('HGET', ledger, 'hourly'))
-    daily = tonumber(redis.call('HGET', ledger, 'daily'))
-else
+local cached = redis.call('HMGET', ledger, 'minute', 'hourly', 'daily')
+local hourly, daily = tonumber(cached[2] or ''), tonumber(cached[3] or '')
+if tonumber(cached[1] or '') ~= minute or not hourly or not daily then
+    -- Rebuild incomplete totals from the retained buckets, never assume zero spend.
+    hourly, daily = 0, 0
     local entries = redis.call('HGETALL', ledger)
     for i = 1, #entries, 2 do
         local bucket = tonumber(entries[i])
@@ -126,7 +126,7 @@ if redis.call('HGET', KEYS[1], 'epoch') ~= ARGV[1]
     or tonumber(redis.call('HGET', KEYS[1], 'until')) <= now
     or tonumber(redis.call('HGET', KEYS[1], 'slots')) <= 0
     or redis.call('EXISTS', KEYS[1] .. ':funds') == 1 then return 0 end
-local cost = tonumber(redis.call('GET', KEYS[2]))
+local cost = tonumber(redis.call('GET', KEYS[2]) or '')
 if not cost or cost < tonumber(ARGV[2]) then return 0 end
 redis.call('SET', KEYS[2], '0', 'EX', 90000)
 return 1
@@ -200,7 +200,7 @@ def feedback(client, service, *, funds=False, pushback=False):
             """
             local minute = math.floor(redis.call('TIME')[1]/60)
             if redis.call('HGET', KEYS[1], 'epoch') == ARGV[1]
-                and tonumber(redis.call('HGET', KEYS[1], 'last_cut')) ~= minute then
+                and tonumber(redis.call('HGET', KEYS[1], 'last_cut') or '') ~= minute then
                 local slots = tonumber(redis.call('HGET', KEYS[1], 'slots'))
                 redis.call('HSET', KEYS[1], 'slots', math.floor(slots/2), 'direction', 0, 'last_cut', minute)
             end

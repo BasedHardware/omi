@@ -108,12 +108,16 @@ final class LocalTranscriptionService: @unchecked Sendable {
   /// still running across a finishConversation rotation) would be appended past the snapshot and
   /// silently dropped.
   private var acceptingAudio = true
+  private var canPump: Bool { lock.withLock { acceptingAudio } }
   private var emittedSamples = 0
   private var captureTimeline = CaptureAudioTimeline()
   /// RMS of each recently appended capture frame, guarded by `lock`; the room's background level.
   private var recentFrameRMS: [Float] = []
 
+  private var modelLoadTask: Task<Void, Never>?
   private var pumpTask: Task<Void, Never>?
+  private var finalDrain: Task<Void, Never>?
+  @MainActor private var retiredSegments: [TranscriptionService.BackendSegment]?
 
   init(
     language: STTLanguageCapability.Selection = .english, isUser: Bool = true,
@@ -127,6 +131,12 @@ final class LocalTranscriptionService: @unchecked Sendable {
     self.onSegments = onSegments
   }
 
+  #if DEBUG
+    func installTranscriberForTesting(_ transcriber: @escaping WindowTranscriber) {
+      lock.withLock { transcribeWindow = transcriber }
+    }
+  #endif
+
   /// Begin loading the model (async) and start the periodic flush loop.
   /// `onModelLoadFailed` fires once if the model can't load, so the caller can fall back
   /// to cloud transcription instead of recording into a void.
@@ -134,7 +144,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
     self.onSegments = onSegments
     self.onModelLoadFailed = onModelLoadFailed
 
-    Task { [weak self] in
+    modelLoadTask = Task { [weak self] in
       guard let self else { return }
       if self.lock.withLock({ self.transcribeWindow != nil }) { return }
       do {
@@ -174,13 +184,15 @@ final class LocalTranscriptionService: @unchecked Sendable {
       } catch {
         logError("LocalTranscriptionService: model load failed", error: error)
         if self.onModelLoadFailed != nil {
-          await MainActor.run { self.onModelLoadFailed?() }
+          await MainActor.run {
+            if self.retiredSegments == nil { self.onModelLoadFailed?() }
+          }
         }
       }
     }
 
     pumpTask = Task { [weak self] in
-      while !Task.isCancelled {
+      while !Task.isCancelled && self?.canPump == true {
         // 0.5 s, not 1 s: with pause-closed windows the tick is now the floor on how
         // soon a finished utterance can be transcribed, not just a poll for a full window.
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -224,43 +236,58 @@ final class LocalTranscriptionService: @unchecked Sendable {
     }
   }
 
-  /// Fire-and-forget stop. Prefer `await finish()` whenever the session lifecycle allows it —
-  /// `finish()` guarantees the final tail is persisted before the caller rotates/clears the
-  /// session. `stop()` only drains on a detached Task, so a caller that mutates session state
-  /// right after (e.g. the 4-hour restart path) can still race; it exists for teardown sites
-  /// that don't have an async context.
-  func stop() {
-    pumpTask?.cancel()
-    pumpTask = nil
-    lock.withLock { acceptingAudio = false }
-    // Strong `self` (not weak): the caller (AppState) nils its reference immediately after
-    // stop(), so a weak capture could deallocate the service before the final tail is
-    // transcribed. The strong reference keeps it alive until drainAll() finishes.
-    Task { await self.drainAll() }
-  }
-
-  /// Awaitable flush. Cancels the pump and transcribes ALL remaining audio, delivering the
-  /// final segments (synchronously on the main actor) before returning. Callers must `await`
-  /// this before clearing/rotating the session so the last words persist to the right
-  /// conversation instead of racing the async drain.
-  func finish() async {
-    pumpTask?.cancel()
-    pumpTask = nil
-    // Stop buffering new audio first so final draining sees the complete buffer —
-    // capture can still be running (finishConversation rotation) and would otherwise append
-    // past the drain snapshot.
-    lock.withLock { acceptingAudio = false }
-    await drainAll()
-  }
-
-  /// Flush every remaining buffered sample (called on stop). Waits out any in-flight window
-  /// flush first, then transcribes the sub-window tail so the last words aren't dropped.
-  private func drainAll() async {
-    for _ in 0..<50 {
-      let busy = lock.withLock { isFlushing }
-      if !busy { break }
-      try? await Task.sleep(nanoseconds: 100_000_000)
+  /// Switch the destination synchronously, including for an already decoding window.
+  /// Let the pump exit without cancelling its decoder at a capture boundary.
+  @MainActor
+  func retireForStop(
+    waitForModel: Bool, recheckAfter mic: Task<[TranscriptionService.BackendSegment], Never>? = nil
+  ) -> Task<[TranscriptionService.BackendSegment], Never> {
+    retiredSegments = []
+    let draining = beginFinalDrain()
+    return Task {
+      await draining.value
+      // Sleep alone waits for a model that was still loading at stop.
+      if waitForModel {
+        await modelLoadTask?.value
+        await drainAll()
+      } else if let mic {
+        // On ordinary Stop the system model may become ready while the mic drains.
+        // Only unconsumed samples remain. Never wait for a model download here.
+        _ = await mic.value
+        await drainAll()
+      }
+      return retiredSegments ?? []
     }
+  }
+
+  /// Fire-and-forget teardown for callers without an async context.
+  func stop() {
+    _ = beginFinalDrain()
+  }
+
+  func finish() async {
+    await beginFinalDrain().value
+  }
+
+  /// Rotation and sleep may overlap. Join the same drain, including its live
+  /// pump callback, instead of guessing when recognition will have finished.
+  private func beginFinalDrain() -> Task<Void, Never> {
+    lock.withLock {
+      if let finalDrain { return finalDrain }
+      acceptingAudio = false
+      let pump = pumpTask
+      pumpTask = nil
+      if !isFlushing { pump?.cancel() }
+      let task = Task {
+        await pump?.value
+        await self.drainAll()
+      }
+      finalDrain = task
+      return task
+    }
+  }
+
+  private func drainAll() async {
     // A capture gap can split the buffered tail into several windows. A filtered window
     // still consumes audio; keep going until no further window can be taken.
     while await drain(force: true) {}
@@ -271,6 +298,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
   private func drain(force: Bool) async -> Bool {
     guard
       let snapshot = lock.withLock({
+        guard force || acceptingAudio else { return nil as DrainSnapshot? }
         guard let transcribe = transcribeWindow, !isFlushing else { return nil as DrainSnapshot? }
         // Drop silence sitting ahead of the first speech, advancing the cursor over it so
         // absolute timestamps stay exact. Otherwise quiet counts against the 10 s cap and
@@ -361,7 +389,13 @@ final class LocalTranscriptionService: @unchecked Sendable {
       // segment is persisted (to the current session) before the caller rotates state.
       if self.onSegments != nil {
         let segs = [segment]
-        await MainActor.run { self.onSegments?(segs) }
+        await MainActor.run {
+          if self.retiredSegments != nil {
+            self.retiredSegments?.append(contentsOf: segs)
+          } else {
+            self.onSegments?(segs)
+          }
+        }
       }
       log(
         String(

@@ -70,6 +70,7 @@ class PlayBillingError(Exception):
         self.http_status = http_status
         self.code = code
         self.message = message
+        self.restore_hint = False
 
 
 # Back-compat names: the client lives in the light utils.play_publisher module.
@@ -549,6 +550,34 @@ def _settle(uid: str, token_hash: str, state: PlayState, token: str, publisher: 
     return 'revoked' if _revoke(uid, token_hash) else 'inactive'
 
 
+def _ownership_refusal(state: PlayState, token: str, uid: str, now: int) -> PlayBillingError:
+    """Keep the original refusal even if optional evidence is unavailable or conflicting."""
+    error = PlayBillingError(*_OWNED_ELSEWHERE)
+    if not config.restore_hint_enabled() or not state.has_access(now):
+        return error
+    try:
+        current = play_db.get_purchase(play_db.token_key(token)) or {}
+        if not paid_after_refund(state, refunded_through(current)):
+            return error
+        linked = (play_db.get_purchase(play_db.token_key(state.linked_token)) or {}) if state.linked_token else {}
+        owners = {row['uid'] for row in (current, linked) if row.get('uid')}
+        account = state.obfuscated_account_id
+        if account:
+            if len(account) != 64 or any(c not in '0123456789abcdef' for c in account):
+                return error
+            mapped = play_db.account_uid(account)
+            if mapped:
+                owners.add(mapped)
+            if hmac.compare_digest(account, obfuscated_account_id(uid)):
+                return error
+            if any(not hmac.compare_digest(account, obfuscated_account_id(owner)) for owner in owners):
+                return error
+        error.restore_hint = uid not in owners and len(owners) <= 1 and bool(account or owners)
+    except Exception:
+        logger.warning('Play restore ownership evidence unavailable')
+    return error
+
+
 def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: Optional[PublisherClient] = None):
     """Validate a client-reported purchase, bind it to ``uid`` and grant Omi Pro when Google says it is paid."""
     publisher = publisher or get_publisher()
@@ -568,18 +597,18 @@ def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: O
     if state.obfuscated_account_id and not hmac.compare_digest(
         state.obfuscated_account_id.encode(), expected_account.encode()
     ):
-        raise PlayBillingError(*_OWNED_ELSEWHERE)
+        raise _ownership_refusal(state, purchase_token, uid, now)
     if account_deletion_blocks_user_work(uid):
         raise PlayBillingError(409, 'account_deletion_pending', 'This account is being deleted.')
 
     token_hash = play_db.token_key(purchase_token)
     existing = play_db.get_purchase(token_hash) or {}
     if existing.get('uid') and existing['uid'] != uid:
-        raise PlayBillingError(*_OWNED_ELSEWHERE)
+        raise _ownership_refusal(state, purchase_token, uid, now)
     if state.linked_token:
         linked = play_db.get_purchase(play_db.token_key(state.linked_token))
         if linked and linked.get('uid') and linked['uid'] != uid:
-            raise PlayBillingError(*_OWNED_ELSEWHERE)
+            raise _ownership_refusal(state, purchase_token, uid, now)
     through = refunded_through(existing)
     if not paid_after_refund(state, through):
         raise PlayBillingError(*_REFUNDED)
@@ -592,7 +621,7 @@ def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: O
     play_db.mark_play_history(uid)
     owner = play_db.bind_purchase(token_hash, uid, _record(state, purchase_token, now, revoked_through=through))
     if owner != uid:
-        raise PlayBillingError(*_OWNED_ELSEWHERE)
+        raise _ownership_refusal(state, purchase_token, uid, now)
     outcome = _settle(uid, token_hash, state, purchase_token, publisher, fresh=fresh)
     if outcome == 'active':
         return VerifyResult('active', play_subscription(replace(state, acknowledged=True), now))

@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -92,3 +93,35 @@ def test_python_admission_counts_by_reason(receipt, outcome):
     before = counter._value.get()
     assert go_engine.attempt_python_admission(lambda store: receipt, object(), reason='coalesced') == receipt
     assert counter._value.get() == before + 1
+
+
+@pytest.mark.parametrize('cause', ['readiness', 'transport', 'grant_expired', 'account_policy'])
+def test_refusal_cause_from_handoff_gate(monkeypatch, cause):
+    from database import batch_engine_pin as pins
+    from utils.batch_pipeline import go_session
+
+    monkeypatch.setattr(pins, 'session_cohort_contains', lambda uid: cause != 'grant_expired')
+    monkeypatch.setattr(pins, 'session_log_configured', lambda: cause != 'transport')
+    monkeypatch.setattr(pins, 'step0_session_cohort_contains', lambda uid: False)
+    monkeypatch.setattr(go_session, '_call', lambda *a: None)
+    with pytest.raises(pins.GoCohortRefused) as error:
+        if cause == 'readiness':
+            go_session.require_ready_transport('synthetic-owner')
+        else:
+            pins.require_go_cohort('synthetic-owner', {'private_cloud_sync_enabled': False})
+    assert error.value.cause.value == cause
+
+
+def test_only_python_ok_other_has_a_closed_refusal_label():
+    cause = batch_rollout.RefusalCause.READINESS
+    assert batch_rollout.python_intake('ok', 'other', cast(Any, 'sensitive')) is batch_rollout.python_intake(
+        'ok', 'other'
+    )
+    assert batch_rollout.python_intake('error', 'other', cause) is batch_rollout.python_intake('error', 'other')
+    assert batch_rollout.python_intake('ok', 'cohort', cause) is batch_rollout.python_intake('ok', 'cohort')
+    for metric in batch_rollout.INTAKE.collect():
+        for sample in metric.samples:
+            labels = sample.labels
+            if labels['refusal_cause']:
+                assert labels['refusal_cause'] in {value.value for value in batch_rollout.RefusalCause}
+                assert (labels['engine'], labels['outcome'], labels['reason']) == ('python', 'ok', 'other')

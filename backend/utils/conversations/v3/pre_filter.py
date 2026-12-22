@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -46,6 +47,14 @@ ISLAND_LATIN_SHARE = 0.9
 # Languages written in an unspaced script (word_floor): their cards keep sparse script segments.
 UNSPACED_LANGUAGES = frozenset({'zh', 'ja', 'ko', 'th', 'yue', 'cmn', 'wuu'})
 MANUAL_LABEL_SOURCES = frozenset({'manual', 'carried'})
+# ``hallucination_loop``: some clause is said this often, and repeated clauses hold this share of the words. A run of
+# one unspaced-script character (フフフフ), noise on a spaced-language card, lowers the share.
+HALLUCINATION_MIN_COPIES = 3
+HALLUCINATION_SHARE = 0.6
+HALLUCINATION_NOISE_SHARE = 0.4
+# ``transit_announcements``: this many different announcement phrases, in sentences holding this share of the words.
+TRANSIT_MIN_CUES = 3
+TRANSIT_SHARE = 0.5
 
 _CLAUSES = re.compile(r'[^.!?。！？,，;；]+[.!?。！？,，;；]*')
 _CLAUSE_MARK = re.compile(r'[.!?。！？,，;；]')  # the clause rule's own marks (an enumeration 、 is not one)
@@ -54,6 +63,23 @@ _SCRIPT = regex.compile(r'(?V1)[\p{L}&&[\p{scx=Han}\p{scx=Hiragana}\p{scx=Kataka
 _LATIN = regex.compile(r'\p{scx=Latin}')
 _LETTER = regex.compile(r'\p{L}')
 _ASCII_LETTER = re.compile(r'[A-Za-z]')
+_SCRIPT_NOISE = regex.compile(r'([\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Thai}])\1{3,}')
+_SENTENCES = re.compile(r'[^.!?\n]+')
+_TRANSIT_CUES = tuple(
+    re.compile(cue)
+    for cue in (
+        r'\bstand clear of the closing doors?\b',
+        r'\bthis is an? .{0,60}\b(?:bound|local|express)\b.{0,20}\btrain\b',
+        r'\b(?:the )?next (?:stop|station) (?:is|will be)\b',
+        r'\b(?:stand|step|stay) (?:back|away|behind)\b.{0,30}\bplatform\b',
+        r'\btransfers? (?:is|are) available\b',
+        r'\b(?:let|allow) (?:the )?(?:passengers|customers|riders)\b.{0,20}\b(?:exit|off)\b',
+        r'\b(?:keep|take) (?:all )?(?:of )?your (?:personal )?belongings\b',
+        r'\bif you see something\b',
+        r'\btrains? (?:is|are|will) not (?:be )?stop(?:ping)?\b',
+        r'\b(?:airline|airport) terminals\b',
+    )
+)
 
 
 def script_split(text: str) -> tuple[int, str]:
@@ -168,6 +194,67 @@ def positively_not_owner(segment: Any, is_owner: Callable[[Any], bool], owner_co
     status = segment_field(segment, 'speaker_identity_status')
     label = str(getattr(status, 'value', status))
     return label in NON_OWNER_STATUSES or (owner_compared and label == 'no_match')
+
+
+def unowned(segments: Sequence[Any]) -> bool:
+    """No segment is the wearer's, hand labelled or matched to a known person. Speaker resolution may have abstained,
+    so this alone never makes speech junk."""
+    return not any(
+        default_is_owner(segment)
+        or segment_field(segment, 'speaker_label_source') in MANUAL_LABEL_SOURCES
+        or segment_field(segment, 'person_id')
+        for segment in segments
+    )
+
+
+def _one_voice(segments: Sequence[Any]) -> bool:
+    """The final diarization pass (``final:`` scope) gave every segment the same speaker. A missing number, a default
+    ``SPEAKER_00`` or a provider without diarization proves nothing about how many people spoke."""
+    # Batch gaps inherit the final scope and parse as speaker zero despite having no diarization match.
+    if any(
+        segment_field(s, 'speaker_match_source') == 'batch_abstention'
+        or str(segment_field(s, 'speaker') or '').startswith('BATCH_UNASSIGNED_')
+        for s in segments
+    ):
+        return False
+    voices = {(segment_field(s, 'speaker_id_scope'), segment_field(s, 'speaker_id')) for s in segments}
+    scope, speaker = next(iter(voices), (None, None))
+    return len(voices) == 1 and str(scope or '').startswith('final:') and isinstance(speaker, int) and speaker >= 0
+
+
+def hallucination_loop(segments: Sequence[Any], language: Any) -> bool:
+    """One diarized ``unowned`` voice on a spaced-language card that mostly says the same clauses again, in any order: what a
+    recognizer writes over near-silence. ``collapse_segments`` keeps such text, because its copies are not in a row
+    or its speaker is unresolved. A card in an unspaced script, ``multi`` or without a language never qualifies."""
+    base = str(language or '').lower().replace('_', '-').split('-')[0]
+    if base in {'', 'multi', *UNSPACED_LANGUAGES} or not unowned(segments) or not _one_voice(segments):
+        return False
+    text = ' '.join(str(segment_field(segment, 'text', '') or '') for segment in segments)
+    clauses = [(key, text_word_count(key)) for clause in _CLAUSES.findall(text) if (key := normalize(clause))]
+    copies = Counter(key for key, words in clauses if words >= REPEAT_MIN_WORDS)
+    if max(copies.values(), default=0) < HALLUCINATION_MIN_COPIES:
+        return False
+    repeated = sum(words for key, words in clauses if copies[key] > 1)
+    share = HALLUCINATION_NOISE_SHARE if _SCRIPT_NOISE.search(text) else HALLUCINATION_SHARE
+    return repeated >= share * sum(words for _, words in clauses)
+
+
+def transit_announcements(segments: Sequence[Any]) -> bool:
+    """``unowned`` speech that is mostly train and station announcements. Riders talking over a few announcements
+    hold most of the words, so their card stays."""
+    if not segments or not unowned(segments):
+        return False
+    cues: set[int] = set()
+    announced = total = 0
+    for segment in segments:
+        for sentence in _SENTENCES.findall(str(segment_field(segment, 'text', '') or '')):
+            words = text_word_count(sentence)
+            total += words
+            key = normalize(sentence)
+            if found := {index for index, cue in enumerate(_TRANSIT_CUES) if cue.search(key)}:
+                cues |= found
+                announced += words
+    return len(cues) >= TRANSIT_MIN_CUES and announced >= TRANSIT_SHARE * total
 
 
 def _script_islands(

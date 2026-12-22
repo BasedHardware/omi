@@ -65,7 +65,7 @@ def install(monkeypatch):
         monkeypatch.setattr(merge, 'owner_storage_write_gate', lambda uid, bucket=None: nullcontext())
         monkeypatch.setattr(merge.conversations_db, 'create_audio_files_from_chunks', lambda uid, cid: ['audio'])
         sleeps = []
-        monkeypatch.setattr(merge.time, 'sleep', sleeps.append)
+        monkeypatch.setattr(merge, 'time', SimpleNamespace(sleep=sleeps.append))
 
         def list_chunks(uid, cid, **kwargs):
             assert kwargs == {'require_archive': True, 'source_identity': True}

@@ -56,7 +56,7 @@ def test_settlement_keeps_the_original_revision_and_handles_out_of_order_writes(
             '1',
         )
 
-    write('end', 'old', end, 'oldrevision', 'ended', 'capture1')
+    write('end', 'lep1-old', end, 'oldrevision', 'ended', 'capture1')
     write('start', 'new', end + 1, 'newrevision', '', 'capture1')
     write('start', 'new2', end + 120_000, 'newrevision', '', 'capture2')
     write('end', 'old2', end, 'oldrevision', 'planned_drain', 'capture2')
@@ -68,7 +68,13 @@ def test_settlement_keeps_the_original_revision_and_handles_out_of_order_writes(
         _, *rows = redis.eval(accounting._SETTLE, 2, 'pending', 'revisions', 'a:newrevision', 'ends:', 500)
         assert {identity: dict(zip(values[::2], values[1::2])) for identity, values in rows} == {
             'a:newrevision': {},
-            'a:oldrevision': {'reconnected': '1', 'planned_reconnected': '1', 'ended': '1', 'unclassified': '1'},
+            'a:oldrevision': {
+                'reconnected': '1',
+                'lep1_reconnected': '1',
+                'planned_reconnected': '1',
+                'ended': '1',
+                'unclassified': '1',
+            },
         }
 
 

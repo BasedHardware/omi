@@ -109,6 +109,7 @@ from utils.webhooks import (
 )
 from utils.other.storage import AudioChunkContentConflict, upload_audio_chunks_batch
 from utils.other.live_privacy_socket import SocketLease
+from utils.other.audio_frame_table import monotonic_frame_start
 from utils.other.audio_outbox import AudioReceipt, AudioProjection, commit_pcm_window, read_pcm
 from utils.other.audio_outbox_metrics import BACKPRESSURE, record_failure, record_would_drop
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind
@@ -1946,6 +1947,7 @@ async def _run_websocket_util_trigger(
                             dispatch_generation=(dispatch_generation if isinstance(dispatch_generation, int) else None),
                             client_kind=resolved_client_kind,
                             finalization_result_protocol=finalization_result_protocol,
+                            background_rollover=res.get('background_rollover') is True,
                         ),
                         name=f'pusher_finalization:{uid}:{conversation_id}',
                     )
@@ -2072,6 +2074,18 @@ async def _run_websocket_util_trigger(
                         with observe_work('record_begin'):
                             await record_barrier.begin_recording(current_conversation_id)
                             await record_barrier.renew_recording(current_conversation_id)
+                    previous_frame = durable_window_frames[-1] if durable_window_frames else None
+                    previous_frame_end = (
+                        previous_frame['start'] + previous_frame['samples'] / sample_rate
+                        if previous_frame is not None
+                        else None
+                    )
+                    buffer_start_timestamp = monotonic_frame_start(buffer_start_timestamp, previous_frame_end)
+                    if previous_frame_end is not None:
+                        # validate_frames requires the gap marker to match the
+                        # retained frame positions on every path, including
+                        # legacy arrival-estimate windows.
+                        run_gap_before = abs(buffer_start_timestamp - previous_frame_end) > 0.002
                     if private_cloud_chunk_start_time is None:
                         # Use timestamp from first buffer of this 5-second chunk
                         private_cloud_chunk_start_time = buffer_start_timestamp

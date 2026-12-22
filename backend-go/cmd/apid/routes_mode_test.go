@@ -16,8 +16,8 @@ import (
 
 // The units the prod canary may load read-only (deploy/apid/templates/apid.yaml).
 var readOnlyUnits = []string{"action-items", "appscatalog", "chat-sessions", "conversations", "desktop", "edge",
-	"entitlements", "folders", "goals", "insights", "memories", "review", "screen-frames", "staged-tasks",
-	"telemetry", "updates", "user-content", "users"}
+	"entitlements", "folders", "goals", "insights", "mcp-hosted", "memories", "review", "screen-frames", "staged-tasks",
+	"synchttp-held-manifest", "telemetry", "updates", "user-content", "users"}
 
 const w1File = "../../deploy/apid/routes/w1.txt"
 

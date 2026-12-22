@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import TextIO
 from unittest.mock import Mock, patch
 
+import yaml
+
 import preflight_runner
 from pr_metadata import (
     TransientPRMetadataError,
@@ -42,6 +44,77 @@ from pr_preflight import (
 SCRIPT_DIR = Path(__file__).resolve().parent
 RUNNER = SCRIPT_DIR / "preflight_runner.py"
 REPO_ROOT = SCRIPT_DIR.parents[1]
+PR_METADATA_RECOVERY_DEADLINE_SECONDS = 480
+
+
+def pr_metadata_checkout_recovery_gaps(text: str) -> list[str]:
+    """Reasons the PR Metadata full-history checkout can red a clean commit during an outage."""
+    gaps: list[str] = []
+    document = yaml.safe_load(text)
+    jobs = document.get("jobs", {}) if isinstance(document, dict) else {}
+    job = jobs.get("metadata-preflight")
+    if not isinstance(job, dict):
+        return ["pr-metadata has no metadata-preflight job"]
+    ceiling = job.get("timeout-minutes")
+    if not isinstance(ceiling, int) or ceiling < 30:
+        gaps.append("metadata-preflight job ceiling cannot admit checkout, recovery and work")
+    steps = job.get("steps", [])
+    checkouts = [
+        index
+        for index, step in enumerate(steps)
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+    if len(checkouts) != 1:
+        return gaps + ["metadata-preflight must have exactly one checkout"]
+    index = checkouts[0]
+    checkout = steps[index]
+    options = checkout.get("with", {})
+    if str(options.get("fetch-depth")) != "0":
+        gaps.append("checkout no longer fetches the full history the merge-base diff needs")
+    if checkout.get("id") != "checkout":
+        gaps.append("checkout has no id for the recovery to test")
+    if checkout.get("continue-on-error") is not True:
+        gaps.append("checkout aborts the job before the recovery can run")
+    if checkout.get("timeout-minutes") != 10:
+        gaps.append("checkout lacks the bounded 10-minute ceiling")
+    recovery = steps[index + 1] if index + 1 < len(steps) else {}
+    if not isinstance(recovery, dict) or recovery.get("name") != "Recover checkout after a truncated fetch":
+        return gaps + ["checkout is not followed by a recovery step"]
+    if recovery.get("if") != "steps.checkout.outcome == 'failure'":
+        gaps.append("recovery is not gated on the failed checkout")
+    if recovery.get("shell") != "bash":
+        gaps.append("recovery must run in bash")
+    if recovery.get("timeout-minutes") != 10:
+        gaps.append("recovery lacks its bounded 10-minute ceiling")
+    env = recovery.get("env", {})
+    expected_ref = options.get("ref", "${{ github.sha }}")
+    if env.get("TARGET_SHA") != expected_ref:
+        gaps.append("recovery fetches a different commit than the checkout")
+    script = str(recovery.get("run", ""))
+    for needed, reason in (
+        (
+            f"retry_deadline=$(( SECONDS + {PR_METADATA_RECOVERY_DEADLINE_SECONDS} ))",
+            "has no wall-clock retry deadline",
+        ),
+        ("while :; do", "does not loop until the deadline"),
+        ("remaining=$(( retry_deadline - SECONDS ))", "never enforces the retry deadline"),
+        ("sleep_for=$(( remaining / 2 ))", "can sleep its remaining budget away"),
+        (
+            "'+refs/heads/*:refs/remotes/origin/*'",
+            "does not restore the branch heads the merge-base diff needs",
+        ),
+        ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
+        ("git diff --quiet HEAD --", "drops the tree-completeness gate"),
+    ):
+        if needed not in script:
+            gaps.append(f"recovery {reason}")
+    if "--depth=1" in script:
+        gaps.append("full-history recovery re-fetches at depth 1")
+    if "--filter=blob:none" in script:
+        gaps.append("full-history recovery uses the blobless filter")
+    if not script.strip() or script.strip().splitlines()[-1].strip() != "exit 1":
+        gaps.append("recovery does not fail the job when exhausted")
+    return gaps
 
 
 class LocalSlotsTests(unittest.TestCase):
@@ -477,6 +550,7 @@ class SelectionTests(unittest.TestCase):
                 "product-invariants",
                 "failure-class-protocol",
                 "failure-class-guard-artifact-ratchet",
+                "prose-hold-guard",
             },
         )
 
@@ -585,6 +659,75 @@ class SelectionTests(unittest.TestCase):
 
                 self.assertEqual(sorted(live_diff), ["pr_file.txt"])
                 self.assertEqual(sorted(stale_diff), ["pr_file.txt", "unrelated_file.txt"])
+
+    def test_hygiene_remerges_a_stale_pr_merge_ref_onto_current_main(self) -> None:
+        """#29304: GitHub tested the PR on a merge ref built on an hours-old main.
+
+        Main had since gained #29301's stricter flag rule, so Hygiene passed and
+        only the merge queue failed. Run the workflow's own re-merge step against
+        a fixture: it must test the PR head on current main, keep a fresh merge
+        ref, and fall back to the stale ref with a warning on a conflict.
+        """
+        workflow = (REPO_ROOT / ".github/workflows/repo-checks.yml").read_text(encoding="utf-8")
+        hygiene_job = workflow.split("  hygiene:\n", 1)[1].split("\n  formatting:\n", 1)[0]
+        step = hygiene_job.split("      - name: Re-merge a stale PR merge ref onto current main\n", 1)[1]
+        self.assertLess(hygiene_job.index("Re-merge a stale PR"), hygiene_job.index("Run shared PR contract preflight"))
+        script = "\n".join(
+            line[10:] for line in step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0].splitlines()
+        )
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", BASE_REF="origin/main")
+
+        def git(cwd: Path, *args: str) -> str:
+            return subprocess.run(
+                ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                 "-c", "user.name=T", "-c", "user.email=t@example.com", *args],
+                cwd=cwd, env=env, check=True, capture_output=True, text=True,
+            ).stdout.strip()
+
+        def commit(cwd: Path, path: str, content: str) -> str:
+            (cwd / path).write_text(content, encoding="utf-8")
+            git(cwd, "add", path)
+            git(cwd, "commit", "-q", "-m", path)
+            return git(cwd, "rev-parse", "HEAD")
+
+        def fixture(root: Path, main_path: str) -> tuple[str, str]:
+            git(root, "init", "-q", "-b", "main")
+            commit(root, "flags.yaml", "base")
+            git(root, "checkout", "-q", "-b", "pr")
+            pr_head = commit(root, "flags.yaml", "pr row")
+            git(root, "checkout", "-q", "--detach", "main")
+            git(root, "merge", "-q", "--no-ff", "--no-edit", pr_head)
+            stale = git(root, "rev-parse", "HEAD")
+            git(root, "checkout", "-q", "main")
+            git(root, "update-ref", "refs/remotes/origin/main", commit(root, main_path, "main moved"))
+            git(root, "checkout", "-q", "--detach", stale)
+            return pr_head, stale
+
+        def remerge(root: Path, pr_head: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", script], cwd=root, env={**env, "PR_HEAD": pr_head},
+                check=True, capture_output=True, text=True,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pr_head, stale = fixture(root, "check_rule.py")
+            self.assertIn("checks run on a fresh merge", remerge(root, pr_head).stdout)
+            self.assertEqual(git(root, "rev-parse", "HEAD^1"), git(root, "rev-parse", "origin/main"))
+            self.assertEqual(git(root, "rev-parse", "HEAD^2"), pr_head)
+            self.assertEqual((root / "check_rule.py").read_text(encoding="utf-8"), "main moved")
+            self.assertEqual((root / "flags.yaml").read_text(encoding="utf-8"), "pr row")
+            fresh = git(root, "rev-parse", "HEAD")
+            self.assertIn("already contains origin/main", remerge(root, pr_head).stdout)
+            self.assertEqual(git(root, "rev-parse", "HEAD"), fresh)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pr_head, stale = fixture(root, "flags.yaml")
+            self.assertIn("conflicts with origin/main", remerge(root, pr_head).stdout)
+            self.assertEqual(git(root, "rev-parse", "HEAD"), stale)
+            self.assertEqual(git(root, "status", "--porcelain"), "")
 
     def test_changed_files_agrees_on_branch_head_and_both_merge_parent_orders(self) -> None:
         """make preflight / product-invariants consume this list.
@@ -705,6 +848,9 @@ class SelectionTests(unittest.TestCase):
                 "product-invariants",
                 "failure-class-protocol",
                 "failure-class-guard-artifact-ratchet",
+                "prose-hold-guard",
+                "pr-head-repo",
+                "pr-file-overlap-guard",
                 "desktop-changelog-data",
                 "mobile-changelog-data",
                 "deferred-work-markers",
@@ -934,6 +1080,40 @@ class SelectionTests(unittest.TestCase):
             hygiene_job.index("Set up Java for manifest-selected Firestore checks"),
             hygiene_job.index("Run shared PR contract preflight"),
         )
+
+    def test_pr_metadata_full_history_checkout_retries_through_a_github_outage(self) -> None:
+        """SCA-10312: PR Metadata run 50375820842 attempt 1 died in its full-history checkout.
+
+        The fetch failed with `RPC failed; curl 56 GnuTLS recv error (-110)`
+        and `fatal: protocol error: bad pack header`, then two connect
+        failures, while attempt 2 of the same commit passed. actions/checkout's
+        three built-in attempts span only ~40s, and the fetch-depth 0 checkout
+        had no recovery step, so a brief github.com outage redded a clean
+        commit. The recovery must restore full branch history for the
+        merge-base diff instead of retrying at a shallow depth.
+        """
+        text = (REPO_ROOT / ".github/workflows/pr-metadata.yml").read_text(encoding="utf-8")
+        self.assertEqual(pr_metadata_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("fetch-depth: 0", "fetch-depth: 1"),
+            ("TARGET_SHA: ${{ github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            (
+                "retry_deadline=$(( SECONDS + 480 ))",
+                "retry_deadline=$(( SECONDS + 60 ))",
+            ),
+            ("while :; do", "for attempt in 1 2 3; do"),
+            ("sleep_for=$(( remaining / 2 ))", "sleep_for=$remaining"),
+            ("git checkout --progress --force", "git checkout"),
+            ("git diff --quiet HEAD --", "true"),
+            ("exit 1", "exit 0"),
+        ):
+            self.assertIn(tamper, text)
+            self.assertTrue(
+                pr_metadata_checkout_recovery_gaps(text.replace(tamper, replacement)),
+                tamper,
+            )
 
     def test_issue_sync_action_is_pinned(self) -> None:
         workflow = (REPO_ROOT / ".github/workflows/main.yml").read_text(encoding="utf-8")

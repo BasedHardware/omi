@@ -1,0 +1,115 @@
+package conversationviews
+
+import (
+	"maps"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+// DeveloperCard applies the shared visibility and title decisions to a
+// transcript-free snapshot. Locked and malformed rows consume a visible
+// position before the Developer response model drops them.
+func DeveloperCard(r docstore.ScanRow, now time.Time) (map[string]any, bool) {
+	fields := r.Fields
+	visible, err := rowvisible.Visible(fields, readmodel.Visibility{Presentation: true, Now: now})
+	if err != nil || !visible || fields["status"] != "completed" {
+		return nil, false
+	}
+	id := r.Path[strings.LastIndexByte(r.Path, '/')+1:]
+	row, err := storedProjection(fields)
+	if err != nil || row.Locked || row.MergedInto != "" || row.ID != "" && row.ID != id || row.Structured == nil || row.CreatedAt.IsZero() ||
+		row.Protection != "" && row.Protection != "standard" && row.Protection != "enhanced" {
+		return nil, true
+	}
+	// Enhanced storage encrypts the transcript. It is outside this mask.
+	note, ok := fields["structured"].(map[string]any)
+	if !ok || !validCardItems(row.Structured) || !validCardLocation(fields["geolocation"]) {
+		return nil, true
+	}
+	note = maps.Clone(note)
+	note["title"] = noteTitle(row)
+	note["category"] = valueOr(category(note["category"]), "other")
+	body := maps.Clone(fields)
+	body["id"] = id
+	body["structured"] = note
+	if err := homeproject.CardHold(body, now); err != nil {
+		return nil, true
+	}
+	body["participants_included"] = false
+	body["participants"] = []any{}
+	body["person_ids"] = []string{}
+	return body, true
+}
+
+// The Developer model drops a malformed conversation after page selection.
+// Do not pass through nested data in a public scalar field.
+func validCardItems(note *storedNote) bool {
+	for _, raw := range note.ActionItems {
+		item, valid := raw.(map[string]any)
+		if !valid {
+			return false
+		}
+		if _, ok := item["description"].(string); !ok || !optionalCardFields[bool](item, "completed") ||
+			!optionalCardFields[string](item, "conversation_id") ||
+			!optionalCardFields[time.Time](item, "completed_at", "created_at", "updated_at", "due_at") {
+			return false
+		}
+	}
+	for _, raw := range note.Events {
+		event, valid := raw.(map[string]any)
+		if !valid {
+			return false
+		}
+		_, start := event["start"].(time.Time)
+		if _, ok := event["title"].(string); !ok || !start || !optionalCardFields[string](event, "description") ||
+			!optionalCardFields[bool](event, "created") || !optionalCardFields[int64](event, "duration") {
+			return false
+		}
+	}
+	return true
+}
+
+func optionalCardFields[T any](row map[string]any, keys ...string) bool {
+	for _, key := range keys {
+		if _, ok := row[key].(T); !ok && row[key] != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func validCardLocation(raw any) bool {
+	if raw == nil {
+		return true
+	}
+	loc, valid := raw.(map[string]any)
+	if !valid {
+		return false
+	}
+	switch loc["capture_source"] {
+	case nil, "current_position", "last_known_position", "manual", "integration":
+	default:
+		return false
+	}
+	return cardNumber(loc["latitude"], -90, 90) && cardNumber(loc["longitude"], -180, 180) &&
+		(loc["altitude"] == nil || cardNumber(loc["altitude"], -math.MaxFloat64, math.MaxFloat64)) &&
+		(loc["accuracy"] == nil || cardNumber(loc["accuracy"], 0, math.MaxFloat64)) &&
+		optionalCardFields[string](loc, "google_place_id", "address", "location_type") &&
+		optionalCardFields[time.Time](loc, "captured_at")
+}
+
+func cardNumber(raw any, lo, hi float64) bool {
+	switch n := raw.(type) {
+	case int64:
+		return float64(n) >= lo && float64(n) <= hi
+	case float64:
+		return n >= lo && n <= hi
+	}
+	return false
+}

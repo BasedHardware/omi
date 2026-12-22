@@ -6,7 +6,9 @@ import math
 from copy import deepcopy
 import hashlib
 import json
+from pathlib import Path
 import struct
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -18,6 +20,8 @@ from google.cloud.exceptions import NotFound
 import pytest
 
 from config import batch_pipeline_record_wal_handoff as config
+from config.record_audio import record_identity
+from config.record_wal_duplicate import RECEIPT_FIELD
 from database import record_wal_handoff as database
 from database import record_wal_capacity as capacity
 from utils.batch_pipeline import intake
@@ -26,7 +30,8 @@ from database.batch_pipeline_privacy import privacy_owner_key, BatchPrivacyBlock
 from database.batch_pipeline_store import FirestoreStore
 from models.sync_job_status import SyncJobStartResponse, SyncJobStatusResponse
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils.batch_pipeline import live_upload, record_wal_handoff as handoff, record_wal_metrics as metrics
+from utils.batch_pipeline import live_upload, record_lease_append, record_wal_duplicate as duplicate
+from utils.batch_pipeline import record_wal_handoff as handoff, record_wal_metrics as metrics
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.intake import durable_status
 from utils.other import storage
@@ -160,9 +165,6 @@ def world(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('percent', [None, '0'])
 async def test_zero_position_cohort_uses_ordinary_coverage(world, monkeypatch, percent):
-    from config.record_audio import record_identity
-    from utils.batch_pipeline import record_lease_append, record_wal_duplicate as duplicate
-
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
     monkeypatch.delenv('RECORD_WAL_DUPLICATE_SHADOW_EPOCH', raising=False)
@@ -212,9 +214,6 @@ async def test_zero_position_cohort_uses_ordinary_coverage(world, monkeypatch, p
     ],
 )
 async def test_duplicate_settlement_only_falls_back_before_commit(world, monkeypatch, failure_at, failure):
-    from config.record_audio import record_identity
-    from utils.batch_pipeline import record_wal_duplicate as duplicate
-
     job = 'bp_' + record_identity(UID, CID)[0]
     world.client.rows[(f'{NS}_intakes', job)] = {'segment_ids': ['segment']}
     world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
@@ -282,11 +281,10 @@ async def test_duplicate_settlement_only_falls_back_before_commit(world, monkeyp
                 late_dispatch[0]()
 
 
-async def test_legacy_coverage_cannot_replace_a_concurrently_settled_alias(world, monkeypatch):
-    from config.record_audio import record_identity
-    from config.record_wal_duplicate import RECEIPT_FIELD
-    from utils.batch_pipeline import record_lease_append
-
+@pytest.mark.parametrize(
+    'case, expected', [('recent', 503), ('expired', 202), ('other_job', 409), ('unverified', 409), ('read_error', 503)]
+)
+async def test_legacy_coverage_cannot_replace_a_concurrently_settled_alias(world, monkeypatch, case, expected):
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: False)
     monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
@@ -301,25 +299,48 @@ async def test_legacy_coverage_cannot_replace_a_concurrently_settled_alias(world
     world.store.run(lambda tx: tx.put('content', f'{UID}/{canonical}', original))
     alias_key = f'{UID}/synthetic-upload'
     winner = {**original, 'record_content_id': canonical, RECEIPT_FIELD: {'scope': 'synthetic'}}
+    if case == 'other_job':
+        winner['job_id'] = 'another-job'
+    status = dict(original, total_files=2, total_segments=1, lane='fresh', poll_after_ms=0)
+    replay = AsyncMock(return_value=None if case == 'unverified' else status)
+    if case == 'read_error':
+        replay.side_effect = OSError('transient receipt read')
+    monkeypatch.setattr(live_upload.record_wal_duplicate, 'replay', replay)
 
     def covered(*args):
         world.store.run(lambda tx: tx.put('content', alias_key, winner))
         return True
 
     monkeypatch.setattr(live_upload, '_covered', covered)
-    response = await world.upload()
-    assert response.status_code == 503
+    jobs = world.rows('jobs').copy()
+    response = await world.upload(audio_end_seconds=None if case == 'recent' else 1700000060)
+    assert response.status_code == expected
+    if case in ('recent', 'other_job'):
+        replay.assert_not_awaited()
+    else:
+        replay.assert_awaited_once_with(world.store, UID, CID, 'omi', 'synthetic-device', 'synthetic-upload', None, {})
+    if expected == 202:
+        assert json.loads(response.body)['job_id'] == job
+    elif expected == 503:
+        assert response.headers['retry-after'].endswith(' GMT')
     assert world.store.run(lambda tx: tx.get('content', alias_key)) == winner
+    assert world.rows('jobs') == jobs and not world.rows('queues') and not world.rows('wal_handoffs')
     legacy.assert_not_called()
 
 
 async def test_all_files_accepted_before_decode_and_completed_native_job_never_completes_upload(world):
+    first_accepts = database.FIRST_ACCEPTS._value
+    before = first_accepts.get()
     response = await world.upload()
     assert response.status_code == 202
     start = json.loads(response.body)
     SyncJobStartResponse(**start)
     assert start['job_id'].startswith(database.JOB_PREFIX)
     assert start['status'] == 'processing' and start['total_files'] == 2
+    assert first_accepts.get() == before + 1
+    repeated = await world.upload()
+    assert json.loads(repeated.body)['job_id'] == start['job_id']
+    assert first_accepts.get() == before + 1
     for _ in range(3):
         status = durable_status(world.store, UID, start['job_id'])
         SyncJobStatusResponse(**status)
@@ -787,13 +808,26 @@ async def test_quota_release_reproves_erase_authority_before_counters_change(wor
 
 
 async def test_scoped_recovery_verifies_object_on_replay_after_commit_crash(world, monkeypatch):
+    # SCA-9435 F2: the coverage-recovery handoff is now gated on recovery_settle_ready,
+    # which requires SETTLE enabled, a closed record and every unit committed. Those
+    # are the only intakes on the 5% cohort that will not leak a 202 polling receipt.
+    from config.record_audio import record_identity
+
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
-    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
+    canonical = record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
 
     async def uncovered(*args, **kwargs):
         return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
 
+    async def covered_outcome(uid, cid, content_id, paths, jobs, store):
+        return 'covered', 3.5, 'off', None, None
+
     monkeypatch.setattr(live_upload, '_answer_registered_upload', uncovered)
+    monkeypatch.setattr(live_upload, '_settlement_outcome', covered_outcome)
+
     paths = world.paths[:1]
     claim = {'name': paths[0].name, 'sha256': hashlib.sha256(paths[0].read_bytes()).hexdigest()}
     grant = capture_manifest.issue_coverage_recovery_handle(UID, ROW['client_device_id'], CID, claim)
@@ -838,12 +872,238 @@ async def test_scoped_recovery_verifies_object_on_replay_after_commit_crash(worl
 
     object_row['raw'] = raw
     accepted = await world.upload(paths, **recovery)
-    assert accepted.status_code == 202
-    job_id = json.loads(accepted.body)['job_id']
-    assert durable_status(world.store, UID, job_id)['status'] == 'processing'
+    # F2 settles the quota in the same request; the phone sees covered_response (200),
+    # never an unsettled 202 polling receipt that would leak the reservation.
+    assert accepted.status_code == 200
+    body = json.loads(accepted.body)
+    assert body['outcome'] == 'success'
     assert paths[0].exists()
-    assert len(world.bucket.rows) == len(world.rows('wal_obligations')) == len(world.rows('wal_outbox')) == 1
-    assert sum(row['state'] == 'accepted' for row in world.rows('wal_handoffs').values()) == 1
+    assert all((row.get('obligation') or {}).get('state') == 'settled' for row in world.rows('wal_files').values())
+    assert not any(row.get('outbox') for row in world.rows('wal_files').values())
+
+
+async def test_memo_hit_check_owner_authority_reads_missing_snapshots_inside_tx(world, monkeypatch):
+    """SCA-9435: bpp_owner_memo_enforce=100 serves the decision with snapshots={}, so
+    check_owner_authority must read the conversation and user row inside the same
+    transaction. Without this read every recovery handoff would raise HandoffConflict.
+    """
+    calls = []
+
+    def memo_hit(client, tx, uid, *, conversation_ids, expected_generation, snapshots, **_kwargs):
+        # The production memo path returns the certified generation without
+        # exporting any conversation/user rows into snapshots.
+        calls.append(('assert', expected_generation))
+        return 0
+
+    monkeypatch.setattr(database, 'assert_batch_write_allowed', memo_hit)
+
+    def check(view):
+        return database.check_owner_authority(world.client, view.transaction, UID, CID, 'omi', 'synthetic-device')
+
+    generation, protection, row = world.store.run(check)
+    assert generation == 0
+    assert protection == 'enhanced'
+    # The transaction-scoped reads populated the row the check needs; a stale row
+    # or a deleted conversation would have raised HandoffConflict here.
+    assert row['record_lane_owner'] == 'batch_live_v1'
+    assert row['source'] == 'omi'
+    assert row['client_device_id'] == 'synthetic-device'
+    assert row['private_cloud_sync_enabled'] is True
+    assert calls == [('assert', None)]
+
+    # A deleted conversation after a memo hit still fails closed via the fresh read.
+    world.client.rows[ROW_PATH] = {**ROW, 'deleted': True}
+
+    with pytest.raises(database.HandoffConflict):
+        world.store.run(check)
+
+
+async def test_recovery_handoff_settles_closed_committed_record_immediately(world, monkeypatch):
+    """SCA-9435: a closed, fully committed record on the 5% coverage-recovery cohort
+    must settle its quota reservation in the same request; otherwise every accepted
+    recovery receipt would hold its reservation forever and fill the global cap.
+    """
+    from config.record_audio import record_identity
+
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
+
+    canonical = record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
+
+    async def uncovered(*args, **kwargs):
+        return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', uncovered)
+
+    settled: list[tuple] = []
+
+    async def fake_settlement_outcome(uid, cid, content_id, paths, jobs, store):
+        return 'covered', 3.5, 'off', None, None
+
+    original_settle = handoff.settle
+
+    async def observe_settle(**kwargs):
+        settled.append(kwargs)
+        return await original_settle(**kwargs)
+
+    monkeypatch.setattr(live_upload, '_settlement_outcome', fake_settlement_outcome)
+    monkeypatch.setattr(handoff, 'settle', observe_settle)
+
+    paths = world.paths[:1]
+    claim = {'name': paths[0].name, 'sha256': hashlib.sha256(paths[0].read_bytes()).hexdigest()}
+    grant = capture_manifest.issue_coverage_recovery_handle(UID, ROW['client_device_id'], CID, claim)
+    recovery = {'coverage_recovery_handle': grant, 'content_id': compute_sync_content_id(UID, paths)}
+
+    response = await world.upload(paths, **recovery)
+    # covered_response() answers 200 with the "no paid work" shape.
+    assert response.status_code == 200
+    body = json.loads(response.body)
+    assert body == {
+        'new_memories': [],
+        'updated_memories': [],
+        'failed_segments': 0,
+        'total_segments': 0,
+        'errors': [],
+        'outcome': 'success',
+    }
+    assert len(settled) == 1
+    assert settled[0]['outcome'] == 'covered'
+    # Settlement released the quota: no pending outbox row is left behind.
+    assert all((row.get('obligation') or {}).get('state') == 'settled' for row in world.rows('wal_files').values())
+    assert not any(row.get('outbox') for row in world.rows('wal_files').values())
+
+
+async def test_recovery_handoff_keeps_failed_settlement_retryable(world, monkeypatch):
+    """If recovery settlement fails transiently or returns check_failed, answer a
+    retryable 503 with handoff_held=True rather than a 202 polling receipt that
+    can never retry settlement and would leak quota until erasure.
+    """
+    from config.record_audio import record_identity
+
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
+
+    canonical = record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
+
+    async def uncovered(*args, **kwargs):
+        return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+
+    async def failed_outcome(uid, cid, content_id, paths, jobs, store):
+        return 'check_failed', 0.0, 'off', None, None
+
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', uncovered)
+    monkeypatch.setattr(live_upload, '_settlement_outcome', failed_outcome)
+
+    paths = world.paths[:1]
+    claim = {'name': paths[0].name, 'sha256': hashlib.sha256(paths[0].read_bytes()).hexdigest()}
+    grant = capture_manifest.issue_coverage_recovery_handle(UID, ROW['client_device_id'], CID, claim)
+    recovery = {'coverage_recovery_handle': grant, 'content_id': compute_sync_content_id(UID, paths)}
+
+    response = await world.upload(paths, **recovery)
+    assert response.status_code == 503
+    assert getattr(response, 'handoff_held', False) is True
+    assert getattr(response, 'coverage_wait_conversation', None) == CID
+
+
+@pytest.mark.parametrize(
+    'row_patch, job_state, settle_enabled',
+    [
+        ({'record_audio_closed': False}, 'committed', 'true'),  # open record
+        ({}, 'provider_pending', 'true'),  # uncommitted job
+        ({}, 'committed', 'false'),  # SETTLE off
+    ],
+)
+async def test_recovery_handoff_skipped_when_settle_preconditions_unmet(
+    world, monkeypatch, row_patch, job_state, settle_enabled
+):
+    """SCA-9435 F2: when the record is open, any job is uncommitted, or SETTLE is off,
+    the recovery path must NOT call record_wal_handoff.handoff(admit_recovery=True) —
+    otherwise a 202 polling receipt would reserve pending quota forever.
+    """
+    from config.record_audio import record_identity
+
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', settle_enabled)
+    world.client.rows[ROW_PATH] = {**ROW, **row_patch}
+
+    canonical = record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': job_state}
+
+    async def uncovered(*args, **kwargs):
+        return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+
+    handoff_calls: list[dict] = []
+
+    async def spy_handoff(**kwargs):
+        handoff_calls.append(kwargs)
+        raise AssertionError('handoff must not run when recovery_settle_ready is False')
+
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', uncovered)
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff', spy_handoff)
+
+    paths = world.paths[:1]
+    claim = {'name': paths[0].name, 'sha256': hashlib.sha256(paths[0].read_bytes()).hexdigest()}
+    grant = capture_manifest.issue_coverage_recovery_handle(UID, ROW['client_device_id'], CID, claim)
+    recovery = {'coverage_recovery_handle': grant, 'content_id': compute_sync_content_id(UID, paths)}
+
+    response = await world.upload(paths, **recovery)
+    assert response.status_code == 503
+    assert handoff_calls == []
+    # Nothing was accepted or reserved: the phone keeps the original and retries.
+    assert not world.bucket.rows
+    assert not world.rows('wal_files')
+    assert not world.rows('wal_obligations')
+
+
+async def test_recovery_handoff_succeeds_even_when_covered_unlinks_paths(world, monkeypatch):
+    """SCA-9435 Codex P2 (#4998094457): _answer_registered_upload runs _covered() which calls
+    decode_files_to_wav() which os.remove()s the staged .bin files. The recovery handoff
+    must still succeed with the preserved copies rather than raise FileNotFoundError.
+    """
+    from config.record_audio import record_identity
+
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
+
+    canonical = record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
+
+    async def unlink_then_pending(store, uid, cid, content_id, paths, *args, **kwargs):
+        # The real _covered() path calls decode_files_to_wav() which os.remove()s each
+        # staged .bin after decoding. Simulate that exact side effect here so the test
+        # fails closed on any code path that still relies on the staged originals.
+        for original in paths:
+            Path(original).unlink()
+        return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+
+    async def covered_outcome(uid, cid, content_id, paths, jobs, store):
+        # Every preserved path must still exist when the settlement runs.
+        assert all(Path(p).exists() for p in paths), 'settlement lost its preserved copies'
+        return 'covered', 1.0, 'off', None, None
+
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', unlink_then_pending)
+    monkeypatch.setattr(live_upload, '_settlement_outcome', covered_outcome)
+
+    paths = world.paths[:1]
+    claim = {'name': paths[0].name, 'sha256': hashlib.sha256(paths[0].read_bytes()).hexdigest()}
+    grant = capture_manifest.issue_coverage_recovery_handle(UID, ROW['client_device_id'], CID, claim)
+    recovery = {'coverage_recovery_handle': grant, 'content_id': compute_sync_content_id(UID, paths)}
+
+    response = await world.upload(paths, **recovery)
+    assert response.status_code == 200
+    body = json.loads(response.body)
+    assert body['outcome'] == 'success'
+    # The preserved tempdir is cleaned up in the finally block; no stray copies remain.
+    assert all((row.get('obligation') or {}).get('state') == 'settled' for row in world.rows('wal_files').values())
+    import glob as _glob
+
+    assert _glob.glob(tempfile.gettempdir() + '/omi-wal-recovery-*') == []
 
 
 async def test_regional_wal_route_survives_failure_and_percent_rollback(world, monkeypatch):

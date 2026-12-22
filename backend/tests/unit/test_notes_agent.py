@@ -96,8 +96,11 @@ def test_cost_estimate_uses_luna_card():
     assert policy.estimate_cost_usd(20000, 5000, 1500) == pytest.approx(0.00245)
 
 
-def test_mirrored_prices_match_the_gateway_rate_card():
-    rates = rate_card_for(policy.PRICE_PROVIDER, policy.PRICE_MODEL).effective_rates(1000)
+def test_mirrored_prices_match_the_notes_budget_card():
+    # This price controls forced submission. A new gateway estimate must not extend the loop.
+    card = rate_card_for(policy.PRICE_PROVIDER, policy.PRICE_MODEL, rate_card_id='openai.gpt-6-luna.2026-09-22')
+    assert card is not None
+    rates = card.effective_rates(1000)
     assert rates.input_micro_usd_per_million == round(policy.INPUT_USD_PER_MILLION * 1_000_000)
     assert rates.cached_input_micro_usd_per_million == round(policy.CACHED_INPUT_USD_PER_MILLION * 1_000_000)
     assert rates.output_micro_usd_per_million == round(policy.OUTPUT_USD_PER_MILLION * 1_000_000)
@@ -501,7 +504,7 @@ def test_prefetched_calendar_and_screen_answer_at_zero_budget(monkeypatch):
 def test_efficiency_switch_restores_prompt_tools_packet_and_charging(monkeypatch):
     monkeypatch.delenv(policy.LOOKUP_EFFICIENCY)
     assert policy.lookup_efficiency_enabled()
-    assert prompt.version_for_run() == 'notes-agent-v10'
+    assert prompt.version_for_run() == 'notes-agent-v11'
     assert 'five to eight' not in prompt.instructions_for_run()
     assert prompt.INSTRUCTIONS.count('then confirm with search_people,') == 1
     assert (
@@ -514,9 +517,10 @@ def test_efficiency_switch_restores_prompt_tools_packet_and_charging(monkeypatch
         if t['function']['name'] == 'search_people'
     )
     monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, 'off')
+    monkeypatch.setenv('ACTION_ITEM_OWNERSHIP_RULES_ENABLED', 'off')
     assert prompt.instructions_for_run() == prompt.INSTRUCTIONS
     assert prompt.tools_for_run() == prompt.TOOL_SCHEMAS
-    assert prompt.version_for_run() == 'notes-agent-v10-legacy'
+    assert prompt.version_for_run() == 'notes-agent-v11-legacy'
     box = CountingToolbox()
     result = run_agent(
         ScriptedModel(lookups_per_turn=4),

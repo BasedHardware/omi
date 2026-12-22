@@ -387,3 +387,97 @@ async def test_rollback_pages_resume_at_durable_cursor_and_require_empty_proof(p
         receipt = sync_content_reference(client, uid, content).get().to_dict()
         assert receipt['job_id'] == 'bp_go_' + content
         assert receipt['status'] == ('owner_cancelled' if index == 1 else 'go_session_receipt')
+
+
+@pytest.mark.parametrize('count', [0, 101])
+@pytest.mark.parametrize('mode', ['injected', 'cached', 'resume'])
+@pytest.mark.asyncio
+async def test_external_rollback_firestore_cost(plane, monkeypatch, count, mode):
+    """Keep the shared ramp refresh separate from park, sealed pages and two completed retries."""
+    from contextlib import closing, contextmanager
+
+    from config import rollout_cohorts as policy
+    from database import batch_engine_pin as fence, rollout_cohorts as controls
+    from database.batch_pipeline_store import FirestoreStore
+    from database.sync_ledger import sync_content_reference
+    from testing.batch_replay.meter.firestore import FirestoreMeter
+    from utils.batch_pipeline import go_session, go_session_intake as intake
+    from utils.rollout import runtime_percent as runtime
+
+    direct, seed, uid = plane
+    owner = fence.owner_reference(seed, uid)
+    owner.set({'batch_engine': 'go', 'batch_engine_epoch': 1, fence.EXTERNAL_PIN: True})
+    rows = [(f'{i:064x}', f'bp_go_{i:064x}', i == 1) for i in range(1, count + 1)]
+    cursors = []
+
+    def sealed(subject, epoch, after):
+        assert (subject, epoch) == (uid, 1)
+        cursors.append(int(after or '0', 16))
+        return [row for row in rows if row[0] > after][:100]
+
+    monkeypatch.setattr(go_session, 'sealed_receipts', sealed)
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', '')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('OMI_DEPLOYMENT', 'prod')
+    controls._ramp_ref(direct).set(
+        {'schema_version': 1, 'revision': 1, 'envs': {'prod': {'percents': {controls.GO_BATCH_BUCKET_PERCENT: 0}}}}
+    )
+
+    with FirestoreMeter(os.environ['FIRESTORE_EMULATOR_HOST'], ['python']) as meter:
+        monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', meter.endpoint('python'))
+        with closing(firestore.Client(project=direct.project, credentials=AnonymousCredentials())) as client:
+
+            def store():
+                return FirestoreStore(seed.namespace, firestore_client=client)
+
+            @contextmanager
+            def phase(name, reads, writes):
+                with meter.window():
+                    yield
+                stats = meter.snapshot()['python']
+                assert not (stats['failed_commit_rpcs'] or stats['deletes'] or stats['query_requests'])
+                assert (stats['reads'], stats['writes']) == (reads, writes), (mode, count, name, stats)
+
+            if mode == 'injected':
+                monkeypatch.setattr(fence, 'external_batch_rollback_active', lambda: True)
+                monkeypatch.setattr(fence, 'step0_session_cohort_contains', lambda uid: False)
+            else:
+                monkeypatch.setattr(controls, 'get_data_plane_firestore_client', lambda: client)
+                monkeypatch.setattr(runtime, '_cache', runtime._RampCache(runtime._read_ramp_document))
+                monkeypatch.setattr(policy, '_percent_resolver', lambda k, d: runtime.runtime_percent(k, env_default=d))
+                with phase('refresh', 1, 0):
+                    await runtime.warm_ramp()
+                    assert fence.external_batch_rollback_active()
+
+            parked = fence.EnginePin('to_python', 1)
+            restored = fence.EnginePin('python', 2)
+            if mode == 'resume':
+                # The upload wrapper runs at most two pages before returning pending.
+                pin = fence.EnginePin('go', 1)
+                if count:
+                    with phase('park and both pages', 112, 104), pytest.raises(intake.GoReceiptPagePending):
+                        await intake.resume_external_handback(uid, store(), pin)
+                    assert owner.get().get('go_batch_handback_cursor') == rows[-1][0]
+                    pin = parked
+                with phase('resume' if count else 'park and empty', 2 if count else 3, 1 if count else 2):
+                    assert await intake.resume_external_handback(uid, store(), pin) == restored
+            else:
+                with phase('park', 1, 1):
+                    assert fence.park_external_go_owner(store(), uid) == parked
+                if count:
+                    with phase('first 100', 105, 101):
+                        assert fence.finish_external_go_handback(store(), uid, 1) == parked
+                    with phase('last', 6, 2):
+                        assert fence.finish_external_go_handback(store(), uid, 1) == parked
+                with phase('empty', 2, 1):
+                    assert fence.finish_external_go_handback(store(), uid, 1) == restored
+            for retry in range(2):
+                with phase(f'replay {retry}', 1, 0):
+                    assert fence.finish_external_go_handback(store(), uid, 1) == restored
+
+    assert cursors == ([0, 100, 101] if count else [0])
+    assert owner.get().to_dict() == {'batch_engine': 'python', 'batch_engine_epoch': 2}
+    for content, handle, cancelled in rows:
+        receipt = sync_content_reference(direct, uid, content).get().to_dict()
+        assert (receipt['engine'], receipt['engine_epoch'], receipt['job_id']) == ('go', 1, handle)
+        assert receipt['status'] == ('owner_cancelled' if cancelled else 'go_session_receipt')

@@ -1,11 +1,13 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { openConversation, readConversationDetail } from '@/lib/conversationOpen';
 import { getConversation } from '@/lib/api';
 import type { Conversation } from '@/types/conversation';
 
 interface UseConversationOptions {
   enabled?: boolean;
+  userOpen?: boolean;
 }
 
 interface UseConversationReturn {
@@ -23,13 +25,15 @@ export function useConversation(
   id: string | null,
   options: UseConversationOptions = {}
 ): UseConversationReturn {
-  const { enabled = true } = options;
+  const { enabled = true, userOpen = false } = options;
+  const generation = useRef(0);
 
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchConversation = useCallback(async () => {
+  const fetchConversation = useCallback(async (open: boolean) => {
+    const request = ++generation.current;
     if (!enabled || !id) {
       setLoading(false);
       return;
@@ -39,22 +43,49 @@ export function useConversation(
       setLoading(true);
       setError(null);
 
-      const data = await getConversation(id);
+      const data = await (open ? openConversation(id) : readConversationDetail(id));
+      if (request !== generation.current) return;
       setConversation(data);
     } catch (err) {
+      if (request !== generation.current) return;
       setError(err instanceof Error ? err.message : 'Failed to load conversation');
       console.error('Failed to fetch conversation:', err);
     } finally {
-      setLoading(false);
+      if (request === generation.current) setLoading(false);
     }
   }, [enabled, id]);
 
   useEffect(() => {
-    fetchConversation();
-  }, [fetchConversation]);
+    void fetchConversation(userOpen);
+    return () => { generation.current++; };
+  }, [fetchConversation, userOpen]);
+
+  const writing = conversation?.id === id && conversation?.tile_state === 'writing';
+  useEffect(() => {
+    if (!enabled || !id || !writing) return;
+    let cancelled = false;
+    let delay = 2000;
+    const poll = async () => {
+      try {
+        const next = await getConversation(id, 'poll');
+        if (cancelled) return;
+        setConversation(next);
+        if (next.tile_state !== 'writing') return;
+      } catch {
+        // Keep the readable transcript on transient failures.
+      }
+      delay = Math.min(15000, delay * 1.5);
+      if (!cancelled) timer = setTimeout(poll, delay);
+    };
+    let timer = setTimeout(poll, delay);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [enabled, id, writing]);
 
   const refresh = useCallback(async () => {
-    await fetchConversation();
+    await fetchConversation(false);
   }, [fetchConversation]);
 
   const update = useCallback((updatedConversation: Conversation) => {

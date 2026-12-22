@@ -20,7 +20,6 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime
 from typing import Any, Dict, Iterable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
@@ -511,33 +510,6 @@ def named_task_exists(queue: str, task_id: str) -> bool:
         return False
 
 
-def named_task_schedule(queue: str, task_id: str, *, timeout: float = 1.0) -> Optional[tuple[int, Optional[datetime]]]:
-    """``(dispatch_count, schedule_time)`` of the task holding a name, None when no task holds it (it finished,
-    or never existed). ``dispatch_count`` counts deliveries started, answered or not; ``schedule_time`` is when
-    the task is next due, None when the answer carries none.
-
-    BASIC view only (no payload). Any error other than NotFound raises: the caller decides what an unknown
-    answer means.
-    """
-    project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
-    if not all((project, location, queue, task_id)):
-        raise RuntimeError('Cloud Tasks binding is incomplete')
-    client = _get_tasks_client()
-    try:
-        task = client.get_task(
-            request=tasks_v2.GetTaskRequest(
-                name=client.task_path(project, location, queue, task_id),
-                response_view=tasks_v2.Task.View.BASIC,
-            ),
-            retry=None,
-            timeout=timeout,
-        )
-    except NotFound:
-        return None
-    due = getattr(task, 'schedule_time', None)  # proto-plus reads a Timestamp back as a datetime, None when unset
-    return task.dispatch_count, due if isinstance(due, datetime) else None
-
-
 def run_named_task_now(queue: str, task_id: str) -> bool:
     """Dispatch a scheduled named task now instead of at its schedule time.
 
@@ -850,4 +822,61 @@ def verify_listen_finalization_cloud_tasks_oidc(request: Request) -> int:
         request,
         audience=_listen_finalization_audience(),
         invoker_sa=_listen_finalization_invoker_sa(),
+    )
+
+
+IMPORT_JOBS_PATH = '/v2/internal/imports/limitless/run'
+
+
+def _import_jobs_handler_url() -> str:
+    return os.getenv('IMPORT_JOBS_HANDLER_URL', '').strip()
+
+
+def _import_jobs_oidc_audience() -> str:
+    return os.getenv('IMPORT_JOBS_TASKS_OIDC_AUDIENCE', '').strip() or _import_jobs_handler_url()
+
+
+def _import_jobs_invoker_sa() -> str:
+    return os.getenv('IMPORT_JOBS_TASKS_INVOKER_SA', '').strip() or _invoker_sa()
+
+
+def is_import_jobs_dispatch_configured() -> bool:
+    """True when durable Cloud Tasks dispatch is configured for Limitless import chunks."""
+    return bool(
+        os.getenv('SYNC_TASKS_PROJECT', '').strip()
+        and os.getenv('SYNC_TASKS_LOCATION', '').strip()
+        and os.getenv('IMPORT_JOBS_TASKS_QUEUE', '').strip()
+        and _import_jobs_handler_url()
+        and _import_jobs_invoker_sa()
+    )
+
+
+def enqueue_limitless_import_task(job_id: str, cursor_index: int, *, attempt: int = 0) -> bool:
+    """Enqueue one named Limitless import chunk task.
+
+    The task name embeds ``cursor_index`` (and optional ``attempt``) so chunk
+    handoffs deduplicate without colliding with earlier or later chunks.
+    """
+    if not job_id:
+        raise ValueError('job_id must be non-empty')
+    cursor = int(cursor_index)
+    task_id = f'limitless-import-{job_id}-c{cursor}'
+    if attempt:
+        task_id += f'-a{int(attempt)}'
+    return enqueue_named_task(
+        os.getenv('IMPORT_JOBS_TASKS_QUEUE', '').strip(),
+        _import_jobs_handler_url(),
+        task_id,
+        {'job_id': job_id, 'cursor_index': cursor},
+        audience=_import_jobs_oidc_audience(),
+        invoker_sa=_import_jobs_invoker_sa(),
+    )
+
+
+def verify_import_jobs_cloud_tasks_oidc(request: Request) -> int:
+    """FastAPI dependency for the Limitless import Cloud Tasks worker route."""
+    return verify_configured_cloud_tasks_oidc(
+        request,
+        audience=_import_jobs_oidc_audience(),
+        invoker_sa=_import_jobs_invoker_sa(),
     )

@@ -200,7 +200,10 @@ void main() {
       await SharedPreferencesUtil.init();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/path_provider'),
-        (MethodCall call) async => call.method == 'getApplicationDocumentsDirectory' ? documents.path : null,
+        (MethodCall call) async =>
+            const {'getApplicationDocumentsDirectory', 'getApplicationSupportDirectory'}.contains(call.method)
+                ? documents.path
+                : null,
       );
       await WalFileManager.init();
       v2Off = false;

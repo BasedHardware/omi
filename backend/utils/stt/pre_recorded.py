@@ -858,8 +858,10 @@ def modulate_prerecorded_from_bytes_with_soniox(
                     retry_rate_limits=False,
                 )
         except Exception as soniox_error:
-            if isinstance(soniox_error, SonioxBatchError) and soniox_error.kind != 'refused':
-                # Local surface/duration authorization has not attempted a vendor POST.
+            if isinstance(soniox_error, SonioxBatchError) and (
+                soniox_error.submitted or soniox_error.status_code is not None
+            ):
+                # A local admission denial has neither a submission nor an HTTP response.
                 record_vendor_burn(ENDPOINT_STT, 'error', duration, provider=SONIOX_PROVIDER)
             record_fallback(
                 component='stt_prerecorded',
@@ -972,61 +974,6 @@ def modulate_prerecorded(
 # ---------------------------------------------------------------------------
 # Provider implementations
 # ---------------------------------------------------------------------------
-
-
-class DeepgramPrerecordedProvider(PrerecordedSTTProvider):
-    def __init__(self, model: str = 'nova-3'):
-        self._model = model
-
-    def transcribe_url(
-        self,
-        audio_url: str,
-        speakers_count: Optional[int] = None,
-        attempts: int = 0,
-        return_language: bool = False,
-        diarize: bool = True,
-        language: Optional[str] = None,
-        keywords: Optional[Sequence[str]] = None,
-    ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
-        lang = language if (language is None or language in _deepgram_nova3_languages) else 'multi'
-        return deepgram_prerecorded(
-            audio_url,
-            speakers_count=speakers_count,
-            attempts=attempts,
-            return_language=return_language,
-            diarize=diarize,
-            language=lang,
-            model=self._model,
-            keywords=keywords,
-        )
-
-    def transcribe_bytes(
-        self,
-        audio_bytes: bytes,
-        sample_rate: int = 16000,
-        diarize: bool = True,
-        attempts: int = 0,
-        encoding: Optional[str] = None,
-        channels: int = 1,
-        language: Optional[str] = None,
-        return_language: bool = False,
-        keywords: Optional[Sequence[str]] = None,
-        *,
-        language_hint: Optional[str] = None,
-    ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
-        lang = language if (language is None or language in _deepgram_nova3_languages) else 'multi'
-        return deepgram_prerecorded_from_bytes(
-            audio_bytes,
-            sample_rate=sample_rate,
-            diarize=diarize,
-            attempts=attempts,
-            encoding=encoding,
-            channels=channels,
-            language=lang,
-            model=self._model,
-            return_language=return_language,
-            keywords=keywords,
-        )
 
 
 class ModulatePrerecordedProvider(PrerecordedSTTProvider):

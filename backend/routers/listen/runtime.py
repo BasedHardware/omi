@@ -35,6 +35,7 @@ from utils.apps import is_audio_bytes_app_enabled
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
+from routers.listen.edge import EDGE_SESSIONS
 from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
 from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
@@ -104,6 +105,7 @@ from utils.observability.demand_cohort import (
 )
 from utils.stt.live_rollout import WindowSelection, managed_chain_enabled, window_allocation, window_selection_kwargs
 from utils.stt.live_metrics import (
+    current_listen_edge,
     COST_CANARY_OUTCOME,
     LIVE_SESSION_TERMINAL_AFTER_TEXT,
     WINDOW_CANARY_OUTCOME,
@@ -199,6 +201,7 @@ class ListenSessionRuntime:
         self.client_conversation_id = _normalize_client_conversation_id(request.client_conversation_id)
         self.rollout_socket = rollout_socket_for(request.websocket)
         if self.rollout_socket is not None:
+            self.rollout_socket.listen_edge = getattr(request, 'listen_edge', False)
             self.rollout_socket.bind_capture(request.uid, self.client_conversation_id)
         self.recording_session_id = self.client_conversation_id or str(uuid.uuid4())
         self.recording_session_ids_by_conversation: Dict[str, str] = {}
@@ -456,29 +459,22 @@ class ListenSessionRuntime:
             self._routing_cohort = RoutingCohort(arm)
 
     def _record_session_transcript_outcome(self) -> None:
-        """Emit omi_live_session_transcript_outcome_total exactly once per session.
-
-        Session-end seam: _teardown_components reaches this on every disconnect
-        path after STT initialization (the run() finally). Limitations, on
-        purpose: (1) sessions that fail admission/_bootstrap or crash before
-        the supervisor starts never tear down and are not counted — the same
-        seam the existing LiveSTTAttempt terminal uses; (2) the unit is one
-        accepted backend-STT WebSocket, so a client that reconnects mid
-        conversation counts once per socket: the runtime cannot see the prior
-        socket's transcripts without cross-connection state, and each
-        transcript-less reconnect is itself a user-felt failure. Custom-STT
-        sessions are skipped: their transcripts are the client's own.
-        """
-
+        """Count each supervised socket once, including reconnects. Custom STT is client owned."""
         if getattr(self, '_session_transcript_outcome_recorded', False):
             return
         self._session_transcript_outcome_recorded = True
-        # getattr: harness-constructed runtimes may predate this field; a real
-        # session always sets it in __init__ and defaults to counting.
-        if getattr(self, 'use_custom_stt', False) or getattr(self, 'server_batch_only', False):
+        if getattr(self, 'use_custom_stt', False):
+            return
+        edge = getattr(self.request, 'listen_edge', False)
+        if getattr(self, 'server_batch_only', False):
+            if edge:
+                # A batch socket owes no live text. Only a terminal server error is a fault.
+                EDGE_SESSIONS.labels('batch_failed' if self.state.close_code == 1011 else 'batch_closed').inc()
             return
         try:
             outcome = self._session_transcript_outcome()
+            if edge and outcome in ('transcribed', 'no_transcript'):
+                EDGE_SESSIONS.labels(outcome).inc()
             rollout = getattr(self, 'rollout_socket', None)
             if rollout is not None:
                 if rollout.terminal == 'other' and self.state.stt_terminal_failure:
@@ -1176,6 +1172,7 @@ class ListenSessionRuntime:
             self.recovery_enabled = session_recovery_enabled(self)
         token = current_recovery_enabled.set(self.recovery_enabled)
         cohort_token = current_routing_cohort.set(None)
+        edge_token = current_listen_edge.set(getattr(self.request, 'listen_edge', False))
         demand_token = current_demand.set(None)
         policy_token = current_listen_policy.set(None)
         try:
@@ -1185,6 +1182,7 @@ class ListenSessionRuntime:
             unregister_listen_session(self)
             current_listen_policy.reset(policy_token)
             current_demand.reset(demand_token)
+            current_listen_edge.reset(edge_token)
             current_routing_cohort.reset(cohort_token)
             current_recovery_enabled.reset(token)
 

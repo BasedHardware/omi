@@ -44,6 +44,8 @@ type ListConfig struct {
 	// serves a row only where the cohort cannot change the answer.
 	LiveRecapCohort string
 	LiveRecapSet    bool
+	// ExperimentEnabled resolves the owner's pending-audio experiment on plain detail.
+	ExperimentEnabled func(context.Context, apix.Call, string) bool
 	// LeanSkip is OMI_LIST_LEAN_SKIP_ENABLED (unset, or anything but 0/false/off/no, is on):
 	// a budgeted read without include_discarded refills through pagefill.Scout.
 	LeanSkip bool

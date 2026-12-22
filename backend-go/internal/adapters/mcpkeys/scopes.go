@@ -2,6 +2,7 @@ package mcpkeys
 
 import (
 	"slices"
+	"time"
 
 	mcpscopes "github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
@@ -28,24 +29,16 @@ func scopeList(value any) ([]any, bool) {
 	}
 }
 
-func supported(scope string) bool {
-	return slices.Contains(mcpscopes.SupportedScopes(), scope)
+func normalizeScopes(raw any, explicit bool) []string {
+	return mcpscopes.EffectiveKeyScopes(raw, explicit, time.Time{})
 }
 
-func normalizeScopes(raw any, explicit bool) []string {
-	scopes := make([]string, 0)
-	if !explicit {
-		scopes = defaultScopes()
+func effectiveScopes(doc map[string]any) []string {
+	var created time.Time
+	if ts, ok := doc["created_at"].(time.Time); ok {
+		created = ts
 	}
-	items, _ := scopeList(raw)
-	for _, item := range items {
-		scope, ok := item.(string)
-		if ok && supported(scope) && !slices.Contains(scopes, scope) {
-			scopes = append(scopes, scope)
-		}
-	}
-	slices.Sort(scopes)
-	return scopes
+	return mcpscopes.EffectiveKeyScopes(doc["scopes"], doc["explicit_scopes"] == true, created)
 }
 
 func scopeRepair(raw any, normalized []string) bool {

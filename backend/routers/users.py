@@ -19,7 +19,7 @@ import asyncio
 import pytz
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import Aborted, NotFound
+from google.api_core.exceptions import NotFound
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from database import (
@@ -38,7 +38,6 @@ from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
 from database.go_queue_erase import ERASE_LEASE_SECONDS
-from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from services.users.go_queue_erase import go_queue_erase_required
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.users.data_export import iter_user_data_export, iter_user_data_export_streaming
@@ -196,7 +195,6 @@ from utils.memory.learned_today import memories_learned_payload, memory_review_c
 from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
 from utils.other import recap_window
-from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import finish_list_budget
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from utils.other.storage import (
@@ -841,16 +839,7 @@ def update_person_name(
 
 @router.delete('/v1/users/people/{person_id}', tags=['v1'], status_code=204)
 def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    try:
-        delete_person(uid, person_id)
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
-        raise account_gate_busy_http_exception() from error
-    except Aborted as error:
-        raise account_gate_busy_http_exception() from error
-    except ValueError as error:
-        if re.fullmatch(r"Failed to commit transaction in \d+ attempts\.?", str(error)):
-            raise account_gate_busy_http_exception() from error
-        raise
+    delete_person(uid, person_id)
     delete_user_person_speech_samples(uid, person_id)
 
 
@@ -2144,7 +2133,9 @@ def test_daily_summary(
         uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
     if conversations_data:
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
+        ]
 
     if not conversations_data or len(conversations_data) == 0:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
@@ -2537,7 +2528,9 @@ def regenerate_daily_summary(
             uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
         )
     if conversations_data:
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
+        ]
     if not conversations_data:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
@@ -3109,6 +3102,8 @@ class DevicePairingStateResponse(BaseModel):
     first_paired_at: Optional[str] = None
     first_device_paired_at: Optional[str] = None
     account_created_at: Optional[str] = None
+    is_first_time_buyer: Optional[bool] = None
+    first_pairing_seen_at: Optional[str] = None
 
 
 @router.post(

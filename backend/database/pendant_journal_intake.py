@@ -93,6 +93,21 @@ class Intake:
         # Owner erasure installs a durable fence here before walking attempted
         # objects. A delayed writer cannot recreate an absent parent authority.
         self.authorize(tx, key)
+        return self._open_generation(tx, key)
+
+    def check_settlement(self, tx, uid, key):
+        """Accounting only, inside publication_fence. No authority to read or admit audio."""
+        from database.batch_pipeline_privacy import PRIVACY_COLLECTION, privacy_owner_key
+
+        if uid != self.processing_owner or privacy_owner_key(uid) != key.owner_key:
+            raise IntakeDenied('journal owner mismatch')
+        ref = self.client.collection(PRIVACY_COLLECTION).document(key.owner_key)
+        privacy = ref.get(transaction=tx).to_dict() or {}
+        if privacy.get('blocked') or privacy.get('purging') or privacy.get('generation', 0) != key.generation >> 24:
+            raise IntakeDenied('privacy generation changed')
+        return self._open_generation(tx, key)
+
+    def _open_generation(self, tx, key):
         snapshot = self._owner(key).get(transaction=tx)
         row = snapshot.to_dict() or {}
         if row.get('generation') != key.generation or row.get('state') != 'open':

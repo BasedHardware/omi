@@ -29,7 +29,20 @@ export type OmiListenHandle = {
    * segment now instead of waiting out silence. No-op for 'conversation'
    * sessions and for lanes that never reached OPEN. */
   finalize: () => void
+  /** Reopen the backend socket under the SAME session after a retryable drop.
+   * The capture graph keeps feeding; PCM fed while closed is buffered by the main
+   * process and flushed on open. A later 'connected' calls `onConnected` again. A
+   * failed reopen arrives as `onError(_, true)`. */
+  reconnect: () => Promise<void>
 }
+
+/** `Error.name` of a backend socket failure (a transport error, or a reconnect that
+ *  could not reopen). The capture side is unaffected, so the session can be retried
+ *  in place; source failures keep their DOMException name. */
+export const LISTEN_TRANSPORT_ERROR = 'ListenTransportError'
+
+const transportError = (message: string): Error =>
+  Object.assign(new Error(message), { name: LISTEN_TRANSPORT_ERROR })
 
 let nextSessionId = 1
 
@@ -71,13 +84,18 @@ export async function startOmiListen(
     if (msg.sessionId !== sessionId) return
     if (msg.kind === 'connected') {
       backendConnected = true
+      // A reconnect of an already-live session: report the backend again.
+      if (readyNotified) {
+        if (!stopped) cb.onConnected()
+        return
+      }
       notifyReady()
     } else if (msg.kind === 'segments') {
       cb.onSegments(msg.segments)
     } else if (msg.kind === 'event') {
       cb.onEvent(msg.event)
     } else if (msg.kind === 'error') {
-      cb.onError(new Error(msg.message), msg.fatal)
+      cb.onError(transportError(msg.message), msg.fatal)
     } else if (msg.kind === 'closed') {
       if (stopped) return
       if (readyNotified) {
@@ -118,16 +136,20 @@ export async function startOmiListen(
     cb.onError(error, true)
   })
 
-  try {
-    await window.omi.listenStart({
+  const language = getPreferences().language
+  const open = (idToken: string): Promise<void> =>
+    window.omi.listenStart({
       sessionId,
       source,
-      token,
+      token: idToken,
       deviceIdHash,
-      language: getPreferences().language,
+      language,
       mode,
       clientConversationId
     })
+
+  try {
+    await open(token)
   } catch (e) {
     unsubMsg()
     unsubCapture()
@@ -148,6 +170,15 @@ export async function startOmiListen(
     },
     finalize: (): void => {
       window.omi.listenFinalize(sessionId)
+    },
+    reconnect: async (): Promise<void> => {
+      if (stopped) return
+      try {
+        // getIdToken refreshes an expired token; the session may be hours old.
+        await open(await user.getIdToken())
+      } catch (e) {
+        if (!stopped) cb.onError(transportError(e instanceof Error ? e.message : String(e)), true)
+      }
     }
   }
 }

@@ -1378,6 +1378,19 @@ class TestRestRegistrySharing:
 
 
 class TestProfileAndScreenOutputVariants:
+    def test_profile_provenance_is_optional_for_older_profiles(self):
+        from utils.mcp_server.handlers import profile
+
+        spec = next(s for s in TOOL_SPECS if s.name == "get_user_profile")
+        row = {"profile_text": "p", "source_memory_ids": ["mem_a", "mem_b"], "private": True}
+        with patch.object(profile.users_db, "get_ai_user_profile", return_value=row):
+            result = profile.get_user_profile("u1", {})
+            assert result["source_memory_ids"] == ["mem_a", "mem_b"]
+            assert "private" not in result
+            Draft202012Validator(spec.output_schema).validate(result)
+            del row["source_memory_ids"]
+            assert profile.get_user_profile("u1", {})["source_memory_ids"] == []
+
     def test_profile_success_variants_validate(self):
         spec = next(s for s in TOOL_SPECS if s.name == "get_user_profile")
         validator = Draft202012Validator(spec.output_schema)

@@ -1256,9 +1256,11 @@ async def process_transcript_import(
     # they begin in a pool thread; only the first writes (_Settlement).
     settlement = _Settlement()
     try:
+        now_iso = datetime.now(timezone.utc).isoformat()
         started = {
             'status': ImportJobStatus.processing.value,
-            'started_at': datetime.now(timezone.utc).isoformat(),
+            'started_at': now_iso,
+            'heartbeat_at': now_iso,
             'worker_id': worker_id,
         }
         claim = start_background_task(
@@ -1335,6 +1337,7 @@ async def process_transcript_import(
                     'processed_files': processed,
                     'conversations_created': created,
                     'conversations_skipped': skipped,
+                    'heartbeat_at': datetime.now(timezone.utc).isoformat(),
                 }
                 if not await run_blocking(
                     db_executor, import_jobs_db.update_import_job_unless_cancelled, job_id, progress

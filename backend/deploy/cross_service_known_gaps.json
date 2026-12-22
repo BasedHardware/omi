@@ -42,10 +42,6 @@
       "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
     },
     {
-      "key": "no-uid-literals|prod|gke/backend-listen/SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST|uids=1",
-      "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
-    },
-    {
       "key": "no-uid-literals|prod|gke/pusher/DREAM_AGENT_UID_ALLOWLIST|uids=1",
       "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
     },
@@ -196,6 +192,22 @@
     {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED",
       "why": "Reviewed 2026-12-17 (#28412 one-owner pilot, Chief of Staff acting for Nik): only QuarantineRecovery._recover_parked_language reads parked_recovery_scope(), which runs exclusively on the backend-integration serving recovery leader. The Helm GPU worker imports config transitively, never runs QuarantineRecovery, and keeps the switch off."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend/BATCH_VENDOR_VAD_SLICING_ENABLED",
+      "why": "Inert since #29270 deleted VAD slicing (SCA-3656). The explicit '0' stays because Cloud Run merges env and check_prod_activation_pin refuses deleting an ops_kill key. Delete this entry and the pin once no live revision predates #29270."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-integration/BATCH_VENDOR_VAD_SLICING_ENABLED",
+      "why": "Inert since #29270 deleted VAD slicing (SCA-3656). The explicit '0' stays because Cloud Run merges env and check_prod_activation_pin refuses deleting an ops_kill key. Delete this entry and the pin once no live revision predates #29270."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync/BATCH_VENDOR_VAD_SLICING_ENABLED",
+      "why": "Inert since #29270 deleted VAD slicing (SCA-3656). The explicit '0' stays because Cloud Run merges env and check_prod_activation_pin refuses deleting an ops_kill key. Delete this entry and the pin once no live revision predates #29270."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync-backfill/BATCH_VENDOR_VAD_SLICING_ENABLED",
+      "why": "Inert since #29270 deleted VAD slicing (SCA-3656). The explicit '0' stays because Cloud Run merges env and check_prod_activation_pin refuses deleting an ops_kill key. Delete this entry and the pin once no live revision predates #29270."
     }
   ]
 }
