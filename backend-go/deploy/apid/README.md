@@ -158,9 +158,10 @@ The gate uses this count for preflights. Plain OPTIONS reaching the router
 must return 405. The arm-wide request, 5xx and latency measurements still
 include preflights.
 
-At 100% the incumbent arm is empty, so the observation carries `baseline`: the
-incumbent's 5xx count, requests and p99 from the last 50% window. Without one,
-relative checks cannot run and the gate HOLDs; absolute limits still roll back.
+At 100% the incumbent arm holds at most a few leftover requests, so the gate compares against
+`baseline`, carried in the observation: the incumbent's 5xx count, requests and p99 from the last
+50% window. Without one and with an empty incumbent arm, relative checks cannot run and the gate
+HOLDs; absolute limits still roll back.
 `ADVANCE` names the next stage, `SERVING` means 100% passed. Any breach returns
 `ROLLBACK` to weight 0, even on thin data. The inverse from any stage is
 `plan --to-weight 0`, which removes the rule so requests fall back to `backend`

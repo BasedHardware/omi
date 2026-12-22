@@ -354,6 +354,14 @@ def test_full_stage_compares_against_the_carried_baseline():
     assert canary.gate(slow, REVISION, 100)["decision"] == "ROLLBACK"
 
 
+def test_full_stage_leftover_incumbent_requests_do_not_replace_the_baseline():
+    # 2026-12-22T14:31Z: 23 leftover Python requests at 403.2 ms rolled back a healthy wave on p99.
+    obs = observation(100, canary__requests=1808, canary__p99_ms=590.8,
+                      incumbent={"requests": 23, "status_5xx": 0, "p99_ms": 403.2},
+                      baseline={"requests": 2306, "status_5xx": 0, "p99_ms": 1382.1})
+    assert canary.gate(obs, REVISION, 100) == {"decision": "SERVING", "to_weight": 100, "reasons": []}
+
+
 def test_full_stage_without_a_baseline_holds_but_absolute_limits_still_roll_back():
     assert canary.gate(observation(100, incumbent=EMPTY), REVISION, 100) == {"decision": "HOLD", "to_weight": 100, "reasons": ["baseline"]}
     for change in ({"canary__p99_ms": 1500}, {"canary__status_5xx": 5}):

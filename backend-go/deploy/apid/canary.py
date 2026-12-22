@@ -151,9 +151,12 @@ def evaluate(observation: dict, revision: str, weight: int, *, in_scope: bool, s
         # Mixed or foreign revisions cannot be attributed: refuse rather than guess.
         raise ValueError('observation must cover exactly the canary revision')
     canary, incumbent, parity = observation['canary'], observation['incumbent'], observation['parity']
-    # At 100% (or in a quiet window) the incumbent arm is empty; relative limits then use the
-    # carried baseline from the previous stage, and without one they cannot run.
-    reference = incumbent if incumbent['requests'] else observation.get('baseline')
+    # At 100% the carried baseline from the previous stage is the reference: the incumbent arm holds
+    # at most a few leftover requests. In a quiet window at a lower stage it is the fallback for an
+    # empty incumbent arm. Without either, the relative limits cannot run.
+    baseline = observation.get('baseline')
+    carried = baseline is not None and (weight == stages[-1] or not incumbent['requests'])
+    reference = baseline if carried else incumbent if incumbent['requests'] else None
     for arm in (canary, incumbent, *([reference] if reference is not incumbent and reference is not None else [])):
         _count(arm['requests'])
         if _count(arm['status_5xx']) > arm['requests']:
