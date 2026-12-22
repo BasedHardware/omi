@@ -468,7 +468,7 @@ def short_tasks(uid, conversation, tz=None):
     The transcript carries only offsets, so the model gets the capture's local start time and timezone to turn
     "tomorrow at 9" into ``due_at``; the reply's due times are normalized to UTC as the full notes path does.
     """
-    from utils.llm.conversation_notes_prompts import ACTION_ITEM_EXTRACTION_RULES, VOICE_WORK_ACTION_ITEM_RULE
+    from utils.llm.conversation_notes_prompts import VOICE_WORK_ACTION_ITEM_RULE, action_item_extraction_rules
     from utils.llm.notes_observability import mark_notes_stage
     from models.structured_extraction import ExtractedActionItem
 
@@ -494,7 +494,7 @@ def short_tasks(uid, conversation, tz=None):
     messages = [
         (
             'system',
-            ACTION_ITEM_EXTRACTION_RULES
+            action_item_extraction_rules()
             + ('\n- ' + VOICE_WORK_ACTION_ITEM_RULE if getattr(conversation, 'kind', None) == 'voice_work' else '')
             + '\nReturn JSON {"action_items": [...]} with items conforming to: '
             + json.dumps(ExtractedActionItem.model_json_schema()),

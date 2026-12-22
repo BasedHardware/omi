@@ -1006,10 +1006,10 @@ def _live_row(id, *, v3=True, minutes_ago=1, tile_state='live', **extra):
         # A legacy in-progress row (not v3-derived) is never the live tile, however new.
         ([_live_row('legacy', v3=False)], None),
         ([_live_row('legacy', v3=False), _live_row('window')], 'window'),
-        # A v3 window whose last speech is past the idle bound is stale, not live.
-        ([_live_row('stale', minutes_ago=121)], None),
+        # Build both idle-boundary rows at lookup. Collection can precede this test by over a minute.
+        (lambda: [_live_row('stale', minutes_ago=121)], None),
         ([_live_row('writing', tile_state='writing')], None),
-        ([_live_row('window', minutes_ago=119)], 'window'),
+        (lambda: [_live_row('window', minutes_ago=119)], 'window'),
         # Hidden, deleted, discarded or finished windows are never the live tile.
         ([_live_row('hidden', home_hidden=True)], None),
         ([_live_row('deleted', deleted=True)], None),
