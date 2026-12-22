@@ -250,6 +250,7 @@ BODY_DIGEST = {
     'database.workstreams.FirestoreWorkstreams.list_for_goal': 'bd79c36663771be0de8291ef0e13a3b72f1c765a995427f3e56be3ebea1e66b3',
     'database.workstreams.FirestoreWorkstreams.list_open': 'd8ccef4a6a4fafbf57a4905c0b96e0640df502ef136d1d209b8af0c3176516dc',
     'database.lifecycle_metrics_queries._where': '51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
+    'database.lifecycle_metrics_queries._count': '842149666a8cdcdf6ae04e8f3df54df19c94f7669a48f3662e5882c17ca13700',
     'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': 'bc3e99b5cb4b5c16a5798c797c156c0a2c64161d5f5ae37b2466365ddb10e9fa',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
     'database.batch_pipeline_store.FirestoreStore.aged_ready': '6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
@@ -285,7 +286,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.due_page': '9062788cf933f10d83e1782a608f90c7b65c9cceb9232b3d9cbbb238879fba83',
     'database.batch_pipeline_store.FirestoreTransaction.first_pending': '48a4a9544add4433487df790e5884203eec835b9f8b16ed977c4743b88b596ea',
     'database.batch_pipeline_store.FirestoreTransaction.pending_page': '3db149e26c3623c3c53e21d91df9cd241926dc225f270e7cfb417be615a4ce00',
-    'database.batch_pipeline_store.FirestoreTransaction.fresh_first_pending': '3eda52b96735afad17b1471efc6e912998c1d9720a02fff4ce80260099bd7f59',
+    'database.batch_pipeline_store.FirestoreTransaction.fresh_first_pending': '4f39ccf9ae86a51ead9d6d4c43ce46f2455c10ce999918cf293fd142b0c3756c',
     'database.batch_pipeline_store.FirestoreTransaction.fresh_first_ready_pending': 'bd2a5ddf5a4c4b1d0bbc6145621622530adb9b1a158c13f8f1691fa2786725ec',
     'database.batch_pipeline_store.FirestoreTransaction.first_ready_pending': '9999bc14a1c88206f5d98e34284f7895c179c73ab563bf813b179faa417076ba',
     'database.batch_pipeline_store.FirestoreStore.ready_pending': '48c1a206ba4e768ab07b48cd7c79df4e759cbe32c576c5723abba4d9b874d18a',
@@ -1769,6 +1770,13 @@ _add(
     DriverEntry(
         'database.sync_capture_clock.retained_offsets',
         base={'uid': UID, 'scopes': ['a' * 64, 'b' * 64]},
+    )
+)
+_add(
+    DriverEntry(
+        'database.sync_bridges.pending_bridge_waiter_ids',
+        base={'uid': UID, 'target_id': 'conv-target-1'},
+        neutrals={'limit': _LIMIT},
     )
 )
 _add(

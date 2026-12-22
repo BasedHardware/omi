@@ -73,12 +73,19 @@ actor TranscriptionStorage {
     return record.id!
   }
 
+  struct LocalStopTail: Sendable {
+    let owner: String?
+    let attempt: String
+    let segments: [TranscriptionService.BackendSegment]
+  }
+
   /// Mark session as finished (recording complete, ready for upload/reconciliation)
   func finishSession(
     id: Int64,
     strategy: TranscriptionFinalizationStrategy? = nil,
     reason: TranscriptionFinalizationReason = .userStop,
-    finishedAt: Date? = nil
+    finishedAt: Date? = nil,
+    localStopTail: LocalStopTail? = nil
   ) async throws {
     let db = try await ensureInitialized()
 
@@ -90,6 +97,41 @@ actor TranscriptionStorage {
       guard record.status != .completed && !record.backendSynced else {
         log("TranscriptionStorage: Skipping finishSession for completed backend-synced session \(id)")
         return false
+      }
+
+      if let tail = localStopTail {
+        // A session ID alone is only unique within one account. Commit the
+        // tail and the upload transition together, never reopening a closed row.
+        guard reason != .crashRecovery, record.status == .recording,
+          !record.deleted, !record.discarded, record.finalizationStrategy == .localSegments,
+          record.captureAttemptId == tail.attempt, RewindDatabase.currentUserId == tail.owner
+        else { return false }
+        let first =
+          try Int.fetchOne(
+            database, sql: "SELECT COALESCE(MAX(segmentOrder), -1) + 1 FROM transcription_segments WHERE sessionId = ?",
+            arguments: [id]) ?? 0
+        for (offset, segment) in tail.segments.enumerated() {
+          if let key = segment.id,
+            var saved = try TranscriptionSegmentRecord.filter(Column("sessionId") == id && Column("segmentId") == key)
+              .fetchOne(database)
+          {
+            saved.speaker = segment.speaker_id ?? 0
+            saved.speakerLabel = segment.speaker
+            saved.isUser = segment.is_user
+            saved.personId = segment.person_id
+            saved.text = segment.text
+            saved.startTime = segment.start
+            saved.endTime = segment.end
+            try saved.update(database)
+            continue
+          }
+          try TranscriptionSegmentRecord(
+            sessionId: id, speaker: segment.speaker_id ?? 0, text: segment.text,
+            startTime: segment.start, endTime: segment.end, segmentOrder: first + offset,
+            segmentId: segment.id, speakerLabel: segment.speaker, isUser: segment.is_user,
+            personId: segment.person_id
+          ).insert(database)
+        }
       }
 
       let now = Date()

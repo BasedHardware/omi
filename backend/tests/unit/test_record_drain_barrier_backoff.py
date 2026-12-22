@@ -319,3 +319,43 @@ def test_inventory_backoff_excludes_transient_and_unrelated_timeouts(drained):
     assert run(0, TimeoutError('deadline exceeded'), stage='discovery') == 60
     assert run(0, TimeoutError('speaker audio listing budget exhausted'), stage='staging') == 60
     assert run(0, TimeoutError('batch artifact upload deadline exceeded'), stage='partial') == 60
+
+
+async def test_aged_row_counts_unchanged_tail_refusals_and_keeps_the_fifteen_minute_fallback(monkeypatch):
+    """SCA-6215: an 8-day-old row with no seal wake still retries every 15 min, whatever it refuses."""
+    from utils.batch_pipeline import live
+
+    monkeypatch.setenv('RECORD_DRAIN_CONCURRENCY', '1')
+    monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
+    now = 100 * 86400.0
+    monkeypatch.setattr(live.time, 'time', lambda: now)
+    store = MemoryStore()
+    store.rows['jobs', 's'] = {
+        'owner_id': 'synthetic-owner',
+        'segment_id': 's',
+        'state': 'record_pending',
+        'available_at': 0,
+        'enqueued_at': now - 8 * 86400,
+    }
+    errors = []
+
+    async def admission(store, pending):
+        raise errors.pop(0)
+
+    monkeypatch.setattr(live, 'admit_recording', admission)
+    # First failure of an aged row: non-tail refusal, then a first tail refusal.
+    for error, refusals in [
+        (ValueError('retained capture not durable yet'), None),
+        (live._tail_tagged(ValueError(live.TAIL_NOT_DURABLE), 'a'), 1),
+        (live._tail_tagged(ValueError(live.TAIL_NOT_DURABLE), 'a'), 2),
+        (live._tail_tagged(ValueError(live.TAIL_NOT_DURABLE), 'a'), 3),
+        (live._tail_tagged(ValueError(live.TAIL_NOT_DURABLE), 'b'), 1),  # Changed inputs restart the count.
+        (ValueError('retained capture not durable yet'), None),  # Any other outcome resets it.
+    ]:
+        errors.append(error)
+        await live.drain_recordings(store)
+        assert not errors
+        row = store.rows['jobs', 's']
+        assert row['available_at'] - now == 900
+        assert row.get('record_tail_refusals') == refusals
+        now += 900

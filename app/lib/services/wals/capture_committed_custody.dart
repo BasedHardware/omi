@@ -131,32 +131,22 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     if (!current() || journalUnavailable || decisions.length != candidates.length) return false;
     if (affected == null) _captureCommitSwept[this] = true;
     final verified = <Wal, Object>{};
-    var agreeCovered = 0, agreePending = 0, disagree = 0, unknown = 0;
     var evidenceChanged = false;
     for (var i = 0; i < candidates.length; i++) {
       final decision = decisions[i];
+      final wal = candidates[i];
+      final identity = identities[i];
+      if (!decision.covered || decision.audited != true || identity == null) continue;
       // The journal forgets receipts after some minutes of audio, so proof is recorded on the row
       // while it is still there. It changes no custody by itself.
-      if (decision.covered &&
-          decision.audited == true &&
-          identities[i] != null &&
-          _activeWals.containsIdentity(candidates[i]) &&
-          identities[i] == CaptureCommittedJournal.releaseIdentity(owner, candidates[i]) &&
-          candidates[i].audioEvidence != WalAudioEvidence.serverAudio) {
-        candidates[i].audioEvidence = WalAudioEvidence.serverAudio;
+      if (_activeWals.containsIdentity(wal) &&
+          identity == CaptureCommittedJournal.releaseIdentity(owner, wal) &&
+          wal.audioEvidence != WalAudioEvidence.serverAudio) {
+        wal.audioEvidence = WalAudioEvidence.serverAudio;
         evidenceChanged = true;
       }
-      if (i >= pending.length) continue; // Already released: the audit below counts waiting copies only.
-      if (decision.audited == null) {
-        unknown++;
-      } else if (decision.covered != decision.audited) {
-        disagree++;
-      } else if (decision.covered) {
-        agreeCovered++;
-        final identity = identities[i];
-        if (release && identity != null) verified[candidates[i]] = identity;
-      } else {
-        agreePending++;
+      if (release && i < pending.length) {
+        verified[wal] = identity;
       }
     }
     // Immediately recheck membership and eligibility. In particular an uploader
@@ -201,15 +191,6 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       if (!current()) return false;
       if (saved) await _refreshWatchCoverageFor(candidates);
     }
-    if (pending.isEmpty) return true;
-    try {
-      const TypedEvents().emit(WalCustodyAudit(
-          agreeCovered: agreeCovered,
-          agreePending: agreePending,
-          disagree: disagree,
-          unknown: unknown,
-          released: verified.length));
-    } catch (_) {/* Analytics availability never grants custody. */}
     return true;
   }
 

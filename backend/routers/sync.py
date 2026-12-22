@@ -10,7 +10,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import backfill_hours_cap
-from utils.sync import future_capture_request, minimal_redrive, playback_build
+from utils.sync import future_capture_request, minimal_redrive, playback_build, upload_response_attribution
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
@@ -46,6 +46,8 @@ from config.reliability_experiments import enabled as experiment, warm as warm_e
 from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_store import FirestoreStore
+from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
@@ -1578,6 +1580,14 @@ async def sync_local_files_v2(
                 evidence=intake_evidence,
                 **({'replay_pin': session_pin} if session_pin else {}),
             )
+            if rollover_skip == 'skip_capture_evidence' and isinstance(record_response, JSONResponse):
+                upload_response_attribution.mark_capture_skip(
+                    record_response,
+                    supplied=x_omi_sync_capture_manifest is not None,
+                    verified=manifest_claims is not None,
+                    bound=has_server_capture_proof,
+                    parsed=bool(capture_claims),
+                )
             if session_pin and not isinstance(record_response, JSONResponse):
                 return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
@@ -1837,6 +1847,21 @@ async def sync_local_files_v2(
         _cleanup_files(paths)
 
 
+@router.post('/v2/sync-local-files/privacy-check')
+def check_sync_resume(body: ResumeCheck, uid: str = Depends(auth.get_current_user_uid)) -> dict[str, bool]:
+    if not admit_sync_job_poll(uid):
+        raise HTTPException(status_code=429, detail='Sync job polling too frequent; retry later')
+    try:
+        store = FirestoreStore(f'batch_pipeline_{sync_stage.current_stage()}')
+        return {'allowed': store.run_read_only(lambda view: may_resume(view, uid, body))}
+    except BatchPrivacyBlocked:
+        return {'allowed': False}
+    except Exception:
+        raise HTTPException(
+            status_code=503, detail='Sync privacy check unavailable', headers={'Retry-After': '60'}
+        ) from None
+
+
 @router.post('/v2/sync-local-files/{job_id}/release-hold', response_model=SyncUploadHoldReleaseResponse)
 def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Precise owner-authenticated user-open hint; no priority promotion.
@@ -1850,7 +1875,6 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
     if not job_id.startswith('bp_') or len(job_id) > 128 or '/' in job_id:
         raise HTTPException(status_code=404, detail='Sync job not found')
     from database.batch_pipeline_coalescing import release_for_open
-    from database.batch_pipeline_store import FirestoreStore
     from utils.sync.stage import current_stage
 
     try:

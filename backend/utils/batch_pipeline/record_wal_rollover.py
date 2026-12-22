@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from config import listen_reconnect, server_batch
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.capture_retention import RETAINED_AT
 from config.record_wal_packet_diff import selected_unsigned_owner
 from config.record_audio import record_identity, require_record_audio_barrier
@@ -24,6 +25,13 @@ from utils.conversations.v3.policy import NATIVE_MANUAL_INPUT_REVISION, NATIVE_M
 from utils.sync import capture_end
 from utils.sync.content_id import sync_content_id_from_claims
 from utils.sync.files import detect_source_from_filenames
+
+
+@dataclass
+class ProofDiagnostics:
+    """First failed check in a single signed S1 attempt. Never used for admission."""
+
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -165,7 +173,7 @@ def _snapshot(view, uid, cid, source, device, content_id, origin, first, files, 
     user = authority['user']
     owner = view.get('owners', privacy_owner_key(uid))
     if (
-        user.get('private_cloud_sync_enabled') is not True
+        account_cloud_sync_setting(user) is not True
         or user.get('uses_custom_stt')
         or user.get('stt_byok_enabled')
         or requires_python_byok(user)
@@ -377,7 +385,20 @@ def strict_s1(request, claims, manifest):
 
 
 async def completed(
-    store, uid, cid, source, device, content_id, origin, first, paths, artifacts, *, claims=None, unsigned=None
+    store,
+    uid,
+    cid,
+    source,
+    device,
+    content_id,
+    origin,
+    first,
+    paths,
+    artifacts,
+    *,
+    claims=None,
+    unsigned=None,
+    proof=None,
 ):
     if not all(
         isinstance(key, str) and key.strip() and key != '-' and '/' not in key for key in (first, cid, origin, device)
@@ -436,6 +457,7 @@ async def completed(
             ),
             artifacts=artifacts,
             allow_chunk_windows=False,
+            proof=proof,
             attestation=before.intake.get(SOURCE_FIELD),
         )
         duration = sum(packet.ticks for _, _, frames in staged for packet in frames) / CLOCK_RATE

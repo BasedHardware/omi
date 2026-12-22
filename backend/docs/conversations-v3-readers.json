@@ -603,10 +603,6 @@
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
   },
-  "backend/scripts/patch_phone_call_source.py:collection": {
-    "policy": "operator",
-    "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
-  },
   "backend/scripts/processing_backlog_emulator_test.py:collection": {
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
@@ -1050,6 +1046,10 @@
   "backend/utils/sync/assignment.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/utils/sync/capture_deadline.py:get_conversation": {
+    "policy": "both",
+    "reason": "Owner-scoped read of the live target's status and lease fields, to decide whether anything can still finish it. No content is used."
   },
   "backend/utils/sync/bridge.py:get_conversation": {
     "policy": "both",

@@ -80,6 +80,7 @@ from utils.executors import db_executor, storage_executor, run_blocking, sync_ex
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
 from utils.sync import capture_receipt_telemetry, designed_refusal, upload_response_attribution
+from utils.sync.admission_responses import sync_disabled_headers
 from utils.sync.files import get_timestamp_from_path
 from utils.sync.stage import current_stage
 from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
@@ -238,11 +239,10 @@ def _mismatch(cause: ReplayMismatch):
     return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH, path=cause.value)
 
 
-def _privacy_blocked():
-    # Terminal, like the Python record path: a deleted account or conversation, or
-    # a recording-privacy change, never becomes processable by retrying the WAL.
+def _privacy_blocked(error=None):
     return JSONResponse(
         status_code=409,
+        headers=sync_disabled_headers(error),
         content={
             'code': 'record_capture_privacy_blocked',
             'detail': 'Capture is unavailable for server processing',
@@ -802,9 +802,9 @@ async def _registered_record_response(
                     )
             except _Mismatch as mismatch:
                 response = _mismatch(mismatch.cause)
-            except BatchPrivacyBlocked:
+            except BatchPrivacyBlocked as error:
                 if expired:
-                    return _privacy_blocked()
+                    return _privacy_blocked(error)
                 # Keep the existing paced refusal for recent replays. Older
                 # Flutter builds retry a 409 without per-recording pacing.
                 response = _mismatch(ReplayMismatch.PRIVACY_BLOCKED)
@@ -972,8 +972,8 @@ async def _registered_record_response(
 
     try:
         prior, jobs, attestation, coalesced, can_defer, job_route = await run_blocking(db_executor, store.run, read)
-    except BatchPrivacyBlocked:
-        return _privacy_blocked()
+    except BatchPrivacyBlocked as error:
+        return _privacy_blocked(error)
     claims = capture_claims or {}
     proof_args = (store, uid, conversation_id, source, client_device_id, content_id, recording_session_id)
     positioned = record_wal_duplicate.has_positions(claims)
@@ -1024,6 +1024,7 @@ async def _registered_record_response(
         if not binding or binding['conversation_id'] != conversation_id:
             # A rollover never authorizes an append. Either replay the already completed
             # native job for byte-proven input or keep the original mismatch response.
+            proof = None
             if not binding:
                 outcome = 'skip_missing_binding'
             elif not rollover_target or rollover_target != conversation_id:
@@ -1051,6 +1052,8 @@ async def _registered_record_response(
             ):
                 outcome = 'skip_not_selected'
             else:
+                if rollover_s1 and rollover_unsigned is None:
+                    proof = record_wal_rollover.ProofDiagnostics()
                 status, outcome = await record_wal_rollover.completed(
                     *proof_args,
                     binding['conversation_id'],
@@ -1058,6 +1061,7 @@ async def _registered_record_response(
                     lambda: artifacts_for(store),
                     claims=claims or None,
                     unsigned=rollover_unsigned,
+                    proof=proof,
                 )
                 if status:
                     response = start_response(status)
@@ -1067,6 +1071,8 @@ async def _registered_record_response(
                     )
                     return response
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
+            if proof is not None and outcome == 'not_attested':
+                setattr(response, 's1_proof', proof.reason)
             upload_response_attribution.mark_rollover(
                 response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
             )
@@ -1233,7 +1239,7 @@ async def _registered_record_response(
                     branch = await _handoff_failure_branch(error)
                     if response.awaiting_recovery:
                         if isinstance(error, BatchPrivacyBlocked):
-                            return _privacy_blocked()
+                            return _privacy_blocked(error)
                         if isinstance(error, record_wal_handoff.receipts.HandoffConflict) or branch == 'wal_invalid':
                             return _custody_conflict(_ConflictBranch.HANDOFF_CONFLICT)
                     # Keep the coverage wait's reason/memo, but name the handoff exit
@@ -1421,7 +1427,7 @@ async def _answer_registered_upload(
             branch = await _handoff_failure_branch(error)
             if expired:
                 if isinstance(error, BatchPrivacyBlocked):
-                    return _privacy_blocked()
+                    return _privacy_blocked(error)
                 if isinstance(error, record_wal_handoff.receipts.HandoffConflict) or branch == 'wal_invalid':
                     return _custody_conflict(_ConflictBranch.HANDOFF_CONFLICT)
                 if replay_only:

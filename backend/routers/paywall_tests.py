@@ -34,6 +34,8 @@ def _platform_resolve(platform: Optional[str], version: Optional[str] = None):
     """The hard/soft, start/end rule honours its platform limit for the phone that asked, as that phone's
     own flag read does, so it can run on one platform. A build or account whose subscription screens are
     hidden (App Review) is never in it: it shows no paywall, so it can be neither held nor counted.
+    Neither is a version above the payload's highest released one for that platform (``max_version``):
+    a build under App Review whose paywalls are not hidden still gets the shipped flow.
     Tests 1 and 3 keep their platform-blind read, the one checkout enforces."""
     named = platform.strip().lower() if isinstance(platform, str) else None
     named = named if named in omi_flags.FLAG_PLATFORMS else None
@@ -43,6 +45,8 @@ def _platform_resolve(platform: Optional[str], version: Optional[str] = None):
             return omi_flags.resolve(key, uid)
         rule = omi_flags.snapshot().rules.get(key)
         if rule is None or should_hide_subscription_ui(uid, platform, version):
+            return None
+        if not paywall_tests.within_max_version(rule.payload, named, version):
             return None
         return omi_flags.evaluate(rule, uid, named)
 
