@@ -187,7 +187,17 @@ def gate_client(monkeypatch):
     client = _Client()
     lock = threading.Lock()
 
-    def acquire(uid, *, kind, token, firestore_client=None, now=None, expires_at=None, max_attempts=None):
+    def acquire(
+        uid,
+        *,
+        kind,
+        token,
+        firestore_client=None,
+        now=None,
+        expires_at=None,
+        max_attempts=None,
+        recoverable_audio=False,
+    ):
         with lock:
             legal_holds._acquire_destructive_operation_transaction.to_wrap(
                 client.transaction(),
@@ -197,6 +207,7 @@ def gate_client(monkeypatch):
                 token,
                 now or legal_holds.datetime.now(legal_holds.timezone.utc),
                 expires_at,
+                recoverable_audio,
             )
 
     def finish(uid, *, kind, token, outcome, firestore_client=None, now=None):

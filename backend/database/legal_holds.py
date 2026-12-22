@@ -42,11 +42,15 @@ _DREAM_RETRYABLE_GATE_KINDS = frozenset(
     {"explicit_memory_deletion", "retention_cleanup", "audio_conversation_deletion"}
 )
 # A gate row whose holder crashed before finishing would otherwise block that
-# account forever: there is no janitor for this collection. A "running" gate
+# account forever. Except for recoverable audio purges, a "running" gate
 # older than this bound is treated as abandoned — acquire may take it over and
 # fences stop honoring it. Real destructive operations finish in minutes; the
 # bound is deliberately generous so it can never race a live wipe.
 GATE_STALE_AFTER_SECONDS = 6 * 60 * 60
+AUDIO_GATE_KIND = "audio_conversation_deletion"
+# A due time for transactional recovery, never permission to ignore a live gate.
+AUDIO_RECOVERY_DELAY = timedelta(seconds=90)
+_AUDIO_PURGE: ContextVar[UnitAuthority | None] = ContextVar("audio_prefix_purge", default=None)
 # Historical kind written by provider-write paths in earlier builds of this
 # branch. Writers now use ``external_write_fence`` and never own the gate, so
 # a lingering "running" row of this kind is always an abandoned artifact.
@@ -346,6 +350,7 @@ def _acquire_destructive_operation_transaction(
     token: str,
     now: datetime,
     expires_at: datetime | None = None,
+    recoverable_audio: bool = False,
 ) -> None:
     hold_ref = _document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}")
     gate_ref = _document(client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}")
@@ -382,6 +387,7 @@ def _acquire_destructive_operation_transaction(
             "state": "running",
             "started_at": now,
             "finished_at": None,
+            **({"audio_recover_at": now + AUDIO_RECOVERY_DELAY} if recoverable_audio else {}),
             **({"expires_at": expires_at} if expires_at is not None else {}),
         },
     )
@@ -397,13 +403,18 @@ def acquire_destructive_operation(
     now: datetime | None = None,
     expires_at: datetime | None = None,
     max_attempts: int | None = None,
+    recoverable_audio: bool = False,
 ) -> None:
+    if recoverable_audio and (kind != AUDIO_GATE_KIND or expires_at is not None):
+        raise ValueError("only a fenced audio prefix purge permits recovery")
     if not uid or not kind.strip() or not token.strip():
         raise LegalHoldAuthorityUnavailable("destructive operation identity is invalid")
     current = now or datetime.now(timezone.utc)
     client = account_deletion_firestore_client(firestore_client=firestore_client)
     transaction = client.transaction(max_attempts=max_attempts) if max_attempts else client.transaction()
-    _acquire_destructive_operation_transaction(transaction, client, uid, kind, token, current, expires_at)
+    _acquire_destructive_operation_transaction(
+        transaction, client, uid, kind, token, current, expires_at, recoverable_audio
+    )
 
 
 @transactional
@@ -434,6 +445,10 @@ def _finish_destructive_operation_transaction(
         raise LegalHoldAuthorityUnavailable("destructive operation gate is already terminal")
     if kind == "account_deletion" and gate.get("remote_inflight"):
         raise LegalHoldAuthorityUnavailable("account deletion remote outcome is unresolved")
+    if kind == AUDIO_GATE_KIND and "audio_recover_at" in gate:
+        if gate.get("remote_inflight"):
+            raise LegalHoldAuthorityUnavailable("audio deletion remote outcome is unresolved")
+        del gate["audio_recover_at"]
     transaction.set(gate_ref, {**gate, "state": outcome, "finished_at": now})
 
 
@@ -511,6 +526,11 @@ def assert_destructive_operation_transaction(
         or gate["uid"] != uid
         or gate["kind"] != kind
         or gate["token"] != token
+        or (
+            kind == AUDIO_GATE_KIND
+            and "audio_recover_at" in gate
+            and not _gate_blocks(gate, datetime.now(timezone.utc))
+        )
     ):
         raise LegalHoldAuthorityUnavailable("destructive operation transaction lacks gate authority")
 
@@ -640,6 +660,7 @@ def _acquire_with_same_kind_wait(
     expires_in: float | None = None,
     max_attempts: int | None = None,
     peer_kinds: AbstractSet[str] = frozenset(),
+    recoverable_audio: bool = False,
 ) -> float:
     """Acquire, waiting out a running gate of the same kind (or transient ``peer_kinds``) for at most ``wait_seconds``.
 
@@ -659,7 +680,16 @@ def _acquire_with_same_kind_wait(
         # A bounded unit measures its deadlines from the start of the attempt that wins.
         attempt_started = rpc_deadline.now()
         try:
-            if expires_in is None and max_attempts:
+            if recoverable_audio:
+                acquire_destructive_operation(
+                    uid,
+                    kind=kind,
+                    token=token,
+                    firestore_client=client,
+                    max_attempts=max_attempts,
+                    recoverable_audio=True,
+                )
+            elif expires_in is None and max_attempts:
                 # One transaction attempt makes contention an immediate answer, not SDK backoff (1 s, 2 s, 4 s...).
                 acquire_destructive_operation(
                     uid, kind=kind, token=token, firestore_client=client, max_attempts=max_attempts
@@ -721,13 +751,15 @@ def destructive_operation_gate(
     wait_seconds: float = 0.0,
     max_attempts: int | None = None,
     peer_kinds: AbstractSet[str] = frozenset(),
+    recoverable_audio: bool = False,
 ) -> Iterator[str]:
     """Acquire one account-wide gate, reusing it for nested deletion layers.
 
     ``wait_seconds`` bounds how long acquisition waits behind a running gate of
     the same kind (or transient ``peer_kinds``); zero keeps the fail-fast contract
     for every other caller. ``max_attempts`` caps the acquisition transaction's
-    own contention retries.
+    own contention retries. Only prefix purges that fence every mutation may
+    opt into recovery. A nested call always inherits the outer owner's policy.
     """
 
     if peer_kinds & {"account_deletion", ""}:
@@ -749,14 +781,16 @@ def destructive_operation_gate(
         wait_seconds=wait_seconds,
         max_attempts=max_attempts,
         peer_kinds=peer_kinds,
+        recoverable_audio=recoverable_audio,
     )
     reset = _ACTIVE_GATE.set((uid, kind, token))
+    audio_reset = _AUDIO_PURGE.set(UnitAuthority(uid, kind, token, client, None) if recoverable_audio else None)
     try:
         yield token
     except BaseException:
         # Best-effort release: the original failure must never be masked by a
-        # secondary authority error. An unreleased gate self-expires via the
-        # staleness bound instead of blocking the account forever.
+        # secondary authority error. A lost release is left to recovery.
+        # An unknown remote outcome must stay fenced until it is settled.
         try:
             _finish_through_contention(uid, kind, token, "failed", client)
         except Exception:
@@ -765,7 +799,12 @@ def destructive_operation_gate(
     else:
         _finish_through_contention(uid, kind, token, "completed", client)
     finally:
+        _AUDIO_PURGE.reset(audio_reset)
         _ACTIVE_GATE.reset(reset)
+
+
+def audio_purge_authority() -> UnitAuthority | None:
+    return _AUDIO_PURGE.get()
 
 
 def _finish_through_contention(uid: str, kind: str, token: str, outcome: str, client: Any) -> None:
@@ -815,6 +854,11 @@ def _mark_remote_erasure_transaction(
             # claimed settlement clears it now, so the gate stays held.
             raise DestructiveGateTakeover("remote erasure is already under recovery")
     identity = {}
+    if kind == AUDIO_GATE_KIND and "audio_recover_at" in gate:
+        now = datetime.now(timezone.utc)
+        if inflight and (gate.get("remote_inflight") or not _gate_blocks(gate, now)):
+            raise DestructiveGateTakeover("audio purge cannot start another erasure")
+        gate["audio_recover_at"] = now + AUDIO_RECOVERY_DELAY
     if unit is not None or "remote_unit" in gate:
         # Identified units (journal erasure) let recovery claim and settle one exact unit.
         identity = {
@@ -860,6 +904,29 @@ def mark_remote_erasure(
     )
 
 
+@transactional
+def claim_due_audio_purge(tx: Any, client: Any, snapshot: Any, now: datetime, token: str) -> str | None:
+    """Fail an idle sweep or take sole ownership of its unresolved generation."""
+    # Poll results can already be stale. Token rotation serializes against every
+    # mark, clear, transactional route delete and finalizer, including a resumed worker.
+    uid, ref = snapshot.id, snapshot.reference
+    gate = _validated_gate(ref.get(transaction=tx))
+    if not gate or gate['uid'] != uid or gate['kind'] != AUDIO_GATE_KIND or gate['state'] != 'running':
+        return None
+    if gate['token'] != snapshot.to_dict()['token']:
+        return None
+    if 'audio_recover_at' not in gate or gate['audio_recover_at'] > now:
+        return None
+    if not gate.get('remote_inflight'):
+        del gate['audio_recover_at']
+        tx.set(ref, {**gate, 'state': 'failed', 'finished_at': now})
+        return None
+    hold = client.collection(LEGAL_HOLDS_COLLECTION).document(uid)
+    _assert_hold_inactive(hold.get(transaction=tx))
+    tx.set(ref, {**gate, 'token': token, 'audio_recover_at': now + AUDIO_RECOVERY_DELAY})
+    return gate['remote_target']
+
+
 def stuck_remote_erasure(uid: str, *, kind: str, firestore_client: Any) -> tuple[str, str] | None:
     """(token, target) of a unit gate left held by a remote erasure whose outcome stayed unknown."""
     gate = _validated_gate(_document(firestore_client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{uid}").get())
@@ -886,6 +953,8 @@ def _settle_remote_erasure_transaction(
         return False
     if not gate.get("remote_inflight") or gate.get("remote_unit") is not None:
         return False  # Identified units settle only via settle_claimed_remote_erasure.
+    if kind == AUDIO_GATE_KIND:
+        gate.pop("audio_recover_at", None)
     transaction.set(
         gate_ref,
         {**gate, "state": "failed", "finished_at": now, "remote_inflight": False, "remote_target": None},
@@ -1376,6 +1445,7 @@ __all__ = [
     "remote_outcome_known",
     "settles_unknown_erasure",
     "settle_stuck_remote_erasure",
+    "claim_due_audio_purge",
     "stuck_remote_erasure",
     "assert_destructive_operation_transaction",
     "assert_destructive_gate_still_ours",

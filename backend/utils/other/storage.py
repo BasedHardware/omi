@@ -68,7 +68,7 @@ from database.redis_db import (
     delete_cached_signed_url,
 )
 from database.legal_holds import external_write_fence, destructive_operation_gate
-from database import live_privacy_lease
+from database import audio_purge, legal_holds, live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
 from utils import encryption
@@ -1379,7 +1379,10 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
                     except (TypeError, ValueError):
                         links = []
                     if metadata.get('conversation_id') == conversation_id or conversation_id in links:
-                        blob.delete()
+                        if legal_holds.audio_purge_authority() is not None and uses_real_gcs_bucket(bucket):
+                            audio_purge.delete_generation(blob)
+                        else:
+                            blob.delete()
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
         raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
@@ -3056,9 +3059,24 @@ def get_canonical_audio_bucket() -> Any:
         return bucket
 
 
+def reconcile_audio_purges():
+    buckets = {private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip(), canonical_regional_bucket()}
+    audio_purge.reconcile(_get_storage_client, buckets - {None, ''})
+
+
+def audio_purge_gate(uid: str):
+    # Canonical pack rewrites include uploads which cannot be settled by
+    # replaying a generation delete. Keep the original gate for that rollout.
+    return destructive_operation_gate(
+        uid,
+        kind='audio_conversation_deletion',
+        recoverable_audio=not (os.getenv('BUCKET_CANONICAL_AUDIO') or os.getenv('OMI_LOCAL_STORAGE_ROOT')),
+    )
+
+
 def delete_privacy_conversation_audio(uid: str, conversation_id: str, *, source_ids: List[str] | None = None) -> None:
     """Erase conversation audio under one legal-hold gate for packs and prefixes."""
-    with destructive_operation_gate(uid, kind='audio_conversation_deletion'):
+    with audio_purge_gate(uid):
         if os.getenv('BUCKET_CANONICAL_AUDIO'):
             canonical = get_canonical_audio_bucket()
             conversation_ids: List[str] = [conversation_id]

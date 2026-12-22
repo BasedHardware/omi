@@ -1,0 +1,95 @@
+"""Recover abandoned conversation prefix sweeps without timing out a GCS mutation."""
+
+import json
+import logging
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from google.api_core.exceptions import GoogleAPICallError, NotFound, PreconditionFailed
+from google.cloud import firestore
+
+from database import legal_holds as holds
+
+logger = logging.getLogger(__name__)
+_DELETE_TIMEOUT = 10
+_PREFIXES = frozenset(
+    ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal', 'raw-sync', 'raw-mobile-batch')
+)
+
+
+def _check_target(uid, path, generation, metageneration):
+    prefix, _, suffix = path.partition('/')
+    if (
+        prefix not in _PREFIXES
+        or not suffix.startswith(f'{uid}/')
+        or not all(type(n) is int and n > 0 for n in (generation, metageneration))
+    ):
+        raise ValueError('invalid audio purge generation')
+
+
+def _delete(blob, generation, metageneration):
+    blob.delete(
+        if_generation_match=generation,
+        if_metageneration_match=metageneration,
+        timeout=_DELETE_TIMEOUT,
+        retry=None,
+    )
+
+
+def delete_generation(blob):
+    """One synchronous, version-specific mutation. Never release on a lost response."""
+    authority = holds.audio_purge_authority()
+    if authority is None:
+        blob.delete(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration)
+        return
+    generation, metageneration = int(blob.generation), int(blob.metageneration)
+    _check_target(authority.uid, blob.name, generation, metageneration)
+    target = json.dumps([blob.bucket.name, blob.name, generation, metageneration])
+    owner = dict(kind=authority.kind, token=authority.token, firestore_client=authority.client)
+    holds.mark_remote_erasure(authority.uid, **owner, inflight=True, target=target)
+    try:
+        _delete(blob, generation, metageneration)
+    except GoogleAPICallError as error:
+        # No SDK retry: a definitive rejection ends the only request. A timeout,
+        # cancellation or transport break leaves the exact version for recovery.
+        if error.response is not None and isinstance(error.code, int) and 400 <= error.code < 500:
+            holds.mark_remote_erasure(authority.uid, **owner, inflight=False)
+        raise
+    holds.mark_remote_erasure(authority.uid, **owner, inflight=False)
+
+
+def due(now, *, firestore_client=None):
+    client = holds.account_deletion_firestore_client(firestore_client=firestore_client)
+    query = (
+        client.collection(holds.LEGAL_HOLD_DELETION_GATES_COLLECTION)
+        .where(filter=firestore.FieldFilter('audio_recover_at', '<=', now))
+        .order_by('audio_recover_at')
+        .limit(4)
+    )
+    return list(query.stream(timeout=3, retry=None))
+
+
+def reconcile(storage_client, buckets, *, firestore_client=None):
+    """Run on the existing erasure tick. An unanswered replay stays fenced and due again."""
+    client = holds.account_deletion_firestore_client(firestore_client=firestore_client)
+    now = datetime.now(timezone.utc)
+    for snapshot in due(now, firestore_client=client):
+        uid, token = snapshot.id, uuid4().hex
+        try:
+            target = holds.claim_due_audio_purge(client.transaction(), client, snapshot, now, token)
+            if target is None:
+                continue
+            bucket, path, generation, metageneration = json.loads(target)
+            _check_target(uid, path, generation, metageneration)
+            if bucket not in buckets:
+                raise ValueError('unknown audio purge bucket')
+            blob = storage_client().bucket(bucket).blob(path, generation=generation)
+            try:
+                _delete(blob, generation, metageneration)
+            except (NotFound, PreconditionFailed):
+                # The exact generation is gone or its metageneration advanced.
+                # Neither the original request nor another replay can still act.
+                pass
+            holds.settle_stuck_remote_erasure(uid, kind=holds.AUDIO_GATE_KIND, token=token, firestore_client=client)
+        except Exception as error:
+            logger.error('event=audio_gate_recovery_failed error_type=%s', type(error).__name__)
