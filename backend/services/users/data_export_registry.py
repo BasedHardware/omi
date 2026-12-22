@@ -65,17 +65,22 @@ def _phone_number(uid: str, row: Row) -> Row:
     return row
 
 
-def _screen_frame(uid: str, row: Row) -> Row:
-    if row.get('data_protection_level') != 'enhanced':
+# Screen-use statistics a daily summary computes from screen captures.
+_SCREEN_STATS = (
+    'watching_minutes',
+    'watching_minutes_unit',
+    'watching_minutes_basis',
+    'watching_coverage',
+    'watching_by_hour',
+    'reported_device_watching_minutes',
+)
+
+
+def _daily_summary(uid: str, row: Row) -> Row:
+    stats = row.get('stats')
+    if not isinstance(stats, dict):
         return row
-    result = dict(row)
-    for field in ('caption', 'screen_summary'):
-        if field in result:
-            result[field] = _decrypted(uid, result[field])
-    names = result.get('visible_participant_names')
-    if isinstance(names, list):
-        result['visible_participant_names'] = [_decrypted(uid, name) for name in names]
-    return result
+    return {**row, 'stats': {key: value for key, value in stats.items() if key not in _SCREEN_STATS}}
 
 
 def decode_row(uid: str, entry: Export, row: Mapping[str, Any]) -> Row:
@@ -111,6 +116,8 @@ _INTERNAL = 'internal bookkeeping'
 _BILLING = 'internal usage metering and entitlement accounting'
 _OTHERS = 'voice biometrics, which can describe other people'
 _UNSURE = 'not yet cleared for export'
+# Screen data (captures, their text and window titles, and what is derived from them) is not in the export.
+_SCREEN = _UNSURE
 
 # Order is the order of keys inside each section of the file.
 USER_COLLECTIONS: dict[str, Export | str] = {
@@ -167,7 +174,6 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     # Everything else the user made, said, connected or can see.
     'folders': _OTHER,
     'meetings': _OTHER,
-    'screen_activity': _OTHER,
     'knowledge_nodes': _OTHER,
     'knowledge_edges': _OTHER,
     'memory_graph_assertions': _OTHER,
@@ -175,7 +181,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'short_term': _OTHER,
     'files': _OTHER,
     'chat_sessions': Export(drop=('shaped_context',)),  # a model-context cache
-    'daily_summaries': _OTHER,
+    'daily_summaries': Export(decode=_daily_summary),
     'wrapped': _OTHER,
     'x_posts': _OTHER,
     'open_loops': Export(decode=_loop),
@@ -194,14 +200,17 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'channel_links': _OTHER,
     'client_devices': _OTHER,
     'hourly_usage': _OTHER,
-    'desktop_daily_usage': _OTHER,
-    'conversations/screen_frames': Export('nested_records', decode=_screen_frame),
+    'desktop_daily_usage': Export(drop=('watching_seconds',)),
     'conversations/deepgram_streaming': _NESTED,
     'conversations/soniox_streaming': _NESTED,
     'conversations/speechmatics_streaming': _NESTED,
     'conversations/fal_whisperx': _NESTED,
     'conversations/prerecorded': _NESTED,
     # Left out.
+    'screen_activity': _SCREEN,
+    'conversations/screen_frames': _SCREEN,
+    'advice': _SCREEN,
+    'focus_sessions': _SCREEN,
     'integrations': _SECRET,
     'task_integrations': _SECRET,
     'fcm_tokens': _SECRET,

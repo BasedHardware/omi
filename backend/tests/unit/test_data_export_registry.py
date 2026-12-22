@@ -73,3 +73,17 @@ def test_the_scan_sees_a_new_subcollection_named_directly_or_by_constant():
 def test_token_and_key_stores_are_never_exported():
     for path in ('integrations', 'task_integrations', 'fcm_tokens', 'channel_link_proofs', 'realtime_sessions'):
         assert isinstance(registry.USER_COLLECTIONS[path], str), path
+
+
+def test_screen_data_is_not_exported():
+    for path in ('screen_activity', 'conversations/screen_frames', 'advice', 'focus_sessions'):
+        assert isinstance(registry.USER_COLLECTIONS[path], str), path
+    summary = {'stats': {'memories_created': 1, 'watching_minutes': 5, 'watching_by_hour': [{'hour': 1}]}}
+    usage = {'watching_seconds': 60, 'ptt_turns': 2}
+    for path, row, kept in (
+        ('daily_summaries', summary, {'stats': {'memories_created': 1}}),
+        ('desktop_daily_usage', usage, {'ptt_turns': 2}),
+    ):
+        entry = registry.USER_COLLECTIONS[path]
+        assert isinstance(entry, registry.Export)
+        assert registry.decode_row('uid', entry, row) == kept
