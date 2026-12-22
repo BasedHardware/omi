@@ -1192,7 +1192,8 @@ def _with_gap_marks(lines, rendered):
     return out
 
 
-def messages(group, tz, *, cohesion=False, silence_gap=SILENCE, cache_prefix=False):
+def messages(group, tz, *, cohesion=False, silence_gap=SILENCE, cache_prefix=False, start=0):
+    """``start`` leaves out the lines before that index (``outline_incremental``); numbers and labels stay the stretch's."""
     lines = group['lines']
     if cohesion:
         labels = outline_speaker_labels([line['segment'] for line in lines])
@@ -1211,8 +1212,8 @@ def messages(group, tz, *, cohesion=False, silence_gap=SILENCE, cache_prefix=Fal
     rendered = [
         f"[L{i} {line['start'].astimezone(tz):%H:%M}] {label}: {line['text']}"
         for i, (line, label) in enumerate(zip(lines, labels), 1)
-    ]
-    text = '\n'.join(_with_gap_marks(lines, rendered) if sitdown(silence_gap) else rendered)
+    ][start:]
+    text = '\n'.join(_with_gap_marks(lines[start:], rendered) if sitdown(silence_gap) else rendered)
     silence = 'Five minutes' if silence_gap == SILENCE else f'{int(silence_gap.total_seconds())} seconds'
     if cache_prefix:
         boundary = SITDOWN_RULE if sitdown(silence_gap) else HARD_BOUNDARY_RULE.replace('{silence_boundary}', silence)

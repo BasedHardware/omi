@@ -13,7 +13,7 @@ from typing import Any
 
 import logging
 
-from utils.conversations.v3 import context, outline, planner
+from utils.conversations.v3 import context, outline, outline_incremental, planner
 
 logger = logging.getLogger(__name__)
 
@@ -154,10 +154,14 @@ def lines_digest(lines):
     return hashlib.sha256(json.dumps(said, ensure_ascii=False).encode()).hexdigest()
 
 
+def _baseline(paid):
+    return {field: paid[field] for field in (*GROWTH_FIELDS, outline_incremental.MARKS_FIELD) if field in paid}
+
+
 def growth_fields(group, entries, prompt, paid=None):
     """The growth baseline a stored row carries: the paid outline's (``paid``) when reused, else this stretch now."""
     if paid is not None and all(field in paid for field in GROWTH_FIELDS):
-        base = {field: paid[field] for field in GROWTH_FIELDS}
+        base = _baseline(paid)
     else:
         base = {
             'c_key': group['key'],
@@ -166,6 +170,7 @@ def growth_fields(group, entries, prompt, paid=None):
             'c_lang': group.get(outline.OUTLINE_LANGUAGE),
             'c_head': lines_digest(group['lines']),
             'c_prompt': prompt,
+            **outline_incremental.mark_fields(group['lines']),
         }
     return {**base, 'c_anchors': growth_anchors(group, entries)}
 
@@ -186,7 +191,7 @@ def reuse(group, ownership, paid, prompt, lines_key, report) -> dict[str, Any] |
     logger.info('event=v3_outline_growth_reused source=%s lines=%d', source, len(group['lines']))
     if source == 'settled':
         return {'fingerprint': lines_key, 'entries': entries, 'settled': True}
-    base = {k: paid[k] for k in GROWTH_FIELDS if k in paid} if paid else {}
+    base = _baseline(paid) if paid else {}
     return {'fingerprint': lines_key, 'entries': entries, **base}
 
 
