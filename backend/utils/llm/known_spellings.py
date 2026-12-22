@@ -70,6 +70,9 @@ _run_cache: ContextVar[dict[str, str] | None] = ContextVar('conversation_known_s
 _run_people: ContextVar[dict[str, list[dict[str, Any]]] | None] = ContextVar(
     'conversation_spelling_people', default=None
 )
+_run_terms: ContextVar[dict[str, list[tuple[str, tuple[str, ...]]]] | None] = ContextVar(
+    'conversation_spelling_terms', default=None
+)
 _P = ParamSpec('_P')
 _T = TypeVar('_T')
 
@@ -91,9 +94,11 @@ def spelling_context():
         return
     token = _run_cache.set({})
     people_token = _run_people.set({})
+    terms_token = _run_terms.set({})
     try:
         yield
     finally:
+        _run_terms.reset(terms_token)
         _run_people.reset(people_token)
         _run_cache.reset(token)
 
@@ -162,7 +167,66 @@ def conversation_known_spellings(uid: str) -> str:
     block = render_known_spellings(vocabulary.explicit, people)
     if cache is not None:
         cache[uid] = block
+    terms = _run_terms.get()
+    if terms is not None:
+        terms[uid] = _multiword_terms(vocabulary)
     return block
+
+
+def _multiword_terms(vocabulary: 'UserVocabulary') -> list[tuple[str, tuple[str, ...]]]:
+    """Explicit multiword terms that are not a person's name, each with its multiword aliases.
+
+    Single words stay a prompt hint: rewriting "car" or "Nick" in code would corrupt ordinary text. People are
+    left out because "Dan Lee" and "Dana Lee" can be two people.
+    """
+    people = {_name(row.get('name')).casefold() for row in vocabulary.people}
+    terms = []
+    for row in vocabulary.explicit:
+        spelling = _name(row.get('spelling'))
+        if row.get('kind') in ('person', 'people') or ' ' not in spelling or spelling.casefold() in people:
+            continue
+        aliases = row.get('aliases')
+        aliases = aliases if isinstance(aliases, list) else []
+        terms.append((spelling, tuple(alias for value in aliases[:5] if ' ' in (alias := _name(value)))))
+    return terms
+
+
+_SOUNDS = str.maketrans('bfpvcgjkqsxzdtlmnr', '111122222222334556')
+
+
+def _sound(word: str) -> str:
+    """Consonant classes without repeats or a trailing d/t, which speech drops: "Face" and "Based" are both 12."""
+    coded = ''.join(ch for ch in word.casefold().translate(_SOUNDS) if ch.isdigit())
+    return re.sub(r'(.)\1+', r'\1', coded).rstrip('3')
+
+
+def canonicalize_known_terms(uid: str, text: str) -> str:
+    """Write the owner's learned company, product and tool names over a misheard form of the same name.
+
+    Uses only the terms this run already loaded for the prompt, so it never reads the database. A misheard form is a
+    learned multiword alias, or a capitalized phrase that differs from the term in one word which sounds the same.
+    """
+    for spelling, aliases in (_run_terms.get() or {}).get(uid, ()):
+        for alias in aliases:
+            text = re.sub(rf'(?<!\w){re.escape(alias)}(?!\w)', lambda _match: spelling, text, flags=re.IGNORECASE)
+        words = spelling.split()
+
+        def repaired(match: re.Match[str]) -> str:
+            heard = match[1].split()
+            differs = [(a, b) for a, b in zip(heard, words) if a.casefold() != b.casefold()]
+            if len(differs) != 1 or not (sound := _sound(differs[0][1])) or _sound(differs[0][0]) != sound:
+                return match[1]
+            return spelling
+
+        # Each window starts at a word, so "At Face Hardware" is also tried from "Face".
+        window = re.compile(rf"(?<![\w'’])([A-Z][\w'’]*(?: [A-Z][\w'’]*){{{len(words) - 1}}})(?!\w)")
+        position = 0
+        while match := window.search(text, position):
+            replacement = repaired(match)
+            changed = replacement != match[1]
+            text = text[: match.start()] + replacement + text[match.end() :]
+            position = match.start() + (len(replacement) if changed else len(match[1].split()[0]))
+    return text
 
 
 @dataclass(frozen=True)

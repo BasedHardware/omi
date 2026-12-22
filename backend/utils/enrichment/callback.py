@@ -8,7 +8,7 @@ direct path until pipeline.py is unfrozen (#21932/#20662) or deleted (C11);
 
 from __future__ import annotations
 
-from utils.observability.delivery import observe_sync_failures, sync_result, sync_refreshed, sync_defer, sync_done
+from utils.observability.delivery import observe_sync_failures, sync_result, sync_refreshed, sync_done
 
 from utils.enrichment.admission import SyncConversationPersistenceFenced
 from utils.enrichment.admission import require_current_persistence as _require_current_conversation_persistence
@@ -27,7 +27,7 @@ from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.fragment_visibility import is_user_curated
 from utils.conversations.process_conversation import process_conversation
-from utils.sync import processing_hold, bridge_pending, bridge
+from utils.sync import processing_hold, bridge_pending, bridge, capture_deadline
 from database import capture_end as capture_end_db
 from utils.enrichment.smart_refresh import settle_survivor
 from utils.conversations.smart_merge_policy import refresh_owed
@@ -125,9 +125,9 @@ def enrich_conversation(
             ),
         )
     if bridge_pending.live_finalization_owns(conversation_data):
-        # The live finalizer would skip speech added after a sync completion.
-        # Leave ownership with the open recording.
-        return sync_defer(context, 'open_live_target')
+        # The live finalizer would skip speech added after a sync completion, so
+        # it keeps ownership while it can still run.
+        return capture_deadline.wait(uid, conversation_id, conversation_data, context)
 
     # An ordinary retry for a settled Go revision has no new notes debt.
     if go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data, force=force):

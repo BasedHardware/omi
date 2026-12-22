@@ -1,6 +1,6 @@
 """Closed Cloud Run target set; a selector is never admission authority."""
 
-SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
+SERVICES = ('backend', 'backend-sync', 'backend-integration')
 SELECTABLE = SERVICES
 
 

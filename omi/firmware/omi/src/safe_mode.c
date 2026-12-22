@@ -87,7 +87,7 @@ _Static_assert(sizeof(retained) <= 64, "retained boot record exceeds reservation
 _Static_assert(sizeof(retained) == 64 && offsetof(struct retained_boot, dfu_pending) == 36 &&
                    offsetof(struct retained_boot, crc) == 60,
                "retained boot layout changed");
-_Static_assert(sizeof(FW) <= sizeof(retained.fw), "firmware version too long");
+_Static_assert(sizeof(FW) > 1 && sizeof(FW) <= sizeof(retained.fw), "invalid firmware version length");
 
 struct bootstate {
     uint32_t state;
@@ -308,8 +308,8 @@ static int save_state(uint32_t state, uint32_t reason)
 }
 
 /* NVS never restores SAFE (3.0.24): a stored SAFE from 3.0.23 is ignored and
- * replaced by GOOD after the next healthy trial. A pending DFU transaction is
- * the sole reader: NVS decides whether TRIAL committed before reset.
+ * replaced by GOOD after the next healthy trial. When resolving a pending DFU,
+ * only a TRIAL committed for that upload should clear the latch.
  */
 void safe_mode_settings_ready(int status)
 {
@@ -327,12 +327,27 @@ void safe_mode_settings_ready(int status)
 
 static int read_bootstate(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg, void *param)
 {
-    ARG_UNUSED(param);
+    bool *seen = param;
     /* Zephyr passes NULL for an exact subtree match, not an empty string. */
     if (name && *name) {
         return 0;
     }
+    /* NVS may expose two values if a name lookup failed during save.
+     * Zephyr drops callback errors, so invalidate the result explicitly.
+     */
+    if (*seen) {
+        memset(&saved, 0, sizeof(saved));
+        return -EINVAL;
+    }
+    *seen = true;
     return safe_mode_settings_set("bootstate", len, read_cb, cb_arg);
+}
+
+static int load_bootstate(void)
+{
+    bool seen = false;
+    memset(&saved, 0, sizeof(saved));
+    return settings_load_subtree_direct("omi/bootstate", read_bootstate, &seen);
 }
 
 void safe_mode_restore(void)
@@ -353,7 +368,7 @@ void safe_mode_restore(void)
     retained_seal();
     int err = settings_subsys_init();
     if (!err) {
-        err = settings_load_subtree_direct("omi/bootstate", read_bootstate, NULL);
+        err = load_bootstate();
     }
     safe_mode_settings_ready(err);
 }
@@ -376,6 +391,25 @@ void safe_mode_persist(void)
         retained_seal();
     }
     k_mutex_unlock(&bootstate_lock);
+}
+
+/* A recovered image can crash back into SAFE before it reaches GOOD. In
+ * that case its old TRIAL would also satisfy the next upload's intent.
+ * Retire it while the latch is still sealed and before arming that intent.
+ */
+static bool prepare_recovery_trial(void)
+{
+    if (!settings_ready) {
+        return false;
+    }
+    /* Empty firmware cannot match a boot. Zephyr can return success for
+     * a skipped settings read, so require positive readback of this marker.
+     */
+    const struct bootstate marker = {.state = STATE_TRIAL};
+    if (settings_save_one("omi/bootstate", &marker, sizeof(marker))) {
+        return false;
+    }
+    return !load_bootstate() && !memcmp(&saved, &marker, sizeof(marker));
 }
 
 static enum mgmt_cb_return dfu_event(uint32_t event,
@@ -410,12 +444,23 @@ static enum mgmt_cb_return dfu_event(uint32_t event,
         bool completed_app = image0_upload && prev_status == MGMT_CB_OK;
         image0_upload = false;
         if (completed_app) {
-            omi_boot_telemetry_upload_pending();
             k_mutex_lock(&bootstate_lock, K_FOREVER);
+            bool recovering = active && retained.latch_reason;
+            if (recovering && retained.dfu_pending != DFU_IDLE) {
+                /* Supersede any deferred resolve before even telemetry or init can hang. */
+                retained.dfu_pending = DFU_IDLE;
+                retained_seal();
+            }
+            omi_boot_telemetry_upload_pending();
             if (!settings_ready) {
                 settings_ready = settings_subsys_init() == 0;
             }
-            /* Publish intent BEFORE NVS; a reset after its commit but before
+            if (recovering && !prepare_recovery_trial()) {
+                printk("Bootstate preparation failed, keeping SAFE\n");
+                k_mutex_unlock(&bootstate_lock);
+                return MGMT_CB_OK;
+            }
+            /* Publish intent BEFORE TRIAL; a reset after its commit but before
              * new_trial must resolve persisted TRIAL, even for this version.
              */
             retained.dfu_pending = DFU_PENDING;

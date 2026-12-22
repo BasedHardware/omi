@@ -6,7 +6,9 @@ server keeps no other record of who owns a pendant):
   wear_reactivation:owners          sorted set {uid: end, epoch seconds, of its newest pendant row read}
   wear_reactivation:next            sorted set {uid: epoch seconds its next step may be looked at from}
   wear_reactivation:state:{uid}     hash: lapse (end of the last pendant row before the silence), step (steps taken
-                                    in this silence), last (when the last one was), tz (stored time zone); TTL 400 days
+                                    in this silence), last (when the last one was), tz (stored time zone), had (ids
+                                    of the numbered steps taken, in order), round (ids taken of the rotation's
+                                    current round), sent (id of the last step); TTL 400 days
   wear_reactivation:sweep           hash: cursor (uid the account sweep resumes after), loops (sweeps finished)
 
 Claims, taken only by a live pass:
@@ -20,7 +22,7 @@ no confirmed claim means no push. The client is read off ``redis_db`` at call ti
 this module opens no connection.
 """
 
-from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import database.redis_db as redis_db
 
@@ -44,6 +46,12 @@ class Owner(NamedTuple):
     step: int
     last_step_at: Optional[int]
     time_zone: Optional[str]
+    # Ids of the numbered steps taken in this silence; None when the steps were taken before ids
+    # were stored (the caller then knows them by ``step`` alone).
+    had: Optional[Tuple[str, ...]] = None
+    # Ids taken of the rotation's current round, and the id of the last step of any kind.
+    round: Tuple[str, ...] = ()
+    last_step_id: Optional[str] = None
 
 
 def _key(*parts: object) -> str:
@@ -56,6 +64,10 @@ def _text(value: object) -> str:
 
 def _int(value: Optional[str]) -> Optional[int]:
     return int(value) if value is not None and value.isdigit() else None
+
+
+def _ids(value: Optional[str]) -> Tuple[str, ...]:
+    return tuple(part for part in (value or '').split(',') if part)
 
 
 # ------------------------------------------------------------------ the sweep
@@ -74,12 +86,7 @@ def save_sweep(cursor: Optional[str], loops: int) -> None:
 # ------------------------------------------------------------------ owners
 
 
-def owner(uid: str) -> Owner:
-    pipe = redis_db.r.pipeline(transaction=False)
-    pipe.zscore(_OWNERS_KEY, uid)
-    pipe.zscore(_NEXT_KEY, uid)
-    pipe.hgetall(_key('state', uid))
-    last_end, next_at, raw = pipe.execute()
+def _owner(last_end: Any, next_at: Any, raw: Any) -> Owner:
     state = {_text(k): _text(v) for k, v in (raw or {}).items()}
     return Owner(
         last_end=int(last_end) if last_end is not None else None,
@@ -88,7 +95,32 @@ def owner(uid: str) -> Owner:
         step=_int(state.get('step')) or 0,
         last_step_at=_int(state.get('last')),
         time_zone=state.get('tz') or None,
+        had=_ids(state['had']) if 'had' in state else None,
+        round=_ids(state.get('round')),
+        last_step_id=state.get('sent') or None,
     )
+
+
+def owner(uid: str) -> Owner:
+    pipe = redis_db.r.pipeline(transaction=False)
+    pipe.zscore(_OWNERS_KEY, uid)
+    pipe.zscore(_NEXT_KEY, uid)
+    pipe.hgetall(_key('state', uid))
+    return _owner(*pipe.execute())
+
+
+def everyone_waiting(limit: int) -> List[Owner]:
+    """What is stored about up to ``limit`` owners with a next step to look at, soonest first.
+    Read-only, and it names no owner: an operator's count of who is where in the sequence."""
+    rows = redis_db.r.zrangebyscore(_NEXT_KEY, '-inf', '+inf', start=0, num=limit, withscores=True)
+    found: List[Owner] = []
+    for start in range(0, len(rows), _CHUNK):
+        chunk = rows[start : start + _CHUNK]
+        pipe = redis_db.r.pipeline(transaction=False)
+        for uid, _next_at in chunk:
+            pipe.hgetall(_key('state', _text(uid)))
+        found.extend(_owner(None, next_at, raw) for (_uid, next_at), raw in zip(chunk, pipe.execute()))
+    return found
 
 
 def start_lapse(uid: str, last_end: int, next_at: int, time_zone: Optional[str]) -> None:
@@ -99,17 +131,29 @@ def start_lapse(uid: str, last_end: int, next_at: int, time_zone: Optional[str])
     pipe = redis_db.r.pipeline()
     pipe.zadd(_OWNERS_KEY, {uid: last_end})
     pipe.zadd(_NEXT_KEY, {uid: next_at})
-    pipe.hset(state, mapping={'lapse': str(last_end), 'step': '0', 'tz': time_zone or ''})
-    pipe.hdel(state, 'last')
+    pipe.hset(state, mapping={'lapse': str(last_end), 'step': '0', 'tz': time_zone or '', 'had': ''})
+    pipe.hdel(state, 'last', 'round', 'sent')
     pipe.expire(state, STATE_TTL_SECONDS)
     pipe.execute()
 
 
-def take_step(uid: str, step: int, at: int, next_at: int) -> None:
-    """The owner's silence had its ``step``-th step at ``at``; the next may be looked at from ``next_at``."""
+def take_step(
+    uid: str, step: int, at: int, next_at: int, had: Sequence[str], round_so_far: Sequence[str], step_id: str
+) -> None:
+    """The owner's silence had its ``step``-th step, ``step_id``, at ``at``; the next may be looked
+    at from ``next_at``. ``had`` and ``round_so_far`` are the ids to remember with it."""
     state = _key('state', uid)
     pipe = redis_db.r.pipeline()
-    pipe.hset(state, mapping={'step': str(step), 'last': str(at)})
+    pipe.hset(
+        state,
+        mapping={
+            'step': str(step),
+            'last': str(at),
+            'had': ','.join(had),
+            'round': ','.join(round_so_far),
+            'sent': step_id,
+        },
+    )
     pipe.expire(state, STATE_TTL_SECONDS)
     pipe.zadd(_NEXT_KEY, {uid: next_at})
     pipe.execute()

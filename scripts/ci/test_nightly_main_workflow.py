@@ -111,7 +111,9 @@ PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 # PR Metadata is event-only: it reads the live PR body and labels on edited,
 # labeled, and unlabeled events. The immutable nightly main snapshot has no PR
 # body or label context; Repo Checks still covers its code and hygiene lanes.
-PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml"}
+# Release Eligibility runs on pull requests only to report its required check
+# (the job is skipped there); every main push already runs its verdict.
+PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml", "release-eligibility.yml"}
 NIGHTLY_ONLY_WORKFLOWS = {"backend-slow-timing-tests.yml"}
 # Repo Checks' metadata job moved to the event-only workflow above; it must not
 # run from the pinned nightly reusable call that has no PR body or labels.
@@ -144,7 +146,17 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("desktop-swift-ci.yml", "desktop-swift", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
     ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
-    ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
+    # SCA-10315 (FC-blobless-checkout-truncated-hydration): priority
+    # admission's sparse blobless checkout now keeps the job alive through a
+    # bounded recovery, and its candidate fetch retries inside the step
+    # ceiling, so 20 minutes admits checkout, recovery, fetch and diff instead
+    # of failing a clean commit during a brief github.com outage.
+    ("mobile-app-checks.yml", "admit", "timeout-minutes"): "20",
+    # SCA-10317 (FC-checkout-retry-window-shorter-than-outage): the OpenAPI
+    # Contract full-history checkout now carries a 10-minute ceiling and a
+    # 10-minute recovery step, so the job ceiling must admit both plus the
+    # contract checks instead of cancelling a recovering job at 15 minutes.
+    ("openapi-contract.yml", "openapi-contract", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
     # SCA-9085 (FC-blobless-checkout-truncated-hydration): each detect/scope job
     # now carries a 10-minute checkout ceiling and a 10-minute hydration
@@ -197,7 +209,12 @@ INTENTIONAL_BUDGET_CHANGES = {
     # observed maximum: four attempts were cancelled at 40:11-40:30 with
     # "All tests passed!" already printed. 50 restores headroom above that
     # path; budget_p50 stays 17.
-    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "50",
+    # 2026-12-19: the healthy path measured 34:39-49:39 whole-job on main
+    # (runs 50502156136, 50494013606, 50506687855, 50494780449, 50507302246)
+    # and PR #29292 attempt 1 was cancelled at 50:14 with 14666 of 14679 tests
+    # run and none hung (attempt 2 passed in 35:43), so 50 sat at the observed
+    # maximum again. 65 restores headroom above that path; budget_p50 stays 17.
+    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "65",
     # SCA-3899 splits the far-timezone pass into one job per zone so each suite
     # owns a 60-minute ceiling. The sequential pair spent 59m51s of steps on
     # top of a 2m36s prelude on the 2026-11-23 scheduled run (45113684750) and
@@ -232,6 +249,12 @@ INTENTIONAL_BUDGET_CHANGES = {
     # holds 1200s tests + 72s checkout + 90s toolchain + 420s apt, leaving the
     # same 318s for cache save and post-actions.
     ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "35",
+    # SCA-10073: the guardrails 15m ceiling sat inside the wall distribution. Run
+    # 50464042139 attempt 1 (PR #29035) was cancelled at 15m with 52% done on a
+    # ~4.6x slower runner; the same commit passed attempt 2 in 324s (372s job),
+    # and run 50422687889 passed at 893s of 900s (357s checkout + 528s tests).
+    # 35m matches the unit shard hang bound; budget_p50 stays 3.
+    ("backend-unit-tests.yml", "backend-unit-guardrails", "timeout-minutes"): "35",
     # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
     # Give the shared PR/nightly job five more minutes with the same proof list.
     # SCA-4852 (#27077): the proofs were cancelled twice at 25m; raised to 45m.
@@ -269,7 +292,8 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
     ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "50",
+    # Kept in sync with analyze-and-test's measured ceiling.
+    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "65",
     ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
@@ -503,6 +527,58 @@ class WorkflowTests(unittest.TestCase):
         # The sweep keys on actions/checkout@, not the step's display name.
         renamed = text.replace("name: Checkout code", "name: Fetch source")
         self.assertEqual(shallow_checkout_recovery_gaps(renamed), [])
+
+    def test_mobile_admit_checkout_and_candidate_fetch_retry_through_a_github_outage(self):
+        """SCA-10315: priority admission must ride out a brief github.com outage.
+
+        Mobile PR Checks run 50377052731 attempt 1 (job 155421790304, PR
+        29189) and run 50377325162 attempt 1 (job 155423616275) failed the
+        Priority / Verify priority runner admission checkout with
+        `Failed to connect to github.com port 443` and `could not fetch
+        a599ea2... from promisor remote`; both commits passed on attempt 2.
+        The sparse blobless checkout needs a bounded hydration recovery, and
+        the verify step's candidate fetch needs its own retry.
+        """
+        admit = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())["admit"]
+        admit_steps = steps(admit)
+        checkout = next(step for step in admit_steps if "uses: actions/checkout@" in step)
+        self.assertIn("id: checkout\n", checkout)
+        self.assertIn("continue-on-error: true", checkout)
+        self.assertIn("timeout-minutes: 5", checkout)
+        self.assertIn("ref: ${{ job.workflow_sha }}", checkout)
+        self.assertIn("filter: blob:none", checkout)
+        self.assertIn("sparse-checkout: .github/workflows", checkout)
+        recovery = admit_steps[admit_steps.index(checkout) + 1]
+        self.assertTrue(recovery.startswith("name: Recover checkout after a truncated fetch\n"))
+        self.assertIn("if: steps.checkout.outcome == 'failure'", recovery)
+        self.assertIn("timeout-minutes: 5", recovery)
+        self.assertIn("TARGET_SHA: ${{ job.workflow_sha }}", recovery)
+        self.assertIn("SPARSE_PATTERNS: .github/workflows", recovery)
+        for needed in (
+            "retry_deadline=$(( SECONDS + 240 ))",
+            "while :; do",
+            "remaining=$(( retry_deadline - SECONDS ))",
+            "sleep_for=$(( remaining / 2 ))",
+            "--filter=blob:none --depth=1",
+            "git sparse-checkout init --cone",
+            "git sparse-checkout set",
+            'git checkout --progress --force "$TARGET_SHA"',
+            "git diff --quiet HEAD --",
+        ):
+            self.assertIn(needed, recovery)
+        self.assertTrue(recovery.rstrip().endswith("exit 1"))
+
+        verify = next(step for step in admit_steps if "id: verify\n" in step)
+        self.assertIn("timeout-minutes: 5", verify)
+        for needed in (
+            "retry_deadline=$(( SECONDS + 240 ))",
+            "while :; do",
+            "remaining=$(( retry_deadline - SECONDS ))",
+            "sleep_for=$(( remaining / 2 ))",
+            'git fetch --no-tags --filter=blob:none --depth=1 origin "$CANDIDATE"',
+        ):
+            self.assertIn(needed, verify)
+        self.assertIn("exit 1", verify)
 
 
 if __name__ == "__main__":

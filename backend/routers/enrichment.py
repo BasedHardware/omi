@@ -30,7 +30,7 @@ from database.outbox_firestore import provider_stt_outbox
 from utils.enrichment import fresh_demotion
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
 from utils.executors import db_executor, postprocess_executor, run_blocking
-from utils.observability import recovery
+from utils.observability import enrichment_route, recovery
 from utils.observability.reasons import RetryReason
 from utils.workers.consumer import http_response
 from utils.workers.retry import firestore_retry_reason, retry_response
@@ -117,7 +117,7 @@ def consume(key: str, token: str, accepted: float | None = None, abandoned: thre
     outcome, reason = 'error', 'unexpected'
     try:
         outbox = outbox_firestore.ENRICHMENT_OUTBOX
-        result = EnrichmentConsumer(outbox).run_push(key, token, now=time.time())
+        result = enrichment_route.run_consumer(EnrichmentConsumer(outbox).run_push, key, token, now=time.time())
         outcome, reason = result.outcome.value, result.reason.value
         if abandoned is not None and abandoned.is_set() and result.outcome is Outcome.RETRY:
             outbox.rearm_released(key, token, now=time.time())
@@ -136,6 +136,11 @@ def consume(key: str, token: str, accepted: float | None = None, abandoned: thre
 
 @router.post('/v2/enrichment/run', include_in_schema=False)
 async def run_enrichment_task(request: Request, _retry_count: int = Depends(verify_enrichment_task)):
+    with enrichment_route.attempt() as observation:
+        return await _run_enrichment(request, observation)
+
+
+async def _run_enrichment(request, observation):
     try:
         payload = await request.json()
     except ValueError:
@@ -143,6 +148,8 @@ async def run_enrichment_task(request: Request, _retry_count: int = Depends(veri
     task = _task(payload)
     if payload is None or task is None:
         return JSONResponse(status_code=400, content={'status': 'invalid_enrichment_task'})
+    if payload['kind'] == 'batch_final_pass':
+        observation.path = 'final_pass'
     budget = _delivery_budget()
     try:
         if budget > 0:
@@ -161,7 +168,10 @@ async def _deliver_task(request: Request, kind: str, task: tuple[str, str], budg
         from utils.conversations.final_pass_retry import consume as consume_speaker_pass
 
         return JSONResponse(
-            status_code=200, content=await run_blocking(postprocess_executor, consume_speaker_pass, *task)
+            status_code=200,
+            content=await run_blocking(
+                postprocess_executor, enrichment_route.run_consumer, consume_speaker_pass, *task
+            ),
         )
     from utils.enrichment import outbox
 
@@ -185,6 +195,7 @@ async def _deliver_task(request: Request, kind: str, task: tuple[str, str], budg
         if not transient_dependency(error):
             raise
         return retry_response(RetryReason.DEPENDENCY_WARMING)
+    enrichment_route.consumer_pending()
     if budget <= 0:  # Kill switch: 0 restores the middleware-only cut.
         return http_response(await run_blocking(postprocess_executor, consume, *task, time.monotonic()))
     abandoned = threading.Event()

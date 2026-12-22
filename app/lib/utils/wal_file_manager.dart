@@ -22,6 +22,7 @@ import 'package:omi/services/experiments/wal_sqlite_store_gate.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/persistent_isolate.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_worker.dart';
 import 'package:omi/utils/wal_index_row.dart';
@@ -539,6 +540,7 @@ class WalFileManager {
 
   static Future<int> purgeDeletedBatchJournals(
     Set<String> owners, {
+    bool worker = false,
     required bool Function(String) mayDelete,
   }) =>
       _saveLock.withResource(() async {
@@ -546,9 +548,14 @@ class WalFileManager {
         final backup = _walBackupFile;
         if (primary == null || backup == null) return 0;
         try {
+          final journals = worker
+              ? await _sqliteIsolate<List<String>>(WalSqliteOp.batchJournals, _sqlitePath!, [primary.parent.path])
+              : null;
+          if (journals != null && journals.isEmpty) return 0;
           return await MobileBatchBuffer.purgeDeletedJournals(
             primary.parent,
             owners,
+            journals: journals,
             mayDelete: mayDelete,
             protectedNames: () => _indexedBasenamesLocked(
               primary,
@@ -777,6 +784,21 @@ class WalFileManager {
     if (custody != null) _custody = (revision: revision, index: custody);
     _retirementBindings[_sqlitePath!] = mirror.bindingsSnapshot();
   }
+
+  static Future<WalCleanupPlan> cleanupPlan(List<String> warm, List<String> shadow, List<String> targets) async {
+    await _ownerStamp;
+    final plan = await _sqliteIsolate<WalCleanupPlan>(
+        WalSqliteOp.cleanupPlan, _sqlitePath!, [warm, shadow, targets, walStorageFoldsCase]);
+    if (_coldBefore != null) await afterColdReferenceRead?.call();
+    return plan;
+  }
+
+  static Future<WalCleanupResult?> cleanupBatch(int generation, List<List<Object?>> rows, Map<String, int> counts,
+          {bool reclaim = false}) =>
+      _sqliteIsolate(WalSqliteOp.cleanupBatch, _sqlitePath!, [generation, rows, counts, reclaim]);
+
+  static Future<List<int?>> cleanupLengths(List<String?> paths, {required bool existenceOnly}) =>
+      _sqliteIsolate(WalSqliteOp.cleanupLengths, _sqlitePath!, [paths, existenceOnly]);
 
   /// Select by confirmation time off the UI isolate. A second engine can
   /// invalidate the result while the caller yields between unlink batches.

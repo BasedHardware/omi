@@ -6,6 +6,32 @@ afterEach(() => {
 });
 
 describe('authenticated proxy handler', () => {
+  it.each([
+    ['GET', 'conversations/c', '1', '1'],
+    ['GET', 'conversations/c', '', null],
+    ['GET', 'conversations/c', '0', null],
+    ['GET', 'conversations/c?status_poll=1', '1', null],
+    ['GET', 'conversations', '1', null],
+    ['GET', 'conversations/c/messages', '1', null],
+    ['GET', 'memories/c', '1', null],
+    ['POST', 'conversations/c', '1', null],
+  ] as const)(
+    'forwards detail intent on %s %s with marker "%s"',
+    async (method, path, marker, expected) => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const headers = new Headers({ Authorization: 'Bearer test-token' });
+      if (marker) headers.set('X-Omi-Recording-Detail', marker);
+      const request = new Request(`https://app.example.com/api/proxy/v1/${path}`, {
+        method,
+        headers,
+      });
+      await (method === 'GET' ? GET : POST)(request);
+      const forwarded = new Headers(fetchMock.mock.calls[0][1].headers);
+      expect(forwarded.get('X-Omi-Recording-Detail')).toBe(expected);
+    },
+  );
+
   it('forwards the export stream and its download headers before upstream EOF', async () => {
     let upstream!: ReadableStreamDefaultController<Uint8Array>;
     const body = new ReadableStream<Uint8Array>({
@@ -122,5 +148,59 @@ describe('authenticated proxy handler', () => {
 
     expect(response.status).toBe(401);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('conversation search connection resets', () => {
+  const reset = Object.assign(new Error('socket closed'), { code: 'ECONNRESET' });
+  function post(path = 'conversations/search', signal?: AbortSignal) {
+    return POST(
+      new Request('https://app.example.com/api/proxy/v1/' + path, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer synthetic',
+          'Content-Type': 'application/json',
+        },
+        body: '{"query":"sailboat"}',
+        signal,
+      }),
+    );
+  }
+
+  it('replays the same read once after a reset before headers', async () => {
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(reset)
+      .mockResolvedValueOnce(Response.json({ items: [] }));
+    vi.stubGlobal('fetch', fetch);
+    const result = await post();
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ items: [] });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
+  });
+
+  it('stops after the second reset', async () => {
+    const fetch = vi.fn().mockRejectedValue(reset);
+    vi.stubGlobal('fetch', fetch);
+    expect((await post()).status).toBe(500);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('never repeats writes, aborted requests, other errors or HTTP refusals', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(reset)
+      .mockRejectedValueOnce(reset)
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    vi.stubGlobal('fetch', fetch);
+    expect((await post('conversations')).status).toBe(500);
+    expect((await post('conversations/search', controller.signal)).status).toBe(500);
+    expect((await post()).status).toBe(500);
+    expect((await post()).status).toBe(503);
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 });

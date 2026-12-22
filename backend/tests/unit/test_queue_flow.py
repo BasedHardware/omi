@@ -2,10 +2,19 @@ from pathlib import Path
 import json
 import re
 
+import pytest
 
 from config.queue_flow import EVENTS, HOLDS, QUEUES
 from scripts.queue_flow_rules import flow_alerts, recording_rules
 from utils.observability import queue_flow as flow
+
+
+@pytest.fixture(autouse=True)
+def _empty_export_buffers(monkeypatch):
+    """The export buffers are process-wide; earlier files in the chunk can leave rows in them."""
+    monkeypatch.setattr(flow, '_pending', flow.Counts())
+    monkeypatch.setattr(flow, '_age_bins', {})
+    monkeypatch.setattr(flow, '_timer', None)
 
 
 def test_default_on_and_kill_switch(monkeypatch):
@@ -37,8 +46,6 @@ def test_cloud_run_aggregates_updates_without_logging_on_the_caller(monkeypatch,
 
     timer = Mock()
     monkeypatch.setattr(flow, 'Timer', timer)
-    monkeypatch.setattr(flow, '_timer', None)
-    monkeypatch.setattr(flow, '_pending', flow.Counts())
     monkeypatch.setenv('K_SERVICE', 'backend')
     for count in (2, 4):
         flow.record_queue_rows('memory_outbox', 'in', count)
@@ -133,8 +140,6 @@ def test_log_buckets_match_the_scraped_histogram_without_per_row_logging(monkeyp
     from unittest.mock import Mock
 
     monkeypatch.setattr(flow, 'Timer', Mock())
-    monkeypatch.setattr(flow, '_timer', None)
-    monkeypatch.setattr(flow, '_age_bins', {})
     monkeypatch.setattr(flow, '_log_export', lambda: True)
     monkeypatch.setattr(flow, 'epoch_time', lambda: 100_000_000)
     for age in (1, 600, 90 * 86400 + 1):

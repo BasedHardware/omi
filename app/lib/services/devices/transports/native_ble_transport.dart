@@ -93,6 +93,9 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   @override
   String get deviceId => _peripheralUuid;
 
+  /// Native accepted the release request. The radio can still be disconnecting.
+  bool get unmanageAcknowledged => _nativeReleased && !_releasePending;
+
   @override
   Stream<DeviceTransportState> get connectionStateStream => _connectionStateController.stream;
 

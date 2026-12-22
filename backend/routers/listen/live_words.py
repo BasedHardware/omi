@@ -313,7 +313,7 @@ class LiveWordsSession:
                 if len(data) > MAX_FRAME_BYTES:
                     self.stop('bad_frame')
                     break
-                self._audio(data)
+                await self._audio(data)
             if self.frames and time.monotonic() - self.last_ack_at >= ACK_SECONDS:
                 self.last_ack_at = time.monotonic()
                 await self._send({'type': 'ack', 'frames': self.frames, 'audio_ms': self.samples * 1000 // SAMPLE_RATE})
@@ -391,7 +391,7 @@ class LiveWordsSession:
             self.provider_streams += 1
             OMI_LISTEN_LIVE_WORDS_TOTAL.labels(outcome='opened').inc()
             logger.info('event=live_words action=open uid=%s stream=%d', self.uid, self.provider_streams)
-            self._drain_pending()
+            await self._drain_pending()
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -444,14 +444,37 @@ class LiveWordsSession:
         if self.failures >= MAX_PROVIDER_FAILURES:
             self.stop(reason)
 
-    def _drain_pending(self) -> bool:
+    async def _drain_pending(self) -> bool:
         while self.pending:
             held = self.pending.popleft()
             self.pending_bytes -= len(held)
-            if self.socket.send(held) is False:
+            if not await self._deliver(held):
                 self._provider_lost()
                 return False
         return True
+
+    async def _deliver(self, pcm: bytes) -> bool:
+        """Send one chunk. An idle-closed stream only holds it: wait for the reopen before calling it sent."""
+        socket = self.socket
+        accepted = socket.send(pcm) is not False
+        if accepted and getattr(socket, 'idle_close_enabled', False) is True:
+            try:
+                accepted = await socket.complete_send()
+            except Exception:
+                accepted = False
+            accepted = accepted and not live_stt_socket_is_dead(socket)
+            if accepted:
+                socket.commit_send()
+        if not accepted:
+            # Audio the stream held but never delivered goes back first in line for the next stream,
+            # before the caller retires (finishes) this one.
+            take = getattr(socket, 'take_unsent_audio', None)
+            unsent = take() if callable(take) else b''
+            if isinstance(unsent, (bytes, bytearray)) and unsent:
+                unsent_bytes = bytes(unsent)
+                self.pending.appendleft(unsent_bytes)
+                self.pending_bytes += len(unsent_bytes)
+        return accepted
 
     # --- the End -------------------------------------------------------------------------------
 
@@ -474,7 +497,7 @@ class LiveWordsSession:
 
     # --- audio ---------------------------------------------------------------------------------
 
-    def _audio(self, data: bytes) -> None:
+    async def _audio(self, data: bytes) -> None:
         if self.codec == 'opus':
             try:
                 pcm = self.decoder.decode(bytes(data), frame_size=OPUS_DECODE_CAPACITY)
@@ -488,16 +511,17 @@ class LiveWordsSession:
         self.frames += 1
         self.samples += len(pcm) // 2
         self.last_audio_at = time.monotonic()
-        if self.socket is None:
-            self.pending.append(pcm)
-            self.pending_bytes += len(pcm)
-            limit = int(DIAL_BUFFER_SECONDS * SAMPLE_RATE) * 2
-            while self.pending_bytes > limit and len(self.pending) > 1:
-                self.pending_bytes -= len(self.pending.popleft())  # Display audio only; the line clock moves on.
-            self._dial()  # After silence, or after a lost stream: the audio itself asks for a new one.
+        # A stream lost while draining held audio leaves this frame for the next stream too.
+        if self.socket is not None and await self._drain_pending() and self.socket is not None:
+            if not await self._deliver(pcm):
+                self._provider_lost()
             return
-        if self._drain_pending() and self.socket is not None and self.socket.send(pcm) is False:
-            self._provider_lost()
+        self.pending.append(pcm)
+        self.pending_bytes += len(pcm)
+        limit = int(DIAL_BUFFER_SECONDS * SAMPLE_RATE) * 2
+        while self.pending_bytes > limit and len(self.pending) > 1:
+            self.pending_bytes -= len(self.pending.popleft())  # Display audio only; the line clock moves on.
+        self._dial()  # After silence, or after a lost stream: the audio itself asks for a new one.
 
     # --- lines to the phone --------------------------------------------------------------------
 

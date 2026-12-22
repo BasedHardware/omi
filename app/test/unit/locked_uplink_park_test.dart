@@ -7,7 +7,11 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/message_event.dart';
+import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -183,6 +187,50 @@ void main() {
         expect(lockedUplinkParkBlocker(entry.value.$1), entry.value.$2);
       });
     }
+  });
+
+  group('battery-RC4', () {
+    tearDown(() => LockedParkV2.disabledForTesting = null);
+
+    for (final rollback in [false, true]) {
+      test('lock waits for custody, unlock cancels the wait, rollback=$rollback', () async {
+        LockedParkV2.disabledForTesting = rollback;
+        final h = _Harness()..inputs = _with(pendantRingCustody: false);
+        h.park.appPaused();
+        await h.elapse(LockedUplinkPark.debounce);
+        expect(h.scheduler.hasPendingTimers, rollback);
+        await h.elapse(const Duration(minutes: 2));
+        h.inputs = _clear;
+        h.park.custodyChanged();
+        h.park.custodyChanged();
+        expect(h.log, ['park']);
+        h.park.appResumed();
+        h.park.custodyChanged();
+        await h.elapse(const Duration(minutes: 3));
+        expect(h.log, ['park', 'seal', 'unpark:app_resumed', 'wake']);
+        expect(h.scheduler.hasPendingTimers, isFalse);
+      });
+    }
+
+    test('End cancels re-entry queued behind handback without dropping either tail', () async {
+      final first = Completer<bool>();
+      var entries = 0;
+      final h = _Harness(enter: () {
+        entries++;
+        return first.future;
+      });
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      h.park.unpark('no_durable_custody');
+      h.park.custodyChanged();
+      final tail = h.park.beforeEnd();
+      first.complete(true);
+      await tail;
+      expect(entries, 1);
+      expect(h.log.where((e) => e == 'exit+intake'), hasLength(1));
+      expect(h.log.where((e) => e == 'wake'), hasLength(2));
+      h.park.close();
+    });
   });
 
   group('quiet locked capture: park entry and native retry (SCA-9445)', () {
@@ -719,6 +767,9 @@ void main() {
     });
 
     test('a fast re-park waits for the prior handback, and End waits for every outstanding tail (review F9)', () async {
+      // Legacy scheduling enters twice, including the re-entry that outlived End.
+      LockedParkV2.disabledForTesting = true;
+      addTearDown(() => LockedParkV2.disabledForTesting = null);
       final first = Completer<bool>();
       final firstUpload = Completer<void>();
       final log = <String>[];
@@ -889,6 +940,106 @@ void main() {
       world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
       await world.elapse(LockedUplinkPark.debounce);
       expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+    }
+
+    test('battery-RC4 lock suspends the 2 s transcript and 5 s diagnostics timers until resume', () async {
+      final controller = world.controller;
+      controller.addMetricsListener();
+      controller.startInProgressConversationRefreshForTesting();
+      expect(controller.metricsSamplingForTesting, isTrue);
+      expect(controller.inProgressConversationRefreshActiveForTesting, isTrue);
+      controller.onAppLifecycleChanged(AppLifecycleState.hidden);
+      controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(const Duration(seconds: 15));
+      expect(controller.metricsSamplingForTesting, isFalse);
+      expect(controller.inProgressConversationRefreshActiveForTesting, isFalse);
+      controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+      expect(controller.metricsSamplingForTesting, isTrue);
+      expect(controller.inProgressConversationRefreshAttemptsForTesting, 1);
+      controller.removeMetricsListener();
+      await world.settle();
+    });
+
+    ServerConversation open(String id) =>
+        ServerConversation(id: id, createdAt: world.clock.now(), structured: Structured('t', 'o'));
+
+    /// Parks, then taps Finish while the parked tail's upload is still running.
+    Future<(Future<void>, Completer<void>)> finishDuringTailUpload({String? named}) async {
+      await lockAndPark();
+      world.controller.applyInProgressConversation(open('open'));
+      final upload = Completer<void>();
+      world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
+      final finish = world.controller.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: named);
+      await pumpEventQueue();
+      expect(world.processCalls, 0, reason: 'the End waits for the tail');
+      return (finish, upload);
+    }
+
+    Future<void> reconnectPendant() async {
+      world.controller.updateRecordingDevice(null);
+      await world.settle();
+      world.controller.updateRecordingDevice(pendant);
+      await world.controller.streamDeviceRecording(device: pendant);
+      await world.settle();
+    }
+
+    test('a Finish tapped during the tail upload survives a pendant reconnect', () async {
+      final (finish, upload) = await finishDuringTailUpload();
+      await reconnectPendant();
+      upload.complete();
+      await finish;
+      await world.settle();
+      expect(world.processCalls, 1);
+    });
+
+    test('a waiting Finish never closes a conversation opened after the tap', () async {
+      final (finish, upload) = await finishDuringTailUpload();
+      world.controller.onMessageEventReceived(ConversationProcessingStartedEvent(memory: open('open')));
+      await world.settle();
+      world.controller.applyInProgressConversation(open('newer'));
+      upload.complete();
+      await finish;
+      await world.settle();
+      expect(world.processCalls, 0);
+    });
+
+    test('a waiting Finish follows the conversation it names, not the snapshot', () async {
+      final (finish, upload) = await finishDuringTailUpload(named: 'window');
+      world.controller.onMessageEventReceived(ConversationProcessingStartedEvent(memory: open('window')));
+      await world.settle();
+      upload.complete();
+      await finish;
+      await world.settle();
+      expect(world.processCalls, 0);
+    });
+
+    test('a Finish overtaken by an offline cut is not replayed after a restart', () async {
+      await finishDuringTailUpload();
+      world.controller.startNewOfflineRecording();
+      world.killProcess();
+      await world.reconstructProcess();
+      world.controller.applyInProgressConversation(open('open'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await world.settle();
+      expect(world.processCalls, 0);
+    });
+
+    for (final stillOpen in ['open', 'newer']) {
+      test('a Finish cut off by an app restart is carried out only on its own conversation ($stillOpen)', () async {
+        await finishDuringTailUpload();
+        world.killProcess();
+        await world.reconstructProcess();
+        world.controller.applyInProgressConversation(open(stillOpen));
+        // The replayed End drains the disk before its request: real IO the virtual world does not track.
+        for (var i = 0; i < 100 && world.processCalls == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(world.processCalls, stillOpen == 'open' ? 1 : 0);
+        // Once: the next snapshot does not replay it.
+        world.controller.applyInProgressConversation(open(stillOpen));
+        await world.settle();
+        expect(world.processCalls, stillOpen == 'open' ? 1 : 0);
+      });
     }
 
     test('parks after 30 s locked: socket closed intentionally, BLE and WAL untouched, no reconnect', () async {
@@ -1090,7 +1241,7 @@ void main() {
       expect(events, ['end_forwarded']);
     });
 
-    test('SCA-9445: a reconnect across the debounce parks on the first live mark; every frame stays in order',
+    test('battery-RC4 SCA-9445: a silent reconnect parks before the first live mark and preserves frame order',
         () async {
       final park = world.controller.lockedUplinkParkForTesting;
       final emitted = <int>[];
@@ -1150,14 +1301,17 @@ void main() {
         effectiveCaps: RingProtocol.capRingId,
       );
       addTearDown(() => PendantRingCustody.shared.endConnection(pendant.id, 2));
+      await world.settle();
+      expect(park.parked, isFalse, reason: 'the new connection still needs live persistence');
       PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 2, true);
+      await world.settle();
+      expect(park.parked, isTrue, reason: 'silence can delay the next live mark indefinitely');
+      expect(world.controller.transcriptServiceReady, isFalse);
       await world.elapse(const Duration(seconds: 1));
-      expect(park.parked, isFalse, reason: 'reconnected, but no live mark has proved custody yet');
       PendantRingCustody.shared
           .observeLiveMark(pendant.id, 2, const LiveMarkNotification(ringId: 42, ringSeq: 11, liveIndex: 0)); // 32 s
       await world.settle();
-      expect(park.parked, isTrue, reason: 'parks on the mark at 32 s, not at the 60 s recheck');
-      expect(world.controller.transcriptServiceReady, isFalse);
+      expect(park.interval, 1, reason: 'the first mark does not start a second park');
 
       emitId(200);
       await world.settle();
@@ -1169,22 +1323,57 @@ void main() {
       expect(ids, emitted, reason: 'every frame once, in arrival order, across park entry and exit');
     });
 
-    test('F4: refuses to park without active pendant ring custody and unparks if custody breaks', () async {
+    test('battery-RC4 F4: re-enabling live custody parks in silence and broken custody unparks on the next frame',
+        () async {
       PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);
       world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
       await world.elapse(LockedUplinkPark.debounce);
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
       expect(world.controller.lockedUplinkParkForTesting.blocker, LockedUplinkParkBlocker.noDurableCustody);
 
-      // Re-enabling ring custody lets the next recheck park, and breaking custody unparks on the next frame.
       PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, true);
-      await world.elapse(LockedUplinkPark.debounce);
+      await world.settle();
       expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
 
       PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);
       emitSequentialAudio(1);
       await world.settle();
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
+    });
+
+    test('battery-RC4 a mismatched ring must recover before live persistence can park the uplink', () async {
+      final park = world.controller.lockedUplinkParkForTesting;
+      final custody = PendantRingCustody.shared;
+      custody.noteMismatch(pendant.id, 1);
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(LockedUplinkPark.debounce);
+      custody.setLivePersistEnabled(pendant.id, 1, true);
+      await world.settle();
+      expect(park.parked, isFalse);
+      expect(park.blocker, LockedUplinkParkBlocker.noDurableCustody);
+
+      custody.noteInfo(
+        pendant.id,
+        1,
+        RingInfo(readSeq: 0, writeSeq: 0, capacityPackets: 1000, droppedPackets: 0, packetSize: 444, ringId: 43),
+      );
+      await world.settle();
+      expect(park.parked, isTrue);
+    });
+
+    test('battery-RC4 rollback waits for the next recheck when live custody returns in silence', () async {
+      LockedParkV2.disabledForTesting = true;
+      addTearDown(() => LockedParkV2.disabledForTesting = null);
+      final park = world.controller.lockedUplinkParkForTesting;
+      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(LockedUplinkPark.debounce);
+      expect(park.parked, isFalse);
+      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, true);
+      await world.settle();
+      expect(park.parked, isFalse);
+      await world.elapse(LockedUplinkPark.debounce);
+      expect(park.parked, isTrue);
     });
 
     test('F1: sustained WAL refusals across a long (>5 s) reconnect replay every frame in FIFO order', () async {
@@ -1303,29 +1492,6 @@ void main() {
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
       expect(world.controller.lockedUplinkParkForTesting.blocker, LockedUplinkParkBlocker.autoSyncOff);
       expect(socket.closeCalls, 0);
-    });
-
-    test('an End whose capture was replaced while the parked tail uploaded does not close the new capture', () async {
-      await lockAndPark();
-      final upload = Completer<void>();
-      world.controller.lockedUplinkParkForTesting.wake = () async {
-        events.add('burst');
-        await upload.future;
-      };
-      world.onProcessInProgress = () => events.add('end_forwarded');
-
-      final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
-      for (var i = 0; i < 200 && events.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(events, ['burst'], reason: 'the End is awaiting the parked tail');
-      // A device change replaces the capture (and retires its End barrier) while the tail uploads.
-      world.controller.updateRecordingDevice(null);
-      upload.complete();
-      await end;
-      await world.settle();
-      expect(events, ['burst'], reason: 'the stale End is dropped, never forwarded');
-      expect(world.processCalls, 0);
     });
 
     test('an End whose capture survived the parked-tail wait is still forwarded', () async {

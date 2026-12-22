@@ -212,9 +212,13 @@ func TestPatchProfileInvalidatesAfterCommit(t *testing.T) {
 		t.Fatal("absent owner accepted patch")
 	}
 	b.assertRedis(t, key, "stale", true)
-	b.setDoc(t, "users/"+owner, map[string]any{"keep": true})
-	if _, err := store.PatchProfile(t.Context(), call, patch); err != nil {
+	b.setDoc(t, "users/"+owner, map[string]any{"ai_user_profile": map[string]any{"source_memory_ids": []string{"old"}}})
+	profile, err := store.PatchProfile(t.Context(), call, patch)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if _, stale := profile["source_memory_ids"]; stale {
+		t.Fatal("profile edit retained previous synthesis inputs")
 	}
 	b.assertRedis(t, key, "", false)
 }

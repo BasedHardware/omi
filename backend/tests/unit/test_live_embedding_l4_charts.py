@@ -177,7 +177,7 @@ def test_out_of_range_percent_refuses_to_render():
     assert result.returncode != 0 and '[0, 100]' in result.stderr
 
 
-def test_prod_step_one_serves_every_caller_from_l4_with_the_t4_still_up():
+def test_prod_step_two_serves_every_caller_from_l4_with_the_t4_stopped():
     docs = documents(
         render(
             DIARIZER, 'prod-omi-diarizer', DIARIZER / 'prod_omi_diarizer_values.yaml', '--set', 'image.tag=synthetic'
@@ -188,11 +188,29 @@ def test_prod_step_one_serves_every_caller_from_l4_with_the_t4_still_up():
         (f'{BATCH_RELEASE}-live-embedding', 100)
     ]
     assert by_kind(docs, 'Service')['prod-omi-diarizer']['spec']['selector']['omi.ai/live-embedding'] == BATCH_RELEASE
-    # The T4 stops only in a later values change, after 100 holds clean (step 2).
-    assert 'replicas' not in by_kind(docs, 'Deployment')['prod-omi-diarizer']['spec']
-    assert by_kind(docs, 'HorizontalPodAutoscaler')['prod-omi-diarizer']['spec']['minReplicas'] >= 1
+    # Step 2 (step 1 served 2026-12-20 04:02Z): the T4 is at zero with no HPA, since a kept
+    # HPA would scale the zero back to its minimum. The Deployment stays for rollback.
+    assert by_kind(docs, 'Deployment')['prod-omi-diarizer']['spec']['replicas'] == 0
+    assert 'prod-omi-diarizer' not in by_kind(docs, 'HorizontalPodAutoscaler')
     # Every other path still routes to the T4 Gateway Service: 0 requests in 7 days (2026-12-19).
     assert default['backendRefs'][0]['name'] == 'prod-omi-diarizer-gw'
+
+
+def test_prod_step_two_rollback_renders_the_t4_back_in_one_values_change():
+    docs = documents(
+        render(
+            DIARIZER,
+            'prod-omi-diarizer',
+            DIARIZER / 'prod_omi_diarizer_values.yaml',
+            '--set',
+            'image.tag=synthetic,replicaCount=1,autoscaling.enabled=true,liveEmbeddingL4.percent=0',
+        )
+    )
+    (rule,) = route_rules(docs)
+    assert [ref['name'] for ref in rule['backendRefs']] == ['prod-omi-diarizer-gw']
+    assert by_kind(docs, 'Service')['prod-omi-diarizer']['spec']['selector']['app.kubernetes.io/name'] == 'diarizer'
+    assert 'replicas' not in by_kind(docs, 'Deployment')['prod-omi-diarizer']['spec']
+    assert by_kind(docs, 'HorizontalPodAutoscaler')['prod-omi-diarizer']['spec']['minReplicas'] >= 1
 
 
 def test_diarizer_batch_release_never_takes_the_live_switch():
@@ -291,8 +309,34 @@ def test_t4_stops_only_after_the_full_ramp_is_live(tmp_path):
     assert refused(guard(tmp_path, 100, 10, t4_zero=True, slices=ready), 'the live T4 stays up')
     # Step 2: live at 100 and every zone ready.
     assert guard(tmp_path, 100, 100, t4_zero=True, slices=ready).returncode == 0
-    assert refused(
-        guard(tmp_path, 100, 100, t4_zero=True, slices=[endpoint_slice('us-central1-a')]), 'in us-central1-b'
-    )
     # A T4 at zero with no L4 traffic (maintenance) is not this guard's business.
     assert guard(tmp_path, 0, 0, t4_zero=True).returncode == 0
+
+
+def test_steady_state_needs_two_ready_zones_not_three(tmp_path):
+    # A batch scale-down to the floor of 3 can empty one zone (zone-blind victim choice):
+    # with the T4 at zero and percent held at the live 100, two zones keep deploys moving.
+    two = [endpoint_slice('us-central1-a'), endpoint_slice('us-central1-c')]
+    assert guard(tmp_path, 100, 100, t4_zero=True, slices=two).returncode == 0
+    one = [endpoint_slice('us-central1-a'), endpoint_slice('us-central1-b', 'us-central1-c', ready=False)]
+    assert refused(guard(tmp_path, 100, 100, t4_zero=True, slices=one), 'in at least 2 of')
+    assert refused(guard(tmp_path, 100, 100, t4_zero=True), 'Restore the T4')
+    # A zone outside requiredZones does not count toward the two.
+    stray = [endpoint_slice('us-central1-a', 'us-central1-f')]
+    assert refused(guard(tmp_path, 100, 100, t4_zero=True, slices=stray), 'in at least 2 of')
+
+
+def test_raise_still_needs_every_zone_when_two_are_ready(tmp_path):
+    two = [endpoint_slice('us-central1-a', 'us-central1-b')]
+    assert refused(guard(tmp_path, 100, 0, slices=two), 'in us-central1-c')
+    assert refused(guard(tmp_path, 100, 10, slices=two), 'in us-central1-c')
+    assert refused(guard(tmp_path, 10, 0, t4_zero=False, slices=two), 'in us-central1-c')
+
+
+def test_rollback_always_renders_with_no_l4_endpoints(tmp_path):
+    # Every L4 endpoint gone, from either step: percent 0 with the T4 restored, and the T4
+    # restored with routing held where it is live.
+    for live in (0, 10, 100):
+        assert guard(tmp_path, 0, live).returncode == 0
+        assert guard(tmp_path, live, live).returncode == 0
+    assert guard(tmp_path, 0, 100, t4_zero=True).returncode == 0

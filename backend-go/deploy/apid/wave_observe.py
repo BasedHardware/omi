@@ -174,8 +174,12 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
     judged = {}
     for key, _, _ in routes:
         r = per[key]
-        incumbent_classes = r['classes']['incumbent'] or set(carried.get(key, {}).get('incumbent_classes', []))
-        paired = [u for u in r['urls'].values() if u['canary'] and u['incumbent']]
+        # A union: at 100% a few leftover Python answers must not hide the classes the baseline saw.
+        carried_classes = set(carried.get(key, {}).get('incumbent_classes', []))
+        incumbent_classes = r['classes']['incumbent'] | carried_classes
+        # At 100% the incumbent answers only leftovers, so a URL both arms served is no sample.
+        leftovers = weight == 100 and carried_classes
+        paired = [] if leftovers else [u for u in r['urls'].values() if u['canary'] and u['incumbent']]
         if not r['canary']:
             level, samples, mismatches = 'unobserved', 0, 0
         elif paired:
@@ -197,7 +201,9 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
     if other_backends:
         out['other_backends'] = dict(other_backends)
     if baseline is not None:
-        prior = baseline['incumbent'] if baseline['incumbent']['requests'] else baseline.get('baseline')
+        prior = baseline['incumbent'] if baseline['incumbent']['requests'] else None
+        if baseline['weight'] == 100 or not prior:
+            prior = baseline.get('baseline') or prior
         if prior:
             out['baseline'] = {k: prior[k] for k in ('requests', 'status_5xx', 'p99_ms')}
     return out
@@ -258,7 +264,7 @@ def _entries(flt: str):
     """Stream projected log fields, one tab-separated line per request."""
     argv = ['gcloud', 'logging', 'read', flt, f'--project={PROJECT}', '--order=asc',
             '--format=value(' + ','.join(FIELDS) + ')']
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     for line in proc.stdout:
         fields = line.rstrip('\n').split('\t')
         if len(fields) == len(FIELDS):
@@ -279,6 +285,8 @@ def refusal_queries(counter: str, minutes: int) -> tuple[str, str, str, str]:
     counter's exported series (apid pre-initializes them, so none means the image does not export
     it); sampled counts the series with at least two samples, the least increase() needs to report
     one (a series with fewer is unknown, not zero); counts are the window's refusals."""
+    if minutes < 1:
+        raise ValueError('the observation window must cover at least 1 full minute')
     sel = f'job="{PROM_JOB}",namespace="{NAMESPACE}"'
     return (f'min_over_time((count by (revision) (up{{{sel}}} == 1))[{minutes}m:1m])',
             f'count by (revision) (last_over_time({counter}{{{sel}}}[{minutes}m]))',
@@ -307,8 +315,12 @@ def refusals(counter: str, coverage: list, series: list, sampled: list, counts: 
 
 def _prom(query: str, at: str) -> list:
     token = _run(['gcloud', 'auth', 'print-access-token']).strip()
-    body = _run(['curl', '-sfG', '-H', f'Authorization: Bearer {token}', PROM_QUERY,
-                 '--data-urlencode', f'query={query}', '--data-urlencode', f'time={at}'])
+    # Keep the credential out of process listings and CalledProcessError.cmd.
+    body = subprocess.run(
+        ['curl', '-q', '-sfG', '-H', '@-', PROM_QUERY,
+         '--data-urlencode', f'query={query}', '--data-urlencode', f'time={at}'],
+        input=f'Authorization: Bearer {token}\n', check=True, capture_output=True, text=True,
+    ).stdout
     data = json.loads(body)
     if data.get('status') != 'success' or data['data']['resultType'] != 'vector':
         raise RuntimeError('Managed Prometheus query failed')
@@ -338,6 +350,8 @@ def drift_entries(revision: dict, names: list[str], secret_names: tuple = ()) ->
 
 
 def backend_service(w: dict) -> str:
+    if w.get('incumbentBackendService') == 'prod-omi-backend-integration':
+        return 'backend-integration'
     return 'backend-sync' if w.get('incumbentBackendService') == 'custom-domains-api-omi-me-backend-sync-49a4-be' else BACKEND_SERVICE
 
 
@@ -369,11 +383,14 @@ def main(argv: list[str]) -> int:
     try:
         w = wave_plan.wave(args.wave)
         start, end = _utc(args.start), _utc(args.end)
-        if not start < end <= datetime.now(timezone.utc) - LOG_LAG:
-            raise ValueError('the window must be non-empty and end at least 5 minutes ago (log ingestion lag)')
+        minutes = (end - start) // timedelta(minutes=1)
+        if minutes < 1:
+            raise ValueError('the observation window must cover at least 1 full minute')
+        if end > datetime.now(timezone.utc) - LOG_LAG:
+            raise ValueError('the window must end at least 5 minutes ago (log ingestion lag)')
         baseline = json.loads(args.baseline.read_text()) if args.baseline else None
         iso = lambda t: t.strftime('%Y-%m-%dT%H:%M:%SZ')
-        obs = aggregate(w, args.weight, int((end - start).total_seconds() // 60),
+        obs = aggregate(w, args.weight, minutes,
                         _entries(log_filter(w, iso(start), iso(end))), baseline)
         kube = ['kubectl', f'--context={args.context}', '-n', NAMESPACE]
         pod_list = json.loads(_run([*kube, 'get', 'pods', '-l', SELECTOR, '-o', 'json']))
@@ -388,11 +405,16 @@ def main(argv: list[str]) -> int:
         if len(counters) > 1:
             raise ValueError(f'wave {args.wave} names more than one refusal counter: {sorted(counters)}')
         for counter in counters:
-            minutes = int((end - start).total_seconds() // 60)
             obs['refusals'] = refusals(counter, *(_prom(q, iso(end)) for q in refusal_queries(counter, minutes)),
                                        pods_by_revision=pods_by_revision(pod_list))
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
-        print(f'error: {exc}', file=sys.stderr)
+    except subprocess.CalledProcessError as exc:
+        print(f'error: collector command exited {exc.returncode}', file=sys.stderr)
+        return 2
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        message = str(exc)
+        if re.search(r'authorization|bearer|ya29\.', message, re.IGNORECASE):
+            message = 'collector error (details redacted)'
+        print(f'error: {message}', file=sys.stderr)
         return 2
     json.dump(obs, sys.stdout, indent=2, sort_keys=True)
     print()

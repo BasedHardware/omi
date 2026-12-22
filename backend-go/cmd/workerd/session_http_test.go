@@ -48,8 +48,9 @@ func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
 		{session.ErrExpired, http.StatusUnauthorized, nil, "expired"},
 		{errors.New("private detail"), http.StatusServiceUnavailable, nil, "store"},
 	} {
-		var reasons []string
+		var reasons, invalid []string
 		edge := sessionHTTP{
+			observeInvalid: func(detail string) { invalid = append(invalid, detail) },
 			admitUpload:    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error { return test.err },
 			observeCustody: func(reason string) { reasons = append(reasons, reason) },
 		}
@@ -58,6 +59,19 @@ func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
 			sessionOwnerProof{uid: uid})
 		if tag := response.Header().Get("X-Omi-Session-Rejection"); tag != test.tag {
 			t.Errorf("rejection tag = %q, want %q", tag, test.tag)
+		}
+		var wantDetail string
+		switch test.tag {
+		case "receipt_conflict":
+			wantDetail = "receipt_conflict"
+		case "invalid_input":
+			wantDetail = "unknown"
+		}
+		if got := response.Header().Get("X-Omi-Session-Rejection-Detail"); got != wantDetail {
+			t.Errorf("detail = %q, want %q", got, wantDetail)
+		}
+		if (wantDetail == "" && len(invalid) != 0) || (wantDetail != "" && !slices.Equal(invalid, []string{wantDetail})) {
+			t.Errorf("unexpected invalid observations: %v", invalid)
 		}
 		if response.Code != test.status || !slices.Equal(reasons, test.reason) {
 			t.Errorf("admission with %v = status %d reasons %v, want %d %v", test.err, response.Code, reasons, test.status, test.reason)
@@ -333,8 +347,58 @@ func TestSessionAdmissionRejectionTags(t *testing.T) {
 		}
 		response := httptest.NewRecorder()
 		edge.admit(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), sessionOwnerProof{uid: "owner"})
+		wantDetail := tc.tag
+		if tc.tag == "wav" {
+			wantDetail = "wav_header"
+		}
+		if got := response.Header().Get("X-Omi-Session-Rejection-Detail"); got != wantDetail {
+			t.Errorf("got detail %q, want %q", got, wantDetail)
+		}
 		if tag := response.Header().Get("X-Omi-Session-Rejection"); response.Code != http.StatusUnprocessableEntity || tag != tc.tag {
 			t.Errorf("got %d %q, want 422 %q", response.Code, tag, tc.tag)
+		}
+	}
+}
+
+func TestSessionAdmission422Detail(t *testing.T) {
+	wire := sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh",
+		Keys:   []session.IdempotencyKey{session.Key("owner", 99, sha256.Sum256(nil))},
+		Chunks: []sessionAudioWire{{Bytes: silentSessionWAV(), Capture: 100, Route: session.GPU, Meta: session.Metadata{EngineEpoch: 1}}}}
+	var observations []string
+	edge := sessionHTTP{
+		observeInvalid: func(detail string) { observations = append(observations, detail) },
+		admitUpload: func(_ context.Context, _ string, _ []sessionprivacy.Capture, _ float64, admit func() error) error {
+			return admit()
+		},
+	}
+	for _, tc := range []struct{ tag, detail string }{
+		{"invalid_input", "prepare_manifest_key"},
+		{"wav", "wav_header"},
+		{"manifest", "manifest_key"},
+	} {
+		switch tc.tag {
+		case "wav":
+			wire.Chunks[0].Bytes = []byte("private-audio")
+		case "manifest":
+			wire.Keys[0] = "private-key"
+		}
+		body, err := json.Marshal(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		edge.admit(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), sessionOwnerProof{uid: "owner"})
+		expected := httptest.NewRecorder()
+		batchComputeError(expected, http.StatusUnprocessableEntity)
+		if response.Body.String() != expected.Body.String() {
+			t.Fatalf("422 body changed: %s", response.Body.String())
+		}
+		if !slices.Equal(observations, []string{tc.detail}) {
+			t.Errorf("observed %v, want only %s", observations, tc.detail)
+		}
+		observations = nil
+		if response.Code != http.StatusUnprocessableEntity || response.Header().Get("X-Omi-Session-Rejection") != tc.tag || response.Header().Get("X-Omi-Session-Rejection-Detail") != tc.detail {
+			t.Errorf("want 422 %s/%s, got %d %v", tc.tag, tc.detail, response.Code, response.Header())
 		}
 	}
 }

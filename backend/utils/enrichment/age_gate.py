@@ -13,7 +13,11 @@ from config import held_backlog
 
 logger = logging.getLogger(__name__)
 REASON = 'age_gate_72h'
+# Deferral reason for an open capture nothing can finish: park it recoverably.
+UNCLOSABLE = 'open_capture_unclosable'
 LIVE_CUSTODY_DEFERRALS = ('pending_live_bridge', 'open_live_target')
+# Waiting on a live capture for longer than this is backlog, not a recording.
+LIVE_CUSTODY_MAX_SECONDS = 48 * 3600
 
 
 def max_age_seconds() -> float:
@@ -54,17 +58,26 @@ def expired(row, created_at=None, *, now: float) -> bool:
     cutoff = now - seconds
     # The live owner may keep deferring even if a projection refreshed the
     # conversation's age. Bound the custody episode independently.
-    deferred_since = None
     if row.get('deferred_reason') in LIVE_CUSTODY_DEFERRALS:
-        deferred_since = timestamp(row.get('deferred_since'))
+        since = timestamp(row.get('deferred_since'))
+        if since is not None and since < now - min(seconds, LIVE_CUSTODY_MAX_SECONDS):
+            return True
+    reopened = timestamp(row.get('age_gate_reopened_at'))
+    if reopened is not None and reopened >= cutoff:
+        return False  # New content reopened it; the stamp ages out into normal expiry.
     return any(
         value is not None and value < cutoff
-        for value in (timestamp(row.get('first_pending_at')), timestamp(created_at), deferred_since)
+        for value in (timestamp(row.get('first_pending_at')), timestamp(created_at))
     )
 
 
 def parked(row) -> bool:
     return bool(row.get('age_gate_parked') or row.get('deferred_reason') == REASON)
+
+
+def reopened_fields(now: float) -> dict:
+    """Clear a park (or any deferral) by value and grant one fresh age window."""
+    return {'age_gate_parked': None, 'deferred_reason': None, 'deferred_since': None, 'age_gate_reopened_at': now}
 
 
 def needs_park_repair(row) -> bool:

@@ -971,61 +971,6 @@ def modulate_prerecorded(
 # ---------------------------------------------------------------------------
 
 
-class DeepgramPrerecordedProvider(PrerecordedSTTProvider):
-    def __init__(self, model: str = 'nova-3'):
-        self._model = model
-
-    def transcribe_url(
-        self,
-        audio_url: str,
-        speakers_count: Optional[int] = None,
-        attempts: int = 0,
-        return_language: bool = False,
-        diarize: bool = True,
-        language: Optional[str] = None,
-        keywords: Optional[Sequence[str]] = None,
-    ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
-        lang = language if (language is None or language in _deepgram_nova3_languages) else 'multi'
-        return deepgram_prerecorded(
-            audio_url,
-            speakers_count=speakers_count,
-            attempts=attempts,
-            return_language=return_language,
-            diarize=diarize,
-            language=lang,
-            model=self._model,
-            keywords=keywords,
-        )
-
-    def transcribe_bytes(
-        self,
-        audio_bytes: bytes,
-        sample_rate: int = 16000,
-        diarize: bool = True,
-        attempts: int = 0,
-        encoding: Optional[str] = None,
-        channels: int = 1,
-        language: Optional[str] = None,
-        return_language: bool = False,
-        keywords: Optional[Sequence[str]] = None,
-        *,
-        language_hint: Optional[str] = None,
-    ) -> Union[List[Dict[str, Any]], Tuple[List[Dict[str, Any]], str]]:
-        lang = language if (language is None or language in _deepgram_nova3_languages) else 'multi'
-        return deepgram_prerecorded_from_bytes(
-            audio_bytes,
-            sample_rate=sample_rate,
-            diarize=diarize,
-            attempts=attempts,
-            encoding=encoding,
-            channels=channels,
-            language=lang,
-            model=self._model,
-            return_language=return_language,
-            keywords=keywords,
-        )
-
-
 class ModulatePrerecordedProvider(PrerecordedSTTProvider):
     def __init__(self):
         self.served_provider = MODULATE_PROVIDER

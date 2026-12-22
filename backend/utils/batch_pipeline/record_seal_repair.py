@@ -11,9 +11,11 @@ from typing import Any
 
 from utils.observability.queue_flow import record_queue_rows
 from google.cloud import firestore
+from config.capture_retention import RETAINED_AT
 from config.record_seal_rules import overlap_trim_enabled, upload_failed_repair_enabled
 from config import record_seal_repair as repair_config
 
+from database import record_pause_custody as custody
 from database._client import run_transactional
 from database.record_audio import observe_record_sealed
 from database.record_producer_marker import pushd_marker_patch
@@ -91,6 +93,8 @@ def seal_refusal(
 ):
     if job.get('state') != 'record_pending' or not job.get('record_content_id'):
         return 'not_pending'
+    if RETAINED_AT in row:
+        return 'state_changed'
     if row.get('record_lane_owner') not in {'batch_live_v1', 'batch_sync_v1'}:
         return 'not_batch_owned'
     if row.get('record_audio_partial'):
@@ -151,13 +155,16 @@ def retained_tail_proof(job, row, storage_client, artifacts, *, check_budget=lam
     )
     record_seal_profile.enter('list')
     check_budget()
-    artifacts.authorize(seed)
+    with record_seal_profile.inventory_read('authorize'):
+        artifacts.authorize(seed)
     check_budget()
-    chunks = list_audio_chunks(
-        uid, cid, max_count=4096, require_archive=True, client=storage_client, source_metadata=True
-    )
+    with record_seal_profile.inventory_read('list_audio_chunks'):
+        chunks = list_audio_chunks(
+            uid, cid, max_count=4096, require_archive=True, client=storage_client, source_metadata=True
+        )
     check_budget()
-    key = artifacts.key_for_owner(uid)
+    with record_seal_profile.inventory_read('key_for_owner'):
+        key = artifacts.key_for_owner(uid)
     record_seal_profile.enter('walk')
     decoded_tail = {}
     precheck_record_tail(
@@ -384,6 +391,9 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
             if row.get('record_upload_failed'):
                 patch['record_upload_failed'] = False
             check_budget()
+            if fields := custody.seal_fields(row):
+                patch.update(fields)
+                sealed_observation['paused'] = True
             tx.update(ref, patch)
             enqueued = current_job.get('enqueued_at')
             if (
@@ -405,6 +415,8 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
         try:
             result = run_transactional(store.client, commit, transient=True)
             outcomes[result] += 1
+            if sealed_observation.pop('paused', False):
+                custody.observe(custody.SEALS)
             if result in {'sealed', 'upload_failed_cleared'} and not entry['row'].get('record_audio_closed'):
                 record_queue_rows('record_seal', 'done')
             elif observation:

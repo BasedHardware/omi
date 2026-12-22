@@ -12,6 +12,7 @@ import asyncio
 import threading
 import time
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -27,6 +28,7 @@ from routers import conversations
 from utils.conversations import deletion_batch_purge
 from routers import users as users_router
 from utils import cloud_tasks
+from utils.other.account_gate_app import register_account_gate_handlers
 
 UID = 'uid1'
 
@@ -35,6 +37,8 @@ UID = 'uid1'
 
 
 class _Snapshot:
+    update_time = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
     def __init__(self, payload, reference=None):
         self._payload = payload
         self.exists = payload is not None
@@ -377,6 +381,7 @@ def _route_app(monkeypatch, body):
     monkeypatch.setattr(conversations, '_legal_hold_defers_delete', lambda uid: False)
     monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: False)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     return app
@@ -602,6 +607,7 @@ def _real_route_app(monkeypatch):
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     return app
@@ -884,9 +890,11 @@ def test_wiped_account_completes_without_a_tombstone(monkeypatch, tombstone_db, 
     assert _obligation(tombstone_db, 'c1') is None
 
 
-def test_transaction_bodies_read_before_they_write():
+def test_transaction_bodies_read_before_they_write(monkeypatch):
     """Real ``@transactional`` bodies over the strict fixture (reads after a write fail)."""
-    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
+
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', _Snapshot.update_time, raising=False)
 
     job = purge_jobs.job_id(UID, 'c1')
     store = StrictFirestore({(purge_jobs.COLLECTION, job): purge_jobs.arm_fields(UID, 'c1')})

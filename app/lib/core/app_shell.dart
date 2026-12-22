@@ -94,9 +94,12 @@ class _AppShellState extends State<AppShell> {
     final externalHapticResult = await runExternalHapticTrigger(
       uri,
       deviceId: SharedPreferencesUtil().btDevice.id,
+      // Any web page can open this link: only a signed-in owner's link may buzz, and only a pendant
+      // that is already connected. A link never starts a connection or overrides a manual disconnect.
+      trusted: signedInOwner != null,
       playHaptic: (deviceId, level) async {
         try {
-          final connection = await ServiceManager.instance().device.ensureConnection(deviceId, force: true);
+          final connection = await ServiceManager.instance().device.ensureConnection(deviceId);
           if (connection == null) return false;
           final transport = connection.transport;
           // Watch and Ray-Ban transports implement writeCharacteristic as a
@@ -166,7 +169,8 @@ class _AppShellState extends State<AppShell> {
     } else if (uri.pathSegments.first == 'tasks' && uri.pathSegments.length > 1) {
       if (mounted) {
         final token = uri.pathSegments[1];
-        PlatformManager.instance.analytics.track('Shared Tasks Opened From DeepLink', properties: {'token': token});
+        // The token is a capability: anyone holding it can read and accept the tasks. Never send it.
+        PlatformManager.instance.analytics.track('Shared Tasks Opened From DeepLink');
         _handleSharedTasksDeepLink(token);
       }
     } else if (uri.pathSegments.first == 'unlimited') {

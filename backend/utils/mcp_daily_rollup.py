@@ -1,7 +1,8 @@
 """Daily MCP activity rollup: one PostHog snapshot per uid/client/UTC day (SCA-3665).
 
-``MCP Tool Use Succeeded`` sends one PostHog event per successful call
-(about 71k a day, 80% from a few always-on streams). The Omi TV MCP
+The server no longer emits ``MCP Tool Use Succeeded`` (one PostHog event per
+successful call, about 71k a day, 80% from a few always-on streams); historical
+rows remain, and this rollup is the record. The Omi TV MCP
 DAU/WAU/MAU only needs, per uid/client/UTC day, the qualifying call count and
 the cadence statistics ``web/admin/lib/wall-mcp.ts`` uses to exclude
 unattended streams. This module keeps those statistics in Redis and emits a
@@ -12,8 +13,7 @@ reader stays exact for complete days and at most one flush behind for today.
 Writes per successful call: one atomic Lua call on the key's hash, its TTL and
 the day's dirty set. ``plan_tier`` is passed in by the caller from the plan the
 daily-cap admission already resolved; this module never reads a subscription. Kill switch: ``MCP_DAILY_ROLLUP_ENABLED`` (on unless set
-to a false value). Every failure is fail-open; the raw per-call event is
-emitted independently and never depends on Redis.
+to a false value). Every failure is fail-open.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from typing import Any, Callable, Optional
 import database.redis_db as redis_db
 from utils.executors import db_executor, run_blocking
 from utils.observability.fallback import record_fallback
-from utils.product_telemetry import emit_product_event
+from utils.product_telemetry import emit_product_event, get_server_posthog_client
 
 logger = logging.getLogger(__name__)
 
@@ -264,7 +264,16 @@ def flush_due(
 
 
 async def sweep_forever() -> None:
-    """Run each blocking sweep on the DB executor for the serving app's lifetime."""
+    """Run each blocking sweep on the DB executor for the serving app's lifetime.
+
+    A service without the MCP capture key (backend-listen) cannot deliver a snapshot: its
+    sweep only claimed and re-queued the shared dirty set, delaying the services that can,
+    and logged two warnings per entry per sweep (SCA-3664). It stands down instead;
+    setting POSTHOG_EVENTS_API_KEY there turns the sweep back on.
+    """
+    if get_server_posthog_client(MCP_DAILY_ACTIVITY) is None:
+        logger.warning('event=mcp_daily_rollup outcome=sweep_off reason=config_incomplete')
+        return
     while True:
         try:
             await run_blocking(db_executor, flush_due, emit_product_event)

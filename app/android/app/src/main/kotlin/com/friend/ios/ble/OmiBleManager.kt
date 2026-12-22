@@ -177,8 +177,8 @@ class OmiBleManager private constructor(private val application: Application) {
     )
 
     val connectedGatts = ConcurrentHashMap<String, BluetoothGatt>()
-    private val readCompletions = ConcurrentHashMap<String, (Result<ByteArray>) -> Unit>()
-    private val writeCompletions = ConcurrentHashMap<String, (Result<Unit>) -> Unit>()
+    private val readCompletions = ConcurrentHashMap<String, QueuedCharacteristicCommand<ByteArray>>()
+    private val writeCompletions = ConcurrentHashMap<String, QueuedCharacteristicCommand<Unit>>()
 
     private val servicesDiscoveredFor = ConcurrentHashMap.newKeySet<String>()
 
@@ -487,41 +487,30 @@ class OmiBleManager private constructor(private val application: Application) {
             val last = lastDiagnosticsReadUptime[addr]
             if (last != null && now - last < 15 * 60_000L) { outcome(FirmwareReadOutcome.SKIPPED, "throttled"); return@post }
             val key = "$addr:$DIAGNOSTICS_SERVICE:$DIAGNOSTICS_CHAR".lowercase()
-            if (readCompletions.containsKey(key)) { outcome(FirmwareReadOutcome.SKIPPED, "in_flight"); return@post }
+            if (readCompletions.containsKey(key) || isQueuedCharacteristicCommand(key)) {
+                outcome(FirmwareReadOutcome.SKIPPED, "in_flight")
+                return@post
+            }
             lastDiagnosticsReadUptime[addr] = now
             outcome(FirmwareReadOutcome.ATTEMPTED, null)
-            lateinit var command: Runnable
-            lateinit var timeout: Runnable
             var failureOutcome = FirmwareReadOutcome.REJECTED
-            val callback: (Result<ByteArray>) -> Unit = { result ->
-                mainHandler.removeCallbacks(timeout)
-                outcome(if (result.isSuccess) FirmwareReadOutcome.SUCCEEDED else failureOutcome, null)
-                completion(result)
-            }
-            timeout = Runnable {
-                if (readCompletions.remove(key, callback)) {
-                    failureOutcome = FirmwareReadOutcome.TIMEOUT
-                    callback(Result.failure(Exception("Diagnostics read timed out")))
-                    completeCommand(command)
-                }
-            }
-            command = Runnable {
-                readCompletions[key] = callback
-                try {
-                    if (connectedGatts[addr] !== gatt || !gatt.readCharacteristic(characteristic)) {
-                        readCompletions.remove(key, callback)
-                        callback(Result.failure(Exception("Diagnostics read rejected")))
-                        completeCommand(command)
-                    } else {
-                        mainHandler.postDelayed(timeout, 10_000L)
-                    }
-                } catch (e: Exception) {
-                    readCompletions.remove(key, callback)
-                    callback(Result.failure(e))
-                    completeCommand(command)
-                }
-            }
-            enqueueCommand(command)
+            enqueueCommand(QueuedCharacteristicCommand(
+                address = addr,
+                key = key,
+                gatt = gatt,
+                isConnected = { connectedGatts[addr] === gatt },
+                slots = readCompletions,
+                deadlines = commandDeadlines,
+                completeCommand = ::completeCommand,
+                rejectedMessage = "Diagnostics read rejected",
+                timeoutMessage = "Diagnostics read timed out",
+                start = { gatt.readCharacteristic(characteristic) },
+                onTimeout = { failureOutcome = FirmwareReadOutcome.TIMEOUT },
+                onSettle = { result ->
+                    outcome(if (result.isSuccess) FirmwareReadOutcome.SUCCEEDED else failureOutcome, null)
+                    completion(result)
+                },
+            ))
         }
     }
 
@@ -540,28 +529,24 @@ class OmiBleManager private constructor(private val application: Application) {
         }
 
         val key = "$addr:$serviceUuid:$characteristicUuid".lowercase()
-        var cancelDeadline: (() -> Unit)? = null
-        val callback: (Result<ByteArray>) -> Unit = { result ->
-            cancelDeadline?.invoke()
-            completion(result)
-        }
-        readCompletions[key] = callback
-
-        lateinit var command: Runnable
-        command = Runnable {
-            if (!gatt.readCharacteristic(characteristic)) {
-                Log.e(TAG, "readCharacteristic returned false for $key")
-                readCompletions.remove(key)?.invoke(Result.failure(Exception("Read request rejected")))
-                completeCommand()
-            } else {
-                cancelDeadline = commandDeadlines.arm(command) {
-                    Log.w(TAG, "readCharacteristic timed out for $key")
-                    readCompletions.remove(key, callback)
-                    callback(Result.failure(Exception("Read timed out")))
+        enqueueCommand(QueuedCharacteristicCommand(
+            address = addr,
+            key = key,
+            gatt = gatt,
+            isConnected = { connectedGatts[addr] === gatt },
+            slots = readCompletions,
+            deadlines = commandDeadlines,
+            completeCommand = ::completeCommand,
+            rejectedMessage = "Read request rejected",
+            timeoutMessage = "Read timed out",
+            start = {
+                gatt.readCharacteristic(characteristic).also {
+                    if (!it) Log.e(TAG, "readCharacteristic returned false for $key")
                 }
-            }
-        }
-        enqueueCommand(command)
+            },
+            onTimeout = { Log.w(TAG, "readCharacteristic timed out for $key") },
+            onSettle = completion,
+        ))
     }
 
     fun writeCharacteristic(
@@ -586,55 +571,41 @@ class OmiBleManager private constructor(private val application: Application) {
         }
 
         val key = "$addr:$serviceUuid:$characteristicUuid".lowercase()
+        val serviceLower = serviceUuid.lowercase()
+        val charLower = characteristicUuid.lowercase()
+        val noResponse = writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         var transfer: Transfer? = null
-        var cancelDeadline: (() -> Unit)? = null
-        val callback: (Result<Unit>) -> Unit = { result ->
-            cancelDeadline?.invoke()
-            if (result.isFailure) {
-                transfer?.let { transferPriority.release(addr, gatt, it) }
-                ringReadDiagnostics.rejected(addr, gatt, characteristicUuid, data)
-            }
-            completion(result)
+        val releaseFailedWrite = {
+            transfer?.let { transferPriority.release(addr, gatt, it) }
+            ringReadDiagnostics.rejected(addr, gatt, characteristicUuid, data)
         }
-        if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) {
-            writeCompletions[key] = callback
-        }
-
-        lateinit var command: Runnable
-        command = Runnable {
-            transfer = startTransferWrite(addr, gatt, serviceUuid.lowercase(), characteristicUuid.lowercase(), data)
-            ringReadDiagnostics.requested(addr, gatt, characteristicUuid, data)
-            @Suppress("deprecation")
-            val success = if (Build.VERSION.SDK_INT >= 33) {
-                val result = gatt.writeCharacteristic(characteristic, data, writeType)
-                if (result != BluetoothStatusCodes.SUCCESS) {
-                    Log.e(TAG, "writeCharacteristic returned $result for $key")
+        enqueueCommand(QueuedCharacteristicCommand(
+            address = addr,
+            key = key,
+            gatt = gatt,
+            isConnected = { connectedGatts[addr] === gatt },
+            slots = writeCompletions,
+            deadlines = commandDeadlines,
+            completeCommand = ::completeCommand,
+            registerSlot = !noResponse,
+            rejectedMessage = "Write request rejected",
+            timeoutMessage = "Write timed out",
+            start = {
+                transfer = startTransferWrite(addr, gatt, serviceLower, charLower, data)
+                ringReadDiagnostics.requested(addr, gatt, characteristicUuid, data)
+                writeCharacteristicCompat(gatt, characteristic, data, writeType, key)
+            },
+            onStartRejected = { if (noResponse) releaseFailedWrite() },
+            onTimeout = { Log.w(TAG, "writeCharacteristic timed out for $key") },
+            onSettle = { result ->
+                if (!noResponse) {
+                    if (result.isFailure) releaseFailedWrite()
+                    completion(result)
                 }
-                result == BluetoothStatusCodes.SUCCESS
-            } else {
-                characteristic.value = data
-                characteristic.writeType = writeType
-                gatt.writeCharacteristic(characteristic)
-            }
-            if (!success) {
-                transfer?.let { transferPriority.release(addr, gatt, it) }
-                Log.e(TAG, "writeCharacteristic failed for $key")
-                ringReadDiagnostics.rejected(addr, gatt, characteristicUuid, data)
-                writeCompletions.remove(key)?.invoke(Result.failure(Exception("Write request rejected")))
-                completeCommand()
-            } else if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
-                completeCommand()
-            } else {
-                cancelDeadline = commandDeadlines.arm(command) {
-                    Log.w(TAG, "writeCharacteristic timed out for $key")
-                    writeCompletions.remove(key, callback)
-                    callback(Result.failure(Exception("Write timed out")))
-                }
-            }
-        }
-        enqueueCommand(command)
+            },
+        ))
 
-        if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
+        if (noResponse) {
             completion(Result.success(Unit))
         }
     }
@@ -983,21 +954,41 @@ class OmiBleManager private constructor(private val application: Application) {
         isProcessingCommand && gattQueue.peek() === command
 
     @Synchronized
-    private fun completeCommand(command: Runnable) {
-        if (ownsCommand(command)) advanceCommand()
-    }
+    private fun isQueuedCharacteristicCommand(key: String): Boolean =
+        gattQueue.any { (it as? QueuedCharacteristicCommand<*>)?.key == key }
 
     @Synchronized
-    private fun completeCommand() {
-        // Unrelated characteristic callbacks cannot release a setup or CCCD owner.
-        val command = gattQueue.peek()
-        if (command !is GattSetupTimeout && !cccdWrites.tracksCommand(command)) advanceCommand()
+    private fun completeCommand(command: Runnable) {
+        if (ownsCommand(command)) advanceCommand()
     }
 
     private fun advanceCommand() {
         gattQueue.poll()
         isProcessingCommand = false
         processNextCommand()
+    }
+
+    @Suppress("deprecation")
+    private fun writeCharacteristicCompat(
+        gatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        data: ByteArray,
+        writeType: Int,
+        key: String,
+    ): Boolean {
+        val success = if (Build.VERSION.SDK_INT >= 33) {
+            val result = gatt.writeCharacteristic(characteristic, data, writeType)
+            if (result != BluetoothStatusCodes.SUCCESS) {
+                Log.e(TAG, "writeCharacteristic returned $result for $key")
+            }
+            result == BluetoothStatusCodes.SUCCESS
+        } else {
+            characteristic.value = data
+            characteristic.writeType = writeType
+            gatt.writeCharacteristic(characteristic)
+        }
+        if (!success) Log.e(TAG, "writeCharacteristic failed for $key")
+        return success
     }
 
     private fun findCharacteristic(gatt: BluetoothGatt?, serviceUuid: String, characteristicUuid: String): BluetoothGattCharacteristic? {
@@ -1021,8 +1012,10 @@ class OmiBleManager private constructor(private val application: Application) {
 
     fun cleanupPeripheral(address: String) {
         // Clear ownership before callbacks can enqueue work for a replacement link.
+        val queuedCommands: List<Runnable>
         synchronized(this) {
             (gattQueue.peek() as? GattSetupTimeout)?.cancelDeadline()
+            queuedCommands = gattQueue.toList()
             gattQueue.clear()
             isProcessingCommand = false
         }
@@ -1037,14 +1030,14 @@ class OmiBleManager private constructor(private val application: Application) {
         bondCompletionCallback?.invoke(false)
         bondCompletionCallback = null
 
-        for (key in readCompletions.keys().toList().filter { it.startsWith(addr.lowercase()) }) {
-            readCompletions.remove(key)?.invoke(Result.failure(Exception("Peripheral disconnected")))
-        }
-        for (key in writeCompletions.keys().toList().filter { it.startsWith(addr.lowercase()) }) {
-            writeCompletions.remove(key)?.invoke(Result.failure(Exception("Peripheral disconnected")))
+        val disconnectError = Exception("Peripheral disconnected")
+        QueuedCharacteristicCommand.failAddress(readCompletions, addr, disconnectError)
+        QueuedCharacteristicCommand.failAddress(writeCompletions, addr, disconnectError)
+        for (cmd in queuedCommands) {
+            if (cmd is QueuedCharacteristicCommand<*>) cmd.fail(disconnectError)
         }
 
-        cccdWrites.failAll(Exception("Peripheral disconnected"))
+        cccdWrites.failAll(disconnectError)
     }
 
     // ── Battery history ──
@@ -1239,22 +1232,16 @@ class OmiBleManager private constructor(private val application: Application) {
             val charUuid = characteristic.uuid.toString().lowercase()
             val key = "$address:$serviceUuid:$charUuid".lowercase()
 
-            val completion = readCompletions.remove(key)
-            // A diagnostics callback arriving after its timeout no longer owns the queue.
-            if (charUuid == DIAGNOSTICS_CHAR && completion == null) return@dispatchGattCallback
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                if (charUuid == "00002a26-0000-1000-8000-00805f9b34fb") {
+            val result = if (status == BluetoothGatt.GATT_SUCCESS) {
+                if (charUuid == "00002a26-0000-1000-8000-00805f9b34fb" && readCompletions[key]?.gatt === gatt) {
                     application.getSharedPreferences("ble_diagnostics", Context.MODE_PRIVATE).edit()
                         .putString("observed_firmware_$address", value.toString(Charsets.UTF_8)).apply()
                 }
-                completion?.invoke(Result.success(value))
+                Result.success(value)
             } else {
-                completion?.invoke(Result.failure(Exception("Read failed with status $status")))
+                Result.failure(Exception("Read failed with status $status"))
             }
-
-            // A callback with no pending completion (one that arrived after its timeout)
-            // must not release whichever command owns the queue now.
-            if (completion != null) completeCommand()
+            QueuedCharacteristicCommand.completeMatching(readCompletions, key, gatt, result)
         }
 
         // Deprecated overload called on Android < 13 (API < 33)
@@ -1269,15 +1256,12 @@ class OmiBleManager private constructor(private val application: Application) {
             val charUuid = characteristic.uuid.toString().lowercase()
             val key = "$address:$serviceUuid:$charUuid".lowercase()
 
-            val completion = writeCompletions.remove(key)
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                completion?.invoke(Result.success(Unit))
+            val result = if (status == BluetoothGatt.GATT_SUCCESS) {
+                Result.success(Unit)
             } else {
-                completion?.invoke(Result.failure(Exception("Write failed with status $status")))
+                Result.failure(Exception("Write failed with status $status"))
             }
-
-            // No-response writes and writes that already timed out own no queue slot here.
-            if (completion != null) completeCommand()
+            QueuedCharacteristicCommand.completeMatching(writeCompletions, key, gatt, result)
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) = dispatchGattCallback(gatt) {
