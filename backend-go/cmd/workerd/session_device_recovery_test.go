@@ -216,17 +216,22 @@ func checkRecordingRemoval(t *testing.T, f *recordFixture, wire sessionAdmission
 	if err := f.privacy.EnqueueConversation(ctx, f.uid, "recording"); err != nil {
 		t.Fatal(err)
 	}
+	obligations := 1
 	if pendingRecovery {
+		// Recovery queues the witnessed session separately from the native notice.
+		obligations++
 		if err := f.publishExternal(f.runtime.writer); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for range 3 {
+	// Each obligation takes one pass to fence and one to finish.
+	for range 2 * obligations {
 		if err := f.purgePass(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if f.count("SELECT count(*) FROM sessions") != 0 || f.count("SELECT count(*) FROM session_chunks") != 0 ||
+	if f.count("SELECT count(*) FROM session_privacy_purges WHERE finished_at IS NOT NULL") != obligations ||
+		f.count("SELECT count(*) FROM sessions") != 0 || f.count("SELECT count(*) FROM session_chunks") != 0 ||
 		f.db.Exists(t, "users/"+f.uid+"/sync_device_bindings/"+f.sid) {
 		t.Fatal("deleted recording left speech or a device binding")
 	}
