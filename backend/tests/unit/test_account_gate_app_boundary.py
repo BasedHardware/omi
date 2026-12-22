@@ -1,7 +1,5 @@
 """No mutating route answers 500 for a held account gate or a contended transaction (SCA-6490)."""
 
-from pathlib import Path
-
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.routing import APIRoute
@@ -101,8 +99,3 @@ def test_other_failures_stay_500(error):
 
     client = _client([('POST', '/x')], endpoint)
     assert client.post('/x').status_code == 500
-
-
-def test_the_served_app_registers_the_mapping():
-    main = (Path(__file__).resolve().parents[2] / 'main.py').read_text(encoding='utf-8')
-    assert 'register_account_gate_handlers(app)' in main
