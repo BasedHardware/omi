@@ -931,3 +931,26 @@ def test_deleted_ready_prefix_rechecks_successor_source_at_flush(state):
     assert refusal.value.conversation_id == 'origin'
     assert not list(store.client.collection(f'{store.namespace}_results').stream())
     assert all(jobs.document(key).get().get('state') == 'result_ready' for key in 'abc')
+
+
+@pytest.mark.parametrize('at_cap', [False, True])
+def test_deleted_ready_prefix_preserves_fresh_priority_in_transaction(state, at_cap):
+    store, uid, user, _, _ = state
+    queue = Scheduler(store)
+    for segment, target in [('a', 'source'), ('b', 'older'), ('c', 'new')]:
+        queue.enqueue(work(uid, segment, target), 0)
+    jobs = store.client.collection(f'{store.namespace}_jobs')
+    for lease in queue.pull(0, 3):
+        segment = lease.item.segment_id
+        assert queue.complete(WorkResult(segment, f'gs://synthetic/{segment}-result'), lease.token, 1)
+        jobs.document(segment).update({'fresh_capture': segment != 'b'})
+    delete_source(user)
+    if at_cap:
+        store.client.collection(f'{store.namespace}_owners').document(privacy_owner_key(uid)).update(
+            {'log_sequence': 4}
+        )
+    merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=4)
+    first = merge.commit_next(uid, 2)
+    assert first['segment_id'] == 'c' and first['fresh_first'] is True
+    assert [doc.id for doc in store.client.collection(f'{store.namespace}_results').stream()] == ['c']
+    assert all(jobs.document(key).get().get('state') == 'result_ready' for key in 'ab')

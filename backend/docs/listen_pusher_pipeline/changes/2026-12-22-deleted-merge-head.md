@@ -4,8 +4,10 @@ A ready job for a deleted conversation can fail write authorization before purge
 removes it. Repeated merge wakes then encounter the same job. After a typed
 conversation deletion and any existing fresh probe, retry once in a new transaction.
 Read at most nine pending rows in capture order. Recheck the owner and the exact
-primary target of every skipped ready row. Attempt only the first live successor,
-with the normal engine, sibling, provider, depth, result and write-authority checks.
+primary target of every skipped ready row. If the first live successor is backlog, read up to 32 more rows in that
+transaction and give the first fresh row priority. Unresolved fresh order stops
+the retry. Apply the normal engine, sibling, provider, depth, result and
+write-authority checks.
 Leave the deleted rows pending for purge. No new receipts or changes to erasure.
 
 Count successful advances with the existing batch_merge event and

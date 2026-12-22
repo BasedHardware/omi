@@ -39,3 +39,20 @@ def next_live_result(tx: Transaction, uid: str, key: str, refused_id: str) -> di
             continue
         return job if index else None
     return None
+
+
+def foreground_after(
+    tx: Transaction, uid: str, key: str, backlog: dict[str, Any], limit: int
+) -> tuple[bool, dict[str, Any] | None]:
+    """Resolve fresh priority past the verified prefix without picking its deleted head again."""
+    cursor = (backlog['capture_at'], backlog['segment_id'])
+    rows = tx.pending_page(key, limit, after=cursor)
+    for row in rows:
+        if row.get('owner_id') != uid or row.get('owner_key') != key or row.get('merge_pending') is not True:
+            return False, None
+        if row.get('fresh_capture') is True:
+            if row.get('state') != 'result_ready' or row.get('shadow') or row.get('source_alias_fallback'):
+                return False, None
+            return True, row
+    # A full page can hide earlier fresh work than the next ordinary drain would pick.
+    return len(rows) < limit, None

@@ -144,3 +144,45 @@ def test_stale_refusal_cannot_skip_a_changed_head(race):
     with pytest.raises(BatchPrivacyBlocked):
         merge_for(store).commit_next('heavy', NOW)
     assert not any(table == 'results' for table, _ in store.rows)
+
+
+def backlog(count=8):
+    store = ready(count + 2)
+    for i in range(count + 2):
+        segment = str(i)
+        store.rows['jobs', segment].update(
+            fresh_capture=i in (0, count + 1), projection_binding={'segment_ids': [segment]}
+        )
+    return store
+
+
+@pytest.mark.parametrize('at_cap', [False, True])
+def test_deleted_fresh_head_cannot_let_backlog_starve_a_new_recording(at_cap):
+    store = backlog()
+    if at_cap:
+        store.rows['owners', OWNER].update(log_sequence=4)
+    merge = merge_for(store, wait=60)
+    first = merge.commit_next('heavy', NOW)
+    assert first['segment_id'] == '9' and first['fresh_first'] is True
+    assert ('results', '0') not in store.rows
+    if at_cap:
+        with pytest.raises(BatchPrivacyBlocked):
+            merge.commit_next('heavy', NOW)
+        store.rows['owners', OWNER]['projection_watermark'] = '9'
+    assert merge.commit_next('heavy', NOW)['segment_id'] == '1'
+
+
+def test_unresolved_fresh_order_does_not_release_backlog():
+    store = backlog(40)
+    with pytest.raises(BatchPrivacyBlocked):
+        merge_for(store, wait=60).commit_next('heavy', NOW)
+    assert not any(table == 'results' for table, _ in store.rows)
+
+
+@pytest.mark.parametrize('change', [{'shadow': True}, {'state': 'leased'}, {'owner_id': 'someone_else'}])
+def test_invalid_fresh_candidate_aborts_deleted_head_retry(change):
+    store = backlog()
+    store.rows['jobs', '9'].update(change)
+    with pytest.raises(BatchPrivacyBlocked):
+        merge_for(store, wait=60).commit_next('heavy', NOW)
+    assert not any(table == 'results' for table, _ in store.rows)

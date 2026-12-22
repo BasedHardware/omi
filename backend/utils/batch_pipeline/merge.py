@@ -32,7 +32,7 @@ from database.batch_pipeline_store import Store
 from database.batch_pipeline_queue_flow import result_queue
 from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline import backlog_release, merge_wait
-from utils.batch_pipeline.deleted_merge_head import next_live_result
+from utils.batch_pipeline.deleted_merge_head import foreground_after, next_live_result
 from utils.batch_pipeline.result_protocol import merge_markers
 from utils.batch_pipeline.held_terminal import held_without_recovery
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
@@ -771,6 +771,13 @@ class OrderedMerge:
                 from database.batch_pipeline_source_fallback import merge_ready
 
                 return merge_ready(tx, candidate, now)
+            if deleted_head and candidate and (_catch_up(candidate) or _backlog_held(candidate)):
+                # The usual foreground query can select the deleted head again.
+                if not fresh_query:
+                    return None
+                resolved, fresh = foreground_after(tx, owner_id, key, candidate, FRESH_PROBE_ROWS)
+                if not resolved or (fresh and not depth and not _backlog_held(candidate)):
+                    return None
             over_cap = bool(depth and candidate and _awaiting_projection(tx, owner) >= depth)
             if require_queued_gpu_head and not over_cap:
                 return None
@@ -1257,6 +1264,7 @@ class OrderedMerge:
                 bypass.clear()
         if (
             entry is None
+            and can_probe
             and (any(_promotable(row, now) for row in stale.values()) or self._stale_pending(owner_id))
             and kill_switch(STALE_HEAD_SWITCH, log=False)
         ):
