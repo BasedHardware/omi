@@ -10,6 +10,8 @@ import ast
 import importlib
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -116,16 +118,9 @@ def _alert_metric_references():
     return references
 
 
-@pytest.fixture(scope='module')
-def startup_inventory():
-    return _startup_inventory()
-
-
-def test_alert_metrics_have_startup_children_or_declared_sparse_debt(startup_inventory):
-    inventory = startup_inventory
+def _startup_snapshot():
+    inventory = _startup_inventory()
     references = _alert_metric_references() & inventory.keys()
-    assert 'omi_stt_stream_close_total' in references
-    assert len(references) >= 25, 'registry scope unexpectedly shrank'
     sparse = set()
     for name in references:
         metric = inventory[name]
@@ -134,6 +129,33 @@ def test_alert_metrics_have_startup_children_or_declared_sparse_debt(startup_inv
             continue
         if not any(sample.name == name for family in metric.collect() for sample in family.samples):
             sparse.add(name)
+    queue_wait = inventory['omi_sync_queue_wait_seconds_count']
+    samples = [
+        (sample.name, sample.labels['lane'], sample.value)
+        for family in queue_wait.collect()
+        for sample in family.samples
+    ]
+    return {'references': sorted(references), 'sparse': sorted(sparse), 'queue_wait': samples}
+
+
+@pytest.fixture(scope='module')
+def startup_inventory():
+    # Earlier tests in a shared pytest worker can create traffic-only children on the cached collectors.
+    result = subprocess.run(
+        [sys.executable, '-m', 'tests.unit.test_monitoring_stt_metric_zero_init'],
+        cwd=BACKEND,
+        stdout=subprocess.PIPE,
+        check=True,
+        timeout=30,
+    )
+    return json.loads(result.stdout)
+
+
+def test_alert_metrics_have_startup_children_or_declared_sparse_debt(startup_inventory):
+    references = startup_inventory['references']
+    assert 'omi_stt_stream_close_total' in references
+    assert len(references) >= 25, 'registry scope unexpectedly shrank'
+    sparse = set(startup_inventory['sparse'])
     assert sparse == DECLARED_SPARSE.keys(), (
         f'Undeclared sparse alert metrics: {sorted(sparse - DECLARED_SPARSE.keys())}; '
         f'remove obsolete sparse declarations: {sorted(DECLARED_SPARSE.keys() - sparse)}'
@@ -148,7 +170,10 @@ def test_close_initializer_is_wired_for_streaming_and_direct_vendor_users():
 
 
 def test_queue_wait_starts_with_both_lanes_and_no_fabricated_observations(startup_inventory):
-    metric = startup_inventory['omi_sync_queue_wait_seconds_count']
-    samples = [sample for family in metric.collect() for sample in family.samples]
-    assert {sample.labels['lane'] for sample in samples} == {'fresh', 'backfill'}
-    assert all(sample.value == 0 for sample in samples if sample.name.endswith(('_count', '_sum')))
+    samples = startup_inventory['queue_wait']
+    assert {lane for _, lane, _ in samples} == {'fresh', 'backfill'}
+    assert all(value == 0 for name, _, value in samples if name.endswith(('_count', '_sum')))
+
+
+if __name__ == '__main__':
+    print(json.dumps(_startup_snapshot()))
