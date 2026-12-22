@@ -17,7 +17,7 @@ func TestMCPRPCTailAccess(t *testing.T) {
 	f := newRPC(t)
 	root := "users/" + f.uid + "/"
 	now := time.Now().UTC()
-	f.write("users/"+f.uid, rpcDoc{"ai_user_profile": rpcDoc{"profile_text": "profile projection", "generated_at": now, "data_sources_used": 3, "notes": "private"}})
+	f.write("users/"+f.uid, rpcDoc{"ai_user_profile": rpcDoc{"profile_text": "profile projection", "generated_at": now, "data_sources_used": 3, "source_memory_ids": []string{"mem_a", "mem_b"}, "notes": "private"}})
 	f.write(root+"people/a", rpcDoc{"name": "Owner contact", "speech_sample_transcripts": []string{"hello", "two", "three", "four", "five", "private"}, "embedding": "private"})
 	f.write(root+"people/b", rpcDoc{"name": "private", "is_dismissed": true})
 	f.write("users/foreign/people/a", rpcDoc{"name": "private"})
@@ -35,10 +35,12 @@ func TestMCPRPCTailAccess(t *testing.T) {
 	const search = `{"query":"BLUE moon","limit":1}`
 	checkMCPView(t, f.call(f.key, "search_action_items", search), []string{"blue moon"}, []string{"private", "the moon"})
 	for _, name := range []string{"get_user_profile", "get_x_posts", "search_x_posts"} {
-		checkMCPView(t, f.call(f.key, name, "{}"), []string{"authorization_denied"}, []string{"moon", "profile projection"})
+		checkMCPView(t, f.call(f.key, name, "{}"), []string{"authorization_denied"}, []string{"moon", "profile projection", "mem_a"})
 	}
 	f.grant("app", "key")
-	checkMCPView(t, f.call(f.key, "get_user_profile", "{}"), []string{"profile projection"}, []string{"private"})
+	checkMCPView(t, f.call(f.key, "get_user_profile", "{}"), []string{"profile projection", `"source_memory_ids":["mem_a","mem_b"]`}, []string{"private"})
+	f.write("users/"+f.uid, rpcDoc{"ai_user_profile": rpcDoc{"profile_text": "legacy"}})
+	checkMCPView(t, f.call(f.key, "get_user_profile", "{}"), []string{"legacy", `"source_memory_ids":[]`}, nil)
 	checkMCPView(t, f.call(f.key, "get_x_posts", `{"kind":"post"}`), []string{"the moon", "blue moon"}, []string{"private"})
 	checkMCPView(t, f.call(f.key, "search_x_posts", search), []string{"blue moon", `"relevance_score":1`}, []string{"private", "the moon"})
 	f.grant("app", "other")
