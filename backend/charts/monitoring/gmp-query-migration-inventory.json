@@ -1004,6 +1004,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_go_batch_second_transcriber_usd_total{namespace=\"prod-omi-backend\"}[24h]))",
+      "file": "alerts/batch-vendor-spend.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_second_transcriber_usd_total"
+      ],
+      "owner_title": "Go Batch second transcriber costs more than Python paid",
+      "owner_uid": "omi-go-batch-second-stt-spend",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "count({job=\"cloud-run-application-metrics\", __name__=~\"stackdriver_.*_omi_.*\"}) or vector(0)",
       "file": "alerts/cloud-run-ingestion.json",
       "issues": [
@@ -7347,7 +7360,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 476
+    "query_consumers": 477
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -74,6 +75,44 @@ func TestReuploadReopensAGPUFailedChunk(t *testing.T) {
 	// A handed-over chunk is never reopened, so a third upload sends nothing.
 	if f.reupload(objects).Inserted || objects.staged != 1 || vendor.sends != 1 {
 		t.Fatalf("completed chunk reopened: staged %d", objects.staged)
+	}
+}
+
+// The phone may send the audio again after both vendors failed. The chunk starts
+// over with both sends, once, and is metered once.
+func TestReuploadReopensAVendorFailedChunkOnce(t *testing.T) {
+	for name, start := range map[string]func(*handoverFixture){
+		"handed over": func(f *handoverFixture) { f.admit(); f.failGPU(new(6.0)) },
+		"vendor":      func(f *handoverFixture) { f.admitVendor(session.Modulate) },
+	} {
+		for _, works := range []bool{true, false} {
+			t.Run(name+"/"+strconv.FormatBool(works), func(t *testing.T) {
+				f := newHandoverFixture(t)
+				start(f)
+				f.fail(session.Modulate, refusingVendor{})
+				f.fail(session.Soniox, refusingVendor{})
+				f.wantExhausted(session.Soniox, "unresolved")
+				f.exec("UPDATE sessions SET empty_at=now()")
+				objects := &restagedObjects{}
+				if !f.reupload(objects).Inserted || objects.staged != 1 {
+					t.Fatalf("not reopened: staged %d", objects.staged)
+				}
+				f.want(session.Pending, session.Modulate)
+				f.fail(session.Modulate, refusingVendor{})
+				if works {
+					f.vendor(session.Soniox, &countingVendor{words: heardWords()})
+					f.want(session.Complete, session.Soniox)
+					f.wantPaidCalls(1)
+				} else {
+					f.fail(session.Soniox, refusingVendor{})
+					f.wantExhausted(session.Soniox, "unresolved")
+					f.wantPaidCalls(0)
+				}
+				if f.reupload(objects).Inserted || objects.staged != 1 {
+					t.Fatalf("reopened twice: staged %d", objects.staged)
+				}
+			})
+		}
 	}
 }
 

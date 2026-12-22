@@ -87,11 +87,14 @@ func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key sessi
 	return tag.RowsAffected() == 1, err
 }
 
-// reopenable is a chunk whose GPU failure left nothing transcribed. Only
-// FailGPU leaves a failed GPU row unsettled: cancellation, erasure, deletion,
-// privacy refusal, engine seals and allowance or lease expiry all stamp
-// settled_at.
-const reopenable = `c.state='failed' AND c.route='gpu' AND c.kind='external_upload' AND c.settled_at IS NULL
+// reopenable is a chunk that the GPU or its last vendor send failed, with nothing
+// transcribed. Only FailGPU leaves a failed GPU row unsettled: cancellation,
+// erasure, deletion, privacy refusal, engine seals and allowance or lease expiry
+// all stamp settled_at. A vendor failure is known by its reason and reopens once,
+// so that a phone's retries can't keep paying for audio no vendor can transcribe.
+const reopenable = `c.state='failed' AND c.kind='external_upload' AND c.result IS NULL
+	AND (c.route='gpu' AND c.settled_at IS NULL OR c.route IN ('modulate','soniox') AND NOT COALESCE(c.metadata ? 'reuploaded',false)
+		AND COALESCE(c.metadata->>'failure_reason' IN ('refused','unresolved','no_words','lease_expired'),false))
 	AND s.uid=c.uid AND s.session_id=c.session_id AND ` + visibleSession
 
 // Reopenable reports whether a new upload of this chunk's audio may reopen it,
@@ -123,7 +126,7 @@ func (s *Store) ReopenableUpload(ctx context.Context, a queue.Admitting, handle 
 	if err := a.Err(); err != nil || !s.SecondTranscriber {
 		return false, err
 	}
-	rows, err := s.pool.Query(ctx, `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,settled_at FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+	rows, err := s.pool.Query(ctx, `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,settled_at,result,metadata FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT c.chunk_key FROM c,sessions s WHERE c.uid=$1 AND `+reopenable, a.Tenant(), handle)
 	if err != nil {
 		return false, err
@@ -140,7 +143,7 @@ func (s *Store) ReopenableUpload(ctx context.Context, a queue.Admitting, handle 
 	return false, nil
 }
 
-// reopenFailed reopens the GPU-failed chunks intake staged again: those arrive
+// reopenFailed reopens the failed chunks intake staged again: those arrive
 // pending while their row is still failed.
 func (s *Store) reopenFailed(ctx context.Context, tx pgx.Tx, chunks []session.Chunk, out *admittedUpload) error {
 	for i, row := range out.chunks {
@@ -165,15 +168,20 @@ func (s *Store) reopenFailed(ctx context.Context, tx pgx.Tx, chunks []session.Ch
 	return nil
 }
 
-// reopen hands a GPU-failed chunk to the vendor route with its new audio. The
-// strict speech spans are unknown, so the vendor decides over the whole chunk.
+// reopen starts a failed chunk again on the vendor route with its new audio and
+// both sends. A chunk the GPU failed has no strict speech spans, so the vendor
+// decides over the whole chunk.
 // Its allowance decision stands from first admission, as for any replay.
 func reopen(ctx context.Context, tx pgx.Tx, c session.Chunk) (bool, error) {
 	tag, err := tx.Exec(ctx, `WITH reopened AS (
 		UPDATE session_chunks c SET state='pending',route='modulate',object_uri=$3,object_generation=$4,
-			attempts=0,authorized_at=NULL,ready_at=statement_timestamp(),staging_purge_at=NULL,staging_purge_if_refused_at=NULL,
-			metadata=(COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans'-'failure_reason')||jsonb_build_object('gpu_handover',
-				jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
+			attempts=0,reservation=NULL,reserved_at=NULL,authorized_at=NULL,settled_at=NULL,paid=false,
+			ready_at=statement_timestamp(),staging_purge_at=NULL,staging_purge_if_refused_at=NULL,
+			metadata=(COALESCE(c.metadata,'{}'::jsonb)-'failure_reason'-'vendor_resend'-'vendor_job'
+					-CASE WHEN c.route='gpu' THEN 'vendor_spans' ELSE '' END)
+				||CASE WHEN c.route='gpu' THEN '{}'::jsonb ELSE '{"reuploaded":true}'::jsonb END
+				||CASE WHEN c.route='gpu' OR `+handedOver+` THEN jsonb_build_object('gpu_handover',
+					jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s))) ELSE '{}'::jsonb END
 		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND `+reopenable+`
 		RETURNING c.uid,c.session_id
 	)

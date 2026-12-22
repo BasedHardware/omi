@@ -22,10 +22,12 @@ const failoverHold = time.Hour
 const failoverSpentToday = `CASE WHEN vendor_failover_day=(statement_timestamp() AT TIME ZONE 'UTC')::date
 	THEN COALESCE(vendor_failover_usd,0) ELSE 0 END`
 
-// ReserveFailover charges a chunk's second vendor send to the day's cap, before
-// its grant. A first send passes free. Over the cap the chunk goes back to
-// pending without using an attempt, and false is returned. The charge stands even
-// if the send is then refused, so the total never understates spend.
+// ReserveFailover charges a send that follows a failed one to the day's cap, before
+// its grant. Other sends pass free: a first send, and Soniox after Modulate found no
+// words in audio the GPU failed. Python paid for those same sends, so they are only
+// counted. Over the cap the chunk goes back to pending without using an attempt, and
+// false is returned. The charge stands even if the send is then refused, so the total
+// never understates spend.
 func (s *Store) ReserveFailover(ctx context.Context, a queue.Admitting, held Lease, capUSD float64) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
@@ -35,8 +37,7 @@ func (s *Store) ReserveFailover(ctx context.Context, a queue.Admitting, held Lea
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
 		return false, session.ErrInvalid
 	}
-	resumes := meta.VendorJob != "" // already paid for, and charged when it was sent
-	if resumes || meta.VendorResend == "" && (meta.GPUHandover == nil || c.Route != session.Soniox) {
+	if meta.VendorJob != "" { // already paid for, and counted when it was sent
 		return true, nil
 	}
 	rate := modulateUSDPerHour
@@ -44,6 +45,14 @@ func (s *Store) ReserveFailover(ctx context.Context, a queue.Admitting, held Lea
 		rate = sonioxUSDPerHour
 	}
 	cost := (c.CaptureEnd - c.CaptureStart) / 3600 * rate
+	// Soniox tried again after an outage follows a failed send too.
+	retried := c.Route == session.Soniox && meta.GPUHandover != nil && held.Attempt > 1
+	if meta.VendorResend == "" && !retried {
+		if meta.GPUHandover != nil && s.observeSecondTranscriber != nil {
+			s.observeSecondTranscriber(c.Route, cost)
+		}
+		return true, nil
+	}
 	tag, err := s.pool.Exec(ctx, `UPDATE queue_settings SET vendor_failover_usd=`+failoverSpentToday+`+$1::float8,
 		vendor_failover_day=(statement_timestamp() AT TIME ZONE 'UTC')::date
 		WHERE singleton AND `+failoverSpentToday+`+$1::float8<=$2::float8`, cost, capUSD)

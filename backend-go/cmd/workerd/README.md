@@ -364,9 +364,11 @@ vendor may hold all but one of the pod's vendor slots.
 `omi_go_batch_vendor_paused{route,reason}` and `omi_go_batch_vendor_paused_seconds{route}`
 show a pause. `GO_BATCH_VENDOR_PAUSE=off` is the kill switch.
 
-`GO_BATCH_FAILOVER_DAILY_USD` (default 20) caps what second vendor sends may cost
-in one UTC day, across every pod. At the cap a chunk waits and asks again each
-hour; it doesn't fail or use an attempt. `0` stops second sends. Staged audio is
+`GO_BATCH_FAILOVER_DAILY_USD` (default 20) caps what vendor sends after a failed
+one may cost in one UTC day, across every pod. The normal sends of audio the GPU
+failed (Modulate, then Soniox if Modulate finds no words) aren't capped;
+`omi_go_batch_second_transcriber_usd_total` counts them. At the cap a chunk waits and asks again each
+hour; it doesn't fail or use an attempt. `0` stops those sends. Staged audio is
 deleted seven days after upload, so a cap that stays reached for days loses it.
 Compare `omi_go_batch_failover_spend_usd` with `omi_go_batch_failover_cap_usd`
 (**max** across pods); `omi_go_batch_failover_held_total` counts the waits.

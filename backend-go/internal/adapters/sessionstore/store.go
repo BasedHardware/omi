@@ -43,6 +43,8 @@ type Store struct {
 	// observeInterrupted counts granted chunks that ended without a transcript.
 	observeInterrupted  func(route session.Route, cause VendorFailure, outcome string, count int)
 	observeFailoverHeld func()
+	// observeSecondTranscriber counts dollars for the normal sends of audio the GPU failed.
+	observeSecondTranscriber func(route session.Route, usd float64)
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

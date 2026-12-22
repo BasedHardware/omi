@@ -1,0 +1,89 @@
+[
+  {
+    "uid": "omi-go-batch-second-stt-spend",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch vendor spend",
+    "title": "Go Batch second transcriber costs more than Python paid",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 86400,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_go_batch_second_transcriber_usd_total{namespace=\"prod-omi-backend\"}[24h]))",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  38
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "Go Batch spent more than $38 in 24 hours transcribing audio the GPU could not, above the highest day Python paid for the same work.",
+      "user_impact": "None. This is vendor spend.",
+      "scope": "Agent tier. Modulate, then Soniox when Modulate finds no words. Python paid $18 to $38 a day (average $27) from 2026-12-09 to 2026-12-16 at $0.06 and $0.12 an audio hour. Sends after a failed one have their own daily cap and are not in this number. Needs GO_BATCH_ROUTE_METRICS_ENABLED on workerd.",
+      "verification": "Split omi_go_batch_second_transcriber_usd_total by route on gmp-cloud-run, and compare omi_go_batch_gpu_handover_total with the GPU failure rate.",
+      "safe_next_action": "Find out whether intake grew or the GPU fails more chunks. Setting GO_BATCH_GPU_SECOND_TRANSCRIBER to off stops the spend but loses that audio, so ask Omi Pipeline first.",
+      "threshold": "$A > 38 for 15m",
+      "runbook": "backend-go/cmd/workerd/README.md"
+    },
+    "labels": {
+      "alert_identity": "omi-go-batch-second-stt-spend",
+      "component": "batch-pipeline",
+      "impact": "infrastructure",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    }
+  }
+]

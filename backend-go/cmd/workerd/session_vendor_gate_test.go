@@ -153,6 +153,22 @@ func TestChunkThatBreaksVendorsStopsAndPausesNobody(t *testing.T) {
 	}
 }
 
+// The normal Soniox send of audio the GPU failed is outside the daily cap, but trying it
+// again after an outage is not.
+func TestRetriedSecondTranscriberIsCharged(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.gpu.gates = newVendorGates(prometheus.NewRegistry(), 6)
+	f.admit()
+	f.failGPU(new(6.0))
+	f.vendor(session.Modulate, &countingVendor{})
+	f.fail(session.Soniox, &failingVendor{cause: speech.CauseUnresolved})
+	f.wantSpend(0)
+	f.exec("UPDATE session_chunks SET ready_at=now()")
+	f.vendor(session.Soniox, &countingVendor{words: heardWords()})
+	f.want(session.Complete, session.Soniox)
+	f.wantSpend(failoverSend)
+}
+
 // A refusal that was certainly not billed uses no try, however often it repeats.
 func TestSecondSendOutlastsUnbilledRefusals(t *testing.T) {
 	f := newHandoverFixture(t)
