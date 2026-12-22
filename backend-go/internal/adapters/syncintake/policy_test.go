@@ -60,7 +60,6 @@ func TestRecheckComparesCustody(t *testing.T) {
 		"epoch":      {epoch: 3, generation: 1, language: "multi", target: "c"},
 		"target":     {epoch: 2, generation: 1, language: "multi", target: "d"},
 		"language":   {epoch: 2, generation: 1, language: "en", target: "c"},
-		"handback":   {epoch: 2, generation: 1, language: "multi", target: "c", handback: true},
 	} {
 		if next.same(auth) {
 			t.Errorf("%s change must fail the recheck", name)

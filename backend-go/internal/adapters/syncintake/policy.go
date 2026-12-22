@@ -23,7 +23,6 @@ type row = map[string]any
 type authority struct {
 	uploadRamp        row
 	epoch, generation int64
-	handback          bool
 	language, target  string
 	restrictUntil     time.Time
 	unlimited         bool
@@ -39,7 +38,7 @@ func observePlan(user row, now time.Time) (session.PlanObservation, bool) {
 
 // same compares the custody fields. Policy and plan facts are not custody.
 func (a authority) same(b authority) bool {
-	return a.epoch == b.epoch && a.generation == b.generation && a.handback == b.handback &&
+	return a.epoch == b.epoch && a.generation == b.generation &&
 		a.language == b.language && a.target == b.target
 }
 
@@ -96,7 +95,7 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
 		var err error
 		auth, err = s.pin(tx, uid, hash, ramp)
-		if err != nil || auth.handback {
+		if err != nil {
 			return err
 		}
 		prior, err := read(tx, "users", uid, "sync_content_ledger", b.ContentID)
@@ -121,9 +120,6 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 		return authority{}, api.ErrPrivacyBlocked
 	}
 	if err != nil && !errors.Is(err, api.ErrPrivacyBlocked) {
-		return authority{}, api.ErrUnavailable
-	}
-	if auth.handback && policy == nil {
 		return authority{}, api.ErrUnavailable
 	}
 	return auth, err
@@ -172,14 +168,9 @@ func (s *Store) Preflight(context.Context, apix.Call, api.Batch) (api.Admission,
 
 // admit is the pre-staging fence: the owner, privacy, account, target and
 // policy walk under Submit's SQL privacy, tenant erasure and content barriers.
-// A handback owner is returned as handback, for Submit to resume after it
-// releases them.
 func (s *Store) admit(ctx context.Context, a queue.Admitting, b api.Batch) (authority, error) {
 	p := api.Admission{Standby: s.Standby, BackfillPaused: s.BackfillPaused}
 	auth, err := s.authorize(ctx, a, b, &p, nil)
-	if err == nil && auth.handback {
-		return authority{}, handback{epoch: auth.epoch}
-	}
 	if err == nil && s.FairUse && b.Lane == "fresh" && !s.Exempt[a.Tenant()] {
 		err = s.checkSpeech(ctx, a, b.Received, auth, &p)
 	}
@@ -187,22 +178,6 @@ func (s *Store) admit(ctx context.Context, a queue.Admitting, b api.Batch) (auth
 		err = &api.RefusedError{Admission: p}
 	}
 	return auth, err
-}
-
-// handback names an owner whose engine is returning to Python. Submit runs
-// the handback write outside its barriers and never accepts the WAL.
-type handback struct{ epoch int64 }
-
-func (handback) Error() string { return "owner handback" }
-
-// resume advances a handback once Submit has released its barriers. Even
-// the final page never accepts this WAL.
-func (s *Store) resume(ctx context.Context, c apix.Call, h handback) error {
-	_, err := s.Handback(ctx, c, h.epoch)
-	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, queue.ErrErased) {
-		return api.ErrPrivacyBlocked
-	}
-	return api.ErrUnavailable
 }
 
 func externalEpoch(owner row) (int64, bool) {
@@ -228,17 +203,14 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, err
 	if s.OrdinaryOnly && !established {
 		return authority{}, api.ErrUnavailable
 	}
-	if engine == "to_python" && external {
-		return authority{epoch: epoch, handback: true}, nil
+	if engine == "to_python" {
+		return authority{}, api.ErrUnavailable
 	}
 	ramp, err = stageRamp(tx, ramp)
 	if err != nil {
 		return authority{}, err
 	}
 	if s.CheckRamp(ramp, uid, false) != nil {
-		if external && (engine == "go" || engine == "to_go") && s.CheckRamp(ramp, uid, true) == nil {
-			return authority{epoch: epoch, handback: true}, nil
-		}
 		return authority{}, api.ErrUnavailable
 	}
 	if !s.Enabled {

@@ -12,8 +12,8 @@ privacy fences. Only an ordinary upload with ready storage, dark legacy
 policy and all three cohort checks can claim a Python owner. The new
 `to_go` epoch admits Go while preserving Python drain rights. Intake never
 declares the legacy drain complete. It rechecks the pin before staging and
-after admission. A parked `to_python` owner resumes even after the ramp
-increases. The final empty page alone reopens Python.
+after admission. A parked `to_python` owner stays unavailable even if the ramp
+increases. Finish existing imports with the Python continuation tool before retiring it.
 
 The queue's tenant barrier, per-content subject lock and session privacy lock
 span staging and admission. Within workerd's encrypted owner prefix, the
@@ -31,7 +31,7 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
   decoder failure, clock overlap, padding and silence.
 * sessionstore TestPinCohort and TestOriginalOrder pin the ramp and deterministic packing.
 * cmd/apid TestSyncUploadEnrollConcurrent, TestSyncUploadEnrollFences and
-  TestSyncUploadResumeSealedHandback exercise ownership through HTTP.
+  TestSyncUploadRefusesHandback exercise ownership through HTTP.
 * cmd/apid TestSyncUploadRecorded, TestSyncUploadRefusals and
   TestSyncUploadConcurrentAndPartial run multipart requests through Firestore
   and Postgres. Regenerate the synthetic recording from backend with the
@@ -49,10 +49,9 @@ erasure barrier and the content lock it holds until admission:
 
 1. Before any byte is staged, with the upload policy (fair use, backfill
    cap). Preflight answers only the configured pauses, so no read taken
-   before these barriers can admit a WAL. A handback owner is resumed after
-   Submit releases them; a first upload decodes, enrolls and reads again.
+   before these barriers can admit a WAL. A parked owner is refused without writes. A first upload decodes, enrolls and reads again.
 2. After every decoded chunk is staged and immediately before SQL admission.
-   It must return the same epoch, privacy generation, handback, language and
+   It must return the same epoch, privacy generation, language and
    target, or the request discards every generation it created. Admission
    reserves against this read's plan, with no second account read.
 

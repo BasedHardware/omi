@@ -33,7 +33,6 @@ type Store struct {
 	Enabled                          bool
 	CheckRamp                        func(map[string]any, string, bool) error
 	Enroll                           func(context.Context, docstore.Live, api.Batch) (int64, error)
-	Handback                         func(context.Context, docstore.Live, int64) (bool, error)
 	Standby, BackfillPaused, FairUse bool
 	BackfillLimit, DailyLimit        time.Duration
 	Exempt                           map[string]bool
@@ -123,13 +122,10 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 			return api.Status{}, api.ErrUnavailable
 		}
 	}
-	var h handback
 	var refused *api.RefusedError
 	switch {
 	case errors.Is(err, api.ErrIncumbent):
 		return api.Status{}, api.ErrIncumbent
-	case errors.As(err, &h):
-		return api.Status{}, s.resume(ctx, c, h)
 	case errors.As(err, &refused):
 		return api.Status{}, refused
 	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, api.ErrPrivacyBlocked):

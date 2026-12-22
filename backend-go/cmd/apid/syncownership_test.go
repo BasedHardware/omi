@@ -99,7 +99,7 @@ func TestSyncUploadEnrollFences(t *testing.T) {
 	}
 }
 
-func TestSyncUploadResumeSealedHandback(t *testing.T) {
+func TestSyncUploadRefusesHandback(t *testing.T) {
 	f := openUpload(t)
 	item := recordedUploads(t)[0]
 	retry := func() {
@@ -116,31 +116,25 @@ func TestSyncUploadResumeSealedHandback(t *testing.T) {
 			t.Fatal("unobserved rollback moved owner")
 		}
 	}
-	if _, err := f.b.audioPool.Exec(t.Context(), "INSERT INTO queue_tenants(uid) VALUES ($1)", uploadOwner); err != nil {
-		t.Fatal(err)
+	hash := fmt.Sprintf("batch_pipeline_prod_owners/%x", sha256.Sum256([]byte(uploadOwner)))
+	for _, engine := range []string{"go", "to_go", "to_python"} {
+		owner := map[string]any{"batch_engine": engine, "batch_engine_epoch": 2, "go_batch_external": true}
+		if engine == "to_python" {
+			owner["go_batch_handback_cursor"] = strings.Repeat("a", 64)
+		}
+		f.put(t, hash, owner)
+		f.ramp(t, 0)
+		retry()
+		if engine == "to_python" {
+			f.ramp(t, 100)
+			retry()
+		}
+		p := f.owner(t)
+		if p["batch_engine"] != engine || p["batch_engine_epoch"] != int64(2) || p["go_batch_handback_cursor"] != owner["go_batch_handback_cursor"] {
+			t.Fatalf("retry moved owner: %v", p)
+		}
 	}
-	if _, err := f.b.audioPool.Exec(t.Context(), `INSERT INTO session_external_receipts(uid,content_id,epoch,handle,keys,committed,cancelled)
-		SELECT $1,lpad(to_hex(i),64,'0'),2,'bp_go_'||lpad(to_hex(i),64,'0'),ARRAY['part'],true,i=1
-		FROM generate_series(1,101) AS i`, uploadOwner); err != nil {
-		t.Fatal(err)
-	}
-	f.ramp(t, 0)
-	retry()
-	ledger := "users/" + uploadOwner + "/sync_content_ledger/"
-	if p := f.owner(t); p["batch_engine"] != "to_python" || p["go_batch_handback_cursor"] != fmt.Sprintf("%064x", 100) ||
-		f.db.Exists(t, ledger+fmt.Sprintf("%064x", 101)) {
-		t.Fatal("expected one sealed page")
-	}
-	f.bind(t)
-	f.ramp(t, 100)
-	retry()
-	if f.owner(t)["batch_engine"] != "to_python" || !f.db.Exists(t, ledger+fmt.Sprintf("%064x", 101)) {
-		t.Fatal("did not resume parked owner")
-	}
-	retry()
-	if p := f.owner(t); p["batch_engine"] != "python" || p["batch_engine_epoch"] != int64(3) || p["go_batch_external"] != nil {
-		t.Fatalf("handback incomplete: %v", p)
-	}
+	f.counts(t, 0, 0)
 }
 
 func TestSyncUploadTornFirstWAL(t *testing.T) {
