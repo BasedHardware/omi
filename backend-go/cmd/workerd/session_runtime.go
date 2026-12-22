@@ -46,6 +46,7 @@ type sessionRuntime struct {
 	gpu               sessionGPU
 	vendors           map[session.Route]sessionVendor
 	vendorConcurrency int
+	seeder            retentionSeeder
 	close             func()
 }
 
@@ -190,6 +191,9 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 		}
 	}
 	steps.WithLabelValues("publish", "handoff")
+	for _, outcome := range []string{"open", "blocked", "refused", "error"} {
+		steps.WithLabelValues("retention_seed", outcome)
+	}
 	releases = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_paid_release_total",
 		Help: "Paid-plan held-chunk releases by state: processing, none, capped or unpaid."}, []string{"state"})
 	for _, state := range []string{"processing", "none", "capped", "unpaid"} {
@@ -331,11 +335,11 @@ func (s *sessionRuntime) summaryOutbox(enqueue func(queue.NewJob) (queue.Job, er
 
 func (s *sessionRuntime) summarize(ctx context.Context) error {
 	now := time.Now()
+	passErr := s.seedRetention(ctx, now)
 	targets, err := s.store.SummaryTargets(ctx, now, 32)
 	if err != nil {
-		return err
+		return errors.Join(passErr, err)
 	}
-	var passErr error
 	for _, target := range targets {
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
