@@ -56,8 +56,7 @@ def old(old_clock, archived, sealed, client, monkeypatch):
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', '10')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
-    monkeypatch.setattr(router, 'coverage_recovery_enabled', lambda _: False)
-    monkeypatch.setattr(router, 'is_daily_audio_ceiling_exceeded', lambda _: False)
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '0')
     start = int(case.name[:-4].split('_')[-1])
     for path, offset in [(FIRST, -120), (ROW_PATH, 0)]:
         case.rows[path].update(
