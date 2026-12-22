@@ -329,18 +329,35 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 }
 
 // errorClass names the innermost error type (and a Postgres SQLSTATE) without the message, so the log
-// never carries an id or row data.
+// never carries an id or row data. It descends errors.Join and other multi-errors to their first leaf.
 func errorClass(err error) string {
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
 		return fmt.Sprintf("%T/%s", pg, pg.Code)
 	}
 	for {
-		next := errors.Unwrap(err)
-		if next == nil {
+		switch wrapped := err.(type) {
+		case interface{ Unwrap() error }:
+			next := wrapped.Unwrap()
+			if next == nil {
+				return fmt.Sprintf("%T", err)
+			}
+			err = next
+		case interface{ Unwrap() []error }:
+			var next error
+			for _, candidate := range wrapped.Unwrap() {
+				if candidate != nil {
+					next = candidate
+					break
+				}
+			}
+			if next == nil {
+				return fmt.Sprintf("%T", err)
+			}
+			err = next
+		default:
 			return fmt.Sprintf("%T", err)
 		}
-		err = next
 	}
 }
 

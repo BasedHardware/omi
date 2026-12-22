@@ -299,10 +299,10 @@ _HANDBACK_REASONS = {
     'unauthorized': 'auth',
     'forbidden': 'auth',
     'receipt_body': 'malformed_reply',
-    'receipt_mismatch': 'malformed_reply',
+    'receipt_mismatch': 'receipt_mismatch',
     'http': 'http_status',
-    'missing': 'http_status',
-    'gone': 'http_status',
+    'missing': 'missing_receipt',
+    'gone': 'missing_receipt',
 }
 
 

@@ -72,6 +72,19 @@ HANDBACK_FAILURES = Counter(
     'Handback attempts that raised, by bounded reason',
     ('reason', 'serving_revision'),
 )
+HANDBACK_FAILURE_REASONS = (
+    'timeout',
+    'connection',
+    'auth',
+    'malformed_reply',
+    'http_status',
+    'missing_receipt',
+    'receipt_mismatch',
+    'other_workerd',
+    'other_local',
+)
+for _reason in HANDBACK_FAILURE_REASONS:
+    HANDBACK_FAILURES.labels(_reason, _REVISION)
 
 
 def handback_failure(reason: str) -> None:
