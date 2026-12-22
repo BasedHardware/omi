@@ -214,6 +214,8 @@ type Metadata struct {
 	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
 	// VendorResend is why a vendor chunk is on its second send. Only the store sets it.
 	VendorResend string `json:"vendor_resend,omitempty"`
+	// VendorJob is the Soniox job already paid for this chunk. Only the store sets it.
+	VendorJob string `json:"vendor_job,omitempty"`
 }
 
 // SpeechSpan is a strict local VAD interval on a normalized chunk's clock.

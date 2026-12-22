@@ -35,7 +35,8 @@ func (s *Store) ReserveFailover(ctx context.Context, a queue.Admitting, held Lea
 	if len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil {
 		return false, session.ErrInvalid
 	}
-	if meta.VendorResend == "" && (meta.GPUHandover == nil || c.Route != session.Soniox) {
+	resumes := meta.VendorJob != "" // already paid for, and charged when it was sent
+	if resumes || meta.VendorResend == "" && (meta.GPUHandover == nil || c.Route != session.Soniox) {
 		return true, nil
 	}
 	rate := modulateUSDPerHour

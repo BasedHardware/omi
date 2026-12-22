@@ -131,6 +131,10 @@ spec:
             {{- with .Values.intake.failoverDailyUsd }}
             - {name: GO_BATCH_FAILOVER_DAILY_USD, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.chunkRecovery }}
+            {{- if not (has . (list "on" "off")) }}{{ fail "intake.chunkRecovery must be on, off or empty" }}{{ end }}
+            - {name: GO_BATCH_CHUNK_RECOVERY, value: {{ . | quote }}}
+            {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}
               valueFrom:

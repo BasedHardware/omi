@@ -149,7 +149,7 @@ func (f *handoverFixture) vendor(route session.Route, vendor *countingVendor) bo
 	if len(leases) == 0 {
 		return false
 	}
-	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), leases[0], vendor); err != nil {
+	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), f.t.Context(), leases[0], vendor); err != nil {
 		f.t.Fatal(err)
 	}
 	return true
@@ -358,7 +358,7 @@ func TestHandoverModulateRefusal(t *testing.T) {
 				// A real client with an unusable input refuses before any send.
 				refusal = &speech.Modulate{}
 			}
-			if err := f.gpu.executeVendor(t.Context(), t.Context(), leases[0], refusal); err == nil {
+			if err := f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), leases[0], refusal); err == nil {
 				t.Fatal("refusal hidden")
 			}
 			f.want(session.Pending, session.Soniox)
@@ -436,7 +436,9 @@ func TestHandoverKillSwitchRestoresFailure(t *testing.T) {
 	f.gpu.store.SecondTranscriber = false
 	f.admit()
 	f.failGPU(new(6.0))
-	f.want(session.Failed, session.GPU)
+	if row := f.want(session.Failed, session.GPU); !strings.Contains(string(row.Metadata), `"failure_reason": "empty_asr"`) {
+		t.Fatalf("no reason saved: %s", row.Metadata)
+	}
 	if f.deletes.Load() != 1 || f.vendor(session.Modulate, &countingVendor{}) || f.reupload(&restagedObjects{}).Inserted {
 		t.Fatalf("kill switch: %d deletes", f.deletes.Load())
 	}

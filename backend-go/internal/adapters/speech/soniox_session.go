@@ -29,6 +29,8 @@ const sonioxOrigin = "https://api.soniox.com/v1"
 type SonioxStaging interface {
 	RecordSonioxStaging(ctx context.Context, path string) error
 	ForgetSonioxStaging(ctx context.Context, path string) error
+	// RecordVendorJob saves the paid job on its chunk, so another call can resume it.
+	RecordVendorJob(ctx context.Context, a queue.Admitting, key, token, job string) error
 	DueSonioxStaging(ctx context.Context, limit int) ([]string, error)
 }
 
@@ -86,6 +88,9 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	}
 	call, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
+	if in.Job != "" {
+		return s.resumeJob(ctx, call, in)
+	}
 	fileID, err := s.stageFile(ctx, call, in.Audio)
 	if err != nil {
 		return Transcript{}, err
@@ -128,12 +133,36 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 		// both copies and the caller settles a paid failure.
 		return Transcript{}, failure(CauseStoreUnavailable)
 	}
+	saved := s.staging.RecordVendorJob(call, a, in.ChunkKey, in.Reservation, path) == nil
 	out, err := s.readTranscript(call, path, transcription, in.Language)
 	if err != nil {
+		if saved && call.Err() != nil {
+			handedOff = true
+			return Transcript{}, errors.Join(ErrJobPending, err)
+		}
 		return Transcript{}, err
 	}
 	out.Release = release
 	handedOff = true
+	return out, nil
+}
+
+// resumeJob reads a job an earlier call started. The staging sweep removes the
+// job's audio file.
+func (s *ReservedSoniox) resumeJob(ctx, call context.Context, in Request) (Transcript, error) {
+	id, found := strings.CutPrefix(in.Job, "/transcriptions/")
+	if parsed, err := uuid.Parse(id); err != nil || !found || parsed.String() != id {
+		return Transcript{}, failure(CauseInput)
+	}
+	out, err := s.readTranscript(call, in.Job, sonioxState{Status: "processing"}, in.Language)
+	if err != nil {
+		if call.Err() != nil {
+			return Transcript{}, errors.Join(ErrJobPending, err)
+		}
+		s.remove(ctx, in.Job)
+		return Transcript{}, err
+	}
+	out.Release = func() { s.remove(ctx, in.Job) }
 	return out, nil
 }
 
@@ -174,6 +203,10 @@ func isRateLimited(err error) bool {
 	var rl rateLimitedError
 	return errors.As(err, &rl)
 }
+
+// ErrJobPending marks a call that ended before a saved Soniox job did. The job
+// stays at Soniox, so sending the same chunk with Request.Job costs nothing more.
+var ErrJobPending = errors.New("soniox job still pending")
 
 // lostReplyError is a 5xx or a dropped connection. A poll may ask again: the
 // job it reads is already paid for.

@@ -20,6 +20,7 @@ type sessionConfig struct {
 	disableAmbientIdleOnly            bool
 	routeMetrics                      bool
 	secondTranscriber                 bool
+	chunkRecovery                     bool
 	vendorConcurrency                 int
 	failoverUSD                       float64
 	summary                           batchfollow.Dispatch
@@ -79,6 +80,13 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	if err != nil {
 		return err
 	}
+	// Off until workerd keeps the audio of chunks it completes: a recovered chunk
+	// would otherwise get its words and lose its audio.
+	recovery, _ := lookup("GO_BATCH_CHUNK_RECOVERY")
+	if recovery != "" && recovery != "off" && recovery != "on" {
+		return errors.New("invalid GO_BATCH_CHUNK_RECOVERY; want on or off")
+	}
+	s.chunkRecovery = recovery == "on"
 	s.modulateKey, _ = lookup("MODULATE_API_KEY")
 	s.sonioxKey, _ = lookup("SONIOX_API_KEY")
 	if strings.TrimSpace(s.modulateKey) == "" || strings.TrimSpace(s.sonioxKey) == "" {

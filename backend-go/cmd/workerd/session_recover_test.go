@@ -109,7 +109,8 @@ func TestRecoveryRespectsEveryFence(t *testing.T) {
 		"privacy changed":            "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('owner',now(),1,'',false,false)",
 		"handed back":                "INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',1)",
 		"allowance hold":             "UPDATE queue_tenants SET entitlement_check_at=now()+interval '1 hour'",
-		"audio expiring":             "UPDATE session_chunks SET received_at=now()-interval '7 days'",
+		"audio expiring":             "UPDATE session_chunks SET received_at=now()-interval '14 days'",
+		"old staged object":          "UPDATE session_chunks SET object_generation=(extract(epoch FROM now()-interval '14 days')*1000000)::bigint",
 		"audio removed":              "UPDATE session_chunks SET object_uri=NULL,object_generation=NULL",
 		"never sent":                 "UPDATE session_chunks SET authorized_at=NULL",
 		"journal":                    `UPDATE session_chunks SET metadata=metadata||'{"journal_content":"x"}'`,
@@ -235,5 +236,21 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 				t.Fatalf("recovered words missing: %+v", transcript)
 			}
 		})
+	}
+}
+
+func TestChunkRecoveryIsOffUnlessTurnedOn(t *testing.T) {
+	settings := preflightFullEnv()
+	for raw, want := range map[string]bool{"": false, "off": false, "on": true} {
+		settings["GO_BATCH_CHUNK_RECOVERY"] = raw
+		var cfg sessionConfig
+		if err := cfg.read(envLookup(settings)); err != nil || cfg.chunkRecovery != want {
+			t.Fatalf("%q: %t %v", raw, cfg.chunkRecovery, err)
+		}
+	}
+	settings["GO_BATCH_CHUNK_RECOVERY"] = "true"
+	var cfg sessionConfig
+	if cfg.read(envLookup(settings)) == nil {
+		t.Fatal("accepted an unknown value")
 	}
 }
