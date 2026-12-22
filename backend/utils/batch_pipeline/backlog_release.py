@@ -232,6 +232,18 @@ def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str 
     return None
 
 
+def mark(entry: dict, owner: dict, job: dict, gate: Gate | None, now: float) -> None:
+    """Stamp released speech: a metered commit, or a piece the closed gate held behind one.
+
+    The second has no token of its own: it is not fresh and was queued when its owner last spent one.
+    """
+    if gate is not None:
+        owner['backlog_released_at'] = now
+    elif job.get('fresh_capture') is True or job.get('enqueued_at', 0) >= owner.get('backlog_released_at', 0):
+        return
+    entry['backlog_release'] = True
+
+
 def projection_refusal(tx, owner: dict, depth: int, *, owner_key: str, owner_id: str) -> str | None:
     """Reuse the owner log/projection watermark, but uncertainty cannot grant backlog headroom."""
     from config.batch_pipeline import MERGE_CATCH_UP_DEPTH_DEFAULT
