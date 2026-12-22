@@ -12,7 +12,7 @@ def paired(monkeypatch, uid, origin=pair.UPLOAD):
     with monkeypatch.context() as patch:
         patch.setattr(pair, 'CONTROL_PERCENT', 50)
         scope = bind_read_scope({'type': 'http', 'route': SimpleNamespace(path=origin.removeprefix('http:'))})
-        token = pair.begin(current_read_origin)
+        token = pair.begin(current_read_origin, 'POST')
         try:
             pair.bind(uid)
             state = pair.current()

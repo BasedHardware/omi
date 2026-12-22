@@ -21,7 +21,7 @@ def defaults(monkeypatch):
 def test_no_live_assignment_or_series_even_with_env(monkeypatch):
     monkeypatch.setenv('CONTROL_PERCENT', '50')
     assert pair.CONTROL_PERCENT == 0
-    assert pair.begin(lambda: pair.UPLOAD) is None
+    assert pair.begin(lambda: pair.UPLOAD, 'POST') is None
     assert pair.assignment('u') == 'excluded'
     assert not pair.control(pair.UPLOAD)
     before = list(next(iter(pair.UPLOADS.collect())).samples)
@@ -83,6 +83,32 @@ async def test_two_simultaneous_owners_across_four_origins_retries_and_executor_
         for _ in range(2):
             await asyncio.gather(*(request(uid, arm, origin) for uid, arm in owners))
         assert [total(count) - old for count, old in zip(counts, before)] == [6, 6]
+
+
+@pytest.mark.parametrize('method,status', [('PUT', 204), ('PUT', 202), ('PUT', 429), ('POST', 202)])
+async def test_only_post_counts_as_upload(monkeypatch, method, status):
+    monkeypatch.setattr(pair, 'CONTROL_PERCENT', 50)
+
+    async def app(scope, receive, send):
+        pair.bind('u')
+        pair.read(pair.UPLOAD, 1)
+        pair.receipt('go', 'batch')
+        assert pair.current().outcome == ('batch' if method == 'POST' else 'unresolved')
+        await send({'type': 'http.response.start', 'status': status})
+        await send({'type': 'http.response.body'})
+
+    def counts():
+        return [
+            sum(sample.value for sample in next(iter(counter.collect())).samples if sample.name.endswith('_total'))
+            for counter in (pair.RESPONSES, pair.UPLOADS)
+        ]
+
+    reads_for_arm = pair.READS.labels('control', pair.UPLOAD)
+    before_reads, before = total(reads_for_arm), counts()
+    scope = {'type': 'http', 'method': method, 'route': SimpleNamespace(path=pair.UPLOAD[5:])}
+    await tier.FirestoreTierMiddleware(app)(scope, None, lambda _: asyncio.sleep(0))
+    assert total(reads_for_arm) == before_reads + 1
+    assert [new - old for new, old in zip(counts(), before)] == ([1, 1] if method == 'POST' else [0, 0])
 
 
 def test_disjoint_receipts_and_conflicting_evidence(monkeypatch):

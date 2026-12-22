@@ -155,7 +155,7 @@ class FirestoreTierMiddleware:
         owner = _RequestOwner()
         token = _request_owner.set(owner)
         origin_token = bind_read_scope(scope)
-        pair_token = read_pair.begin(current_read_origin)
+        pair_token = read_pair.begin(current_read_origin, scope.get('method'))
 
         async def send_with_lifetime(message: Any) -> None:
             if pair_token is not None and message['type'] == 'http.response.start':

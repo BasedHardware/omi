@@ -69,6 +69,7 @@ def assignment(uid):
 @dataclass
 class Observation:
     origin: Callable[[], str]
+    method: str | None
     owner: str | None = None
     arm: str = 'excluded'
     closed: bool = False
@@ -82,8 +83,8 @@ class Observation:
 _request: ContextVar[Observation | None] = ContextVar('firestore_read_pair', default=None)
 
 
-def begin(origin):
-    return _request.set(Observation(origin)) if CONTROL_PERCENT else None
+def begin(origin, method):
+    return _request.set(Observation(origin, method)) if CONTROL_PERCENT else None
 
 
 def current():
@@ -133,7 +134,7 @@ def finish(token):
     origin = state.origin()
     if origin in LEVERS:
         _inc(REQUESTS, state.arm, origin, state.engine, state.response)
-    if origin == UPLOAD:
+    if origin == UPLOAD and state.method == 'POST':
         _inc(RESPONSES, state.arm, state.lane, state.response)
         outcome = state.outcome
         if outcome == 'unresolved' and state.response != 'failed':
@@ -150,7 +151,7 @@ def lane(value):
 def receipt(engine, outcome):
     """Only post-commit evidence can supply a first receipt. Never sum overlapping signals."""
     state = current()
-    if not state or state.origin() != UPLOAD:
+    if not state or state.method != 'POST' or state.origin() != UPLOAD:
         return
     if engine not in ('go', 'python') or outcome not in ('batch', 'wal', 'legacy', 'retry', 'follow_on', 'unresolved'):
         return
