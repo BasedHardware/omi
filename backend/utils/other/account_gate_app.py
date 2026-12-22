@@ -9,7 +9,6 @@ from typing import Iterator
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import JSONResponse
 from google.api_core.exceptions import Aborted, InvalidArgument
 from starlette.exceptions import HTTPException
 
@@ -82,7 +81,8 @@ async def _contention_or_reraise(request: Request, error: Exception) -> Response
     return await _busy(request, error)
 
 
-async def _http_error(request: Request, error: HTTPException) -> Response:
+async def _http_error(request: Request, error: Exception) -> Response:
+    assert isinstance(error, HTTPException)
     # A route's catch-all turns these into its own 500; the cause still says "retry".
     if error.status_code == 500:
         for cause in _chain(error):
