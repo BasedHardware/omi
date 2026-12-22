@@ -745,6 +745,9 @@ abstract class DeviceConnection {
   /// Defaults to true so unknown or non-Omi devices never drop ring audio.
   Future<bool> supportsCaptureMute() async => true;
 
+  /// Whether firmware plays confirmed mute/unmute haptic patterns (`OmiFeatures.muteFeedback`).
+  Future<bool> supportsMuteFeedback() async => false;
+
   Future<void> setLedDimRatio(int ratio) async {
     if (await isConnected()) {
       return await performSetLedDimRatio(ratio);

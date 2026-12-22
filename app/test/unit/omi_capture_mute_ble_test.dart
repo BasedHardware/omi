@@ -162,6 +162,7 @@ void main() {
     expect(OmiDeviceConnection.settingsMuteCharacteristicUuid, isNot('19b10014-e8f2-537e-4f6c-d104768a1214'));
     expect(OmiFeatures.captureMute, 1 << 10);
     expect(OmiFeatures.captureMute, isNot(1 << 9));
+    expect(OmiFeatures.muteFeedback, 1 << 12);
   });
 
   test('writes capture mute to the pendant settings characteristic', () async {

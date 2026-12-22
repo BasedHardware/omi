@@ -152,10 +152,18 @@ extension _CaptureVoiceQuestions on CaptureController {
     }
   }
 
-  Future<void> _acknowledgeButton(String deviceId, DeviceConnection? link) async {
+  Future<void> _acknowledgeButton(String deviceId, DeviceConnection? link, {bool muteToggle = false}) async {
     // The notification already identifies the live link. A second connection lookup
     // can block behind resume or return null while the button is still delivering taps.
     try {
+      if (muteToggle) {
+        final connection = link ?? await _ensureDeviceConnection(deviceId);
+        if (connection != null && await connection.supportsMuteFeedback()) {
+          // Firmware plays two pulses to mute and one to resume after the
+          // confirmed capture-state change. A generic 100 ms ack would cancel that pattern.
+          return;
+        }
+      }
       final sent = await _playSpeakerHaptic(deviceId, 1, link: link);
       if (!sent) Logger.warning('Pendant button haptic was not sent');
     } catch (error) {
