@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -128,6 +129,33 @@ func (s SessionWriter) checkNeverDeleted(tx *docstore.Tx, path string, row sessi
 	found, err := tx.Get(ref, &struct{}{})
 	if err == nil && found {
 		return session.ErrInitializeRefused
+	}
+	if err != nil || row.DeviceUnsavedSince.IsZero() {
+		return err
+	}
+	return s.checkLostMatch(tx, path, row)
+}
+
+// lostMatchAge stays inside the 30 days tombstones are kept.
+const lostMatchAge = 25 * 24 * time.Hour
+
+// checkLostMatch covers a session closed as empty before matches were saved, which
+// lost the recording it was bound to. Any conversation the owner deleted since its
+// audio arrived could be that recording, so the words wait. The margin covers clocks that disagree.
+func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.Session) error {
+	waiting := errors.Join(session.ErrMissingBinding, session.ErrInitializeRefused)
+	if s.Clock.Now().Sub(row.DeviceUnsavedSince) > lostMatchAge {
+		return waiting
+	}
+	user, err := docstore.Doc("users", row.UID)
+	if err != nil {
+		return err
+	}
+	deleted, err := s.scan(tx, path, user, docstore.GroupScan{Collection: "deleted_conversations", Limit: 1, Fields: []string{"deleted_at"},
+		Filters: []docstore.Filter{{Field: "deleted_at", Operator: ">=", Value: row.DeviceUnsavedSince.Add(-5 * time.Minute)}},
+		Orders:  []docstore.ScanOrder{{Field: "deleted_at"}}})
+	if err == nil && len(deleted) > 0 {
+		return waiting
 	}
 	return err
 }

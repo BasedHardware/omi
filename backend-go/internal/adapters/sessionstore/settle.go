@@ -146,7 +146,7 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 		// Flush takes the same session lock. Record which side of that flush
 		// this result belongs to, even when chunks settle concurrently.
 		_, err = tx.Exec(ctx, `WITH advanced AS (
-			UPDATE sessions SET revision=revision+1,
+			UPDATE sessions SET revision=revision+1,`+reopenEmptySQL+`,
 				dirty_since=COALESCE(dirty_since,clock_timestamp()),last_result_at=clock_timestamp()
 			WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL RETURNING revision
 		)

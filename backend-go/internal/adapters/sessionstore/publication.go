@@ -157,20 +157,21 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 
 func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) (err error) {
 	var raw []byte
-	err = s.pool.QueryRow(ctx, `SELECT metadata,(SELECT max(metadata->>'device_target') FROM session_chunks WHERE uid=$1 AND session_id=$2)
+	var unsaved *time.Time
+	err = s.pool.QueryRow(ctx, `SELECT metadata,(SELECT max(metadata->>'device_target') FROM session_chunks WHERE uid=$1 AND session_id=$2),
+		(SELECT min((metadata->>'device_unsaved_since')::timestamptz) FROM session_chunks WHERE uid=$1 AND session_id=$2)
 		FROM session_chunks WHERE uid=$1 AND session_id=$2
-        ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw, &row.DeviceTarget)
+        ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw, &row.DeviceTarget, &unsaved)
 	if err != nil {
 		return err
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &row.Metadata) != nil {
 		return session.ErrInvalid
 	}
+	row.DeviceUnsavedSince = stamp(unsaved)
 	// Keep the attempt marker durable even when the Firestore commit reply is lost.
 	if !attempted {
-		var marked bool
-		var markErr error
-		row.DeviceTarget, marked, markErr = s.markInitialization(ctx, a, row, writer)
+		marked, markErr := s.markInitialization(ctx, a, &row, writer)
 		if markErr != nil || !marked {
 			return markErr
 		}
@@ -192,7 +193,7 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 		if readErr != nil || !current.DeletedAt.IsZero() || current.Empty || current.ConversationID != "" {
 			return readErr
 		}
-		current.Metadata, current.DeviceTarget = row.Metadata, row.DeviceTarget
+		current.Metadata, current.DeviceTarget, current.DeviceUnsavedSince = row.Metadata, row.DeviceTarget, row.DeviceUnsavedSince
 		row = current
 	}
 	err = initializeTarget(ctx, tx, a, row, attempted, writer)
@@ -421,6 +422,11 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		return err
 	}
 	defer rollbackSession(ctx, tx, &err)
+	// Lock before reading. A read that waited for a joining chunk would still see
+	// the chunks from before it, and close the session over that chunk.
+	if _, err = tx.Exec(ctx, "SELECT FROM sessions WHERE uid=$1 AND session_id=$2 FOR NO KEY UPDATE", a.Tenant(), id); err != nil {
+		return err
+	}
 	row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
 	if err != nil || !row.DrainedEmpty || !row.DeletedAt.IsZero() || row.Empty {
 		return err

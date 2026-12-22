@@ -317,6 +317,14 @@ of its session, keeps its row in Postgres and counts on
 so the rest still publishes. A session with no readable result stays
 unpublished. A wrong speech total is corrected from the words.
 
+A session drained without text is closed as empty. Closing and joining take the
+same row lock, so a joining chunk keeps the session open, and text that lands on
+a closed one reopens it. A minute pass reopens external uploads that older workers
+closed too early, 32 at a time, and the publish loop does the rest. A closed
+session that was bound to a recording by device no longer knows which one. It
+publishes only while the owner has deleted no conversation since its audio
+arrived, and only within 25 days, because tombstones are kept for 30.
+
 `omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
 text has waited over an hour: `create` has no conversation yet, `update` has one
 that is behind. Refused owners and pending deletions are excluded. Every replica

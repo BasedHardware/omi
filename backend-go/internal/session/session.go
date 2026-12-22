@@ -136,6 +136,9 @@ type Session struct {
 	// DeviceTarget is the live recording matched before the first write, "" when
 	// none was, and nil when nobody looked.
 	DeviceTarget *string
+	// DeviceUnsavedSince is when the first audio arrived of a session that may
+	// have matched a recording nobody saved. Zero means no match was lost.
+	DeviceUnsavedSince time.Time
 }
 
 // MatchesDevice reports whether a session finds its recording by capture device.

@@ -1,0 +1,126 @@
+package main
+
+import (
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+// closeEmpty leaves the row as an older worker did when text landed after closing.
+func (f *recordFixture) closeEmpty(live bool) {
+	f.t.Helper()
+	if _, err := f.pool.Exec(f.t.Context(), "UPDATE sessions SET empty_at=now()-interval '2 days',initialize_started_at=now()-interval '3 days',live=$1", live); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *recordFixture) reopenHidden() {
+	f.t.Helper()
+	if err := f.store.ReopenHidden(f.t.Context()); err != nil || f.count("SELECT count(*) FROM sessions WHERE empty_at IS NULL AND initialize_started_at IS NULL") != 1 {
+		f.t.Fatalf("reopen: %v", err)
+	}
+}
+
+func TestHiddenTextReachesOneConversation(t *testing.T) {
+	f, wire := closedUpload(t, false)
+	if code := f.post(f.uid, wire); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	f.settle()
+	f.closeEmpty(false)
+	// Without a recording to lose, an unrelated deletion holds nothing back.
+	f.writeTombstone("unrelated")
+	f.reopenHidden()
+	f.checkOneConversation()
+}
+
+// The recording a live session was bound to is unknown once it was closed.
+func TestHiddenLiveTextWaitsForAnyDeletion(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		deleted, before bool
+		days            int
+		want            bool
+	}{
+		{"recording deleted", true, false, 0, false},
+		{"nothing deleted", false, false, 0, true},
+		{"deleted before its audio arrived", true, true, 0, true},
+		{"older than tombstones are kept", false, false, 26, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _ := openDeviceUpload(t)
+			ctx := t.Context()
+			f.closeEmpty(true)
+			if _, err := f.pool.Exec(ctx, "UPDATE session_chunks SET received_at=received_at-make_interval(days=>$1)", tc.days); err != nil {
+				t.Fatal(err)
+			}
+			if tc.deleted {
+				at, id := time.Now(), "recording"
+				if tc.before {
+					at, id = at.Add(-time.Hour), "earlier"
+				} else {
+					f.leaveDeletion(id, "")
+				}
+				if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("deleted_conversations").Doc(id).Set(ctx, map[string]any{"deleted_at": at}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.reopenHidden()
+			for range 3 {
+				err := f.publishExternal(f.runtime.writer)
+				if tc.want && err != nil || !tc.want && !errors.Is(err, session.ErrMissingBinding) {
+					t.Fatalf("publish: %v", err)
+				}
+			}
+			if got := f.count("SELECT count(*) FROM sessions WHERE conversation_id IS NOT NULL AND flushed=revision") == 1; got != tc.want {
+				t.Fatalf("published = %t", got)
+			}
+			if f.count("SELECT count(*) FROM sessions WHERE deleted_at IS NULL") != 1 || f.count("SELECT count(*) FROM session_chunks WHERE result IS NOT NULL") != 1 ||
+				f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) {
+				t.Fatal("lost the words or made a second conversation")
+			}
+		})
+	}
+}
+
+// Text that lands on a closed session reopens it at once.
+func TestResultReopensAnEmptySession(t *testing.T) {
+	f, wire := closedUpload(t, false)
+	if code := f.post(f.uid, wire); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	f.closeEmpty(false)
+	f.settle()
+	f.checkOneConversation()
+}
+
+func TestHeldAudioReleasedDaysLaterGetsItsConversation(t *testing.T) {
+	f, wire := closedUpload(t, false)
+	ctx := t.Context()
+	if code := f.post(f.uid, wire); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE session_chunks SET ready_at='infinity',allowance_deadline=now()+interval '1 day',
+		received_at=received_at-interval '5 days'`); err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.store.PublicationTargets(ctx, time.Now(), 10)
+	if err != nil || len(held) != 0 {
+		t.Fatalf("held audio was attempted: %v %v", held, err)
+	}
+	f.scope(func(a queue.Admitting) error {
+		now := time.Now()
+		out, releaseErr := f.store.ProcessHeld(ctx, a, "release", sessionstore.AudioPlan{Plan: "unlimited", PaidUntil: now.Add(time.Hour).Unix(), Now: now})
+		if releaseErr != nil || out.State != "processing" {
+			t.Fatalf("release: %+v %v", out, releaseErr)
+		}
+		return nil
+	})
+	f.settle()
+	f.checkOneConversation()
+}
