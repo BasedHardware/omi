@@ -113,7 +113,7 @@ class Upload:
     def bind_journal(self, bucket, claim):
         self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
 
-    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False):
+    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False, grant=None):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
         A record admission is one request or none. Splitting it would stage early
@@ -128,6 +128,10 @@ class Upload:
 
         ``byok`` signs BYOK funding into every request's owner proof; workerd
         stamps it on each chunk (#27933). No key is sent.
+
+        ``grant`` is ``(seconds, 'YYYY-MM')``: the free monthly seconds the edge's
+        one allowance resolution found left. Workerd reserves against it for an
+        owner without a paid plan; it is signed and ignored by an older workerd.
         """
         keys = self.keys()
         handle = self.handle()
@@ -167,6 +171,7 @@ class Upload:
                         allow_staged=True,
                         send_by=send_by,
                         byok=byok,
+                        grant=grant,
                     )
                     or accepted
                 )
@@ -175,7 +180,8 @@ class Upload:
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
         accepted = (
-            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=byok) or accepted
+            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=byok, grant=grant)
+            or accepted
         )
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
@@ -241,7 +247,16 @@ PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
 
 
 def _call(
-    method, path, uid, payload=None, *, byok=None, send_by=None, timeout=HTTP_TIMEOUT_SECONDS, token_timeout=None
+    method,
+    path,
+    uid,
+    payload=None,
+    *,
+    byok=None,
+    send_by=None,
+    timeout=HTTP_TIMEOUT_SECONDS,
+    token_timeout=None,
+    grant=None,
 ):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
@@ -266,6 +281,12 @@ def _call(
     if byok is not None:
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
+    grant_header = {}
+    if grant is not None and byok is False:
+        # Its own header, signed over the proof's subject: an older workerd never reads it.
+        claim = f'{int(grant[0])}:{grant[1]}'
+        signature = _b64(hmac.digest(secret, f'grant\n{method}\n{path}\n{subject}\n{claim}'.encode(), hashlib.sha256))
+        grant_header = {'X-Omi-Free-Grant': f'{claim}.{signature}'}
     status = 0
     reason = 'identity'
     detail = None
@@ -285,6 +306,7 @@ def _call(
             headers={
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
+                **grant_header,
                 'Content-Type': 'application/json',
             },
             timeout=httpx.Timeout(timeout, connect=min(3, timeout)),
@@ -372,9 +394,9 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
-def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, grant=None):
     bound = {} if send_by is None else {'send_by': send_by}
-    reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
+    reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, grant=grant, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -72,6 +73,8 @@ type AudioPlan struct {
 	PaidUntil int64
 	NewFree   bool
 	Now       time.Time
+	// Grant is the edge's bound on this month's free seconds. See bindGrant.
+	Grant int64
 }
 
 func (p AudioPlan) period() string { return p.Now.UTC().Format("2006-01") }
@@ -88,8 +91,50 @@ func available(ctx context.Context, tx database, uid string, plan AudioPlan, aut
 	}
 	var reserved float64
 	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
- WHERE uid=$1 AND ($2 OR period=$3)`, uid, automatic, plan.period()).Scan(&reserved)
+ WHERE uid=$1 AND ($2 OR period=$3) AND request_key NOT LIKE $4`, uid, automatic, plan.period(), grantCapKey+"%").Scan(&reserved)
 	return max(0, userstail.FreeSeconds-reserved), err
+}
+
+// The monthly free grant keeps two receipts in the reservation table, so no
+// schema changes: the audio it admitted this month, and the ceiling the first
+// grant of the month set. The ceiling is not audio, and no sum counts it.
+const (
+	grantKey    = "monthly:"
+	grantCapKey = "monthly-cap:"
+)
+
+// bindGrant attaches the edge's grant to an unpaid Basic observation of the
+// grant's own month. Anything else keeps the plan as observed: a paid plan,
+// the introductory grant and another month's grant are never widened by it.
+func bindGrant(plan *AudioPlan, g *session.FreeGrant) {
+	if plan == nil || g == nil || plan.paid() || plan.NewFree || plan.Plan != rules.Basic ||
+		g.Seconds <= 0 || g.Period != plan.period() {
+		return
+	}
+	plan.Grant = min(g.Seconds, userstail.FreeSeconds)
+}
+
+// grantLeft is what the monthly grant still admits, under the tenant lock.
+// Concurrent uploads each carry an allowance read taken before the others'
+// audio was processed, so the first read of the month fixes a ceiling and every
+// admission is charged to it: together they never exceed it, and a later,
+// lower read (usage landed) only shrinks it. The ceiling is what the edge saw
+// remaining before this engine took any of it, so audio this engine already
+// transcribed and the edge already counts is charged once, not twice.
+func grantLeft(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (float64, error) {
+	period := plan.period()
+	if _, err := tx.Exec(ctx, "INSERT INTO owner_usage(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid); err != nil {
+		return 0, err
+	}
+	var ceiling, spent float64
+	if err := tx.QueryRow(ctx, `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ VALUES ($1,$2,$3,'none',$4) ON CONFLICT(uid,request_key) DO UPDATE SET seconds=session_audio_reservations.seconds
+ RETURNING seconds`, uid, grantCapKey+period, period, plan.Grant).Scan(&ceiling); err != nil {
+		return 0, err
+	}
+	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
+ WHERE uid=$1 AND request_key=$2`, uid, grantKey+period).Scan(&spent)
+	return max(0, min(float64(plan.Grant), ceiling-spent)), err
 }
 
 // The tenant lock protects the balance check and receipt in the same transaction.
@@ -128,7 +173,11 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 	var paidUntil int64
 	if plan != nil {
 		var err error
-		remaining, err = available(ctx, tx, uid, *plan, true)
+		if plan.Grant > 0 && !plan.paid() && !plan.NewFree {
+			remaining, err = grantLeft(ctx, tx, uid, *plan)
+		} else {
+			remaining, err = available(ctx, tx, uid, *plan, true)
+		}
 		if err != nil {
 			return err
 		}
@@ -142,7 +191,11 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 		return err
 	}
 	if plan != nil && !plan.paid() && seconds > 0 {
-		return reserve(ctx, tx, uid, "intro:"+plan.period(), plan.period(), "processing", seconds)
+		key := "intro:"
+		if plan.Grant > 0 && !plan.NewFree {
+			key = grantKey
+		}
+		return reserve(ctx, tx, uid, key+plan.period(), plan.period(), "processing", seconds)
 	}
 	return nil
 }

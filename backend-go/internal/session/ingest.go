@@ -59,6 +59,18 @@ type UploadDetails struct {
 	// Plan, when set, is the owner's plan from the edge's fenced read after
 	// every chunk was staged. The store then does not read the account again.
 	Plan *PlanObservation
+	// FreeGrant, when set, is the edge's signed bound on the free monthly audio
+	// an owner without a paid plan may have transcribed now. It never raises
+	// what a paid plan or the introductory grant already allow.
+	FreeGrant *FreeGrant
+}
+
+// FreeGrant is the seconds of this calendar month (UTC, "2006-01") the owner's
+// monthly free allowance still covers, as the edge's single allowance
+// resolution read it. The store reserves against it under the tenant lock.
+type FreeGrant struct {
+	Seconds int64
+	Period  string
 }
 
 // PlanObservation is a server-side read of the owner's plan, never a client field.

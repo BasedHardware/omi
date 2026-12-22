@@ -1087,6 +1087,9 @@ async def sync_local_files_v2(
             cloud_trace_context=x_cloud_trace_context if isinstance(x_cloud_trace_context, str) else None,
         )
 
+    # Set only below, where monthly admission still applies: it stays None wherever the
+    # cloud admission policy covers the owner, so Go is never given free monthly minutes there.
+    grant_allowance = None
     if cloud_admission_enabled():
         should_lock = False
         allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
@@ -1131,6 +1134,7 @@ async def sync_local_files_v2(
                 allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
                 and allowance.reason != 'usage_budget_exhausted'
             )
+        grant_allowance = allowance
 
     # The unlimited_v2 backfill day cap is enforced here and only here: an over-cap
     # historical upload is refused retryably before any audio is consumed, so the
@@ -1679,6 +1683,7 @@ async def sync_local_files_v2(
                 client_device_id=client_device_context.client_device_id,
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
+                free_grant=go_session_intake.free_monthly_grant(grant_allowance),
                 intake_context={
                     **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
                     **({'end_id': checkpoint_id} if checkpoint_id else {}),
