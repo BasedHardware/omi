@@ -164,7 +164,7 @@ def read_budget(deadline_seconds: float = READ_DEADLINE_SECONDS):
 
 
 class _RecordEnvelope:
-    """Record unit features on one clock, fetched lazily (level and bands per 10 ms hop)."""
+    """Record units on one clock, fetched lazily; features are computed only for the hops asked for."""
 
     def __init__(self, jobs: list[dict], artifacts, read_budget=None):
         self._items = [
@@ -173,7 +173,7 @@ class _RecordEnvelope:
         ]
         self._artifacts = artifacts
         self._budget = read_budget
-        self._features: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self._samples: dict[str, np.ndarray] = {}
 
     def __bool__(self):
         return bool(self._items)
@@ -183,32 +183,39 @@ class _RecordEnvelope:
             item for item in self._items if item.capture_at < end and item.capture_at + item.duration_seconds > start
         ]
 
-    def _unit(self, item) -> tuple[np.ndarray, np.ndarray]:
+    def _unit(self, item) -> np.ndarray:
         key = item.segment_id
-        if key not in self._features:
+        if key not in self._samples:
             _check_deadline(self._budget)
             if self._budget is None:
                 body = self._artifacts.fetch_audio(item)
             else:
                 body = self._artifacts.fetch_audio(item, read_budget=self._budget)
-            samples = _pcm(body)
-            del body
-            self._features[key] = (envelope_db(samples), band_features(samples))
-        return self._features[key]
+            self._samples[key] = _pcm(body)
+        return self._samples[key]
 
     def track(self, start: float, count: int) -> tuple[np.ndarray, np.ndarray]:
         """Record level and bands per 10 ms hop from ``start``; NaN where no unit covers the hop."""
         levels = np.full(count, np.nan, dtype=np.float32)
         bands = np.full((count, BANDS), np.nan, dtype=np.float32)
         end = start + count * HOP_SAMPLES / RATE
-        for item in self.overlapping(start, end):
-            env, feat = self._unit(item)
+        items = self.overlapping(start, end)
+        # Upload units arrive in clock order: keep only the record audio this window can still use.
+        needed = {item.segment_id for item in items}
+        self._samples = {key: samples for key, samples in self._samples.items() if key in needed}
+        for item in items:
+            samples = self._unit(item)
             offset = int(round((item.capture_at - start) * RATE / HOP_SAMPLES))
-            low, high = max(0, offset), min(count, offset + len(env))
+            low, high = max(0, offset), min(count, offset + -(-len(samples) // HOP_SAMPLES))
             if high > low:
-                levels[low:high] = np.fmax(levels[low:high], env[low - offset : high - offset])  # NaN-aware
+                # Hop-aligned, with the last analysis frame's tail, so values equal the whole unit's.
+                first, last = low - offset, high - offset
+                env = envelope_db(samples[first * HOP_SAMPLES : last * HOP_SAMPLES])
+                tail = last * HOP_SAMPLES + FRAME_SAMPLES - HOP_SAMPLES
+                feat = band_features(samples[first * HOP_SAMPLES : tail])[: last - first]
+                levels[low:high] = np.fmax(levels[low:high], env)  # NaN-aware
                 fill = np.isnan(bands[low:high, 0])
-                bands[low:high][fill] = feat[low - offset : high - offset][fill]
+                bands[low:high][fill] = feat[fill]
         return levels, bands
 
 

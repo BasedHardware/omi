@@ -2,7 +2,12 @@
 
 import os
 
+from config.policy.batch import cohort_bucket
+
 _OFF = {'false', '0', 'off', 'no'}
+# Percent of all uids that may settle a late upload without a signed grant (SCA-9435). Raising it
+# releases more phone copies and costs more, so it takes a reviewed change, not a runtime value.
+CLOSED_SETTLE_PERCENT = 1
 
 
 def handoff_enabled():
@@ -21,6 +26,28 @@ def settle_enabled():
     settled changes.
     """
     return os.getenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true').strip().lower() not in _OFF
+
+
+def rollover_identity_enabled() -> bool:
+    """Accept a late upload by the target's server-stored recording origin (SCA-9435). ``ops_kill``.
+
+    Runs only inside the ``SYNC_RECORD_COVERAGE_RECOVERY_PERCENT`` cohort. Off
+    restores the binding-only session check.
+    """
+    return os.getenv('RECORD_WAL_ROLLOVER_IDENTITY_ENABLED', 'true').strip().lower() not in _OFF
+
+
+def closed_settle_enabled(uid: str) -> bool:
+    """Settle a covered late upload to a closed record without a signed grant (SCA-9435). ``ops_kill``.
+
+    Needs phase 2 settlement and the recovery cohort. ``CLOSED_SETTLE_PERCENT`` compares that
+    cohort's own uid bucket, so its 1% is always inside the 5% and can never reach past it.
+    """
+    return (
+        cohort_bucket(uid, 'sync-record-coverage-recovery') < CLOSED_SETTLE_PERCENT
+        and os.getenv('RECORD_WAL_CLOSED_SETTLE_ENABLED', 'true').strip().lower() not in _OFF
+        and settle_enabled()
+    )
 
 
 def live_receipt_overlap_enabled() -> bool:

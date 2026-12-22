@@ -61,3 +61,10 @@ def test_prod_settle_follows_the_recovery_cohort_on_the_same_host():
             assert recovery > 0, (host, settle, recovery)
         else:
             assert settle == 'false', (host, settle)
+
+
+def test_late_upload_identity_and_settlement_deploy_off():
+    """SCA-9435: both release audio that is refused today, so a deploy alone must not start them."""
+    pins = {name: row.get('value') for name, row in _services()['backend-sync']['env'].items()}
+    assert pins['RECORD_WAL_ROLLOVER_IDENTITY_ENABLED'] == 'false'
+    assert pins['RECORD_WAL_CLOSED_SETTLE_ENABLED'] == 'false'

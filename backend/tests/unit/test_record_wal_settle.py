@@ -161,6 +161,17 @@ def test_each_record_unit_is_fetched_once_across_windows_and_units():
 # --- held-out cases for the v2 shape rule (SCA-3748 custody review, SCA-5807 design review) ---
 
 
+def test_windowed_record_features_equal_the_whole_unit():
+    record = voice(7.003, seed=5).astype('<i2')
+    levels, bands = settle.envelope_db(record), settle.band_features(record)
+    envelope = settle._RecordEnvelope([job('r1', 1000.0, 7.003)], Artifacts({'r1': wav(record)}))
+    for start, count in ((1000.0, 100), (1003.21, 250), (1006.5, 51)):
+        first = round((start - 1000.0) * 100)
+        got_levels, got_bands = envelope.track(start, count)
+        np.testing.assert_array_equal(got_levels, levels[first : first + count])
+        np.testing.assert_array_equal(got_bands, bands[first : first + count])
+
+
 def test_sustained_unrelated_audio_at_the_same_moment_does_not_cover_speech():
     # Custody review: loud audio that is not the copy passes the level rule (v1)
     # in every window; the shape rule refuses it.

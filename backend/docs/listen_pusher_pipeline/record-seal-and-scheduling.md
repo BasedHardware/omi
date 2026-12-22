@@ -484,7 +484,7 @@ objects, 30 s of wall clock); running out is `check_failed`. Calibration on publ
 true pairs, no false accepts on 279 unrelated pairs, 1 of 44 replaced
 one-second stretches accepted; a 60-150 ms tail replaced at the very end of an
 otherwise matching unit passes (known limit). Quiet windows need no record
-audio.
+audio. [Late](changes/2026-12-22-rollover-upload-identity.md).
 Outcomes: `covered`, `speech_outside_record`, `record_quiet_where_wal_speech`,
 `record_audio_differs`, `speech_too_short_to_prove`, `no_record_units`,
 `check_failed` (never memoized; uncovered outcomes are memoized under the

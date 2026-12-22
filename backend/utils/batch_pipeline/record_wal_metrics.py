@@ -28,6 +28,25 @@ settlements = Counter(
     'Phase 2 settlement decisions for held WAL originals, by closed outcome',
     ['outcome'],
 )
+# SCA-9435: one count per decision on an expired upload. The omi_record_wal_handoff_ prefix keeps it scraped.
+late_uploads = Counter(
+    'omi_record_wal_handoff_late_upload_total',
+    'Expired uploads accepted by recording origin, and closed-record settlement results without a grant',
+    ['outcome'],
+)
+for _outcome in (
+    'identity_accepted',
+    'covered',
+    'uncovered',
+    'differs',
+    'memo_uncovered',
+    'check_failed',
+    'busy',
+    'not_ready',
+    'custody_refused',
+    'write_failed',
+):
+    late_uploads.labels(_outcome)
 settled_speech_seconds = Counter(
     'omi_record_wal_handoff_settled_speech_seconds_total',
     'Phone-copy speech seconds proven heard by the record at settlement',
