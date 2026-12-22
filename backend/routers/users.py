@@ -33,6 +33,8 @@ from database import (
     people as people_db,
     users as users_db,
 )
+from config import pro_referral
+from utils import referrals
 import database.device_pairing_state as device_pairing_state_db
 from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -1700,6 +1702,9 @@ async def _user_subscription_response(
     raw_subscription = await read_billing_db(get_user_subscription, uid)
     stripe_snapshot = {} if is_mobile else None
     await reconcile_basic_plan_with_stripe(uid, raw_subscription, stripe_snapshot=stripe_snapshot)
+
+    if pro_referral.enabled(uid):
+        await read_billing_db(referrals.reconcile, uid)
 
     # Then re-evaluate using our normal "valid subscription" semantics.
     subscription = await read_billing_db(get_user_valid_subscription, uid)

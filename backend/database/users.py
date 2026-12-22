@@ -4,6 +4,7 @@ from database.people_projection import project_people
 from config.account_cloud_sync import account_cloud_sync_setting
 from config.refactor_modes import serving_for
 from config.plan_catalog import PAID_PLAN_IDS
+from config import pro_referral
 from config.subscription_promo import (
     PROMO_FIELD,
     effective_promo_subscription_payload,
@@ -2216,13 +2217,16 @@ def update_user_subscription(
     guard = check_stripe_grace if expected_stripe_grace is not None else None
     invalidate_subscription(uid)
     try:
-        if not feature_enabled and guard is None and checkout_token is None:
+        protect_credit = pro_referral.enabled(uid)
+        if not feature_enabled and guard is None and checkout_token is None and not protect_credit:
             user_ref.update({'subscription': subscription_data_to_store})
             return None
 
         @transactional
         def apply_paid_subscription(transaction):
             fields = ['subscription']
+            if protect_credit:
+                fields.extend([PROMO_FIELD, pro_referral.CREDIT])
             if checkout_token:
                 fields.append(stripe_checkout.FIELD)
             if feature_enabled:
@@ -2236,6 +2240,11 @@ def update_user_subscription(
             stored = data.get('subscription')
             if guard is not None and (refusal := guard(transaction, stored)) is not None:
                 return refusal
+            credit_patch = (
+                pro_referral.pause_patch(data, subscription_data_to_store, int(datetime.now(timezone.utc).timestamp()))
+                if protect_credit
+                else {}
+            )
             paid_patch = {}
             pending_patch = {}
             trialing_patch = {}
@@ -2262,6 +2271,7 @@ def update_user_subscription(
                 {
                     'subscription': subscription_data_to_store,
                     **paid_patch,
+                    **credit_patch,
                     **trialing_patch,
                     **pending_patch,
                     **checkout_patch,

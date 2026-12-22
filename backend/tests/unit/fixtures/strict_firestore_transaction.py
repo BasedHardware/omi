@@ -156,6 +156,15 @@ class StrictFirestoreDocument:
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
                 ['subscription', 'stripe_checkout_state'],
+                ['subscription', 'subscription_promo', 'referral_credit'],
+                [
+                    'referral',
+                    'referral_speech_at',
+                    'referral_rewards',
+                    'subscription',
+                    'subscription_promo',
+                    'referral_credit',
+                ],
                 [
                     'record_background_stt_exposed',
                     'record_background_stt_late',

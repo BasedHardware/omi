@@ -1,5 +1,6 @@
 from utils.generated_compute import generated_compute_allowed, generated_compute_scope
-from config import historical_tier
+from config import historical_tier, pro_referral
+from utils import referrals
 from config.llm_spend import pinecone_enabled
 import asyncio
 from collections.abc import Mapping
@@ -256,6 +257,11 @@ async def trigger_external_integrations(
         return []
     if conversation.is_locked:
         return []
+
+    # Only the durable classic and v3 finalizers set require_delivery. A manual
+    # integration request must never certify a friend's first speech.
+    if require_delivery and idempotency_key and pro_referral.enabled(uid):
+        await run_blocking(db_executor, referrals.on_completion, uid, conversation)
 
     client_kind = resolve_client_kind(
         x_app_platform=getattr(conversation, 'client_platform', None),

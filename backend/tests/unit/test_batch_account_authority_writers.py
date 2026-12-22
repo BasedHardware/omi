@@ -16,6 +16,14 @@ TRACKED_USER_UPDATES = frozenset(ACCOUNT_FIELD_GROUPS['users']) | {'pendant_stop
 # Count sites by enclosing function so adding a raw call to an existing writer
 # still needs review. See the reason on every admitted site.
 KNOWN_RAW = {
+    ('database/referrals.py', 'apply_referral.apply', 'users', 'update'): (
+        2,
+        'QA referral receipt and promotional access on existing profiles, after both deletion fences and reads.',
+    ),
+    ('database/referrals.py', 'apply_referral.apply', 'users', 'set'): (
+        1,
+        'New authenticated profile, deletion fenced. Merge only referral and promotional fields, never billing.',
+    ),
     ('scripts/qualify_pendant_journal.py', 'run', 'users', 'create'): (
         1,
         'Creates a random synthetic privacy fixture only on the literal loopback Firestore emulator '

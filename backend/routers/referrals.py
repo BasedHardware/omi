@@ -1,0 +1,72 @@
+"""Issue signed Pro invitations, preserve ordinary sign-in and verify new accounts."""
+
+import time
+
+import firebase_admin.auth
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
+
+from config import pro_referral as program
+from utils import referrals
+from utils.other import endpoints as auth
+
+router = APIRouter(tags=['referrals'])
+
+
+class ReferralLinkResponse(BaseModel):
+    referral_url: str
+
+
+class ReferralClaimRequest(BaseModel):
+    code: str
+
+
+class ReferralClaimResponse(BaseModel):
+    claimed: bool
+    trial_days: int
+
+
+def _available(uid: str) -> None:
+    if not program.enabled(uid):
+        raise HTTPException(status_code=404, detail='Referral unavailable')
+
+
+@router.get('/v1/users/me/referral')
+def get_referral_link(uid: str = Depends(auth.get_current_user_uid)) -> ReferralLinkResponse:
+    _available(uid)
+    try:
+        code = referrals.signed_code(uid)
+    except ValueError as error:
+        raise HTTPException(status_code=503, detail='Referral unavailable') from error
+    return ReferralLinkResponse(referral_url=f'https://h.omi.me/r/{code}')
+
+
+@router.get('/r/{code}', response_class=RedirectResponse, status_code=302, include_in_schema=False)
+def capture_referral(code: str) -> RedirectResponse:
+    uid = referrals.resolve(code)
+    if uid:
+        referrals.track(uid, 'Referral Link Opened')
+    # Preserve the retired link's plain sign-in fallback without forwarding invalid input.
+    suffix = f'?referral_code={code}' if uid else ''
+    return RedirectResponse(f'https://app.omi.me/login{suffix}', status_code=302, headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/v1/users/me/referral/claim')
+def claim_referral(body: ReferralClaimRequest, uid: str = Depends(auth.get_current_user_uid)) -> ReferralClaimResponse:
+    _available(uid)
+    inviter = referrals.resolve(body.code)
+    if not inviter:
+        raise HTTPException(status_code=404, detail='Referral unavailable')
+    account = firebase_admin.auth.get_user(uid)
+    created = account.user_metadata.creation_timestamp
+    eligible = (
+        uid != inviter
+        and not account.disabled
+        and account.provider_data
+        and (account.email_verified or account.phone_number)
+        and created is not None
+        and 0 <= time.time() - created / 1000 <= 86400
+    )
+    claimed = bool(eligible) and referrals.apply(uid, inviter=inviter)
+    return ReferralClaimResponse(claimed=claimed, trial_days=program.DAYS if claimed else 0)
