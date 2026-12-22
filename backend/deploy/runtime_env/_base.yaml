@@ -178,9 +178,6 @@ environment_shared:
         SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED:
           value: 'off'
           category: ops_kill
-        CAPTURE_GROUP_CONTAINMENT_MODE:
-          value: 'off'
-          category: rollout
         NOTES_PACKET_V2_MODE:
           value: 'off'
           category: rollout
@@ -661,9 +658,6 @@ environment_shared:
         CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
           value: 'true'
           category: ops_kill
-        CAPTURE_GROUP_CONTAINMENT_MODE:
-          value: 'off'
-          category: rollout
         NOTES_PACKET_V2_MODE:
           value: 'off'
           category: rollout
@@ -1145,9 +1139,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
           NOTES_PACKET_V2_MODE:
             value: 'off'
             category: rollout
@@ -1574,9 +1565,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
           NOTES_PACKET_V2_MODE:
             value: 'off'
             category: rollout
@@ -1961,9 +1949,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
           NOTES_PACKET_V2_MODE:
             value: 'off'
             category: rollout
@@ -2328,9 +2313,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
           NOTES_PACKET_V2_MODE:
             value: 'off'
             category: rollout

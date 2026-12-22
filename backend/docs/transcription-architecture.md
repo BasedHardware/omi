@@ -60,9 +60,9 @@ demand lane.
 
 ### Speaker identification writers
 
-Seven mechanisms can write who spoke: live voiceprint matching, sync
+Six mechanisms can write who spoke: live voiceprint matching, sync
 `identify_speakers_for_segments`, finished-conversation AHC, the final-pass
-assignment, the owner late retry, the grouping shadow, and manual assignment.
+assignment, the owner late retry, and manual assignment.
 They use different thresholds (live match 0.65 with a 0.10 margin, owner
 near-miss 0.70, AHC 0.70 with 0.60 absorb distance).
 
