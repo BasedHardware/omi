@@ -209,16 +209,15 @@ Future<OnboardingPaywallTestsAnswer?> getOnboardingPaywallTests({required bool a
       body: '',
     );
     if (response == null) return null;
-    final arms = onboardingPaywallTestsFromResponse(response.statusCode, response.body);
-    return arms == null ? null : onboardingPaywallTestsAnswer(arms, response.body);
+    return onboardingPaywallTestsFromResponse(response.statusCode, response.body);
   } catch (_) {
     return null;
   }
 }
 
 /// One answer of the onboarding paywall tests endpoint. The last three are the hard/soft, start/end
-/// fields, read from the body itself: a Dart patch runs on store builds whose generated response
-/// model predates them.
+/// fields. They are read from the body here, not from [arms]: a Dart patch runs on store builds
+/// whose generated response model predates them.
 typedef OnboardingPaywallTestsAnswer = ({
   wire.GeneratedOnboardingPaywallTestsResponse arms,
   String? hardPosition,
@@ -226,14 +225,14 @@ typedef OnboardingPaywallTestsAnswer = ({
   bool? paywallDismissible,
 });
 
-OnboardingPaywallTestsAnswer onboardingPaywallTestsAnswer(
-  wire.GeneratedOnboardingPaywallTestsResponse arms,
-  String body,
-) {
+OnboardingPaywallTestsAnswer? onboardingPaywallTestsFromResponse(int status, String body) {
+  if (status != 200 && status != 404) return null;
   final decoded = jsonDecode(body);
-  final json = decoded is Map<String, dynamic> ? decoded : const <String, dynamic>{};
+  if (decoded is! Map<String, dynamic>) return null;
+  if (status != 200 && decoded['detail'] != 'Not Found') return null;
+  final arms = wire.GeneratedOnboardingPaywallTestsResponse.fromJson(status == 200 ? decoded : const {});
   T? field<T>(String name) {
-    final value = json[name];
+    final value = status == 200 ? decoded[name] : null;
     return value is T ? value : null;
   }
 
@@ -243,14 +242,6 @@ OnboardingPaywallTestsAnswer onboardingPaywallTestsAnswer(
     paywallPosition: field<String>('paywall_position'),
     paywallDismissible: field<bool>('paywall_dismissible'),
   );
-}
-
-wire.GeneratedOnboardingPaywallTestsResponse? onboardingPaywallTestsFromResponse(int status, String body) {
-  if (status != 200 && status != 404) return null;
-  final decoded = jsonDecode(body);
-  if (decoded is! Map<String, dynamic>) return null;
-  if (status == 200) return wire.GeneratedOnboardingPaywallTestsResponse.fromJson(decoded);
-  return decoded['detail'] == 'Not Found' ? const wire.GeneratedOnboardingPaywallTestsResponse() : null;
 }
 
 /// The decline-moment arm for this reader, asked once they are back from the yearly checkout without

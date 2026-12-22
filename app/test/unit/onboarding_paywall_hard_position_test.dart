@@ -31,9 +31,8 @@ Future<void> _turns([int count = 20]) async {
 }
 
 /// The arms the app builds from one 200 answer of the endpoint, the way `OnboardingPaywallTests.read` does.
-OnboardingPaywallArms armsOf(String body) => OnboardingPaywallArms.fromAnswer(
-      onboardingPaywallTestsAnswer(onboardingPaywallTestsFromResponse(200, body)!, body),
-    );
+OnboardingPaywallArms armsOf(String body) =>
+    OnboardingPaywallArms.fromAnswer(onboardingPaywallTestsFromResponse(200, body)!);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
