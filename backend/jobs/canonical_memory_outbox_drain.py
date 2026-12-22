@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 from uuid import uuid4
 
-from config.refactor_modes import default_on
+from config.memory_outbox_drain import canonical_memory_outbox_drain_enabled
 from database._client import get_firestore_client
 from database.memory_outbox_worker import ExactCandidate, _run_transaction
 from utils.memory.short_term_promotion import _drain_canonical_outbox
@@ -122,7 +122,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test-uids-file", required=True, type=Path, help="One authorized test UID per line")
     args = parser.parse_args(argv)
-    if not default_on("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED"):
+    if not canonical_memory_outbox_drain_enabled():
         raise SystemExit("Canonical memory drain disabled")
     uids = frozenset(
         line.strip() for line in args.test_uids_file.read_text(encoding="utf-8").splitlines() if line.strip()
