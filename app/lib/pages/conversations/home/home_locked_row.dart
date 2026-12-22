@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
@@ -46,10 +45,9 @@ class _HomeLockedRowViewState extends State<HomeLockedRowView> {
     if (_opening) return;
     _opening = true;
     try {
-      final choice = PlanChoice.of(context.read<UsageProvider?>());
-      // Android Unlock goes straight to plans. The adjacent choice row still offers phone
-      // transcription. Keep the card update path for a declined first charge.
-      if (choice != null && (defaultTargetPlatform != TargetPlatform.android || choice.trialChargeDeclined)) {
+      // The adjacent plan choice still offers phone transcription. Keep card recovery
+      // for a declined first charge instead of starting another purchase.
+      if (PlanChoice.of(context.read<UsageProvider?>())?.trialChargeDeclined == true) {
         await FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_audio');
       } else {
         await openHeldAudioPlansAsync(context);
