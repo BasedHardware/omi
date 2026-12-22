@@ -244,7 +244,7 @@ func TestReplayedReceiptKeepsStagedAudio(t *testing.T) {
 	for _, keep := range []bool{true, false} {
 		t.Run(fmt.Sprintf("keep %t", keep), func(t *testing.T) {
 			k := newKeptAudio(t, keep)
-			k.replayReceipt()
+			k.replayReceipt(func() {})
 			row := k.want(session.Complete, session.Modulate)
 			if kept := k.bucket.names() != ""; kept != keep || (row.Object.URI != "") != keep {
 				t.Fatalf("kept %t with reference %q", kept, row.Object.URI)
@@ -253,7 +253,8 @@ func TestReplayedReceiptKeepsStagedAudio(t *testing.T) {
 	}
 }
 
-func (k keptAudio) replayReceipt() {
+// replayReceipt runs lost between recording the vendor's reply and recovering it.
+func (k keptAudio) replayReceipt(lost func()) {
 	k.t.Helper()
 	k.failGPU(new(6.0))
 	leases, err := k.gpu.claimVendor(k.t.Context(), session.Modulate)
@@ -268,6 +269,7 @@ func (k keptAudio) replayReceipt() {
 		return k.gpu.store.RecordVendorReceipt(k.t.Context(), a, handoverKey(), token,
 			session.Result{Paid: true, SpeechSeconds: 6, Payload: []byte(`{"words":[]}`)})
 	})
+	lost()
 	if replayed, err := k.gpu.store.ReplayVendorReceipt(k.t.Context(), session.Modulate); err != nil || !replayed {
 		k.t.Fatalf("replay: %t %v", replayed, err)
 	}
@@ -286,10 +288,12 @@ func TestReplayedReceiptOfRevokedJournalLosesStagedAudio(t *testing.T) {
 				t.Fatal(err)
 			}
 			k.exec(`UPDATE session_chunks SET metadata=metadata||'{"journal_generation":0}'`)
-			if _, err := root.Set(t.Context(), map[string]any{"generation": 0, "state": state}); err != nil {
-				t.Fatal(err)
-			}
-			k.replayReceipt()
+			// A revoked journal cannot be claimed, so the revocation follows the paid reply.
+			k.replayReceipt(func() {
+				if _, err := root.Set(t.Context(), map[string]any{"generation": 0, "state": state}); err != nil {
+					t.Fatal(err)
+				}
+			})
 			row := k.want(session.Complete, session.Modulate)
 			if (k.bucket.names() != "") != kept || (row.Object.URI != "") != kept {
 				t.Fatalf("objects %q with reference %q, want kept %t", k.bucket.names(), row.Object.URI, kept)
