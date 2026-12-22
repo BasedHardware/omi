@@ -28,6 +28,7 @@ from routers import conversations
 from utils.conversations import deletion_batch_purge
 from routers import users as users_router
 from utils import cloud_tasks
+from utils.other.account_gate_app import register_account_gate_handlers
 
 UID = 'uid1'
 
@@ -380,6 +381,7 @@ def _route_app(monkeypatch, body):
     monkeypatch.setattr(conversations, '_legal_hold_defers_delete', lambda uid: False)
     monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: False)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     return app
@@ -605,6 +607,7 @@ def _real_route_app(monkeypatch):
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     return app

@@ -8,6 +8,7 @@ import pytest
 from prometheus_client import CollectorRegistry, generate_latest
 
 from database import lifecycle_metrics_queries as queries
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from testing.hermetic_network import block_outbound_network
 from utils.lifecycle_metrics import COHORT_START, PhaseMetrics
 
@@ -60,7 +61,7 @@ class Query:
 
     def stream(self, **kwargs):
         assert self.cap <= 1000
-        assert kwargs == {'timeout': 10, 'retry': None}
+        assert kwargs == {'timeout': 10, 'retry': FIRESTORE_NO_RETRY}
         self.client.reads.append(self)
         return [
             SimpleNamespace(to_dict=lambda row=row: row, reference=SimpleNamespace(path=path))
@@ -68,7 +69,11 @@ class Query:
         ]
 
     def count(self):
-        return SimpleNamespace(get=lambda **kwargs: [[SimpleNamespace(value=len(self.rows()))]])
+        def get(**kwargs):
+            assert kwargs == {'timeout': 10, 'retry': FIRESTORE_NO_RETRY}
+            return [[SimpleNamespace(value=len(self.rows()))]]
+
+        return SimpleNamespace(get=get)
 
 
 class Client:

@@ -46,7 +46,8 @@ the paywall again if it is dismissed without a purchase.
 
 **The app never holds a reader on a guess.** Before a hard paywall opens, and every 20 seconds
 while it is open, the phone asks the server whether the account is still in a hard arm. A "no"
-(rule off, arm removed, build under App Review, or the account now has a plan, for example paid in
+(rule off, arm removed, a version above the rule's `max_version`, a build hidden for App Review,
+or the account now has a plan, for example paid in
 a checkout the phone saw as left) or two unanswered reads in a row give the reader a close and the
 rest of that run behaves as soft. If the first read fails, the paywall opens soft.
 
@@ -58,8 +59,10 @@ trial-eligible and on a build that buys through Stripe. Readers Superwall reserv
 Only a build that can place and lock the paywall is enrolled: it says so with `paywall_plan=true`.
 Store builds from before this test ask the same endpoint without it and get no arm, so the stored
 arm always belongs to a run that could show it.
-Excluded: Play-billed Android, and any build or account whose subscription screens are hidden for
-App Review (`app_review_config`), which keeps today's behaviour. The arm is stored on
+Excluded: Play-billed Android, any app version above the rule's highest released version for its
+platform (`max_version`, below: a build under App Review or in testing gets the shipped flow), and
+any build or account whose subscription screens are hidden for App Review (`app_review_config`),
+which keeps today's behaviour. The arm is stored on
 `users/{uid}` (`paywall_tests.hard_position`, with `assigned_at`), so a second phone, a reinstall
 or a weight change never moves the account. The phone keeps the answer for the run, and the window
 closes at Agree: an answer that arrives later leaves that run in the shipped order, unexposed.
@@ -73,6 +76,26 @@ from the payload ends for its stored readers too. A new arm is
 `"name": {"weight": 10, "position": "end", "dismissible": false}`. No rule, an inactive rule, 0%
 or a payload that does not parse enrolls nobody and holds nobody. The rule's `platforms` limits it
 to one platform, and `allow_uids` at 0% serves named accounts only (the pre-launch check).
+
+**Highest released version (`max_version`).** Optional, beside `arms`:
+`"max_version": {"ios": "1.0.618"}`. It names, per platform, the highest app version that is live in
+the store. A phone of that platform whose `X-App-Version` is higher, missing or unreadable is
+outside the test for that call: nothing is assigned, a stored arm is not returned (so the account
+is not held and sees the shipped flow), and Test 3 treats it as any reader outside this test. The
+stored arm is untouched and comes back when the same account asks from a released version. A
+platform with no value has no limit; a build number is compared when the limit has one
+(`1.0.619+1894`). A `max_version` that is not `{"ios" | "android": "<version>"}` leaves every phone
+out. This is what keeps App Review out: a version waiting for review is above the limit whether or
+not `app_review_config` hides it. TestFlight and Play internal builds of that version are out too.
+The launch owner raises the value when a version becomes `READY_FOR_SALE` (the payload is written
+whole, arms included):
+
+```bash
+python backend/scripts/omi_flags.py --project based-hardware --database omi-flags \
+  set onboarding-paywall-hard-position \
+  --payload '{"arms": {"soft_start": 25, "hard_start": 25, "soft_end": 25, "hard_end": 25}, "max_version": {"ios": "1.0.618"}}' \
+  --reason "hard/soft paywall test: highest released iOS version 1.0.618" --yes
+```
 
 **Precedence.**
 - Test 3: an account in this test gets no Test 3 arm and no new Test 3 assignment. An account
@@ -169,5 +192,9 @@ that run, with a close, so nobody loses their only paywall. No app release neede
    mid-onboarding can see the paywall again. **Open**, accepted.
 6. The App Review hide must not stay on a version after it is released: on such a version nobody
    is enrolled and no paywall shows at all. **Open** (release train).
+7. Versions under App Review are excluded by `max_version`, not by the App Review hide: the rule is
+   active only with `max_version.ios` set to the highest iOS version that is `READY_FOR_SALE`, and
+   the value is raised when the next version reaches that state. Until it is raised the newly
+   released version enrolls nobody. **Open** (launch owner, at every iOS release).
 
 **Owner.** Goal: Conversion. Created 2026-12-21. Review by 2027-01-20.

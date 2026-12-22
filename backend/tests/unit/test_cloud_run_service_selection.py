@@ -281,7 +281,7 @@ def test_cloud_run_lock_and_closed_default():
     assert workflow['concurrency'] == {
         # Build-only takes a per-commit build group, not the deploy lock (David, 2026-12-01); the
         # immutable Go image publishes take a per-(artifact, commit) group (David, 2026-12-12).
-        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
+        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback') && 'deploy-gke-apid-prod' || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
         'cancel-in-progress': False,
     }
     assert ACTION['inputs']['cloud_run_service']['default'] == 'all'
@@ -622,8 +622,8 @@ def test_real_sync_routing_step_composes_only_local_expectations(tmp_path):
 
 
 def test_apid_modes_publish_off_the_train_and_install_only_at_weight_zero():
-    """SCA-9016: apid-image-only pushes an immutable image off deploy-backend-cloud-run-prod; apid-install and
-    apid-rollback mutate GKE under deploy-backend-cloud-run-prod and can never admit traffic."""
+    """SCA-9016: apid-image-only pushes an immutable image off the deploy locks; apid-install and
+    apid-rollback mutate GKE under apid's own lock and can never admit traffic."""
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
     inputs = workflow[True]['workflow_dispatch']['inputs']
     assert {'apid-image-only', 'apid-install', 'apid-rollback'} <= set(inputs['mode']['options'])
@@ -632,9 +632,17 @@ def test_apid_modes_publish_off_the_train_and_install_only_at_weight_zero():
     assert len(inputs) <= 25
 
     group = workflow['concurrency']['group']
-    build_clauses = group.split("'deploy-backend-cloud-run-prod'")[0]
-    assert "github.event.inputs.mode == 'apid-image-only'" in build_clauses
-    assert 'apid-install' not in group and 'apid-rollback' not in group
+    clauses = group.split(' || github.event.inputs.environment')
+    assert any(
+        "github.event.inputs.mode == 'apid-image-only'" in c and "format('build-{0}-prod-{1}'" in c for c in clauses
+    )
+    assert any(
+        c.endswith(
+            "(github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback')"
+            " && 'deploy-gke-apid-prod'"
+        )
+        for c in clauses
+    )
 
     jobs = workflow['jobs']
     for mode in ('apid-image-only', 'apid-install', 'apid-rollback'):
