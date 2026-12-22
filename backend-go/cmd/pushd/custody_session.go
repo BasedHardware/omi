@@ -32,6 +32,7 @@ import (
 // The receive loop drives it until the socket ends; then the drain registry owns it at
 // process scope (drain_registry.go). Exactly one goroutine drives it at a time.
 type custodySession struct {
+	foldDrain bool // opt-in only for bounded replay
 	uid       string
 	encrypted bool
 	writer    custodian

@@ -23,6 +23,7 @@ type ExternalOwners struct {
 	Clock                clock.Clock
 	Stage, ProtectedUID  string
 	AccountWriterEnabled bool
+	FoldFinalPage        bool // bounded replay only
 }
 
 // ExternalUpload is server-side preflight evidence. OrdinaryWAL excludes

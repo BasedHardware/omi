@@ -305,6 +305,10 @@ func acceptingStorage(t *testing.T) (*gcs.ObjectsService, *atomic.Int64) {
 	var mu sync.Mutex
 	generation := int64(1733800000000000)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
 		_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if r.Method != http.MethodPost || err != nil {
 			w.WriteHeader(http.StatusNotImplemented)
@@ -318,8 +322,10 @@ func acceptingStorage(t *testing.T) (*gcs.ObjectsService, *atomic.Int64) {
 			return
 		}
 		if media, mediaErr := parts.NextPart(); mediaErr == nil {
-			if _, copyErr := io.Copy(io.Discard, media); copyErr != nil {
+			if size, copyErr := io.Copy(io.Discard, media); copyErr != nil {
 				t.Error(copyErr)
+			} else {
+				object.Size = uint64(size)
 			}
 		}
 		inserts.Add(1)

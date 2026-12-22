@@ -1,10 +1,12 @@
 package pushdcustody
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
@@ -128,5 +130,54 @@ func TestRegionalFramesRequireConsistentGap(t *testing.T) {
 	win.Frames[1].Start -= 2
 	if validTimeline(win) {
 		t.Fatal("accepted overlap")
+	}
+}
+
+type refusingPublish struct {
+	*fence
+	calls   int
+	refusal error
+}
+
+func (f *refusingPublish) WithWriteFence(ctx context.Context, uid, cid string, write func(*docstore.Tx) error) error {
+	f.calls++
+	if f.calls == 2 {
+		return f.refusal
+	}
+	return f.fence.WithWriteFence(ctx, uid, cid, write)
+}
+
+func TestFoldPublishRefusalAndCrash(t *testing.T) {
+	for _, kind := range []string{"deletion", "hold", "unknown"} {
+		t.Run(kind, func(t *testing.T) {
+			b := docstoretest.Open(t)
+			f := &refusingPublish{fence: &fence{docs: b.Store}, refusal: errors.New(kind)}
+			objects, w := writer(t, f.fence)
+			w.Fence = f
+			w.RegionalBucket, w.RegionalPercent = "regional", 100
+			w.FoldPublish = func(err error) bool { return kind != "unknown" && errors.Is(err, f.refusal) }
+			sealed := window(t, "conv-1")
+			got, err := w.Commit(t.Context(), "fixture-0", false, sealed)
+			if !errors.Is(err, f.refusal) || got.Generation != "" || f.commitCheck != 1 {
+				t.Fatalf("unexpected receipt or check count: %v %d", err, f.commitCheck)
+			}
+			_, deletes, left := objects.counts()
+			if kind != "unknown" {
+				if deletes != 1 || left != 1 || !strings.HasPrefix(objects.deletes[0], "audio-outbox/") {
+					t.Fatal("wrong generation erased")
+				}
+			} else if deletes != 0 || left != 2 {
+				t.Fatal("erased on ambiguous publish")
+			}
+			// Restart after an unknown result. A 412 must recheck the existing manifest.
+			w.Fence = f.fence
+			got, err = w.Commit(t.Context(), "fixture-0", false, sealed)
+			if err != nil || got.ManifestGeneration == "" {
+				t.Fatalf("restart: %v", err)
+			}
+			if kind == "unknown" && f.commitCheck != 3 {
+				t.Fatal("reused the fresh-write shortcut on a collision")
+			}
+		})
 	}
 }

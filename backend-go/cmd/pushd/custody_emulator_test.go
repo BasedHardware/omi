@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdcustody"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdprojection"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
@@ -194,4 +196,90 @@ func (e emulatorCustody) marker(t *testing.T, cid string) map[string]any {
 func digestOf(s string) []byte {
 	sum := sha256.Sum256([]byte(s))
 	return sum[:]
+}
+
+func TestCustodyMatchedReplay(t *testing.T) {
+	for _, regional := range []bool{false, true} {
+		for _, n := range []int{1, 2} {
+			for _, fold := range []bool{false, true} {
+				t.Run(fmt.Sprintf("regional-%t/records-%d/fold-%t", regional, n, fold), func(t *testing.T) {
+					e := openEmulatorCustody(t, pushdrecord.LeaseSettings{})
+					tokens, ok := e.ports.tokens.(recordStore)
+					if !ok {
+						t.Fatal("missing record store")
+					}
+					tokens.Config.LedgerTTL = 24 * time.Hour
+					e.ports.tokens = tokens
+					w, ok := e.ports.writer.(pushdcustody.Writer)
+					if !ok {
+						t.Fatal("missing custody writer")
+					}
+					if regional {
+						w.RegionalBucket = "regional"
+						w.RegionalPercent = 100
+					}
+					if fold {
+						w.FoldPublish = eraseRefusedManifest
+					}
+					e.ports.writer = w
+					user, refErr := docstore.Doc("users", "u")
+					if refErr != nil {
+						t.Fatal(refErr)
+					}
+					e.set(t, user, map[string]any{"private_cloud_sync_enabled": true})
+					ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+					defer cancel()
+					c := newCustodySession("u", false, e.ports, newC1Windows(16000, newCustodyRoot(), false), e.m, e.log)
+					c.foldDrain = fold
+					for i := range n {
+						cid := fmt.Sprintf("rec%d", i)
+						e.set(t, conversationRef(t, cid), map[string]any{"record_lane_owner": "batch_live_v1"})
+						duration := 1
+						if i == 1 {
+							duration = 60
+						}
+						if err := c.audio(ctx, pushd.CustodyRun{ConversationID: cid, Start: float64(i), PCM: seconds(float64(duration))}); err != nil {
+							t.Fatal(err)
+						}
+						c.requestClose(cid)
+					}
+					c.tail(ctx)
+					c.drain(ctx)
+					if ctx.Err() != nil || value(e.m.custodySeals.WithLabelValues("sealed")) != float64(n) || value(e.m.custodyWindows.WithLabelValues("committed")) != float64(n) {
+						t.Fatal("incomplete custody")
+					}
+					fence, token, debt := custodyReads(t, e.m)
+					families, err := e.m.registry.Gather()
+					if err != nil {
+						t.Fatal(err)
+					}
+					var writes float64
+					for _, family := range families {
+						if family.GetName() == "omi_pushd_firestore_writes_total" {
+							for _, metric := range family.GetMetric() {
+								writes += metric.GetCounter().GetValue()
+							}
+						}
+					}
+					reads := fence + token + debt
+					t.Logf("recordings=%d regional=%t fold=%t reads=%.0f writes=%.0f fence=%.0f token+ledger=%.0f debt=%.0f", n, regional, fold, reads, writes, fence, token, debt)
+					r, wantWrites := 26, 5
+					if regional {
+						r += 8
+						wantWrites += 2
+					}
+					if fold {
+						r -= 3
+						wantWrites--
+						if regional {
+							r -= 3
+						}
+					}
+					if reads != float64(n*r+1) || writes != float64(n*wantWrites) {
+						t.Fatalf("want %d/%d", n*r+1, n*wantWrites)
+					}
+				})
+			}
+		}
+	}
 }

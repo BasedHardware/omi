@@ -69,12 +69,25 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		c.pendingClears[tokenRef{cid, token}] = struct{}{}
 	}
 	delete(c.checked, cid)
+	return c.releaseDrained(ctx, cid)
+}
+
+func (c *custodySession) releaseDrained(ctx context.Context, cid string) bool {
 	for ref := range c.pendingClears {
 		if ref.cid != cid {
 			continue
 		}
 		call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
-		err := c.tokens.Clear(call, c.uid, cid, ref.token)
+		var err error
+		var outcome sealOutcome
+		store, integrated := c.tokens.(recordStore)
+		fold := c.foldDrain && integrated && !c.unresolved && len(c.retained) == 0 && c.minted[cid] == ref.token && c.lastClear(ref)
+		if fold {
+			result, sealErr := store.ClearAndSeal(call, c.uid, cid, ref.token)
+			outcome, err = sealOutcome(result), sealErr
+		} else {
+			err = c.tokens.Clear(call, c.uid, cid, ref.token)
+		}
 		cancel()
 		if c.stopRetained(cid, err) {
 			return true
@@ -88,6 +101,9 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		if c.minted[cid] == ref.token {
 			delete(c.minted, cid)
 			c.forgetLease(cid)
+		}
+		if fold {
+			return c.sealResult(cid, outcome)
 		}
 	}
 	return c.sealDrained(ctx, cid)
@@ -104,6 +120,19 @@ func (c *custodySession) sealDrained(ctx context.Context, cid string) bool {
 		c.m.custodyTokens.WithLabelValues("seal", "error").Inc()
 		return c.retry(cid)
 	}
+	return c.sealResult(cid, outcome)
+}
+
+func (c *custodySession) lastClear(ref tokenRef) bool {
+	for other := range c.pendingClears {
+		if other.cid == ref.cid && other != ref {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *custodySession) sealResult(cid string, outcome sealOutcome) bool {
 	c.m.custodySeals.WithLabelValues(sealLabel(outcome)).Inc()
 	if outcome == sealProducerPending {
 		// Another producer still owes audio. A retained drain does not wait forever on it.

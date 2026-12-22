@@ -89,6 +89,12 @@ func prefixedAccounting(m *metrics, prefix string) docstore.Accounting {
 	}
 }
 
+// Only definitive refusals authorize generation-specific cleanup. Keep the
+// original error so an account-wide fence still stops the whole socket.
+func eraseRefusedManifest(err error) bool {
+	return errors.Is(err, pushdowner.ErrConversationDeleted) || errors.Is(err, pushdowner.ErrDestructiveOperation) || errors.Is(err, docstore.ErrOwnerDeleting)
+}
+
 // newCustodian is the GCS writer behind the owner fence; tests pass a probe for objects.
 func newCustodian(objects *gcs.ObjectsService, a adapterConfig, fence pushdcustody.Fence) custodian {
 	return pushdcustody.Writer{

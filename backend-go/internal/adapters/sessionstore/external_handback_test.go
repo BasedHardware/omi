@@ -161,17 +161,26 @@ func TestExternalHandbackRechecksPageAuthority(t *testing.T) {
 // These are no-regression ceilings for review. Dense replay and empty
 // handback still exceed the respective routing limits of 121 and 5 reads.
 func TestExternalHandbackReadBudget(t *testing.T) {
-	for _, tc := range []struct{ total, present, reads, writes int }{
-		{0, 0, 13, 2}, {101, 0, 34, 105}, {101, 1, 34, 104}, {101, 101, 130, 4},
+	for _, tc := range []struct {
+		total, present, reads, writes int
+		fold                          bool
+	}{
+		{0, 0, 13, 2, false}, {101, 0, 34, 105, false}, {101, 1, 34, 104, false}, {101, 101, 130, 4, false},
+		{0, 0, 13, 2, true}, {101, 0, 26, 104, true}, {101, 1, 26, 103, true}, {101, 101, 122, 3, true},
 	} {
-		t.Run(fmt.Sprintf("%d-present-%d", tc.total, tc.present), func(t *testing.T) {
-			var reads, writes atomic.Int64
+		t.Run(fmt.Sprintf("%d-present-%d-fold-%t", tc.total, tc.present, tc.fold), func(t *testing.T) {
+			var reads, writes, parkReads atomic.Int64
 			db := docstoretest.OpenAccounted(t, docstore.Accounting{
 				Enabled: func(context.Context) bool { return true },
 				Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
-				Write:   func(_, _, _ string) { writes.Add(1) },
+				Write: func(_, _, _ string) {
+					if writes.Add(1) == 1 {
+						parkReads.Store(reads.Load())
+					}
+				},
 			})
 			f := externalFixtureWithDB(t, db)
+			f.FoldFinalPage = tc.fold
 			f.start(t)
 			f.receipts(t, tc.total)
 			f.ramp(t, 0)
@@ -191,7 +200,11 @@ func TestExternalHandbackReadBudget(t *testing.T) {
 			writes.Store(0)
 			if tc.total != 0 {
 				for _, last := range []int{100, 101} {
+					if tc.fold && last == 101 {
+						break
+					}
 					f.advance(t, false, nil)
+					t.Logf("through %d: %d/%d", last, reads.Load(), writes.Load())
 					owner := f.get(t, f.owner)
 					if owner["batch_engine"] != "to_python" || owner[cursorField] != fmt.Sprintf("%064x", last) {
 						t.Fatalf("unexpected cursor or early reopen at %d", last)
@@ -200,8 +213,20 @@ func TestExternalHandbackReadBudget(t *testing.T) {
 				}
 			}
 			f.advance(t, true, nil)
-			for range 2 {
+			if tc.total == 0 {
+				t.Logf("park %d/1 empty commit %d/%d", parkReads.Load(), reads.Load()-parkReads.Load(), writes.Load()-1)
+				if parkReads.Load() != 5 || reads.Load() != 9 || writes.Load() != 2 {
+					t.Fatal("unexpected empty handback stages")
+				}
+			}
+			t.Logf("through reopen: %d/%d", reads.Load(), writes.Load())
+			for i := range 2 {
+				before := reads.Load()
 				f.advance(t, true, nil)
+				if reads.Load()-before != 2 || writes.Load() != int64(tc.writes) {
+					t.Fatal("completed retry changed budget")
+				}
+				t.Logf("through retry %d: %d/%d", i+1, reads.Load(), writes.Load())
 			}
 			owner := f.get(t, f.owner)
 			if owner["batch_engine"] != "python" || owner["batch_engine_epoch"] != int64(2) || owner[externalFlag] != nil || owner[cursorField] != nil {
@@ -312,5 +337,60 @@ func TestExternalHandbackConcurrentInsertIsAtomic(t *testing.T) {
 			t.Fatal("concurrent receipt overwritten or partial page committed")
 		}
 		f.advance(t, false, ErrReceiptConflict)
+	}
+}
+
+func TestFinalHandbackInterruptedProjection(t *testing.T) {
+	for _, fault := range []string{"crash", "cursor", "generation"} {
+		t.Run(fault, func(t *testing.T) {
+			f := newExternalFixture(t)
+			f.FoldFinalPage = true
+			f.start(t)
+			f.receipts(t, 101)
+			f.ramp(t, 0)
+			f.advance(t, false, nil)
+			uid := string(externalUID)
+			hash := strings.TrimPrefix(f.owner, "batch_pipeline_prod_owners/")
+			ctx := t.Context()
+			var p externalPage
+			if err := f.Docs.Fenced(ctx, externalUID, uid, func(tx *docstore.Tx) error {
+				var err error
+				p, err = parkExternal(tx, uid, hash, 1)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			rows, final, err := f.Sessions.finalReceipts(ctx, uid, 1, p.after)
+			if err != nil || !final || len(rows) != 1 {
+				t.Fatalf("last page: %v %t", err, final)
+			}
+			p.final = final
+			switch fault {
+			case "cursor":
+				owner := f.get(t, f.owner)
+				owner[cursorField] = strings.Repeat("b", 64)
+				f.put(t, f.owner, owner)
+			case "generation":
+				f.put(t, f.privacy, externalRow{"go_batch_custody": true, "generation": 1})
+			}
+			if fault != "crash" {
+				err = f.Docs.Fenced(ctx, externalUID, uid, func(tx *docstore.Tx) error { return p.commit(tx, uid, hash, rows, f.Clock.Now()) })
+				if !errors.Is(err, queue.ErrState) {
+					t.Fatalf("stale page: %v", err)
+				}
+			}
+			if f.db.Exists(t, f.ledger+rows[0].ContentID) || f.get(t, f.owner)["batch_engine"] != "to_python" {
+				t.Fatal("partial final commit")
+			}
+			f.Sessions = New(f.Sessions.pool, f.Sessions.queue)
+			if fault == "cursor" {
+				f.advance(t, false, ErrReceiptConflict)
+				return
+			}
+			f.advance(t, true, nil)
+			f.advance(t, true, nil)
+			f.advance(t, true, nil)
+			f.checkRestored(t)
+		})
 	}
 }

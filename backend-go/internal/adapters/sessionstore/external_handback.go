@@ -16,11 +16,11 @@ import (
 type externalPage struct {
 	epoch, generation int64
 	after             string
-	done              bool
+	done, final       bool
 }
 
 // Handback advances at most one sealed page. Retry false with the same epoch,
-// including after a restart. Only the empty page after a successful drain can
+// including after a restart. Only a proven final page after a successful drain can
 // reopen Python. SQL is never called inside a retryable Firestore transaction.
 func (e ExternalOwners) Handback(ctx context.Context, live docstore.Live, epoch int64) (bool, error) {
 	uid := live.Tenant()
@@ -44,7 +44,12 @@ func (e ExternalOwners) Handback(ctx context.Context, live docstore.Live, epoch 
 	if err != nil || !drained {
 		return false, err
 	}
-	receipts, err := e.Sessions.SealedReceipts(ctx, uid, epoch, page.after)
+	var receipts []ExternalReceipt
+	if e.FoldFinalPage {
+		receipts, page.final, err = e.Sessions.finalReceipts(ctx, uid, epoch, page.after)
+	} else {
+		receipts, err = e.Sessions.SealedReceipts(ctx, uid, epoch, page.after)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -52,7 +57,7 @@ func (e ExternalOwners) Handback(ctx context.Context, live docstore.Live, epoch 
 	err = e.Docs.Fenced(ctx, live, uid, func(tx *docstore.Tx) error {
 		return page.commit(tx, uid, hash, receipts, expires)
 	})
-	return len(receipts) == 0 && err == nil, err
+	return (page.final || len(receipts) == 0) && err == nil, err
 }
 
 func parkExternal(tx *docstore.Tx, uid, hash string, epoch int64) (externalPage, error) {
@@ -109,12 +114,14 @@ func (p externalPage) commit(tx *docstore.Tx, uid, hash string, receipts []Exter
 	if generation != p.generation {
 		return queue.ErrState
 	}
-	if len(receipts) == 0 {
+	if len(receipts) != 0 {
+		if err := p.project(tx, uid, receipts, expires); err != nil {
+			return err
+		}
+	}
+	if p.final || len(receipts) == 0 {
 		return tx.Update(ref, externalRow{"batch_engine": "python", "batch_engine_epoch": p.epoch + 1,
 			cursorField: docstore.DeleteField, externalFlag: docstore.DeleteField})
-	}
-	if err := p.project(tx, uid, receipts, expires); err != nil {
-		return err
 	}
 	return tx.Update(ref, externalRow{cursorField: receipts[len(receipts)-1].ContentID})
 }

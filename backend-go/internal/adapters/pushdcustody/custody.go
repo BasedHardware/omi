@@ -53,6 +53,9 @@ type Fence interface {
 
 // Writer commits custody windows to private or reserved regional storage.
 type Writer struct {
+	// FoldPublish classifies definitive deletion/hold refusals. Nil keeps
+	// the independent post-manifest check for ordinary traffic.
+	FoldPublish     func(error) bool
 	Objects         *gcs.ObjectsService
 	Bucket          string
 	RegionalBucket  string
@@ -108,7 +111,7 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed p
 	}
 	stored, err := w.archive(ctx, object{
 		uid: uid, prefix: pushd.CustodyManifestPrefix, name: name, raw: manifest,
-		identity: manifestIdentity, pinned: r.manifestGeneration,
+		publishNext: manifestIdentity != "" && w.FoldPublish != nil, identity: manifestIdentity, pinned: r.manifestGeneration,
 		supplied: pushd.ManifestSupplied(win.ConversationID), conversationID: win.ConversationID, encrypted: encrypted,
 	})
 	if err != nil {
@@ -121,7 +124,7 @@ func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed p
 		Samples: win.Samples(), SampleRate: win.SampleRate,
 	}
 	if manifestIdentity != "" {
-		if err := w.publish(ctx, uid, r, receipt); err != nil {
+		if err := w.publishManifest(ctx, uid, r, receipt, stored); err != nil {
 			return pushd.Receipt{}, err
 		}
 	}
@@ -136,9 +139,13 @@ type object struct {
 	supplied          []pushd.JSONMember
 	conversationID    string
 	encrypted         bool
+	publishNext       bool
 }
 
-type committed struct{ path, generation, digest string }
+type committed struct {
+	path, generation, digest string
+	freshGeneration          int64
+}
 
 // archive is archive_capture_bytes: provenance metadata over the plaintext, encryption for
 // an enhanced owner, the fence before the write, a create-only upload, and the tombstone
@@ -169,9 +176,12 @@ func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 	if fenceErr := w.Fence.CheckWrite(ctx, o.uid, o.conversationID); fenceErr != nil {
 		return committed{}, fenceErr
 	}
-	generation, err := w.create(ctx, path, payload, metadata, digest, o.prefix == pushd.CustodyManifestPrefix)
+	generation, fresh, err := w.create(ctx, path, payload, metadata, digest, o.prefix == pushd.CustodyManifestPrefix)
 	if err != nil {
 		return committed{}, err
+	}
+	if fresh && o.publishNext {
+		return committed{path: path, generation: strconv.FormatInt(generation, 10), digest: digest, freshGeneration: generation}, nil
 	}
 	// A purge may list this prefix while the upload is in flight: re-check after the
 	// commit and never issue custody for data deleted during the write.
@@ -207,29 +217,30 @@ func (w Writer) verifyPinned(ctx context.Context, path, digest, pinned string, m
 
 // create uploads with ifGenerationMatch=0. An object already at the path is reused only
 // when its recorded digest matches: a retry never rotates ciphertext or adds a generation.
-func (w Writer) create(ctx context.Context, path string, payload []byte, metadata map[string]string, digest string, manifest bool) (int64, error) {
+func (w Writer) create(ctx context.Context, path string, payload []byte, metadata map[string]string, digest string, manifest bool) (int64, bool, error) {
 	call, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	const contentType = "application/octet-stream"
 	created, err := w.Objects.Insert(w.Bucket, &gcs.Object{Name: path, Metadata: metadata, ContentType: contentType}).
 		IfGenerationMatch(0).Media(bytes.NewReader(payload), googleapi.ContentType(contentType)).Context(call).Do()
+	fresh := err == nil
 	if status(err) == http.StatusPreconditionFailed {
 		existing, getErr := w.Objects.Get(w.Bucket, path).Context(call).Do()
 		if getErr != nil {
-			return 0, storageError(getErr)
+			return 0, false, storageError(getErr)
 		}
 		created, err = existing, nil
 	}
 	if err != nil {
-		return 0, storageError(err)
+		return 0, false, storageError(err)
 	}
 	if created.Metadata["sha256"] != digest || (manifest && w.Bucket == w.RegionalBucket && (created.Size == 0 || created.Size > maxManifestBytes)) {
-		return 0, ErrCollision
+		return 0, false, ErrCollision
 	}
 	if created.Generation <= 0 {
-		return 0, fmt.Errorf("%w: no immutable generation", ErrStorage)
+		return 0, false, fmt.Errorf("%w: no immutable generation", ErrStorage)
 	}
-	return created.Generation, nil
+	return created.Generation, fresh, nil
 }
 
 // erase deletes exactly the generation this writer saw; a concurrent purge that already
@@ -261,4 +272,12 @@ func storageError(err error) error {
 		return errors.Join(ErrStorage, err)
 	}
 	return ErrStorage
+}
+
+func (w Writer) publishManifest(ctx context.Context, uid string, r route, receipt pushd.Receipt, stored committed) error {
+	err := w.publish(ctx, uid, r, receipt)
+	if err != nil && stored.freshGeneration > 0 && w.FoldPublish(err) {
+		return errors.Join(err, w.erase(ctx, stored.path, stored.freshGeneration))
+	}
+	return err
 }

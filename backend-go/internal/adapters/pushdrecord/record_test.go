@@ -284,3 +284,52 @@ var _ interface {
 	Abandon(context.Context, string, string, string) (bool, error)
 	Lease(string) Lease
 } = Store{}
+
+func TestClearAndSealExactDrain(t *testing.T) {
+	b, s := recordBench(t)
+	ctx := t.Context()
+	write(t, b, conversation, row{"record_lane_owner": "batch_live_v1"})
+	begin(t, s, "first", false)
+	begin(t, s, "second", false)
+	other := s
+	other.Producer.StartedAt++
+	if _, err := other.ClearAndSeal(ctx, "owner", "capture", "first"); !errors.Is(err, ErrToken) {
+		t.Fatalf("foreign clear: %v", err)
+	}
+	if got, err := s.ClearAndSeal(ctx, "owner", "capture", "first"); err != nil || got != ProducerPending {
+		t.Fatalf("concurrent producer: %s %v", got, err)
+	}
+	current := read(t, b, conversation)
+	if current[closedField] != false || current[markerField] != true || len(testSessions(t, current)) != 1 || testSessions(t, current)["second"] == nil {
+		t.Fatal("cleared a concurrent producer")
+	}
+	current["retained_without_transcription_at"] = nil
+	write(t, b, conversation, current)
+	if _, err := s.ClearAndSeal(ctx, "owner", "capture", "second"); !errors.Is(err, ErrRetained) {
+		t.Fatalf("retention: %v", err)
+	}
+	current = read(t, b, conversation)
+	if testSessions(t, current)["second"] == nil {
+		t.Fatal("cleared retained producer")
+	}
+	delete(current, "retained_without_transcription_at")
+	write(t, b, conversation, current)
+	observed := 0
+	s.Config.ObserveSeal = func(context.Context, Observation) { observed++ }
+	for range 2 {
+		if got, err := s.ClearAndSeal(ctx, "owner", "capture", "second"); err != nil || got != Sealed {
+			t.Fatalf("lost reply: %s %v", got, err)
+		}
+	}
+	current = read(t, b, conversation)
+	if observed != 1 || current[closedField] != true || current[markerField] != nil || current[revisionField] != int64(2) || len(testSessions(t, current)) != 0 {
+		t.Fatal("seal replay changed custody or repeated observation")
+	}
+	begin(t, s, "third", false)
+	if _, err := s.Abandon(ctx, "owner", "capture", "third"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClearAndSeal(ctx, "owner", "capture", "third"); !errors.Is(err, ErrToken) {
+		t.Fatalf("abandoned token: %v", err)
+	}
+}

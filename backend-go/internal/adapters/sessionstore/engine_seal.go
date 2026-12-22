@@ -85,12 +85,45 @@ func registerReceipt(ctx context.Context, tx pgx.Tx, uid, handle string, details
 	return err
 }
 
+const sealedPageSQL = `SELECT content_id,handle,cancelled FROM session_external_receipts
+		WHERE uid=$1 AND epoch=$2 AND committed AND content_id>$3 ORDER BY content_id LIMIT $4`
+
 // SealedReceipts pages committed manifests after all acknowledged work has settled.
 func (s *Store) SealedReceipts(ctx context.Context, uid string, epoch int64, after string) ([]ExternalReceipt, error) {
-	rows, err := s.pool.Query(ctx, `SELECT content_id,handle,cancelled FROM session_external_receipts
-		WHERE uid=$1 AND epoch=$2 AND committed AND content_id>$3 ORDER BY content_id LIMIT $4`, uid, epoch, after, sealReceiptPageSize)
+	rows, err := s.pool.Query(ctx, sealedPageSQL, uid, epoch, after, sealReceiptPageSize)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[ExternalReceipt])
+}
+
+// finalReceipts proves exhaustion independently of the page length. The seal,
+// cursor membership, projection and successor probe share one SQL snapshot.
+func (s *Store) finalReceipts(ctx context.Context, uid string, epoch int64, after string) ([]ExternalReceipt, bool, error) {
+	var page []ExternalReceipt
+	var final bool
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, sealedPageSQL, uid, epoch, after, sealReceiptPageSize)
+		if err != nil {
+			return err
+		}
+		page, err = pgx.CollectRows(rows, pgx.RowToStructByPos[ExternalReceipt])
+		if err != nil {
+			return err
+		}
+		last := after
+		if len(page) > 0 {
+			last = page[len(page)-1].ContentID
+		}
+		var valid bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_engine_seals WHERE uid=$1 AND sealed_through >= $2)
+			AND ($3='' OR EXISTS (SELECT FROM session_external_receipts WHERE uid=$1 AND epoch=$2 AND committed AND content_id=$3)),
+			NOT EXISTS (SELECT FROM session_external_receipts WHERE uid=$1 AND epoch=$2 AND committed AND content_id>$4)`,
+			uid, epoch, after, last).Scan(&valid, &final)
+		if err == nil && (!valid || len(page) == 0 && !final) {
+			return ErrReceiptConflict
+		}
+		return err
+	})
+	return page, final, err
 }
