@@ -1822,6 +1822,7 @@ def _extract_memories_canonical(
     source_captured_at = getattr(conversation, "started_at", None) or getattr(conversation, "created_at", None)
     capture_candidates: List[Tuple[Memory, List[str], str, List[str], bool]] = []
     capture_decisions_by_memory_object: Dict[int, Tuple[str, bool]] = {}
+    support_by_memory_object: Dict[int, Optional[str]] = {}
     gate_user_name: Optional[str] = None
 
     # Relative dates in delayed external content must resolve against capture
@@ -2002,6 +2003,10 @@ def _extract_memories_canonical(
             )
             if speaker_role_projection(conversation.transcript_segments) is not None:
                 source_attribution = quote_source_attribution(evidence_quotes, conversation.transcript_segments)
+            # The speaker label stays authoritative; the model can only withdraw an owner-spoken claim.
+            if getattr(candidate, 'owner_voice', None) == 'not_owner' and source_attribution == 'user_spoken':
+                source_attribution = 'unknown'
+            support_by_memory_object[id(memory)] = getattr(candidate, 'support', None)
             memory.capture_context = MemoryCaptureContext(
                 source_type="conversation",
                 captured_at=source_captured_at,
@@ -2097,6 +2102,7 @@ def _extract_memories_canonical(
                 candidate_attribution,
                 candidate_subject_entity_id,
                 user_name=gate_user_name,
+                support=support_by_memory_object.get(id(memory)),
                 evidence_segments=(
                     _l1_quote_matched_segments(evidence_quotes, conversation.transcript_segments)
                     if has_candidate_subject

@@ -2,14 +2,14 @@ import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, List, Optional, Protocol, cast
+from typing import TYPE_CHECKING, Any, List, Literal, Optional, Protocol, cast
 
 from langchain_core.output_parsers import PydanticOutputParser
 from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from config.llm_spend import memory_l1_prompt_schema_trim_enabled
-from config.memory_l1_admission import memory_biography_guard_enabled
+from config.memory_l1_admission import memory_biography_guard_enabled, memory_l1_judgements_enabled
 from database.memory_non_active_routes import (
     NonActiveRoute,
     NonActiveRouteOutcome,
@@ -185,11 +185,35 @@ class _L1PromptBatch(BaseModel):
     )
 
 
-@lru_cache(maxsize=1)
-def _l1_format_instructions() -> str:
+class _JudgedItem(WorkingObservationArchiveItem):
+    """An L1 item with the extractor's own judgements. Lenient strings: an odd value must not void the batch."""
+
+    owner_voice: Optional[str] = None
+    support: Optional[str] = None
+
+
+class _JudgedBatch(BaseModel):
+    items: List[_JudgedItem] = Field(default_factory=list)
+
+
+class _L1JudgedPromptItem(_L1PromptItem):
+    owner_voice: Literal["owner", "not_owner", "unclear"]
+    support: Literal["asserted", "not_literal", "unclear"]
+
+
+class _L1JudgedPromptBatch(BaseModel):
+    items: List[_L1JudgedPromptItem] = Field(
+        default_factory=list,
+        description=f"At most {MAX_WORKING_OBSERVATION_ITEMS} distinct, highest-value observations.",
+    )
+
+
+@lru_cache(maxsize=2)
+def _l1_format_instructions(judged: bool = False) -> str:
     # Only generation uses the projection. Responses still use the original
     # WorkingObservationBatch parser, including older/full-shaped responses.
-    return PydanticOutputParser(pydantic_object=_L1PromptBatch).get_format_instructions()
+    model = _L1JudgedPromptBatch if judged else _L1PromptBatch
+    return PydanticOutputParser(pydantic_object=model).get_format_instructions()
 
 
 def _source_type_instructions(source_type: str, user_name: str, *, owner_neutral: bool = False) -> str:
@@ -245,15 +269,34 @@ def _source_type_instructions(source_type: str, user_name: str, *, owner_neutral
         )
 
 
+def _judgement_rules(who: str) -> str:
+    """How to fill ``owner_voice`` and ``support`` (``MEMORY_L1_JUDGEMENTS_ENABLED``)."""
+    return (
+        f"- JUDGE EACH ITEM from its quoted words in their context. `owner_voice`: did {who} personally say them "
+        f"(owner, not_owner, unclear)? An unmarked speaker is owner only when the conversation makes that plain. "
+        f"`support`: asserted only when the words, meant literally, establish this fact about whoever or whatever "
+        f"`about` names; what a speaker says of themselves is about that speaker. not_literal when they are not a "
+        f"statement of fact (a joke, supposition, wish, question, or an instruction about how something should be "
+        f"made). unclear when they are too broken to carry the fact or you cannot tell whose it is.\n"
+    )
+
+
 def _fidelity_rules(who: str) -> str:
     """Jokes, self-introductions, insurance and names (``MEMORY_BIOGRAPHY_GUARD_ENABLED``; '' when off)."""
     if not memory_biography_guard_enabled():
         return ''
-    return (
-        f"- NOT LITERAL: never store jokes, sarcasm, banter, role-play or hypotheticals as facts. Example: people joke "
-        f"about {who} pulling up in a rusty old sedan — extract nothing about owning or driving one.\n"
-        f"- SELF-INTRODUCTIONS BELONG TO THE SPEAKER: when another or an unidentified speaker says \"I went to Lakeside College\", "
-        f"\"I work at...\" or \"I'm from...\", that is never a fact about {who}.\n"
+    # With judgements on, the one rule in ``_judgement_rules`` covers jokes and self-introductions.
+    literal = (
+        ''
+        if memory_l1_judgements_enabled()
+        else (
+            f"- NOT LITERAL: never store jokes, sarcasm, banter, role-play or hypotheticals as facts. Example: people joke "
+            f"about {who} pulling up in a rusty old sedan — extract nothing about owning or driving one.\n"
+            f"- SELF-INTRODUCTIONS BELONG TO THE SPEAKER: when another or an unidentified speaker says \"I went to Lakeside College\", "
+            f"\"I work at...\" or \"I'm from...\", that is never a fact about {who}.\n"
+        )
+    )
+    return literal + (
         f"- COVERAGE AND BENEFITS: name the actual source. Credit-card, rental or employer coverage is not personal "
         f"insurance; if the source is unclear, omit it.\n"
         f"- NAMES: when a company, product or person sounds like an entry in Known spellings, write that spelling in "
@@ -341,6 +384,7 @@ def _build_l1_messages(
         f"- WHO IS WHO: the owner is only the segments the transcript marks as the owner. When the header says owner identity is untrusted, first-person statements are unattributed.\n"
         f"- BYSTANDER: if {who} said little or nothing, the slice contributes nothing about {who}.\n"
         f"- PARTICIPATING IS NOT A FACT: asking, debating, or expressing interest does not make a topic {who}'s work, job, or durable interest. Example: a guest introduces themselves as a marine biologist and {who} asks about funding — extract nothing about {who}.\n"
+        f"{_judgement_rules(who) if memory_l1_judgements_enabled() else ''}"
         f"{_fidelity_rules(who)}"
         f"- NAME WHOSE FACT: every item names its subject in about; omit subject-less facts.\n"
         f"- BASIS: decided only for a commitment or decision on tape by the owner; proposed for suggestions or plans without a decision; observed otherwise. Phrase accordingly; do not upgrade interest into a decision.\n"
@@ -483,13 +527,18 @@ def extract_l1_memory_archive_items_from_text(
         return []
 
     name = user_name or "the user"
-    parser = PydanticOutputParser(pydantic_object=WorkingObservationBatch)
+    judged = memory_l1_judgements_enabled()
+    parser = PydanticOutputParser(pydantic_object=_JudgedBatch if judged else WorkingObservationBatch)
     owner_neutral = False
     prompt_messages = _build_l1_messages(
         name,
         source_type,
         text,
-        _l1_format_instructions() if memory_l1_prompt_schema_trim_enabled() else parser.get_format_instructions(),
+        (
+            _l1_format_instructions(judged)
+            if judged or memory_l1_prompt_schema_trim_enabled()
+            else parser.get_format_instructions()
+        ),
         language_instruction=language_instruction,
         rejected_memory_examples=rejected_memory_examples,
         owner_neutral=owner_neutral,

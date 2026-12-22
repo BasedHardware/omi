@@ -76,6 +76,7 @@ class MemoryGateReason(StrEnum):
     SPEC = 'spec'
     UNCORROBORATED_IDENTITY = 'uncorroborated_identity'
     NON_OWNER_BIOGRAPHY = 'non_owner_biography'
+    UNSUPPORTED_EVIDENCE = 'unsupported_evidence'
     CLAIM_DUPLICATE = 'claim_duplicate'
     CLAIM_CONFLICT = 'claim_conflict'
     UNKNOWN = 'unknown'

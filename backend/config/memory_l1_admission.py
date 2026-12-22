@@ -34,11 +34,16 @@ property, company and personal insurance) heard in one segment that is not the
 owner's is dropped at any length. It also adds the joke, self-introduction and
 insurance rules to the L1 prompt, writes learned company and product spellings
 over misheard ones, and compares "last did X N years ago" claims.
+
+``MEMORY_L1_JUDGEMENTS_ENABLED`` (default off, offline evaluation) has the L1
+call judge each candidate (``owner_voice``, ``support``). The gate then drops
+what the model did not find asserted, and applies none of the English wording
+rules of the two guards above (claim dedupe is unchanged).
 """
 
 from __future__ import annotations
 
-from config.refactor_modes import default_on
+from config.refactor_modes import default_off, default_on
 
 COMPOSER_REUSE_ENV = 'EPISODE_COMPOSER_REUSE'
 
@@ -79,3 +84,11 @@ def memory_claim_dedupe_enabled() -> bool:
 def memory_biography_guard_enabled() -> bool:
     """Kill switch: owner evidence for biographical claims and the L1 fidelity rules. On unless explicitly false."""
     return default_on(MEMORY_BIOGRAPHY_GUARD_ENV)
+
+
+MEMORY_L1_JUDGEMENTS_ENV = 'MEMORY_L1_JUDGEMENTS_ENABLED'
+
+
+def memory_l1_judgements_enabled() -> bool:
+    """Opt-in: the extraction call's typed judgements replace the gate's wording rules. Off unless true."""
+    return default_off(MEMORY_L1_JUDGEMENTS_ENV)
