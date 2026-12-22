@@ -202,6 +202,27 @@ def inventory_limit_retry_delay(age_seconds: float) -> int:
     return _retry_delay(FAILURE_RETRY_STEPS, INVENTORY_LIMIT_RETRY_MAX_SECONDS, age_seconds)
 
 
+# SCA-6215: an operator releases recordings that hit the 4096-object admission limit (long all-day
+# captures) one reviewed batch at a time. A released row carries RECORD_INVENTORY_RELEASE_FIELD and
+# lists up to INVENTORY_RELEASE_MAX_COUNT objects, at most INVENTORY_RELEASE_CONCURRENCY at once per
+# drain pass (an inventory of that size holds tens of MB), at backlog priority. Contract:
+# docs/listen_pusher_pipeline/changes/2026-12-22-inventory-limit-release.md.
+INVENTORY_LIMIT_MARK_FIELD = 'record_inventory_limited_at'
+RECORD_INVENTORY_RELEASE_FIELD = 'record_inventory_release'
+INVENTORY_ADMISSION_MAX_COUNT = 4096
+INVENTORY_RELEASE_MAX_COUNT = 16384
+INVENTORY_RELEASE_CONCURRENCY = 2
+
+
+def inventory_release_enabled() -> bool:
+    """Kill switch: RECORD_INVENTORY_RELEASE=false/0/off/no ignores every release marker (rows list at 4096 again)."""
+    return default_on('RECORD_INVENTORY_RELEASE')
+
+
+def inventory_released(pending) -> bool:
+    return isinstance(pending.get(RECORD_INVENTORY_RELEASE_FIELD), dict) and inventory_release_enabled()
+
+
 def record_drain_idle_without_progress_enabled() -> bool:
     """A full page that admitted nothing keeps the idle wait instead of rescanning at once.
 
