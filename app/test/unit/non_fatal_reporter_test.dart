@@ -36,7 +36,7 @@ void main() {
     expect((writes.first as http.ClientException).uri, isNull);
     expect(writes[1], same(stack));
     expect(writes[2], isFalse);
-    expect(keys, {'method': 'POST', 'url': 'https://example.org/v2/sync-local-files'});
+    expect(keys, {'method': 'POST'});
     expect(original.uri, uri);
   });
 
