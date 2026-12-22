@@ -107,7 +107,16 @@ const (
 	freshKey   = "fresh:"
 	meteredKey = "metered:"
 	// receiptKeys matches the receipt rows, which no reservation sum counts.
-	receiptKeys = "^(speech|fresh|metered):"
+	receiptKeys = "^(speech|fresh|metered|claim|claimat):"
+	// claimKey and claimAtKey keep the owner's latest signed decision for a month:
+	// the seconds it allowed and when it was signed. Not a reservation.
+	claimKey   = "claim:"
+	claimAtKey = "claimat:"
+	// claimTTL is how long the latest decision stands in for the edge. Python's own
+	// use since it is unknown, so past this nothing is released on its word.
+	claimTTL = 15 * time.Minute
+	// fundedSeconds stands for "no limit" in a stored claim.
+	fundedSeconds = 1e12
 )
 
 // settleReservedSQL gives back what a settled chunk reserved above what it used:
@@ -174,6 +183,43 @@ func claimLeft(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (floa
 	return max(0, float64(plan.Claim.Seconds)-spent), err
 }
 
+// recordClaim keeps the decision an admission was made under, under the tenant lock.
+func recordClaim(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) error {
+	period, seconds := plan.claimPeriod(), fundedSeconds
+	if plan.metered() {
+		seconds = float64(plan.Claim.Seconds)
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO owner_usage(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ VALUES ($1,$2,$4,'none',$5),($1,$3,$4,'none',$6)
+ ON CONFLICT(uid,request_key) DO UPDATE SET seconds=excluded.seconds`,
+		uid, claimKey+period, claimAtKey+period, period, seconds, float64(plan.Now.Unix()))
+	return err
+}
+
+// ownerLeft is what the owner may still have processed this month, for every
+// caller that has no upload in hand (the Process choice and the subscription
+// view): the latest signed decision, minus everything Go has reserved this month
+// since Python resolved it. Seconds Go settled and published are in the signed
+// number and in the reservations alike, so they come off once. Unknown when no
+// decision is current: Python's own use since then cannot be seen, so the caller
+// must not release or report from Go's reservations alone.
+func ownerLeft(ctx context.Context, tx database, uid string, plan AudioPlan) (left float64, known bool, err error) {
+	var allowed, at, spent float64
+	err = tx.QueryRow(ctx, `SELECT
+ COALESCE(max(seconds) FILTER (WHERE request_key=$2),-1),
+ COALESCE(max(seconds) FILTER (WHERE request_key=$3),0),
+ COALESCE(sum(seconds) FILTER (WHERE request_key !~ $4),0)
+ FROM session_audio_reservations WHERE uid=$1 AND period=$5`,
+		uid, claimKey+plan.period(), claimAtKey+plan.period(), receiptKeys, plan.period()).Scan(&allowed, &at, &spent)
+	if err != nil || allowed < 0 || at < float64(plan.Now.Add(-claimTTL).Unix()) {
+		return 0, false, err
+	}
+	return max(0, allowed-spent), true, nil
+}
+
 // The tenant lock protects the balance check and receipt in the same transaction.
 func reserve(ctx context.Context, tx pgx.Tx, uid, request, period, state string, seconds float64) error {
 	if _, err := tx.Exec(ctx, "INSERT INTO owner_usage(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid); err != nil {
@@ -215,8 +261,12 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 		var err error
 		switch {
 		case plan.funded():
+			err = recordClaim(ctx, tx, uid, *plan)
 		case plan.metered():
 			remaining, err = claimLeft(ctx, tx, uid, *plan)
+			if err == nil {
+				err = recordClaim(ctx, tx, uid, *plan)
+			}
 			// Python admits a whole upload when anything is left and charges what it
 			// transcribes, so a clip that crosses the limit is admitted with the
 			// rest of its upload, and nothing is admitted once nothing is left.
@@ -312,7 +362,19 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		if !errors.Is(prior, pgx.ErrNoRows) {
 			return prior
 		}
-		remaining, err := available(ctx, tx, uid, plan, false)
+		var remaining float64
+		var err error
+		if plan.NewFree {
+			remaining, err = available(ctx, tx, uid, plan, false)
+		} else if !plan.paid() {
+			var known bool
+			if remaining, known, err = ownerLeft(ctx, tx, uid, plan); err == nil && !known {
+				// No current decision: keep the audio held, record nothing, so a retry
+				// with the same key is judged afresh once the edge has spoken.
+				out.State = "waiting_choice"
+				return nil
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -347,4 +409,11 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 	}
 	out.Exhausted = out.State == "capped"
 	return out, done, err
+}
+
+// ownerLeftIntro is the introductory allowance's own balance, for an owner the
+// account grants it explicitly (`NewFree`). It is Go's number by design.
+func ownerLeftIntro(ctx context.Context, tx database, uid string, plan AudioPlan) (float64, bool, error) {
+	left, err := available(ctx, tx, uid, plan, false)
+	return left, true, err
 }

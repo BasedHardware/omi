@@ -263,3 +263,114 @@ func TestSupportCreditSpentAcrossBothEnginesNeverPassesTheGrant(t *testing.T) {
 		t.Fatalf("Go admitted %v of a 180 second remainder, want two 100 second uploads", got)
 	}
 }
+
+func processFor(t *testing.T, s *Store, uid, key string, now time.Time) (string, float64) {
+	t.Helper()
+	var state string
+	var seconds float64
+	err := s.queue.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+		out, done, err := s.processHeld(t.Context(), sc.Admitting(), key, AudioPlan{Now: now}, releaseMode{})
+		state, seconds = out.State, done.Seconds
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state, seconds
+}
+
+func leftFor(t *testing.T, s *Store, uid string, now time.Time) (float64, bool) {
+	t.Helper()
+	left, known, err := ownerLeft(t.Context(), s.pool, uid, AudioPlan{Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return left, known
+}
+
+// One function decides what is left for admission, the Process choice and the
+// subscription view: the latest signed decision minus what Go reserved.
+func TestProcessAndTheSubscriptionViewUseTheSignedDecision(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"heavy": {}})
+	admitClaimed(t, s, "heavy", 1000, 600, nil) // held: no decision
+	if state, _ := processFor(t, s, "heavy", "k0", claimNow); state != "waiting_choice" {
+		t.Fatalf("with no decision Process answered %q, want waiting_choice", state)
+	}
+	if got := reservedSeconds(t, s, "heavy", "k0"); got != 0 {
+		t.Fatalf("a refused Process wrote a receipt: %v", got)
+	}
+	// Python used nearly all the month: the edge allows 50 seconds. A 600 s clip stays held.
+	admitClaimed(t, s, "heavy", 5000, 20, metered(50))
+	if left, known := leftFor(t, s, "heavy", claimNow); !known || left != 30 {
+		t.Fatalf("left = %v, %v; want 30", left, known)
+	}
+	if state, seconds := processFor(t, s, "heavy", "k1", claimNow); state != "capped" || seconds != 0 {
+		t.Fatalf("Process released %v (%s) against 30 seconds left", seconds, state)
+	}
+	// A short held clip fits and what it takes comes off the same number.
+	admitClaimed(t, s, "heavy", 9000, 1, nil)
+	if state, seconds := processFor(t, s, "heavy", "k2", claimNow); state != "processing" || seconds != 1 {
+		t.Fatalf("Process = %s %v", state, seconds)
+	}
+	if left, _ := leftFor(t, s, "heavy", claimNow); left != 29 {
+		t.Fatalf("left after Process = %v, want 29", left)
+	}
+}
+
+// Publishing on or off, the same seconds are taken off once: the signed number
+// already holds what Go settled and published, and so do the reservations.
+func TestWhatIsLeftIsTheSameWithPublishingOnAndOff(t *testing.T) {
+	for name, signed := range map[string]int64{"off": 100, "on": 160} { // on: 60 published seconds added back
+		t.Run(name, func(t *testing.T) {
+			s := claimStore(t, map[string]map[string]any{"o": {}})
+			admitClaimed(t, s, "o", 1000, 60, metered(100)) // Go admitted 60 earlier; its settled seconds may be published since
+			admitClaimed(t, s, "o", 2000, 1, metered(signed)) // the next decision: on, it adds those 60 back
+			left, known := leftFor(t, s, "o", claimNow)
+			want := float64(signed) - 61
+			if !known || left != want {
+				t.Fatalf("left = %v, %v; want %v", left, known, want)
+			}
+		})
+	}
+}
+
+func TestADecisionDoesNotCarryIntoTheNextMonthOrOutliveItsAge(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"o": {}})
+	admitClaimed(t, s, "o", 1000, 10, metered(100))
+	if _, known := leftFor(t, s, "o", claimNow.Add(claimTTL+time.Minute)); known {
+		t.Fatal("an old decision still stands")
+	}
+	if _, known := leftFor(t, s, "o", claimNow.AddDate(0, 1, 0)); known {
+		t.Fatal("last month's decision stands in a new month")
+	}
+	if state, _ := processFor(t, s, "o", "later", claimNow.Add(time.Hour)); state != "waiting_choice" {
+		t.Fatalf("state = %s", state)
+	}
+}
+
+// Admission and Process under the same tenant lock never pass the signed number.
+func TestConcurrentAdmissionAndProcessNeverPassTheSignedDecision(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"o": {}})
+	for i := range 4 {
+		admitClaimed(t, s, "o", float64(100000+1000*i), 100, nil) // held, one hundred seconds each
+	}
+	admitClaimed(t, s, "o", 1, 1, metered(600))
+	var g sync.WaitGroup
+	for i := range 8 {
+		g.Go(func() {
+			if err := tryAdmitClaimed(t, s, "o", float64(1000*(i+1)), 100, metered(600)); err != nil {
+				t.Error(err)
+			}
+			processFor(t, s, "o", "p"+string(rune('a'+i)), claimNow)
+		})
+	}
+	g.Wait()
+	var used float64
+	if err := s.pool.QueryRow(t.Context(), `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
+ WHERE uid='o' AND request_key !~ $1`, receiptKeys).Scan(&used); err != nil {
+		t.Fatal(err)
+	}
+	if used > 701 { // the opening second, and an upload that began with time left may cross by its own length
+		t.Fatalf("reserved %v against a signed 600", used)
+	}
+}
