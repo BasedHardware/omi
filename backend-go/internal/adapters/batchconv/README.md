@@ -11,6 +11,14 @@ processing placeholder.
 fence and measured operations. `TestSessionLiveReplaceKeepsTextAndSpeakerEdits`
 verifies replacement against an edited live row on the emulator.
 
+For a new external upload, both the explicit conversation and the device
+lookup must pass `rules.BatchTargetContains`. A native batch recording has a
+fixed start and a fixed end once closed. An out-of-bounds session gets its
+own processing placeholder with the full range. `TestSessionNativeBounds`
+and `TestSessionNativeAssignment` cover selection, publication and replay.
+This check runs at initialization. A later chunk joining an already bound
+SQL session bypasses selection.
+
 ## Provisional-record replacement
 
 `ReplaceRecord` is an additive mode for the native-record lane. Session and

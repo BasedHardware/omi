@@ -203,7 +203,7 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 		},
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
 		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
-			"data_protection_level", sessionBinding}}
+			"record_lane_owner", "record_audio_closed", "data_protection_level", sessionBinding}}
 	matches, err := s.scan(tx, path, user, overlap)
 	if err != nil || len(matches) != 1 || !liveOverlap(matches[0].Fields, row) {
 		return "", nil, err
@@ -215,9 +215,13 @@ func liveOverlap(doc map[string]any, row session.Session) bool {
 	if truthy(doc["deleted"]) || truthy(doc["uses_custom_stt"]) || truthy(doc[sessionBinding]) {
 		return false
 	}
+	from, to := partTime(row.CaptureStart), partTime(row.CaptureEnd)
+	if kind, _ := row.Kind.Normalize(); kind == session.ExternalUpload &&
+		!rules.BatchTargetContains(doc, rules.AssignmentRow{"started_at": from, "finished_at": to}) {
+		return false
+	}
 	start, finish := value[time.Time](doc, "started_at"), value[time.Time](doc, "finished_at")
-	return !start.IsZero() && !start.After(partTime(row.CaptureEnd)) &&
-		(finish.IsZero() || !finish.Before(partTime(row.CaptureStart)))
+	return !start.IsZero() && !start.After(to) && (finish.IsZero() || !finish.Before(from))
 }
 
 func relativeConversation(path string) string {
