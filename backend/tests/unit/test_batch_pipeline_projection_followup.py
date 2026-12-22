@@ -865,6 +865,39 @@ async def test_deleted_bridge_keeps_existing_supersession_contract(followup, mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('refusal', ['bridge_superseded', 'enrichment_fence'])
+@pytest.mark.parametrize('deleted', [True, False])
+async def test_followup_settles_a_deleted_output_like_the_synchronous_path(followup, monkeypatch, refusal, deleted):
+    """A user-deleted conversation never gets a bridge or notes: without settlement the row retries forever."""
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from utils.sync import bridge
+    from utils.sync.assignment_errors import SyncAssignmentSuperseded
+
+    f = followup
+    if refusal == 'bridge_superseded':
+        failure = SyncAssignmentSuperseded('private fixture reason')
+        monkeypatch.setattr(bridge, 'finish_sync_bridges', Mock(side_effect=failure))
+    else:
+        f.projector.store.mark_enrichment.side_effect = BatchPrivacyBlocked('conversation_deleted')
+
+    def settle(segment, binding, now, receipt, **_):
+        if deleted:  # The deletion marker is the store's own test.
+            receipt.update(state='ready', conversation_id=None, enrichment_required=False)
+
+    f.projector.store.settle_deleted_output = Mock(side_effect=settle)
+
+    outcome = await f.runner.run('head')
+
+    assert f.projector.store.settle_deleted_output.call_args.args[0] == 'head'
+    if deleted:
+        assert outcome == 'completed'
+        f.projector.complete_content.assert_called_once()
+    else:
+        assert outcome == ('retry' if refusal == 'bridge_superseded' else 'blocked')
+        f.projector.complete_content.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_slow_followup_keeps_unlaunched_page_before_advancing(followup, monkeypatch):
     f = followup
     monkeypatch.setattr(projection_followup, 'MAX_FOLLOWUPS', 1)
