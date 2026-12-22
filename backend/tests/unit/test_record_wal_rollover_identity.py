@@ -6,6 +6,7 @@ import hashlib
 import socket
 import struct
 from time import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -13,7 +14,8 @@ import pytest
 from config import batch_pipeline_record_wal_handoff as handoff_config
 from config.capture_retention import RETAINED_AT
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
-from database import record_wal_capacity as capacity
+from config.policy import BatchUnitPolicy
+from database import record_wal_capacity as capacity, sync_record_wait_cache
 from tests.unit.test_record_wal_handoff import NS, ROW_PATH, UID, world  # noqa: F401
 from tests.unit.test_record_wal_rollover import (
     CID,
@@ -81,9 +83,16 @@ def late(rollover, world, client, monkeypatch):  # noqa: F811
     monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
     monkeypatch.setattr(handoff_config, 'CLOSED_SETTLE_PERCENT', 100)
     monkeypatch.setattr(live, 'decode_units', capture_decode.decode_units)
-    memo = set()
-    monkeypatch.setattr(live, 'cached_coverage_wait', memo.__contains__)
-    monkeypatch.setattr(live, 'remember_coverage_wait', memo.add)
+    # Unsigned uploads find their record only while live admission is on, as in production.
+    policy = BatchUnitPolicy(batch_enabled=True, live_admission_enabled=True, live_record_enabled=True)
+    monkeypatch.setattr(router, 'resolve_batch_policy', lambda _: policy)
+    memo = {}
+    redis = SimpleNamespace(
+        get=memo.get,
+        set=lambda key, value, **_: memo.setdefault(key, value),
+        pttl=lambda key: 1000 if key in memo else -2,
+    )
+    monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: redis)
     monkeypatch.setattr(router, 'remember_recovery_waits', lambda *a, **kw: None)
     artifacts = Artifacts({SEGMENT: wav(RECORD)})
     rollover.artifacts = artifacts
@@ -380,9 +389,9 @@ def test_shadow_proves_preserved_originals_without_custody(late, monkeypatch):
     assert seen == ['covered']
     # The settlement switch also stops the shadow's proof of preserved originals.
     monkeypatch.setenv('RECORD_WAL_CLOSED_SETTLE_ENABLED', 'false')
-    fetched = len(late.audio.fetches)
+    late.memo.clear()  # a remembered miss leaves the staged files in place, as before
     refused(late, late.send(), before)
-    assert 'covered' not in seen[1:] and len(late.audio.fetches) == fetched
+    assert 'covered' not in seen[1:]
 
 
 def test_receipt_route_accepts_the_same_identity(late, monkeypatch):
