@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -55,6 +56,8 @@ func TestHiddenLiveTextWaitsForAnyDeletion(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, _ := openDeviceUpload(t)
 			ctx := t.Context()
+			// The fixture's clock is years behind Postgres, which stamps the audio.
+			f.runtime.writer.Clock = clock.System{}
 			f.closeEmpty(true)
 			if _, err := f.pool.Exec(ctx, "UPDATE session_chunks SET received_at=received_at-make_interval(days=>$1)", tc.days); err != nil {
 				t.Fatal(err)
