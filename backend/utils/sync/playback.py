@@ -13,7 +13,6 @@ from pydub import AudioSegment
 
 from config.repeat_work import playback_on_demand
 from config.pusher_record import close_fast_path_enabled
-from config.sync_playback_audio_files import read_derive_enabled
 from utils.other.gcs_read_reuse import ReadMemo
 from utils.other.playback_identity import resolve_sources, validate_sources
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
@@ -454,34 +453,6 @@ def get_audio_signed_urls(
     audio_files: list[dict[str, Any]],
     conversation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    if not audio_files:
-        from utils.sync.playback_metadata import derivable, refresh_on_open
-
-        if conversation and (
-            derivable(conversation)
-            if read_derive_enabled()
-            else not _has_recording_pieces(conversation)
-            and close_fast_path_enabled()
-            and conversation.get('record_lane_owner') in {'batch_live_v1', 'batch_sync_v1'}
-        ):
-            from concurrent.futures import TimeoutError
-
-            try:
-                repaired = refresh_on_open(uid, conversation_id)
-            except TimeoutError as pending:
-                from utils.observability.fallback import record_fallback
-
-                record_fallback(
-                    component='audio_merge',
-                    from_mode='playback_metadata',
-                    to_mode='pending',
-                    reason=getattr(pending, 'reason', 'timeout'),
-                    outcome='degraded',
-                )
-                return {'audio_files': [], 'poll_after_ms': 5000}
-            conversation = {**conversation, **repaired}
-            audio_files = repaired.get('audio_files') or []
-
     if _has_recording_pieces(conversation) or any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import playback_snapshot
         from database import conversations as conversations_db
@@ -504,7 +475,31 @@ def get_audio_signed_urls(
             'poll_after_ms': AUDIO_URLS_POLL_AFTER_MS if entry['status'] == 'pending' else None,
         }
     if not audio_files:
-        return {"audio_files": []}
+        if (
+            close_fast_path_enabled()
+            and conversation
+            and conversation.get('record_lane_owner') in {'batch_live_v1', 'batch_sync_v1'}
+        ):
+            from concurrent.futures import TimeoutError
+            from utils.sync.playback_metadata import refresh_on_open
+
+            try:
+                repaired = refresh_on_open(uid, conversation_id)
+            except TimeoutError as pending:
+                from utils.observability.fallback import record_fallback
+
+                record_fallback(
+                    component='audio_merge',
+                    from_mode='playback_metadata',
+                    to_mode='pending',
+                    reason=getattr(pending, 'reason', 'timeout'),
+                    outcome='degraded',
+                )
+                return {'audio_files': [], 'poll_after_ms': 5000}
+            conversation = {**conversation, **repaired}
+            audio_files = repaired.get('audio_files') or []
+        if not audio_files:
+            return {"audio_files": []}
 
     if is_audio_merge_dispatch_enabled():
         return _get_audio_urls_via_artifacts(uid, conversation_id, audio_files, conversation)

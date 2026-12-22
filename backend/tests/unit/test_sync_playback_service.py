@@ -429,7 +429,6 @@ def test_all_close_switches_off_preserves_empty_playback_without_new_io(monkeypa
         'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED',
         'PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED',
         'PUSHER_RECORD_SEAL_WAKE_ENABLED',
-        'PLAYBACK_INDEX_READ_DERIVE',
     ):
         monkeypatch.setenv(key, 'false')
     read = MagicMock(side_effect=AssertionError('rollback must not read metadata debt'))

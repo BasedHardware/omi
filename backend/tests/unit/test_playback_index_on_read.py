@@ -1,6 +1,8 @@
 """A conversation with stored audio gets its player when it is read, with no repair marker (SCA-6569)."""
 
 from copy import deepcopy
+import logging
+from random import Random
 from unittest.mock import MagicMock
 
 import pytest
@@ -10,7 +12,7 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import record_projection_rebuild as repair
 from utils.other import storage
-from utils.sync import playback, playback_metadata
+from utils.sync import playback_metadata
 
 ROW = ('users', 'u', 'conversations', 'c')
 RECORDING = ('users', 'u', 'conversations', 'rec')
@@ -53,7 +55,11 @@ def world(monkeypatch):
 
 
 def _open(client):
-    return playback_metadata.with_index('u', {**client.rows.get(ROW, {}), 'id': 'c'})
+    """One detail read: the row it answers with is the one before the background derive."""
+    future = playback_metadata.index_in_background('u', {**client.rows.get(ROW, {}), 'id': 'c'})
+    if future is not None:
+        future.result(timeout=5)
+    return client.rows.get(ROW, {})
 
 
 def test_open_indexes_stored_audio_without_marker_or_batch_lane(world):
@@ -140,27 +146,25 @@ def test_erased_but_indexed_recording_still_wakes_its_card(world):
     assert wakes == ['rec']
 
 
-def test_every_claimed_recording_is_indexed(world):
-    client, _, wakes = world
-    ids = [f'rec{number}' for number in range(5)]
+def test_each_open_is_bounded_and_later_opens_finish_the_rest(world, monkeypatch, caplog):
+    client, listed, wakes = world
+    ids = [f'rec{number}' for number in range(20)]
     client.rows[ROW]['v3_recording_ids'] = ids
     for rid in ids:
         client.rows[('users', 'u', 'conversations', rid)] = {'audio_files': [], 'recording': True}
+    monkeypatch.setattr(playback_metadata.random, 'sample', Random(1).sample)
+    caplog.set_level(logging.INFO, logger=playback_metadata.__name__)
 
     _open(client)
+    assert listed.call_count == playback_metadata.MAX_TARGETS_PER_OPEN
+    assert 'remaining=12' in caplog.text
 
-    assert wakes == ids
+    for _ in range(20):
+        monkeypatch.setattr(playback_metadata, '_coordinator', playback_metadata.DemandCoordinator())
+        _open(client)
 
-
-def test_urls_read_of_an_empty_card_indexes_its_recording(world, monkeypatch):
-    client, _, wakes = world
-    client.rows[ROW].update(v3_recording_ids=['rec'], recording_pieces=[])
-    client.rows[RECORDING] = {'audio_files': [], 'recording': True, 'status': 'completed'}
-
-    response = playback.get_audio_signed_urls('u', 'c', [], conversation={**client.rows[ROW], 'id': 'c'})
-
-    assert response == {'audio_files': [], 'poll_after_ms': 5000}
-    assert wakes == ['rec']
+    assert set(wakes) == set(ids)
+    assert listed.call_count == len(ids)  # an indexed recording is never listed again
 
 
 def test_empty_storage_is_listed_once_across_reopens(world):

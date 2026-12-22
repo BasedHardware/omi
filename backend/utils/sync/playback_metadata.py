@@ -4,6 +4,7 @@ from collections import OrderedDict, deque
 from concurrent.futures import Future, TimeoutError
 from dataclasses import dataclass
 import logging
+import random
 import threading
 import time
 
@@ -22,7 +23,7 @@ MAX_PROCESS_ATTEMPTS = 32
 COOLDOWN_SECONDS = 30.0
 EMPTY_COOLDOWN_SECONDS = 900.0  # nothing stored: do not relist on every reopen
 MAX_HISTORY = 1024
-DETAIL_TIMEOUT_SECONDS = 3.0
+MAX_TARGETS_PER_OPEN = 8  # a card claims up to 175 recordings; later opens sample the rest
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +120,7 @@ def _derive(uid: str, cid: str):
 
     Listing, privacy checks and the compare-and-swap are cold repair's ``rebuild``.
     """
-    from database import conversations
+    from database import conversations, record_projection_rebuild as jobs
     from utils.batch_pipeline.record_projection_rebuild import _wake_v3, rebuild
 
     row = conversations.get_conversation_raw_snapshot(
@@ -133,17 +134,32 @@ def _derive(uid: str, cid: str):
     if any(row.get(field) for field in ('is_locked', *ERASED_AUDIO_FIELDS)):
         return None
     recordings = [rid for rid in row.get('v3_recording_ids') or () if rid != cid]
+    targets = recordings or [cid]
+    batch = random.sample(targets, min(len(targets), MAX_TARGETS_PER_OPEN))
     results = []
-    for target in recordings or [cid]:
-        result = rebuild(uid, target, hold_erased=True)
+    for target in batch:
+        indexed = recordings and conversations.get_conversation_raw_snapshot(
+            uid, target, field_paths=['audio_files'], timeout=1
+        )
+        if indexed and indexed.get('audio_files'):
+            # Nothing to list: the card only lacks the planner's pieces.
+            result = 'wake_pending' if jobs.preflight_projection(uid, target) else None
+        else:
+            result = rebuild(uid, target, hold_erased=True)
         # The planner hands a recording's new index to its cards.
         if result in (True, 'wake_pending') and (recordings or row.get('recording')):
             _wake_v3(uid, target)
-        logger.info('event=playback_index_on_read result=%s card=%s', result, bool(recordings))
         results.append(result)
+    remaining = len(targets) - len(batch)
+    logger.info(
+        'event=playback_index_on_read card=%s results=%s remaining=%d',
+        bool(recordings),
+        [str(result) for result in results],
+        remaining,
+    )
     if not recordings:
         return results[0]
-    return 'no_objects' if all(result == 'no_objects' for result in results) else None
+    return 'no_objects' if not remaining and all(result == 'no_objects' for result in results) else None
 
 
 def _refresh(uid: str, cid: str):
@@ -207,22 +223,21 @@ def _refresh_safely(uid: str, cid: str):
         raise HTTPException(503, 'Playback metadata repair is unavailable') from None
 
 
-def with_index(uid: str, conversation: dict, *, timeout: float | None = None) -> dict:
-    """The row with its player derived if it had none. A read never fails for this."""
+def index_in_background(uid: str, conversation: dict) -> Future | None:
+    """Start indexing a row that has no player, for its next read. No read waits or fails for this."""
     if not read_derive_enabled() or not derivable(conversation):
-        return conversation
+        return None
     try:
-        row = refresh_on_open(uid, conversation['id'], timeout=timeout)
+        return _coordinator.get(uid, conversation['id'])
     except (TimeoutError, HTTPException):
-        return conversation
-    return {**conversation, 'audio_files': row.get('audio_files') or []}
+        return None
 
 
-def refresh_on_open(uid: str, cid: str, *, timeout: float | None = None):
+def refresh_on_open(uid: str, cid: str):
     """Request budget bounds the wait; two workers/zero queue bound late work."""
     future = _coordinator.get(uid, cid)
     try:
-        result = future.result(timeout=OPEN_TIMEOUT_SECONDS if timeout is None else timeout)
+        result = future.result(timeout=OPEN_TIMEOUT_SECONDS)
         if isinstance(result, _PendingMetadata):
             raise MetadataPending(result.reason)
         return result

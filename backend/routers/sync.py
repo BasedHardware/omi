@@ -48,7 +48,7 @@ from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
-from utils.sync import designed_refusal, playback_metadata
+from utils.sync import designed_refusal
 from utils.batch_pipeline import go_session_intake
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
@@ -611,7 +611,6 @@ def precache_conversation_audio_endpoint(
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
-    conversation = playback_metadata.with_index(uid, conversation, timeout=playback_metadata.DETAIL_TIMEOUT_SECONDS)
     return sync_playback.precache_audio_files(
         uid,
         conversation_id,

@@ -1968,8 +1968,7 @@ def get_conversation_by_id(
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
     if may_enrich:
-        # The released player only asks for audio URLs when this response already lists audio.
-        conversation = playback_metadata.with_index(uid, conversation, timeout=playback_metadata.DETAIL_TIMEOUT_SECONDS)
+        playback_metadata.index_in_background(uid, conversation)  # the player shows on the next open
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)
     if conversation.get('v3_unopened') and not polling and v3_unopened.opened_by(request):
