@@ -5,7 +5,7 @@ boundaries; contention between threads is real emulator contention.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import os
 from uuid import uuid4
 
@@ -90,6 +90,18 @@ def test_create_renew_and_event_recover_with_single_effect(world, monkeypatch, m
     assert event['accepted'] is True
     assert event['lifecycle_sequence'] == 1
     assert _stored(client, uid)['lifecycle_sequence'] == 1
+
+
+def test_retried_renewal_grants_the_full_lease_from_the_retry(world, monkeypatch):
+    db, client, uid = world
+    db.create_or_get_recording_session(uid, 'rec', 'conversation', firestore_client=client)
+    retried_at = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    clock = iter([retried_at - timedelta(seconds=270), retried_at])
+    monkeypatch.setattr(db, '_now', lambda: next(clock))
+    _inject(monkeypatch, '_commit', InvalidArgument(_EXPIRED))
+
+    assert db.renew_recording_session_lease(uid, 'rec', 'conversation', firestore_client=client) is True
+    assert _stored(client, uid)['lease_expires_at'] == retried_at + db.RECORDING_SESSION_LEASE_DURATION
 
 
 def test_fence_mismatch_refuses_without_retry(world, monkeypatch):

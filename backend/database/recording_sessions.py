@@ -106,10 +106,10 @@ def _create_or_get_recording_session_txn(
     uid: str,
     recording_session_id: str,
     proposed_conversation_id: str,
-    now: datetime,
     include_conversation_snapshot: bool,
     live_producer: LiveProducer | None = None,
 ) -> dict[str, Any]:
+    now = _now()
     snapshot = session_ref.get(transaction=transaction)
     session_exists = bool(getattr(snapshot, 'exists', False))
     if session_exists:
@@ -201,7 +201,6 @@ def create_or_get_recording_session(
         uid,
         recording_session_id,
         proposed_conversation_id,
-        _now(),
         include_conversation_snapshot,
         live_producer,
     )
@@ -213,7 +212,6 @@ def _renew_recording_session_lease_txn(
     uid: str,
     recording_session_id: str,
     conversation_id: str,
-    now: datetime,
     live_producer: LiveProducer | None = None,
 ) -> bool:
     snapshot = session_ref.get(transaction=transaction)
@@ -233,6 +231,7 @@ def _renew_recording_session_lease_txn(
             return False
     elif not live_producer.bound(current) or current.get(TOKEN) != live_producer.token:
         return False
+    now = _now()
     transaction.update(
         session_ref,
         {'lease_expires_at': now + RECORDING_SESSION_LEASE_DURATION, 'updated_at': now},
@@ -259,7 +258,6 @@ def renew_recording_session_lease(
         uid,
         recording_session_id,
         conversation_id,
-        _now(),
         live_producer,
     )
 
@@ -426,7 +424,6 @@ def _record_lifecycle_event_txn(
     recording_session_id: str,
     conversation_id: str,
     phase: RecordingPhase,
-    now: datetime,
 ) -> RecordingSessionEvent:
     snapshot = session_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
@@ -488,7 +485,7 @@ def _record_lifecycle_event_txn(
     next_sequence = sequence + 1
     transaction.update(
         session_ref,
-        {'lifecycle_phase': phase, 'lifecycle_sequence': next_sequence, 'updated_at': now},
+        {'lifecycle_phase': phase, 'lifecycle_sequence': next_sequence, 'updated_at': _now()},
     )
     return {
         'recording_session_id': recording_session_id,
@@ -520,5 +517,4 @@ def record_lifecycle_event(
         recording_session_id,
         conversation_id,
         phase,
-        _now(),
     )
