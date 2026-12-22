@@ -788,7 +788,7 @@ Future<http.Response?> makeApiCall({
     Logger.debug('Authenticated HTTP request blocked before send: ${e.result.runtimeType}');
     return null;
   } catch (e, stackTrace) {
-    Logger.debug('HTTP request failed: $e, $stackTrace');
+    Logger.debug('HTTP request failed: ${e.runtimeType}, $stackTrace');
     if (!isTransientNetworkError(e)) {
       PlatformManager.instance.crashReporter
           .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
@@ -1000,7 +1000,7 @@ Future<http.Response> makeMultipartApiCall({
     Logger.debug('Authenticated multipart request blocked before send: ${e.result.runtimeType}');
     return http.Response('', 401, reasonPhrase: 'Authentication unavailable');
   } catch (e, stackTrace) {
-    Logger.debug('Multipart HTTP request failed: $e, $stackTrace');
+    Logger.debug('Multipart HTTP request failed: ${e.runtimeType}, $stackTrace');
     if (!isTransientNetworkError(e)) {
       PlatformManager.instance.crashReporter
           .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
@@ -1075,7 +1075,7 @@ Future<http.Response> makeMultipartApiCallUnpooled({
     Logger.debug('Authenticated unpooled multipart request blocked before send: ${e.result.runtimeType}');
     return http.Response('', 401, reasonPhrase: 'Authentication unavailable');
   } catch (e, stackTrace) {
-    Logger.debug('Unpooled multipart HTTP request failed: $e, $stackTrace');
+    Logger.debug('Unpooled multipart HTTP request failed: ${e.runtimeType}, $stackTrace');
     if (!isTransientNetworkError(e)) {
       PlatformManager.instance.crashReporter
           .reportCrash(e, stackTrace, userAttributes: {'url': redactCapabilityUrl(url), 'method': method});
@@ -1408,15 +1408,13 @@ dynamic extractContentFromResponse(
     }
     return data['choices'][0]['message']['content'];
   } else {
-    var errorBody = response?.body;
-    Logger.debug('Error fetching data: ${response?.statusCode} Body: $errorBody');
+    Logger.debug('Error fetching data: ${response?.statusCode}');
     PlatformManager.instance.crashReporter.reportCrash(
       Exception('Error fetching data: ${response?.statusCode}'),
       StackTrace.current,
       userAttributes: {
         'response_null': (response == null).toString(),
         'response_status_code': response?.statusCode.toString() ?? '',
-        'response_body': errorBody ?? '',
         'is_embedding': isEmbedding.toString(),
         'is_function_calling': isFunctionCalling.toString(),
       },
