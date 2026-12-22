@@ -4,6 +4,7 @@ from database import conversations_v3_leases as leases
 
 import base64
 import json
+from contextlib import suppress
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -699,7 +700,9 @@ async def test_cancelled_builder_keeps_lease_until_paid_outline_exits(monkeypatc
     import threading
     from utils.conversations.v3 import service, renewal
 
-    entered, release = threading.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    entered = loop.create_future()
+    release = threading.Event()
     held = []
 
     async def blocking(pool, fn, *a, **kw):
@@ -708,7 +711,7 @@ async def test_cancelled_builder_keeps_lease_until_paid_outline_exits(monkeypatc
         return fn(*a, **kw)
 
     def model(*a):
-        entered.set()
+        loop.call_soon_threadsafe(entered.set_result, None)
         assert release.wait(3)
         return '{"conversations":[{"first_line":1,"title":"A plan","line":"A plan","kind":"conversation"}]}'
 
@@ -739,20 +742,25 @@ async def test_cancelled_builder_keeps_lease_until_paid_outline_exits(monkeypatc
     monkeypatch.setattr(service.store, 'adoptable', lambda *a: {})
     monkeypatch.setattr(service.store, 'backoff_state', lambda *a: (None, None))
     monkeypatch.setattr(service.store, 'clear_terminal_pending', lambda *a: None)
+    monkeypatch.setattr(service.capture_timezone, 'outline_timezone', AsyncMock(return_value=timezone.utc))
+    monkeypatch.setattr(service.owner_language, 'cached_language_preference', lambda uid: '')
+    monkeypatch.setattr(service.context, 'outline_sources', lambda *a: ({}, [], []))
     monkeypatch.setattr(service.models, 'outline', model)
     task = asyncio.create_task(service.reconcile('u'))
     try:
-        for _ in range(100):
-            if entered.is_set():
-                break
-            await asyncio.sleep(0.001)
-        assert entered.is_set()
+        # Race model entry against reconcile itself so an early failure is reported immediately.
+        done, _ = await asyncio.wait({entered, task}, timeout=3, return_when=asyncio.FIRST_COMPLETED)
+        assert entered in done, 'reconcile did not enter the paid outline'
         task.cancel()
         await asyncio.sleep(0.005)
         assert held and not task.done()
     finally:
+        if not task.cancelling():
+            task.cancel()
         release.set()
-        await asyncio.gather(task, return_exceptions=True)
+        with suppress(asyncio.CancelledError):
+            await task
+    assert task.cancelled()
     assert not held
 
 
