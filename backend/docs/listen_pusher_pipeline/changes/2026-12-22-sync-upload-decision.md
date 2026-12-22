@@ -19,6 +19,14 @@ including the `s1_` prefix. A replacement answer discards the earlier marker.
 There is no decision for successes, prechecks, exceptions without HTTP status,
 platform errors or responses constructed outside the route.
 
+The production `_Default` sink checked on Dec 22 excludes entries with
+`jsonPayload.event:*` from its `app-stdout-info-sample90` sampling rule.
+Confirm that exemption and structured JSON parsing before using these events
+to reconcile refusals. Some request logs, including 429s, are sampled separately.
+A caller can reuse a trace ID, so treat multiple matches as ambiguous.
+Framework validation 422s, account-erasure 410s and unhandled errors generated
+outside this wrapper can have no corresponding decision.
+
 [Synthetic tests](../../../tests/unit/test_sync_upload_decision.py) bound each
 stdout line to 512 bytes including its newline. At 2.25 million sync 503s per
 day (Dec 9), those lines alone would add at most 1.152 GB/day before Cloud
