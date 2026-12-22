@@ -326,7 +326,7 @@ async def resume_external_handback(uid, store, pin) -> EnginePin:
     raise GoReceiptPagePending('Go Batch receipt scan incomplete')
 
 
-def _submit_admitted(uid, upload, total_files, lane, journal, byok=False):
+def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, allowance_claim=None):
     """Recheck the cohort when the queued task runs, then send within the admission deadline (SCA-9064)."""
     # Taken before the check: a stall between the two can only shorten the deadline.
     admit_by = time.time() + go_session.ADMISSION_DEADLINE_SECONDS
@@ -341,7 +341,7 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False):
     if external:
         batch_rollout.go_external_submit_attempted.inc()
     try:
-        return upload.submit(total_files, lane, send_by=admit_by, byok=byok, **journal)
+        return upload.submit(total_files, lane, send_by=admit_by, byok=byok, grant=allowance_claim, **journal)
     except go_session.AdmissionNotSent:
         batch_rollout.go_intake_deadline.inc()
         if external:
@@ -350,6 +350,26 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False):
     except go_session.AdmissionPrivacyBlocked:
         # Same refusal as the Python privacy preflight. No success receipt or reroute.
         raise BatchPrivacyBlocked('recording_privacy_changed') from None
+
+
+def allowance_claim(allowance, period):
+    """``('funded'|seconds, 'YYYY-MM')``: the edge's allowance decision Go admission obeys, or None.
+
+    ``funded`` is managed with no limit (paid unlimited, promo, reviewer, grace); seconds
+    is managed with that much left this month (free, Plus, support credit). Not managed,
+    BYOK and an unresolved answer sign nothing, so Go reads the plan itself as before.
+    ``period`` was taken before the allowance was read; Go refuses a claim for any other month.
+    """
+    if allowance is None or not allowance.managed or allowance.reason == 'byok':
+        return None
+    if not kill_switch('BATCH_FREE_MONTHLY_GRANT_ENABLED', log=False):
+        return None
+    remaining = allowance.remaining_seconds
+    if remaining is None:
+        return 'funded', period
+    if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
+        return None
+    return remaining, period
 
 
 def _refuse_denied_recording_policy(user):
@@ -382,6 +402,7 @@ async def admit_session_upload(
     backfill=None,
     wal_target=None,
     byok=False,
+    allowance_claim=None,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
@@ -508,7 +529,9 @@ async def admit_session_upload(
         if journal and not content_id:
             return sync_unavailable_response('go_content_missing')
         try:
-            receipt = await run_blocking(sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal, byok)
+            receipt = await run_blocking(
+                sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal, byok, allowance_claim
+            )
         except BatchPrivacyBlocked:
             raise
         except Exception as error:

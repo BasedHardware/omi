@@ -72,6 +72,8 @@ type AudioPlan struct {
 	PaidUntil int64
 	NewFree   bool
 	Now       time.Time
+	// Claim is the edge's allowance decision for this upload. See bindClaim.
+	Claim *session.AllowanceClaim
 }
 
 func (p AudioPlan) period() string { return p.Now.UTC().Format("2006-01") }
@@ -90,6 +92,37 @@ func available(ctx context.Context, tx database, uid string, plan AudioPlan, aut
 	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
  WHERE uid=$1 AND ($2 OR period=$3)`, uid, automatic, plan.period()).Scan(&reserved)
 	return max(0, userstail.FreeSeconds-reserved), err
+}
+
+// The monthly claim keeps one receipt in the reservation table, so no schema
+// changes: the audio it admitted this month.
+const grantKey = "monthly:"
+
+// bindClaim attaches the edge's decision when it is for the observation's own
+// month. A claim of another month, or an empty one, leaves the plan as observed.
+func bindClaim(plan *AudioPlan, c *session.AllowanceClaim) {
+	if plan == nil || c == nil || c.Period != plan.period() || (!c.Funded && c.Seconds <= 0) {
+		return
+	}
+	plan.Claim = c
+}
+
+// funded is true when the edge allowed the owner without limit.
+func (p AudioPlan) funded() bool { return p.Claim != nil && p.Claim.Funded }
+
+// metered is true when the edge allowed only some seconds.
+func (p AudioPlan) metered() bool { return p.Claim != nil && !p.Claim.Funded }
+
+// claimLeft is what a metered claim still admits, under the tenant lock. The
+// edge's remainder counts only usage Firestore holds, and no Go sync session
+// writes there, so everything this engine admitted this month is still to be
+// taken off it. Concurrent uploads each carry the same remainder and are
+// charged one after another against it.
+func claimLeft(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (float64, error) {
+	var spent float64
+	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
+ WHERE uid=$1 AND request_key=$2`, uid, grantKey+plan.period()).Scan(&spent)
+	return max(0, float64(plan.Claim.Seconds)-spent), err
 }
 
 // The tenant lock protects the balance check and receipt in the same transaction.
@@ -128,21 +161,31 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 	var paidUntil int64
 	if plan != nil {
 		var err error
-		remaining, err = available(ctx, tx, uid, *plan, true)
+		switch {
+		case plan.funded():
+		case plan.metered():
+			remaining, err = claimLeft(ctx, tx, uid, *plan)
+		default:
+			remaining, err = available(ctx, tx, uid, *plan, true)
+		}
 		if err != nil {
 			return err
 		}
-		if plan.paid() {
+		if plan.paid() && !plan.metered() {
 			paidUntil = plan.PaidUntil
 		}
 	}
 	var seconds float64
-	err := tx.QueryRow(ctx, parkSQL, uid, keys, plan != nil, paidUntil, remaining).Scan(&seconds)
+	err := tx.QueryRow(ctx, parkSQL, uid, keys, plan != nil && !plan.funded(), paidUntil, remaining).Scan(&seconds)
 	if err != nil {
 		return err
 	}
-	if plan != nil && !plan.paid() && seconds > 0 {
-		return reserve(ctx, tx, uid, "intro:"+plan.period(), plan.period(), "processing", seconds)
+	if plan != nil && seconds > 0 && !plan.funded() && (plan.metered() || !plan.paid()) {
+		key := "intro:"
+		if plan.metered() {
+			key = grantKey
+		}
+		return reserve(ctx, tx, uid, key+plan.period(), plan.period(), "processing", seconds)
 	}
 	return nil
 }

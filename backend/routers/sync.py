@@ -1079,6 +1079,9 @@ async def sync_local_files_v2(
             cloud_trace_context=x_cloud_trace_context if isinstance(x_cloud_trace_context, str) else None,
         )
 
+    # The edge's one allowance decision, set below once the upload is admitted; Go admission obeys it.
+    claim_allowance = None
+    claim_period = datetime.now(timezone.utc).strftime('%Y-%m')  # before any allowance read
     if cloud_admission_enabled():
         should_lock = False
         allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
@@ -1100,6 +1103,7 @@ async def sync_local_files_v2(
                     'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',
                 },
             )
+        claim_allowance = allowance
     else:
         # A lookup failure must not durably lock: unlike gating the live listen socket, nothing
         # routinely re-checks is_locked later, so a transient blip would paywall it forever (#15232).
@@ -1123,6 +1127,7 @@ async def sync_local_files_v2(
                 allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
                 and allowance.reason != 'usage_budget_exhausted'
             )
+        claim_allowance = allowance
 
     # The unlimited_v2 backfill day cap is enforced here and only here: an over-cap
     # historical upload is refused retryably before any audio is consumed, so the
@@ -1671,6 +1676,7 @@ async def sync_local_files_v2(
                 client_device_id=client_device_context.client_device_id,
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
+                allowance_claim=go_session_intake.allowance_claim(claim_allowance, claim_period),
                 intake_context={
                     **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
                     **({'end_id': checkpoint_id} if checkpoint_id else {}),

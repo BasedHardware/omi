@@ -1,0 +1,195 @@
+package sessionstore
+
+import (
+	"crypto/sha256"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+var claimNow = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+const claimMonth = "2026-12"
+
+func metered(seconds int64) *session.AllowanceClaim {
+	return &session.AllowanceClaim{Seconds: seconds, Period: claimMonth}
+}
+
+var funded = &session.AllowanceClaim{Funded: true, Period: claimMonth}
+
+// claimStore holds owners as Go reads them: a promo or credit owner is plain Basic here.
+func claimStore(t *testing.T, owners map[string]map[string]any) *Store {
+	t.Helper()
+	s, _ := testStore(t)
+	b := docstoretest.Open(t)
+	for uid, fields := range owners {
+		if _, err := b.Raw.Doc("users/"+uid).Set(t.Context(), fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Plans = &PlanReader{Docs: b.Store, Clock: clock.Fixed{T: claimNow}}
+	return s
+}
+
+var plusPlan = map[string]any{"subscription": map[string]any{
+	"plan": "plus", "status": "active", "current_period_end": claimNow.Add(90 * 24 * time.Hour).Unix()}}
+
+// admitClaimed admits one pending chunk under the edge's decision.
+func admitClaimed(t *testing.T, s *Store, uid string, start, duration float64, claim *session.AllowanceClaim) {
+	t.Helper()
+	if err := tryAdmitClaimed(t, s, uid, start, duration, claim); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tryAdmitClaimed(t *testing.T, s *Store, uid string, start, duration float64, claim *session.AllowanceClaim) error {
+	t.Helper()
+	return s.queue.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+		key := session.Key(uid, start, sha256.Sum256([]byte("clip")))
+		_, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), key.UploadID(), []session.Chunk{{
+			UID: uid, Key: key, CaptureStart: start, CaptureEnd: start + duration,
+			State: session.Pending, Route: session.GPU, Object: session.ObjectRef{URI: "gs://test/clip", Generation: 1},
+		}}, session.UploadDetails{Files: 1, Lane: "fresh", Allowance: claim})
+		return err
+	})
+}
+
+// chunkSeconds sums chunk seconds of one owner that are held (parked) or claimable.
+func chunkSeconds(t *testing.T, s *Store, uid string, held bool) float64 {
+	t.Helper()
+	var total float64
+	err := s.pool.QueryRow(t.Context(), `SELECT COALESCE(sum(capture_end_s-capture_start_s),0) FROM session_chunks
+ WHERE uid=$1 AND (ready_at='infinity')=$2`, uid, held).Scan(&total)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return total
+}
+
+func reservedSeconds(t *testing.T, s *Store, uid, key string) float64 {
+	t.Helper()
+	var total float64
+	err := s.pool.QueryRow(t.Context(), `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
+ WHERE uid=$1 AND request_key=$2`, uid, key).Scan(&total)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return total
+}
+
+// Go admits exactly what the edge decided, whatever plan it reads for the owner.
+func TestGoAdmitsWhatTheEdgeAllowedForEveryOwnerState(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{
+		"promo-only": {}, "support-credit": {}, "reviewer": {}, "grace": {}, "free-left": {}, "free-used": {},
+		"free-old-edge": {}, "plus-under": plusPlan, "plus-over": plusPlan, "paid-old-edge": plusPlan,
+		"other-month": {}, "plus-funded": plusPlan,
+	})
+	for _, tc := range []struct {
+		uid   string
+		claim *session.AllowanceClaim
+		want  float64 // of 100 seconds offered
+	}{
+		{"promo-only", funded, 100},
+		{"reviewer", funded, 100},
+		{"grace", funded, 100},
+		{"plus-funded", funded, 100},
+		{"support-credit", metered(100), 100},
+		{"free-left", metered(100), 100},
+		{"free-used", nil, 0},
+		{"free-old-edge", nil, 0},
+		{"paid-old-edge", nil, 100},
+		{"plus-under", metered(100), 100},
+		{"plus-over", metered(40), 0},
+		{"other-month", &session.AllowanceClaim{Funded: true, Period: "2026-11"}, 0},
+	} {
+		// plus-over: the edge says 40 seconds remain; a 100 second clip does not fit and waits whole.
+		admitClaimed(t, s, tc.uid, 1000, 100, tc.claim)
+		if got := chunkSeconds(t, s, tc.uid, false); got != tc.want {
+			t.Errorf("%s: claimable %v, want %v", tc.uid, got, tc.want)
+		}
+		if got := chunkSeconds(t, s, tc.uid, true); got != 100-tc.want {
+			t.Errorf("%s: held %v, want %v", tc.uid, got, 100-tc.want)
+		}
+	}
+	// A funded decision charges nothing; a metered one charges what it admitted, paid or not.
+	if got := reservedSeconds(t, s, "promo-only", "monthly:"+claimMonth); got != 0 {
+		t.Errorf("funded owner charged %v", got)
+	}
+	for uid, want := range map[string]float64{"support-credit": 100, "plus-under": 100, "free-left": 100, "plus-over": 0} {
+		if got := reservedSeconds(t, s, uid, "monthly:"+claimMonth); got != want {
+			t.Errorf("%s reserved %v, want %v", uid, got, want)
+		}
+	}
+}
+
+func TestMeteredClaimAdmitsOnlyWithinTheEdgeRemainderAcrossUploads(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	admitClaimed(t, s, "free", 1000, 300, metered(600))
+	admitClaimed(t, s, "free", 2000, 300, metered(600))
+	admitClaimed(t, s, "free", 3000, 300, metered(600))
+	if got := chunkSeconds(t, s, "free", false); got != 600 {
+		t.Fatalf("claimable = %v, want 600", got)
+	}
+	// A stale remainder cannot spend it again; replays charge nothing.
+	admitClaimed(t, s, "free", 4000, 300, metered(600))
+	for range 3 {
+		admitClaimed(t, s, "free", 1000, 300, metered(600))
+	}
+	if got := chunkSeconds(t, s, "free", false); got != 600 {
+		t.Fatalf("claimable = %v, want 600", got)
+	}
+	if got := reservedSeconds(t, s, "free", "monthly:"+claimMonth); got != 600 {
+		t.Fatalf("reserved = %v, want 600", got)
+	}
+	// A remainder that is larger later in the month (an upload read after more was credited) is the new bound.
+	admitClaimed(t, s, "free", 5000, 100, metered(700))
+	admitClaimed(t, s, "free", 6000, 100, metered(700))
+	if got := chunkSeconds(t, s, "free", false); got != 700 {
+		t.Fatalf("claimable = %v, want 700", got)
+	}
+}
+
+// Python used 200 of 300 free minutes: the edge says 100 minutes remain. Go's own 100
+// minutes never reach that number, so the next upload gets nothing.
+func TestMeteredClaimCountsEverythingGoAdmittedAgainstTheEdgeRemainder(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	admitClaimed(t, s, "free", 1000, 6000, metered(6000))
+	admitClaimed(t, s, "free", 20000, 60, metered(6000))
+	if got := chunkSeconds(t, s, "free", false); got != 6000 {
+		t.Fatalf("claimable = %v, want 6000", got)
+	}
+	if got := chunkSeconds(t, s, "free", true); got != 60 {
+		t.Fatalf("held = %v, want 60", got)
+	}
+}
+
+func TestMeteredClaimHoldsUnderConcurrentUploads(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	var g sync.WaitGroup
+	for i := range 12 {
+		g.Go(func() {
+			if err := tryAdmitClaimed(t, s, "free", float64(1000*(i+1)), 200, metered(600)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	g.Wait()
+	if got := chunkSeconds(t, s, "free", false); got != 600 {
+		t.Fatalf("concurrent uploads admitted %v seconds against a 600 second remainder", got)
+	}
+}
+
+func TestMeteredClaimRenewsWithTheMonth(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	admitClaimed(t, s, "free", 1000, 500, metered(600))
+	s.Plans.Clock = clock.Fixed{T: claimNow.AddDate(0, 1, 0)}
+	admitClaimed(t, s, "free", 40000, 500, &session.AllowanceClaim{Seconds: 600, Period: "2027-01"})
+	if got := reservedSeconds(t, s, "free", "monthly:2027-01"); got != 500 {
+		t.Fatalf("new month reserved %v, want 500", got)
+	}
+}
