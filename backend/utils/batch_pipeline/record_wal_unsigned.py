@@ -8,7 +8,7 @@ import re
 import struct
 from time import time
 
-from config.record_wal_packet_diff import unsigned_rollover_enabled
+from config.record_wal_packet_diff import selected_unsigned_owner
 from utils import encryption
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.batch_pipeline.record_wal_duplicate import rollover_qualifier
@@ -23,15 +23,13 @@ class Candidate:
     epoch: int
     cutoff: float
     receipt: dict | None
-    valid: bool
 
     def permits(self, row, epoch, files):
         # The routing shortcut can report epoch zero. The live snapshot must always
         # have an explicit positive Python epoch and both snapshots must agree.
         start = row.get('started_at')
         return (
-            self.valid
-            and epoch > 0
+            epoch > 0
             and self.epoch in (0, epoch)
             and units_landed(row)
             and isinstance(start, datetime)
@@ -64,7 +62,7 @@ def unambiguous(pairs):
 
 
 def candidate(uid, request, pin, record_end):
-    if not request or not uid or not unsigned_rollover_enabled(uid) or pin.engine != 'python':
+    if not request or not uid or not selected_unsigned_owner(uid) or pin.engine != 'python':
         return None
     cutoff = time() - 6 * 3600
     if not record_end or not 0 < record_end < cutoff:
@@ -78,9 +76,9 @@ def candidate(uid, request, pin, record_end):
         try:
             receipt = json.loads(request.headers['X-Omi-Shared-Receipt'], object_pairs_hook=unambiguous)
             if SparseFile.model_validate(receipt, strict=True).model_dump() != receipt:
-                return Candidate(pin.epoch, cutoff, None, False)
+                return None
         except (KeyError, ValueError, TypeError, RecursionError):
-            return Candidate(pin.epoch, cutoff, None, False)
+            return None
     valid = (
         not request.headers.getlist('X-Omi-Sync-Capture-Manifest')
         and not request.headers.getlist('X-Omi-Wal-Retry')
@@ -89,7 +87,7 @@ def candidate(uid, request, pin, record_end):
         and all(len(request.headers.getlist(k)) == 1 for k in ('X-App-Platform', 'X-Device-Id-Hash'))
         and all(len(request.query_params.getlist(k)) == 1 for k in ('conversation_id', 'recording_session_id'))
     )
-    return Candidate(pin.epoch, cutoff, receipt, valid)
+    return Candidate(pin.epoch, cutoff, receipt) if valid else None
 
 
 class RetainedProof:
@@ -117,11 +115,10 @@ class RetainedProof:
         return True
 
     def qualifier(self, claims, runs, covered, versions, budget):
-        sources = dict(claims or {})
-        qualify = rollover_qualifier(sources, runs, covered, versions, budget)
+        qualify = rollover_qualifier(claims, runs, covered, versions, budget)
 
         def match(name, wal, anchors):
-            if 0 not in anchors or name in self.placements:
+            if not claims or name not in claims or 0 not in anchors or name in self.placements:
                 return False
             run, pos = anchors[0]
             first = runs[run][pos].source
@@ -143,10 +140,6 @@ class RetainedProof:
                 receipt['count'],
             ):
                 return False
-            # No header can supply authority. With no S1 claim, infer the triple
-            # from a unique byte anchor and require every subsequent source ordinal.
-            if claims is None:
-                sources[name] = dict(capture_root=root, clock_epoch=epoch, source_frame_start=ordinal)
             if not qualify(name, wal, anchors):
                 return False
             positions = [anchors[i] for i in range(len(wal))]

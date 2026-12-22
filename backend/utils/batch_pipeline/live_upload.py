@@ -36,7 +36,7 @@ from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
-from config.record_wal_packet_diff import packet_diff_mode
+from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner, selected_unsigned_owner
 from config.batch_pipeline_coverage_wait import (
     coverage_recovery_canary,
     coverage_recovery_park_at,
@@ -817,9 +817,9 @@ async def _registered_record_response(
 
     if not conversation_id and not recording_session_id:
         return None
-    # Only the opt-in unsigned proof may look up an explicit target while dark.
-    discovery_off = not (loaded_conversation or {}).get('record_lane_owner') and not policy.live_admission_enabled
-    if discovery_off and not (rollover_unsigned and expired and recording_session_id and conversation_id):
+    # No owner-discovery read while dark. Callers can supply ownership from a
+    # snapshot their existing provenance/privacy path already needed.
+    if not (loaded_conversation or {}).get('record_lane_owner') and not policy.live_admission_enabled:
         return None
     store = await run_blocking(db_executor, FirestoreStore, f'batch_pipeline_{current_stage()}')
 
@@ -836,10 +836,6 @@ async def _registered_record_response(
         if snapshot is None or conversation_id is None:
             return _pending(RecordUploadWait.TARGET_UNRESOLVED) if policy.live_record_enabled else None
         row = snapshot.to_dict() or {}
-    # The additional lookup may only refuse a mismatch or replay an existing
-    # completed job. It must never reserve a previously unowned target.
-    if discovery_off and row.get('record_lane_owner') != OWNER:
-        return None
     if row.get('record_lane_owner') != OWNER:
         if row.get('record_lane_owner') == 'legacy_final_pass_v1':
             # The upload follows a prior durable owner whether the re-home
@@ -993,7 +989,7 @@ async def _registered_record_response(
             return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
         return start_response(status) if status else _pending(RecordUploadWait.RECEIPT_STATUS_MISSING, content)
 
-    if RECEIPT_FIELD in prior and not discovery_off:
+    if RECEIPT_FIELD in prior:
         return await replay_receipt()
     # Authorize against the same resolved target used for the read and handoff.
     coverage_recovery = (
@@ -1025,8 +1021,6 @@ async def _registered_record_response(
             return _custody_conflict(_ConflictBranch.SESSION_INVALID)
         except Exception:
             return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
-        if discovery_off and binding and binding['conversation_id'] == conversation_id:
-            return None
         if not binding or binding['conversation_id'] != conversation_id:
             # A rollover never authorizes an append. Either replay the already completed
             # native job for byte-proven input or keep the original mismatch response.
@@ -1048,7 +1042,13 @@ async def _registered_record_response(
                 outcome = 'skip_recovery'
             elif not client_device_id or source not in ('omi', 'phone'):
                 outcome = 'skip_source_or_device'
-            elif packet_diff_mode(uid) != 'enforce':
+            elif rollover_unsigned is not None and not (rollover_s1 and selected_unsigned_owner(uid)):
+                outcome = 'skip_not_selected'
+            elif (
+                rollover_unsigned is None
+                and packet_diff_mode(uid) != 'enforce'
+                and not (rollover_s1 and selected_s1_owner(uid))
+            ):
                 outcome = 'skip_not_selected'
             else:
                 status, outcome = await record_wal_rollover.completed(

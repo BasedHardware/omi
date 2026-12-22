@@ -23,7 +23,7 @@ raised. The counters include:
 - ``omi_record_wal_handoff_rollover_total{route,outcome}``: only expired
   session mismatches, including a proven replay of a completed job. A strict
   legacy envelope prefixes the signed outcome with ``s1_`` on both routes.
-  Old unsigned candidates use ``unsigned_``, with or without legacy evidence.
+  Selected unsigned requests with strict S1 evidence use ``unsigned_``.
 - ``omi_sync_upload_firestore_reads_total{route,status,reason}``: the billed
   Firestore reads the request made before answering, from the request-scoped
   read trace (``utils.observability.firestore_request_reads``). Reads by

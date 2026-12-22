@@ -8,16 +8,19 @@ could itself cause a conflict.
 
 ## Rule
 
-Only the exact value `true` for `RECORD_WAL_UNSIGNED_ROLLOVER_ENABLED`
-selects this check, and only inside the current backend-sync
-[packet enforcement cohort](../record-seal-and-scheduling.md#native-record-wal-packet-hash-diff).
-It defaults off. This change sets no deployed value.
+`RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY` defaults empty. Only one exact
+lowercase SHA-256 digest of the authenticated QA owner ID selects this
+check. It also requires live owner discovery, backend-sync and a nonzero
+[packet enforcement percentage](../record-seal-and-scheduling.md#native-record-wal-packet-hash-diff)
+in enforce mode. The named QA owner may be outside the percentage. The
+percentage alone does not grant this path to anyone. The signed selector
+is independent. This change sets no deployed value.
 
 - Require a signed-in mobile upload with one explicit target, original
-  session and device. A rejected manifest or orphan retry marker never
-  qualifies. An opt-in point lookup can identify a native target when
-  discovery is off. Other owners and same-target sessions keep their
-  routes. A session mismatch can only replay or refuse.
+  session and device. Require one exact legacy S1 capture evidence header
+  and no capture manifest or WAL retry marker. Preserve existing decisions
+  for headerless requests, rejected manifests, signed uploads, unrelated
+  sessions and discovery off. No new discovery reads are added.
 - Check both completed native conversations, user-scoped session bindings,
   common recording origin, source, device, positive Python epoch, live
   consent, deletion fences and privacy generation. Require a closed target
@@ -27,8 +30,7 @@ It defaults off. This change sets no deployed value.
 - Derive disjoint generation-specific raw-live slices from committed job
   manifests. An intake attestation must agree. Require unique anchored
   placement of every mono 16 kHz Opus packet with consecutive source
-  ordinals for its root and clock epoch. Without a header, take the first
-  coordinate from the archive. If supplied, the whole S1 claim must agree.
+  ordinals for its root and clock epoch. The entire S1 claim must agree.
   Sparse receipt coordinates and digest must independently agree.
 - Read the matched raw packs with both generation preconditions. Check
   the plaintext digest, frame lengths and packet hashes, and reconstruct
@@ -43,19 +45,28 @@ It defaults off. This change sets no deployed value.
   deduplication and deletion safeguards. A lost reply requires full proof
   again.
 
+## Reach
+
+Position and ring claims, coverage recovery handles or file IDs (including
+those generated for eligible coverage clients), journal states `recovered`
+and `mixed`, end checkpoints, Go pins and coalesced jobs remain excluded.
+Chunk-only records have no raw-live slices. A match only proves the exact
+files in this request. This cannot restore missing audio or prove the
+rest of a recording.
+
 ## Observation and rollback
 
 On both upload routes the expired session mismatch counter
 `omi_record_wal_handoff_rollover_total{route,outcome}` uses `unsigned_`
-for selected unsigned candidates, including a malformed supplied signature,
-a pre-proof skip or a proof refusal. Only the original completed HTTP 202
+for selected strict unsigned candidates, including pre-proof skips and
+proof refusals. Only the original completed HTTP 202
 can count as `unsigned_replayed`. The signed S1 and other outcomes keep
 their names. Three families of 27 outcomes on two routes bound cardinality
 at 162 pairs. Use `outcome=~"(s1_|unsigned_)?replayed"` for total replays.
 Early routing, privacy and pre-handler responses outside the mismatch
 branch retain their existing counters. Counts include retries.
 
-Unset the flag to restore prior routing. Check both routes for proof
+Clear the unsigned key to restore prior routing. Check both routes for proof
 timeouts, read cost, sync latency and memory before any expansion.
 [Regression cases](../../../tests/unit/test_record_wal_unsigned.py) use
 in-memory state and synthetic bytes. Real device reach remains unknown.

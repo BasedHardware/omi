@@ -1525,7 +1525,14 @@ async def sync_local_files_v2(
             # Carry the first exclusion to the mismatch branch, without re-running any gate.
             # Classify the evidence envelope even when an earlier gate excludes this request.
             unsigned = None
-            if not has_server_capture_proof and supplied_conversation_id and recording_session_id:
+            if (
+                not has_server_capture_proof
+                and x_omi_sync_capture_manifest is None
+                and x_omi_capture_evidence is not None
+                and supplied_conversation_id
+                and recording_session_id
+                and batch_policy.live_admission_enabled
+            ):
                 unsigned = record_wal_unsigned.candidate(uid, request, routing_pin, record_end)
             rollover_s1 = bool(
                 x_omi_capture_evidence is not None
@@ -1550,9 +1557,6 @@ async def sync_local_files_v2(
                 or x_omi_upload_journal_recovery not in (None, 'fresh')
             ):
                 rollover_skip = 'skip_recovery'
-            elif unsigned and not unsigned.valid:
-                # A supplied invalid signature must never become an unsigned replay.
-                rollover_skip = 'skip_capture_evidence'
             elif x_omi_capture_evidence is not None and not rollover_s1:
                 rollover_skip = 'skip_capture_evidence'
             elif filenames != upload_filenames or not len(paths) == len(set(filenames)) == len(filenames):
@@ -1570,7 +1574,7 @@ async def sync_local_files_v2(
                 rollover_target=supplied_conversation_id if rollover_skip is None else None,
                 rollover_skip=rollover_skip,
                 rollover_s1=rollover_s1,
-                rollover_unsigned=unsigned,
+                rollover_unsigned=unsigned if rollover_s1 else None,
                 evidence=intake_evidence,
                 **({'replay_pin': session_pin} if session_pin else {}),
             )

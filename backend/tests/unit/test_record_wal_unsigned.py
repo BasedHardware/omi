@@ -39,7 +39,9 @@ from tests.unit.test_sync_capture_time_skew import client  # noqa: F401
 from utils.batch_pipeline import record_wal_packet_diff as packets
 from utils.capture import shared_receipts, shared_receipt_http
 
-FLAG = 'RECORD_WAL_UNSIGNED_ROLLOVER_ENABLED'
+FLAG = 'RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY'
+QA_KEY = cases.privacy_owner_key(UID)
+SIGNED_KEY = 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY'
 
 
 @pytest.fixture
@@ -52,7 +54,8 @@ def old(old_clock, archived, sealed, client, monkeypatch):
     case = archived
     monkeypatch.setattr(cases.live, 'cached_record_wait', lambda *a: None)
     monkeypatch.setattr(router.backfill_hours_cap, 'cap_enabled', lambda: False)
-    monkeypatch.setenv(FLAG, 'true')
+    monkeypatch.setenv(FLAG, QA_KEY)
+    monkeypatch.delenv(SIGNED_KEY, raising=False)
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', '10')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
@@ -117,15 +120,24 @@ def enable_discovery(monkeypatch):
     monkeypatch.setattr(router, 'ramp_admission_policy', lambda *a, **kw: replace(policy, live_admission_enabled=True))
 
 
-@pytest.mark.parametrize('s1,receipt', [(True, False), (False, False), (True, True), (False, True)])
-@pytest.mark.parametrize('discovery', [False, True])
-def test_replay_only_an_exact_completed_bound_upload(old, monkeypatch, client, s1, receipt, discovery):
-    if discovery:
-        enable_discovery(monkeypatch)
+@pytest.fixture
+def selected(old, monkeypatch):
+    enable_discovery(monkeypatch)
+    return old
+
+
+@pytest.mark.parametrize('receipt', [False, True])
+@pytest.mark.parametrize('percent', ['1', '10'])
+def test_replay_only_an_exact_completed_bound_upload(selected, monkeypatch, client, receipt, percent):
+    old = selected
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', percent)
+    expected = 'off' if percent == '1' else 'enforce'
+    assert cases.live.packet_diff_mode(UID) == expected
     initial = deepcopy(old.rows)
     for _ in range(2):
         counts = cases.outcomes()
-        reply = old.unsigned(s1=s1, receipt=receipt)
+        reply = old.unsigned(s1=True, receipt=receipt)
+        assert cases.live.packet_diff_mode(UID) == expected
         assert reply.status_code == 202, reply.text
         assert cases.outcomes() - counts == {("receipt" if receipt else "sync", "unsigned_replayed"): 1}
         assert reply.json()['job_id'] == JOB and reply.json()['status'] == 'completed', reply.text
@@ -142,6 +154,15 @@ def test_replay_only_an_exact_completed_bound_upload(old, monkeypatch, client, s
         (FLAG, 'false'),
         (FLAG, '1'),
         (FLAG, 'True'),
+        (FLAG, ''),
+        (FLAG, '*'),
+        (FLAG, QA_KEY[:63]),
+        (FLAG, QA_KEY.upper()),
+        (FLAG, QA_KEY + '\n'),
+        (FLAG, QA_KEY + ',' + QA_KEY),
+        (FLAG, cases.privacy_owner_key('someone-else')),
+        ('RECORD_WAL_PACKET_DIFF_PERCENT', 'bad'),
+        ('RECORD_WAL_PACKET_DIFF_PERCENT', '101'),
         ('K_SERVICE', 'other'),
         ('RECORD_WAL_PACKET_DIFF_MODE', 'shadow'),
         ('RECORD_WAL_PACKET_DIFF_MODE', 'off'),
@@ -222,10 +243,11 @@ def test_signed_upload_is_unchanged(old, s1):
         (UNIT, dict(projection_binding={})),
     ],
 )
-def test_only_confirmed_native_authority_reaches_media(old, path, change):
+def test_only_confirmed_native_authority_reaches_media(selected, path, change):
+    old = selected
     old.rows[path].update(change)
     before = deepcopy(old.rows)
-    assert old.unsigned().status_code == 409
+    assert old.unsigned(s1=True).status_code == 409
     old.skip.assert_not_called()
     old.load.assert_not_called()
     assert old.rows == before
@@ -244,7 +266,8 @@ def test_only_confirmed_native_authority_reaches_media(old, path, change):
         'not_attested',
     ],
 )
-def test_drop_reasons_marked_on_both_routes(old, receipt, outcome, monkeypatch):
+def test_drop_reasons_marked_on_both_routes(selected, receipt, outcome, monkeypatch):
+    old = selected
     headers = {}
     if outcome == 'skip_lease':
         monkeypatch.setattr(router.custody_lease, 'upload_session', lambda *_: 'active')
@@ -278,8 +301,9 @@ def test_drop_reasons_marked_on_both_routes(old, receipt, outcome, monkeypatch):
         {'X-Omi-Upload-Journal-Recovery': 'mixed'},
     ],
 )
-def test_invalid_wire_never_falls_back_to_headerless(old, headers):
-    conflict(old.unsigned(headers=headers))
+def test_invalid_wire_never_falls_back_to_headerless(selected, headers):
+    old = selected
+    conflict(old.unsigned(s1=True, headers=headers))
     old.load.assert_not_called()
     old.skip.assert_not_called()
 
@@ -299,12 +323,12 @@ def test_invalid_wire_never_falls_back_to_headerless(old, headers):
     ],
 )
 @pytest.mark.parametrize('receipt', [False, True])
-def test_bad_claim_stops_even_exact_bytes(old, change, receipt):
+def test_bad_claim_stops_even_exact_bytes(selected, change, receipt):
+    old = selected
     conflict(old.unsigned(receipt=receipt, headers=evidence(claim(old.name, **change))))
     old.skip.assert_not_called()
 
 
-@pytest.mark.parametrize('s1', [False, True])
 @pytest.mark.parametrize(
     'issue',
     [
@@ -323,7 +347,8 @@ def test_bad_claim_stops_even_exact_bytes(old, change, receipt):
         'wrong_time',
     ],
 )
-def test_no_uncertain_bytes_or_sources(old, s1, issue):
+def test_no_uncertain_bytes_or_sources(selected, issue):
+    old = selected
     source = json.loads(manifest(old).data)
     frames = source['frames']
     data = old.raw
@@ -358,13 +383,14 @@ def test_no_uncertain_bytes_or_sources(old, s1, issue):
         extra = [('files', (f'{prefix}_{int(stamp)+1}.bin', data, 'application/octet-stream'))]
     store(old, source)
     before = deepcopy(old.rows)
-    conflict(old.unsigned(s1=s1, data=data, extra=extra))
+    conflict(old.unsigned(s1=True, data=data, extra=extra))
     assert old.rows == before
     old.skip.assert_not_called()
 
 
 @pytest.mark.parametrize('change', ['disable', 'epoch', 'deleted', 'generation', 'privacy', 'seal'])
-def test_recheck_after_actual_media_read(old, monkeypatch, change):
+def test_recheck_after_actual_media_read(selected, monkeypatch, change):
+    old = selected
     check = packets.recheck_manifest_inventory
 
     def replace_authority(*args):
@@ -384,26 +410,27 @@ def test_recheck_after_actual_media_read(old, monkeypatch, change):
 
     recheck = Mock(side_effect=replace_authority)
     monkeypatch.setattr(packets, 'recheck_manifest_inventory', recheck)
-    conflict(old.unsigned())
+    conflict(old.unsigned(s1=True))
     recheck.assert_called_once()
     old.skip.assert_not_called()
 
 
-def test_actual_encrypted_bytes_are_required(old, monkeypatch):
+def test_actual_encrypted_bytes_are_required(selected, monkeypatch):
+    old = selected
     from utils import encryption
 
     monkeypatch.setattr(encryption, 'derive_key', lambda uid: bytes(32))
     old.pack.data = encryption.encrypt_audio_chunk(old.pack.data, UID)
     old.pack.size = len(old.pack.data)
     old.pack.metadata['encrypted'] = 'true'
-    assert old.unsigned().json()['job_id'] == JOB
+    assert old.unsigned(s1=True).json()['job_id'] == JOB
     old.pack.data = old.pack.data[:-1] + bytes([old.pack.data[-1] ^ 1])
-    conflict(old.unsigned())
+    conflict(old.unsigned(s1=True))
 
 
 @pytest.mark.parametrize('change', [dict(root=ROOT[:-1] + '2'), dict(epoch=2), dict(position={})])
-@pytest.mark.parametrize('s1', [False, True])
-def test_sparse_source_must_match_archive_without_trusting_either_header(old, s1, change):
+def test_sparse_source_must_match_archive_without_trusting_either_header(selected, change):
+    old = selected
     receipt = dict(
         name=old.name,
         sha256=hashlib.sha256(old.raw).hexdigest(),
@@ -414,12 +441,13 @@ def test_sparse_source_must_match_archive_without_trusting_either_header(old, s1
         count=10,
         epoch=0,
     )
-    response = old.unsigned(s1=s1, receipt=True, headers={'X-Omi-Shared-Receipt': json.dumps(receipt | change)})
+    response = old.unsigned(s1=True, receipt=True, headers={'X-Omi-Shared-Receipt': json.dumps(receipt | change)})
     assert response.status_code == 409
     old.skip.assert_not_called()
 
 
-def test_disjoint_and_covered_slices_only(old, monkeypatch):
+def test_disjoint_and_covered_slices_only(selected, monkeypatch):
+    old = selected
     derive = packets._derive_slices
 
     def contradictory(*args, **kwargs):
@@ -427,19 +455,5 @@ def test_disjoint_and_covered_slices_only(old, monkeypatch):
         return slices + slices
 
     monkeypatch.setattr(packets, '_derive_slices', contradictory)
-    conflict(old.unsigned())
-    old.skip.assert_not_called()
-
-
-def test_active_lookup_headerless_never_uses_the_looser_check(old, monkeypatch):
-    enable_discovery(monkeypatch)
-    old.pack.data = old.pack.data[:-1] + bytes([old.pack.data[-1] ^ 1])
-    conflict(old.unsigned())
-    old.skip.assert_not_called()
-
-
-def test_declared_manifest_failure_stays_excluded_without_valid_evidence(old, monkeypatch):
-    enable_discovery(monkeypatch)
-    conflict(old.unsigned(headers={'X-Omi-Sync-Capture-Manifest': 'invalid'}))
-    old.load.assert_not_called()
+    conflict(old.unsigned(s1=True))
     old.skip.assert_not_called()

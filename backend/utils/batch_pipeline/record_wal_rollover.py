@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from config import listen_reconnect, server_batch
 from config.capture_retention import RETAINED_AT
-from config.record_wal_packet_diff import unsigned_rollover_enabled
+from config.record_wal_packet_diff import selected_unsigned_owner
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
 from database import record_wal_duplicate as ledger, record_wal_handoff as receipts
@@ -451,7 +451,7 @@ async def completed(
             'expires_at'
         ] <= datetime.now(timezone.utc):
             return packets.PacketDiff('authority_refused'), None
-        if unsigned and not unsigned_rollover_enabled(uid):
+        if unsigned and not selected_unsigned_owner(uid):
             return packets.PacketDiff('authority_refused'), None
         budget.timeout(1)
         return result, before.status
