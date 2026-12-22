@@ -188,6 +188,11 @@ func TestAPageThatFailsAfterEarlierPagesFailsTheRefreshAndCarriesWhatWasRead(t *
 		{"too many requests", 429, `{}`, rules.CauseRateLimited},
 		{"a 200 cut short", 200, `[{"tag_name":"Omi_CV1_v9.9"`, rules.CauseTransport},
 		{"a 200 that is not JSON", 200, `<html>`, rules.CauseNotJSON},
+		{"junk after a valid release", 200, `[{"tag_name":"Omi_CV1_v3.0.24"},"junk"]`, rules.CauseNotJSON},
+		{"null tag", 200, `[{"tag_name":null}]`, rules.CauseNotJSON},
+		{"missing tag", 200, `[{}]`, rules.CauseNotJSON},
+		{"numeric tag", 200, `[{"tag_name":42}]`, rules.CauseNotJSON},
+		{"null release", 200, `[null]`, rules.CauseNotJSON},
 	}
 	const first = 20 // page 1's firmware tags
 	for _, c := range cases {
