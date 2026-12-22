@@ -195,7 +195,9 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
 	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
-		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil {
+		// One vendor's silence closes nothing if the other vendor failed: only two
+		// empty replies prove there are no words.
+		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil && m.VendorResend == "" {
 			return s.emptyHandover(ctx, a, held, transcript, speechSeconds)
 		}
 	}
@@ -235,8 +237,8 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 }
 
 // emptyHandover settles an empty reply for audio the GPU failed as Python
-// does: Modulate's gets one Soniox try, and Soniox's closes the chunk complete
-// with no words.
+// does: Modulate's gets one Soniox try, and a second empty reply, Soniox's,
+// closes the chunk complete with no words.
 func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64) error {
 	c, token := held.Chunk, held.Reservation()
 	if transcript.Release != nil {

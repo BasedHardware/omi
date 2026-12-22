@@ -196,6 +196,10 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 				f.vendor(session.Soniox, &countingVendor{words: heardWords()})
 			}
 			publish()
+			var closed bool
+			if err := f.pool.QueryRow(ctx, "SELECT empty_at IS NOT NULL FROM sessions").Scan(&closed); err != nil || closed == sibling {
+				t.Fatalf("session closed as empty = %t, %v", closed, err)
+			}
 			f.reopen(10)
 			f.want(session.Pending, session.Soniox)
 			late := heardWords()
