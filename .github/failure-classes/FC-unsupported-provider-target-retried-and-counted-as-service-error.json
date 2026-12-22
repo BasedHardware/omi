@@ -10,8 +10,7 @@
   ],
   "evidence_prs": [],
   "scope_hints": [
-    "backend/utils/translation*",
-    "backend/charts/*/templates/prometheusrule.yaml"
+    "backend/utils/translation*"
   ],
   "status": "open"
 }
