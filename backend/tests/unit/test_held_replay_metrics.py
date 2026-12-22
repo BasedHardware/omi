@@ -1,14 +1,14 @@
 """The same Dart user agent can come from either side of the replay rollout."""
 
-from pathlib import Path
+import gzip
 
 import pytest
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 from starlette.datastructures import Headers
 
+import main
 from utils.observability.held_replay import BODY_BYTES, DOWNLOADS, HeldReplayMetricsMiddleware, _cohort
-from utils.other.response_gzip import GatedGZipMiddleware
 
 BASE = '/v2/sync-local-files/held-audio'
 WAV = b'RIFF' + bytes(32000)
@@ -43,13 +43,8 @@ def test_version_fallback_and_unknown_platform():
 
 
 def test_count_completed_encoded_bodies_only():
-    main = (Path(__file__).parents[2] / 'main.py').read_text()
-    assert main.index('app.add_middleware(GatedGZipMiddleware)') < main.index(
-        'app.add_middleware(HeldReplayMetricsMiddleware)'
-    )
-    app = FastAPI()
-    app.add_middleware(GatedGZipMiddleware)
-    app.add_middleware(HeldReplayMetricsMiddleware)
+    # Exercise production ordering without starting the service's background jobs.
+    app = FastAPI(middleware=main.app.user_middleware)
 
     @app.get(BASE)
     async def manifest():
@@ -66,10 +61,11 @@ def test_count_completed_encoded_bodies_only():
     with TestClient(app, headers=headers) as client:
         assert client.get(BASE).status_code == 200
         assert client.get(BASE + '/gone/audio').status_code == 404
-        compressed = client.get(BASE + '/held/audio', headers={'Accept-Encoding': 'gzip'})
+        with client.stream('GET', BASE + '/held/audio', headers={'Accept-Encoding': 'gzip'}) as response:
+            compressed = b''.join(response.iter_raw())
         plain = client.get(BASE + '/held/audio', headers={'Accept-Encoding': 'identity'})
-    assert compressed.content == plain.content == WAV
-    encoded_size = int(compressed.headers['content-length'])
+    assert gzip.decompress(compressed) == plain.content == WAV
+    encoded_size = len(compressed)
     assert encoded_size < len(WAV)
     assert count._value.get() - before[0] == 2
     assert size._value.get() - before[1] == encoded_size + len(WAV)
