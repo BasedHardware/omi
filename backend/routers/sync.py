@@ -1522,6 +1522,13 @@ async def sync_local_files_v2(
         else:
             # Only the first lookup knows the original target and complete multipart.
             # Carry the first exclusion to the mismatch branch, without re-running any gate.
+            # Classify the signed envelope even when an earlier gate excludes this request.
+            rollover_s1 = bool(
+                x_omi_capture_evidence is not None
+                and has_server_capture_proof
+                and request is not None
+                and strict_s1(request, capture_claims, manifest_claims)
+            )
             rollover_skip = None
             if not supplied_conversation_id or supplied_conversation_id != conversation_id or not recording_session_id:
                 rollover_skip = 'skip_target'
@@ -1539,9 +1546,7 @@ async def sync_local_files_v2(
                 or x_omi_upload_journal_recovery not in (None, 'fresh')
             ):
                 rollover_skip = 'skip_recovery'
-            elif x_omi_capture_evidence is not None and not (
-                has_server_capture_proof and request and strict_s1(request, capture_claims, manifest_claims)
-            ):
+            elif x_omi_capture_evidence is not None and not rollover_s1:
                 rollover_skip = 'skip_capture_evidence'
             elif filenames != upload_filenames or not len(paths) == len(set(filenames)) == len(filenames):
                 rollover_skip = 'skip_multipart'
@@ -1557,7 +1562,7 @@ async def sync_local_files_v2(
                 loaded_conversation=record_snapshot if owner else None,
                 rollover_target=supplied_conversation_id if rollover_skip is None else None,
                 rollover_skip=rollover_skip,
-                rollover_s1=rollover_skip is None and x_omi_capture_evidence is not None,
+                rollover_s1=rollover_s1,
                 evidence=intake_evidence,
                 **({'replay_pin': session_pin} if session_pin else {}),
             )

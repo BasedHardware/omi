@@ -1050,10 +1050,10 @@ async def _registered_record_response(
                 if status:
                     response = start_response(status)
                     receipt_replayed()
-                    upload_response_attribution.mark_rollover(response, 'replayed')
+                    upload_response_attribution.mark_rollover(response, 'replayed', s1=rollover_s1)
                     return response
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
-            upload_response_attribution.mark_rollover(response, outcome)
+            upload_response_attribution.mark_rollover(response, outcome, s1=rollover_s1)
             return response
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
         return _custody_conflict(_ConflictBranch.RECOVERY_INVALID)

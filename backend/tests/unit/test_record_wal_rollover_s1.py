@@ -5,12 +5,27 @@ import json
 from copy import deepcopy
 
 import pytest
+from fastapi.responses import JSONResponse
+from prometheus_client import Counter
 
+from routers import sync as router
 from tests.unit.test_record_wal_handoff import CID, UID, world  # noqa: F401
 from tests.unit.test_record_wal_packet_diff import _make_opus_pack_bytes
-from tests.unit.test_record_wal_rollover import DEVICE, JOB, ORIGIN, conflict, observed_post, rollover  # noqa: F401
+from tests.unit.test_record_wal_rollover import (
+    DEVICE,
+    INTAKE,
+    JOB,
+    ORIGIN,
+    FIRST,
+    conflict,
+    observed_post,
+    outcomes,
+    rollover,  # noqa: F401
+    session,
+)
 from tests.unit.test_sync_capture_time_skew import client  # noqa: F401
-from utils.batch_pipeline import record_wal_packet_diff as packets
+from utils.batch_pipeline import live_upload as live, record_wal_packet_diff as packets
+from utils.sync import upload_response_attribution as attribution
 from utils.capture import shared_receipts, shared_receipt_http
 from utils.sync.capture_manifest import issue_capture_manifest
 
@@ -87,6 +102,7 @@ def test_same_completed_job_with_exact_legacy_coordinates(archived, client, monk
         )
         raw = bytes(40)
         path = '/v2/capture-receipts/upload'
+    counts = outcomes()
     response = client.post(
         path,
         params=dict(conversation_id=CID, recording_session_id=ORIGIN),
@@ -94,6 +110,7 @@ def test_same_completed_job_with_exact_legacy_coordinates(archived, client, monk
         headers=headers,
     )
     assert response.status_code == 202, response.text
+    assert outcomes() - counts == {(route, 's1_replayed'): 1}
     assert response.json()['job_id'] == JOB and response.json()['status'] == 'completed'
     case.load.assert_called_once()
     assert case.rows == before
@@ -256,7 +273,7 @@ def test_exact_source_never_bypasses_enforcement_cohort(archived, route, mode, m
         monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', '0')
     else:
         monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', mode)
-    conflict(observed_post(archived, 'skip_not_selected', route, headers=evidence(claim(archived.name))))
+    conflict(observed_post(archived, 's1_skip_not_selected', route, headers=evidence(claim(archived.name))))
     archived.load.assert_not_called()
 
 
@@ -306,3 +323,68 @@ def test_exact_source_requires_every_file_and_disjoint_admitted_frames(archived)
 def test_trimmed_raw_packet_is_not_committed(archived, first):
     raw = _make_opus_pack_bytes(archived.payloads[first : first + 10])
     conflict(archived.post(data=raw, headers=evidence(claim(archived.name, source_frame_start=first))))
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+@pytest.mark.parametrize('s1', [False, True])
+@pytest.mark.parametrize(
+    'outcome',
+    ['replayed', 'skip_lease', 'skip_recovery', 'skip_missing_binding', 'skip_coalesced', 'authority_refused'],
+)
+def test_outcomes_separate_strict_s1_from_headerless(archived, route, s1, outcome, monkeypatch):
+    headers = evidence(claim(archived.name)) if s1 else {}
+    if outcome == 'skip_lease':
+        monkeypatch.setattr(router.custody_lease, 'upload_session', lambda *_: 'active')
+    elif outcome == 'skip_recovery':
+        headers['X-Omi-Upload-Journal-Recovery'] = 'mixed'
+    elif outcome == 'skip_missing_binding':
+        del archived.rows[session(ORIGIN)]
+    elif outcome == 'skip_coalesced':
+        archived.rows[INTAKE]['coalesce_group'] = 'group'
+    elif outcome == 'authority_refused':
+        archived.rows[FIRST]['deleted'] = True
+    expected = f's1_{outcome}' if s1 else outcome
+    response = observed_post(archived, expected, route, headers=headers)
+    if outcome == 'replayed':
+        assert response.status_code == 202 and response.json()['status'] == 'completed'
+    else:
+        conflict(response)
+        archived.load.assert_not_called()
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+def test_strict_source_refusal_and_incomplete_response(archived, route, monkeypatch):
+    file = claim(archived.name)
+    headers = evidence(file)
+    start = live.start_response
+    monkeypatch.setattr(live, 'start_response', lambda status: start(dict(status, status='failed')))
+    assert observed_post(archived, None, route, headers=headers).json()['status'] == 'failed'
+    monkeypatch.setattr(live, 'start_response', start)
+    del archived.pack.metadata['capture_session_id']
+    conflict(observed_post(archived, 's1_not_attested', route, headers=headers))
+    monkeypatch.setenv(attribution.SWITCH, 'off')
+    conflict(observed_post(archived, None, route, headers=headers))
+
+
+def test_rollover_outcomes_are_bounded_and_count_only_the_original_answer(monkeypatch):
+    counter = Counter('omi_record_wal_handoff_rollover_total', 'test', ('route', 'outcome'), registry=None)
+    monkeypatch.setattr(attribution, 'ROLLOVER', counter)
+    for route in ('/v2/sync-local-files', '/v2/capture-receipts/upload'):
+        for s1 in (False, True):
+            for refusal in (*attribution._ROLLOVER_REFUSALS, 's1_replayed', 'user-supplied', 'replayed'):
+                response = JSONResponse({}, status_code=409)
+                attribution.mark_rollover(response, refusal, s1=s1)
+                attribution._observe_rollover(route, response, '409', 'session_mismatch')
+            answer = JSONResponse({'status': 'completed'}, status_code=202)
+            attribution.mark_rollover(answer, 'replayed', s1=s1)
+            for status in (202, 503):
+                replacement = JSONResponse({'status': 'completed'}, status_code=status)
+                attribution._observe_rollover(route, replacement, str(status), '-')
+            attribution._observe_rollover(route, answer, '202', '-')
+    values = outcomes()
+    assert len(values) == 108
+    for route in ('sync', 'receipt'):
+        for prefix in ('', 's1_'):
+            assert values[route, prefix + 'replayed'] == 1
+            assert values[route, prefix + 'unknown'] == 3
+            assert all(values[route, prefix + reason] == 1 for reason in attribution._ROLLOVER_REFUSALS)
