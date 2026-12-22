@@ -7,7 +7,7 @@ hashed generation survives recursive account wipes and contains no content.
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 import hashlib
 import threading
@@ -719,15 +719,19 @@ def _owner_decision(
             evidence.certification = 'mismatch'
         return None
     new_ids = ids - certified
-    # The memo folds false and null together. Only a live read can mark a reversible opt-out.
-    if new_ids and not user_sync_enabled:
-        return None
     if new_ids:
         negative_on = lever_enabled('privacy_negative_lookup_cache', uid) and snapshots is None
         negative_shadow = negative_on and lever_enabled('privacy_checks_shadow', uid)
 
         def live_read(reference):
             return metrics.read_snapshot('batch', reference, transaction=transaction, read_budget=read_budget)
+
+        def account_opted_out() -> bool:
+            # The certified default folds null and zero into False. Only a potentially
+            # reversible refusal needs the exact setting from this transaction.
+            owner = live_read(client.collection('users').document(uid))
+            data = owner.to_dict() or {}
+            return owner.exists and not data_protection_denies(data) and data.get('private_cloud_sync_enabled') is False
 
         lookup = (
             negative_cache.LookupWalk(client, uid, version, live_read, shadow=negative_shadow) if negative_on else None
@@ -746,6 +750,7 @@ def _owner_decision(
                 user_sync_enabled,
                 snapshots,
                 read,
+                account_opted_out=account_opted_out,
                 verified_out=verified_out,
                 live_conversations_out=live_conversations_out,
             )
@@ -937,7 +942,7 @@ def live_walk(
         walk_out=walk_out,
         verified_out=verified_out,
         live_conversations_out=live_conversations_out,
-        account_opt_out=data.get('private_cloud_sync_enabled') is False,
+        account_opted_out=lambda: data.get('private_cloud_sync_enabled') is False,
     )
     if walk_out is not None and lookup and lookup.used:
         # A hint must not become a memo that can outlive a guard trip.
@@ -957,10 +962,11 @@ def _verify_conversation_ids(
     user_sync_enabled: bool,
     snapshots: dict | None,
     read,
+    *,
+    account_opted_out: Callable[[], bool],
     walk_out: dict | None = None,
     verified_out: set | None = None,
     live_conversations_out: dict[str, DocumentSnapshot] | None = None,
-    account_opt_out: bool = False,
 ) -> None:
     """Check every source id (and its redirect chain) inside this transaction.
 
@@ -1011,10 +1017,11 @@ def _verify_conversation_ids(
             if recording_policy_denies(row, user_sync_enabled):
                 error = BatchPrivacyBlocked('recording_privacy_changed', conversation_id=conversation_id)
                 error.account_sync_disabled = (
-                    account_opt_out
+                    not user_sync_enabled
                     and not redirected
                     and row.get('private_cloud_sync_enabled') is True
                     and not any(row.get(k) for k in ('deleted', 'discarded', 'uses_custom_stt', 'sync_merged_into'))
+                    and account_opted_out()
                 )
                 raise error
             if redirected and not conversation.exists:

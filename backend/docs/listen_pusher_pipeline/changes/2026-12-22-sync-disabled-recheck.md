@@ -7,9 +7,10 @@ back in.
 
 Both upload routes preserve the 409 code and body. Only a live privacy
 walk with an explicit false account setting and an otherwise sync-enabled
-source can mark a refusal with `X-Omi-Sync-Disabled: account`. A memo that
-only stores a boolean cannot distinguish null from false. It must consult
-the live policy before checking a new source when that boolean is false.
+source can mark a refusal with `X-Omi-Sync-Disabled: account`. The owner
+memo checks new sources against the certified sync setting. Only when
+a refusal could be reversible does it read the live account in the same
+transaction to distinguish explicit false from null or zero.
 
 A client that stored this reason can check the conversation and session
 after a successful opt-in. Authenticated POST
