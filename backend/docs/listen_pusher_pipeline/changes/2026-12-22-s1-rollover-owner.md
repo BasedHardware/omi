@@ -13,4 +13,7 @@ are still required. A successful replay returns the existing completed job.
 Unsigned requests and ordinary packet checks keep their original selection.
 
 [HTTP tests](../../../tests/unit/test_record_wal_rollover_s1.py) cover both
-routes with synthetic audio and in-memory storage. This change sets no deployment values.
+routes with synthetic audio and in-memory storage. Production backend-sync uses version 2 of the
+selector secret for the dedicated QA device. After verification, pin version 1
+(the inactive value), regenerate the runtime manifest and deploy again.
+Confirm the serving revision references version 1 before ending the trial.
