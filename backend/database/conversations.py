@@ -1991,7 +1991,10 @@ def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any])
         if (
             existing.get('v3_derived') is True
             and existing.get('title_locked') is True
-            and not existing.get('v3_notes_written')
+            and (
+                not existing.get('v3_notes_written')
+                or retitle.language_mismatch(existing, prior, cleaned.get('overview') or '')
+            )
             and prior != cleaned['title']
             and retitle.contradicted(existing, prior, cleaned['title'], cleaned.get('overview'), units=units)
         ):
