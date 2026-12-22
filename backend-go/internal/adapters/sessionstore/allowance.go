@@ -26,7 +26,7 @@ const parkDeadline = `LEAST(statement_timestamp()+interval '6 days',
  CASE WHEN c.object_generation>1000000000000000 THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END)`
 const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND
  (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp()) AND
- (` + parkedChunk + ` OR ((c.route='gpu' OR COALESCE(c.metadata ? 'gpu_handover',false)) AND t.entitlement_check_at IS NOT NULL))`
+ (` + parkedChunk + ` OR ((c.route='gpu' OR COALESCE(c.metadata ? 'gpu_handover',false) OR COALESCE(c.metadata ? 'vendor_resend',false)) AND t.entitlement_check_at IS NOT NULL))`
 
 const visibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
  SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
@@ -90,7 +90,7 @@ func available(ctx context.Context, tx database, uid string, plan AudioPlan, aut
 	}
 	var reserved float64
 	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
- WHERE uid=$1 AND ($2 OR period=$3) AND request_key NOT LIKE $4 AND request_key NOT LIKE $5`, uid, automatic, plan.period(), speechKey+"%", freshKey+"%").Scan(&reserved)
+ WHERE uid=$1 AND ($2 OR period=$3) AND request_key !~ $4`, uid, automatic, plan.period(), receiptKeys).Scan(&reserved)
 	return max(0, userstail.FreeSeconds-reserved), err
 }
 
@@ -103,8 +103,11 @@ const grantKey = "monthly:"
 // cap holds and Records). They are what the usage publisher reads, and no
 // reservation sum counts them.
 const (
-	speechKey = "speech:"
-	freshKey  = "fresh:"
+	speechKey  = "speech:"
+	freshKey   = "fresh:"
+	meteredKey = "metered:"
+	// receiptKeys matches the receipt rows, which no reservation sum counts.
+	receiptKeys = "^(speech|fresh|metered):"
 )
 
 // settleReservedSQL gives back what a settled chunk reserved above what it used:
@@ -121,13 +124,30 @@ const settleReservedSQL = `WITH done AS (
  UPDATE session_audio_reservations SET seconds=GREATEST(0,seconds-(SELECT COALESCE(sum(refund),0) FROM marked))
  WHERE uid=$1 AND request_key=$3 AND EXISTS (SELECT FROM marked)`
 
-// bindClaim attaches the edge's decision when it is for the observation's own
-// month. A claim of another month, or an empty one, leaves the plan as observed.
+// bindClaim attaches the edge's decision. "Funded" holds in any month: it has
+// no amount to charge. A seconds claim is for the month the edge read, which is
+// this month or, for a proof that crossed midnight UTC at month end, the last.
+// Its seconds, zero included, are charged to that month's receipt. A claim of
+// any other month leaves the plan as observed.
 func bindClaim(plan *AudioPlan, c *session.AllowanceClaim) {
-	if plan == nil || c == nil || c.Period != plan.period() || (!c.Funded && c.Seconds <= 0) {
+	if plan == nil || c == nil || (!c.Funded && (c.Seconds < 0 || (c.Period != plan.period() && c.Period != plan.previousPeriod()))) {
 		return
 	}
 	plan.Claim = c
+}
+
+// previousPeriod is the month before the observation's.
+func (p AudioPlan) previousPeriod() string {
+	now := p.Now.UTC()
+	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0).Format("2006-01")
+}
+
+// claimPeriod is the month a metered claim is charged to.
+func (p AudioPlan) claimPeriod() string {
+	if p.metered() {
+		return p.Claim.Period
+	}
+	return p.period()
 }
 
 // funded is true when the edge allowed the owner without limit.
@@ -137,17 +157,20 @@ func (p AudioPlan) funded() bool { return p.Claim != nil && p.Claim.Funded }
 func (p AudioPlan) metered() bool { return p.Claim != nil && !p.Claim.Funded }
 
 // claimLeft is what a metered claim still admits, under the tenant lock. The
-// edge's remainder counts only usage Firestore holds, and no Go sync session
-// writes there, so everything this engine admitted this month is still to be
-// taken off it. Concurrent uploads each carry the same remainder and are
-// charged one after another against it.
+// edge's remainder counts only usage Firestore holds, which has the seconds this
+// engine settled and published under the claim and nothing else of Go's, so
+// the edge adds those back and every second reserved this month is taken off
+// here: admitted under the claim, released by the Process choice, or granted
+// by the introductory allowance. Concurrent uploads each carry the same
+// remainder and are charged one after another against it.
 func claimLeft(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (float64, error) {
 	var spent float64
-	if _, err := tx.Exec(ctx, settleReservedSQL, uid, plan.period(), grantKey+plan.period()); err != nil {
+	period := plan.claimPeriod()
+	if _, err := tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period); err != nil {
 		return 0, err
 	}
 	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
- WHERE uid=$1 AND request_key=$2`, uid, grantKey+plan.period()).Scan(&spent)
+ WHERE uid=$1 AND period=$2 AND request_key !~ $3`, uid, period, receiptKeys).Scan(&spent)
 	return max(0, float64(plan.Claim.Seconds)-spent), err
 }
 
@@ -187,12 +210,17 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 	}
 	var remaining float64
 	var paidUntil int64
+	capped := plan != nil && !plan.funded()
 	if plan != nil {
 		var err error
 		switch {
 		case plan.funded():
 		case plan.metered():
 			remaining, err = claimLeft(ctx, tx, uid, *plan)
+			// Python admits a whole upload when anything is left and charges what it
+			// transcribes, so a clip that crosses the limit is admitted with the
+			// rest of its upload, and nothing is admitted once nothing is left.
+			capped = remaining <= 0
 		default:
 			remaining, err = available(ctx, tx, uid, *plan, true)
 		}
@@ -206,9 +234,9 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 	var seconds float64
 	reservedPeriod := ""
 	if plan != nil && plan.metered() {
-		reservedPeriod = plan.period()
+		reservedPeriod = plan.claimPeriod()
 	}
-	err := tx.QueryRow(ctx, parkSQL, uid, keys, plan != nil && !plan.funded(), paidUntil, remaining, reservedPeriod).Scan(&seconds)
+	err := tx.QueryRow(ctx, parkSQL, uid, keys, capped, paidUntil, remaining, reservedPeriod).Scan(&seconds)
 	if err != nil {
 		return err
 	}
@@ -217,7 +245,7 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 		if plan.metered() {
 			key = grantKey
 		}
-		return reserve(ctx, tx, uid, key+plan.period(), plan.period(), "processing", seconds)
+		return reserve(ctx, tx, uid, key+plan.claimPeriod(), plan.claimPeriod(), "processing", seconds)
 	}
 	return nil
 }

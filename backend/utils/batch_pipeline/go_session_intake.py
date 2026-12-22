@@ -34,6 +34,7 @@ from database.batch_engine_pin import (
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from utils.batch_pipeline import go_session
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
+from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
 from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
@@ -337,11 +338,12 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, allowa
         return None
     if 'claim_deadline' in journal:
         admit_by = min(admit_by, journal.pop('claim_deadline'))
+    grant = allowance_claim() if callable(allowance_claim) else allowance_claim
     external = bool(journal)  # Step 0 owners send no content journal
     if external:
         batch_rollout.go_external_submit_attempted.inc()
     try:
-        return upload.submit(total_files, lane, send_by=admit_by, byok=byok, grant=allowance_claim, **journal)
+        return upload.submit(total_files, lane, send_by=admit_by, byok=byok, grant=grant, **journal)
     except go_session.AdmissionNotSent:
         batch_rollout.go_intake_deadline.inc()
         if external:
@@ -355,22 +357,28 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, allowa
 def allowance_claim(allowance, period):
     """``('funded'|seconds, 'YYYY-MM')``: the edge's allowance decision Go admission obeys, or None.
 
-    ``funded`` is managed with no limit (paid unlimited, promo, reviewer, grace); seconds
-    is managed with that much left this month (free, Plus, support credit). Not managed,
-    BYOK and an unresolved answer sign nothing, so Go reads the plan itself as before.
-    ``period`` was taken before the allowance was read; Go refuses a claim for any other month.
+    ``funded`` is managed with no limit (paid unlimited, promo, reviewer, grace). Seconds is
+    what the owner may still have transcribed (free, Plus, support credit), and zero is a
+    definite refusal Go holds on. Only BYOK and a path that resolved nothing sign nothing, and
+    then Go reads the plan itself as before. An answer the edge could not resolve is a retryable
+    error: Go must not work it out. ``period`` was taken before the allowance was read.
+
+    Seconds are what was left before the work Go reserved under this claim: Go takes off its
+    own reservations, so the seconds it settled and published are added back, once.
     """
-    if allowance is None or not allowance.managed or allowance.reason == 'byok':
+    if allowance is None or allowance.reason == 'byok':
         return None
     if not kill_switch('BATCH_FREE_MONTHLY_GRANT_ENABLED', log=False):
         return None
+    if not allowance.managed:
+        if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+            raise GoAdmissionUnavailable('allowance unresolved; retry')
+        return 0, period
     remaining = allowance.remaining_seconds
     if remaining is None:
         return 'funded', period
     if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
-        return None
-    # What was left before any Go work: Go takes off its own spend, so what the ledger already
-    # holds of it must not come off twice.
+        return 0, period
     return remaining + max(0, allowance.go_published_seconds), period
 
 

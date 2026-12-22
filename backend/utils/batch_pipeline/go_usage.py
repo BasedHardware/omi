@@ -40,6 +40,10 @@ CURSOR = 'go_usage_cursor'
 _PERIOD = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
 
 
+def _whole(raw) -> int:
+    return int(raw) if type(raw) in (int, float) and math.isfinite(raw) and raw > 0 else 0
+
+
 def _stamp(period: str, now: datetime) -> datetime:
     """Now for the current month; the last hour of an earlier one, so a late settle stays in its month."""
     if period == now.strftime('%Y-%m'):
@@ -76,6 +80,7 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
     if not periods:
         return 0
     fresh_by_period = (reply or {}).get('fresh') or {}
+    metered_by_period = (reply or {}).get('metered') or {}
     client = client or get_data_plane_firestore_client()
     now = now or datetime.now(timezone.utc)
     owner = client.collection('users').document(uid)
@@ -98,6 +103,7 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
             int(fresh_raw) if type(fresh_raw) in (int, float) and math.isfinite(fresh_raw) and fresh_raw > 0 else 0
         )
         fresh_cum = min(fresh_cum, cumulative)
+        metered_cum = min(_whole(metered_by_period.get(period, 0)), cumulative)
         if cumulative == prior:
             continue
         if cumulative > prior and not plan_read:
@@ -112,12 +118,32 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
                 # Equal: another publisher got here. Lower: the owner was erased and Go started
                 # over; follow it down so only new speech is debited, never a negative or repeat.
                 if cumulative < done:
-                    tx.set(ref, {'seconds': cumulative, 'fresh': min(fresh_cum, cumulative), 'updated_at': stamp})
+                    metered_done = seen.get('metered', 0)
+                    metered_done = metered_done if type(metered_done) is int else 0
+                    if metered_done > metered_cum:
+                        # Go's reservations went with the erased owner, so what the edge adds back must too.
+                        tx.set(
+                            monthly_usage_totals.month_ref(owner, stamp),
+                            {monthly_usage_totals.GO_PUBLISHED_FIELD: firestore.Increment(metered_cum - metered_done)},
+                            merge=True,
+                        )
+                    tx.set(
+                        ref,
+                        {
+                            'seconds': cumulative,
+                            'fresh': min(fresh_cum, cumulative),
+                            'metered': metered_cum,
+                            'updated_at': stamp,
+                        },
+                    )
                 return 0
             delta = cumulative - done
             fresh_done = seen.get('fresh', 0)
             fresh_done = fresh_done if type(fresh_done) is int else 0
             fresh_delta = min(delta, max(0, fresh_cum - fresh_done))
+            metered_done = seen.get('metered', 0)
+            metered_done = metered_done if type(metered_done) is int else 0
+            metered_delta = max(0, metered_cum - metered_done)
             step = seen.get('step', 0)
             step = (step if type(step) is int else 0) + 1
             updates = backfill_usage.usage_updates(stamp, delta, plan, source='go_sync')
@@ -127,10 +153,16 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
                 monthly_usage_totals.queue_increment(tx, owner, stamp, updates)
             tx.set(
                 monthly_usage_totals.month_ref(owner, stamp),
-                {monthly_usage_totals.GO_PUBLISHED_FIELD: firestore.Increment(delta)},
+                {monthly_usage_totals.GO_PUBLISHED_FIELD: firestore.Increment(metered_delta)},
                 merge=True,
             )
-            cursor = {'seconds': cumulative, 'fresh': fresh_cum, 'step': step, 'updated_at': stamp}
+            cursor = {
+                'seconds': cumulative,
+                'fresh': fresh_cum,
+                'metered': max(metered_cum, metered_done),
+                'step': step,
+                'updated_at': stamp,
+            }
             if stamp is now:
                 cursor['pending'] = {'step': step, 'fresh': fresh_delta, 'rest': delta - fresh_delta}
             tx.set(ref, cursor)

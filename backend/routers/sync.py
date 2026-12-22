@@ -1684,7 +1684,7 @@ async def sync_local_files_v2(
                 client_device_id=client_device_context.client_device_id,
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
-                allowance_claim=go_session_intake.allowance_claim(claim_allowance, claim_period),
+                allowance_claim=partial(go_session_intake.allowance_claim, claim_allowance, claim_period),
                 intake_context={
                     **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
                     **({'end_id': checkpoint_id} if checkpoint_id else {}),

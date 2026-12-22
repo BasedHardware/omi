@@ -80,7 +80,7 @@ func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.Al
 	out := &session.AllowanceClaim{Period: period}
 	if amount == "funded" {
 		out.Funded = true
-	} else if n, err := strconv.ParseInt(amount, 10, 64); err != nil || n <= 0 {
+	} else if n, err := strconv.ParseInt(amount, 10, 64); err != nil || n < 0 {
 		return nil
 	} else {
 		out.Seconds = n
@@ -489,12 +489,12 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	periods, fresh, err := s.store.OwnerSpeech(ctx, uid)
+	periods, fresh, metered, err := s.store.OwnerSpeech(ctx, uid)
 	if err != nil {
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return
 	}
-	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "periods": periods, "fresh": fresh})
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "periods": periods, "fresh": fresh, "metered": metered})
 }
 
 // paidRelease unparks the proved owner's held chunks once Python has saved a

@@ -51,7 +51,7 @@ func admitWithMetadata(t *testing.T, s *Store, uid string, start, duration float
 
 func speechOf(t *testing.T, s *Store, uid string) float64 {
 	t.Helper()
-	got, _, err := s.OwnerSpeech(t.Context(), uid)
+	got, _, _, err := s.OwnerSpeech(t.Context(), uid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,8 +118,29 @@ func TestFreshLaneSpeechIsRecordedApartAndNeverAddsToReservationSums(t *testing.
 	settleNext(t, s, "mixed", speech)
 	admitWithMetadata(t, s, "mixed", 2000, 100, `{}`, funded)
 	settleNext(t, s, "mixed", speech)
-	all, fresh, err := s.OwnerSpeech(t.Context(), "mixed")
+	all, fresh, _, err := s.OwnerSpeech(t.Context(), "mixed")
 	if err != nil || all[thisMonth()] != 60 || fresh[thisMonth()] != 30 {
 		t.Fatalf("all %v fresh %v: %v", all, fresh, err)
+	}
+}
+
+// Only what was reserved under the monthly claim is added back by the edge, and a
+// chunk is counted in the month it was admitted in, even when it settles later.
+func TestOnlyClaimedSpeechIsTaggedAndItKeepsItsAdmissionMonth(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"claimed": {}, "promo": {}})
+	s.Plans.Clock = clock.System{}
+	speech := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)}
+	last := time.Now().UTC().AddDate(0, -1, 0).Format("2006-01")
+	admitWithMetadata(t, s, "claimed", 1000, 100, `{}`, &session.AllowanceClaim{Seconds: 600, Period: last})
+	settleNext(t, s, "claimed", speech)
+	admitWithMetadata(t, s, "promo", 1000, 100, `{}`, funded)
+	settleNext(t, s, "promo", speech)
+	all, _, tagged, err := s.OwnerSpeech(t.Context(), "claimed")
+	if err != nil || all[last] != 30 || tagged[last] != 30 || len(all) != 1 {
+		t.Fatalf("claimed: all %v tagged %v: %v", all, tagged, err)
+	}
+	all, _, tagged, err = s.OwnerSpeech(t.Context(), "promo")
+	if err != nil || all[thisMonth()] != 30 || len(tagged) != 0 {
+		t.Fatalf("promo: all %v tagged %v: %v", all, tagged, err)
 	}
 }

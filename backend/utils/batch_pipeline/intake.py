@@ -889,7 +889,7 @@ async def accept_upload(
     client_device_id: str | None,
     client_platform: str | None,
     byok_enabled: bool = False,
-    allowance_claim: tuple[int, str] | None = None,
+    allowance_claim: object = None,
     intake_context: dict | None = None,
     routing_pin: EnginePin | None = None,
     record_router=None,

@@ -96,8 +96,8 @@ def seconds_on(store, uid='u', period='2026-12'):
     )
 
 
-def publish(store, periods, uid='u', fresh=None):
-    reply = {'periods': periods, 'fresh': fresh or {}}
+def publish(store, periods, uid='u', fresh=None, metered=None):
+    reply = {'periods': periods, 'fresh': fresh or {}, 'metered': metered or {}}
     return go_usage.publish_owner(uid, now=NOW, client=store, usage=lambda _: reply)
 
 
@@ -106,7 +106,7 @@ def test_a_repeated_publish_debits_nothing_more(ledger):
     assert publish(ledger, {'2026-12': 600.9}) == 0
     assert publish(ledger, {'2026-12': 700}) == 100
     assert seconds_on(ledger) == 700
-    assert ledger.data['users/u/monthly_usage_totals/2026-12']['go_published_seconds'] == 700
+    assert 'go_published_seconds' not in ledger.data['users/u/monthly_usage_totals/2026-12']  # nothing was claimed
 
 
 def test_two_publishers_at_once_debit_once(ledger):
@@ -229,3 +229,16 @@ def test_publishes_are_counted_by_outcome(ledger, meter):
     publish(ledger, {'2026-12': 60})
     publish(ledger, {'2026-12': 60})
     assert (count('debited') - debited, count('unchanged') - unchanged) == (1, 1)
+
+
+def test_only_seconds_reserved_under_the_claim_are_added_back_and_erasure_takes_them_back(ledger):
+    totals = 'users/u/monthly_usage_totals/2026-12'
+    publish(ledger, {'2026-12': 500}, metered={'2026-12': 300})  # 200 were funded: no add-back for them
+    assert seconds_on(ledger) == 500 and ledger.data[totals]['go_published_seconds'] == 300
+    publish(ledger, {'2026-12': 700}, metered={'2026-12': 400})
+    assert ledger.data[totals]['go_published_seconds'] == 400
+    # Erased: Go's reservations went too, so the add-back falls with them and new use starts clean.
+    publish(ledger, {'2026-12': 20}, metered={'2026-12': 20})
+    assert ledger.data[totals]['go_published_seconds'] == 20
+    publish(ledger, {'2026-12': 120}, metered={'2026-12': 70})
+    assert ledger.data[totals]['go_published_seconds'] == 70 and seconds_on(ledger) == 800

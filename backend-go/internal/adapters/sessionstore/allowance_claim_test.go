@@ -87,7 +87,8 @@ func TestGoAdmitsWhatTheEdgeAllowedForEveryOwnerState(t *testing.T) {
 	s := claimStore(t, map[string]map[string]any{
 		"promo-only": {}, "support-credit": {}, "reviewer": {}, "grace": {}, "free-left": {}, "free-used": {},
 		"free-old-edge": {}, "plus-under": plusPlan, "plus-over": plusPlan, "paid-old-edge": plusPlan,
-		"other-month": {}, "plus-funded": plusPlan,
+		"plus-funded": plusPlan, "plus-zero": plusPlan, "free-zero": {}, "funded-any-month": {},
+		"last-month-seconds": {}, "old-month-seconds": {},
 	})
 	for _, tc := range []struct {
 		uid   string
@@ -104,10 +105,15 @@ func TestGoAdmitsWhatTheEdgeAllowedForEveryOwnerState(t *testing.T) {
 		{"free-old-edge", nil, 0},
 		{"paid-old-edge", nil, 100},
 		{"plus-under", metered(100), 100},
-		{"plus-over", metered(40), 0},
-		{"other-month", &session.AllowanceClaim{Funded: true, Period: "2026-11"}, 0},
+		// Python admits the whole upload while anything is left and charges what it transcribes.
+		{"plus-over", metered(40), 100},
+		// A signed zero is a refusal Go holds on, for a paid-looking owner too.
+		{"plus-zero", metered(0), 0},
+		{"free-zero", metered(0), 0},
+		{"funded-any-month", &session.AllowanceClaim{Funded: true, Period: "2026-10"}, 100},
+		{"last-month-seconds", &session.AllowanceClaim{Seconds: 100, Period: "2026-11"}, 100},
+		{"old-month-seconds", &session.AllowanceClaim{Seconds: 100, Period: "2026-10"}, 0},
 	} {
-		// plus-over: the edge says 40 seconds remain; a 100 second clip does not fit and waits whole.
 		admitClaimed(t, s, tc.uid, 1000, 100, tc.claim)
 		if got := chunkSeconds(t, s, tc.uid, false); got != tc.want {
 			t.Errorf("%s: claimable %v, want %v", tc.uid, got, tc.want)
@@ -120,7 +126,7 @@ func TestGoAdmitsWhatTheEdgeAllowedForEveryOwnerState(t *testing.T) {
 	if got := reservedSeconds(t, s, "promo-only", "monthly:"+claimMonth); got != 0 {
 		t.Errorf("funded owner charged %v", got)
 	}
-	for uid, want := range map[string]float64{"support-credit": 100, "plus-under": 100, "free-left": 100, "plus-over": 0} {
+	for uid, want := range map[string]float64{"support-credit": 100, "plus-under": 100, "free-left": 100, "plus-over": 100, "plus-zero": 0} {
 		if got := reservedSeconds(t, s, uid, "monthly:"+claimMonth); got != want {
 			t.Errorf("%s reserved %v, want %v", uid, got, want)
 		}
@@ -191,5 +197,66 @@ func TestMeteredClaimRenewsWithTheMonth(t *testing.T) {
 	admitClaimed(t, s, "free", 40000, 500, &session.AllowanceClaim{Seconds: 600, Period: "2027-01"})
 	if got := reservedSeconds(t, s, "free", "monthly:2027-01"); got != 500 {
 		t.Fatalf("new month reserved %v, want 500", got)
+	}
+}
+
+// Python admits an upload while anything is left, so a clip that crosses the
+// limit is admitted with every shorter clip of its upload, and the next upload
+// finds nothing left.
+func TestAClipThatCrossesTheRemainderDoesNotBlockTheShorterOnesBesideIt(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	err := s.queue.Tenant(t.Context(), "free", func(sc *queue.Scope) error {
+		chunks := make([]session.Chunk, 0, 3)
+		for i, d := range []float64{3600, 30, 20} {
+			key := session.Key("free", float64(1000*(i+1)), sha256.Sum256([]byte("clip")))
+			chunks = append(chunks, session.Chunk{UID: "free", Key: key, CaptureStart: float64(1000 * (i + 1)),
+				CaptureEnd: float64(1000*(i+1)) + d, State: session.Pending, Route: session.GPU,
+				Object: session.ObjectRef{URI: "gs://test/clip", Generation: 1}})
+		}
+		_, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), chunks[0].Key.UploadID(), chunks,
+			session.UploadDetails{Files: 3, Lane: "fresh", Allowance: metered(600)})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := chunkSeconds(t, s, "free", true); got != 0 {
+		t.Fatalf("held %v of one upload that began with time left", got)
+	}
+	admitClaimed(t, s, "free", 9000, 10, metered(600))
+	if got := chunkSeconds(t, s, "free", true); got != 10 {
+		t.Fatalf("the next upload held %v, want 10: nothing is left", got)
+	}
+}
+
+// Seconds the Process choice released are taken off the signed remainder.
+func TestSecondsReleasedByTheProcessChoiceCountAgainstTheClaim(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO owner_usage(uid) VALUES ('free') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES ('free','process-choice-digest',$1,'processing',600)`, claimMonth); err != nil {
+		t.Fatal(err)
+	}
+	admitClaimed(t, s, "free", 1000, 100, metered(600))
+	if got := chunkSeconds(t, s, "free", true); got != 100 {
+		t.Fatalf("held %v, want 100: Process already used the 600 seconds", got)
+	}
+}
+
+// Support credit is granted while audio waits in Go, then spent across both engines:
+// the edge signs credit plus plan, Go charges what it admits, and the sum cannot pass it.
+func TestSupportCreditSpentAcrossBothEnginesNeverPassesTheGrant(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"credit": {}})
+	admitClaimed(t, s, "credit", 1000, 100, nil) // no decision yet: held
+	if got := chunkSeconds(t, s, "credit", true); got != 100 {
+		t.Fatalf("held %v, want 100", got)
+	}
+	// Python has 300 seconds of plan and credit left and took 120 of them live; Go gets what is left.
+	admitClaimed(t, s, "credit", 2000, 100, metered(180))
+	admitClaimed(t, s, "credit", 3000, 100, metered(180))
+	admitClaimed(t, s, "credit", 4000, 100, metered(180))
+	if got := chunkSeconds(t, s, "credit", false); got != 200 {
+		t.Fatalf("Go admitted %v of a 180 second remainder, want two 100 second uploads", got)
 	}
 }
