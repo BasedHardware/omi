@@ -17,8 +17,9 @@ import (
 // ReadQuery carries validated arguments only. Tenant and credential never come
 // from JSON-RPC parameters.
 type ReadQuery struct {
-	IncludeInactive, Aggregate, LocalTime bool
-	StartDay, EndDay, App, GroupBy        string
+	HostedMemory, IncludeEvidence, ExcludeBackfill bool
+	IncludeInactive, Aggregate, LocalTime          bool
+	StartDay, EndDay, App, GroupBy                 string
 
 	FieldSelection any
 	IngestedWire   string
@@ -158,6 +159,10 @@ func ParseRead(op Operation) (ReadQuery, error) {
 	case "search_transcripts", "search_conversations":
 		a.search(&q, op.Name, loc)
 	case "get_memories":
+		q.HostedMemory = op.RPC
+		q.IncludeEvidence = a.flag("include_evidence", false)
+		q.ExcludeBackfill = a.flag("exclude_backfill", false)
+		a.projection(&q, "id content category created_at updated_at source_at extracted_at conversation_id source_type source_id memory_tier manually_added reviewed visibility tags subject_attribution capture_confidence veracity is_backfill evidence")
 		q.Limit = a.number("limit", 20, 1, 100)
 		q.Sort = a.text("sort", "created_desc")
 		if !slices.Contains([]string{"created_desc", "updated_desc", "manual_first", "scoring_desc"}, q.Sort) {
@@ -405,6 +410,34 @@ func Offset(q ReadQuery, uid, tool string, filters map[string]any) (int, error) 
 	return CursorOffset(pos)
 }
 
+func (a *readArgs) projection(q *ReadQuery, names string) {
+	if _, ok := q.FieldSelection.(string); ok {
+		a.invalid("fields")
+	}
+	allowed := strings.Fields(names)
+	for _, name := range q.Fields {
+		if !slices.Contains(allowed, name) {
+			a.invalid("fields")
+		}
+	}
+	slices.Sort(q.Fields)
+	q.Fields = slices.Compact(q.Fields)
+}
+
+// Project retains identity even when fields is an empty selection.
+func Project(row map[string]any, fields []string, identity string) map[string]any {
+	if fields == nil {
+		return row
+	}
+	out := object{identity: row[identity]}
+	for _, field := range fields {
+		if value, ok := row[field]; ok {
+			out[field] = value
+		}
+	}
+	return out
+}
+
 func (a *readArgs) timeline(q *ReadQuery, name string, loc *time.Location) {
 	q.StartDay, q.EndDay = a.text("start_date", ""), a.text("end_date", "")
 	q.Start, q.End = a.day("start_date", loc, false), a.day("end_date", loc, true)
@@ -413,6 +446,7 @@ func (a *readArgs) timeline(q *ReadQuery, name string, loc *time.Location) {
 	}
 	q.LocalTime = a.a["timezone"] != nil
 	if name == "get_daily_summaries" {
+		a.projection(q, "id date status timezone covered_by_date headline overview day_emoji created_at window_start window_end generated_at covers_until coverage_basis read_contract_version action_items_coverage stats highlights action_items unresolved_questions decisions_made knowledge_nuggets locations conversation_refs memories_learned memories_learned_count memories_learned_coverage")
 		q.Limit = a.number("limit", 30, 1, 100)
 		return
 	}

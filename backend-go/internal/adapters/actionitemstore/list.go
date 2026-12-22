@@ -272,10 +272,7 @@ func scanItems[P any](readPage func(P, docstore.GroupScan) ([]docstore.ScanRow, 
 			*scan.documents += max(1, len(got))
 		}
 		for _, row := range got {
-			fields := rules.Fields(row.Fields)
-			if !scan.raw {
-				fields = rules.Normalize(fields)
-			}
+			fields := scan.itemFields(row)
 			rows = append(rows, rules.Row{ID: documentID(row.Path), Fields: fields})
 		}
 		if len(got) < page.Limit {
@@ -285,6 +282,17 @@ func scanItems[P any](readPage func(P, docstore.GroupScan) ([]docstore.ScanRow, 
 		page.AfterPath, page.After = last.Path, cursorValues(scan.orders, last.Fields)
 	}
 	return rows, nil
+}
+
+func (scan itemScan) itemFields(row docstore.ScanRow) rules.Fields {
+	fields := rules.Fields(row.Fields)
+	if !scan.raw {
+		fields = rules.Normalize(fields)
+		if scan.hosted {
+			fields["owner"] = row.Fields["owner"]
+		}
+	}
+	return fields
 }
 
 func cursorValues(orders []docstore.ScanOrder, fields map[string]any) []any {

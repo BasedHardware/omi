@@ -9,6 +9,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer/rules"
+	mcpscopes "github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -126,30 +127,12 @@ func alphanumeric(r rune) bool {
 	return (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 }
 
-func mcpScopes(fields developer.Document) []string {
-	compat := []string{"action_items.read", "action_items.write", "chat.read", "conversations.read",
-		"goals.read", "memories.read", "memories.write", "people.read", "people.rename", "screen_activity.read"}
-	allowed := append(slices.Clone(compat), "people.cleanup")
-	explicit := fields["explicit_scopes"] == true
-	selected := make(map[string]bool, len(allowed))
-	if !explicit {
-		for _, scope := range compat {
-			selected[scope] = true
-		}
+func mcpScopes(doc developer.Document) []string {
+	var created time.Time
+	if ts, ok := doc["created_at"].(time.Time); ok {
+		created = ts
 	}
-	if raw, ok := fields["scopes"].([]any); ok {
-		for _, item := range raw {
-			if scope, ok := item.(string); ok && slices.Contains(allowed, scope) {
-				selected[scope] = true
-			}
-		}
-	}
-	result := []string{}
-	for scope := range selected {
-		result = append(result, scope)
-	}
-	slices.Sort(result)
-	return result
+	return mcpscopes.EffectiveKeyScopes(doc["scopes"], doc["explicit_scopes"] == true, created)
 }
 
 func textField(fields developer.Document, key string) string {

@@ -184,10 +184,12 @@ def test_multipart_refusal_before_the_handler_is_counted():
     async def endpoint():
         return Response(status_code=202)
 
-    before = _count(status='400', branch='body_code')
+    labels = {'status': '400', 'reason': 'too_large', 'branch': 'body_code'}
+    before, total = _count(**labels), _count()
     response = _client(endpoint).post(SYNC, files={'files': ('a.bin', b'x' * 64)})
     assert response.status_code == 400 and response.json()['code'] == 'too_large'
-    assert _count(status='400', reason='too_large', branch='body_code') == before + 1
+    assert _count(**labels) == before + 1
+    assert _count() == total + 1
 
 
 def test_receipt_route_is_counted_and_keeps_its_503_record(capsys):

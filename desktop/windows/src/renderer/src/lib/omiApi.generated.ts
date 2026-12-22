@@ -5728,6 +5728,7 @@ export interface SimpleActionItem {
   description: string;
   due_at?: string | null;
   id: string;
+  owner?: string | null;
   source?: string | null;
   updated_at?: string | null;
 }

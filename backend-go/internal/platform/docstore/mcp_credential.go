@@ -12,7 +12,7 @@ func (s *Store) LookupMCPCredential(ctx context.Context, collection, field, valu
 	case collection == "mcp_api_keys" && field == "hashed_key" && len(value) == 64:
 		rows, err := s.scanRootPage(ctx, GroupScan{Collection: collection, Limit: 2,
 			Filters: []Filter{{Field: "hashed_key", Operator: "==", Value: value}},
-			Fields:  []string{"user_id", "app_id", "hashed_key", "explicit_scopes", "scopes", "revoked_at", "status"}})
+			Fields:  []string{"user_id", "app_id", "hashed_key", "explicit_scopes", "created_at", "scopes", "revoked_at", "status"}})
 		if err != nil || len(rows) != 1 {
 			return nil, err
 		}
