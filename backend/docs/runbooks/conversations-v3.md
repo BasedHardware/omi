@@ -495,6 +495,14 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   continues to prevent publication under the deleted id. The allowlist does
   not apply. A held head that feeds a deleted id again after a load pulled it back in is released as
   `pulled_back`. A set-aside clears the backoff so the next seed runs on the post-park wake.
+- **Indirect size failures.** If direct quarantine cannot attribute a named oversized derived
+  document, the builder checks whether the only pending seed loaded that document through
+  stored claims, sources or time neighbours. All loaded rows must be complete and readable,
+  without deleted spans, independent roots or held sources. After the same five parks over
+  75 minutes the bounded peer check must prove isolation. The head stays pending, uses the
+  time fence and does not receive the direct size quarantine alert. The blocked reason stays
+  `document_too_large`. Count these decisions under `reason="oversize_dependency"` on the
+  set-aside counter. See the [change note](../listen_pusher_pipeline/changes/2026-12-22-v3-oversize-dependency.md).
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
   (a stored row, a patched neighbour, or a window fed by more than one recording).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,

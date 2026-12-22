@@ -207,7 +207,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': 'edf49048a32e2518708efef9b0b20b7a4c10fce86138bbd43e496abe49280803',
+    'database.conversations_v3.record_blocked': 'eeb2cb96046bedfcf52b251fadd1e8ad1c6a42980eab60f5297033e2083fc6c1',
     'database.conversations_v3.commit_projection': 'fcb8649cefe30e5ee99d3545f1f1ff4e443ee9f142927485bee0ae76cc1010dc',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
@@ -4024,8 +4024,8 @@ for entry in (
         reason='The park itself is a fenced point transaction on the builder lease plus field-masked point reads '
         'of the listed ids. Re-reviewed for SCA-9374. With CONVERSATIONS_V3_HEAD_SET_ASIDE on, a due named '
         'head runs _head_check before the transaction. Its single bounded pending query still checks isolation '
-        'for closure budgets. For target_deleted the same snapshots identify completed overlaps to hold with '
-        'the head. The group and backoff change in one lease update. Size parks also read one attention '
+        'for closure budgets and indirect size holds. For target_deleted the same snapshots identify peers for '
+        'the head. The group and backoff change in one lease update. Direct size parks read one attention '
         'document by deterministic id per newly held source '
         'before writing it. No additional query or index.',
         expect_observed=False,
