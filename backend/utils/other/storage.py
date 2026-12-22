@@ -67,7 +67,7 @@ from database.redis_db import (
     get_cached_signed_url_ttl,
     delete_cached_signed_url,
 )
-from database.legal_holds import external_write_fence, destructive_operation_gate
+from database.legal_holds import delegated_audio_prefixes, external_write_fence, destructive_operation_gate
 from database import audio_purge, live_privacy_lease
 from utils.other import audio_packs
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
@@ -3057,12 +3057,11 @@ def audio_purge_gate(uid: str):
 
 
 def delete_privacy_conversation_audio(uid: str, conversation_id: str, *, source_ids: List[str] | None = None) -> None:
-    """Erase conversation audio under one legal-hold gate for packs and prefixes."""
+    """Keep the account fenced across pack rewrites and replayable prefix deletes."""
     with audio_purge_gate(uid):
         if os.getenv('BUCKET_CANONICAL_AUDIO'):
             canonical = get_canonical_audio_bucket()
-            conversation_ids: List[str] = [conversation_id]
-            conversation_ids.extend(source_ids or [])
-            for cid in set(conversation_ids):
+            for cid in {conversation_id, *(source_ids or [])}:
                 audio_packs.delete_conversation(canonical, uid, cid)
-        delete_conversation_audio_files(uid, conversation_id)
+        with delegated_audio_prefixes(uid) if not os.getenv('OMI_LOCAL_STORAGE_ROOT') else nullcontext():
+            delete_conversation_audio_files(uid, conversation_id)

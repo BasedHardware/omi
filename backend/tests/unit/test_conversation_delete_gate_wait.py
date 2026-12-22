@@ -241,6 +241,7 @@ def gate_client(monkeypatch):
                 client.transaction(), client, uid, kind, token, legal_holds.datetime.now(legal_holds.timezone.utc)
             )
 
+    monkeypatch.setattr(legal_holds, '_handoff_audio_gate', legal_holds._handoff_audio_gate.to_wrap)
     monkeypatch.setattr(legal_holds, 'acquire_destructive_operation', acquire)
     monkeypatch.setattr(legal_holds, 'finish_destructive_operation', finish)
     monkeypatch.setattr(legal_holds, 'mark_remote_erasure', mark_remote)

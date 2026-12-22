@@ -13,7 +13,7 @@ import logging
 import random
 import time
 from collections.abc import Set as AbstractSet
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterator
@@ -50,6 +50,7 @@ GATE_STALE_AFTER_SECONDS = 6 * 60 * 60
 AUDIO_GATE_KIND = "audio_conversation_deletion"
 # A due time for transactional recovery, never permission to ignore a live gate.
 AUDIO_RECOVERY_DELAY = timedelta(seconds=90)
+_AUDIO_PARENT: ContextVar[UnitAuthority | None] = ContextVar("audio_prefix_parent", default=None)
 _AUDIO_PURGE: ContextVar[UnitAuthority | None] = ContextVar("audio_prefix_purge", default=None)
 # Historical kind written by provider-write paths in earlier builds of this
 # branch. Writers now use ``external_write_fence`` and never own the gate, so
@@ -680,32 +681,16 @@ def _acquire_with_same_kind_wait(
         # A bounded unit measures its deadlines from the start of the attempt that wins.
         attempt_started = rpc_deadline.now()
         try:
-            if recoverable_audio:
-                acquire_destructive_operation(
-                    uid,
-                    kind=kind,
-                    token=token,
-                    firestore_client=client,
-                    max_attempts=max_attempts,
-                    recoverable_audio=True,
-                )
-            elif expires_in is None and max_attempts:
-                # One transaction attempt makes contention an immediate answer, not SDK backoff (1 s, 2 s, 4 s...).
-                acquire_destructive_operation(
-                    uid, kind=kind, token=token, firestore_client=client, max_attempts=max_attempts
-                )
-            elif expires_in is None:
-                acquire_destructive_operation(uid, kind=kind, token=token, firestore_client=client)
-            else:
+            options: dict[str, Any] = {}
+            if expires_in is not None:
                 attempt_wall = datetime.now(timezone.utc)
-                acquire_destructive_operation(
-                    uid,
-                    kind=kind,
-                    token=token,
-                    firestore_client=client,
-                    now=attempt_wall,
-                    expires_at=attempt_wall + timedelta(seconds=expires_in),
-                )
+                options.update(now=attempt_wall, expires_at=attempt_wall + timedelta(seconds=expires_in))
+            elif max_attempts:
+                # One transaction attempt makes contention an immediate answer, without SDK backoff.
+                options["max_attempts"] = max_attempts
+            if recoverable_audio:
+                options["recoverable_audio"] = True
+            acquire_destructive_operation(uid, kind=kind, token=token, firestore_client=client, **options)
         except (Aborted, ValueError) as error:
             # A same-account burst can exhaust the transaction's own retries on the
             # gate document; that is contention, not a verdict, so it shares the wait.
@@ -752,6 +737,7 @@ def destructive_operation_gate(
     max_attempts: int | None = None,
     peer_kinds: AbstractSet[str] = frozenset(),
     recoverable_audio: bool = False,
+    delegate_audio_prefixes: bool = False,
 ) -> Iterator[str]:
     """Acquire one account-wide gate, reusing it for nested deletion layers.
 
@@ -759,7 +745,8 @@ def destructive_operation_gate(
     the same kind (or transient ``peer_kinds``); zero keeps the fail-fast contract
     for every other caller. ``max_attempts`` caps the acquisition transaction's
     own contention retries. Only prefix purges that fence every mutation may
-    opt into recovery. A nested call always inherits the outer owner's policy.
+    opt into recovery. Nested gates inherit the outer policy. A synchronous
+    conversation delete can delegate just its prefix sweep to a separate token.
     """
 
     if peer_kinds & {"account_deletion", ""}:
@@ -784,20 +771,65 @@ def destructive_operation_gate(
         recoverable_audio=recoverable_audio,
     )
     reset = _ACTIVE_GATE.set((uid, kind, token))
-    audio_reset = _AUDIO_PURGE.set(UnitAuthority(uid, kind, token, client, None) if recoverable_audio else None)
+    owner = UnitAuthority(uid, kind, token, client, None) if recoverable_audio or delegate_audio_prefixes else None
+    audio_reset = _AUDIO_PURGE.set(owner if recoverable_audio else None)
+    parent_reset = _AUDIO_PARENT.set(owner if delegate_audio_prefixes else None)
     try:
         yield token
     except BaseException:
-        # Best-effort release: the original failure must never be masked by a
-        # secondary authority error. A lost release is left to recovery.
-        # An unknown remote outcome must stay fenced until it is settled.
-        try:
+        # Preserve the original error. An unresolved remote outcome stays fenced.
+        with suppress(Exception):
             _finish_through_contention(uid, kind, token, "failed", client)
-        except Exception:
-            pass
         raise
     else:
         _finish_through_contention(uid, kind, token, "completed", client)
+    finally:
+        _AUDIO_PARENT.reset(parent_reset)
+        _AUDIO_PURGE.reset(audio_reset)
+        _ACTIVE_GATE.reset(reset)
+
+
+@transactional
+def _handoff_audio_gate(tx: Any, owner: UnitAuthority, successor: str, recoverable: bool) -> None:
+    """Change owners without opening a gap for a write or hold between phases."""
+    ref = _document(owner.client, f"{LEGAL_HOLD_DELETION_GATES_COLLECTION}/{owner.uid}")
+    gate = _validated_gate(ref.get(transaction=tx))
+    now = datetime.now(timezone.utc)
+    if not gate or (gate["uid"], gate["kind"], gate["token"]) != (owner.uid, AUDIO_GATE_KIND, owner.token):
+        raise DestructiveGateTakeover("audio gate owner changed")
+    if not _gate_blocks(gate, now):
+        raise DestructiveGateTakeover("audio gate is no longer available for handoff")
+    if gate.get("remote_inflight"):
+        raise LegalHoldAuthorityUnavailable("audio deletion remote outcome is unresolved")
+    if recoverable:
+        gate["audio_recover_at"] = now + AUDIO_RECOVERY_DELAY
+    else:
+        del gate["audio_recover_at"]
+    tx.set(ref, {**gate, "token": successor})
+
+
+@contextmanager
+def delegated_audio_prefixes(uid: str) -> Iterator[None]:
+    """Only the replayable prefix phase may be reclaimed, never packs or frames."""
+    parent = _AUDIO_PARENT.get()
+    if parent is None or _AUDIO_PURGE.get() is not None:
+        yield
+        return
+    if _ACTIVE_GATE.get() != (uid, AUDIO_GATE_KIND, parent.token):
+        raise DestructiveGateTakeover("audio prefix owner changed")
+    child = UnitAuthority(uid, AUDIO_GATE_KIND, uuid4().hex, parent.client, None)
+    _handoff_audio_gate(parent.client.transaction(), parent, child.token, True)
+    reset = _ACTIVE_GATE.set((uid, AUDIO_GATE_KIND, child.token))
+    audio_reset = _AUDIO_PURGE.set(child)
+    try:
+        yield
+    except BaseException:
+        # Let the outer gate record failure unless a DELETE still needs recovery.
+        with suppress(Exception):
+            _handoff_audio_gate(child.client.transaction(), child, parent.token, False)
+        raise
+    else:
+        _handoff_audio_gate(child.client.transaction(), child, parent.token, False)
     finally:
         _AUDIO_PURGE.reset(audio_reset)
         _ACTIVE_GATE.reset(reset)

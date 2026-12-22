@@ -312,3 +312,23 @@ def test_recovery_rejects_cross_owner_target(db):
     audio_purge.reconcile(client, {'private'}, firestore_client=db)
     client.assert_not_called()
     excluded(db)
+
+
+@pytest.mark.parametrize('inflight', [True, False])
+def test_delegated_cancellation_preserves_only_unresolved_work(db, monkeypatch, inflight):
+    client = Mock()
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
+    item = blob()
+    item.delete.side_effect = asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        with holds.destructive_operation_gate(UID, kind=KIND, delegate_audio_prefixes=True):
+            with holds.delegated_audio_prefixes(UID):
+                if inflight:
+                    audio_purge.delete_generation(item)
+                raise asyncio.CancelledError
+    if inflight:
+        excluded(db)
+        Clock.advance(90)
+        storage.reconcile_audio_purges()
+        client.bucket.return_value.blob.assert_called_once_with(item.name, generation=17)
+    assert db.rows[GATE]['state'] == 'failed' and write(db) == 'admitted'
