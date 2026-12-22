@@ -78,6 +78,7 @@ from config.record_wal_duplicate import (
     MERGE_PLAN_FIELD,
     MERGE_TARGET_FIELD,
     RETAINED_DONORS_FIELD,
+    AUDIO_PURGE_CUSTODY_FIELDS,
     ORIGINAL_FIELD,
     SETTLED_FIELD,
     has_retained_custody,
@@ -3587,15 +3588,6 @@ def undo_backfill_group(uid, token, donor_ids, row_ids, *, run_id, firestore_cli
     return undo(client.transaction())
 
 
-# Record-WAL duplicate custody a user erasure invalidates. The merge plan is
-# job-scoped today; clearing it here keeps a stray row copy from outliving erasure.
-AUDIO_PURGE_CUSTODY_FIELDS = (
-    ORIGINAL_FIELD,
-    SETTLED_FIELD,
-    RETAINED_DONORS_FIELD,
-    MERGE_TARGET_FIELD,
-    MERGE_PLAN_FIELD,
-)
 # Batch intakes keyed to the recording (wal_duplicate_<file>, wal_duplicate_terminal_<job>)
 # are owed erasure before the blobs go: 'inline' runs purge_batch_owner in the sweep,
 # 'armed' means a conversation_batch_purge_jobs obligation was written with this marker.

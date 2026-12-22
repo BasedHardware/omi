@@ -148,10 +148,9 @@ class Original:
         receipt = storage.archive_record_wal_bytes(
             self.uid, self.cid, raw, entry, self.protection, existing=row.get('receipt')
         )
-        return self.transaction(store, receipt)
+        return receipts.status(self.transaction(store, receipt))
 
     async def retain(self, store, path):
         raw = await run_blocking(sync_executor, self.playable, path)
         row = await run_blocking(db_executor, self.transaction, store)
-        accepted = await run_blocking(storage_executor, self.archive, store, row, raw)
-        return receipts.status(accepted)
+        return await run_blocking(storage_executor, self.archive, store, row, raw)

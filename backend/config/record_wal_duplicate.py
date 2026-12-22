@@ -59,6 +59,17 @@ MERGE_TARGET_FIELD = 'wal_duplicate_merge_target_v1'
 RETAINED_DONORS_FIELD = 'wal_duplicate_retained_donors_v1'
 
 
+# Record-WAL custody a user erasure invalidates. The merge plan is
+# job-scoped today; clearing it here keeps a stray row copy from outliving erasure.
+AUDIO_PURGE_CUSTODY_FIELDS = (
+    ORIGINAL_FIELD,
+    SETTLED_FIELD,
+    RETAINED_DONORS_FIELD,
+    MERGE_TARGET_FIELD,
+    MERGE_PLAN_FIELD,
+)
+
+
 def has_retained_custody(row) -> bool:
     """Unsupported lineage writers must defer even when settlement is disabled."""
     return bool(row and row.get(ORIGINAL_FIELD)) or has_duplicate_custody(row)

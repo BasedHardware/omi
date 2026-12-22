@@ -13,6 +13,11 @@ leave a charged reservation and defer merges until a retry succeeds or erasure
 runs. Merges for retained originals remain deferred. Purge repeats a prefix
 scan after the 120-second write window. Existing account grace and legal holds
 apply. Turning sync off stops new admissions and preserves earlier originals.
+The signed S1 and separate archive keys must both identify the same owner
+with enforcement on. Only a single file from a closed Python rollover is
+eligible. The terminal receipt uses the existing bp_wh_ status with reason
+`original_stored`. Archive objects under `record-wal/` have no automatic expiry.
+Account and conversation erasure cover all generations in both buckets.
 Deploy erasure readers first. Keep the separate owner key empty until QA.
 Roll back by clearing that key and retaining the readers.
 

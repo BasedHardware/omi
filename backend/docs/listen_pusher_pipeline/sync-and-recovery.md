@@ -87,15 +87,7 @@ settlement from elapsed time. See the [rollout and verification note](changes/20
 
 ## Signed phone original retention
 
-On backend-sync, `RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY` defaults empty. Both it
-and `RECORD_WAL_ROLLOVER_S1_OWNER_KEY` must select the same owner with enforcement
-active. Only one signed S1 file from a closed Python rollover with validated
-chunk-only references qualifies. A successful readback of an immutable
-`record-wal/` generation and an atomic receipt permit 202 completed. The
-`bp_wh_` status reason is `original_stored`. The live conversation, playback,
-transcript, usage and provider work stay unchanged. The original has no TTL.
-Conversation and account erasure cover all generations. Clearing the key stops
-new admissions and leaves erasure and existing receipt status available.
+`RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY` is empty by default.
 
 ## Legacy sync staging and batch cleanup custody
 

@@ -27,6 +27,7 @@ import time
 from typing import Any
 
 from config.audio_archive import derived_audio_bucket
+from config.record_wal_duplicate import SOURCE_FIELD
 from config.record_wal_storage import private_archive_bucket
 from database import record_wal_sample as authority_reads
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -260,6 +261,20 @@ def _load_job_source_tables(
     except InvalidRetainedManifest:
         return None
     return [(item, capture_at, refs) for item, (capture_at, refs) in zip(items, tables)]
+
+
+def current_attestation(intake, row):
+    """The intake's admitted-slice attestation, only while it describes this record revision and
+    exactly these units (the duplicate ledger's own test); otherwise None."""
+    attestation = intake.get(SOURCE_FIELD)
+    if (
+        not isinstance(attestation, dict)
+        or intake.get('coalesce_group')
+        or attestation.get('revision') != row.get('record_upload_revision')
+        or intake.get('segment_ids') != attestation.get('units')
+    ):
+        return None
+    return attestation
 
 
 def _derive_slices(
