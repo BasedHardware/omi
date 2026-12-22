@@ -2599,8 +2599,10 @@ class CaptureController extends ChangeNotifier
           blePayload = null;
         }
 
-        // Preserve preview for legacy device adapters that only expose their raw packet.
-        if (blePayload == null && snapshot.length > BleDeviceSource.headerSize) {
+        // Fieldy, Plaud and Limitless deliver complete Opus packets without an Omi header.
+        if (source == null && codec.isOpusSupported()) {
+          _captureFrameListeners.emit(snapshot, null);
+        } else if (blePayload == null && snapshot.length > BleDeviceSource.headerSize) {
           _captureFrameListeners.emit(Uint8List.sublistView(snapshot, BleDeviceSource.headerSize), null);
         }
         bool voiceCommandSupported = _recordingDevice != null
