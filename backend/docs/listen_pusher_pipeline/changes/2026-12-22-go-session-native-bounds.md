@@ -11,7 +11,10 @@ the entire session. On overflow it leaves the revision pending and retains
 the original purge target. The next worker uses the existing recovery query,
 bounded to two matches to reject ambiguity. A single provisional binding
 can move to a new placeholder atomically. A retry after a lost response
-finds the placeholder. Receipt publication still requires a successful flush.
+finds the placeholder. The SQL destination switches under the session
+lock after recovery. The admission key stays unchanged so nearby uploads
+still find a device session or its deletion marker. A successful flush
+is still required for receipt publication.
 
 Keep external Go intake off. This does not repair existing rows or route
 growth after a successful publication. Before rollback, drain pending

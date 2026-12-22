@@ -54,6 +54,9 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 			return session.ErrDeleted
 		}
 		id := relativeConversation(rows[0].Path)
+		if row.Live && id != row.ID && id != row.ConversationID {
+			return session.ErrInvalid
+		}
 		fields := rows[0].Fields
 		if needsRebind(id, fields, row) {
 			return s.moveBinding(tx, user, row, id, fields, &target)

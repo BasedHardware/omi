@@ -21,7 +21,10 @@ transaction. If the recording closed or more chunks arrived, an overflow
 leaves SQL dirty and switches back to witnessed recovery. Firestore moves
 the unpublished binding and creates its locked or unlocked placeholder in
 one transaction. A retry finds that same row. Missing or deleted bindings
-stay deleted. See `TestSessionClosesDuringRecognition` in workerd.
+stay deleted. The SQL row lock spans recovery. Only the publication
+destination changes. Device matches keep their empty admission key,
+so an adjacent upload still finds the session or its deletion marker.
+See `TestSessionClosesDuringRecognition` in workerd.
 
 External intake must stay off until growth **after** a published revision
 can be routed without repeating words, metering, or a summary.

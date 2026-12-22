@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -28,8 +29,11 @@ func TestSessionClosesDuringRecognition(t *testing.T) {
 	for _, tc := range []struct {
 		name, target string
 		remove       bool
+		adjacent     string
 	}{
-		{"named", "recording", false}, {"device", "", false}, {"deleted before recovery", "recording", true},
+		{name: "named", target: "recording"}, {name: "device"}, {name: "deleted before recovery", target: "recording", remove: true},
+		{name: "device before move", adjacent: "before"}, {name: "device after move", adjacent: "after"},
+		{name: "device after deletion", remove: true}, {name: "native after move", adjacent: "native"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := openRecordFixture(t, nil)
@@ -77,6 +81,26 @@ func TestSessionClosesDuringRecognition(t *testing.T) {
 			if state := f.state(); !state.dirty || state.flushed != 0 {
 				t.Fatalf("premature publication: %+v", state)
 			}
+			adjacent := func(deleted bool) {
+				t.Helper()
+				next := input
+				next.CaptureStart, next.CaptureEnd = start+6, start+12
+				next.Key = session.Key(f.uid, next.CaptureStart, sha256.Sum256([]byte("next")))
+				f.scope(func(a queue.Admitting) error {
+					chunk, added, admitErr := f.store.Admit(ctx, a, next)
+					if deleted {
+						if !errors.Is(admitErr, session.ErrDeleted) {
+							t.Fatalf("lost tombstone: %v %v", chunk.SessionID, admitErr)
+						}
+					} else if admitErr != nil || !added || chunk.SessionID != f.sid {
+						t.Fatalf("adjacent chunk got %q, want %q: %v", chunk.SessionID, f.sid, admitErr)
+					}
+					return nil
+				})
+			}
+			if tc.adjacent == "before" {
+				adjacent(false)
+			}
 			if tc.remove {
 				if _, err = native.Delete(ctx); err != nil {
 					t.Fatal(err)
@@ -85,6 +109,9 @@ func TestSessionClosesDuringRecognition(t *testing.T) {
 				var deleted bool
 				if err = f.pool.QueryRow(ctx, "SELECT deleted_at IS NOT NULL FROM sessions WHERE uid=$1 AND session_id=$2", f.uid, f.sid).Scan(&deleted); err != nil || !deleted {
 					t.Fatalf("deleted binding: %v %v", deleted, err)
+				}
+				if tc.target == "" {
+					adjacent(true)
 				}
 				return
 			}
@@ -99,8 +126,29 @@ func TestSessionClosesDuringRecognition(t *testing.T) {
 				return nil
 			})
 			run()
+			if tc.adjacent == "after" {
+				adjacent(false)
+			}
+			if tc.adjacent == "before" || tc.adjacent == "after" {
+				f.settle()
+				run()
+				if st := f.state(); st.flushed != 2 || st.dirty {
+					t.Fatalf("adjacent not published: %+v", st)
+				}
+				dst, getErr := ref.Doc(f.sid).Get(ctx)
+				if getErr != nil || dst.Data()["finished_at"] != time.Unix(start+12, 0).UTC() {
+					t.Fatalf("wrong standalone interval: %v", getErr)
+				}
+				return
+			}
 			run()
 			run()
+			if tc.adjacent == "native" {
+				if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
+					t.Fatalf("native admission after move: %d", code)
+				}
+				return
+			}
 			after, err := native.Get(ctx)
 			if err != nil || after.Data()["finished_at"] != fields["finished_at"] || after.Data()["sync_batch_session_id"] != nil || after.Data()["sync_content_revision"] != fields["sync_content_revision"] {
 				t.Fatalf("changed native recording: %v", err)

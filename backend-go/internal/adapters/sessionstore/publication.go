@@ -136,14 +136,9 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 
 func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
 	var target session.Conversation
-	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT metadata FROM session_chunks WHERE uid=$1 AND session_id=$2
-		ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw)
+	err := readSessionMetadata(ctx, s.pool, &row)
 	if err != nil {
 		return err
-	}
-	if len(raw) > 0 && json.Unmarshal(raw, &row.Metadata) != nil {
-		return session.ErrInvalid
 	}
 	if attempted {
 		recoverer, ok := writer.(InitRecovery)
@@ -207,36 +202,27 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
 		return err
 	}
-	// The session interval also includes admitted chunks without a transcript result.
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,
-		EXISTS (SELECT 1 FROM session_chunks
-		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
-		FROM session_chunks c
-		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
+	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
+	if row.Kind == session.ExternalUpload && row.Live && row.Flushed == 0 && !row.FirstFlush {
+		// A previous attempt may have moved the Firestore binding and
+		// lost the reply. Resolve that witness before assuming deletion.
+		moved, recoverErr := recoverLiveBinding(ctx, tx, a, row, writer)
+		if recoverErr != nil {
+			return recoverErr
+		}
+		if moved {
+			return tx.Commit(ctx)
+		}
+	}
+	chunks, handles, err := publicationChunks(ctx, tx, &row)
 	if err != nil {
 		return err
 	}
-	var chunks []rules.Captured[session.Chunk]
-	var handles []string
-	for results.Next() {
-		var c session.Chunk
-		var ids []string
-		if queryErr := results.Scan(append(chunkFields(&c), &ids, &row.Metadata.UntrustedCapture)...); queryErr != nil {
-			results.Close()
-			return queryErr
-		}
-		if c.Kind == session.ExternalUpload {
-			handles = append(handles, ids...)
-		}
-		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
-	}
-	if queryErr := results.Err(); queryErr != nil {
-		return queryErr
-	}
-	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
 	if errors.Is(err, session.ErrRebind) {
-		return retryBinding(ctx, tx, row)
+		// Leave the revision dirty and both admission keys intact.
+		// The next attempt will recover under the same SQL row lock.
+		return nil
 	}
 	if errors.Is(err, session.ErrDeleted) {
 		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {
@@ -258,22 +244,74 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	return err
 }
 
-// Leave the revision dirty. Preserve the old target for purge and
-// initialize_started_at so the next pass must recover a witnessed binding.
-func retryBinding(ctx context.Context, tx pgx.Tx, row session.Session) error {
-	if row.Kind != session.ExternalUpload || !row.Live || row.Flushed != 0 {
-		return session.ErrInvalid
-	}
-	tag, err := tx.Exec(ctx, `UPDATE sessions SET target_conversation_id=conversation_id,
-		conversation_id=NULL,live=false,conversation_version=NULL,protection_level=NULL
-		WHERE uid=$1 AND session_id=$2 AND initialize_started_at IS NOT NULL`, row.UID, row.ID)
+func publicationChunks(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.Captured[session.Chunk], []string, error) {
+	// The session interval also includes admitted chunks without a transcript result.
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,
+		EXISTS (SELECT 1 FROM session_chunks
+		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
+		FROM session_chunks c
+		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, row.UID, row.ID)
 	if err != nil {
+		return nil, nil, err
+	}
+	var chunks []rules.Captured[session.Chunk]
+	var handles []string
+	for results.Next() {
+		var c session.Chunk
+		var ids []string
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &row.Metadata.UntrustedCapture)...); queryErr != nil {
+			results.Close()
+			return nil, nil, queryErr
+		}
+		if c.Kind == session.ExternalUpload {
+			handles = append(handles, ids...)
+		}
+		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
+	}
+	if queryErr := results.Err(); queryErr != nil {
+		return nil, nil, queryErr
+	}
+	return chunks, handles, nil
+}
+
+func readSessionMetadata(ctx context.Context, db database, row *session.Session) error {
+	var raw []byte
+	if err := db.QueryRow(ctx, `SELECT metadata FROM session_chunks WHERE uid=$1 AND session_id=$2
+        ORDER BY received_at,chunk_key LIMIT 1`, row.UID, row.ID).Scan(&raw); err != nil {
 		return err
 	}
-	if tag.RowsAffected() != 1 {
+	if len(raw) > 0 && json.Unmarshal(raw, &row.Metadata) != nil {
 		return session.ErrInvalid
 	}
-	return tx.Commit(ctx)
+	return nil
+}
+
+// The explicit target is an admission key, including the empty key for
+// device matches. Keep it unchanged, even during recovery and deletion.
+func recoverLiveBinding(ctx context.Context, tx pgx.Tx, a queue.Admitting, row session.Session, writer session.ConversationWriter) (bool, error) {
+	recoverer, ok := writer.(InitRecovery)
+	if !ok {
+		return false, session.ErrInvalid
+	}
+	if err := readSessionMetadata(ctx, tx, &row); err != nil {
+		return false, err
+	}
+	target, err := recoverer.Recover(ctx, a, row)
+	if errors.Is(err, session.ErrDeleted) {
+		return true, markSessionDeleted(ctx, tx, row.UID, row.ID)
+	}
+	if err != nil {
+		return false, err
+	}
+	if target.Live && target.ID == row.ConversationID {
+		return false, nil
+	}
+	if target.Live || target.ID != row.ID {
+		return false, session.ErrInvalid
+	}
+	_, err = tx.Exec(ctx, `UPDATE sessions SET conversation_id=session_id,live=false,conversation_version=NULL,
+       protection_level=NULLIF($3,'') WHERE uid=$1 AND session_id=$2`, row.UID, row.ID, target.Protection)
+	return true, err
 }
 
 type emptyDiscarder interface {
