@@ -25,9 +25,6 @@ from utils.observability import (
     speaker_evidence_erasure as _evidence_erasure,  # pyright: ignore[reportUnusedImport]  # noqa: F401
 )
 from utils.sync import absorption_metrics as _absorption_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
-from utils.sync import (
-    custody_keep_metrics as _custody_keep_metrics,
-)  # pyright: ignore[reportUnusedImport]  # noqa: F401
 from utils.observability import exception_events as _exception_events
 
 if TYPE_CHECKING:
