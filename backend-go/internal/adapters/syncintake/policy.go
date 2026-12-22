@@ -202,21 +202,21 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, err
 	}
 	epoch, external := externalEpoch(owner)
 	engine, pinned := owner["batch_engine"]
-	established := engine == "go" && external
+	goOwner := external && (engine == "go" || engine == "to_go")
 	if engine == "to_python" {
 		return authority{}, errOwnerClosed
 	}
-	if s.OrdinaryOnly && !established && !(external && engine == "to_go") {
+	if s.OrdinaryOnly && !goOwner {
 		return authority{}, api.ErrUnavailable
 	}
 	ramp, err = stageRamp(tx, ramp)
 	if err != nil {
 		return authority{}, err
 	}
-	if external && (engine == "go" || engine == "to_go") && s.CheckRamp(ramp, uid, true) == nil {
+	if goOwner && s.CheckRamp(ramp, uid, true) == nil {
 		return authority{}, errOwnerClosed
 	}
-	if (s.OrdinaryOnly && !established) || s.CheckRamp(ramp, uid, false) != nil {
+	if (s.OrdinaryOnly && engine != "go") || s.CheckRamp(ramp, uid, false) != nil {
 		return authority{}, api.ErrUnavailable
 	}
 	if !s.Enabled {
@@ -225,7 +225,7 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, err
 	if !pinned || engine == "python" {
 		// Enroll validates the complete source pin again in its write transaction.
 		epoch = 0
-	} else if !external || (engine != "go" && engine != "to_go") {
+	} else if !goOwner {
 		return authority{}, api.ErrUnavailable
 	}
 	if _, set := owner["go_batch_handback_cursor"]; set {
