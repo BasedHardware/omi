@@ -148,7 +148,8 @@ def append(late, monkeypatch):
 def refused(late, response, before=None):
     """The phone keeps its copy: today's answer, and nothing stored or reserved."""
     assert response.status_code == 409, response.text
-    assert response.json()['code'] in ('record_capture_conflict', 'record_capture_privacy_blocked')
+    codes = ('record_capture_conflict', 'record_capture_privacy_blocked', 'record_capture_byok_conflict')
+    assert response.json()['code'] in codes
     assert not late.world.bucket.rows and not late.world.rows('wal_handoffs')
     if before is not None:
         assert late.rows == before
