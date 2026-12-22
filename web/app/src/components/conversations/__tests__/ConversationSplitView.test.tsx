@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   afterAll,
   afterEach,
@@ -28,6 +28,7 @@ const harness = vi.hoisted(() => ({
   searchError: null as string | null,
   getRecapDetail: vi.fn(),
   performSearch: vi.fn(),
+  captureUpdate: vi.fn(),
   clearSearch: vi.fn(),
   setContext: vi.fn(),
   getFolders: vi.fn(),
@@ -94,6 +95,7 @@ vi.mock('@/hooks/useSearchConversations', () => ({
     error: harness.searchError,
     search: harness.performSearch,
     clear: harness.clearSearch,
+    replaceConversation: vi.fn(),
   }),
 }));
 vi.mock('@/components/layout/PageToolbar', () => ({
@@ -125,17 +127,22 @@ vi.mock('@/components/layout/PageToolbar', () => ({
 vi.mock('@/components/conversations/ConversationGallery', () => ({
   ConversationGallery: ({
     groups,
+    onConversationUpdate,
   }: {
+    onConversationUpdate: (row: Conversation) => void;
     groups: Array<{ items: Array<{ id: string }> }>;
-  }) => (
-    <div data-testid="conversation-gallery">
-      {groups
-        .flatMap((group) => group.items)
-        .map((item) => (
-          <span key={item.id}>{item.id}</span>
-        ))}
-    </div>
-  ),
+  }) => {
+    harness.captureUpdate(onConversationUpdate);
+    return (
+      <div data-testid="conversation-gallery">
+        {groups
+          .flatMap((group) => group.items)
+          .map((item) => (
+            <span key={item.id}>{item.id}</span>
+          ))}
+      </div>
+    );
+  },
   ConversationGallerySkeleton: () => <div>Loading timeline</div>,
 }));
 vi.mock('@/components/conversations/ConversationDetailPanel', () => ({
@@ -242,6 +249,7 @@ beforeEach(() => {
   harness.searchLoading = false;
   harness.searchError = null;
   harness.getRecapDetail.mockReset().mockResolvedValue(null);
+  harness.captureUpdate.mockReset();
   harness.performSearch.mockReset().mockResolvedValue(undefined);
   harness.clearSearch.mockReset();
   harness.setContext.mockReset();
@@ -412,6 +420,31 @@ describe('ConversationSplitView review regressions', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Showing previous results');
     expect(screen.getByTestId('conversation-gallery')).toHaveTextContent('Alpha');
   });
+
+  it.each([
+    ['first', 'next'],
+    ['', 'next'],
+    ['first', ''],
+  ])(
+    'refreshes the current search when a card retry spans "%s" to "%s"',
+    async (from, to) => {
+      const row = conversation('Alpha', '2026-08-11T12:00:00Z');
+      harness.conversations = [row];
+      harness.searchResults = [row];
+      render(<ConversationSplitView />);
+      const input = screen.getByRole('textbox', { name: 'Search conversations...' });
+      function submit(value: string) {
+        fireEvent.change(input, { target: { value } });
+        fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
+      }
+      if (from) submit(from);
+      const complete = harness.captureUpdate.mock.calls.at(-1)![0];
+      submit(to);
+      harness.performSearch.mockClear();
+      await act(async () => complete(row));
+      expect(harness.performSearch.mock.calls).toEqual(to ? [[to]] : []);
+    },
+  );
 
   it('keeps the timeline visible until the draft search is submitted', async () => {
     harness.conversations = [

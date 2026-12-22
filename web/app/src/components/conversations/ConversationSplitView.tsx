@@ -99,7 +99,13 @@ export function ConversationSplitView() {
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-  const [submittedSearchQuery, setSubmittedSearchQuery] = useState('');
+  const [submittedSearchQuery, setSubmittedQueryState] = useState('');
+  // A card retry can finish after the search was changed or cleared.
+  const submittedQueryRef = useRef('');
+  const setSubmittedSearchQuery = useCallback((query: string) => {
+    submittedQueryRef.current = query;
+    setSubmittedQueryState(query);
+  }, []);
   const {
     results: searchResults,
     loading: searchLoading,
@@ -454,12 +460,11 @@ export function ConversationSplitView() {
         updateSelectedConversation(updated);
       }
       void refresh();
-      if (submittedSearchQuery) void performSearch(submittedSearchQuery);
+      if (submittedQueryRef.current) void performSearch(submittedQueryRef.current);
     },
     [
       updateSelectedConversation,
       refresh,
-      submittedSearchQuery,
       performSearch,
       replaceConversation,
       replaceSearchConversation,
@@ -505,7 +510,7 @@ export function ConversationSplitView() {
         clearSearch();
       }
     },
-    [submittedSearchQuery, clearSearch],
+    [submittedSearchQuery, setSubmittedSearchQuery, clearSearch],
   );
 
   const handleSearch = useCallback(
@@ -518,7 +523,7 @@ export function ConversationSplitView() {
         clearSearch();
       }
     },
-    [performSearch, clearSearch],
+    [performSearch, setSubmittedSearchQuery, clearSearch],
   );
 
   // Handle date filter change
@@ -533,7 +538,7 @@ export function ConversationSplitView() {
         clearSearch();
       }
     },
-    [searchQuery, submittedSearchQuery, clearSearch],
+    [searchQuery, submittedSearchQuery, setSubmittedSearchQuery, clearSearch],
   );
 
   // Handle resize. The detail pane sits on the right, so dragging the handle
