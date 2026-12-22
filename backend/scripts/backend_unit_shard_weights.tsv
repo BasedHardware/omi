@@ -2560,7 +2560,6 @@ tests/unit/test_stale_processing_emulator_concurrency.py	6.0
 tests/unit/test_stale_processing_periodic_scheduling.py	24.0
 tests/unit/test_stale_processing_reconciliation.py	5.0
 tests/unit/test_static_map_error_sanitization.py	2.0
-tests/unit/test_stlt_lifecycle_proof.py	2.0
 tests/unit/test_storage_lifecycle_contract.py	2.0
 tests/unit/test_storage_lifecycle_workflow.py	2.0
 tests/unit/test_storage_opus_encoding.py	3.0

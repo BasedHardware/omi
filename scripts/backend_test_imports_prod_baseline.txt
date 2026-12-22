@@ -408,7 +408,6 @@ test_social_handle_encoding.py
 test_speaker_fifo_diagnostics.py
 test_speaker_id_bench.py
 test_speaker_sample_migration_async.py
-test_stlt_lifecycle_proof.py
 test_storage_fanout_limits.py
 test_storage_lifecycle_workflow.py
 test_storage_upload_audio_chunk_data_protection.py
