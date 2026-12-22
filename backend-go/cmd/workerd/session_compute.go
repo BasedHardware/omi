@@ -264,10 +264,20 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 	return true, nil
 }
 
+// deadLetter ends a chunk without a transcript. Its staged audio stays until the
+// bucket's lifecycle rule removes it, so the chunk can still be recovered. Only a
+// closed recording's goes now; purges remove deleted and refused owners' audio.
 func (s sessionGPU) deadLetter(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, receipt *batch.SettlementReceipt) {
 	receipt.Disposition = rules.ComputeDeadLetter
 	chunk, err := s.store.Lookup(ctx, a, key)
+	var meta session.Metadata
+	if err == nil && len(chunk.Metadata) > 0 {
+		err = json.Unmarshal(chunk.Metadata, &meta)
+	}
 	if err == nil {
+		err = s.store.JournalOpen(ctx, a, meta.JournalGeneration)
+	}
+	if errors.Is(err, session.ErrDeleted) {
 		err = s.objects.Delete(ctx, a, key, chunk.Object)
 	}
 	s.reportCleanup(err)
@@ -331,7 +341,11 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	if receipt.Changed {
 		receipt.Disposition = rules.ComputeReady
 	}
-	s.reportCleanup(errors.Join(s.objects.Delete(ctx, a, key, chunk.Object), s.objects.DeleteResult(ctx, a, key, ref)))
+	cleanup := s.objects.DeleteResult(ctx, a, key, ref)
+	if !result.SpeechDetectedNoText { // speech nobody could transcribe keeps its audio
+		cleanup = errors.Join(cleanup, s.objects.Delete(ctx, a, key, chunk.Object))
+	}
+	s.reportCleanup(cleanup)
 	return nil
 }
 
