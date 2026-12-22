@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.unit.test_timeliness_metrics_are_scraped import FRESH_NEWEST, NEWEST
+from tests.unit.test_timeliness_metrics_are_scraped import SCOPE, FRESH_NEWEST, NEWEST
 
 from prometheus_client import CollectorRegistry
 
@@ -484,7 +484,8 @@ def test_historical_counts_apply_limit_before_aggregation(monkeypatch, enabled, 
         rules = json.loads((BACKEND / 'charts/monitoring/alerts/critical-failures.json').read_text())
         alarm = next(rule for rule in rules if rule['uid'] == 'omi-batch-held-backlog-growing')
         stock_metric = (
-            'max(omi_batch_timeliness_backlog_units{leg="assignment_held"} ' f'and ignoring(leg) {FRESH_NEWEST})'
+            f'max(omi_batch_timeliness_backlog_units{{{SCOPE},leg="assignment_held"}} '
+            f'and ignoring(leg) {FRESH_NEWEST})'
         )
         assert f'({stock_metric} >= {TIMELINESS_BACKLOG_COUNT_LIMIT})' in alarm['data'][0]['model']['expr']
     # Post-epoch counts remain exact and unbounded.

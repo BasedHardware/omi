@@ -30,6 +30,7 @@ if __package__ in (None, ''):
 
 from scripts import census_age_retirement  # noqa: E402
 from scripts.redis_pager_route import (  # noqa: E402
+    CENSUS_INFO_UID,
     CONTACT_POINTS_PATH,
     POLICIES_PATH,
     REDIS_PAGER_UID,
@@ -263,12 +264,6 @@ def drift(desired: dict[str, dict], live: dict[str, dict], *, report_out_of_scop
                 result.append(f'{uid}: divergent fields: {",".join(keys)}')
     if report_out_of_scope:
         for uid in sorted(live.keys() - desired.keys()):
-            if (
-                uid.startswith('omi-census-age-')
-                and live[uid].get('isPaused')
-                and census_age_retirement.matches(live[uid], comparable)
-            ):
-                continue
             result.append(f'{uid}: live but uncommitted (retained)')
     return result
 
@@ -602,6 +597,31 @@ def reconcile(
             else {uid: rule for uid, rule in live.items() if uid != REDIS_PAGER_UID}
         )
         return drift(bulk_desired, observed, report_out_of_scope=not scoped)
+    # Both full and scoped writes must preserve independent Pipeline decisions.
+    for uid in bulk_desired.keys() & live.keys():
+        if uid == CENSUS_INFO_UID:
+            before, after = comparable(live[uid]), comparable(bulk_desired[uid])
+            if any(
+                before.get(k) != after.get(k)
+                for k in (
+                    'labels',
+                    'notification_settings',
+                    'for',
+                    'isPaused',
+                    'condition',
+                    'noDataState',
+                    'execErrState',
+                    'keep_firing_for',
+                )
+            ) or (before['data'][1:] != after['data'][1:]):
+                raise ValueError(f'{uid}: live snapshot policy changed, reconcile with Pipeline before applying')
+        if uid.startswith('omi-census-age-') and comparable(live[uid]) != comparable(bulk_desired[uid]):
+            if (
+                live[uid].get('isPaused') is not False
+                or bulk_desired[uid]['isPaused']
+                or not census_age_retirement.matches(live[uid], comparable)
+            ):
+                raise ValueError(f'{uid}: expected an active reviewed census age reader')
     needs_canaries = any(rule.get('execErrState') == 'KeepLast' for rule in bulk_desired.values())
     canary_source = canary_rules if canary_rules is not None else desired
     canaries = {uid: canary_source[uid] for uid in CANARY_UIDS if uid in canary_source}
@@ -739,6 +759,10 @@ def reconcile(
     def apply_rules(batch):
         for uid, rule, provenance in batch:
             path = API + '/' + urllib.parse.quote(uid, safe='') if uid in live else API
+            if uid in live and (uid == CENSUS_INFO_UID or uid.startswith('omi-census-age-')):
+                current_rule = api.request(path)
+                if comparable(current_rule) != comparable(live[uid]) or _rule_provenance(current_rule) != provenance:
+                    raise ValueError(f'{uid}: census rule changed after backup')
             api.request(path, definition(rule), 'PUT' if uid in live else 'POST', editable=provenance == '')
             print(f'UPSERTED {uid}')
 

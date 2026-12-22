@@ -1,0 +1,20 @@
+# Standalone definition. Keep dormant unless the existing rule and route are verified.
+apiVersion: monitoring.googleapis.com/v1
+kind: GlobalRules
+metadata:
+  name: omi-batch-quarantine
+spec:
+  groups:
+    - name: omi.batch.recovery
+      rules:
+        - alert: OmiBatchQuarantineGrowthHigh
+          expr: >-
+            max(omi_batch_pipeline_census_state_units{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend-sync",machine="batch",state="quarantined"}
+              and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend-sync",machine="batch",state="quarantined"} < 3600))
+            -
+            max(omi_batch_pipeline_census_state_units{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend-sync",machine="batch",state="quarantined"} offset 24h
+              and (time() - 86400 - omi_batch_pipeline_census_state_observed_at_seconds{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend-sync",machine="batch",state="quarantined"} offset 24h < 3600))
+            > 20000
+          labels: {severity: critical}
+          annotations:
+            summary: "Batch quarantine grew by more than 20,000 units in 24 hours"

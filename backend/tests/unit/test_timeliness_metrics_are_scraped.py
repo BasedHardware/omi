@@ -56,7 +56,7 @@ def test_new_family_before_first_existing_registration_is_discovered():
     assert 'omi_batch_future_sampler_units' in timeliness_metric_names(modified)
 
 
-@pytest.mark.parametrize('stage', ['dev', 'prod'])
+@pytest.mark.parametrize('stage', ['dev'])
 def test_timeliness_families_survive_cloud_run_and_prometheus_bridge(stage):
     config = yaml.safe_load((BACKEND / 'deploy/cloud_run_gmp_sync.yaml').read_text())
     rules = config['spec']['endpoints'][0]['metricRelabeling']
@@ -82,7 +82,8 @@ def test_timeliness_families_survive_cloud_run_and_prometheus_bridge(stage):
         ), f'Prometheus bridge drops {name}'
 
 
-OBSERVED = 'max_over_time(omi_batch_timeliness_observed_at_seconds[20m])'
+SCOPE = 'project_id="based-hardware",location="us-central1",cluster=~"__run__|prod-omi-gke",job=~"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker",namespace=~"backend-integration|prod-omi-backend"'
+OBSERVED = f'max_over_time(omi_batch_timeliness_observed_at_seconds{{{SCOPE}}}[20m])'
 NEWEST = f'({OBSERVED} == scalar(max({OBSERVED})))'
 FRESH_NEWEST = f'({NEWEST} and (time() - {OBSERVED} < 1200))'
 
@@ -121,7 +122,7 @@ def assert_newest_source_join(expression, names, context):
     assert NEWEST in expression, context
     for name in names:
         for selector in re.findall(rf'{name}(?:\{{[^}}]*\}})?', expression):
-            assert not re.search(r'\b(namespace|job|cluster)\s*[!=~]', selector), context
+            assert SCOPE in selector, context
         if name == 'omi_batch_timeliness_observed_at_seconds':
             continue
         # Every value occurrence must join before aggregation. Ignoring only
@@ -264,11 +265,13 @@ def test_prometheus_replayed_handoffs_and_sustained_leadership(tmp_path):
 
     def series(name, values, source, leg=None):
         labels = {
-            'job': 'cloud-run-application-metrics' if source == 'run' else 'worker',
+            'job': 'omi-cloud-run-application-metrics' if source == 'run' else 'prod-omi-batch-pipeline-worker',
+            'project_id': 'based-hardware',
+            'location': 'us-central1',
             'namespace': 'backend-integration' if source == 'run' else 'prod-omi-backend',
             'instance': source,
             'exported_instance': f'{source}-process',
-            'cluster': source,
+            'cluster': '__run__' if source == 'run' else 'prod-omi-gke',
         }
         if leg is not None:
             labels['leg'] = leg

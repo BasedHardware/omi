@@ -278,13 +278,13 @@
           "from": 300,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_capture_finalization_failures_total{reason=~\"memory_fence|memory_config\"}[5m])) or vector(0)",
+          "expr": "sum(increase(omi_capture_finalization_failures_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend\",reason=~\"memory_fence|memory_config\"}[5m])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -392,13 +392,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[30m]))",
+          "expr": "sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\"}[30m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -412,13 +412,13 @@
           "from": 1800,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\",outcome=\"success\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\",outcome=~\"success|failure\"}[30m])), 1)",
+          "expr": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\",outcome=\"success\"}[30m])) / clamp_min(sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\",outcome=~\"success|failure\"}[30m])), 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -541,13 +541,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[1h]))",
+          "expr": "sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\"}[1h]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -561,13 +561,13 @@
           "from": 3600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_journey_accepted_total{journey=\"capture_finalization\"}[1h])) - sum(increase(omi_journey_terminal_total{journey=\"capture_finalization\"}[1h]))",
+          "expr": "sum(increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\"}[1h])) - sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",journey=\"capture_finalization\"}[1h]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

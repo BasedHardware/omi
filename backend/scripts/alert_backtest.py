@@ -345,8 +345,9 @@ def episodes(rule, samples, start, end, step):
                 frame = {key: 1.0 for key in (set(pending) | set(active) or {('__no_data__',)})}
             elif state == 'KeepLast':
                 unknown += 1
-                firing_ticks += bool(active)
-                continue
+                # Grafana's resultKeepLast lets an already pending alert
+                # reach its original deadline, even while data is missing.
+                frame = {key: 1.0 for key in pending}
             else:
                 unknown += state != 'OK'
                 frame = {}

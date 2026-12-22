@@ -19,6 +19,7 @@ from utils import device_signal_metrics
 
 NOW = datetime(2026, 11, 23, 12, 30, tzinfo=timezone.utc)
 RULES = Path(__file__).resolve().parents[2] / "charts/monitoring/alerts/device-signals-prometheus.json"
+HUMAN_PAGES = ("omi-device-wal-backlog-over-cap-prom", "omi-device-wedge-count-cap-prom")
 
 
 class DeviceSignalStore(TelemetryMemoryFirestore):
@@ -115,10 +116,33 @@ def test_export_distinguishes_empty_covered_hour_from_no_coverage_or_read_failur
     assert collect() == {}
 
 
-def test_device_signal_shadow_rules_evaluate_without_notifying():
+@pytest.mark.parametrize("uid", HUMAN_PAGES)
+def test_device_signal_gmp_cutover_preserves_live_human_page(uid):
+    rule = next(rule for rule in json.loads(RULES.read_text()) if rule["uid"] == uid)
+    query = rule["data"][0]
+    assert query["datasourceUid"] == "gmp-cloud-run"
+    assert query["model"]["datasource"] == {"type": "prometheus", "uid": "gmp-cloud-run"}
+    assert rule["isPaused"] is False
+    assert rule["for"] == "0s"
+    assert rule["noDataState"] == "NoData"
+    assert rule["labels"]["tier"] == "page"
+    assert rule["labels"]["audience"] == "human"
+    assert rule["labels"]["severity"] == "warning"
+    assert rule["notification_settings"] == {
+        "receiver": "Omi - Services Alerting (Telegram)",
+        "group_by": ["alertname"],
+        "group_wait": "5m",
+        "group_interval": "1h",
+        "repeat_interval": "24h",
+    }
+
+
+def test_other_device_signal_shadow_rules_evaluate_without_notifying():
     rules = json.loads(RULES.read_text())
     assert len(rules) == 8
     for rule in rules:
+        if rule["uid"] in HUMAN_PAGES:
+            continue
         assert rule["isPaused"] is False, rule["uid"]
         assert rule["labels"]["tier"] == rule["labels"]["audience"] == "agent", rule["uid"]
         assert rule["notification_settings"].get("mute_time_intervals") == ["omi-tier-silent"], rule["uid"]
@@ -153,11 +177,15 @@ def test_eight_device_signal_rules_fire_with_prometheus_and_grafana(tmp_path):
         ):
             frames = {"A": {(): [expected]} if expected is not None else {}}
             assert evaluate(rule, frames) == ({(): float(expected)} if expected is not None else {})
+            scope = (
+                'project_id="based-hardware",location="us-central1",cluster="__run__",'
+                'job="omi-cloud-run-application-metrics",namespace="backend"'
+            )
             metrics = {
-                f'omi_client_device_signal_hourly_owners{{signal="{signal}"}}': count,
-                f'omi_client_device_signal_baseline_owners{{signal="{signal}"}}': baseline,
-                "omi_client_device_signal_hour_start_seconds": hour,
-                "omi_client_device_signal_reporting_owners": coverage,
+                f'omi_client_device_signal_hourly_owners{{{scope},signal="{signal}"}}': count,
+                f'omi_client_device_signal_baseline_owners{{{scope},signal="{signal}"}}': baseline,
+                f"omi_client_device_signal_hour_start_seconds{{{scope}}}": hour,
+                f"omi_client_device_signal_reporting_owners{{{scope}}}": coverage,
             }
             cases.append(
                 {

@@ -74,10 +74,10 @@ def test_identical_gaps_cannot_pass():
     assert result['missing_left_points'] == result['missing_right_points'] == 1
 
 
-def test_inventory_includes_nested_panels_and_explicit_regex_blocker():
+def test_inventory_includes_nested_panels_and_no_copyback_readers():
     rows = s.inventory()['consumers']
     assert any(re.search(r'/panels/\d+/panels/', r['pointer']) for r in rows)
-    assert any(r['owner_uid'] == 'omi-cloud-run-metric-names-unnormalized' and r['issues'] for r in rows)
+    assert not any(r['scope'] == 'explicit-bridge' for r in rows)
     assert any(r['scope'] == 'normalized-omi-consumer-source-review' for r in rows)
 
 

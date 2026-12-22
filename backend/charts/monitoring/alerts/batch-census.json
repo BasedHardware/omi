@@ -3693,13 +3693,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)",
+          "expr": "(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"})) or vector(1e9)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -3825,13 +3825,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(max(omi_batch_pipeline_census_registered_stocks) or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
+          "expr": "max((omi_batch_pipeline_census_registered_stocks{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} > 0) and topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"})) - count(count by (machine, state) ((omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} > (time() - 1800)) == ignoring(machine, state) group_left() topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"}) and (omi_batch_pipeline_census_state_units{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} >= 0) and (omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} >= -1)))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

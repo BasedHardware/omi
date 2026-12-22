@@ -10,7 +10,7 @@ import yaml
 
 BACKEND = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BACKEND))
-from scripts.generate_batch_census_alerts import rules
+from scripts.generate_batch_census_alerts import age_rules, rules
 from scripts.queue_flow_rules import recording_rules
 
 
@@ -59,7 +59,9 @@ def fixture():
     }
     alerts.append(snapshot_alert)
     # Parse every generated Grafana expression as well as executing the replay.
-    other = [{'alert': 'Check' + str(i), 'expr': r['data'][0]['model']['expr']} for i, r in enumerate(rules())]
+    other = [
+        {'alert': 'Check' + str(i), 'expr': r['data'][0]['model']['expr']} for i, r in enumerate(rules() + age_rules())
+    ]
     groups = recording_rules()['spec']['groups'] + [{'name': 'grafana', 'rules': alerts + other}]
     # Two disjoint producers, one 1-second native drain per second and one
     # 10-second logged drain per second. The merged median lands on 1 second.
@@ -86,12 +88,25 @@ def fixture():
                 'exp_samples': [{'labels': '{queue="memory_outbox"}', 'value': round(100 * expected)}],
             }
         )
+    snapshot_series = (
+        'omi_batch_pipeline_census_snapshot_timestamp_seconds{project_id="based-hardware",'
+        'location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",'
+        'namespace="backend-sync"}'
+    )
     snapshot_tests = [
+        {
+            # A fresh clock in a different service must not mask a silent publisher.
+            'interval': '1m',
+            'input_series': [{'series': snapshot_series.replace('backend-sync', 'backend'), 'values': '840+0x16'}],
+            'alert_rule_test': [
+                {'eval_time': '16m', 'alertname': 'CensusSnapshotBlind', 'exp_alerts': [{'exp_labels': {}}]}
+            ],
+        },
         {
             'interval': '1m',
             'input_series': [
                 {
-                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'series': snapshot_series,
                     'values': '840+0x16',
                 }
             ],
@@ -101,7 +116,7 @@ def fixture():
             'interval': '1m',
             'input_series': [
                 {
-                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'series': snapshot_series,
                     'values': '0+0x15',
                 }
             ],
@@ -111,7 +126,7 @@ def fixture():
             'interval': '1m',
             'input_series': [
                 {
-                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'series': snapshot_series,
                     'values': '1+0x16',
                 }
             ],
@@ -123,7 +138,7 @@ def fixture():
             'interval': '1m',
             'input_series': [
                 {
-                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'series': snapshot_series,
                     'values': '0+0x16',
                 }
             ],
@@ -144,7 +159,7 @@ def fixture():
             'interval': '1s',
             'input_series': [
                 {
-                    'series': 'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+                    'series': snapshot_series,
                     'values': '0+0x901',
                 }
             ],

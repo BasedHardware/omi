@@ -140,7 +140,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -227,10 +227,10 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
-          "expr": "sum(rate(omi_sync_dispatch_attempts_total{mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)",
+          "expr": "sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\",mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])), 1e-9)",
           "legendFormat": "enqueue uncertainty share",
           "range": true,
           "refId": "A"
@@ -513,7 +513,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -549,10 +549,10 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
-          "expr": "(sum by (journey) (increase(omi_journey_terminal_total{outcome=\"success\"}[$__rate_interval])) / sum by (journey) (increase(omi_journey_terminal_total{outcome=~\"success|failure\"}[$__rate_interval]))) and on (journey) (sum by (journey) (increase(omi_journey_terminal_total{outcome=~\"success|failure\"}[$__rate_interval])) > 0)",
+          "expr": "(sum by (journey) (increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",outcome=\"success\"}[$__rate_interval])) / sum by (journey) (increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",outcome=~\"success|failure\"}[$__rate_interval]))) and on (journey) (sum by (journey) (increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\",outcome=~\"success|failure\"}[$__rate_interval])) > 0)",
           "legendFormat": "{{journey}}",
           "range": true,
           "refId": "A"
@@ -912,7 +912,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {},
@@ -944,10 +944,10 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
-          "expr": "sum by (journey) (increase(omi_journey_accepted_total[$__rate_interval]))",
+          "expr": "sum by (journey) (increase(omi_journey_accepted_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=~\"__run__|prod-omi-gke\",job=~\"omi-cloud-run-application-metrics|prod-omi-backend-listen-bulk|prod-omi-pusher-bulk\",namespace=~\"backend|backend-sync|backend-sync-backfill|prod-omi-backend\"}[$__rate_interval]))",
           "legendFormat": "{{journey}}",
           "range": true,
           "refId": "A"

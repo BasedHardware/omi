@@ -33,6 +33,91 @@
   },
   "panels": [
     {
+      "id": 231,
+      "type": "table",
+      "title": "Age data gaps",
+      "description": "Missing, stale or undated ages leave the previous alert decision in effect. Check the observation timestamp and the oldest row clock for each listed stock. A measured zero is valid.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gmp-cloud-run"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "refId": "A",
+          "expr": "((label_replace(vector(1), \"stock\", \"batch:record_pending\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:retry\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:result_ready\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:vendor_held\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:quarantined\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:privacy_blocked\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:provider_pending\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:provider_running\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:record_recovery_waiting\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_projection:pending\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_projection:persisted\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_projection:ready\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_projection:quarantine_held\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_recovery:held\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_recovery:prepared\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_recovery:running\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch_recovery:failed_held\", \"\", \"\") or label_replace(vector(1), \"stock\", \"provider_outbox:open\", \"\", \"\") or label_replace(vector(1), \"stock\", \"enrichment_outbox:pending\", \"\", \"\") or label_replace(vector(1), \"stock\", \"cap_hold:staging\", \"\", \"\") or label_replace(vector(1), \"stock\", \"cap_hold:sealing\", \"\", \"\") or label_replace(vector(1), \"stock\", \"pipeline_ledger:capturing\", \"\", \"\") or label_replace(vector(1), \"stock\", \"pipeline_ledger:sealed\", \"\", \"\") or label_replace(vector(1), \"stock\", \"pipeline_ledger:transcribed\", \"\", \"\") or label_replace(vector(1), \"stock\", \"pipeline_ledger:noted\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:committed_hidden\", \"\", \"\") or label_replace(vector(1), \"stock\", \"batch:ready_runnable\", \"\", \"\")) unless on(stock) label_join((omi_batch_pipeline_census_state_oldest_age_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} >= 0) and (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} == on(machine, state) group_left() max by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"})) and (time() - omi_batch_pipeline_census_state_observed_at_seconds{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"} < 1800), \"stock\", \":\", \"machine\", \"state\")) or on() label_replace(vector(0), \"stock\", \"All monitored stocks\", \"\", \"\")",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "stock": "Stock",
+              "Value": "Age input",
+              "Value #A": "Age input"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Available",
+                        "color": "green"
+                      },
+                      "1": {
+                        "text": "Data gap \u2014 age unknown",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
       "id": 200,
       "type": "stat",
       "title": "1 \u00b7 Capture \u2192",
@@ -43,7 +128,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 0,
+        "y": 5,
         "w": 5,
         "h": 4
       },
@@ -158,7 +243,7 @@
       "hideTimeOverride": true,
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 9,
         "w": 5,
         "h": 7
       },
@@ -292,7 +377,7 @@
       "hideTimeOverride": true,
       "gridPos": {
         "x": 0,
-        "y": 11,
+        "y": 16,
         "w": 5,
         "h": 9
       },
@@ -364,7 +449,7 @@
       },
       "gridPos": {
         "x": 5,
-        "y": 0,
+        "y": 5,
         "w": 5,
         "h": 4
       },
@@ -479,7 +564,7 @@
       "hideTimeOverride": true,
       "gridPos": {
         "x": 5,
-        "y": 4,
+        "y": 9,
         "w": 5,
         "h": 7
       },
@@ -613,7 +698,7 @@
       "hideTimeOverride": true,
       "gridPos": {
         "x": 5,
-        "y": 11,
+        "y": 16,
         "w": 5,
         "h": 9
       },
@@ -757,7 +842,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 0,
+        "y": 5,
         "w": 5,
         "h": 4
       },
@@ -872,7 +957,7 @@
       "hideTimeOverride": true,
       "gridPos": {
         "x": 10,
-        "y": 4,
+        "y": 9,
         "w": 5,
         "h": 7
       },
@@ -1006,7 +1091,7 @@
       "hideTimeOverride": true,
       "gridPos": {
         "x": 10,
-        "y": 11,
+        "y": 16,
         "w": 5,
         "h": 9
       },
@@ -1085,7 +1170,7 @@
       },
       "gridPos": {
         "x": 15,
-        "y": 0,
+        "y": 5,
         "w": 5,
         "h": 4
       },
@@ -1200,7 +1285,7 @@
       "hideTimeOverride": true,
       "gridPos": {
         "x": 15,
-        "y": 4,
+        "y": 9,
         "w": 5,
         "h": 7
       },
@@ -1334,7 +1419,7 @@
       "hideTimeOverride": true,
       "gridPos": {
         "x": 15,
-        "y": 11,
+        "y": 16,
         "w": 5,
         "h": 9
       },
@@ -1439,7 +1524,7 @@
       },
       "gridPos": {
         "x": 20,
-        "y": 0,
+        "y": 5,
         "w": 4,
         "h": 4
       },
@@ -1544,7 +1629,7 @@
       "hideTimeOverride": true,
       "gridPos": {
         "x": 20,
-        "y": 4,
+        "y": 9,
         "w": 4,
         "h": 7
       },
@@ -1678,7 +1763,7 @@
       "hideTimeOverride": true,
       "gridPos": {
         "x": 20,
-        "y": 11,
+        "y": 16,
         "w": 4,
         "h": 9
       },
@@ -1740,7 +1825,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 25,
         "w": 24,
         "h": 1
       },
@@ -1757,7 +1842,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 26,
         "w": 15,
         "h": 14
       },
@@ -2010,7 +2095,7 @@
       },
       "gridPos": {
         "x": 15,
-        "y": 21,
+        "y": 26,
         "w": 9,
         "h": 14
       },
@@ -2257,7 +2342,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 40,
         "w": 24,
         "h": 1
       },
@@ -2273,7 +2358,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 1,
+            "y": 6,
             "w": 6,
             "h": 5
           },
@@ -2341,7 +2426,7 @@
           },
           "gridPos": {
             "x": 6,
-            "y": 1,
+            "y": 6,
             "w": 6,
             "h": 5
           },
@@ -2396,7 +2481,7 @@
           "title": "Known gaps (not measured yet)",
           "gridPos": {
             "x": 12,
-            "y": 1,
+            "y": 6,
             "w": 12,
             "h": 5
           },
@@ -2418,7 +2503,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 6,
+            "y": 11,
             "w": 24,
             "h": 6
           },
@@ -2492,7 +2577,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 41,
         "w": 24,
         "h": 1
       },
@@ -2508,7 +2593,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 13,
+            "y": 18,
             "w": 24,
             "h": 20
           },
@@ -2883,7 +2968,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 33,
+            "y": 38,
             "w": 24,
             "h": 7
           },
@@ -2940,7 +3025,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 37,
+        "y": 42,
         "w": 24,
         "h": 1
       },
@@ -2956,7 +3041,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 41,
+            "y": 46,
             "w": 24,
             "h": 20
           },
@@ -3331,7 +3416,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 61,
+            "y": 66,
             "w": 24,
             "h": 7
           },
@@ -3388,7 +3473,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 43,
         "w": 24,
         "h": 1
       },
@@ -3404,7 +3489,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 69,
+            "y": 74,
             "w": 24,
             "h": 8
           },
@@ -3768,7 +3853,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 77,
+            "y": 82,
             "w": 24,
             "h": 7
           },
@@ -3827,7 +3912,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 84,
+            "y": 89,
             "w": 8,
             "h": 5
           },
@@ -3906,7 +3991,7 @@
           "interval": "1h",
           "gridPos": {
             "x": 8,
-            "y": 84,
+            "y": 89,
             "w": 16,
             "h": 5
           },
@@ -3960,7 +4045,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 44,
         "w": 24,
         "h": 1
       },
@@ -3976,7 +4061,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 90,
+            "y": 95,
             "w": 24,
             "h": 4
           },
@@ -4083,7 +4168,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 94,
+            "y": 99,
             "w": 24,
             "h": 20
           },
@@ -4458,7 +4543,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 114,
+            "y": 119,
             "w": 24,
             "h": 7
           },
@@ -4518,7 +4603,7 @@
           "interval": "1h",
           "gridPos": {
             "x": 0,
-            "y": 121,
+            "y": 126,
             "w": 24,
             "h": 7
           },
@@ -4616,7 +4701,7 @@
           "interval": "1h",
           "gridPos": {
             "x": 0,
-            "y": 128,
+            "y": 133,
             "w": 24,
             "h": 7
           },
@@ -4724,7 +4809,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 45,
         "w": 24,
         "h": 1
       },
@@ -4740,7 +4825,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 136,
+            "y": 141,
             "w": 24,
             "h": 6
           },
@@ -5104,7 +5189,7 @@
           "maxDataPoints": 300,
           "gridPos": {
             "x": 0,
-            "y": 142,
+            "y": 147,
             "w": 24,
             "h": 7
           },
@@ -5161,7 +5246,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 46,
         "w": 24,
         "h": 1
       },
@@ -5177,7 +5262,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 150,
+            "y": 155,
             "w": 24,
             "h": 6
           },
@@ -5537,7 +5622,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 42,
+        "y": 47,
         "w": 24,
         "h": 1
       },
@@ -5554,7 +5639,7 @@
           "interval": "1h",
           "gridPos": {
             "x": 0,
-            "y": 157,
+            "y": 162,
             "w": 12,
             "h": 8
           },
@@ -5626,7 +5711,7 @@
           "interval": "1h",
           "gridPos": {
             "x": 12,
-            "y": 157,
+            "y": 162,
             "w": 12,
             "h": 8
           },

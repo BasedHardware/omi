@@ -255,8 +255,8 @@ def test_no_alert_rule_uses_the_cloud_monitoring_promql_query_type():
     assert offenders == []
 
 
-def test_notifications_namespace_in_both_exporter_filters():
-    for env in ('dev', 'prod'):
+def test_notifications_namespace_in_dev_exporter_filter():
+    for env in ('dev',):
         text = (
             ROOT
             / f'backend/charts/monitoring/prometheus-stackdriver-exporter/{env}_omi_cloud_run_metrics_exporter.yaml'

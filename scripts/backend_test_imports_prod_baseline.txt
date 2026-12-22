@@ -75,7 +75,6 @@ test_check_firestore_model_read_boundary.py
 test_check_isinstance_return_ratchet.py
 test_check_release_tree.py
 test_clean_sweep_migrations.py
-test_cloud_run_copyback_readers.py
 test_cloud_run_forbidden_env_deploy.py
 test_cloud_run_job_identity.py
 test_cloud_run_live_caps.py

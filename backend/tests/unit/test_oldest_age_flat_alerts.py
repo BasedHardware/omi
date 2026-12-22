@@ -54,7 +54,13 @@ def test_rules_match_split_and_combined_exports_and_pass_lint(uid):
 def test_queries_and_pending_windows_match_the_n5_scope():
     for uid, query, threshold, no_data in (
         (FLAT, FLAT_EXPR, '$A > 0', 'OK'),
-        (STALE, 'time() - max(omi_held_content_fleet_snapshot_timestamp_seconds)', '$A > 3600', 'Alerting'),
+        (
+            STALE,
+            'time() - max(omi_held_content_fleet_snapshot_timestamp_seconds{project_id="based-hardware",'
+            'location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend-sync"})',
+            '$A > 3600',
+            'Alerting',
+        ),
     ):
         rule = SOURCE[uid]
         assert next(d['model']['expr'] for d in rule['data'] if d['refId'] == 'A') == query

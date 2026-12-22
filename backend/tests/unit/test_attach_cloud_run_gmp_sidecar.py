@@ -1465,8 +1465,8 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
                 value = ';'.join(labels.get(label, '') for label in rule['sourceLabels'])
                 assert not re.fullmatch(rule['regex'], value), f'Cloud Run drops {name}'
     assert not kept('omi_batch_upload_coalescing_unreviewed_total')
-    # The existing dev/prod sync exporter is the authoritative bridge consumer.
-    for env in ('dev', 'prod'):
+    # Only development still has a bridge.
+    for env in ('dev',):
         exporter = yaml.safe_load(
             (
                 root

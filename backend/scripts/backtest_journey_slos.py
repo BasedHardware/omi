@@ -25,9 +25,9 @@ SLIS = {
         'omi_live_session_transcript_outcome_total{job="backend-listen-metrics",outcome=~"transcribed|no_transcript"}',
     ),
     'chat': (
-        'sum(increase(omi_journey_terminal_total{job="cloud-run-application-metrics",journey="chat_response",outcome=~"failure|stale"}[WINDOW]))',
-        'sum(increase(omi_journey_accepted_total{job="cloud-run-application-metrics",journey="chat_response"}[WINDOW]))',
-        'omi_journey_accepted_total{job="cloud-run-application-metrics",journey="chat_response"}',
+        'sum(increase(omi_journey_terminal_total{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend",journey="chat_response",outcome=~"failure|stale"}[WINDOW]))',
+        'sum(increase(omi_journey_accepted_total{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend",journey="chat_response"}[WINDOW]))',
+        'omi_journey_accepted_total{project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend",journey="chat_response"}',
     ),
     'pusher': (
         'sum(increase(omi_journey_terminal_total{job="pusher-metrics",journey="pusher_session",outcome=~"failure|cancelled"}[WINDOW]))',
@@ -40,7 +40,10 @@ OBJECTIVES = {'live': 0.921, 'chat': 0.994, 'pusher': 0.989}
 
 def query(expression, **params):
     endpoint = 'query_range' if 'start' in params else 'query'
-    url = API + endpoint + '?' + urllib.parse.urlencode(dict(query=expression, **params))
+    api = API
+    if 'cluster="__run__"' in expression:
+        api = API.replace('prod-omi-kube-prometheus-s-prometheus', 'prod-omi-gmp-query-frontend')
+    url = api + endpoint + '?' + urllib.parse.urlencode(dict(query=expression, **params))
     last_error = None
     for attempt in range(4):
         try:
@@ -174,6 +177,8 @@ def main():
             context=CONTEXT,
             identity_tier='ro-prod',
             api=API + 'query_range',
+            chat_api=API.replace('prod-omi-kube-prometheus-s-prometheus', 'prod-omi-gmp-query-frontend')
+            + 'query_range',
             step_seconds=300,
             chunk_seconds=86400,
             expected_samples=2881,

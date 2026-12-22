@@ -9,7 +9,8 @@ deep backlog, allowance holds) had no age reading at all.
 Owner: batch pipeline. Scheduled endpoint: `POST /v2/batch-census/run`
 (`backend/deploy/scheduler/jobs.yaml`, job `batch-stock-census`, every 10
 minutes on `backend-sync`). Dashboard: `omi-batch-stuck-census`. Alarms:
-`backend/charts/monitoring/alerts/batch-census.json`, rendered from the registry
+`backend/charts/monitoring/alerts/batch-census.json` and the full migration's
+`alerts/batch-census-age.json`, rendered from the registry
 by `backend/scripts/generate_batch_census_alerts.py`.
 
 ## Signal
@@ -43,8 +44,18 @@ email or conversation id is read or exported.
 - **An age alarm reads one source, and only the newest one.** Each per-state
   rule keeps the age series whose own `observed_at` equals the fleet maximum and
   is younger than 30 minutes; the freshness and the age come from that same
-  series. A replica that sampled once and then idled therefore cannot hold a
-  page open with its last reading.
+  series. An older replica cannot supply an age when the newest observation
+  has none.
+- **Check Age data gaps at the top of Pipeline queues.** The full migration
+  lists every monitored stock with no fresh, nonnegative age, even if all
+  27 disappear. Check the scheduler, the stock observation time and the
+  registered clock. An undated stock can still have a valid count.
+  The notice has no notification route. It clears for that stock on the next
+  valid reading, even when the reading confirms a breach.
+- **A gap cannot resolve an age page.** With the direct readers, missing,
+  stale and `-1` inputs give Grafana NoData. `KeepLast` maintains the previous
+  decision. A prior breach can reach its original 10-minute deadline during
+  a gap. Only a fresh age at or below threshold (including zero) clears it.
 - **Age is dwell from acceptance, never from a stamped deadline or a retry
   clock.** The age clock is `enqueued_at` for job states and `committed_at` for
   result projections. A deadline (`record_dead_letter_deadline_at`,
@@ -204,9 +215,10 @@ backlog. Actual billing depends on the age mix and index entries scanned.
 
 ## Responding to a breach
 
-For `omi-census-snapshot-blind`, Pipeline owns the Multica recording step when the
-silent Telegram info receiver delivers a firing. This is owner-invoked; Grafana does
-not write to Multica. From the repository root in an authenticated Multica workspace,
+For `omi-census-snapshot-blind`, Pipeline records the firing observed in
+Grafana. The shared Services receiver is muted for this rule. Confirm silence
+and no Bark wake separately from human delivery of `omi-census-stocks-blind`.
+Grafana does not write to Multica. From the repository root in an authenticated Multica workspace,
 run `backend/scripts/record_census_snapshot_incident.py` with `--state missing` or
 `--state stale`, `--window-start` from the alert's `startsAt`, and `--window-end` from
 its firing `endsAt` (use `ongoing` while active). Supply `--age-seconds` only when the
@@ -280,15 +292,17 @@ alert or dashboard to production.
    `grafana_dashboard_provisioning.yml` with `environment=prod` and
    `scope=census`. That scope resolves from
    `backend/charts/monitoring/provisioning-scopes.json` to this dashboard and
-   to the rules in `alerts/batch-census.json`. After all replacement definitions
-   pass readback, the dispatch pauses the 27 historical age alarms listed in
-   `retired-census-age-rules.json` that are still active and match their reviewed
-   definitions. An edited historical alarm requires owner review. Its pre-write
-   backup includes the complete original definition of each alarm it can pause.
-   The dispatch prints `SCOPE census: …` with the selected dashboard UIDs and
-   rule UIDs, then verifies each installed UID by read-back. Roll back a scoped
-   apply by restoring exactly those definitions from the run's
-   `grafana-dashboard-backup-*` / `grafana-alert-backup-*` artifacts.
+   to the 30 rules in `alerts/batch-census.json` plus three named Pipeline
+   warnings. The scope leaves all 27 active age alarms in
+   `alerts/batch-census-age.json` untouched. Only a reviewed full migration
+   changes their datasource. It checks the reviewed definitions in
+   `retired-census-age-rules.json` and refuses intervening edits. Never
+   retire these rules. Keep the snapshot warning muted at `$A > 900` for
+   0s and the stocks page unmuted at `$A > 0` for 15m.
+   Verify all 33 selected rules by readback. For recovery, compare against
+   the run's dashboard and alert backups and apply a reviewed forward fix
+   retaining the retirement exclusion. The workflow rejects `restore` for
+   `alert_scope=all`.
 4. Read back one pass: the dashboard's "last completed census pass" is under
    10 minutes and the "stocks with a fresh sample" count equals
    `omi_batch_pipeline_census_registered_stocks`.

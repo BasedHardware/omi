@@ -138,8 +138,13 @@ def test_alerts_use_exported_counters_and_match_the_approved_combined_entries():
     path = Path(__file__).resolve().parents[2] / 'charts/monitoring/alerts/record-token-lease.json'
     rules = json.loads(path.read_text())
     assert {r['uid'] for r in rules} == {'omi-record-token-lease-late-append', 'omi-record-token-lease-backlog'}
-    assert (
-        rules[0]['data'][0]['model']['expr'] == 'sum(increase(omi_record_token_late_append_total[5m])) > 0 or vector(0)'
+    late = rules[0]['data'][0]
+    assert late['datasourceUid'] == 'gmp-cloud-run'
+    assert late['model']['expr'] == (
+        'sum(increase(omi_record_token_late_append_total{project_id="based-hardware",location="us-central1",'
+        'cluster=~"__run__|prod-omi-gke",job=~"omi-cloud-run-application-metrics|prod-omi-backend-listen|'
+        'prod-omi-pusher|prod-omi-batch-pipeline-worker|record-seal-repair|record-seal-worker",'
+        'namespace=~"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend"}[5m])) > 0 or vector(0)'
     )
     combined = {rule['uid']: rule for rule in json.loads((path.parent.parent / 'alert-rules.json').read_text())}
     assert all(combined[rule['uid']] == rule for rule in rules)
@@ -190,9 +195,10 @@ def test_prod_active_repair_scrapes_age_and_release_counters_without_enabling_id
     rules = json.loads((root / 'charts/monitoring/alerts/record-token-lease.json').read_text())
     # Aggregate before deriving so CronJob pod replacement does not invent a
     # permanently flat per-pod slope while the global age is actually falling.
-    assert (
-        'last_over_time((max(omi_record_seal_oldest_age_seconds >= 0))[10m:])' in rules[1]['data'][0]['model']['expr']
-    )
+    backlog = rules[1]['data'][0]
+    assert backlog['datasourceUid'] == 'prometheus'
+    jobs = '{job=~"record-seal-worker-metrics|record-seal-worker|record-seal-repair"}'
+    assert f'last_over_time((max(omi_record_seal_oldest_age_seconds{jobs} >= 0))[10m:])' in backlog['model']['expr']
 
 
 @pytest.mark.parametrize('mode', ['off', 'shadow', 'serve'])

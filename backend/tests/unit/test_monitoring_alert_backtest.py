@@ -66,6 +66,13 @@ def test_keep_last_does_not_invent_a_resolved_transition():
     assert result['unknown_ticks'] == 1
 
 
+def test_keep_last_preserves_the_pending_deadline_but_cannot_start_a_breach():
+    samples = [(0, {}), (60, {(): 1}), (120, {}), (180, {}), (240, {}), (300, {(): 0})]
+    result = b.episodes(rule(state='KeepLast'), samples, 0, 300, 60)
+    assert result['unknown_ticks'] == 4
+    assert result['episodes'] == 1 and result['total_duration_seconds'] == 120
+
+
 def test_math_joins_by_labels_and_scalar_broadcasts():
     inputs = {'A': {(('pod', 'a'),): [7], (('pod', 'b'),): [2]}, 'B': {(('pod', 'a'),): [1]}, 'D': {(): [5]}}
     assert b.joined_math('$A > $D && $B == 1', inputs) == {(('pod', 'a'),): [1]}
@@ -288,7 +295,7 @@ def test_record_lease_invariant_pages_on_first_event_without_pending():
     # A positive five-minute counter increase has the same >0 trigger as its
     # rate, and represents an invariant event rather than a noisy rate level.
     assert actual['data'][0]['model']['expr'] == (
-        'sum(increase(omi_record_token_late_append_total[5m])) > 0 or vector(0)'
+        'sum(increase(omi_record_token_late_append_total{project_id="based-hardware",location="us-central1",cluster=~"__run__|prod-omi-gke",job=~"omi-cloud-run-application-metrics|prod-omi-backend-listen|prod-omi-pusher|prod-omi-batch-pipeline-worker|record-seal-repair|record-seal-worker",namespace=~"backend|backend-sync|backend-sync-backfill|backend-integration|prod-omi-backend"}[5m])) > 0 or vector(0)'
     )
     quiet = b.evaluate(actual, {'A': {(): [0]}})
     event = b.evaluate(actual, {'A': {(): [1]}})

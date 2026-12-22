@@ -1142,24 +1142,24 @@ def _rendered_rules():
 def test_checked_in_alert_export_matches_the_registry():
     module = _rendered_rules()
     split = json.loads((MONITORING / 'alerts/batch-census.json').read_text())
+    ages = json.loads((MONITORING / 'alerts/batch-census-age.json').read_text())
+    assert ages == module.age_rules()
     combined = json.loads((MONITORING / 'alert-rules.json').read_text())
 
     assert {rule['uid']: rule for rule in split} == {rule['uid']: rule for rule in module.rules()}
     by_uid = {rule['uid']: rule for rule in combined}
-    for rule in split:
+    for rule in split + ages:
         assert by_uid[rule['uid']] == rule
 
 
-def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
+def test_snapshot_migration_preserves_live_condition_and_pending():
     module = _rendered_rules()
     by_uid = {item['uid']: item for item in module.rules()}
     rule = by_uid[module.SNAPSHOT_BLIND_UID]
 
-    assert rule['for'] == '0s'
     assert by_uid[module.BLIND_UID]['for'] == '15m'
-    assert module.SNAPSHOT_FRESH_SECONDS == 900
     assert rule['data'][0]['model']['expr'] == (
-        '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)'
+        f'(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds{module.CENSUS})) or vector(1e9)'
     )
     assert rule['data'][1]['model']['expression'] == '$A > 900'
     assert rule['for'] == '0s' and rule['isPaused'] is False
@@ -1174,8 +1174,22 @@ def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
     assert 'paging_target' not in rule['labels']
 
 
-def test_queue_rules_retire_the_blanket_age_alarms():
-    assert not any(rule['uid'].startswith('omi-census-age-') for rule in _rendered_rules().rules())
+def test_all_live_age_alarms_keep_their_hold_and_read_directly():
+    module = _rendered_rules()
+    ages = {r['uid']: r for r in module.age_rules()}
+    assert len(ages) == 27 and ages.keys() == module.reviewed().keys()
+    assert sum(r['labels']['tier'] == 'page' for r in ages.values()) == 12
+    for rule in ages.values():
+        node = rule['data'][0]
+        assert rule['isPaused'] is False and rule['for'] == '10m'
+        assert rule['noDataState'] == rule['execErrState'] == 'KeepLast'
+        assert 'or vector' not in node['model']['expr']
+        assert ' >= 0) and ' in node['model']['expr']
+        assert node['datasourceUid'] == node['model']['datasource']['uid'] == 'gmp-cloud-run'
+        assert node['model']['expr'].count(module.CENSUS[:-1] + ',machine=') == 4
+        human = rule['labels']['tier'] == 'page'
+        assert rule['labels']['audience'] == ('human' if human else 'agent')
+        assert rule['notification_settings']['mute_time_intervals'] == ([] if human else ['omi-tier-silent'])
 
 
 def test_alert_uids_fit_grafana_and_name_their_identity():
@@ -1355,6 +1369,12 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
 
 def test_dashboard_reads_the_census_series_and_is_not_empty():
     dashboard = json.loads((MONITORING / 'dashboards/general/batch-stuck-census.json').read_text())
+    module = _rendered_rules()
+    notice = dashboard['panels'][0]
+    assert notice['title'] == 'Age data gaps' and notice['gridPos']['y'] == 0
+    (target,) = notice['targets']
+    assert target['instant'] and target['datasource']['uid'] == 'gmp-cloud-run'
+    assert target['expr'] == module.age_gap_query()
     # Collapsed rows keep their panels nested under the row.
     panels = [nested for panel in dashboard['panels'] for nested in [panel, *panel.get('panels', [])]]
     expressions = [target['expr'] for panel in panels for target in panel.get('targets', []) if target.get('expr')]
@@ -1394,18 +1414,27 @@ def test_census_series_survive_the_sync_scrape_and_ingestion_allowlist():
             metric_names(node['model'].get('expr', ''))
             for rule in module.rules()
             for node in rule['data']
-            if prometheus(node) and node['datasourceUid'] == 'prometheus'
+            if rule['uid'] in (module.SNAPSHOT_BLIND_UID, module.BLIND_UID)
+            and prometheus(node)
+            and node['datasourceUid'] == 'gmp-cloud-run'
         )
     )
-    assert queried
-    assert queried <= set(json.loads((MONITORING / 'metric-inventory.prod.json').read_text())['declared_metrics'])
+    assert queried == {
+        'omi_batch_pipeline_census_snapshot_timestamp_seconds',
+        'omi_batch_pipeline_census_registered_stocks',
+        'omi_batch_pipeline_census_state_observed_at_seconds',
+        'omi_batch_pipeline_census_state_units',
+        'omi_batch_pipeline_census_state_oldest_age_seconds',
+    }
+    inventory = json.loads((MONITORING / 'metric-inventory.prod.json').read_text())
+    assert queried <= set(inventory['datasource_metrics']['gmp-cloud-run']['declared_metrics'])
 
     gmp = yaml.safe_load((REPO / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
     keep = next(item for item in gmp['spec']['endpoints'][0]['metricRelabeling'] if item['action'] == 'keep')['regex']
     for name in queried:
         assert re.fullmatch(keep, name), f'{name} is dropped by the sync GMP keep rule'
 
-    for exporter in ('prod_sync_omi_cloud_run_metrics_exporter.yaml', 'dev_sync_omi_cloud_run_metrics_exporter.yaml'):
+    for exporter in ('dev_sync_omi_cloud_run_metrics_exporter.yaml',):
         values = yaml.safe_load((MONITORING / 'prometheus-stackdriver-exporter' / exporter).read_text())
         prefixes = values['stackdriver']['metrics']['prefixes']
         assert any(
@@ -1784,42 +1813,12 @@ def test_oldest_only_sample_reads_the_clock_and_no_count():
     assert [call[0] for call in client.calls] == ['stream']
 
 
-def test_missing_stock_page_aggregates_registered_stocks_before_subtracting(tmp_path):
-    """Registered stocks carry replica labels; count() has none, so the left side must be aggregated."""
-    import os
-    import shutil
-    import subprocess
-
-    import yaml
-
+def test_missing_stock_page_aggregates_registered_stocks_before_subtracting():
+    """The Cloud Run promtool suite exercises 59/61 and 61/61 against this generated query."""
     module = _rendered_rules()
     rule = {rule['uid']: rule for rule in module.rules()}[module.BLIND_UID]
     expr = rule['data'][0]['model']['expr']
-    assert expr.startswith('(max(omi_batch_pipeline_census_registered_stocks) or vector(0)) - count(')
-
-    executable = os.environ.get('PROMTOOL_BIN') or shutil.which('promtool')
-    if not executable:
-        pytest.skip('set PROMTOOL_BIN to run the offline Prometheus semantic regression')
-    replica = 'instance="a",job="backend-sync"'
-    inputs = [{'series': f'omi_batch_pipeline_census_registered_stocks{{{replica}}}', 'values': '61+0x20'}]
-    inputs += [
-        {
-            'series': f'omi_batch_pipeline_census_state_observed_at_seconds{{{replica},machine="m",state="s{index}"}}',
-            'values': '600+0x20',
-        }
-        for index in range(59)
-    ]
-    tests = {
-        'rule_files': [],
-        'evaluation_interval': '1m',
-        'tests': [
-            {
-                'interval': '1m',
-                'input_series': inputs,
-                'promql_expr_test': [{'expr': expr, 'eval_time': '10m', 'exp_samples': [{'labels': '{}', 'value': 2}]}],
-            }
-        ],
-    }
-    path = tmp_path / 'tests.yaml'
-    path.write_text(yaml.safe_dump(tests))
-    subprocess.run([executable, 'test', 'rules', str(path)], check=True, capture_output=True, timeout=60)
+    assert expr.startswith(f'max((omi_batch_pipeline_census_registered_stocks{module.CENSUS} > 0) and ')
+    assert 'or vector(0)' not in expr
+    assert rule['noDataState'] == 'Alerting'
+    assert rule['data'][1]['model']['expression'] == '$A > 0'

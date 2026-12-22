@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.unit.test_timeliness_metrics_are_scraped import FRESH_NEWEST
+from tests.unit.test_timeliness_metrics_are_scraped import SCOPE, FRESH_NEWEST
 from tests.unit.test_batch_pipeline_projection_release import rows as projection_rows, store_for, OWNER, TARGET
 from prometheus_client import CollectorRegistry
 
@@ -456,7 +456,7 @@ def test_warning_rule_threshold_freshness_route_and_pending_period():
     )
     assert json.loads((BACKEND / 'charts/monitoring/alerts/batch-input-retention.json').read_text()) == [rule]
     assert rule['data'][0]['model']['expr'] == (
-        'max(omi_batch_held_oldest_age_seconds{leg="staged_input"} and ignoring(leg) ' f'{FRESH_NEWEST})'
+        f'max(omi_batch_held_oldest_age_seconds{{{SCOPE},leg="staged_input"}} and ignoring(leg) ' f'{FRESH_NEWEST})'
     )
     for age in (WARNING_SECONDS - 1, WARNING_SECONDS, WARNING_SECONDS + 1):
         assert b.evaluate(rule, {'A': {(): [age]}}) == {(): float(age > WARNING_SECONDS)}

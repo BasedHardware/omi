@@ -1017,6 +1017,85 @@ def test_census_apply_migrates_live_queue_phone_rules_without_owner_contact(prov
     assert all(api.live[uid]['notification_settings']['receiver'] == TELEGRAM_RECEIVER for uid in QUEUE_SILENT_UIDS)
 
 
+def test_census_scope_keeps_released_notifications_separate_from_reader_changes(provisioner):
+    full = provisioner.load_rules(provisioner.RULES)
+    scoped = provisioner.scoped_rules(full, provisioner.monitoring_scope.resolve('census'))
+    stocks = 'omi-census-stocks-blind'
+    assert len(scoped) == 33
+    assert {uid for uid, rule in scoped.items() if rule['labels']['tier'] == 'page'} == {stocks}
+    assert scoped[stocks]['labels']['audience'] == 'human'
+    assert scoped[stocks]['data'][1]['model']['expression'] == '$A > 0'
+    assert scoped[stocks]['for'] == '15m'
+    for uid, rule in scoped.items():
+        assert rule['isPaused'] is False
+        assert rule['notification_settings'] == {
+            'receiver': TELEGRAM_RECEIVER,
+            'group_by': ['alertname'],
+            'group_wait': '30s' if uid in (stocks, provisioner.CENSUS_INFO_UID) else '5m',
+            'group_interval': '5m' if uid == stocks else '1h',
+            'repeat_interval': '4h' if uid == stocks else '24h',
+            'mute_time_intervals': [] if uid == stocks else ['omi-tier-silent'],
+        }, uid
+
+
+@pytest.mark.parametrize('scope', [None, 'census'])
+@pytest.mark.parametrize('change', ['route', 'threshold', 'pending', 'unmute'])
+def test_reader_apply_refuses_to_revert_a_pipeline_change(provisioner, tmp_path, scope, change):
+    uid = provisioner.CENSUS_INFO_UID
+    desired = provisioner.load_rules(provisioner.RULES)
+    api = FakeGrafana({uid: desired[uid]})
+    if change == 'route':
+        api.live[uid]['notification_settings']['receiver'] = 'Omi - Goal Pipeline (Telegram)'
+    elif change == 'unmute':
+        api.live[uid]['notification_settings']['mute_time_intervals'] = []
+    elif change == 'threshold':
+        api.live[uid]['data'][1]['model']['expression'] = '$A > 0'
+    else:
+        api.live[uid]['for'] = '15m'
+    with pytest.raises(ValueError, match='reconcile with Pipeline'):
+        provisioner.reconcile(api, desired, scope=scope, backup=tmp_path / 'backup')
+    assert not api.writes
+
+
+def test_full_apply_updates_an_active_age_reader_without_pausing_it(provisioner, tmp_path, monkeypatch):
+    uid = 'omi-census-age-b-result_ready'
+    old = reviewed_age_rules(provisioner, monkeypatch, [uid])[uid]
+    desired = {uid: {**old, 'data': [{'datasourceUid': 'gmp-cloud-run'}]}}
+    api = FakeGrafana({uid: old})
+    backup = tmp_path / 'backup'
+    assert provisioner.reconcile(api, desired, backup=backup) == []
+    assert json.loads(backup.read_text())['rules'] == [old]
+    assert [(method, body['isPaused']) for method, _, body, _ in api.writes] == [('PUT', False)]
+    assert provisioner.reconcile(api, desired, backup=tmp_path / 'rerun') == []
+    assert len(api.writes) == 1
+
+
+@pytest.mark.parametrize('changes', [{'title': 'repurposed'}, {'provenance': 'file'}, {'isPaused': True}])
+def test_census_cutover_refuses_edited_or_inactive_age_rule(provisioner, tmp_path, monkeypatch, changes):
+    uid = 'omi-census-age-b-result_ready'
+    desired = provisioner.load_rules(provisioner.RULES)
+    old = reviewed_age_rules(provisioner, monkeypatch, [uid])[uid]
+    api = FakeGrafana({uid: {**old, **changes}})
+    with pytest.raises(ValueError, match='active reviewed census age reader'):
+        provisioner.reconcile(api, desired, backup=tmp_path / 'backup')
+    assert not api.writes
+
+
+def test_reader_apply_rechecks_snapshot_after_backup(provisioner, tmp_path):
+    uid = provisioner.CENSUS_INFO_UID
+    desired = provisioner.load_rules(provisioner.RULES)
+    original = copy.deepcopy(desired[uid])
+    original['data'][0]['datasourceUid'] = 'prometheus'
+    api = FakeGrafana({uid: original})
+    api.before_write = lambda: api.live[uid].update({'for': '15m'})
+    # A preceding write in the same batch allows a live edit after backup.
+    target = {uid: {**desired[uid], 'execErrState': 'Alerting'}, 'first': rule('first')}
+    api.live[uid]['execErrState'] = 'Alerting'
+    with pytest.raises(ValueError, match='changed after backup'):
+        provisioner.reconcile(api, target, backup=tmp_path / 'backup')
+    assert [entry[2]['uid'] for entry in api.writes] == ['first']
+
+
 def reviewed_age_rules(provisioner, monkeypatch, uids):
     import hashlib
 

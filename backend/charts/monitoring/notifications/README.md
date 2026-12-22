@@ -25,9 +25,8 @@ wait 5m, group interval 1h, repeat 24h. This is a per-rule digest, not a global
 hourly report: changing groups can notify hourly, a new alertname gets its own
 initial notification, and resolved-before-wait groups may never notify. Critical
 severity retains immediate paging. The shared contact remains audible: batching
-reduces interruptions but does not promise silent warnings. The only severity and
-receiver exception is the approved census exporter-loss route described below;
-it leaves the shared contact untouched.
+reduces interruptions but does not promise silent warnings. The census exporter-loss
+warning uses a 30s wait and an always-on mute on the same shared contact.
 
 `telegram.tmpl` is a Grafana Go notification template group. Apply
 `telegram-settings.json` to the existing Telegram receiver settings, preserving
@@ -76,8 +75,8 @@ with the `omi-tier-silent` mute interval. It remains active and evaluates at `fo
 The alert provisioner validates the shared Services receiver and does not require a
 dedicated census contact point.
 
-Pipeline owns the Multica record when this receiver sends a firing. This is an explicit
-owner step, not an automated Grafana-to-Multica bridge. From the repository root in an
+Pipeline records a firing observed in Grafana. Confirm silence and no Bark wake
+separately from human delivery of the unmuted stocks page. From the repository root in an
 authenticated Multica workspace, record only the UID, snapshot state, age when known, and
 firing window:
 

@@ -38,20 +38,7 @@ MISSING = object()
 
 
 def release_renders():
-    exporters = CHARTS / "prometheus-stackdriver-exporter"
     proxy_hash = hashlib.sha256((CHARTS / "grafana/stats_proxy.py").read_bytes()).hexdigest()
-    yield (
-        "prod-omi-cloud-run-sync-metrics-exporter",
-        "prometheus-stackdriver-exporter",
-        "4.8.3",
-        ["--values", str(exporters / "prod_sync_omi_cloud_run_metrics_exporter.yaml")],
-    )
-    yield (
-        "prod-omi-cloud-run-metrics-exporter",
-        "prometheus-stackdriver-exporter",
-        "4.8.3",
-        ["--values", str(exporters / "prod_omi_cloud_run_metrics_exporter.yaml")],
-    )
     yield (
         "prod-omi-kube-prometheus-stack",
         "kube-prometheus-stack",

@@ -11,7 +11,11 @@ import pytest
 MONITORING = Path(__file__).resolve().parents[2] / 'charts/monitoring'
 SCOPES = {
     'live': ('omi_live_session_transcript_outcome_total', 'job="backend-listen-metrics"', 0.921),
-    'chat': ('omi_journey_accepted_total', 'job="cloud-run-application-metrics",journey="chat_response"', 0.994),
+    'chat': (
+        'omi_journey_accepted_total',
+        'project_id="based-hardware",location="us-central1",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend",journey="chat_response"',
+        0.994,
+    ),
     'pusher': ('omi_journey_terminal_total', 'job="pusher-metrics",journey="pusher_session"', 0.989),
 }
 PAIRS = {
@@ -189,6 +193,18 @@ def test_live_slo_liveness_detects_vanished_families_even_without_demand(rule_ex
     assert rule_exports['combined'][rule['uid']] == (rule, raw)
 
 
+def _receipt_expression(rule):
+    # The October receipt used the bridge. Preserve its exact thresholds,
+    # windows and filters. Direct GMP needs a separate decision comparison.
+    expr = rule['data'][0]['model']['expr']
+    if rule['uid'].startswith('omi-slo-chat-'):
+        assert rule['data'][0]['datasourceUid'] == 'gmp-cloud-run'
+        current = SCOPES['chat'][1]
+        assert current in expr
+        return expr.replace(current, 'job="cloud-run-application-metrics",journey="chat_response"')
+    return expr
+
+
 def test_backtest_evidence_matches_every_rule_and_achievable_declared_targets(rule_exports):
     rules = rule_exports['split']
     evidence = json.loads((MONITORING / 'slo-backtest.prod.json').read_text())
@@ -197,7 +213,7 @@ def test_backtest_evidence_matches_every_rule_and_achievable_declared_targets(ru
     assert set(evidence['rules']) == set(rules)
     for uid, (rule, _) in rules.items():
         proof = evidence['rules'][uid]
-        assert proof['expression'] == rule['data'][0]['model']['expr']
+        assert proof['expression'] == _receipt_expression(rule)
         # Replays record the pending they ran with; longer live pending only suppresses pages.
         assert _seconds(proof['for']) <= _seconds(rule['for'])
         assert 0 < proof['evaluated_samples'] <= evidence['expected_samples']
@@ -335,7 +351,7 @@ def test_page_replay_stays_within_the_baseline_page_budget():
     assert replay['end_unix'] == evidence['end_unix']
     assert set(replay['expressions']) == set(replay['rules'])
     for uid, expr in replay['expressions'].items():
-        assert expr == rules[uid]['data'][0]['model']['expr'], uid
+        assert expr == _receipt_expression(rules[uid]), uid
     assert replay['step_seconds'] <= 900
     assert replay['days'] >= 10
     for uid in ('omi-slo-live-critical', 'omi-slo-chat-critical', 'omi-slo-pusher-critical'):

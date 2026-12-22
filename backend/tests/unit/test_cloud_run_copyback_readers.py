@@ -1,11 +1,8 @@
-"""No in-cluster reader depends on a Cloud Run family the exporters stopped copying back.
+"""Guard the direct GMP cutover, including normalized names and recording rules.
 
-The two Cloud Run stackdriver exporters copy GMP families into in-cluster Prometheus
-as job="cloud-run-application-metrics", billed per time series returned on every
-scrape (SCA-3881). The families below are no longer copied; each stays in GMP and
-is read through the gmp-cloud-run datasource. This test fails if an alert rule,
-dashboard panel or recording rule that runs on in-cluster Prometheus could still
-select one of them from the copy-back job.
+Production no longer installs a copy-back job. Development retains its two
+exporter configs. New local selectors must identify a GKE job whenever a
+family also has a Cloud Run producer.
 """
 
 from __future__ import annotations
@@ -119,9 +116,9 @@ def _queries(node: Any, datasource: str) -> Iterator[tuple[str, str]]:
             datasource = source
         if node.get('datasourceUid'):
             datasource = node['datasourceUid']
-        for key in ('expr', 'expression', 'query'):
+        for key in ('expr', 'expression', 'query', 'definition'):
             value = node.get(key)
-            if isinstance(value, str) and 'omi_' in value:
+            if isinstance(value, str) and ('omi_' in value or COPYBACK_JOB in value):
                 yield datasource, value
         for value in node.values():
             yield from _queries(value, datasource)
@@ -142,6 +139,10 @@ def _in_cluster_queries() -> list[tuple[str, str]]:
         else:
             continue
         for document in documents:
+            # Managed Prometheus evaluates GlobalRules directly against GMP.
+            if isinstance(document, dict) and document.get('kind') == 'GlobalRules':
+                assert document['apiVersion'] == 'monitoring.googleapis.com/v1'
+                continue
             for datasource, query in _queries(document, 'prometheus'):
                 if datasource not in NOT_IN_CLUSTER:
                     found.append((str(path.relative_to(MONITORING)), query))
@@ -167,8 +168,7 @@ def _imported_prefixes() -> list[str]:
 
 @pytest.mark.parametrize('family', NO_LONGER_COPIED)
 def test_family_is_no_longer_pinned_by_either_exporter(family):
-    # Blanket sync prefixes (omi_journey_, omi_client_journey_) still copy their
-    # families from the sync services; this pins only the dropped one-family imports.
+    # The remaining dev bridge must not grow new imports.
     assert f'{family}/' not in _imported_prefixes()
 
 
@@ -183,7 +183,9 @@ def test_no_in_cluster_reader_selects_a_family_that_is_no_longer_copied(family):
         for match in pattern.finditer(query)
         if _selects_copyback_job(match.group(1))
     ]
-    assert not readers, f'{family} is read from in-cluster Prometheus; use gmp-cloud-run or keep the import: {readers}'
+    assert (
+        not readers
+    ), f'{family} is read from in-cluster Prometheus; use gmp-cloud-run or scope to a local job: {readers}'
 
 
 @pytest.mark.parametrize(
@@ -203,5 +205,64 @@ def test_blanket_prefixes_stay_pinned_to_alerted_families(prefix):
 
 
 def test_the_reader_scan_sees_a_known_in_cluster_reader():
-    # Guards the scan itself: the record-token lease alerts read the copy-back job in-cluster.
-    assert any('omi_record_token_lease_' in query for _, query in _in_cluster_queries())
+    assert any('omi_journey_terminal_total{job="pusher-metrics"' in query for _, query in _in_cluster_queries())
+
+
+def test_production_has_no_copyback_jobs_or_implicit_readers():
+    assert not list(EXPORTERS.glob('prod*cloud_run_metrics_exporter.yaml'))
+    values = MONITORING / 'kube-prometheus-stack/prod_omi_monitoring_values.yaml'
+    assert COPYBACK_JOB not in values.read_text()
+    # Include the last production prefixes, even when a counter is dormant.
+    families = re.compile(
+        r'\b(omi_(?:journey_|sync_dispatch_attempts_|sync_transcription_job_|backlog_state_|capture_retry_cap_|'
+        r'capture_finalization_|batch_(?:pipeline_census_|timeliness_|held_expired_|held_oldest_|projection_drain_|'
+        r'record_dead_letter_|record_pending_)|client_device_signal_|enrichment_(?:obligation_|summary_repair_)|'
+        r'finalization_(?:byok_|pair_)|firestore_documents_per_operation|held_content_fleet_snapshot_|'
+        r'queue_oldest_ready_|record_(?:seal_nojob_|token_lease_|token_late_append_))\w*)\s*(\{[^}]*\})?'
+    )
+    for path, query in _in_cluster_queries():
+        assert COPYBACK_JOB not in query, path
+        for metric, labels in families.findall(query):
+            assert not _selects_copyback_job(labels), (path, metric, labels)
+
+
+def test_direct_health_rules_fail_on_absent_samples():
+    from scripts.alert_backtest import evaluate
+
+    rules = {r['uid']: r for r in json.loads((MONITORING / 'alert-rules.json').read_text())}
+    # Values on a missing namespace include the PromQL fallback, before Grafana math.
+    for uid, missing, healthy in (
+        ('omi-cloud-run-metric-names-unnormalized', 2, 0),
+        ('omi-cloud-run-egress-query-rejected', 1, 0),
+        ('omi-cloud-run-egress-down', 0, 1),
+        ('omi-scrape-cloud-run-application-metrics', 1, 0),
+        ('omi-census-snapshot-blind', 1e9, 0),
+    ):
+        rule = rules[uid]
+        node = rule['data'][0]
+        assert node['datasourceUid'] == node['model']['datasource']['uid'] == 'gmp-cloud-run'
+        assert 'or vector(' in node['model']['expr']
+        assert evaluate(rule, {'A': {(): [missing]}}) == {(): 1}
+        assert evaluate(rule, {'A': {(): [healthy]}}) == {(): 0}
+    stocks = rules['omi-census-stocks-blind']
+    assert stocks['noDataState'] == 'Alerting'
+    assert 'topk(1, omi_batch_pipeline_census_snapshot_timestamp_seconds' in stocks['data'][0]['model']['expr']
+    assert evaluate(stocks, {'A': {(): [61 - 58]}}) == {(): 1}
+    assert evaluate(stocks, {'A': {(): [61 - 61]}}) == {(): 0}
+
+
+def test_retry_cap_quarantines_include_worker_lease_expiry_and_cloud_run():
+    uid = 'omi-backlog-retry-cap-quarantine-rate'
+    for path in ('alerts/backlog-state-machine.json', 'alert-rules.json'):
+        rules = json.loads((MONITORING / path).read_text())
+        rule = next(rule for rule in rules if rule['uid'] == uid)
+        query, threshold = rule['data'][:2]
+        assert query['datasourceUid'] == 'gmp-cloud-run'
+        assert query['model']['expr'] == (
+            'sum(increase(omi_capture_retry_cap_total{project_id="based-hardware",location="us-central1",'
+            'cluster=~"__run__|prod-omi-gke",'
+            'job=~"omi-cloud-run-application-metrics|prod-omi-batch-pipeline-worker(-.*)?",'
+            'namespace=~"backend-integration|backend-sync|backend-sync-backfill|prod-omi-backend",'
+            'outcome="quarantine"}[30m])) or vector(0)'
+        )
+        assert threshold['model']['expression'] == '$A > 50'

@@ -251,7 +251,7 @@
         "type": "prometheus",
         "uid": "gmp-cloud-run"
       },
-      "description": "Not 'the user got the recording'. Success / (success + failure) of the finalization job. A failure dead-letters the job and still writes the conversation completed and visible; the summary may be missing and marked retryable. Do not add the dead-letter gauge to this rate: the same event increments both. Stale is fences and discards, not a lost recording. This panel measures live finalization on job=pusher-metrics only; sync on cloud-run-application-metrics is excluded. The two emitters are not deduplicated and must not be blended into a unique-finalization rate. A seconds-scale median with a tens-of-minutes tail is a tail delay, not the typical case.",
+      "description": "Not 'the user got the recording'. Success / (success + failure) of the finalization job. A failure dead-letters the job and still writes the conversation completed and visible; the summary may be missing and marked retryable. Do not add the dead-letter gauge to this rate: the same event increments both. Stale is fences and discards, not a lost recording. This panel measures live finalization on job=pusher-metrics only; sync on omi-cloud-run-application-metrics is excluded. The two emitters are not deduplicated and must not be blended into a unique-finalization rate. A seconds-scale median with a tens-of-minutes tail is a tail delay, not the typical case.",
       "fieldConfig": {
         "defaults": {
           "max": 100,
@@ -1004,7 +1004,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "description": "Hourly trend of the tile above over the selected time range. The window equals the query step, so each sample is read once. Dashed lines mark the same amber and green thresholds as the tile. Longer history is in the graph rows; Prometheus keeps 10 days.",
       "fieldConfig": {
@@ -1069,9 +1069,9 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "(100 * (sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=\"success\"}[$__interval])) or 0 * sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"success|failure\"}[$__interval]))) / sum(increase(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"success|failure\"}[$__interval]))) >= 0",
+          "expr": "(100 * (sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=\"success\"}[$__interval])) or 0 * sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"success|failure\"}[$__interval]))) / sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=~\"success|failure\"}[$__interval]))) >= 0",
           "refId": "A",
           "range": true,
           "legendFormat": "Chat answer"
@@ -4190,7 +4190,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "description": "How many of the three journeys emitted anything in the dashboard's selected time range. A journey that stops reporting looks identical to a journey with no failures, which is the failure mode omi-journey-signal-dead exists to catch. Owner-scoped: chat_response on cloud-run-application-metrics; pusher_session on pusher-metrics; live capture_finalization is accepted by backend-listen-metrics and settled by pusher-metrics, so its accepted counter is read from backend-listen. Cloud Run sync finalization is excluded; these are event windows, not unique captures. Select a time range of at least 5 minutes to see this panel.",
+          "description": "How many of the three journeys emitted anything in the dashboard's selected time range. A journey that stops reporting looks identical to a journey with no failures, which is the failure mode omi-journey-signal-dead exists to catch. Owner-scoped: chat_response on omi-cloud-run-application-metrics; pusher_session on pusher-metrics; live capture_finalization is accepted by backend-listen-metrics and settled by pusher-metrics, so its accepted counter is read from backend-listen. Cloud Run sync finalization is excluded; these are event windows, not unique captures. Select a time range of at least 5 minutes to see this panel.",
           "fieldConfig": {
             "defaults": {
               "max": 3,
@@ -4343,7 +4343,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "description": "Every settled attempt, split by how it ended. Stacked so total throughput and the failure share read together. Owner-scoped: chat_response on cloud-run-application-metrics; pusher_session and live capture_finalization on pusher-metrics. Cloud Run sync finalization is excluded; these are event windows, not unique captures.",
+          "description": "Every settled attempt, split by how it ended. Stacked so total throughput and the failure share read together. Owner-scoped: chat_response on omi-cloud-run-application-metrics; pusher_session and live capture_finalization on pusher-metrics. Cloud Run sync finalization is excluded; these are event windows, not unique captures.",
           "fieldConfig": {
             "defaults": {
               "custom": {
@@ -4399,7 +4399,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "description": "A persistent gap between accepted and settled means attempts are being started and never resolved \u2014 the post-200 failure shape. Owner-scoped: chat_response on cloud-run-application-metrics; pusher_session and live capture_finalization on pusher-metrics. Cloud Run sync finalization is excluded; these are event windows, not unique captures.",
+          "description": "A persistent gap between accepted and settled means attempts are being started and never resolved \u2014 the post-200 failure shape. Owner-scoped: chat_response on omi-cloud-run-application-metrics; pusher_session and live capture_finalization on pusher-metrics. Cloud Run sync finalization is excluded; these are event windows, not unique captures.",
           "fieldConfig": {
             "defaults": {
               "custom": {
@@ -4463,9 +4463,9 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "description": "Stale terminal-event rate, excluded from the success + failure headline. For capture_finalization this includes deliberate discard, account-cutover and newer-lifecycle fences; stale alone is not evidence of a missing or lost conversation. Other journeys use their own stale semantics. Owner-scoped: chat_response on cloud-run-application-metrics; pusher_session and live capture_finalization on pusher-metrics. Cloud Run sync finalization is excluded; these are event windows, not unique captures.",
+          "description": "Stale terminal-event rate, excluded from the success + failure headline. For capture_finalization this includes deliberate discard, account-cutover and newer-lifecycle fences; stale alone is not evidence of a missing or lost conversation. Other journeys use their own stale semantics. Owner-scoped: chat_response on omi-cloud-run-application-metrics; pusher_session and live capture_finalization on pusher-metrics. Cloud Run sync finalization is excluded; these are event windows, not unique captures.",
           "fieldConfig": {
             "defaults": {
               "custom": {
@@ -4505,9 +4505,9 @@
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "prometheus"
+                "uid": "gmp-cloud-run"
               },
-              "expr": "sum by (journey) ((rate(omi_journey_terminal_total{job=\"cloud-run-application-metrics\",journey=\"chat_response\",outcome=\"stale\"}[5m]) or rate(omi_journey_terminal_total{job=\"pusher-metrics\",journey=\"pusher_session\",outcome=\"stale\"}[5m]) or rate(omi_journey_terminal_total{job=\"pusher-metrics\",journey=\"capture_finalization\",outcome=\"stale\"}[5m])))",
+              "expr": "sum by (journey) ((rate(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend\",journey=\"chat_response\",outcome=\"stale\"}[5m]) or rate(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"prod-omi-gke\",job=\"prod-omi-pusher-bulk\",namespace=\"prod-omi-backend\",journey=\"pusher_session\",outcome=\"stale\"}[5m]) or rate(omi_journey_terminal_total{project_id=\"based-hardware\",location=\"us-central1\",cluster=\"prod-omi-gke\",job=\"prod-omi-pusher-bulk\",namespace=\"prod-omi-backend\",journey=\"capture_finalization\",outcome=\"stale\"}[5m])))",
               "legendFormat": "{{journey}}",
               "refId": "A"
             }
@@ -4520,7 +4520,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "description": "95th percentile time from accepted to terminal, per journey. Owner-scoped: chat_response on cloud-run-application-metrics; pusher_session and live capture_finalization on pusher-metrics. Cloud Run sync finalization is excluded; these are event windows, not unique captures.",
+          "description": "95th percentile time from accepted to terminal, per journey. Owner-scoped: chat_response on omi-cloud-run-application-metrics; pusher_session and live capture_finalization on pusher-metrics. Cloud Run sync finalization is excluded; these are event windows, not unique captures.",
           "fieldConfig": {
             "defaults": {
               "custom": {
@@ -5785,7 +5785,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "description": "Saved cohort age observed at tick start, before age-out. A fresh tick records zero; the red line marks the 7200-second abandonment bound. Prometheus path (notifications-job GMP sidecar -> Cloud Monitoring -> cloud-run-application-metrics). It stays empty while the job's runtime identity lacks roles/monitoring.metricWriter: the sidecar's exports are rejected with PermissionDenied (measured 2026-10-12).",
+          "description": "Saved cohort age observed at tick start, before age-out. A fresh tick records zero; the red line marks the 7200-second abandonment bound. Prometheus path (notifications-job GMP sidecar -> Cloud Monitoring -> gmp-cloud-run). It stays empty while the job's runtime identity lacks roles/monitoring.metricWriter: the sidecar's exports are rejected with PermissionDenied (measured 2026-10-12).",
           "fieldConfig": {
             "defaults": {
               "custom": {
@@ -5857,7 +5857,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "description": "Latest maximum saved-cohort age observed at tick start. Red at 7200 seconds; an abandonment tick retains its diagnostic age until a fresh tick records zero. Prometheus path (notifications-job GMP sidecar -> Cloud Monitoring -> cloud-run-application-metrics). It stays empty while the job's runtime identity lacks roles/monitoring.metricWriter: the sidecar's exports are rejected with PermissionDenied (measured 2026-10-12).",
+          "description": "Latest maximum saved-cohort age observed at tick start. Red at 7200 seconds; an abandonment tick retains its diagnostic age until a fresh tick records zero. Prometheus path (notifications-job GMP sidecar -> Cloud Monitoring -> gmp-cloud-run). It stays empty while the job's runtime identity lacks roles/monitoring.metricWriter: the sidecar's exports are rejected with PermissionDenied (measured 2026-10-12).",
           "fieldConfig": {
             "defaults": {
               "min": 0,
