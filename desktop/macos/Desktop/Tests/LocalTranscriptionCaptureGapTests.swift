@@ -129,6 +129,7 @@ final class LocalTranscriptionCaptureGapTests: XCTestCase {
   private func waitUntil(_ condition: () async -> Bool) async {
     for _ in 0..<500 {
       if await condition() { return }
+      // omi-test-quality: wall-clock-wait -- bounded poll for the real pump task to reach the held decoder
       try? await Task.sleep(nanoseconds: 10_000_000)
     }
     XCTFail("timed out")
@@ -143,6 +144,7 @@ final class LocalTranscriptionCaptureGapTests: XCTestCase {
 
     let finishing = Task { await service.finish() }
     // finish() cancels the pump before it first suspends; let it run that far.
+    // omi-test-quality: wall-clock-wait -- finish() exposes no signal between cancelling the pump and suspending
     try? await Task.sleep(nanoseconds: 50_000_000)
     service.appendAudio(speech())  // a retired service takes no new audio
     await decoder.release()
