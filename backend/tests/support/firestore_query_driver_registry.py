@@ -314,7 +314,8 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
-    'database.user_data_deletion.purge_user_subtree': '982a4601b193390eda6cfd39f9145901fa26231dd15f074ac707aa8d701740d5',
+    # Candidate checkpoints use a direct document lookup and conditional update. No new query.
+    'database.user_data_deletion.purge_user_subtree': 'c8a24af071106d724497dbb50f3284ed424d3fadea428f2f94647cab41119c5d',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
