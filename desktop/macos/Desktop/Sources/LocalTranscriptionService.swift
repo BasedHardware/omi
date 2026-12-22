@@ -108,12 +108,15 @@ final class LocalTranscriptionService: @unchecked Sendable {
   /// still running across a finishConversation rotation) would be appended past the snapshot and
   /// silently dropped.
   private var acceptingAudio = true
+  private var canPump: Bool { lock.withLock { acceptingAudio } }
   private var emittedSamples = 0
   private var captureTimeline = CaptureAudioTimeline()
   /// RMS of each recently appended capture frame, guarded by `lock`; the room's background level.
   private var recentFrameRMS: [Float] = []
 
+  private var modelLoadTask: Task<Void, Never>?
   private var pumpTask: Task<Void, Never>?
+  @MainActor private var sleepSegments: [TranscriptionService.BackendSegment]?
 
   init(
     language: STTLanguageCapability.Selection = .english, isUser: Bool = true,
@@ -134,7 +137,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
     self.onSegments = onSegments
     self.onModelLoadFailed = onModelLoadFailed
 
-    Task { [weak self] in
+    modelLoadTask = Task { [weak self] in
       guard let self else { return }
       if self.lock.withLock({ self.transcribeWindow != nil }) { return }
       do {
@@ -174,13 +177,15 @@ final class LocalTranscriptionService: @unchecked Sendable {
       } catch {
         logError("LocalTranscriptionService: model load failed", error: error)
         if self.onModelLoadFailed != nil {
-          await MainActor.run { self.onModelLoadFailed?() }
+          await MainActor.run {
+            if self.sleepSegments == nil { self.onModelLoadFailed?() }
+          }
         }
       }
     }
 
     pumpTask = Task { [weak self] in
-      while !Task.isCancelled {
+      while !Task.isCancelled && self?.canPump == true {
         // 0.5 s, not 1 s: with pause-closed windows the tick is now the floor on how
         // soon a finished utterance can be transcribed, not just a poll for a full window.
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -221,6 +226,22 @@ final class LocalTranscriptionService: @unchecked Sendable {
   func setCapturePaused(_ paused: Bool, at now: Date) {
     lock.withLock {
       captureTimeline.setPaused(paused, at: now, capturedSamples: emittedSamples + buffer.count)
+    }
+  }
+
+  /// Switch the destination synchronously, including for an already decoding window.
+  /// Let the pump exit without cancelling its decoder when the Mac goes to sleep.
+  @MainActor
+  func retireForSleep() -> Task<[TranscriptionService.BackendSegment], Never> {
+    sleepSegments = []
+    lock.withLock { acceptingAudio = false }
+    let pump = pumpTask
+    pumpTask = nil
+    return Task {
+      await modelLoadTask?.value
+      await pump?.value
+      await drainAll()
+      return sleepSegments ?? []
     }
   }
 
@@ -361,7 +382,13 @@ final class LocalTranscriptionService: @unchecked Sendable {
       // segment is persisted (to the current session) before the caller rotates state.
       if self.onSegments != nil {
         let segs = [segment]
-        await MainActor.run { self.onSegments?(segs) }
+        await MainActor.run {
+          if self.sleepSegments != nil {
+            self.sleepSegments?.append(contentsOf: segs)
+          } else {
+            self.onSegments?(segs)
+          }
+        }
       }
       log(
         String(

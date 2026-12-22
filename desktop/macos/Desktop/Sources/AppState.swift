@@ -911,6 +911,69 @@ class AppState: ObservableObject {
       }
   }
 
+  /// A quick wake can begin recording before local recognition finishes. Retire
+  /// the old capture before yielding, then finish only its database row.
+  @discardableResult
+  func stopCaptureForSleep() async -> Task<Void, Never>? {
+    if sttSession.useLocalSTT {
+      recordingGeneration &+= 1
+      let owner = RewindDatabase.currentUserId
+      let attempt = captureAttempt?.attemptId
+      let stoppedAt = Date()
+      let bound = currentSessionId
+      let creating = sessionCreationTask
+      sessionCreationTask = nil
+      let buffered = takeSegmentsBufferedBeforeSession()
+      let previousWrites = transcriptPersistenceTail
+      let previousSegments = speakerSegments
+      let assignments = liveManualSpeakerPersonMap
+      let playback = FloatingBarVoicePlaybackService.shared.recentlySpokenWords
+      let mic = localMicService?.retireForSleep()
+      let system = localSystemService?.retireForSleep()
+      localMicService = nil
+      localSystemService = nil
+      _ = stopAudioCapture()
+      clearTranscriptionState(
+        finalizationReason: .systemSleep, runFinalizer: false, allowCloudForceProcess: false, finishSession: false)
+      return Task {
+        var session = bound
+        if session == nil { session = await creating?.value }
+        await previousWrites?.value
+        let micSegments = await mic?.value ?? []
+        let systemSegments = await system?.value ?? []
+        guard let session, let attempt, owner == RewindDatabase.currentUserId else { return }
+        let incoming = (micSegments + systemSegments).sorted { $0.start < $1.start }
+        let segments = self.localSleepSegments(
+          incoming, previous: previousSegments, assignments: assignments, playback: playback)
+        let tail = TranscriptionStorage.SleepTail(
+          owner: owner, attempt: attempt, segments: buffered + segments)
+        _ = await Self.finishStoppedSession(
+          id: session, reason: .systemSleep, finishedAt: stoppedAt,
+          finish: { id, reason, end in
+            try await TranscriptionStorage.shared.finishSession(
+              id: id, reason: reason, finishedAt: end, sleepTail: tail)
+          })
+      }
+    }
+
+    let sessionId = currentSessionId
+    // Unsent cloud PCM is dropped here, never handed to the wake restart (WS-1).
+    let unsent = stopAudioCapture()
+    if !unsent.isEmpty {
+      log("Transcription: audio_unsent_on_terminal_stop bytes=\(unsent.count)")
+    }
+    if let sessionId {
+      try? await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .systemSleep)
+    }
+    clearTranscriptionState(
+      finalizationReason: .systemSleep,
+      runFinalizer: false,
+      allowCloudForceProcess: false,
+      finishSession: false
+    )
+    return nil
+  }
+
   /// Setup observers for app quit and system sleep to finalize conversations
   private func setupLifecycleObservers() {
     ClientTelemetryFlags.installProductionRefresh()
@@ -957,21 +1020,7 @@ class AppState: ObservableObject {
         if self.isTranscribing {
           log("Computer sleeping - stopping transcription (backend handles conversation)")
           self.conversationRoleBeforeSleep = self.currentConversationRole
-          let sessionId = self.currentSessionId
-          // Unsent cloud PCM is dropped here, never handed to the wake restart (WS-1).
-          let unsent = self.stopAudioCapture()
-          if !unsent.isEmpty {
-            log("Transcription: audio_unsent_on_terminal_stop bytes=\(unsent.count)")
-          }
-          if let sessionId {
-            try? await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .systemSleep)
-          }
-          self.clearTranscriptionState(
-            finalizationReason: .systemSleep,
-            runFinalizer: false,
-            allowCloudForceProcess: false,
-            finishSession: false
-          )
+          await self.stopCaptureForSleep()
         }
         self.armDarkWakeCaptureRearm()
       }

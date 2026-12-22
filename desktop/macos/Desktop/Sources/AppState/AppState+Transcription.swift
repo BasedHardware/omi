@@ -1378,6 +1378,8 @@ extension AppState {
     let lang = AssistantSettings.shared.effectiveTranscriptionLanguage
     let sessionConversationRole = nextConversationRole ?? currentConversationRole
     let sessionGeneration = recordingGeneration
+    let sessionUsesLocalSTT = sttSession.useLocalSTT
+    let sessionCaptureAttemptId = captureAttempt?.attemptId
     sessionCreationTask = Task { () -> Int64? in
       var createdSessionId: Int64?
       do {
@@ -1388,8 +1390,8 @@ extension AppState {
           inputDeviceName: recordingInputDeviceName,
           clientConversationId: nextClientConversationId,
           conversationRole: sessionConversationRole,
-          finalizationStrategy: sttSession.useLocalSTT ? .localSegments : .cloudReconcile,
-          captureAttemptId: await MainActor.run(body: { self.captureAttempt?.attemptId })
+          finalizationStrategy: sessionUsesLocalSTT ? .localSegments : .cloudReconcile,
+          captureAttemptId: sessionCaptureAttemptId
         )
         createdSessionId = sessionId
         guard self.isTranscribing,
