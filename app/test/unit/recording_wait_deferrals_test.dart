@@ -125,6 +125,21 @@ void main() {
     expect(restart().isParked(old), isTrue);
   });
 
+  test('a daily file still parks on an explicit privacy or BYOK refusal', () async {
+    var now = DateTime.utc(2026, 12, 1);
+    final waits = RecordingWaitDeferrals(() => now);
+    const file = 'wal:delayed';
+    await waits.defer({file}, null, park: true, allowDailyRetry: true);
+    now = now.add(const Duration(days: 1));
+    await waits.defer({file}, 30);
+    expect(waits.blocksRecovery(file), isTrue);
+    now = now.add(const Duration(days: 1));
+    expect(waits.blocksRecovery(file), isFalse);
+    await waits.defer({file}, null, park: true);
+    now = now.add(const Duration(days: 90));
+    expect(waits.isParked(file), isTrue);
+  });
+
   test('only a record_capture_pending body carries recording pacing', () {
     expect(
       syncUploadServerWaitSeconds(

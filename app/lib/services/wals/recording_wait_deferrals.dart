@@ -75,16 +75,24 @@ class RecordingWaitDeferrals {
       {int? recordingWaitSeconds, bool park = false, bool allowDailyRetry = false}) async {
     if (keys.isEmpty) return;
     _loadOwner();
+    // Once every submitted file is on a daily probe, renewing the shared
+    // deadline would let the first batch starve the rest of the recording.
+    final dailyProbe = _daily.isNotEmpty &&
+        keys.any((key) => key.startsWith('wal:')) &&
+        keys.every((key) => key.startsWith('group:') || _daily.contains(_storageKey(key)));
     final now = _now().millisecondsSinceEpoch;
     final seconds = max(retryAfterSeconds ?? 0, recordingWaitSeconds ?? 0);
     final hint = seconds <= 0 ? defaultWaitSeconds : min(seconds, _maxBaseSeconds);
     for (final key in keys) {
+      if (dailyProbe && key.startsWith('group:')) continue;
       final id = _storageKey(key);
       final previous = _waits[id];
       if (previous?.deadlineMs == _parked) continue;
       final first = min(now, previous?.firstMs ?? now);
       final terminal = key.startsWith('wal:') && (park || now - first >= _parkAfter.inMilliseconds);
-      if (terminal && allowDailyRetry) {
+      // A temporary 503 on a probe must not turn its old firstMs into a
+      // permanent refusal. Explicit privacy and BYOK parks still win.
+      if ((terminal && allowDailyRetry) || (!park && _daily.contains(id))) {
         _daily.add(id);
         _waits[id] = (deadlineMs: now + _maxBaseSeconds * 1000, baseSeconds: _maxBaseSeconds, firstMs: first);
         continue;
