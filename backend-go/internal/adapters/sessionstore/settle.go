@@ -109,7 +109,8 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 }
 
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
-		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb ELSE metadata END,
+		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
+			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text) ELSE metadata END,
         lease_until=NULL,settled_at=clock_timestamp()
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
@@ -122,7 +123,7 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	}
 	var sid string
 	var byok bool
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(route, &sid, handles, &byok)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks
@@ -136,8 +137,9 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 		return false, err
 	}
 	// A BYOK chunk keeps its own speech_seconds and paid mark as cost evidence,
-	// but owner_usage meters platform funding only.
-	if !byok {
+	// but owner_usage meters platform funding only. A chunk is metered once, when
+	// it completes: the owner never pays for a failed or repeated send.
+	if !byok && !result.Failed {
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
 		}

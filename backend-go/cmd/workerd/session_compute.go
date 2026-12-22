@@ -30,6 +30,8 @@ type sessionGPU struct {
 	language    languageGate
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
+	// shutdownCall replaces defaultShutdownCall in tests.
+	shutdownCall time.Duration
 }
 
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
@@ -183,7 +185,7 @@ func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.
 	if done, handErr := s.handover(ctx, a, key, token, true, nil, receipt); done || handErr != nil {
 		return handErr
 	}
-	changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true})
+	changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true, FailureReason: "released"})
 	if err != nil {
 		return err
 	}

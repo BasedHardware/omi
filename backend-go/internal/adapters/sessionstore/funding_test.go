@@ -164,7 +164,7 @@ func TestBYOKVendorAndExpiredGrantsAreNotMetered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.ExpireAuthorized(ctx); err != nil {
+	if err = s.ExpireAuthorized(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
 	var paid int
