@@ -1233,7 +1233,6 @@ tests/unit/test_free_tier_sync_route_fanout.py	10.0
 tests/unit/test_fresh_guard_cohort.py	15.0
 tests/unit/test_fresh_latency_sim.py	25.0
 tests/unit/test_from_segments_503_attribution.py	6.0
-tests/unit/test_from_segments_request_deadline.py	18.0
 tests/unit/test_fsown_scan_storm_guard.py	2.0
 tests/unit/test_fsr_S1_read_origin.py	2.0
 tests/unit/test_fsr_f1_redis_timeouts.py	7.0

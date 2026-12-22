@@ -30,6 +30,7 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from utils.sync.processing_hold import ProcessingDeferred
 from database.firestore_workload import Workload, firestore_workload
 from database import conversations as conversations_db
+from database import conversation_tombstones
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.redis_db import get_cached_user_geolocation
@@ -196,6 +197,15 @@ async def _await_live_archive_commit(uid: str, conversation_id: str, conversatio
             break
         conversation_data = latest
     return conversation_data
+
+
+def _delete_if_session_retired(uid: str, conversation_id: str, conversation_data: dict) -> bool:
+    """An uploaded recording can be deleted under its client session id, not the row id."""
+    session_id = (conversation_data.get('external_data') or {}).get('from_segments_client_session_id')
+    if not session_id or not conversation_tombstones.is_deleted(uid, session_id):
+        return False
+    conversations_db.delete_conversation(uid, conversation_id)
+    return True
 
 
 async def finalize_persisted_conversation(
@@ -543,6 +553,10 @@ async def _finalize_admitted_conversation(
                 conversation_id,
             )
             return ConversationFinalizationDisposition.fenced
+
+        # A delete that committed while the notes were written still wins; the claim
+        # below then fences the job on the missing row.
+        await run_blocking(db_executor, _delete_if_session_retired, uid, conversation_id, conversation_data)
 
         # Completed replays skip the coordinator but still owe registration.
         conversation_discarded = bool(getattr(conversation, 'discarded', False))
@@ -895,6 +909,10 @@ async def _load_admitted_conversation(
         read_site=FirestoreReadSite.FINALIZER_JOB_REPLAY,
         include_transcript_decode_status=verify_transcript,
     )
+    if conversation_data and await run_blocking(
+        db_executor, _delete_if_session_retired, uid, conversation_id, conversation_data
+    ):
+        conversation_data = None
     if not conversation_data:
         # A prior delivery can have durably completed fanout just before the
         # worker crashes.  Preserve that acknowledgement even if the row is
