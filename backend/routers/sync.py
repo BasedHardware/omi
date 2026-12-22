@@ -85,6 +85,7 @@ from database import pipeline_ledger
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
+from database.record_wal_handoff import HandoffConflict
 from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_read_origin import read_origin
 from database.sync_jobs import (
@@ -117,8 +118,11 @@ from routers.listen.contracts import persisted_started_seconds
 from config.go_batch import byok_held_on_python, session_log_configured
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
-from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
-from utils.sync.admission_responses import privacy_blocked_response
+from utils.sync.admission_responses import (
+    owner_cancelled_response,
+    privacy_blocked_response,
+    sync_finalization_retrying,
+)
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
@@ -1915,7 +1919,7 @@ def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: 
     except BatchPrivacyBlocked as error:
         return privacy_blocked_response(error)
     except Exception as error:
-        if not is_transaction_retry_failure(error):
+        if not isinstance(error, HandoffConflict) and not is_transaction_retry_failure(error):
             raise
         raise sync_finalization_retrying() from error
     if durable is not None:

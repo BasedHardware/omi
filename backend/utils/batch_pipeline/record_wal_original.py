@@ -22,6 +22,7 @@ from utils.other.raw_audio import WAL_FORMAT, decode_capture
 from utils.other import storage
 from utils.other.record_wal_readback import retained_original
 from utils.batch_pipeline.record_wal_cleanup import discard
+from utils.batch_pipeline.record_wal_slots import slot_checkpoint
 
 PURPOSE = receipts.ORIGINAL_ONLY
 CHECK = object()
@@ -73,12 +74,17 @@ class Original:
                 count = (target.get(transaction=tx).to_dict() or {}).get(ORIGINAL_FIELD, 0)
                 if type(count) is not int or count < 0:
                     raise receipts.HandoffConflict('invalid original count')
+                destination = new_record_wal_route(uid) or storage.private_cloud_sync_bucket
+                checkpoint = view._ref('control', slot_checkpoint(destination))
+                first_slot = not checkpoint.get(transaction=tx).exists
                 capacity.reserve(store.client, tx, uid, [self.file])
+                if first_slot:
+                    tx.set(checkpoint, {'next_scan': time.time() + 1800})
                 row = dict(
                     **identity,
                     kind=capacity.RESERVATION_KIND,
                     state='preparing',
-                    archive_bucket=new_record_wal_route(uid) or storage.private_cloud_sync_bucket,
+                    archive_bucket=destination,
                     reservation_id=uuid.uuid4().hex,
                     original_cleanup_at=time.time() + 1800,
                     quota_bytes=self.file['size'] + capacity.ENCRYPTION_OVERHEAD,

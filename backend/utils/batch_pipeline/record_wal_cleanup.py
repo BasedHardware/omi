@@ -9,6 +9,7 @@ from config.record_wal_duplicate import ORIGINAL_FIELD
 from database import batch_pipeline_staging, record_wal_capacity as capacity, record_wal_handoff as receipts
 from database._client import run_transactional
 from database.batch_pipeline_store import FirestoreTransaction
+from utils.batch_pipeline.record_wal_slots import sweep_slots
 
 
 def discard(store, row):
@@ -55,11 +56,15 @@ def discard(store, row):
     run_transactional(store.client, release, transient=True)
 
 
-def reap_originals(store, now):
+def _due(client, namespace, now):
     # Single-field sparse index. Accepted rows never carry a due time.
-    rows = receipts.intake_collection(store.client, store.namespace)
-    due = rows.where('original_cleanup_at', '<=', now.timestamp()).order_by('original_cleanup_at').limit(2)
-    for snap in list(due.stream(timeout=5, retry=None)):
+    rows = receipts.intake_collection(client, namespace)
+    due = rows.where('original_cleanup_at', '<=', now).order_by('original_cleanup_at').limit(2)
+    return list(due.stream(timeout=5, retry=None))
+
+
+def reap_originals(store, now):
+    for snap in _due(store.client, store.namespace, now.timestamp()):
         try:
             discard(store, snap.to_dict())
         except Exception as error:
@@ -73,5 +78,6 @@ def reap(store, now):
     finally:
         try:
             reap_originals(store, now)
+            sweep_slots(store, now)
         except Exception as error:
             logging.getLogger(__name__).warning('event=wal_cleanup outcome=unavailable error=%s', type(error).__name__)

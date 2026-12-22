@@ -20,8 +20,13 @@ or rollout flags. It retries retirement after 60 seconds and reclaims
 abandoned unaccepted reservations after 30 minutes. The deadline never
 licenses a late audio write. A delayed initial create whose response is
 observed after erasure deletes only the empty generation. A lost response
-followed by a crash can still leave an empty object name until a later
-prefix sweep. Such a slot cannot receive audio without a live reservation. Status polling checks
+or cleanup error can temporarily leave an empty object name. The first
+reservation arms a per-bucket checkpoint. Each maintenance pass reads the
+checkpoint and, when due, one page of up to 128 object metadata entries.
+The scan follows the page token after a minute and restarts 30 minutes
+after the last page. Only zero-byte slots older than 30 minutes with a
+matching reservation marker and generation qualify for removal, subject
+to legal holds. No audio bytes are read by the sweep. Status polling checks
 authority on both sides of full generation, digest and decode verification. Existing account grace and legal holds
 apply. Turning sync off stops new admissions and preserves earlier originals.
 The signed S1 and separate archive keys must both identify the same owner

@@ -1592,7 +1592,10 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
     forbidden.assert_not_called()
 
 
-@pytest.mark.parametrize('erase', ['account', 'conversation', 'manual', 'late_slot', 'retiring', 'abandoned'])
+@pytest.mark.parametrize(
+    'erase',
+    ['account', 'conversation', 'manual', 'late_slot', 'late_slot_reload', 'late_slot_delete', 'retiring', 'abandoned'],
+)
 def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkeypatch, tmp_path, erase):
     from database import conversations_v3
     from utils.batch_pipeline.record_wal_original import Original, ORIGINAL_FIELD
@@ -1621,10 +1624,15 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
     raw = (bytes([2, 0, 0, 0, 248, 1])) * 10
     entry = dict(files[0], codec='opus', sample_count=3200, size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
     item = Original(uid, cid, 0, 'standard', entry, {}, lambda view, reserved: True)
+    from utils.batch_pipeline.record_wal_slots import slot_checkpoint
+
+    checkpoint = client.collection(namespace + '_control').document(slot_checkpoint('synthetic-wal-private'))
+    checkpoint.delete()
     rows = [item.transaction(store), item.transaction(store)]
+    assert checkpoint.get().to_dict()['next_scan'] > time.time()
     assert capacity.sample(client)['files'] == 1
     _, path = _destination(rows[0])
-    if erase == 'late_slot':
+    if erase.startswith('late_slot'):
         # The empty create arrives only after erasure removed its reservation.
         create = local_storage.LocalBlob.upload_from_string
 
@@ -1634,8 +1642,33 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
             return create(blob, data, **opts)
 
         monkeypatch.setattr(local_storage.LocalBlob, 'upload_from_string', delayed)
-        with pytest.raises(handoff.HandoffConflict):
-            item.archive(store, rows[0], raw)
+        with monkeypatch.context() as patch:
+            if erase != 'late_slot':
+
+                def unavailable(*a, **kw):
+                    raise TimeoutError()
+
+                patch.setattr(local_storage.LocalBlob, erase.split('_')[-1], unavailable)
+            with pytest.raises((handoff.HandoffConflict, TimeoutError)):
+                item.archive(store, rows[0], raw)
+        if erase != 'late_slot':
+            from contextlib import nullcontext
+            from types import SimpleNamespace
+            from utils.batch_pipeline.record_wal_slots import sweep_slots
+
+            assert bucket.blob(path).size == 0
+
+            # Local storage has no page iterator or creation time.
+            def listing(bucket, **kwargs):
+                assert kwargs['versions'] and kwargs['page_size'] == 128
+                orphan = bucket.blob(path)
+                orphan.time_created = datetime.now(timezone.utc)
+                return SimpleNamespace(pages=iter([[orphan]]), next_page_token=None)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(local_storage.LocalBucket, 'list_blobs', listing)
+                patch.setattr(storage, 'destructive_operation_gate', lambda *a, **kw: nullcontext())
+                sweep_slots(store, datetime.fromtimestamp(time.time() + 1900, timezone.utc))
         assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
         assert capacity.sample(client) == {'bytes': 0, 'files': 0}
         return
