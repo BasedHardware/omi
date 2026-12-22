@@ -207,7 +207,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': 'edf49048a32e2518708efef9b0b20b7a4c10fce86138bbd43e496abe49280803',
+    'database.conversations_v3.record_blocked': '00575f5010e97b60669bf18b777c9c84ac688f2457136650fceef8f9198e194c',
     'database.conversations_v3.commit_projection': 'fcb8649cefe30e5ee99d3545f1f1ff4e443ee9f142927485bee0ae76cc1010dc',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
@@ -250,6 +250,7 @@ BODY_DIGEST = {
     'database.workstreams.FirestoreWorkstreams.list_for_goal': 'bd79c36663771be0de8291ef0e13a3b72f1c765a995427f3e56be3ebea1e66b3',
     'database.workstreams.FirestoreWorkstreams.list_open': 'd8ccef4a6a4fafbf57a4905c0b96e0640df502ef136d1d209b8af0c3176516dc',
     'database.lifecycle_metrics_queries._where': '51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
+    'database.lifecycle_metrics_queries._count': '842149666a8cdcdf6ae04e8f3df54df19c94f7669a48f3662e5882c17ca13700',
     'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': 'bc3e99b5cb4b5c16a5798c797c156c0a2c64161d5f5ae37b2466365ddb10e9fa',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
     'database.batch_pipeline_store.FirestoreStore.aged_ready': '6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
@@ -301,7 +302,8 @@ BODY_DIGEST = {
     'database.proactivity.cohort_query': 'b14c1c6f3a2f47db38dd468da1bf6b51054d27e6418d813a614cc5b9e1a7a698',
     'database.proactivity.feed_query': '9426ea3253186857c638371d1bcebb7007b92a9430aaad1db5e49e96465ddb84',
     'database.action_items._apply_action_item_date_filters': 'b69dc9810414753e0b0715560b872121566b965f36bdefc5b91869587037336f',
-    'database.action_items._harvest_legacy_docs': 'f4b8069a91feae96d257470687bc383bb0652b002a009e79979815be58814f9a',
+    # Re-reviewed 2026-12-22: forwards preserve_missing_owner post-read default only; query shape unchanged.
+    'database.action_items._harvest_legacy_docs': 'b09848347932e079c0bde0db54a2748569a9ac086b1ae1b7bb05ac6c137ed9b5',
     'database.action_items._probe_legacy_completion_rows': '57a375ed6e56cdd9c6156ef4cee5944dbfb089a2477844c5b9c52de9a3214a30',
     'database.apps._fetch_public_approved_apps': 'dc2bc8f17ce102a65e8ab8a5f70e52914019e6bbd5528329c6a879aa85776ffd',
     # Re-reviewed: quiet admission uses the shared speech clock; query/read shapes are unchanged.
@@ -961,7 +963,16 @@ _add(
             'due_end_date': [None, T1],
             'probe_filtered_legacy': [False, True],
         },
-        neutrals={'limit': _LIMIT_OPT, 'offset': _OFFSET, 'budget': _BUDGET, 'extra_fields': _EXTRA_FIELDS},
+        neutrals={
+            'limit': _LIMIT_OPT,
+            'offset': _OFFSET,
+            'budget': _BUDGET,
+            'extra_fields': _EXTRA_FIELDS,
+            'preserve_missing_owner': (
+                False,
+                'Python-only post-read owner default preservation; query shape unchanged',
+            ),
+        },
     )
 )
 _add(
@@ -4022,10 +4033,10 @@ for entry in (
         'database.conversations_v3.record_blocked',
         covered_by=('database.conversations_v3._head_check',),
         reason='The park itself is a fenced point transaction on the builder lease plus field-masked point reads '
-        'of the listed ids. Re-reviewed for SCA-9374. With CONVERSATIONS_V3_HEAD_SET_ASIDE on, a due named '
-        'head runs _head_check before the transaction. Its single bounded pending query still checks isolation '
-        'for closure budgets. For target_deleted the same snapshots identify completed overlaps to hold with '
-        'the head. The group and backoff change in one lease update. Size parks also read one attention '
+        'of the listed ids. Re-reviewed for #29267 and SCA-9374. A due head checks isolation with one '
+        'bounded pending query before the transaction. Size holds require isolation. Deleted targets can '
+        'take completed peers. Derived-budget groups also fence revisions with one masked BatchGet '
+        'of up to 32 sources in the lease transaction. Direct size parks read one attention '
         'document by deterministic id per newly held source '
         'before writing it. No additional query or index.',
         expect_observed=False,

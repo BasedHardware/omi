@@ -161,5 +161,5 @@ func Window(rows []Row, offset, window int) []Row {
 
 // ListProjection selects the stored fields used by MCP ranking and projection.
 func ListProjection() []string {
-	return []string{"description", "status", "completed", "deleted", "due_at", "source", "created_at", "updated_at", "completed_at", "conversation_id", "is_locked"}
+	return []string{"owner", "description", "status", "completed", "deleted", "due_at", "source", "created_at", "updated_at", "completed_at", "conversation_id", "is_locked"}
 }

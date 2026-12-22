@@ -71,6 +71,7 @@ from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.v3 import adoption, silent_finish
+from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 from utils.conversations.v3 import (
     card_trace,
     wake_attribution,
@@ -89,7 +90,7 @@ from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, reder
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
-from utils.conversations.v3 import outline_reuse
+from utils.conversations.v3 import outline_reuse, size_park
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -637,7 +638,7 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized):
     if pending_limit != 1 or page is None or len(page.pending_ids) != 1:
         return ()
     (seed,) = page.pending_ids
-    reached = _reached(page.independent, recordings, existing, planned, page.neighbours)
+    reached = size_park.reached(page.independent, recordings, existing, planned, page.neighbours)
     if seed not in recordings or oversized in reached:
         return ()
     rows = {c.get('conversation_id') for c in recordings[seed].get('claims') or [] if isinstance(c, dict)}
@@ -655,15 +656,23 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized):
     return (seed, *sorted(rid for rid in members - {seed} if recordings[rid].get('v3_pending')))
 
 
-def _quarantine_park(error, pending_limit, page):
+def _quarantine_park(error, pending_limit, page, *, uid=None):
     """record_blocked's quarantine argument for a blocked pass: empty unless its rejection is attributable."""
     commit = error.size_commit if isinstance(error, Conflict) else None
-    found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__))
+    oversized = size_error_document(error.__cause__)
+    filtering = isinstance(error, Conflict) and head_set_aside_filters()
+    size = filtering and str(error) == 'document_too_large' and page is not None
+    found = _size_quarantine(str(error), pending_limit, page, commit, oversized)
     if found:
         return {'quarantine': found}
-    # A park pinned on one pending recording (a closure budget: _load_live_batch; a deleted target: the commit's
-    # _deleted_head): record_blocked counts its run.
-    filtering = isinstance(error, Conflict) and head_set_aside_filters()
+    if size and commit and page.fenced:
+        return {'pulled': tuple(sorted(page.fenced))}
+    if size and uid and pending_limit == 1 and commit and oversized:
+        if f"/documents/users/{uid}/conversations/{oversized}'" not in str(error.__cause__):
+            return {}
+        head = size_park.indirect_head(page, commit, oversized)
+        if head:
+            return {'size_head': head}
     back = sorted(set(error.feeders) & page.fenced) if filtering and page is not None else ()
     if back:
         # Set-aside heads the load pulled back in fed the deleted id again: their hold ends, as below.
@@ -673,24 +682,6 @@ def _quarantine_park(error, pending_limit, page):
     # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.
     pulled = error.pulled if filtering else ()
     return {'pulled': pulled} if pulled else {}
-
-
-def _reached(starts, recordings, existing, planned, neighbours=None):
-    """Every loaded document ``starts`` reach through claims and time neighbours (recording -> row) and sources (row -> recording)."""
-    rows = {**existing, **{row['id']: row for row in planned}}
-    seen, frontier = set(), set(starts)
-    while frontier:
-        doc = frontier.pop()
-        if doc in seen:
-            continue
-        seen.add(doc)
-        claims = (recordings.get(doc) or {}).get('claims') or ()
-        frontier.update(c.get('conversation_id') for c in claims if isinstance(c, dict) and c.get('conversation_id'))
-        frontier.update((neighbours or {}).get(doc, ()))
-        row = rows.get(doc) or {}
-        frontier.update(row.get('v3_recording_ids') or ())
-        frontier.update(p['recording_id'] for p in row.get('recording_pieces') or () if p.get('recording_id'))
-    return seen
 
 
 def _lane_without_seed(options, page):
@@ -1710,7 +1701,8 @@ async def _plan_projection(
         if not (derive or on_open):
             rows.extend(silent_finish.rows_for_sources(uid, recordings, existing, rows))
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
-        return visibility.keep_settled(visibility.with_short_beside_hidden(rows, existing), existing, now)
+        rows = visibility.keep_settled(visibility.with_short_beside_hidden(rows, existing), existing, now)
+        return retitle.mark_repeats(rows, existing)
 
     if not size_cap and not multipart:
         return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
@@ -2367,7 +2359,7 @@ async def reconcile(
                     token,
                     reason,
                     on_open=on_open,
-                    **_quarantine_park(error, bounded_pending_limit, unlocked_page),
+                    **_quarantine_park(error, bounded_pending_limit, unlocked_page, uid=uid),
                 )
             blocked = reason
             primary_failed = False
@@ -2860,9 +2852,9 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         # The custom-STT budget stop stores the transcript only: no notes, and coverage stays open for on-open notes.
         notes = not (transcript_only := bool(row.get('uses_custom_stt')) and not present(result.structured))
         if not transcript_only:
-            metrics.safe_metric(
-                lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
-            )
+            summary_write = 'rewrite' if row.get('v3_rewrites') else 'first'
+            metrics.safe_metric(lambda: metrics.SUMMARY_WRITES.labels(summary_write).inc())
+            record_custody_cohort_signal(uid, f'summary_{summary_write}')
     metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
     # Every account, no experiment: the End request that ended this conversation, for the End request
     # series, stamped on the row by the settle below (end_requests.py). Empty for any other row.

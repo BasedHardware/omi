@@ -1000,6 +1000,9 @@ def build(
         own_words=own_words,
         uncertain_background_min_words=uncertain_background_min_words(),
         list_short=home_lists_short(),
+        clip_seconds=(
+            None if user_curated(prior) else visibility.unowned_clip_seconds(segments, (end - start).total_seconds())
+        ),
     )
     quality_hide = (
         None
@@ -1011,6 +1014,11 @@ def build(
             seconds=(end - start).total_seconds(),
             manual_end=manual_end or keeps_native_visibility,  # a valid native-Finish receipt counts as manual
             outline_kind=outline_kind,
+        )
+        or (
+            None
+            if manual_end or keeps_native_visibility
+            else visibility.unowned_junk(segments, prior.get('language') or first.get('language'))
         )
     )
     if quality_hide and not user_curated(prior):

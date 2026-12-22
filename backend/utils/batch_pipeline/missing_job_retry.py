@@ -2,15 +2,15 @@
 
 from datetime import datetime, timedelta
 
-from config import server_batch
+from config import server_batch, record_partial
 
 
-def can_wait_for_jobs(tx, uid, cid, session_id, source, device, *, now: datetime) -> bool:
+def pending_job_route(tx, uid, cid, session_id, source, device, *, now: datetime) -> str | None:
     """Provenance projections omit lifecycle and consent fields. Use the same snapshot as the jobs."""
     row = tx.get('conversations', f'{uid}/{cid}')
     created = row.get('created_at')
     external = row.get('external_data')
-    return bool(
+    if not (
         isinstance(created, datetime)
         and created.tzinfo is not None
         and now - timedelta(days=29) < created <= now
@@ -18,7 +18,6 @@ def can_wait_for_jobs(tx, uid, cid, session_id, source, device, *, now: datetime
         and isinstance(external, dict)
         and external.get('recording_session_id') == session_id
         and server_batch.owned(row)
-        and row.get('status') == 'in_progress'
         and row.get('source') in ('omi', 'phone')
         and row.get('source') == source
         and device
@@ -40,4 +39,19 @@ def can_wait_for_jobs(tx, uid, cid, session_id, source, device, *, now: datetime
                 'retained_without_transcription_at',
             )
         )
-    )
+    ):
+        return None
+    if row.get('status') == 'in_progress':
+        return 'open'
+    # A previously admitted partial must not strand sibling files when the
+    # operator disables new work. This hint never suffices to write or ACK.
+    marker = row.get('record_retry_partial')
+    if (
+        row.get('status') == 'completed'
+        and isinstance(marker, dict)
+        and marker.get('version') == 1
+        and marker.get('proof_sha256')
+        and record_partial.partial_barrier(row)
+    ):
+        return 'continuation'
+    return None

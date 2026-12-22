@@ -198,7 +198,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -449,7 +449,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -1028,7 +1028,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1368,6 +1368,10 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # #29267. One QA owner for signed retries only. Version 1 selects nobody.
+          RECORD_WAL_ROLLOVER_S1_OWNER_KEY:
+            secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+            version: '2'
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -1639,7 +1643,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -2823,7 +2827,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '0', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:

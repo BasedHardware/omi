@@ -73,7 +73,7 @@ func (b *batch) openStaging(ctx context.Context) error {
 	if err != nil {
 		return errors.New("cannot open sync bucket metadata")
 	}
-	if err = batchobjects.CheckStagingLifecycle(ctx, meta, client.BasePath, bucket, "batch-pipeline/"+namespace+"/session-staging/"); err != nil {
+	if err = batchobjects.CheckStagingLifecycle(ctx, meta, client.BasePath, bucket, "batch-pipeline/"+namespace+"/session-staging/", time.Now()); err != nil {
 		return errors.New("cannot confirm sync staging lifecycle")
 	}
 	objects := batchobjects.Store{Objects: client.Objects, Bucket: bucket, Namespace: namespace}

@@ -74,6 +74,8 @@ import database.notifications as notification_db
 import database.silent_device_push_claims as silent_claims
 import database.summary_ready_push as summary_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
+import utils.other.retention_push_config as push_config
+import utils.other.retention_push_rule as push_rule
 from utils import omi_flags
 from utils.executors import db_executor, run_blocking
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
@@ -127,17 +129,21 @@ OTHER_PUSH_TODAY = timedelta(hours=20)
 # Hard ceiling on due moments per UTC day, both arms together, so about half of it is pushes.
 # Several times the flow the prod read on 2026-12-12 found (see the PR); it only binds when
 # something is wrong, such as a capture outage that makes every new owner look silent.
-MAX_DUE_PER_DAY = 2000
+# The built-in values: what the push says unless the payload of ``FLAG_KEY`` says otherwise
+# (title, body, tap target, this cap, text in other languages; utils/other/retention_push_config.py).
+BUILT_IN = push_config.BUILT_IN_FIRST_WEEK
+PUSH_NAME = 'first_week_silence_push'
+MAX_DUE_PER_DAY = BUILT_IN.daily_cap
 
 # The 24 h silent-device push's hour and quiet hours (tests pin the two modules together).
 SEND_LOCAL_HOUR = 10
 QUIET_HOURS_START, QUIET_HOURS_END = 22, 8
 assert QUIET_HOURS_END <= SEND_LOCAL_HOUR < QUIET_HOURS_START
 
-PUSH_TITLE = 'Omi heard nothing yesterday'
-PUSH_BODY = "Put it on today. Tap to check it's connected."
+PUSH_TITLE = BUILT_IN.title
+PUSH_BODY = BUILT_IN.body
 # The 24 h silent-device push's tap target: the device page.
-PUSH_DATA = {'type': 'silent_device', 'navigate_to': '/settings/device'}
+PUSH_DATA = {'type': 'silent_device', 'navigate_to': BUILT_IN.route}
 
 # Oldest rows read to find the first pendant conversation, and how many of them may cost the
 # per-recording proof reads. Too few only leaves an account out, never pushes a wrong one.
@@ -342,7 +348,7 @@ def handles(uid: str, now: datetime) -> bool:
         return False
     if claims.claimed_today(uid):
         return True
-    if claims.daily_count(_utc_day(now)) >= MAX_DUE_PER_DAY:
+    if claims.daily_count(_utc_day(now)) >= push_rule.plan(FLAG_KEY, PUSH_NAME).daily_cap:
         return False
     user = summary_db.get_summary_ready_user(uid)
     if user is None:
@@ -365,6 +371,8 @@ class _PassClock:
     """The pass's own clock: ``now`` at its start plus the time since, and its cutoff for taking a push."""
 
     def __init__(self, now: datetime, started: float) -> None:
+        # What the push says, as its rule read at the start of the pass.
+        self.plan = BUILT_IN
         self._now = now
         self._started = started
         self._claim_until = started + PASS_BUDGET_SECONDS + _CLAIM_GRACE_SECONDS
@@ -534,7 +542,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     # leave one arm's due moments out and not the other's. The day's slot comes first: an
     # account the cap leaves out keeps its own claims free.
     utc_day = _utc_day(at)
-    if not claims.reserve_daily_slot(utc_day, MAX_DUE_PER_DAY):
+    if not claims.reserve_daily_slot(utc_day, clock.plan.daily_cap):
         return DAILY_CAP
     if not claims.claim_today(uid):
         return 'already_today'
@@ -594,14 +602,15 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
             declined.append(True)
         return admitted
 
+    title, body = clock.plan.text(fresh.get('language'))
     outcome = dispatch_notification(
         NotificationIntent(
             user_id=uid,
-            title=PUSH_TITLE,
-            body=PUSH_BODY,
+            title=title,
+            body=body,
             source='first_week_silence_push',
             kind=NotificationKind.SILENT_DEVICE,
-            data=PUSH_DATA,
+            data={'type': 'silent_device', 'navigate_to': clock.plan.route},
             before_send=before_send,
         )
     )
@@ -640,8 +649,16 @@ async def run_first_week_silence_push(now: Optional[datetime] = None) -> Optiona
     day = _utc_day(now)
     users: Sequence[Tuple[str, Mapping[str, Any]]] = []
     in_hour: List[Tuple[str, Mapping[str, Any]]] = []
+    plan = clock.plan = await run_blocking(db_executor, push_rule.plan, FLAG_KEY, PUSH_NAME, logger)
+    # What this pass says, and whether the rule's payload or the built-in values said so.
+    logger.info(
+        'first_week_silence_push config %s daily_cap=%d languages=%d',
+        push_rule.config_line(FLAG_KEY, plan),
+        plan.daily_cap,
+        len(plan.texts),
+    )
     # A Redis error here ends the pass: no confirmed room under the cap, no push.
-    room = MAX_DUE_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
+    room = plan.daily_cap - await run_blocking(db_executor, claims.daily_count, day)
     if room <= 0:
         logger.info('first_week_silence_push pass mode=%s skipped reason=daily_cap day=%s', current_mode, day)
         outcomes['daily_cap_reached'] = 1
@@ -666,7 +683,7 @@ async def run_first_week_silence_push(now: Optional[datetime] = None) -> Optiona
         if today != day:
             # The pass crossed UTC midnight: the room left is the new day's.
             day = today
-            room = MAX_DUE_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
+            room = plan.daily_cap - await run_blocking(db_executor, claims.daily_count, day)
         if room <= 0:
             # Still in their week at their next 10:00, when the cap has room again.
             outcomes[DAILY_CAP] += len(in_hour) - start

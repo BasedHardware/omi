@@ -11,7 +11,7 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import yaml
 
@@ -238,10 +238,15 @@ class Guards(unittest.TestCase):
 
 class Guard(unittest.TestCase):
     def setUp(self):
-        self.args = SimpleNamespace(image=IMAGE, source="b" * 40, control="a" * 40, revision=7, kill_file=Mock())
-        self.args.kill_file.exists.return_value = False
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.args = SimpleNamespace(image=IMAGE, source="b" * 40, control="a" * 40, revision=7,
+                                    kill_file=Path(temp.name).resolve() / "stop")
         self.zero = (7, "deployed", IMAGE, 0)
         self.one = (8, "deployed", IMAGE, 1)
+        token = patch.object(guard, "gmp_token", return_value="fake")
+        token.start()
+        self.addCleanup(token.stop)
         self.clock = 1000000
         self.posts = []
         # The shared comparator lives in Release's workspace. CI uses a
@@ -257,8 +262,6 @@ class Guard(unittest.TestCase):
         self.clock += seconds
 
     def read(self, *cmd):
-        if cmd[:2] == ("gcloud", "auth"):
-            return "fake"
         if cmd[:4] == ("gh", "api", "-X", "POST"):
             self.posts.append(cmd)
             return '{"workflow_run_id": 123}'
@@ -344,10 +347,79 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.run_guard([dict(first_text=6)] * 3), 1)
 
     def test_kill_switch_revokes_write_even_after_third_read(self):
-        self.args.kill_file.exists.side_effect = [False] * 5 + [True]
-        with self.assertRaisesRegex(ValueError, "disabled before dispatch"):
+        def stop_before_dispatch(*cmd):
+            if cmd[:2] == ("gh", "api"):
+                self.args.kill_file.touch()
+            return Guard.read(self, *cmd)
+
+        with patch.object(self, "read", stop_before_dispatch), self.assertRaisesRegex(ValueError, "disabled"):
             self.run_guard([dict(compared=0)] * 3)
         self.assertEqual(self.posts, [])
+
+    def test_private_stop(self):
+        path = self.args.kill_file
+        with self.assertRaises(ValueError):
+            guard.check_stop(Path("stop"))
+        path.symlink_to("absent")
+        with self.assertRaises(ValueError):
+            guard.check_stop(path)
+        path.unlink()
+        path.parent.chmod(0o755)
+        with self.assertRaises(ValueError):
+            guard.check_stop(path)
+
+    def test_projection_only(self):
+        state = dict(revision=7, status="deployed", image=IMAGE, edgePercent=0)
+        key = "prod-omi-backend/prod-omi-listend"
+        with patch.object(subprocess, "check_output", return_value=json.dumps({key: state})) as reader:
+            with self.assertRaises(ValueError):
+                guard.live("another-release")
+            reader.assert_not_called()
+            self.assertEqual(guard.live(), self.zero)
+            self.assertEqual(reader.call_args.args, ([guard.READER],))
+            reader.return_value = json.dumps({"prod-omi-backend/another-release": state})
+            with self.assertRaises(ValueError):
+                guard.live()
+            for extra in (dict(values={}), dict(revision=True), dict(edgePercent=False),
+                          dict(image="latest"), dict(status="failed")):
+                reader.return_value = json.dumps({key: state | extra})
+                with self.assertRaises(ValueError):
+                    guard.live()
+
+    def test_preflight_no_writer(self):
+        def scrape(name, query, start, end, token):
+            return {end: 1} if name != missing else {}
+
+        with patch.object(guard, "live", return_value=self.zero), patch.object(guard, "read", self.read), \
+                patch.object(guard, "samples", scrape), patch.dict(os.environ, OMI_PROMETHEUS_TOKEN="fixture"), \
+                patch.object(guard, "timed_observation", return_value=[]) as baseline, patch("builtins.print"):
+            for missing in ("relay_up", "receiver_up"):
+                self.assertEqual(guard.preflight(self.args, self.comparator), 1)
+            baseline.assert_not_called()
+            missing = None
+            self.assertEqual(guard.preflight(self.args, self.comparator), 0)
+            baseline.assert_called_once_with(self.comparator, None)
+        self.assertEqual(self.posts, [])
+
+    def test_full_supervised_window_and_expiry(self):
+        fake = SimpleNamespace(monotonic=lambda: self.clock, time=lambda: self.clock, sleep=self.sleep)
+        with patch.object(guard, "time", fake), patch.object(guard, "timed_observation", return_value=[]) as reads, \
+                patch.object(guard, "live", return_value=self.zero) as live, patch("builtins.print"):
+            with self.assertRaises(TimeoutError):
+                guard.watch(self.args, self.comparator)
+            self.assertEqual(self.clock, 1001200)
+            live.side_effect = lambda: self.zero if self.clock < 1002390 else self.one
+            reads.reset_mock()
+            self.assertEqual(guard.watch(self.args, self.comparator), 0)
+            self.assertEqual(self.clock, 1002390 + 5400)
+            self.assertEqual(reads.call_count, 46)
+
+    def test_writer_drift(self):
+        diff = dict(status="ahead", files=[dict(filename=".github/workflows/" + guard.WORKFLOW)])
+        with patch.object(guard, "live", return_value=self.one), \
+                patch.object(guard, "read", side_effect=["d" * 40, json.dumps(diff)]), \
+                self.assertRaisesRegex(ValueError, "control drift"):
+            guard.inverse(self.args)
 
     def test_ineligible_revision_and_ambiguous_dispatch_are_not_retried(self):
         with patch.object(guard, "live", return_value=self.zero), self.assertRaisesRegex(ValueError, "drift"):

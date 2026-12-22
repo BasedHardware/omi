@@ -158,7 +158,7 @@ def _family(event: str) -> str:
     return 'product'
 
 
-def _capture_project_key(event: str) -> Optional[str]:
+def _capture_project_key(event: str, server_assigned: bool = False) -> Optional[str]:
     """Resolve only the owning family's configuration; invalid is not absent."""
     global _invalid_key_logged
     if event in BILLING_EVENTS:
@@ -175,10 +175,12 @@ def _capture_project_key(event: str) -> Optional[str]:
             # A present mark token decides alone, valid or not.
             raw = os.getenv('POSTHOG_CAPTURE_MARK_TOKEN') or raw
         elif event in EXPERIMENT_EVENTS:
-            # The webhook service only owns yearly-decline telemetry. In particular, never
-            # create a second $feature_flag_called there for a client impression.
+            # The API service owns yearly-decline telemetry and the exposure of an experiment it
+            # assigns itself (utils/flag_experiments.py, ``server_assigned``). It never creates a
+            # second $feature_flag_called for an impression the client records.
             if os.getenv('K_SERVICE') == 'backend' and event not in AUTO_MONTHLY_EVENTS:
-                return None
+                if not (server_assigned and event == '$feature_flag_called'):
+                    return None
             raw = os.getenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN') or raw
     key = raw.strip() if raw else ''
     if key.startswith('phc_'):
@@ -299,10 +301,10 @@ def _capture_error(error: Exception, batch: Any) -> None:
     _fallback()
 
 
-def get_server_posthog_client(event: str = '') -> Optional[Any]:
+def get_server_posthog_client(event: str = '', *, server_assigned: bool = False) -> Optional[Any]:
     if _injected_client is not None:
         return _injected_client
-    api_key = _capture_project_key(event)
+    api_key = _capture_project_key(event, server_assigned)
     if api_key is None:
         return None
     family = _family(event)
@@ -332,6 +334,7 @@ def emit_product_event(
     event: str,
     properties: Mapping[str, Any],
     timestamp: Optional[datetime] = None,
+    server_assigned: bool = False,
 ) -> bool:
     """Return capture acceptance; telemetry failures never fail the owning operation."""
     if not uid:
@@ -339,7 +342,7 @@ def emit_product_event(
     if debug_cap_reached(event):
         return False
     try:
-        client = get_server_posthog_client(event)
+        client = get_server_posthog_client(event, server_assigned=server_assigned)
         if client is None:
             _fallback('config_incomplete')
             return False

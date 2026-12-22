@@ -582,10 +582,17 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'A pure in-memory row mutator with no I/O, applied to batch projection rows. It sets only historical-tier enrichment fields (processing_tier, terminal_no_derived_effects, summary_*, idle_backlog, deferred, structured title), never status, deleted, closed or the producer token',
     ),
-    'backend/utils/conversations/lifecycle.py::complete_orphan_batch_capture': _writer(
+    'backend/database/record_retry_partial.py::prepare': _writer(
         BUMP,
-        "A transaction helper that sets an in_progress row to status=completed (lifecycle.py:420-447). It requires status=='in_progress' (:421).",
-        'backend/utils/batch_pipeline/record_orphan_repair.py::apply_repair',
+        'Claims a stale active producer before staging the first WAL bundle.',
+    ),
+    'backend/utils/conversations/lifecycle.py::_finish_registered_capture': _writer(
+        BUMP,
+        'Both guarded registration transactions retire an in_progress capture and publish its Home state.',
+        (
+            'backend/utils/batch_pipeline/record_orphan_repair.py::apply_repair',
+            'backend/utils/batch_pipeline/record_retry_partial.py::commit',
+        ),
     ),
     'backend/utils/conversations/paid_lock_recovery.py::PaidLockRecovery.heal': _writer(
         NOT_LIVE,
@@ -664,10 +671,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/memory/legacy_backfill.py::_upgrade_pending_admission_candidate': _writer(
         NOT_LIVE,
         'The memory-item promotion status (legacy_backfill.py:928).',
-    ),
-    'backend/utils/memory_ingestion/export_runner.py::run_export': _writer(
-        NOT_LIVE,
-        'Writes local JSON manifest and shard files (export_runner.py:90).',
     ),
     'backend/utils/observability/owner_recognition_diagnostics.py::observe_resolver': _writer(
         NOT_LIVE,

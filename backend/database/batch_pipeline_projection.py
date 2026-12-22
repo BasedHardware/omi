@@ -93,7 +93,11 @@ from database.batch_pipeline_projection_protocol import (
 )
 from utils.batch_pipeline import tail_priority_metrics
 from utils.conversations.v3.policy import native_manual_binding
-from database.batch_pipeline_projection_session import ProjectionSession as ProjectionSession, SOURCE_DELETED_JOBS
+from database.batch_pipeline_projection_session import (
+    ProjectionSession as ProjectionSession,
+    SOURCE_DELETED_JOBS,
+    check_retained_target,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1618,6 +1622,7 @@ class ProjectionStore:
                 )
             ):
                 raise ProjectionBlocked('content ledger owner lost')
+            check_retained_target(self.client, transaction, binding)
             receipts, seconds, held = [], 0.0, 0
             settled_ids = []
             finish_jobs = []

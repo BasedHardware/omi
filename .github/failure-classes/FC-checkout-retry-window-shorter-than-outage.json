@@ -11,7 +11,9 @@
     "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py",
     "backend/tests/unit/test_app_client_openapi_compatibility.py",
     ".github/scripts/test_desktop_swift_ci_contract.py",
-    "scripts/ci/test_nightly_main_workflow.py"
+    "scripts/ci/test_nightly_main_workflow.py",
+    ".github/workflows/pr-metadata.yml",
+    ".github/scripts/test_pr_preflight.py"
   ],
   "evidence_prs": [],
   "scope_hints": [

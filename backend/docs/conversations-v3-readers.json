@@ -267,6 +267,10 @@
     "policy": "storage",
     "reason": "Hourly custody rollback counts one indexed producer marker per row; bounded reconciliation projects document paths and rechecks the producer map transactionally."
   },
+  "backend/database/record_recovery_gate.py:collection": {
+    "policy": "storage",
+    "reason": "Check only the retention marker on the owner-scoped capture in the transaction that promotes a waiting recovery or wakes a partial coordinator."
+  },
   "backend/database/record_seal_worker.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -596,10 +600,6 @@
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
   },
   "backend/scripts/migrate_conversation_timestamps.py:collection": {
-    "policy": "operator",
-    "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
-  },
-  "backend/scripts/patch_phone_call_source.py:collection": {
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
   },

@@ -33,9 +33,10 @@ from config.batch_pipeline import (
 from config.go_batch import record_wal_route_enabled
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
+from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
-from config.record_wal_packet_diff import packet_diff_mode
+from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner, selected_unsigned_owner
 from config.batch_pipeline_coverage_wait import (
     coverage_recovery_canary,
     coverage_recovery_park_at,
@@ -67,18 +68,18 @@ from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
-from utils.batch_pipeline.missing_job_retry import can_wait_for_jobs
+from utils.batch_pipeline.missing_job_retry import pending_job_route
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import record_wal_packet_diff
+from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
-from utils.sync import capture_receipt_telemetry, designed_refusal
+from utils.sync import capture_receipt_telemetry, designed_refusal, upload_response_attribution
 from utils.sync.files import get_timestamp_from_path
 from utils.sync.stage import current_stage
 from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
@@ -760,6 +761,10 @@ async def _registered_record_response(
     coverage_recovery_handle: str | None = None,
     recovery_file_ids: list[str] | None = None,
     replay_pin=None,
+    rollover_target=None,
+    rollover_skip=None,
+    rollover_s1=False,
+    rollover_unsigned=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -949,11 +954,11 @@ async def _registered_record_response(
             and tx.get('content', f'{uid}/{content}').get('engine') != 'go'
             and duplicate_ledger.completed_alias_status(tx, uid, conversation_id, content, intake, generation)
         )
-        wait_for_jobs = bool(
+        job_route = (
             expired
             and recording_session_id
             and not (jobs or prior or coalesced or replay_pin or coverage_recovery_handle)
-            and can_wait_for_jobs(
+            and pending_job_route(
                 tx,
                 uid,
                 conversation_id,
@@ -963,10 +968,10 @@ async def _registered_record_response(
                 now=datetime.fromtimestamp(time(), timezone.utc),
             )
         )
-        return prior, jobs, _current_attestation(intake, row), coalesced, bool(can_defer), wait_for_jobs
+        return prior, jobs, _current_attestation(intake, row), coalesced, bool(can_defer), job_route
 
     try:
-        prior, jobs, attestation, coalesced, can_defer, wait_for_jobs = await run_blocking(db_executor, store.run, read)
+        prior, jobs, attestation, coalesced, can_defer, job_route = await run_blocking(db_executor, store.run, read)
     except BatchPrivacyBlocked:
         return _privacy_blocked()
     claims = capture_claims or {}
@@ -1017,7 +1022,55 @@ async def _registered_record_response(
         except Exception:
             return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
         if not binding or binding['conversation_id'] != conversation_id:
-            return _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
+            # A rollover never authorizes an append. Either replay the already completed
+            # native job for byte-proven input or keep the original mismatch response.
+            if not binding:
+                outcome = 'skip_missing_binding'
+            elif not rollover_target or rollover_target != conversation_id:
+                outcome = rollover_skip or 'skip_target'
+            elif replay_pin is not None:
+                outcome = 'skip_pin_or_checkpoint'
+            elif prior:
+                outcome = 'skip_prior'
+            elif not jobs:
+                outcome = 'skip_no_jobs'
+            elif coalesced:
+                outcome = 'skip_coalesced'
+            elif positioned or bool(claims) != rollover_s1:
+                outcome = 'skip_capture_evidence'
+            elif coverage_recovery_handle is not None or recovery_file_ids:
+                outcome = 'skip_recovery'
+            elif not client_device_id or source not in ('omi', 'phone'):
+                outcome = 'skip_source_or_device'
+            elif rollover_unsigned is not None and not (rollover_s1 and selected_unsigned_owner(uid)):
+                outcome = 'skip_not_selected'
+            elif (
+                rollover_unsigned is None
+                and packet_diff_mode(uid) != 'enforce'
+                and not (rollover_s1 and selected_s1_owner(uid))
+            ):
+                outcome = 'skip_not_selected'
+            else:
+                status, outcome = await record_wal_rollover.completed(
+                    *proof_args,
+                    binding['conversation_id'],
+                    paths,
+                    lambda: artifacts_for(store),
+                    claims=claims or None,
+                    unsigned=rollover_unsigned,
+                )
+                if status:
+                    response = start_response(status)
+                    receipt_replayed()
+                    upload_response_attribution.mark_rollover(
+                        response, 'replayed', s1=rollover_s1, unsigned=rollover_unsigned is not None
+                    )
+                    return response
+            response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
+            upload_response_attribution.mark_rollover(
+                response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
+            )
+            return response
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
         return _custody_conflict(_ConflictBranch.RECOVERY_INVALID)
     position_proof = positioned and record_wal_duplicate.positions_enabled()
@@ -1104,9 +1157,28 @@ async def _registered_record_response(
             coalesced=coalesced,
             expired=expired,
             gap_fill=replay_pin is None,
-            wait_for_jobs=wait_for_jobs,
+            wait_for_jobs=bool(job_route),
             replay_receipt=replay_receipt if expired else None,
         )
+        if (
+            isinstance(response, _WaitResponse)
+            and response.waiting_for_jobs
+            and before_coverage is not None
+            and retry_partial_selected(content)
+        ):
+            from utils.batch_pipeline.retry_partial_upload import attempt
+
+            await attempt(
+                store,
+                uid,
+                conversation_id,
+                recording_session_id,
+                source,
+                client_device_id,
+                content_id,
+                paths,
+                continuation=job_route == "continuation",
+            )
         if isinstance(response, _WaitResponse) and response.coverage_wait:
             response.coverage_wait_conversation = conversation_id
             if (

@@ -660,7 +660,6 @@ tests/unit/test_checkout_first_subscription.py	11.0
 tests/unit/test_chunk_diagnostics.py	4.0
 tests/unit/test_city_prompt_context.py	2.0
 tests/unit/test_claim_bench.py	3.0
-tests/unit/test_claim_dedup.py	2.0
 tests/unit/test_claim_deletion_wipe_txn.py	3.0
 tests/unit/test_clean_sweep_migrations.py	2.0
 tests/unit/test_clickup_lists_http.py	4.0
@@ -1740,7 +1739,6 @@ tests/unit/test_memory_graph_assertion_read.py	2.0
 tests/unit/test_memory_import_isolation_order_independence.py	2.0
 tests/unit/test_memory_import_route.py	10.0
 tests/unit/test_memory_imports.py	2.0
-tests/unit/test_memory_ingestion_pipeline.py	6.0
 tests/unit/test_memory_l1_deadline_invariance.py	6.0
 tests/unit/test_memory_l1_foreground_deadline.py	6.0
 tests/unit/test_memory_leak_buffers.py	2.0
@@ -1753,7 +1751,6 @@ tests/unit/test_memory_promotion_contract.py	2.0
 tests/unit/test_memory_promotion_flex.py	7.0
 tests/unit/test_memory_read_api.py	2.0
 tests/unit/test_memory_read_resilience.py	2.0
-tests/unit/test_memory_redaction.py	2.0
 tests/unit/test_memory_replace_policy.py	9.0
 tests/unit/test_memory_retraction_source_index.py	6.0
 tests/unit/test_memory_search_gateway.py	2.0
@@ -2120,7 +2117,6 @@ tests/unit/test_product_memory_router.py	2.0
 tests/unit/test_product_memory_search_response_contract.py	6.0
 tests/unit/test_product_metrics.py	3.0
 tests/unit/test_product_telemetry.py	4.0
-tests/unit/test_production_like_memory_model.py	6.0
 tests/unit/test_projection_finish_guard_metrics_are_scraped.py	25.0
 tests/unit/test_projection_finish_metrics_are_scraped.py	3.0
 tests/unit/test_projection_followup_backfill_cli.py	2.0
@@ -2491,7 +2487,6 @@ tests/unit/test_soniox_typed_rejections.py	12.0
 tests/unit/test_soniox_wire_ledger.py	13.0
 tests/unit/test_soniox_wire_rollout_metrics.py	16.0
 tests/unit/test_source_audio_listing.py	4.0
-tests/unit/test_source_routing.py	2.0
 tests/unit/test_space_keys.py	2.0
 tests/unit/test_speaker_audio.py	4.0
 tests/unit/test_speaker_auto_enroll.py	5.0
@@ -2565,7 +2560,6 @@ tests/unit/test_stale_processing_emulator_concurrency.py	6.0
 tests/unit/test_stale_processing_periodic_scheduling.py	24.0
 tests/unit/test_stale_processing_reconciliation.py	5.0
 tests/unit/test_static_map_error_sanitization.py	2.0
-tests/unit/test_stlt_lifecycle_proof.py	2.0
 tests/unit/test_storage_lifecycle_contract.py	2.0
 tests/unit/test_storage_lifecycle_workflow.py	2.0
 tests/unit/test_storage_opus_encoding.py	3.0
@@ -2948,7 +2942,6 @@ tests/unit/test_worker_primary_cas.py	3.0
 tests/unit/test_workerd_privacy_token_contract.py	2.0
 tests/unit/test_workers_consumer_contract.py	3.0
 tests/unit/test_workflow_contracts.py	31.0
-tests/unit/test_working_memory_candidate_schema.py	3.0
 tests/unit/test_working_observations_extractor.py	10.0
 tests/unit/test_working_observations_owner_neutral.py	5.0
 tests/unit/test_workstream_association.py	7.0

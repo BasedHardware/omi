@@ -788,8 +788,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final name = coverageWaits ? _coverageName(wal) : '';
     if (coverageWaits && coverage.isPaced(name)) return true;
     if (!recordingWaits) return false;
-    // Daily coverage recovery bypasses transient waits, never a file's park.
-    if (coverageWaits && coverage.recoveryDue(name)) return _uploadGate.isFileParked(wal.filePath);
+    // Daily coverage recovery bypasses transient waits, never a daily probe deadline or park.
+    if (coverageWaits && coverage.recoveryDue(name)) return _uploadGate.blocksFileRecovery(wal.filePath);
     if (_uploadGate.isRecordingWaiting(filePath: wal.filePath)) return true;
     final group = recordingWaitGroupKey(wal);
     if (group == null) return false;
@@ -2676,18 +2676,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// Cloud storage keeps the data — the server ack is what makes the local
   /// copy redundant. A copy released by its transcript alone has no such ack
   /// and outlives the window ([LocalAudioRetention.transcriptOnlyAgeProtected]).
-  /// Records with an unknown sync time (syncedAt == 0: synced
-  /// before the field existed, or a live-streamed copy whose status came from
-  /// transport-only socket sends rather than a server acknowledgement) are
-  /// deliberately never removed. Unknown age also stops mattering for the
-  /// retention-pressure count once the status is synced —
-  /// [_pendingDiskWalCount] counts acknowledgement, not age — so it delays
-  /// deletion without keeping the count cap engaged.
+  /// Never remove copies with unknown sync time (syncedAt == 0), including legacy records
+  /// and live streams with only a socket send. Once synced, they no longer count toward
+  /// [_pendingDiskWalCount], which tracks acknowledgement regardless of age.
   ///
   /// Best-effort and quiet: a record whose file delete fails stays for the
   /// next hook. Returns the number of local copies removed.
   @visibleForTesting
   Future<int> enforceSyncedCopyRetentionForTesting() => _removeExpiredSyncedCopies();
+
+  @visibleForTesting
+  Future<int>? get retentionSweepInFlightForTesting => _retentionSweepInFlight;
 
   @override
   Future<int> applySyncedCopyRetention() => _removeExpiredSyncedCopies();

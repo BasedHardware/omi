@@ -95,7 +95,8 @@ class _FakeFirestore:
     def collection(self, name: str) -> _CollectionRef:
         return _CollectionRef(self, (name,))
 
-    def transaction(self) -> _Transaction:
+    def transaction(self, **kwargs: Any) -> _Transaction:
+        del kwargs
         return _Transaction(self)
 
 

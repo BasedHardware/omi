@@ -216,7 +216,7 @@ def admit(
             # Never take a legacy content owner, including ambiguous/expired
             # Redis ownership. Its existing recovery path remains authoritative.
             return {'outcome': 'busy', 'job_id': existing.get('job_id')}
-        if binding.native_record and RETAINED_AT in row:
+        if RETAINED_AT in row:
             raise ValueError('registered record target unavailable')
         if wal_overlap_commit is not None:
             wal_overlap_commit(tx)

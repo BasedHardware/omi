@@ -11,7 +11,7 @@ import pytest
 from google.api_core.exceptions import InvalidArgument
 
 from database import conversations_v3 as store, conversations_v3_leases as leases
-from utils.conversations.v3 import Conflict, UnlockedPage, service
+from utils.conversations.v3 import Conflict, UnlockedPage, service, size_park
 from tests.unit.test_conversations_v3_derived_budget import claim, derived
 from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestore,
@@ -708,7 +708,7 @@ def test_a_time_queried_row_is_charged_only_to_the_windows_it_overlaps():
     )
     store._record_neighbour(neighbours, asked, {'id': 'y'})  # Undated: charged to every window that asked.
     assert neighbours == {'a': frozenset({'x', 'y'}), 'b': frozenset({'y'})}
-    assert service._reached({'b'}, {}, {}, [], neighbours) == {'b', 'y'}
+    assert size_park.reached({'b'}, {}, {}, [], neighbours) == {'b', 'y'}
 
 
 def test_the_commit_attaches_what_it_wrote_to_a_size_rejection(monkeypatch):
