@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from config import listen_reconnect, server_batch
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.capture_retention import RETAINED_AT
 from config.record_wal_packet_diff import selected_unsigned_owner
 from config.record_audio import record_identity, require_record_audio_barrier
@@ -165,7 +166,7 @@ def _snapshot(view, uid, cid, source, device, content_id, origin, first, files, 
     user = authority['user']
     owner = view.get('owners', privacy_owner_key(uid))
     if (
-        user.get('private_cloud_sync_enabled') is not True
+        account_cloud_sync_setting(user) is not True
         or user.get('uses_custom_stt')
         or user.get('stt_byok_enabled')
         or requires_python_byok(user)
