@@ -610,6 +610,8 @@ def test_file_that_fails_in_a_chunk_is_decided_by_its_own_process(tmp_path, chun
         'printf \'%s\\n\' "$*" >> "$INVOCATION_LOG"\n'
         'if [[ "$*" == *test_clean_a.py*test_clean_b.py* ]]; then\n'
         "  echo 'FAILED tests/unit/test_clean_a.py::test_x - AssertionError'\n"
+        # The duration guard names a file without naming a test.
+        "  echo 'BACKEND-UNIT-FAILED-FILE tests/unit/test_clean_c.py'\n"
         "  echo 'FAILED tests/unit/test_clean_b.py::test_y - AssertionError'\n"
         '  exit "$CHUNK_STATUS"\n'
         "fi\n"
@@ -646,11 +648,12 @@ def test_file_that_fails_in_a_chunk_is_decided_by_its_own_process(tmp_path, chun
         assert (leaked.returncode, leaked_runs, broken.returncode, broken_runs) == (1, 1, 1, 1)
         return
     assert leaked.returncode == 0, leaked.stdout
-    assert leaked_runs == 3
+    assert leaked_runs == 4
     assert "tests/unit/test_clean_a.py failed in chunk 1 and passed alone: test_x" in leaked.stdout
+    assert "tests/unit/test_clean_c.py failed in chunk 1 and passed alone: no test named" in leaked.stdout
     assert "Backend unit suite failed." not in leaked.stdout
     assert broken.returncode == 1, broken.stdout
-    assert broken_runs == 3
+    assert broken_runs == 4
     assert "Backend unit test file failed: tests/unit/test_clean_b.py (status 1)" in broken.stdout
     assert "Backend unit test file failed: tests/unit/test_clean_a.py" not in broken.stdout
 

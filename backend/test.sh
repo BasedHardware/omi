@@ -883,7 +883,7 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
             "${runner[@]}" -m pytest "${pytest_args[@]}" -p no:xdist.looponfail "$chunk_failed_path" </dev/null || alone_status=$?
             echo "::endgroup::"
             if [[ "$alone_status" -eq 0 ]]; then
-              leaked_tests="$(grep -F "$chunk_failed_path::" "$chunk_log" | sed -nE 's/^(FAILED|ERROR) [^:]+::(.*)$/\2/p' | sed 's/ - .*$//' | paste -sd ';' -)"
+              leaked_tests="$(grep -F "$chunk_failed_path::" "$chunk_log" | sed -nE 's/^(FAILED|ERROR) [^:]+::(.*)$/\2/p' | sed 's/ - .*$//' | paste -sd ';' - || true)"
               echo "::warning title=Backend unit file leaks or inherits state::$chunk_failed_path failed in chunk $chunk_num and passed alone: ${leaked_tests:-no test named}"
               continue
             fi
