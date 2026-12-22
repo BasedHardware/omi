@@ -9,7 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"cloud.google.com/go/firestore"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/option"
@@ -32,6 +34,7 @@ type holdFixture struct {
 	purger   sessionPurger
 	sessions *sessionstore.Store
 	mu       sync.Mutex
+	onDelete func() bool
 	objects  map[string]bool
 }
 
@@ -61,7 +64,7 @@ func openHoldFixture(t *testing.T) *holdFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.purger = sessionPurger{store: privacy, queue: h.Store, docs: f.db.Store, held: legalHold(f.db.Store), purgeMetrics: newPurgeMetrics(prometheus.NewRegistry()),
+	f.purger = sessionPurger{store: privacy, queue: h.Store, docs: f.db.Store, gate: eraseGate(f.db.Store), purgeMetrics: newPurgeMetrics(prometheus.NewRegistry()),
 		objects: batchobjects.SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}}
 	if _, err = f.db.Raw.Doc("users/owner/conversations/conv").Set(ctx, map[string]any{"deleted": true}); err != nil {
 		t.Fatal(err)
@@ -80,6 +83,10 @@ func (f *holdFixture) storage(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.Method == http.MethodDelete {
+		if f.onDelete != nil && !f.onDelete() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		for name := range f.objects {
 			if strings.HasSuffix(r.URL.Path, name) {
 				delete(f.objects, name)
@@ -94,8 +101,8 @@ func (f *holdFixture) storage(w http.ResponseWriter, r *http.Request) {
 		chunk, _, _ := strings.Cut(name, "/")
 		if prefix == stagingRoot {
 			items = append(items, fmt.Sprintf(`{"name":%q,"generation":"7"}`, prefix+name))
-		} else if strings.HasSuffix(prefix, chunk+"/") {
-			items = append(items, fmt.Sprintf(`{"name":%q,"generation":"7"}`, strings.TrimSuffix(prefix, chunk+"/")+name))
+		} else if root, ok := strings.CutSuffix(prefix, chunk+"/"); ok {
+			items = append(items, fmt.Sprintf(`{"name":%q,"generation":"7"}`, root+name))
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -192,5 +199,106 @@ func TestPurgeWaitsWhenHoldAuthorityIsUnreadable(t *testing.T) {
 	}
 	if objects, transcripts := f.kept(); objects != 0 || transcripts != 0 {
 		t.Fatalf("repaired hold state did not finish the purge: objects=%d transcripts=%d", objects, transcripts)
+	}
+}
+
+const eraseGatePath = "go_session_erase_gates/owner"
+
+// eraseGateLive applies the check of hold placement in backend/database/legal_holds.py.
+func (f *holdFixture) eraseGateLive() bool {
+	f.t.Helper()
+	snap, err := f.db.Raw.Doc(eraseGatePath).Get(f.t.Context())
+	if err != nil {
+		return false
+	}
+	left := time.Duration(0)
+	if expires, ok := snap.Data()["expires_at"].(time.Time); ok {
+		left = time.Until(expires)
+	}
+	return snap.Data()["state"] == "running" && left > 0 && left <= time.Minute
+}
+
+func TestEraseHoldsItsGateUntilItCommits(t *testing.T) {
+	f := openHoldFixture(t)
+	erases := 0
+	f.onDelete = func() bool {
+		erases++
+		if !f.eraseGateLive() {
+			t.Error("erased without a live gate, so a hold could land")
+		}
+		return true
+	}
+	for range 2 {
+		if err := f.pass(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if objects, transcripts := f.kept(); objects != 0 || transcripts != 0 || erases == 0 {
+		t.Fatalf("purge did not finish: objects=%d transcripts=%d erases=%d", objects, transcripts, erases)
+	}
+	if f.db.Exists(t, eraseGatePath) {
+		t.Fatal("a finished erase kept its gate")
+	}
+}
+
+// A crashed worker leaves its gate behind. Until it expires the owner waits and others do not.
+func TestLeftoverEraseGateDelaysOnlyItsOwner(t *testing.T) {
+	f := openHoldFixture(t)
+	other := strings.Repeat("b", 64)
+	f.objects[other+"/audio"] = true
+	f.exec(`INSERT INTO queue_tenants(uid) VALUES ('other');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,deleted_at) VALUES ('other','s','conv',1,20,now());
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,object_uri,object_generation,result)
+			VALUES ('other','` + other + `','s',1,2,'complete','gs://fixture/b',7,'{"text":"other"}');
+		INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('other','conv')`)
+	leave := func(expires time.Time) {
+		if _, err := f.db.Raw.Doc(eraseGatePath).Set(t.Context(), map[string]any{"schema_version": "legal_hold_deletion_gate.v1", "uid": "owner",
+			"kind": "go_session_erase", "token": "crashed", "state": "running", "started_at": expires.Add(-20 * time.Second), "expires_at": expires}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave(time.Now().Add(20 * time.Second))
+	for range 2 {
+		if err := f.pass(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !f.objects[strings.Repeat("a", 64)+"/audio"] || f.objects[other+"/audio"] {
+		t.Fatalf("remaining objects: %v", f.objects)
+	}
+	leave(time.Now().Add(-time.Second))
+	for range 2 {
+		if err := f.pass(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if objects, transcripts := f.kept(); objects != 0 || transcripts != 0 || f.db.Exists(t, eraseGatePath) {
+		t.Fatalf("cleanup did not resume after the gate expired: objects=%d transcripts=%d", objects, transcripts)
+	}
+}
+
+// A delete with an unknown result can still land, so the gate stays until it expires. The next try
+// reads the hold again.
+func TestUnknownDeleteLeavesTheGateToExpire(t *testing.T) {
+	f := openHoldFixture(t)
+	f.onDelete = func() bool { return false }
+	for range 2 {
+		if err := f.pass(); err == nil {
+			t.Log("pass reported no failure")
+		}
+	}
+	if !f.eraseGateLive() {
+		t.Fatal("released the gate while a delete could still land")
+	}
+	f.onDelete = nil
+	if _, err := f.db.Raw.Doc(eraseGatePath).Update(t.Context(), []firestore.Update{{Path: "expires_at", Value: time.Now().Add(-time.Second)}}); err != nil {
+		t.Fatal(err)
+	}
+	f.hold(holdDocument(true))
+	if err := f.pass(); err != nil {
+		t.Fatal(err)
+	}
+	if objects, transcripts := f.kept(); objects != 1 || transcripts != 1 {
+		t.Fatalf("retry ignored the new hold: objects=%d transcripts=%d", objects, transcripts)
 	}
 }

@@ -185,7 +185,7 @@ func TestVendorReceiptSurvivesRelease(t *testing.T) {
 					t.Fatalf("replay sent %d vendor calls: %v", vendor.calls, replayErr)
 				}
 				var removed int
-				worked, purgeErr := privacy.Purge(ctx, sessionprivacy.Eraser{Held: noHold, Remove: func(_ context.Context, uid, key string) error {
+				worked, purgeErr := privacy.Purge(ctx, sessionprivacy.Eraser{Begin: noHold, Remove: func(_ context.Context, uid, key string) error {
 					if uid != c.UID || key != string(c.Key) {
 						t.Fatalf("wrong staging scope: %q %q", uid, key)
 					}

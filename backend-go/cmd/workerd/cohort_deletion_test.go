@@ -44,7 +44,7 @@ func TestCohortErasureGap(t *testing.T) {
 				}
 				// First fence the session, then finish the chunk-free purge.
 				for range 2 {
-					if worked, err := privacy.Purge(ctx, sessionprivacy.Eraser{Held: noHold}); err != nil || !worked {
+					if worked, err := privacy.Purge(ctx, sessionprivacy.Eraser{Begin: noHold}); err != nil || !worked {
 						t.Fatalf("purge: worked=%v err=%v", worked, err)
 					}
 				}
@@ -325,7 +325,7 @@ func TestCohortDeletionNeverFailsPurge(t *testing.T) {
 		// Each conversation is fenced, then finished: four purges, then none due.
 		for range 6 {
 			var worked bool
-			worked, purgeErr = privacy.Purge(runCtx, sessionprivacy.Eraser{Held: noHold})
+			worked, purgeErr = privacy.Purge(runCtx, sessionprivacy.Eraser{Begin: noHold})
 			if purgeErr != nil || !worked {
 				break
 			}

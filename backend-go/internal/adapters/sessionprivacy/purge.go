@@ -65,14 +65,18 @@ const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred F
 			WHERE finished_at IS NULL AND retry_at<=statement_timestamp()
 			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`
 
-var waitPurgeSQL = `UPDATE session_privacy_purges SET wait_reason=$1,retry_at=` + backoffSQL("enqueued_at") + `
+func waitPurgeSQL() string {
+	return `UPDATE session_privacy_purges SET wait_reason=$1,retry_at=` + backoffSQL("enqueued_at") + `
 		WHERE uid=$2 AND conversation_id=$3 AND finished_at IS NULL`
+}
 
 // purgeDeleted processes one deleted conversation or account.
 func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 	var uid, conversation string
 	var found bool
 	var wait error
+	work := e.slice(ctx)
+	ctx = work.ctx
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var fenced, inferred bool
 		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred)
@@ -91,16 +95,17 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 			}
 		}
 		// A failure after some chunks are gone keeps that progress.
-		wait, err = s.runPurge(ctx, tx, uid, conversation, fenced, e)
+		wait, err = s.runPurge(ctx, tx, uid, conversation, fenced, work)
 		return err
 	})
+	work.end(err)
 	if err == nil {
 		err = wait
 	}
 	if err == nil || !found {
 		return found, err
 	}
-	return s.settle(ctx, err, waitPurgeSQL, uid, conversation)
+	return s.settle(ctx, err, waitPurgeSQL(), uid, conversation)
 }
 
 // An inferred purge was queued because publication could not find the conversation. Only the
@@ -135,6 +140,8 @@ func (s Store) verify(ctx context.Context, tx pgx.Tx, e Eraser, uid, conversatio
 func (s Store) purgeRefusedStaging(ctx context.Context, e Eraser) (bool, error) {
 	var uid, key string
 	var found bool
+	work := e.slice(ctx)
+	ctx = work.ctx
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT uid,chunk_key FROM session_chunks
 			WHERE staging_purge_at<=statement_timestamp()
@@ -158,29 +165,32 @@ func (s Store) purgeRefusedStaging(ctx context.Context, e Eraser) (bool, error) 
 				WHERE uid=$1 AND chunk_key=$2`, uid, key)
 			return err
 		}
-		if err = e.permit(ctx, uid); err != nil {
+		if err = work.permit(uid); err != nil {
 			return err
 		}
-		if err = purgeOriginals(ctx, tx, uid, key, e.remove); err != nil {
+		if err = purgeOriginals(ctx, tx, uid, key, work.remove); err != nil {
 			return err
 		}
-		if err = e.remove(ctx, uid, key); err != nil {
+		if err = work.remove(ctx, uid, key); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=NULL,staging_wait_reason=NULL,staging_wait_since=NULL,object_uri=NULL,object_generation=NULL
 			WHERE uid=$1 AND chunk_key=$2`, uid, key)
 		return err
 	})
+	work.end(err)
 	if err == nil || !found {
 		return found, err
 	}
-	return s.settle(ctx, err, waitStagingSQL, uid, key)
+	return s.settle(ctx, err, waitStagingSQL(), uid, key)
 }
 
-var waitStagingSQL = `UPDATE session_chunks SET staging_wait_reason=$1,
+func waitStagingSQL() string {
+	return `UPDATE session_chunks SET staging_wait_reason=$1,
 		staging_wait_since=COALESCE(staging_wait_since,staging_purge_at),
 		staging_purge_at=` + backoffSQL("COALESCE(staging_wait_since,staging_purge_at)") + `
 		WHERE uid=$2 AND chunk_key=$3 AND staging_purge_at IS NOT NULL`
+}
 
 func tryOwner(ctx context.Context, tx pgx.Tx, uid string) (locked bool, err error) {
 	err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock("+ownerLockKey+")", uid).Scan(&locked)
@@ -188,7 +198,7 @@ func tryOwner(ctx context.Context, tx pgx.Tx, uid string) (locked bool, err erro
 }
 
 // runPurge returns wait for an erase that stopped with the transaction still usable.
-func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced bool, e Eraser) (wait, err error) {
+func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced bool, work *slice) (wait, err error) {
 	locked, err := tryOwner(ctx, tx, uid)
 	if err != nil {
 		return nil, err
@@ -201,14 +211,19 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	if !fenced {
 		return nil, fencePurge(ctx, tx, uid, conversation)
 	}
-	if err = e.permit(ctx, uid); err != nil {
+	if err = work.permit(uid); err != nil {
 		return err, nil
 	}
-	done, err := purgeObjects(ctx, tx, uid, conversation, e.remove)
+	done, err := purgeObjects(ctx, tx, uid, conversation, work.remove)
 	if errors.Is(err, ErrStorage) {
 		return err, nil
 	}
-	if err != nil || !done {
+	if err != nil && !errors.Is(err, ErrMore) {
+		return nil, err
+	}
+	if !done {
+		// Let the rows that came due meanwhile go first.
+		_, err = tx.Exec(ctx, `UPDATE session_privacy_purges SET retry_at=clock_timestamp() WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 		return nil, err
 	}
 	if conversation != "" {
@@ -331,7 +346,10 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 	if err != nil {
 		return false, err
 	}
-	for _, key := range keys {
+	for i, key := range keys {
+		if i > 0 && !time.Now().Before(WorkUntil(ctx)) {
+			return false, nil
+		}
 		if err := purgeOriginals(ctx, tx, uid, key, remove); err != nil {
 			return false, err
 		}

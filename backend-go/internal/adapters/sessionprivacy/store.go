@@ -135,15 +135,21 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 				return fenceErr
 			}
 		}
-		if !notice.Deleting {
-			_, err = tx.Exec(ctx, "DELETE FROM session_privacy_purges WHERE uid=$1 AND conversation_id=''", notice.UID)
-		}
-		if err == nil && !notice.Refused {
-			_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_if_refused_at=NULL
-				WHERE uid=$1 AND staging_purge_if_refused_at IS NOT NULL`, notice.UID)
-		}
-		return err
+		return liftDuties(ctx, tx, notice)
 	})
+}
+
+// liftDuties drops the cleanup that only a refusal or a deletion owed.
+func liftDuties(ctx context.Context, tx pgx.Tx, notice Notice) error {
+	if notice.Deleting {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM session_privacy_purges WHERE uid=$1 AND conversation_id=''", notice.UID); err != nil || notice.Refused {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_if_refused_at=NULL
+		WHERE uid=$1 AND staging_purge_if_refused_at IS NOT NULL`, notice.UID)
+	return err
 }
 
 func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) error {

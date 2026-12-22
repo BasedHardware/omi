@@ -133,7 +133,9 @@ func (r *sessionReplay) privacyStep(ctx context.Context, step batchstub.Step) er
 		}
 		// A replay owner never has a legal hold.
 		erase := sessionprivacy.Eraser{
-			Held: func(context.Context, string) (bool, error) { return false, nil },
+			Begin: func(context.Context, string) (bool, func(context.Context) error, error) {
+				return false, func(context.Context) error { return nil }, nil
+			},
 			Remove: func(_ context.Context, uid, key string) error {
 				delete(r.objects, "replay://"+uid+"/"+key)
 				return nil

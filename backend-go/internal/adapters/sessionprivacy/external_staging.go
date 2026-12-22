@@ -17,13 +17,17 @@ const externalStagingSQL = `SELECT p.uid,p.content_id,p.epoch,p.chunk_key FROM s
 		OR EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=p.uid AND o.purge_staging))
 		ORDER BY p.created_at,p.uid,p.content_id,p.chunk_key LIMIT 1 FOR UPDATE OF p SKIP LOCKED`
 
-var waitPartSQL = `UPDATE session_external_parts SET wait_reason=$1,retry_at=` + backoffSQL("created_at") + `
+func waitPartSQL() string {
+	return `UPDATE session_external_parts SET wait_reason=$1,retry_at=` + backoffSQL("created_at") + `
 		WHERE uid=$2 AND content_id=$3 AND epoch=$4 AND chunk_key=$5`
+}
 
 func (s Store) purgeExternalStaging(ctx context.Context, e Eraser) (bool, error) {
 	var uid, content, chunk string
 	var epoch int64
 	var found bool
+	work := e.slice(ctx)
+	ctx = work.ctx
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, externalStagingSQL).Scan(&uid, &content, &epoch, &chunk)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -33,15 +37,16 @@ func (s Store) purgeExternalStaging(ctx context.Context, e Eraser) (bool, error)
 			return err
 		}
 		found = true
-		return purgePart(ctx, tx, e, uid, content, epoch, chunk)
+		return purgePart(ctx, tx, work, uid, content, epoch, chunk)
 	})
+	work.end(err)
 	if err == nil || !found {
 		return found, err
 	}
-	return s.settle(ctx, err, waitPartSQL, uid, content, epoch, chunk)
+	return s.settle(ctx, err, waitPartSQL(), uid, content, epoch, chunk)
 }
 
-func purgePart(ctx context.Context, tx pgx.Tx, e Eraser, uid, content string, epoch int64, chunk string) error {
+func purgePart(ctx context.Context, tx pgx.Tx, work *slice, uid, content string, epoch int64, chunk string) error {
 	locked, err := tryOwner(ctx, tx, uid)
 	if err != nil {
 		return err
@@ -51,7 +56,7 @@ func purgePart(ctx context.Context, tx pgx.Tx, e Eraser, uid, content string, ep
 			WHERE uid=$1 AND content_id=$2 AND epoch=$3 AND chunk_key=$4`, uid, content, epoch, chunk)
 		return err
 	}
-	if err = e.permit(ctx, uid); err != nil {
+	if err = work.permit(uid); err != nil {
 		return err
 	}
 	var owned bool
@@ -62,7 +67,7 @@ func purgePart(ctx context.Context, tx pgx.Tx, e Eraser, uid, content string, ep
 		return err
 	}
 	if !owned {
-		if err = e.remove(ctx, uid, chunk); err != nil {
+		if err = work.remove(ctx, uid, chunk); err != nil {
 			return err
 		}
 	}

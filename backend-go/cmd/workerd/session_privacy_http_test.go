@@ -260,7 +260,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 		t.Fatal(clientErr)
 	}
 	objects := batchobjects.SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
-	purger := sessionPurger{store: privacy, objects: objects, held: noHold, purgeMetrics: newPurgeMetrics(prometheus.NewRegistry())}
+	purger := sessionPurger{store: privacy, objects: objects, gate: noHold, purgeMetrics: newPurgeMetrics(prometheus.NewRegistry())}
 	worker := sessionGPU{queue: q, store: s, objects: objects, lease: time.Minute}
 	vendor := &refusedVendor{}
 	checkDispatch := func() {

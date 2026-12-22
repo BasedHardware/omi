@@ -216,8 +216,8 @@ func TestStuckPurgeDoesNotStopLaterCleanup(t *testing.T) {
 	if err := f.purger.pass(t.Context()); err != nil {
 		t.Fatalf("backed off rows ran again: %v", err)
 	}
-	for reason, want := range map[sessionprivacy.WaitReason]float64{sessionprivacy.WaitHeld: 1, sessionprivacy.WaitStorage: 1, sessionprivacy.WaitUnknown: 0} {
-		if got := metricValue(t, f.purger.rows.WithLabelValues("conversation", string(reason))); got != want {
+	for reason, want := range map[string]float64{"held": 1, "storage_error": 1, "unknown": 0} {
+		if got := metricValue(t, f.purger.rows.WithLabelValues("conversation", reason)); got != want {
 			t.Errorf("%s = %v, want %v", reason, got, want)
 		}
 	}

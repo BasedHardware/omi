@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"time"
 
@@ -18,7 +19,7 @@ type sessionPurger struct {
 	objects batchobjects.SessionObjects
 	queue   *queue.Store
 	docs    *docstore.Store
-	held    func(ctx context.Context, uid string) (bool, error)
+	gate    func(ctx context.Context, uid string) (held bool, release func(context.Context) error, err error)
 	purgeMetrics
 }
 
@@ -91,34 +92,31 @@ func (p sessionPurger) pass(ctx context.Context) error {
 
 func (p sessionPurger) eraser() sessionprivacy.Eraser {
 	return sessionprivacy.Eraser{
-		Held:   p.held,
+		Begin:  p.gate,
 		Verify: p.verify,
-		Remove: p.objects.RemoveStaged,
+		Remove: p.remove,
 		Failed: func(err error) {
 			p.failures.WithLabelValues("cleanup", sessionFailureCause(err)).Inc()
 		},
 	}
 }
 
-// legalHold reads the authority Python uses. Only a well-formed hold answers; anything else is an
-// error, so the cleanup waits. The read is not fenced: a hold must be visible while the owner's
-// account is being deleted.
-func legalHold(docs *docstore.Store) func(context.Context, string) (bool, error) {
-	return func(ctx context.Context, uid string) (bool, error) {
+func (p sessionPurger) remove(ctx context.Context, uid, chunk string) error {
+	gone, err := p.objects.RemoveStaged(ctx, uid, chunk, sessionprivacy.WorkUntil(ctx))
+	if err == nil && !gone {
+		return sessionprivacy.ErrMore
+	}
+	return err
+}
+
+// eraseGate reads the hold authority Python uses and keeps a new hold out until release or expiry.
+func eraseGate(docs *docstore.Store) func(context.Context, string) (bool, func(context.Context) error, error) {
+	return func(ctx context.Context, uid string) (bool, func(context.Context) error, error) {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		hold, found, err := docs.ReadSupportRecord(ctx, "legal_holds", uid)
-		if err != nil {
-			return false, err
-		}
-		if !found || (docstore.DeletionState{Hold: hold}).HoldClear() {
-			return false, nil
-		}
-		released := map[string]any{"active": false, "schema_version": hold["schema_version"], "issuer": hold["issuer"]}
-		if hold["active"] == true && (docstore.DeletionState{Hold: released}).HoldClear() {
-			return true, nil
-		}
-		return false, errors.New("invalid legal hold")
+		token := rand.Text()
+		held, err := docs.AcquireEraseGate(ctx, uid, token)
+		return held, func(ctx context.Context) error { return docs.ReleaseEraseGate(ctx, uid, token) }, err
 	}
 }
 

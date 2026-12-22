@@ -45,7 +45,9 @@ type removeFunc = func(context.Context, string, string) error
 
 // noHold erases for owners without a legal hold.
 func noHold(remove removeFunc) Eraser {
-	return Eraser{Remove: remove, Held: func(context.Context, string) (bool, error) { return false, nil }}
+	return Eraser{Remove: remove, Begin: func(context.Context, string) (bool, func(context.Context) error, error) {
+		return false, func(context.Context) error { return nil }, nil
+	}}
 }
 
 func TestLatestNoticeWins(t *testing.T) {

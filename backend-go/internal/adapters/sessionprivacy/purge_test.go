@@ -209,3 +209,32 @@ func TestAccountPurgeWaitsForLeasedWork(t *testing.T) {
 		})
 	}
 }
+
+// A large purge takes a new gate, and so a new hold read, for every slice. A hold stops the rest.
+func TestLargePurgeReadsTheHoldForEverySlice(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if err := s.Apply(ctx, Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true, Deleting: true}); err != nil {
+		t.Fatal(err)
+	}
+	var reads, slices, released int
+	e := Eraser{
+		Begin: func(context.Context, string) (bool, func(context.Context) error, error) {
+			reads++
+			return reads > 2, func(context.Context) error { released++; return nil }, nil
+		},
+		Remove: func(context.Context, string, string) error { slices++; return ErrMore },
+	}
+	for range 4 {
+		if _, err := s.Purge(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var reason string
+	if err := s.pool.QueryRow(ctx, "SELECT wait_reason FROM session_privacy_purges WHERE finished_at IS NULL").Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 3 || slices != 2 || released != 2 || reason != string(WaitHeld) {
+		t.Fatalf("reads=%d slices=%d released=%d reason=%s", reads, slices, released, reason)
+	}
+}

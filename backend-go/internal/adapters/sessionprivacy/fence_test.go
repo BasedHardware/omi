@@ -116,7 +116,9 @@ func TestRefusalErasesUnpublishedVendorText(t *testing.T) {
 				t.Errorf("withheld %v, want %v", got, want)
 			}
 			free := Eraser{
-				Held:   func(context.Context, string) (bool, error) { return false, nil },
+				Begin: func(context.Context, string) (bool, func(context.Context) error, error) {
+					return false, func(context.Context) error { return nil }, nil
+				},
 				Remove: func(context.Context, string, string) error { return nil },
 			}
 			if err := s.PurgeDue(ctx, free); err != nil {
@@ -178,11 +180,12 @@ func TestWithheldTextWaitsForLegalHold(t *testing.T) {
 	ctx := t.Context()
 	state := map[string]error{"held": errHeld, "unreadable": errors.New("no hold authority"), "free": nil}
 	e := Eraser{
-		Held: func(_ context.Context, uid string) (bool, error) {
+		Begin: func(_ context.Context, uid string) (bool, func(context.Context) error, error) {
+			release := func(context.Context) error { return nil }
 			if errors.Is(state[uid], errHeld) {
-				return true, nil
+				return true, release, nil
 			}
-			return false, state[uid]
+			return false, release, state[uid]
 		},
 		Remove: func(context.Context, string, string) error { return nil },
 	}
@@ -220,13 +223,13 @@ func TestWithheldTextWaitsForLegalHold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[WaitReason]int64{}
+	seen := map[string]int64{}
 	for _, group := range backlog {
 		if group.Kind == "text" && group.Oldest >= 24*time.Hour {
-			seen[group.Reason] = group.Rows
+			seen[string(group.Reason)] = group.Rows
 		}
 	}
-	if len(seen) != 2 || seen[WaitHeld] != 1 || seen[WaitUnknown] != 1 {
+	if len(seen) != 2 || seen[string(WaitHeld)] != 1 || seen[string(WaitUnknown)] != 1 {
 		t.Fatalf("waiting text = %v", seen)
 	}
 	if ages := AgesOf(backlog); ages.Text < 24*time.Hour || ages.Oldest() != ages.Text {

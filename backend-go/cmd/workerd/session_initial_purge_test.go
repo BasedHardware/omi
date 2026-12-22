@@ -81,7 +81,9 @@ func (f *recordFixture) loseInitialize(wire sessionAdmissionWire) string {
 	return f.sid
 }
 
-func noHold(context.Context, string) (bool, error) { return false, nil }
+func noHold(context.Context, string) (bool, func(context.Context) error, error) {
+	return false, func(context.Context) error { return nil }, nil
+}
 
 // waiting reports whether every unfinished purge waits for an open account deletion.
 func (f *recordFixture) waitsForOwner() bool {
@@ -95,7 +97,7 @@ func (f *recordFixture) purgePass() error {
 		return err
 	}
 	p := sessionPurger{queue: f.queue, docs: f.db.Store}
-	_, err := f.privacy.Purge(ctx, sessionprivacy.Eraser{Held: noHold, Verify: p.verify,
+	_, err := f.privacy.Purge(ctx, sessionprivacy.Eraser{Begin: noHold, Verify: p.verify,
 		Remove: func(context.Context, string, string) error { return nil }})
 	return err
 }

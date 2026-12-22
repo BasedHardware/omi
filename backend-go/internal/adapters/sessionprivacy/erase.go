@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // WaitReason is why an unfinished cleanup has not erased yet.
@@ -45,11 +47,13 @@ const (
 
 // Eraser holds the outside authorities and effects of a cleanup.
 type Eraser struct {
-	// Held reads the owner's legal hold. It must fail when the hold state cannot be read.
-	Held func(ctx context.Context, uid string) (bool, error)
+	// Begin takes the owner's erase gate unless a legal hold is active. It must fail when the hold
+	// state cannot be read. No hold can be placed until release, or until the gate expires.
+	Begin func(ctx context.Context, uid string) (held bool, release func(context.Context) error, err error)
 	// Verify reads the conversation behind an inferred purge.
 	Verify func(ctx context.Context, uid, conversation string) (Verdict, error)
-	// Remove deletes staged objects. A blank chunk key is the owner's whole staging prefix.
+	// Remove deletes staged objects. A blank chunk key is the owner's whole staging prefix. It stops
+	// with ErrMore once WorkUntil(ctx) has passed and objects are left.
 	Remove func(ctx context.Context, uid, chunk string) error
 	// Failed observes each failed row, after the row has been backed off.
 	Failed func(error)
@@ -61,26 +65,78 @@ var ErrStorage = errors.New("remove staged session objects")
 // errHeld stops an erase for a legal hold. It is a wait, not a failure.
 var errHeld = errors.New("legal hold")
 
+// ErrMore reports work left when a slice's time was up. The next slice reads the hold again.
+var ErrMore = errors.New("more session data to erase")
+
+// A slice does up to sliceWork of erasing and must have committed by sliceLimit. The erase gate
+// outlives it, so nothing it does can land after a later hold.
+const (
+	sliceWork  = 5 * time.Second
+	sliceLimit = 10 * time.Second
+)
+
+// slice is one row's work under one erase gate.
+type slice struct {
+	Eraser
+
+	ctx     context.Context
+	cancel  context.CancelFunc
+	release func(context.Context) error
+	unknown bool
+}
+
+func (e Eraser) slice(ctx context.Context) *slice {
+	w := &slice{Eraser: e}
+	w.ctx, w.cancel = context.WithTimeout(ctx, sliceLimit)
+	return w
+}
+
+// WorkUntil is when a slice stops starting new erase work.
+func WorkUntil(ctx context.Context) time.Time {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return time.Now().Add(sliceWork)
+	}
+	return deadline.Add(sliceWork - sliceLimit)
+}
+
 // permit runs at the point of erasure. An unreadable hold refuses.
-func (e Eraser) permit(ctx context.Context, uid string) error {
-	if e.Held == nil {
+func (w *slice) permit(uid string) error {
+	if w.Begin == nil {
 		return errors.New("missing legal hold authority")
 	}
-	held, err := e.Held(ctx, uid)
+	held, release, err := w.Begin(w.ctx, uid)
 	if err != nil {
 		return err
 	}
 	if held {
 		return errHeld
 	}
+	w.release = release
 	return nil
 }
 
-func (e Eraser) remove(ctx context.Context, uid, chunk string) error {
-	if err := e.Remove(ctx, uid, chunk); err != nil {
-		return errors.Join(ErrStorage, err)
+func (w *slice) remove(ctx context.Context, uid, chunk string) error {
+	err := w.Remove(ctx, uid, chunk)
+	if err == nil || errors.Is(err, ErrMore) {
+		return err
 	}
-	return nil
+	w.unknown = true
+	return errors.Join(ErrStorage, err)
+}
+
+// end releases the gate after the commit. A failed delete or commit may still land, so the gate is
+// then left to expire. A failed release only delays a hold until the same expiry.
+func (w *slice) end(err error) {
+	w.cancel()
+	if w.release == nil || w.unknown || err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), 3*time.Second)
+	defer cancel()
+	if releaseErr := w.release(ctx); releaseErr != nil && w.Failed != nil {
+		w.Failed(releaseErr)
+	}
 }
 
 func waitReason(err error) WaitReason {
@@ -91,6 +147,8 @@ func waitReason(err error) WaitReason {
 		return WaitOwnerDeleting
 	case errors.Is(err, errRestore):
 		return WaitRestore
+	case errors.Is(err, ErrMore), errors.Is(err, docstore.ErrEraseGateBusy):
+		return WaitPending
 	case errors.Is(err, ErrStorage):
 		return WaitStorage
 	}
@@ -109,6 +167,7 @@ func (r WaitReason) Expected() bool {
 // backoffSQL delays a waiting row. An expected wait lasts days, so check hourly. A failure waits a tenth of its age, between 30 seconds and 15 minutes.
 func backoffSQL(since string) string {
 	return `clock_timestamp()+CASE WHEN $1 IN ('held','owner_deleting','restore') THEN interval '1 hour'
+		WHEN $1='pending' THEN interval '30 seconds'
 		ELSE LEAST(GREATEST((clock_timestamp()-` + since + `)/10,interval '30 seconds'),interval '15 minutes') END`
 }
 
@@ -166,7 +225,7 @@ func (s Store) settle(ctx context.Context, cause error, sql string, args ...any)
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	_, err := s.pool.Exec(save, sql, append([]any{string(waitReason(cause))}, args...)...)
-	if waitReason(cause).Expected() {
+	if reason := waitReason(cause); reason.Expected() || reason == WaitPending {
 		cause = nil
 	}
 	return err == nil, errors.Join(cause, err)

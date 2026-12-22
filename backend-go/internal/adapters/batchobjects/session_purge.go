@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"google.golang.org/api/googleapi"
 	gcs "google.golang.org/api/storage/v1"
@@ -19,27 +20,28 @@ var (
 
 // RemoveStaged addresses only the session staging subtree. A chunk key comes from the
 // owner's SQL rows and narrows a conversation purge to that chunk's versions.
-func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string) error {
+// It stops cleanly once until has passed, and reports whether everything is gone.
+func (s SessionObjects) RemoveStaged(ctx context.Context, uid, chunk string, until time.Time) (bool, error) {
 	if uid == "" || s.Objects == nil || s.Bucket == "" || strings.Contains(s.Bucket, "/") ||
 		!strings.HasPrefix(s.Namespace, "batch_pipeline_") || strings.Contains(s.Namespace, "/") {
-		return errors.New("invalid session staging scope")
+		return false, errors.New("invalid session staging scope")
 	}
 	prefix := s.sessionOwnerRoot(uid)
 	if chunk != "" {
 		if len(chunk) != 64 || strings.Trim(chunk, "0123456789abcdef") != "" {
-			return ErrStagingChunk
+			return false, ErrStagingChunk
 		}
 		prefix += chunk + "/"
 	}
 	for {
-		gone, err := s.deletePage(ctx, prefix)
-		if err != nil || gone {
-			return err
+		gone, err := s.deletePage(ctx, prefix, until)
+		if err != nil || gone || !time.Now().Before(until) {
+			return gone, err
 		}
 	}
 }
 
-func (s SessionObjects) deletePage(ctx context.Context, prefix string) (bool, error) {
+func (s SessionObjects) deletePage(ctx context.Context, prefix string, until time.Time) (bool, error) {
 	token := ""
 	for {
 		page, err := s.Objects.List(s.Bucket).Prefix(prefix).Versions(true).PageToken(token).
@@ -48,6 +50,9 @@ func (s SessionObjects) deletePage(ctx context.Context, prefix string) (bool, er
 			return false, ErrStagingList
 		}
 		for _, object := range page.Items {
+			if !time.Now().Before(until) {
+				return false, nil
+			}
 			if err := s.deleteVersion(ctx, prefix, object); err != nil {
 				return false, err
 			}
