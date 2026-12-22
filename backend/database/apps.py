@@ -390,7 +390,6 @@ def complete_mcp_oauth_authorization(
         return marketplace_drafts.stage_connection(
             transaction, client, app_ref, current, server_url, oauth_tokens, chat_tools
         )
-        return True
 
     committed = _complete(client.transaction())
     if committed:

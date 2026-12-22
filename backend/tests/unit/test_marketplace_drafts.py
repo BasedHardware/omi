@@ -160,3 +160,39 @@ def test_credentials_stay_on_parent(db):
     assert 'mcp_oauth_tokens' not in db.rows[DRAFT]['fields']['external_integration']
     assert apps.apply_versioned_app_review('one', 'owner', True, version(db))
     assert db.rows[PARENT]['external_integration']['mcp_oauth_tokens']['client_id'] == 'id'
+
+
+def test_mixed_queue_and_stale_review(db):
+    apps.update_app_in_db({'id': 'one', 'name': 'Submission'})
+    legacy = StrictFirestoreSnapshot({**APP, 'id': 'legacy', 'approved': False, 'status': 'under-review'})
+    legacy.id = 'legacy'
+    client = Mock()
+    candidate = StrictFirestoreSnapshot(db.rows[DRAFT])
+    candidate.id = 'one'
+    client.collection.return_value.where.return_value.stream.return_value = [candidate]
+    parent = StrictFirestoreSnapshot(db.rows[PARENT])
+    parent.id = 'one'
+    client.get_all.return_value = [parent]
+    rows = drafts.queue(client, [legacy], True)
+    assert [r['name'] for r in rows] == ['Live', 'Submission']
+    assert 'fields' not in rows[1]
+    apps.update_app_in_db({'id': 'one', 'name': 'Replacement'})
+    assert not apps.apply_versioned_app_review('one', 'owner', True, rows[1]['review_version'])
+    assert db.rows[PARENT]['name'] == 'Live' and view('tester')['name'] == 'Replacement'
+
+
+def test_replaced_server_waits_for_promotion(db, monkeypatch):
+    db.rows[PARENT]['external_integration'] = {
+        'mcp_server_url': 'https://a.invalid',
+        'mcp_oauth_tokens': {'client_id': 'id', 'redirect_uri': 'https://a.invalid/return'},
+    }
+    apps.update_app_in_db({'id': 'one', 'external_integration': {'mcp_server_url': 'https://b.invalid'}})
+    monkeypatch.setattr(routes, 'get_app_by_id_db', service.get_app_by_id_db)
+    api = FastAPI()
+    api.include_router(routes.router)
+    api.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'owner'
+    with TestClient(api) as client:
+        assert client.post('/v1/apps/one/mcp/authorize').status_code == 409
+    assert view('other')['external_integration']['mcp_server_url'] == 'https://a.invalid'
+    assert apps.apply_versioned_app_review('one', 'owner', True, version(db))
+    assert db.rows[PARENT]['external_integration'] == {'mcp_server_url': 'https://b.invalid'}
