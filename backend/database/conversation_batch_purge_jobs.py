@@ -74,6 +74,7 @@ GATE_KIND = 'explicit_memory_deletion'
 BUSY_RETRY_SECONDS = 30
 ARTIFACT_RETRY_SECONDS = 240
 POST_WINDOW_DELAY = timedelta(minutes=10)
+POST_WINDOW_LIMIT = timedelta(hours=24)  # latest the delayed pass may fall due after the delete
 # A purge reads every batch row its owner has (tens of thousands for a heavy owner), so
 # the delayed pass walks an owner once for all of that owner's due conversations.
 OWNER_BATCH = 200
@@ -131,10 +132,17 @@ def arm_fields(uid: str, conversation_id: str, now: datetime | None = None) -> d
 
 
 def _post_window_slot(uid: str, started: datetime) -> datetime:
-    """The owner's first daily slot after the upload window, so a day of deletes shares one traversal."""
+    """When the delayed pass falls due: the owner's daily slot, so a day of deletes shares one traversal.
+
+    A delete less than the upload window before the slot would wait past the limit,
+    so those share a second instant, one upload window after that slot.
+    """
     earliest = int((started + POST_WINDOW_DELAY).timestamp()) + 1  # whole seconds: one owner, one instant
     offset = int(hashlib.sha256(uid.encode()).hexdigest()[:8], 16) % 86400
-    return datetime.fromtimestamp(earliest + (offset - earliest) % 86400, timezone.utc)
+    slot = datetime.fromtimestamp(earliest + (offset - earliest) % 86400, timezone.utc)
+    if slot > started + POST_WINDOW_LIMIT:
+        return slot - timedelta(days=1) + POST_WINDOW_DELAY
+    return slot
 
 
 def post_window_job(client: Any, uid: str, conversation_id: str) -> tuple[Any, dict[str, Any]]:

@@ -140,8 +140,10 @@ retry.
 
 The delayed conversation pass is one traversal per owner. A purge reads every
 batch row its owner has, so a delete's second pass waits for that owner's daily
-slot (10 minutes to 24 hours after the delete), and one run covers up to 200 of
-the owner's due conversations. The reconciler dispatches one delayed job per
+slot. It falls due 10 minutes to 24 hours after the delete (a delete in the 10
+minutes before the slot falls due 10 minutes after the slot instead), and the run
+starts after that, at the next dispatch. Holds and failed runs push it later. One
+run covers up to 200 of the owner's due conversations. The reconciler dispatches one delayed job per
 owner per tick; the covered jobs hold for 6 hours and run on their own if the
 leading run dies.
 
