@@ -15,7 +15,9 @@ The recheck after decoding still reads the pin, the content ledger, privacy and 
 Go already accepted returns its job's status instead of a Record wait. A file whose audio is already covered gets the
 ordinary covered answer. Python-pinned owners are unchanged, so this never starts a first move to Go.
 
-`omi_batch_pipeline_go_sync_target_refusals_total{cause}` counts the first failed conversation check.
+Every upload still kept out is counted in `omi_batch_pipeline_go_target_refusals_total{cause}` and logged as
+`event=go_target_refused cause=...`, with a fixed cause and no identifiers. That covers both answers the phone can
+get, `go_record_target` and the Record handler's `owner_context_mismatch`. The phone keeps a refused file.
 
 Kill switch: `GO_BATCH_RECORD_WAL_ROUTE=narrow` restores the earlier refusals and keeps the rest of the route on;
 `on`, the production value, includes this change, and `off` still stops the whole route. Uploads Go already accepted

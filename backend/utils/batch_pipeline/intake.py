@@ -936,8 +936,16 @@ async def accept_upload(
                 replay_pin=pin,
             )
             if isinstance(response, JSONResponse):
+                if target.get('record_lane_owner') != 'batch_live_v1':
+                    go_session_intake.count_target_refusal(target_cause(target))
                 return response
-        return go_session_intake.record_refusal(target.get('record_lane_owner'), 'go_record_target')
+        go_session_intake.count_record_refusal(target.get('record_lane_owner'))
+        return go_session_intake.target_refusal(target_cause(target))
+
+    def target_cause(target):
+        return go_session_intake.record_target_cause(
+            target, source, client_device_id, should_lock, intake_context, replay_eligible, byok_enabled
+        )
 
     try:
         # A journal store is fenced per claim. Never cache it in the namespace-wide shadow store.
@@ -1137,7 +1145,7 @@ async def accept_upload(
                 intake_context=intake_context,
                 store=store,
                 vendor_table=vendor_table,
-                record_owned=bool(record_owner),
+                record_owned=target_cause(target) if record_owner else None,
                 wal_target=sync_wal,
                 unsupported=bool(repair_job_id or _coalescing_group is not None),
                 user=user,

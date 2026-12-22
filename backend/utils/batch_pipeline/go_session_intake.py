@@ -117,13 +117,49 @@ def record_route(uid, policy, target, user, source, device, context, eligible, p
     return owner, None
 
 
-SYNC_TARGET_REFUSED = Counter(
-    'omi_batch_pipeline_go_sync_target_refusals_total',
-    'Moved-owner uploads held back from their batch_sync_v1 conversation, by first failed check',
+# Conversation checks first, then the upload's own state. Closed: the log line carries no identifiers.
+_TARGET_CAUSES = (
+    *SYNC_TARGET_REFUSALS,
+    'other_owner',
+    'ineligible',
+    'byok',
+    'route_closed',
+    'outside_time',
+    'untrusted_clock',
+    'covered',
+    'changed',
+    'unnamed_record',
+    'other',
+)
+TARGET_REFUSED = Counter(
+    'omi_batch_pipeline_go_target_refusals_total',
+    'Moved-owner uploads kept out of their conversation, by first failed check',
     ['cause'],
 )
-for _cause in SYNC_TARGET_REFUSALS:
-    SYNC_TARGET_REFUSED.labels(_cause)
+for _cause in _TARGET_CAUSES:
+    TARGET_REFUSED.labels(_cause)
+
+
+def count_target_refusal(cause):
+    cause = cause if cause in _TARGET_CAUSES else 'other'
+    TARGET_REFUSED.labels(cause).inc()
+    logger.info('event=go_target_refused cause=%s', cause)
+
+
+def target_refusal(cause):
+    count_target_refusal(cause)
+    return sync_unavailable_response('go_record_target')
+
+
+def record_target_cause(target, source, device, locked, context, eligible, byok) -> str:
+    """Which check kept a moved owner's upload out of its marked conversation."""
+    if target and target.get('record_lane_owner') != 'batch_sync_v1':
+        return 'other_owner'
+    if not eligible:
+        return 'ineligible'
+    if byok:
+        return 'byok'
+    return sync_target_refusal(target, source, device, locked, context or {}) or 'route_closed'
 
 
 def moved_owner_route(route, pin, target, source, device, locked, context, eligible, byok, mode):
@@ -143,11 +179,7 @@ def moved_owner_route(route, pin, target, source, device, locked, context, eligi
         or not sync_target_parity_enabled()
     ):
         return route
-    cause = sync_target_refusal(target, source, device, locked, context)
-    if cause is None:
-        return None, target
-    SYNC_TARGET_REFUSED.labels(cause).inc()
-    return route
+    return route if sync_target_refusal(target, source, device, locked, context) else (None, target)
 
 
 def replays_through_record(target, previous) -> bool:
@@ -283,7 +315,7 @@ async def prior_go_response(uid, previous, cid, *, store=None):
         except BatchPrivacyBlocked as error:
             return privacy_blocked_response(error)
     elif previous.get('record_content_id'):
-        return sync_unavailable_response('go_record_target')
+        return target_refusal('unnamed_record')
     handle = previous.get('job_id')
     if not isinstance(handle, str) or not go_session.is_handle(handle):
         return sync_unavailable_response('go_status_missing')
@@ -432,7 +464,7 @@ async def admit_session_upload(
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
     if record_owned:
-        return sync_unavailable_response('go_record_target')
+        return target_refusal(record_owned)
     if unsupported:
         return sync_unavailable_response('go_unsupported_target')
     if not session_log_configured() or not session_cohort_contains(uid):
@@ -482,7 +514,9 @@ async def admit_session_upload(
                     from utils.batch_pipeline.go_record_wal import overlaps_target
 
                     if not overlaps_target(wal_target, unit, capture):
-                        return sync_unavailable_response('go_record_target')
+                        return target_refusal(
+                            'untrusted_clock' if getattr(unit, 'recovery_id', None) else 'outside_time'
+                        )
                 evidence_fields = {}
                 if provider:
                     from config.batch_pipeline_vendor_failover import min_speech_seconds
@@ -538,7 +572,7 @@ async def admit_session_upload(
                     wal_target,
                 )
             ):
-                return sync_unavailable_response('go_record_target')
+                return target_refusal('changed' if upload else 'covered')
         if not upload:
             return covered_response()
         if not session_cohort_contains(uid):

@@ -74,6 +74,42 @@ KEPT = {
 }
 
 
+CAUSES = {
+    'other_source': 'source',
+    'desktop': 'desktop',
+    'other_device': 'device',
+    'no_device': 'device',
+    'other_session': 'session',
+    'unproven_session': 'session',
+    'no_start': 'clock',
+    'locked': 'lock',
+    'upload_must_lock': 'lock',
+    'deleted': 'gone',
+    'merged': 'gone',
+    'discarded': 'discarded',
+    'custom_stt': 'custom_stt',
+    'cloud_sync_off': 'privacy',
+    'held_wal': 'custody',
+    'end_checkpoint': 'end_checkpoint',
+    'isolated_clock': 'clock',
+    'isolated_source': 'clock',
+    'repair': None,  # Refused earlier: no original job to repair.
+    'live_record': None,  # The live Record handler answers and counts its own refusal.
+}
+
+
+async def refused(cause, sent):
+    count = lambda: sum(
+        m.value for m in go_session_intake.TARGET_REFUSED.collect()[0].samples if m.name[-6:] == '_total'
+    )
+    before = count()
+    named = go_session_intake.TARGET_REFUSED.labels(cause)._value.get() if cause else 0
+    response = await sent
+    assert count() - before == bool(cause)
+    assert not cause or go_session_intake.TARGET_REFUSED.labels(cause)._value.get() == named + 1
+    return response
+
+
 class Upload:
     """One upload through the real intake, with the Go wire and the live Record handler recorded."""
 
@@ -166,8 +202,8 @@ async def test_audio_not_proven_to_belong_is_still_refused(monkeypatch, case, sw
     if switch:
         monkeypatch.setenv(SWITCH, switch)
     upload = Upload(monkeypatch, target)
-    response = await upload.send(**changes)
-    assert response.status_code == 503 and not upload.wire
+    response = await refused(CAUSES[case], upload.send(**changes)) if not switch else await upload.send(**changes)
+    assert response.status_code == (409 if case == 'repair' else 503) and not upload.wire
     assert not any(tx.has_written for tx in upload.client.transactions)
 
 
@@ -195,7 +231,8 @@ async def test_privacy_blocked_target_stays_a_terminal_409(monkeypatch, reason):
 )
 async def test_one_unit_outside_the_conversation_holds_the_whole_file(monkeypatch, unit):
     upload = Upload(monkeypatch, {'language': 'multi'}, units=(UNIT, unit))
-    response = await upload.send(lane='backfill')
+    cause = 'untrusted_clock' if hasattr(unit, 'recovery_id') and unit.recovery_id else 'outside_time'
+    response = await refused(cause, upload.send(lane='backfill'))
     assert attribute(response)[2] == 'go_record_target' and not upload.wire
 
 
@@ -204,7 +241,8 @@ async def test_audio_after_a_finished_conversation_is_refused(monkeypatch):
     late = audio_unit(UNIT.capture_at + 600, bytes(32000))
     finished = TARGET['started_at'] + timedelta(seconds=30)
     upload = Upload(monkeypatch, {'language': 'multi', 'finished_at': finished}, units=(late,))
-    assert attribute(await upload.send())[2] == 'go_record_target' and not upload.wire
+    response = await refused('outside_time', upload.send())
+    assert attribute(response)[2] == 'go_record_target' and not upload.wire
 
 
 @pytest.mark.asyncio

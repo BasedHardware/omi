@@ -77,7 +77,7 @@ def sync_target_refusal(target, source, device, locked, context) -> str | None:
     """
     session = context.get('recording_session_id')
     checks = (
-        target.get('deleted') or target.get('sync_merged_into'),
+        not target or target.get('deleted') or target.get('sync_merged_into'),
         target.get('discarded'),
         target.get('private_cloud_sync_enabled') is False,
         target.get('record_wal_handoff_present'),
