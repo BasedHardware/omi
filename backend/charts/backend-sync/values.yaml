@@ -1,0 +1,52 @@
+# Env, memory, extra secrets, metric filters and the revision name come from
+# backend/scripts/render_backend_sync_gke.py, passed as a second -f file.
+replicaCount: 0
+
+image:
+  repository: ""
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+env: []
+revisionName: ""
+releaseSha: ""
+extraSecrets: []
+metricRelabeling: []
+
+# Cloud Run containerConcurrency (backend/deploy/ops/prod.yaml comment, live).
+maxInFlight: 20
+
+resources:
+  requests:
+    cpu: "1"
+  limits:
+    cpu: "2"
+# Request = limit; the renderer reads it from backend/deploy/ops/prod.yaml.
+memory: ""
+scratchSizeLimit: 10Gi
+
+# preStop keeps serving in-flight requests while the NEG controller detaches the pod; Uvicorn then
+# drains for 60s (backend_server.py). Longest logged upload 2026-12-22: 89s.
+preStopSleepSeconds: 120
+terminationGracePeriodSeconds: 200
+
+# Applied by hand to the global backend service (a standalone NEG has no BackendConfig).
+# timeoutSec matches Cloud Run; backend/main.py permits 1710s on its longest path.
+backendService:
+  timeoutSec: 3600
+  drainingTimeoutSec: 180
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 60
+
+nodeSelector:
+  service: backend-sync
+tolerations:
+  - key: service
+    operator: Equal
+    value: backend-sync
+    effect: NoSchedule

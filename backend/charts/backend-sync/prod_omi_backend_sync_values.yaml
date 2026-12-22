@@ -1,0 +1,14 @@
+fullnameOverride: prod-omi-backend-sync
+
+image:
+  repository: gcr.io/based-hardware/backend
+
+serviceAccount:
+  name: prod-omi-backend-sync
+  # Existing runtime identity. The workloadIdentityUser binding is a manual, approval-gated step.
+  gcpServiceAccount: backend-runtime@based-hardware.iam.gserviceaccount.com
+
+# Existing objects owned by the backend-secrets and backend-listen releases.
+secretStoreName: backend-secrets-store
+extraSecretName: prod-omi-backend-sync-secrets
+negName: prod-omi-backend-sync-neg

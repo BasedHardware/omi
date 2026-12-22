@@ -57,6 +57,7 @@ from routers.listen.registry import proactive_message_dispatcher
 
 from utils import auto_monthly_runner, mcp_daily_rollup
 from utils.other.timeout import TimeoutMiddleware
+from utils.other.admission_gate import AdmissionGateMiddleware, max_in_flight
 from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
@@ -229,6 +230,10 @@ if listen_rollout.ENABLED:
 from utils.other.response_gzip import GatedGZipMiddleware
 
 app.add_middleware(GatedGZipMiddleware)
+
+# Registered late so it runs before any middleware that reads the body. Off unless HTTP_MAX_IN_FLIGHT is set.
+if admission_limit := max_in_flight():
+    app.add_middleware(AdmissionGateMiddleware, limit=admission_limit)
 
 app.add_middleware(DesktopProxyDeadlineMiddleware)
 

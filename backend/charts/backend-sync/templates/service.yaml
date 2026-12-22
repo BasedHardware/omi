@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.fullnameOverride }}
+  annotations:
+    # Standalone NEG only: no Ingress, so installing this routes nothing.
+    cloud.google.com/neg: '{"exposed_ports": {"8080":{"name": "{{ .Values.negName }}"}}}'
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/name: {{ .Chart.Name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

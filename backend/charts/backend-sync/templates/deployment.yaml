@@ -1,0 +1,92 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.fullnameOverride }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  progressDeadlineSeconds: 1800
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 25%
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: {{ .Chart.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/name: {{ .Chart.Name }}
+        # Metric labels matching Cloud Run's, read by dashboards and alerts.
+        service_name: backend-sync
+        revision_name: {{ required "revisionName is required: render with render_backend_sync_gke.py" .Values.revisionName }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      # Workload Identity uses the metadata server, not the Kubernetes API token.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      containers:
+        - name: backend-sync
+          image: "{{ required "image.repository is required" .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ required "image.tag or image.digest is required" .Values.image.tag }}{{ end }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: K_SERVICE
+              value: backend-sync
+            - name: K_REVISION
+              value: {{ .Values.revisionName | quote }}
+            - name: OMI_BACKEND_RELEASE_SHA
+              value: {{ required "releaseSha is required" .Values.releaseSha | quote }}
+            - name: HTTP_MAX_IN_FLIGHT
+              value: {{ .Values.maxInFlight | quote }}
+            # The global load balancer reuses connections for up to 600s.
+            - name: UVICORN_TIMEOUT_KEEP_ALIVE
+              value: "620"
+            {{- if not .Values.env }}
+            {{- fail "env is required: render with render_backend_sync_gke.py" }}
+            {{- end }}
+            {{- toYaml .Values.env | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", {{ .Values.preStopSleepSeconds | quote }}]
+          startupProbe:
+            httpGet: {path: /v1/health, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /v1/ready, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /v1/health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: {{ .Values.resources.requests.cpu | quote }}
+              memory: {{ required "memory is required" .Values.memory }}
+            limits:
+              cpu: {{ .Values.resources.limits.cpu | quote }}
+              memory: {{ .Values.memory }}
+          volumeMounts:
+            # sync.py stages uploads under the relative syncing/ directory of WORKDIR /app.
+            - name: scratch
+              mountPath: /app/syncing
+      securityContext:
+        fsGroup: 10001
+      volumes:
+        - name: scratch
+          emptyDir:
+            sizeLimit: {{ .Values.scratchSizeLimit }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}

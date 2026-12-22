@@ -1,0 +1,50 @@
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  # The name becomes the GMP job label, so existing job selectors keep matching.
+  name: omi-cloud-run-application-metrics
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: {{ .Chart.Name }}
+  targetLabels:
+    fromPod:
+      - {from: service_name, to: service_name}
+      - {from: revision_name, to: revision_name}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 120s
+      timeout: 10s
+      metricRelabeling:
+        {{- toYaml (required "metricRelabeling is required" .Values.metricRelabeling) | nindent 8 }}
+      authorization:
+        type: Bearer
+        credentials:
+          secret:
+            name: metrics-scrape-token
+            key: token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Values.fullnameOverride }}-metrics-scrape
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["metrics-scrape-token"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Values.fullnameOverride }}-metrics-scrape
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Values.fullnameOverride }}-metrics-scrape
+subjects:
+  - kind: ServiceAccount
+    name: collector
+    namespace: gmp-system
