@@ -23,6 +23,8 @@ class Store:
         self.rows = {}
         self.jobs = []
         self.tombstones = set()
+        self.unavailable = None
+        self.after_admit = lambda conversation_id: None
 
     def create(self, _uid, data):
         if data['id'] in self.rows:
@@ -34,6 +36,8 @@ class Store:
         return copy.deepcopy(self.rows.get(conversation_id))
 
     def request_finalization(self, _uid, conversation_id, **kwargs):
+        if self.unavailable:
+            raise self.unavailable
         assert kwargs['require_cloud_tasks'] is True
         assert kwargs['trigger'] is developer.ProcessingTrigger.CLIENT_FINALIZE
         row = self.rows[conversation_id]
@@ -41,6 +45,7 @@ class Store:
             return {'created': False, 'route': 'noop'}
         row.update(status=ConversationStatus.processing, finalization_job_id=f'job-{conversation_id}')
         self.jobs.append(conversation_id)
+        self.after_admit(conversation_id)
         return {'created': True, 'route': 'cloud_tasks'}
 
     def finish(self):
@@ -55,7 +60,7 @@ def store(monkeypatch):
     monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 0.05)
     monkeypatch.setattr(developer, 'FROM_SEGMENTS_POLL_SECONDS', 0.01)
     monkeypatch.setattr(developer, 'is_listen_finalization_dispatch_configured', lambda: True)
-    monkeypatch.setattr(developer, 'is_listen_finalization_dispatch_enabled', lambda: True)
+    monkeypatch.setenv('LISTEN_FINALIZATION_DISPATCH_MODE', 'cloud_tasks')
     monkeypatch.setattr(developer, 'record_finalized_meeting_receipt', lambda *_a, **_k: None)
     monkeypatch.setattr(developer, 'record_product_event', MagicMock())
     monkeypatch.setattr(developer, 'process_conversation', MagicMock(side_effect=AssertionError('ran in request')))
@@ -107,16 +112,8 @@ def test_slow_notes_answer_retryable_and_the_stored_transcript_completes_later(s
     developer.record_product_event.assert_called_once()
 
 
-def test_notes_that_finish_within_the_wait_answer_200(store, client, monkeypatch):
-    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 5.0)
-    admit = store.request_finalization
-
-    def admit_and_finish(*args, **kwargs):
-        result = admit(*args, **kwargs)
-        store.finish()
-        return result
-
-    monkeypatch.setattr(developer.lifecycle_service, 'request_finalization', admit_and_finish)
+def test_notes_that_finish_within_the_wait_answer_200(store, client):
+    store.after_admit = lambda _conversation_id: store.finish()
 
     response = client.post(PATH, json=_body())
 
@@ -130,29 +127,24 @@ def test_retries_while_processing_never_create_a_second_conversation_or_job(stor
     assert len(store.jobs) == 1
 
 
-def test_retry_admits_a_row_stored_before_the_job_was(store, client, monkeypatch):
-    unavailable = developer.lifecycle_service.FinalizationDispatchUnavailable('contended')
-    monkeypatch.setattr(developer.lifecycle_service, 'request_finalization', MagicMock(side_effect=unavailable))
+def test_retry_admits_a_row_stored_before_the_job_was(store, client):
+    store.unavailable = developer.lifecycle_service.FinalizationDispatchUnavailable('contended')
     assert client.post(PATH, json=_body()).status_code == 503
     assert store.jobs == []
 
-    monkeypatch.setattr(developer.lifecycle_service, 'request_finalization', store.request_finalization)
+    store.unavailable = None
     client.post(PATH, json=_body())
 
     assert len(store.rows) == 1
     assert len(store.jobs) == 1
 
 
-def test_delete_while_processing_wins(store, client, monkeypatch):
-    admit = store.request_finalization
-
-    def admit_then_delete(uid, conversation_id, **kwargs):
-        result = admit(uid, conversation_id, **kwargs)
+def test_delete_while_processing_wins(store, client):
+    def delete(conversation_id):
         del store.rows[conversation_id]
         store.tombstones.add(conversation_id)
-        return result
 
-    monkeypatch.setattr(developer.lifecycle_service, 'request_finalization', admit_then_delete)
+    store.after_admit = delete
 
     response = client.post(PATH, json=_body())
     retry = client.post(PATH, json=_body())
@@ -183,7 +175,7 @@ def test_byok_upload_runs_with_the_request_keys_and_never_enters_the_queue(store
         conversation.status = ConversationStatus.completed
         return conversation
 
-    monkeypatch.setattr(developer, 'process_conversation', process)
+    developer.process_conversation.side_effect = process
 
     response = client.post(PATH, json=_body())
 
@@ -192,28 +184,23 @@ def test_byok_upload_runs_with_the_request_keys_and_never_enters_the_queue(store
 
 
 @pytest.mark.parametrize('identity', ['row', 'session'])
-def test_delete_wins_while_the_row_is_still_there(store, client, monkeypatch, identity):
-    admit = store.request_finalization
-
-    def admit_finish_and_delete(uid, conversation_id, **kwargs):
-        result = admit(uid, conversation_id, **kwargs)
+def test_delete_wins_while_the_row_is_still_there(store, client, identity):
+    def finish_and_delete(conversation_id):
         store.finish()
         store.tombstones.add(conversation_id if identity == 'row' else 'session-1')
-        return result
 
-    monkeypatch.setattr(developer.lifecycle_service, 'request_finalization', admit_finish_and_delete)
+    store.after_admit = finish_and_delete
 
     assert client.post(PATH, json=_body()).json()['status'] == 'deleted'
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(('tombstoned', 'removes_row'), [('c1', False), ('session-1', True)])
-async def test_finalization_job_stops_for_a_deleted_upload(monkeypatch, tombstoned, removes_row):
-    row = {'id': 'c1', 'external_data': {'from_segments_client_session_id': 'session-1'}}
+async def test_finalization_job_stops_for_a_deleted_upload(store, monkeypatch, tombstoned, removes_row):
+    store.tombstones.add(tombstoned)
+    store.rows['c1'] = {'id': 'c1', 'external_data': {'from_segments_client_session_id': 'session-1'}}
     delete = MagicMock()
-    monkeypatch.setattr(finalizer.conversations_db, 'get_conversation', MagicMock(return_value=row))
     monkeypatch.setattr(finalizer.conversations_db, 'delete_conversation', delete)
-    monkeypatch.setattr(finalizer.conversation_tombstones, 'is_deleted', lambda _uid, identity: identity == tombstoned)
 
     disposition, _data, _conversation = await finalizer._load_admitted_conversation(
         'uid1', 'c1', 'job', 1, 1, developer.ProcessingTrigger.CLIENT_FINALIZE
@@ -223,15 +210,8 @@ async def test_finalization_job_stops_for_a_deleted_upload(monkeypatch, tombston
     assert delete.called is removes_row
 
 
-def test_delete_during_notes_answers_deleted_instead_of_asking_for_a_retry(store, client, monkeypatch):
-    admit = store.request_finalization
-
-    def admit_and_delete(uid, conversation_id, **kwargs):
-        result = admit(uid, conversation_id, **kwargs)
-        store.tombstones.add('session-1')
-        return result
-
-    monkeypatch.setattr(developer.lifecycle_service, 'request_finalization', admit_and_delete)
+def test_delete_during_notes_answers_deleted_instead_of_asking_for_a_retry(store, client):
+    store.after_admit = lambda _conversation_id: store.tombstones.add('session-1')
 
     response = client.post(PATH, json=_body())
 
