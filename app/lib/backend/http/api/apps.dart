@@ -245,8 +245,9 @@ Future<List<String>> getEnabledAppsServer() async {
 /// whole point of the call — it names the URL to fix — so it is returned
 /// rather than collapsed into a bool.
 Future<(bool, String)> reEnableAppServer(String appId) async {
+  final http.Response response;
   try {
-    var response = await makeMultipartApiCall(
+    response = await makeMultipartApiCall(
       url: '${Env.apiBaseUrl}v1/apps/$appId',
       files: [],
       fileFieldName: 'file',
@@ -255,6 +256,11 @@ Future<(bool, String)> reEnableAppServer(String appId) async {
       },
       method: 'PATCH',
     );
+  } catch (_) {
+    // The shared transport already reports unexpected failures before rethrowing.
+    return (false, '');
+  }
+  try {
     if (response.statusCode == 200) {
       return (true, '');
     }
@@ -265,7 +271,7 @@ Future<(bool, String)> reEnableAppServer(String appId) async {
     }
     return (false, '');
   } catch (e, stackTrace) {
-    Logger.debug('An error occurred reEnableAppServer: $e');
+    Logger.debug('An error occurred reEnableAppServer: ${e.runtimeType}');
     PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
     return (false, '');
   }
