@@ -1,24 +1,15 @@
 # External Go Batch cohort
 
-SCA-7612 adds the `prod` runtime `go-batch-bucket-percent` control. The shared
-ramp reader caches it for 30 seconds. Missing or failed reads close external
-admission. Step 0 continues to use its one-UID secret and its original budget.
+[Graduation](../../runbooks/go-batch-python-sweep-retirement.md) removes the
+Python percentage decision and external owner handback. Step 0 keeps its
+one-UID secret and original budget.
 
 An eligible ordinary batch upload can enroll its owner after the Python custody
 and privacy checks. Enrollment requires dark legacy intake, the transactional
 account authority writer, and workerd readiness. The first enrollment checks
 the exact upload receipt in the pin transaction. Existing Python receipts keep
 their owner. Established external owners use one additional edge pin read per
-upload and no per-unit pin reads. An out-of-bucket owner adds no edge pin read.
-
-After serving adopts an explicit 0%, an external owner retry uses the Python
-ownership fence to start handback. Workerd serializes the seal against incoming
-appends and rejects the sealed epoch. It waits for accepted session work to
-settle and for publication and summary dispatch to finish. It then pages the
-original sync-content-to-Go-handle receipts into the Python ledger. Until that
-copy finishes, the pin stays parked. An already parked owner can finish
-handback even after the ramp increases again. The Step 0 UID is excluded
-from these transitions.
+upload and no per-unit pin reads.
 
 Multipart uploads acquire Go custody atomically when the final part completes
 the manifest. A seal between parts leaves the phone responsible for retrying
@@ -26,21 +17,15 @@ its original upload. Uncommitted staged objects are collected through the
 existing workerd privacy purge loop. Privacy projections and notices follow
 the durable Go custody marker even if the account authority writer is off.
 
-Enable the control only after the protected Step 0 and erase-barrier gates,
-serving reader adoption, and workerd schema migration. The guard reports
-serving adoption of zero separately from owner handback.
-
 Workerd exports intake RPC outcomes, successful completed units, session
 publication and summary-dispatch attempts, and the existing Firestore operation
 counts. Its PodMonitoring target carries the pinned image revision. Summary
 delivery exports Go Batch closed-to-summary observations at the durable summary
-boundary. Backend intake also exports attempted custody handbacks separately
-from the runtime percent gauge.
+boundary.
 
 ## Rollback telemetry contract (SCA-9063)
 
-The instrumentation can serve with external admission at 0% and both
-native-record switches off. Zero-initialized counters and histograms establish
+Zero-initialized counters and histograms establish
 scrape coverage before traffic reaches a lane. Check series presence and the
 serving revision before calculating increases. A present zero provides no
 samples for promotion.
@@ -52,7 +37,7 @@ samples for promotion.
 | `omi_batch_rollout_completed_units_total` | Workerd and Python scheduler. A new fenced settlement of a successful compute unit counts once in each engine, including silence and no recoverable speech. A replay of the same settlement adds zero. The counters measure each engine's native unit and can include work outside the external comparison cohort. | `engine=go\|python` |
 | `omi_batch_rollout_closed_to_summary_seconds` | Shared Python summary commit path. Observe the first usable durable summary for a stamped obligation from the canonical `sync_recorded_end_at` written by either assignment engine, or explicit `last_speech_at` when that receipt is absent. The close must agree with the effective persisted finish and pass clock validation. Both engines use the existing closed-to-summary bucket boundaries. | `engine=go\|python`, `serving_revision`, `le` on buckets |
 | `omi_batch_rollout_close_clock_total` | Same commit path. Counts the clock evidence for each first durable summary on a stamped obligation, including coverage gaps. | `engine=go\|python`, `outcome=observed\|missing_clock\|finish_mismatch\|invalid_clock`, `serving_revision` |
-| `omi_batch_rollout_failures_total` | Python counts fence rejections as `go_admission_required` except at ordinary sync (`handles_external_handback=True`) when `go_batch_external` is exactly `True` and the pin is `to_go`, `go`, or `to_python`. This expected retry or handback still rolls back the Python transaction and increments `python_intake_error`. Malformed pins, custody conflicts and handback failures have separate reasons. | `engine=python`, `reason=go_admission_required\|invalid_engine_pin\|custody_conflict\|handback_error`, `serving_revision` |
+| `omi_batch_rollout_failures_total` | Malformed pins and unexpected fence rejections. Ordinary sync reports an external enrollment race as a retryable intake error. | `engine=python`, `reason=go_admission_required\|invalid_engine_pin`, `serving_revision` |
 | `omi_go_batch_custody_failures_total` | Workerd, at external admission or seal. A stale sealed epoch and a conflicting existing manifest have distinct reasons. Seal store failures and sealed-receipt read failures are separately visible. | `reason=epoch_sealed\|receipt_conflict\|seal_error\|sealed_receipts_error` |
 | `omi_go_batch_session_store_billed_reads_total`, `omi_go_batch_session_store_billed_writes_total` | Workerd session Firestore adapter, billed-equivalent document reads and successful writes on existing RPCs. These include session-store work across units, retries, and maintenance. Python has existing billed operation counters by caller, but this Go adapter boundary and those Python selectors have different coverage. | none |
 

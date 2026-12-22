@@ -8,7 +8,6 @@ import json
 
 import pytest
 
-from config import go_batch
 from config.policy import BatchUnitPolicy, ProjectionPolicy
 from config.record_audio import record_identity
 from database import conversations
@@ -45,7 +44,6 @@ async def _sync_upload_response(monkeypatch, uid, store, owner, *, lookup, recei
         monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', lookup)
     monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
     monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_ROUTE', raising=False)
-    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
     monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
     monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
@@ -202,7 +200,7 @@ def _reserve_record(monkeypatch, store, uid, during_stage=None):
 
 
 @pytest.mark.parametrize('engine', ['to_go', 'go'])
-@pytest.mark.parametrize('rollback', ['open', 'closed', 'parked', 'parking_during_stage'])
+@pytest.mark.parametrize('rollback', ['open', 'parked', 'parking_during_stage'])
 async def test_external_go_sync_and_reserved_live_record_finish_independently(monkeypatch, caplog, engine, rollback):
     uid = 'synthetic'
     store: Any = MemoryStore()
@@ -210,13 +208,9 @@ async def test_external_go_sync_and_reserved_live_record_finish_independently(mo
     owner = ('owners', owner_key(uid))
     pin = {'batch_engine': engine, 'batch_engine_epoch': 7, EXTERNAL_PIN: True}
     store.rows[owner] = dict(pin)
-    failures = (batch_rollout.go_admission_required, batch_rollout.custody_conflict)
+    failures = (batch_rollout.go_admission_required,)
     before = [counter._value.get() for counter in failures]
     sync_content, posts, handle = await _sync_upload(monkeypatch, uid, store, owner)
-    if rollback != 'open':
-        # No further sync upload to finish handback.
-        monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
-        assert go_batch.external_batch_rollback_active()
 
     def park():
         pin.update(batch_engine='to_python', go_batch_handback_cursor='b' * 64)

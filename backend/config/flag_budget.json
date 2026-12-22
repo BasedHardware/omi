@@ -490,11 +490,6 @@
       "review_by": "2027-01-15",
       "reason": "SCA-7495: ship-on ops kill switch; the serving projection sweep runs on one lease holder instead of every instance"
     },
-    "BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED": {
-      "owner": "Goal: Pipeline",
-      "review_by": "2026-12-23",
-      "reason": "SCA-7495: reversible removal of the duplicate periodic quarantine scan"
-    },
     "BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS": {
       "owner": "Goal: Pipeline",
       "review_by": "2026-12-14",

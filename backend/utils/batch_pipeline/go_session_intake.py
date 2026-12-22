@@ -11,7 +11,6 @@ from prometheus_client import Counter
 from config.batch_pipeline import Priority
 from config.batch_pipeline_providers import provider_config
 from config.go_batch import (
-    external_batch_rollback_active,
     external_session_cohort_contains,
     production_session_cohort,
     record_wal_route_enabled,
@@ -26,10 +25,7 @@ from database.batch_account_authority_schema import account_recording_policy_den
 from database.batch_engine_pin import (
     EnginePin,
     GoCohortRefused,
-    GoCustodyConflict,
     begin_go_handoff,
-    finish_external_go_handback,
-    park_external_go_owner,
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from utils.batch_pipeline import go_session
@@ -53,19 +49,6 @@ STEP0_DAILY_ATTEMPTS = 20000
 DAY_SECONDS = 24 * 60 * 60
 PYTHON_PIN = EnginePin()
 logger = logging.getLogger(__name__)
-GO_HANDBACK = Counter(
-    'omi_batch_pipeline_go_handback_total',
-    'External Go Batch handback attempts, by observed result',
-    ['outcome'],
-)
-GO_HANDBACK.labels('complete')
-GO_HANDBACK.labels('pending')
-# Only these labels may reach logs. Never forward exception text or owner identifiers.
-_CUSTODY_CONFLICT_CAUSES = {
-    'Go Batch handback epoch changed': 'epoch_changed',
-    'owner is outside external Go Batch custody': 'outside_external_custody',
-    'upload already has conflicting durable custody': 'durable_receipt_conflict',
-}
 GO_STEP0_REFUSALS = Counter(
     'omi_batch_pipeline_go_step0_refusals_total',
     'Step 0 Go Batch admission refusals before the Firestore pin read',
@@ -177,23 +160,9 @@ async def admission_pin(uid, store=None):
     if not session_cohort_contains(uid):
         return PYTHON_PIN
     pin = await run_blocking(db_executor, _limited_owner_pin, uid, store)
-    if pin.engine != 'to_python':
-        return pin
-    if store is None:
-        store = await run_blocking(db_executor, _default_pin_store)
-    return await resume_external_handback(uid, store, pin)
-
-
-class GoReceiptPagePending(GoAdmissionUnavailable):
-    """The epoch drained but the receipt scan has not reached an empty page."""
-
-
-def pin_unavailable_response(error, *, handback=False):
-    if isinstance(error, go_session.GoEpochDraining):
-        return sync_unavailable_response('go_epoch_draining')
-    if isinstance(error, GoReceiptPagePending):
-        return sync_unavailable_response('go_receipt_page')
-    return sync_unavailable_response('go_handback_unavailable' if handback else 'go_pin_unavailable')
+    if pin.engine == 'to_python':
+        raise GoAdmissionUnavailable('Go Batch owner is parked')
+    return pin
 
 
 def check_replay_target(store, uid, cid, receipt):
@@ -289,41 +258,6 @@ def python_intake_reason(uid, pin, mode, batch_enabled, **exclusions: bool) -> s
     if not external_session_cohort_contains(uid):
         return 'cohort'
     return 'other'
-
-
-async def resume_external_handback(uid, store, pin) -> EnginePin:
-    """Return only after the external epoch is sealed and Python owns admission."""
-    if step0_session_cohort_contains(uid):
-        raise GoAdmissionUnavailable('Protected Go Batch owner')
-    if pin.engine != 'to_python' and not external_batch_rollback_active():
-        raise GoAdmissionUnavailable('External rollback not observed')
-    try:
-        if pin.engine != 'to_python':
-            pin = await run_blocking(db_executor, park_external_go_owner, store, uid)
-        # Allow a receipt page and its empty-page proof in one upload. Each
-        # call independently checks the parked epoch and persisted cursor.
-        for _ in range(2):
-            current = await run_blocking(sync_executor, finish_external_go_handback, store, uid, pin.epoch)
-            if current.engine == 'python':
-                GO_HANDBACK.labels('complete').inc()
-                return current
-    except go_session.GoEpochDraining:
-        GO_HANDBACK.labels('pending').inc()
-        raise
-    except GoCustodyConflict as error:
-        batch_rollout.custody_conflict.inc()
-        cause = _CUSTODY_CONFLICT_CAUSES.get(str(error), 'unknown')
-        logger.warning('event=go_custody_conflict cause=%s', cause)
-        raise GoAdmissionUnavailable('Go Batch custody conflict') from error
-    except GoCohortRefused as error:
-        raise GoAdmissionUnavailable('Go Batch owner cannot hand back') from error
-    except BatchPrivacyBlocked:
-        raise
-    except Exception:
-        batch_rollout.handback_error.inc()
-        raise
-    GO_HANDBACK.labels('pending').inc()
-    raise GoReceiptPagePending('Go Batch receipt scan incomplete')
 
 
 def _submit_admitted(uid, upload, total_files, lane, journal, byok=False):

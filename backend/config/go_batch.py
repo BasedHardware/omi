@@ -6,9 +6,8 @@ import os
 from urllib.parse import urlsplit
 
 from config.policy.batch import cohort_bucket
-from config.rollout_cohorts import runtime_percent, valid_uid
-
-GO_BATCH_BUCKET_PERCENT = 'go-batch-bucket-percent'
+from config.rollout_cohorts import valid_uid
+from utils.staging_fence import is_staging
 
 logger = logging.getLogger(__name__)
 
@@ -41,16 +40,9 @@ def step0_session_cohort_contains(uid: str) -> bool:
 
 
 def external_session_cohort_contains(uid: str) -> bool:
-    if not production_session_cohort() or not valid_uid(uid):
-        return False
-    percent = runtime_percent(GO_BATCH_BUCKET_PERCENT, env_default=0.0)
-    return percent > 0 and cohort_bucket(uid, GO_BATCH_BUCKET_PERCENT) < percent
-
-
-def external_batch_rollback_active() -> bool:
-    # A missing or unavailable control closes the admission gate without
-    # transferring any custody. Handback needs an observed operator zero.
-    return production_session_cohort() and runtime_percent(GO_BATCH_BUCKET_PERCENT, env_default=-1.0) == 0
+    # Production can omit OMI_DEPLOYMENT. Only explicit staging may bypass
+    # the owner read. Missing edge configuration must leave Go pins fenced.
+    return production_session_cohort() and not is_staging() and valid_uid(uid)
 
 
 def session_cohort_contains(uid: str) -> bool:
@@ -116,18 +108,12 @@ def protected_native_record_enabled(uid: str) -> bool:
     return native_record_route_enabled() and native_record_owner_listed(uid)
 
 
-def external_native_record_candidate(uid: str) -> bool:
-    """Static prerequisites only. A current runtime bucket grant is still required."""
+def external_native_record_enabled(uid: str) -> bool:
     return (
         os.getenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE') == 'on'
         and not step0_session_cohort_contains(uid)
-        and production_session_cohort()
-        and valid_uid(uid)
+        and external_session_cohort_contains(uid)
     )
-
-
-def external_native_record_enabled(uid: str) -> bool:
-    return external_native_record_candidate(uid) and external_session_cohort_contains(uid)
 
 
 def native_record_cohort_contains(uid: str) -> bool:

@@ -7,7 +7,6 @@ from typing import Any
 
 from google.cloud import firestore
 
-from config.go_batch import GO_BATCH_BUCKET_PERCENT
 from config.rollout_cohorts import COLLECTION, COHORT_ENVS, valid_uid
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.rollout_membership_cache import read_memberships_cached
@@ -77,6 +76,8 @@ RAMP_DOC_ID = '_ramp'
 RAMP_HISTORY_COLLECTION = 'history'
 RAMP_SCHEMA_VERSION = 1
 GO_FINALIZATION_BUCKET_PERCENT = 'go-finalization-bucket-percent'
+# Existing documents and Go apid still use this name. Python admission ignores it.
+GO_BATCH_BUCKET_PERCENT = 'go-batch-bucket-percent'
 # A reader older than a name rejects the whole document (it serves last-known-good), so a new
 # name is written only after every `_ramp` reader runs a build that knows it.
 RAMP_NAMES = (

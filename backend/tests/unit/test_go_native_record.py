@@ -1378,7 +1378,6 @@ def external_record(cohort, monkeypatch):
     monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
     monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
     store = store_with(pending_row(record_snapshot={'language': 'en'}))
     store.rows[PIN]['go_batch_external'] = True
     store.rows[TARGET]['private_cloud_sync_enabled'] = True
@@ -1386,80 +1385,33 @@ def external_record(cohort, monkeypatch):
     return store
 
 
-@pytest.fixture
-def record_ramp(external_record, monkeypatch):
-    from database import rollout_cohorts
-    from utils.rollout import runtime_percent as rp
-
-    reads = []
-    control = {'percent': 100}
-
-    def read():
-        reads.append(1)
-        if control['percent'] is None:
-            raise RuntimeError('unavailable')
-        entry = {
-            'percents': {go_batch.GO_BATCH_BUCKET_PERCENT: control['percent']},
-            'legacy_sync': 'dark',
-            'locked_by': None,
-        }
-        return rollout_cohorts.normalize_ramp_document({'schema_version': 1, 'revision': 1, 'envs': {'prod': entry}})
-
-    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
-    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', raising=False)
-    monkeypatch.setattr(go_batch, 'runtime_percent', rp.runtime_percent)
-    monkeypatch.setattr(rp, '_cache', rp._RampCache(read))
-    monkeypatch.setattr(rp, '_background_submitter', lambda fn: asyncio.get_running_loop().call_soon(fn))
-    return rp, reads, control
-
-
 @pytest.mark.parametrize('python_admission', [True, False])
-def test_external_record_caller_awaits_fresh_grant_after_audio(
-    external_record, record_ramp, monkeypatch, python_admission
-):
-    rp, reads, _ = record_ramp
+def test_external_record_caller_routes_after_audio(external_record, monkeypatch, python_admission):
     live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
     _stub_record_audio(monkeypatch, live)
     monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **kw: reader()(ref))
-    # Serving off needs a cold grant before I/O. Either way, preparation can outlive the grant.
-    monkeypatch.setattr(live, 'validate_record_tail', lambda *args: rp._cache.invalidate())
     posts = []
     monkeypatch.setattr(go_session, '_call', workerd(posts))
     outcome = asyncio.run(
         live.admit_recording(store, pending, now=SEALED.timestamp() + 1, python_admission=python_admission)
     )
     assert outcome['outcome'] == 'go' and len(posts) == 1
-    assert len(reads) == (1 if python_admission else 2)
     assert store.rows[FENCE]['submit_state'] == 'submitted'
 
 
-@pytest.mark.parametrize('case', ['off', 'step0', 'route_off', 'timeout', 'error', 'rollback'])
-def test_external_record_caller_remains_closed_without_grant(external_record, record_ramp, monkeypatch, case):
+@pytest.mark.parametrize('case', ['step0', 'route_off'])
+def test_external_record_caller_respects_route(external_record, monkeypatch, case):
     from config.record_drain import PYTHON_SERVING_OFF
 
-    rp, reads, control = record_ramp
     live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
     monkeypatch.setattr(live, 'create_storage_client', lambda: pytest.fail('audio I/O reached'))
-    if case == 'off':
-        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', 'false')
-    elif case == 'step0':
+    if case == 'step0':
         monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
-    elif case == 'route_off':
-        monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'off')
-    elif case == 'timeout':
-        monkeypatch.setattr(rp, '_background_submitter', lambda fn: None)
-        monkeypatch.setattr(rp, 'COLD_READ_WAIT_SECONDS', 0.001)
     else:
-        asyncio.run(rp.warm_ramp())
-        rp._cache.invalidate()
-        control['percent'] = None if case == 'error' else 0
+        monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'off')
     with pytest.raises(ValueError, match=PYTHON_SERVING_OFF):
         asyncio.run(live.admit_recording(store, pending, now=NOW, python_admission=False))
     assert FENCE not in store.rows and store.rows[JOB]['state'] == 'record_pending'
-    if case in ('route_off', 'step0'):
-        assert not reads
-    if case == 'timeout':
-        assert rp._cache.inflight is not None and not rp._cache.inflight.cancelled()
 
 
 def external_submit(store):
@@ -1488,7 +1440,6 @@ def test_external_record_replays_after_rollback_without_another_post(external_re
     assert posts[0]['kind'] == 'native_record' and 'content_id' not in posts[0]
     assert store.rows[PIN]['batch_engine'] == engine
     monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
-    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
     store.rows[PIN]['batch_engine'] = 'to_python'
     assert asyncio.run(go_native_record.resume(store, store.rows[JOB], conversation(), now=NOW)) == {
         'outcome': 'go_completed',
@@ -1519,7 +1470,7 @@ def test_external_record_requires_explicit_on(external_record, monkeypatch, raw)
         'language',
         'generation',
         'old',
-        'bucket',
+        'route_off',
         'prior',
     ],
 )
@@ -1543,8 +1494,8 @@ def test_external_record_claim_rechecks_authority(external_record, monkeypatch, 
         store.rows[JOB]['privacy_generation'] += 1
     elif case == 'old':
         store.rows[TARGET]['finished_at'] = datetime.fromtimestamp(1, timezone.utc)
-    elif case == 'bucket':
-        monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+    elif case == 'route_off':
+        monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'off')
     elif case == 'prior':
         store.rows[FENCE] = {'job_id': 'prior'}
     monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('no submission'))
@@ -1679,7 +1630,7 @@ def test_live_enrollment_claim_races_do_not_transfer_custody(live_only, monkeypa
     def probe(method, *args, **kwargs):
         assert method == 'GET'
         if race == 'rollback':
-            monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+            monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'off')
         elif race == 'epoch':
             store.rows[PIN].update(batch_engine='python', batch_engine_epoch=2)
         elif race == 'ledger':
@@ -2269,9 +2220,7 @@ def test_billed_retry_rechecks_current_authority_and_same_upload(declared_drains
     assert len(run.hourly) == len(run.monthly) == len(run.posts) == 1
 
 
-def test_cold_declared_grant_selects_lookup_on_first_lease(record_ramp, declared_drains):
-    _, reads, _ = record_ramp
-    assert reads == [1]
+def test_declared_record_selects_lookup_on_first_lease(declared_drains):
     assert declared_drains.store.rows[JOB][go_native_record.MARKER] == {'lookup': True}
     assert len(declared_drains.posts) == 1
 

@@ -1366,8 +1366,8 @@ async def sync_local_files_v2(
 
         try:
             routing_pin = await go_session_intake.admission_pin(uid)
-        except go_session_intake.GoAdmissionUnavailable as error:
-            return go_session_intake.pin_unavailable_response(error)
+        except go_session_intake.GoAdmissionUnavailable:
+            return sync_unavailable_response('go_pin_unavailable')
         session_pin = routing_pin if routing_pin.admits_go else None
         if session_pin is not None and (byok_held_on_python(uid, byok_enabled) or not session_log_configured()):
             return sync_unavailable_response('go_router_ineligible')

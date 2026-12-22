@@ -283,13 +283,8 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
     except ValueError:
         owner_default = math.nan
     return {
-        # Idle scrapes can be 60s apart. Report the last Firestore control while
-        # refreshing; only admission needs a grant younger than the 30s TTL.
-        store.GO_BATCH_BUCKET_PERCENT: (
-            snapshot.percents.get(store.GO_BATCH_BUCKET_PERCENT, math.nan)
-            if snapshot.source == 'firestore'
-            else percent(store.GO_BATCH_BUCKET_PERCENT, math.nan if snapshot.source == 'lkg' else 0.0)
-        ),
+        # Compatibility telemetry for the stored control still read by Go apid.
+        store.GO_BATCH_BUCKET_PERCENT: percent(store.GO_BATCH_BUCKET_PERCENT, math.nan),
         'batch-pipeline': batch,
         # First-summary deadlines graduated to every owner on 2026-11-09.
         'first-summary': 100.0,
@@ -398,10 +393,6 @@ def runtime_percent(name: str, *, env_default: float) -> float:
 
 
 def _snapshot_percent(snapshot: RampSnapshot, name: str, env_default: float) -> float:
-    if name == store.GO_BATCH_BUCKET_PERCENT and (
-        snapshot.source != 'firestore' or time.monotonic() >= snapshot.expires
-    ):
-        return env_default
     if snapshot.source == 'pending':
         return 0.0
     return snapshot.percents.get(name, env_default)

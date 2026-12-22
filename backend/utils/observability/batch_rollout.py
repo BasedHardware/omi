@@ -64,8 +64,6 @@ go_external_submit_attempted = EXTERNAL_SUBMIT.labels('attempted', _REVISION)
 go_external_submit_deadline = EXTERNAL_SUBMIT.labels('deadline', _REVISION)
 go_admission_required = FAILURES.labels('python', 'go_admission_required', _REVISION)
 invalid_engine_pin = FAILURES.labels('python', 'invalid_engine_pin', _REVISION)
-custody_conflict = FAILURES.labels('python', 'custody_conflict', _REVISION)
-handback_error = FAILURES.labels('python', 'handback_error', _REVISION)
 
 for _engine in ('go', 'python'):
     CLOSED_TO_SUMMARY.labels(_engine, _REVISION)

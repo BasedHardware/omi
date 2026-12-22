@@ -77,6 +77,7 @@ async def test_owned_byok_refusal_is_terminal_without_source_reads(monkeypatch):
 async def test_serving_tick_drains_admitted_recordings_after_admission_rollback(monkeypatch, enabled):
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', str(enabled).lower())
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS', 'off')
     service = SimpleNamespace(store=object())
     monkeypatch.setattr(serving, 'serving_for_stage', lambda *_: service)
     monkeypatch.setattr(serving, 'start_background_task', lambda coro, **kwargs: coro)

@@ -966,8 +966,8 @@ async def accept_upload(
         if pin is None:
             try:
                 pin = await go_session_intake.admission_pin(uid, store)
-            except go_session_intake.GoAdmissionUnavailable as error:
-                return go_session_intake.pin_unavailable_response(error)
+            except go_session_intake.GoAdmissionUnavailable:
+                return sync_unavailable_response('go_pin_unavailable')
         byok_on_python = byok_held_on_python(uid, byok_enabled)  # SCA-4373 BYOK percent
         if backfill and pin.admits_go and admission_store is None:
             backfill = replace(backfill, pinned_hold=True)
@@ -1673,30 +1673,9 @@ async def accept_upload(
 
         outcome = await admit_prepared()
         if isinstance(outcome, EnginePin):
-            # Only a transaction aborted by the owner fence is safe to repeat.
-            # Reuse the staged artifacts and never replay decoding or Go submission.
-            phase = 'go_handback'
-            try:
-                await go_session_intake.resume_external_handback(uid, store, outcome)
-            except go_session_intake.GoAdmissionUnavailable as error:
-                batch_rollout.python_intake('error', python_reason).inc()
-                return go_session_intake.pin_unavailable_response(error, handback=True)
-            except Exception:
-                batch_rollout.python_intake('error', python_reason).inc()
-                raise
-            # Handback can have restored this very upload since the receipt read.
-            restored = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
-            if restored.get('engine') == 'go':
-                future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-                if restored.get('status') == 'owner_cancelled':
-                    return owner_cancelled_response(restored.get('job_id'), total_files=len(paths), lane=lane)
-                return await go_session_intake.prior_go_response(uid, restored, conversation_id, store=store)
-            wakes.clear()
-            phase = 'admission_retry'
-            outcome = await admit_prepared()
-            if isinstance(outcome, EnginePin):
-                batch_rollout.python_intake('error', python_reason).inc()
-                return sync_unavailable_response('go_pin_changed')
+            # A concurrent Go claim aborted the transaction. Retry from the durable pin.
+            batch_rollout.python_intake('error', python_reason).inc()
+            return sync_unavailable_response('go_pin_changed')
         phase = 'wake'
         await _wake_provider_rows(outbox, wakes)
         if adopt is not None and outcome['outcome'] == 'batch' and outcome.get('job_id') == public_job_id:
