@@ -293,12 +293,12 @@ func TestUploadWaveRampPerRequest(t *testing.T) {
 	f := openUpload(t)
 	f.wave(t, func(_ *http.Request) (*http.Response, error) { return incumbentReply(202, "incumbent"), nil })
 	item := recordedUploads(t)[0]
-	// Rollback redirects the next request, even for the same owner and bytes.
+	// Closing the ramp refuses the next request without forwarding the same bytes.
 	f.objects.afterOriginal = func() { f.ramp(t, 0) }
 	if out := f.post(t, item, ""); out.Code != 202 || out.Body.String() == "incumbent" {
 		t.Fatalf("in flight: %d %s", out.Code, out.Body)
 	}
-	if out := f.post(t, item, ""); out.Code != 202 || out.Body.String() != "incumbent" {
+	if out := f.post(t, item, ""); out.Code != 503 || !strings.Contains(out.Body.String(), "sync_batch_unavailable") {
 		t.Fatalf("after rollback: %d %s", out.Code, out.Body)
 	}
 	f.counts(t, 1, 1)
