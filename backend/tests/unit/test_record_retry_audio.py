@@ -1,0 +1,289 @@
+"""Exact-file retry proof. All input, storage and authority are synthetic."""
+
+import base64
+from datetime import datetime, timedelta, timezone
+import struct
+import time
+
+import google_crc32c
+from google.api_core.exceptions import NotFound, PreconditionFailed
+import pytest
+
+from database.audio_chunk_metadata import audio_chunk_entry
+from utils import encryption
+from utils.batch_pipeline import record_retry_audio as retry
+from utils.other import storage
+from utils.sync.content_id import compute_sync_content_id
+
+UID, CID = 'synthetic-owner', 'synthetic-record'
+START = 1770000000
+AT = datetime.fromtimestamp(START, timezone.utc)
+ROW = dict(
+    id=CID,
+    record_lane_owner='batch_live_v1',
+    private_cloud_sync_enabled=True,
+    data_protection_level='enhanced',
+    started_at=AT,
+    finished_at=AT + timedelta(seconds=1),
+)
+
+
+class Blob:
+    def __init__(self, bucket, name):
+        self.bucket, self.name = bucket, name
+        self.metadata = {}
+
+    def upload_from_string(self, payload, **kwargs):
+        assert kwargs['if_generation_match'] == 0
+        if self.name in self.bucket.objects:
+            raise PreconditionFailed('exists')
+        self.bucket.objects[self.name] = [bytes(payload), dict(self.metadata), len(self.bucket.objects) + 1]
+        self.reload()
+
+    def reload(self, **kwargs):
+        if self.name not in self.bucket.objects:
+            raise NotFound('missing')
+        data, self.metadata, self.generation = self.bucket.objects[self.name]
+        self.size = len(data)
+        self.metageneration = 1
+        self.crc32c = base64.b64encode(google_crc32c.value(data).to_bytes(4, 'big')).decode()
+        if kwargs.get('if_generation_match', self.generation) != self.generation:
+            raise PreconditionFailed('replaced')
+
+    def download_as_bytes(self, **kwargs):
+        assert kwargs['if_metageneration_match'] == 1
+        assert kwargs['if_generation_match'] == self.generation
+        return self.bucket.objects[self.name][0]
+
+
+class Bucket:
+    name = storage.private_cloud_sync_bucket
+
+    def __init__(self):
+        self.objects = {}
+        self.after_list = None
+
+    def blob(self, name):
+        return Blob(self, name)
+
+    def listing(self, uid, cid, **kwargs):
+        assert (uid, cid) == (UID, CID)
+        assert kwargs['strict_refresh'] and kwargs['include_raw'] and kwargs['strict_raw']
+        inventory = []
+        for path in self.objects:
+            if path.startswith('chunks/'):
+                blob = self.blob(path)
+                blob.reload()
+                inventory.append(audio_chunk_entry(blob, source_identity=True, primary_bucket=self.name))
+        if self.after_list:
+            self.after_list()
+        return inventory
+
+    def chunks(self):
+        return {k: v for k, v in self.objects.items() if k.startswith('chunks/')}
+
+
+@pytest.fixture
+def bucket(monkeypatch):
+    bucket = Bucket()
+    monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: bucket)
+    monkeypatch.setattr(storage, 'list_audio_chunks', bucket.listing)
+    monkeypatch.setattr(storage.users_db, 'get_user_private_cloud_sync_enabled', lambda uid: True)
+    monkeypatch.setattr(storage.users_db, 'get_data_protection_level', lambda uid: 'enhanced')
+    return bucket
+
+
+def wal(tmp_path, *, second='1770000000.125', codec='pcm16', packet=None, mic=False):
+    prefix = 'omimobilebatchphonemic' if mic else 'omimobilebatch'
+    size = 320 if codec == 'opus_fs320' else 160
+    path = tmp_path / f'audio_{prefix}{"a"*32}_{codec}_16000_1_fs{size}_{second}.bin'
+    if packet is None:
+        packet = b'\x02\x00' * size
+    path.write_bytes(struct.pack('<I', len(packet)) + packet)
+    return str(path)
+
+
+def retain(paths, **kwargs):
+    return retry.retain_retry_audio(
+        UID,
+        CID,
+        kwargs.pop('row', ROW),
+        paths,
+        content_id=kwargs.pop('content_id', compute_sync_content_id(UID, paths)),
+        check_authority=kwargs.pop('check_authority', lambda: True),
+        deadline=kwargs.pop('deadline', time.monotonic() + 45),
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    'codec,packet,samples',
+    [
+        ('pcm16', b'\x02\x00' * 160, 160),
+        ('pcm8', b'\x88' * 160, 160),
+        ('opus', b'\xf0\xff\xfe', 160),
+        ('opus_fs320', b'\xf8\xff\xfe', 320),
+    ],
+)
+def test_real_archive_decode_and_exact_replay(tmp_path, bucket, codec, packet, samples):
+    paths = [wal(tmp_path, codec=codec, packet=packet, mic=codec == 'pcm16')]
+    assert retry.validate_retry_audio(UID, paths, content_id=compute_sync_content_id(UID, paths))
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    result = retain(paths)
+    assert result.end_frame - result.start_frame == samples
+    assert result.audio_start == START + 0.125
+    assert result.audio_end == START + 0.125 + samples / 16000
+    assert len(result.proof_sha256) == 64
+    assert retain(paths) == result
+    assert len(bucket.objects) == 2
+    assert len(result.chunks) == len(result.originals) == 1
+    assert result.chunks[0].size == 2 * samples
+    if codec == 'pcm16':
+        raw = bucket.chunks()[result.chunks[0].path][0]
+        assert encryption.decrypt_audio_chunk(raw, UID) == (packet, len(raw))
+
+
+def test_retry_after_first_write_proves_both_files(tmp_path, bucket):
+    paths = [wal(tmp_path, second='1770000000.135'), wal(tmp_path)]
+    storage.archive_mobile_batch_raw_files(UID, paths, {'conversation_id': CID})
+    with pytest.raises(ValueError, match='authority'):
+        retain(paths, check_authority=lambda: not bucket.chunks())
+    assert len(bucket.chunks()) == 1
+    old = next(iter(bucket.chunks().values()))
+    result = retain(paths)
+    assert len(result.chunks) == 2
+    assert result.chunks[0].generation == old[2]
+    assert result.end_frame - result.start_frame == 320
+    assert retain(paths[::-1]) == result
+
+
+@pytest.mark.parametrize('second', ['1770000000.134999', '1770000000.135001', '1770000000.5'])
+def test_no_overlap_holes_or_padding(tmp_path, bucket, second):
+    paths = [wal(tmp_path), wal(tmp_path, second=second)]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    assert not retry.validate_retry_audio(UID, paths, content_id=compute_sync_content_id(UID, paths))
+    with pytest.raises(ValueError, match='noncontiguous'):
+        retain(paths)
+    assert not bucket.chunks()
+
+
+@pytest.mark.parametrize(
+    'patch',
+    [
+        dict(private_cloud_sync_enabled=False),
+        dict(data_protection_level='e2ee'),
+        dict(uses_custom_stt=True),
+        dict(id='different'),
+        dict(uid='other'),
+        dict(deleted=True),
+        dict(discarded=True),
+        dict(sync_merged_into='other'),
+        dict(record_lane_owner='other'),
+        dict(record_audio_closed=True),
+        dict(record_audio_partial={'version': 1}),
+        dict(started_at=AT.replace(tzinfo=None)),
+        dict(started_at=AT + timedelta(microseconds=125001)),
+        dict(finished_at=AT + timedelta(microseconds=134999)),
+    ],
+)
+def test_out_of_record_and_privacy_denied(tmp_path, bucket, patch):
+    paths = [wal(tmp_path)]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    with pytest.raises(ValueError):
+        retain(paths, row={**ROW, **patch})
+    assert not bucket.chunks()
+
+
+@pytest.mark.parametrize(
+    'metadata',
+    [{'conversation_id': 'other'}, {'conversation_ids': '["other"]'}, {'sha256': 'bad'}, {'encrypted': 'false'}],
+)
+def test_archive_binding(tmp_path, bucket, metadata):
+    paths = [wal(tmp_path)]
+    (path,) = storage.archive_mobile_batch_raw_files(UID, paths)
+    bucket.objects[path][1].update(metadata)
+    with pytest.raises(ValueError):
+        retain(paths)
+    assert not bucket.chunks()
+
+
+def test_content_or_generation_change_never_proves(tmp_path, bucket):
+    paths = [wal(tmp_path)]
+    with pytest.raises(NotFound):
+        retain(paths)
+    (path,) = storage.archive_mobile_batch_raw_files(UID, paths)
+    with pytest.raises(ValueError, match='upload changed'):
+        retain(paths, content_id='wrong')
+    assert not bucket.chunks()
+
+    def replace():
+        if bucket.chunks():
+            bucket.objects[path][2] += 1
+
+    bucket.after_list = replace
+    with pytest.raises(PreconditionFailed):
+        retain(paths)
+    assert len(bucket.chunks()) == 1
+
+
+def test_mismatched_replay_never_overwrites(tmp_path, bucket):
+    paths = [wal(tmp_path)]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    first = retain(paths)
+    changed = encryption.encrypt_audio_chunk(b'z' * 320, UID)
+    bucket.objects[first.chunks[0].path][0] = changed
+    with pytest.raises(ValueError, match='payload mismatch'):
+        retain(paths)
+    assert bucket.objects[first.chunks[0].path][0] == changed
+
+
+def test_bad_input_and_deadline(tmp_path, bucket):
+    paths = [wal(tmp_path)]
+    with pytest.raises(TimeoutError):
+        retain(paths, deadline=time.monotonic() - 1)
+    with pytest.raises(ValueError, match='authority'):
+        retain(paths, check_authority=lambda: False)
+    for bad in [paths * 2, paths * 21, [wal(tmp_path, codec='aac')], [wal(tmp_path, packet=b'!')]]:
+        assert not retry.validate_retry_audio(UID, bad, content_id=compute_sync_content_id(UID, bad))
+    assert not bucket.objects
+
+
+def test_prior_frame_and_storage_overlap_refused_before_writes(tmp_path, bucket):
+    paths = [wal(tmp_path)]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    first = round((START + 0.125) * 16000)
+    for earlier in [[{'start': first - 1, 'end': first + 1}], [{'start': first + 159, 'end': first + 500}], [None]]:
+        with pytest.raises(ValueError, match='record retry span'):
+            retain(paths, row={**ROW, 'record_retry_coverage': earlier})
+    assert not bucket.chunks()
+    retry.gap.create_gap_fill_chunk(b'\x00\x00' * 160, UID, CID, START + 0.124, 'enhanced', {}, bucket=bucket)
+    with pytest.raises(ValueError, match='overlapping retained'):
+        retain(paths)
+    assert len(bucket.chunks()) == 1
+
+
+def test_replay_from_wrong_generation_and_corrupt_last_original(tmp_path, bucket):
+    paths = [wal(tmp_path), wal(tmp_path, second='1770000000.135')]
+    first, last = storage.archive_mobile_batch_raw_files(UID, paths)
+    old = bucket.objects[last][0]
+    bucket.objects[last][0] = encryption.encrypt_audio_chunk(b'?' * (len(old) - 32), UID)
+    with pytest.raises(ValueError, match='payload mismatch'):
+        retain(paths)
+    assert not bucket.chunks()
+    bucket.objects[last][0] = old
+    retain(paths)
+    bucket.objects[first][2] += 1
+    with pytest.raises(ValueError, match='metadata mismatch'):
+        retain(paths)
+    assert len(bucket.chunks()) == 2
+
+
+def test_over_budget_and_bad_tail_are_local_refusals(tmp_path, bucket, monkeypatch):
+    paths = [wal(tmp_path)]
+    monkeypatch.setattr(retry, 'MAX_FILE_BYTES', 64)
+    assert not retry.validate_retry_audio(UID, paths, content_id=compute_sync_content_id(UID, paths))
+    monkeypatch.setattr(retry, 'MAX_FILE_BYTES', 16384)
+    with open(paths[0], 'ab') as stream:
+        stream.write(b'\x01')
+    assert not retry.validate_retry_audio(UID, paths, content_id=compute_sync_content_id(UID, paths))
+    assert not bucket.objects

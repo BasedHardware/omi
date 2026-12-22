@@ -1,0 +1,361 @@
+"""Storage proof for one mobile retry under an exclusive record repair lease.
+
+The caller owns the authenticated session, generation and lease checks. This
+leaf never commits a job, changes the record, or acknowledges the upload.
+"""
+
+import base64
+from dataclasses import asdict, dataclass
+from datetime import datetime
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import tempfile
+import time
+from typing import Callable
+
+from fastapi import HTTPException
+import google_crc32c
+
+from config.record_gap_fill import PIECE_SECONDS
+from config.record_partial import MAX_SOURCES
+from config.record_wal_duplicate import has_retained_custody
+from database.audio_timeline import span_blob_metadata
+from utils import encryption
+from utils.batch_pipeline import record_gap_fill as gap
+from utils.batch_pipeline.live import OWNER
+from utils.batch_pipeline.record_partial_audio import digest
+from utils.batch_pipeline.record_wal_handoff import MAX_FILES, MAX_FILE_BYTES, inspect_files
+from utils.other import storage
+from utils.other.owned_paths import is_sync_path_segment, owned_scratch_path
+from utils.other.private_sync_get_metrics import Reader, object_get_reader
+from utils.sync.content_id import sync_content_id_from_claims
+from utils.sync.input_limits import validate_backfill_paths
+
+# mobile_batch_buffer.dart writes a double frame-size token for opusFS320.
+_NAME = re.compile(
+    r'audio_omimobilebatch(?:phonemic)?[0-9a-f]{32}_'
+    r'(?:(?:pcm16|pcm8|opus)_16000_1_fs160|opus_fs320_16000_1_fs320)_'
+    r'([0-9]{10}(?:\.[0-9]{1,6})?)\.bin'
+)
+_RENDITION = 'record-retry-v1'
+
+
+@dataclass(frozen=True)
+class RetryReceipt:
+    bucket: str
+    path: str
+    generation: int
+    metageneration: int
+    size: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class RetryAudio:
+    audio_start: float
+    audio_end: float
+    originals: tuple[RetryReceipt, ...]
+    chunks: tuple[RetryReceipt, ...]
+    proof_sha256: str
+
+    @property
+    def start_frame(self) -> int:
+        return round(self.audio_start * gap.RATE)
+
+    @property
+    def end_frame(self) -> int:
+        return self.start_frame + sum(chunk.size // 2 for chunk in self.chunks)
+
+
+def _timeout(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if not math.isfinite(remaining) or remaining <= 0:
+        raise TimeoutError('record retry lease expiring')
+    return min(remaining, 10)
+
+
+def _read(bucket, path, uid, data, required, deadline, *, original_for=None):
+    blob = bucket.blob(path)
+    blob.reload(timeout=_timeout(deadline), retry=None)
+    generation = int(blob.generation or 0)
+    meta = int(blob.metageneration or 0)
+    attrs = blob.metadata or {}
+    if (
+        generation <= 0
+        or meta <= 0
+        or blob.size != len(data) + 32
+        or any(attrs.get(k) != value for k, value in required.items())
+    ):
+        raise ValueError('retry object metadata mismatch')
+    if original_for is not None:
+        # The first archive may predate server-side session resolution. No
+        # other conversation binding may be present, even in later links.
+        links = json.loads(attrs.get('conversation_ids', '[]'))
+        if (
+            attrs.get('conversation_id') not in (None, 'unknown', original_for)
+            or not isinstance(links, list)
+            or any(link != original_for for link in links)
+        ):
+            raise ValueError('retry original belongs to another record')
+    stored = blob.download_as_bytes(
+        if_generation_match=generation,
+        if_metageneration_match=meta,
+        timeout=_timeout(deadline),
+        retry=None,
+        raw_download=True,
+    )
+    checksum = base64.b64encode(google_crc32c.value(stored).to_bytes(4, 'big')).decode()
+    if len(stored) != blob.size or checksum != blob.crc32c:
+        raise ValueError('retry object checksum mismatch')
+    plaintext, consumed = encryption.decrypt_audio_chunk(stored, uid)
+    if consumed != len(stored) or plaintext != data:
+        raise ValueError('retry object payload mismatch')
+    return RetryReceipt(bucket.name, path, generation, meta, len(data), hashlib.sha256(data).hexdigest())
+
+
+@dataclass(frozen=True, repr=False)
+class _Piece:
+    name: str
+    capture: float
+    raw: bytes
+    sha: str
+    pcm: bytes
+
+
+def _source(path: Path, scratch: Path, remaining: int, raw_budget: int) -> _Piece:
+    name = path.name
+    # Decode a private copy: the sync decoder consumes its input, and this
+    # upload must remain intact for the ordinary caller even on refusal.
+    with path.open('rb') as stream:
+        raw = stream.read(min(path.stat().st_size, raw_budget) + 1)
+    if len(raw) > raw_budget or len(raw) != path.stat().st_size:
+        raise ValueError('oversized retry file')
+    sha = hashlib.sha256(raw).hexdigest()
+    copy = scratch / name.replace('_opus_fs320_', '_opus_')
+    copy.write_bytes(raw)
+    # Only the structural inspector needs the legacy seven-token spelling.
+    entries = inspect_files([str(copy)])
+    if not entries or entries[0]['sample_count'] > remaining:
+        raise ValueError('record retry sample budget exceeded')
+    expected = entries[0]
+    copy = copy.rename(scratch / name)
+    (unit,) = gap.source_units([str(copy)])
+    pcm = gap.wav_pcm(unit.wav)
+    if (
+        unit.capture_at != expected['capture_start']
+        or unit.source_frames != expected['sample_count']
+        or not pcm
+        or len(pcm) != 2 * expected['sample_count']
+    ):
+        raise ValueError('incomplete record retry decode')
+    return _Piece(name, unit.capture_at, raw, sha, pcm)
+
+
+def _decode(uid: str, paths: list[str], content_id: str) -> list[_Piece]:
+    if not is_sync_path_segment(uid) or not 0 < len(paths) <= MAX_FILES:
+        raise ValueError('invalid retry owner or file count')
+    files = [Path(path) for path in paths]
+    for path in files:
+        owned_scratch_path(str(path))
+        if not _NAME.fullmatch(path.name) or path.is_symlink() or not path.is_file():
+            raise ValueError('unsupported record retry file')
+    if len({path.name for path in files}) != len(files) or sum(p.stat().st_size for p in files) > MAX_FILE_BYTES:
+        raise ValueError('invalid record retry bundle')
+    validate_backfill_paths(paths)
+    samples = 0
+    raw_budget = MAX_FILE_BYTES
+    pieces: list[_Piece] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for path in sorted(files, key=lambda p: gap.get_timestamp_from_path(str(p))):
+            piece = _source(path, Path(tmp), PIECE_SECONDS * gap.RATE - samples, raw_budget)
+            raw_budget -= len(piece.raw)
+            # Use the phone's microsecond clock. Never round a hole away to a PCM frame.
+            if (
+                pieces
+                and (round(piece.capture * 1e6) - round(pieces[0].capture * 1e6)) * gap.RATE != samples * 1_000_000
+            ):
+                raise ValueError('noncontiguous record retry')
+            samples += len(piece.pcm) // 2
+            pieces.append(piece)
+    if sync_content_id_from_claims(uid, ((p.name, p.sha) for p in pieces)) != content_id:
+        raise ValueError('record retry upload changed')
+    return pieces
+
+
+def validate_retry_audio(uid: str, paths: list[str], *, content_id: str) -> bool:
+    """CPU-only screen before requesting a lease. No remote storage or admission."""
+    try:
+        _decode(uid, paths, content_id)
+    except (ValueError, OSError, HTTPException):
+        return False
+    return True
+
+
+def _original(bucket, uid: str, cid: str, piece: _Piece, deadline: float) -> RetryReceipt:
+    name, raw, sha = piece.name, piece.raw, piece.sha
+    return _read(
+        bucket,
+        f'raw-mobile-batch/{uid}/{name}/{sha}.bin.enc',
+        uid,
+        raw,
+        {
+            'sha256': sha,
+            'encrypted': 'true',
+            'consent_state': 'private_cloud_sync_enabled',
+            'consent_scope': 'cloud_audio_storage',
+        },
+        deadline,
+        original_for=cid,
+    )
+
+
+def _check_coverage(coverage, first, last):
+    if not isinstance(coverage, list) or len(coverage) > MAX_SOURCES:
+        raise ValueError('invalid record retry coverage')
+    for span in coverage:
+        if not isinstance(span, dict) or type(span.get('start')) is not int or type(span.get('end')) is not int:
+            raise ValueError('invalid record retry span')
+        if span['start'] >= span['end'] or span['start'] < last and first < span['end']:
+            raise ValueError('invalid or overlapping record retry span')
+
+
+def _inventory(bucket, uid, cid, start, end, expected, deadline):
+    chunks = storage.list_audio_chunks(
+        uid,
+        cid,
+        max_count=MAX_SOURCES,
+        include_raw=True,
+        require_archive=True,
+        strict_raw=True,
+        strict_refresh=True,
+        source_metadata=True,
+        deadline=deadline,
+        timeout=_timeout(deadline),
+    )
+    present = {}
+    for chunk in chunks:
+        path = chunk['path']
+        span = chunk.get('span')
+        if not span or span['start'] != chunk['timestamp'] or not math.isfinite(span['start']):
+            raise ValueError('unknown retained span')
+        if path in expected:
+            if chunk.get('bucket', bucket.name) != bucket.name or path in present:
+                raise ValueError('ambiguous retained retry')
+            present[path] = int(chunk['generation'])
+        elif span['start'] < end and span['start'] + span['samples'] / span['sample_rate'] > start:
+            raise ValueError('overlapping retained audio')
+    if len(chunks) + len(expected) - len(present) > MAX_SOURCES:
+        raise ValueError('retry source budget exceeded')
+    return present
+
+
+@object_get_reader(Reader.SYNC_RECOVERY)
+def retain_retry_audio(
+    uid: str,
+    cid: str,
+    row: dict,
+    paths: list[str],
+    *,
+    content_id: str,
+    check_authority: Callable[[], bool],
+    deadline: float,
+) -> RetryAudio:
+    """Prove a contiguous, untrimmed, encrypted mobile batch or raise.
+
+    check_authority must freshly fence this exact owner's session, consent,
+    protection, privacy generation, and both producer leases. Leave the write
+    margin after deadline. A later call must CAS the result before admission.
+    """
+
+    def guard():
+        _timeout(deadline)
+        if check_authority() is not True:
+            raise ValueError('record retry authority changed')
+        _timeout(deadline)
+
+    started, finished = row.get('started_at'), row.get('finished_at')
+    if (
+        not all(is_sync_path_segment(value) for value in (uid, cid))
+        or row.get('id') != cid
+        or row.get('uid', uid) != uid
+        or row.get('record_lane_owner') != OWNER
+        or row.get('private_cloud_sync_enabled') is not True
+        or row.get('data_protection_level') != 'enhanced'
+        or has_retained_custody(row)
+        or any(
+            row.get(key)
+            for key in (
+                'deleted',
+                'discarded',
+                'sync_merged_into',
+                'uses_custom_stt',
+                'record_audio_closed',
+                'record_audio_partial',
+            )
+        )
+        or not isinstance(started, datetime)
+        or not isinstance(finished, datetime)
+        or started.utcoffset() is None
+        or finished.utcoffset() is None
+        or started >= finished
+        or not 0 < len(paths) <= MAX_FILES
+    ):
+        raise ValueError('invalid record retry context')
+    guard()
+    decoded = _decode(uid, paths, content_id)
+    start = decoded[0].capture
+    samples = sum(len(p.pcm) // 2 for p in decoded)
+    end = start + samples / gap.RATE
+    first = round(start * gap.RATE)
+    _check_coverage(row.get('record_retry_coverage', []), first, first + samples)
+    if start < started.timestamp() or end > finished.timestamp():
+        raise ValueError('record retry outside recording')
+    bucket = storage.get_private_cloud_sync_bucket()
+    originals = [_original(bucket, uid, cid, piece, deadline) for piece in decoded]
+    pieces = {
+        gap.gap_fill_chunk_path(uid, cid, piece.capture, 'enhanced'): (piece.capture, piece.pcm, original)
+        for piece, original in zip(decoded, originals, strict=True)
+    }
+    if len(pieces) != len(decoded):
+        raise ValueError('duplicate retry chunk')
+    del decoded
+    present = _inventory(bucket, uid, cid, start, end, pieces, deadline)
+    chunks: list[RetryReceipt] = []
+    for path, (capture, pcm, original) in pieces.items():
+        tags = {
+            'source': 'phone_wal',
+            'rendition': _RENDITION,
+            'original_sha256': original.sha256,
+            'original_generation': str(original.generation),
+            'content_id': content_id,
+        }
+        if path not in present:
+            guard()
+            gap.create_gap_fill_chunk(pcm, uid, cid, capture, 'enhanced', tags, bucket=bucket, deadline=deadline)
+        # A precondition failure is never evidence. Read back the same
+        # generation-bound bytes and metadata on both creation and replay.
+        required = {
+            **tags,
+            **span_blob_metadata({'start': capture, 'samples': len(pcm) // 2, 'sample_rate': gap.RATE}),
+            'codec': 'pcm16',
+            'canonical': 'false',
+        }
+        receipt = _read(bucket, path, uid, pcm, required, deadline)
+        if present.get(path, receipt.generation) != receipt.generation:
+            raise ValueError('retained retry generation changed')
+        chunks.append(receipt)
+    if _inventory(bucket, uid, cid, start, end, pieces, deadline) != {r.path: r.generation for r in chunks}:
+        raise ValueError('incomplete retained proof')
+    for receipt in originals + chunks:
+        bucket.blob(receipt.path).reload(
+            if_generation_match=receipt.generation,
+            if_metageneration_match=receipt.metageneration,
+            timeout=_timeout(deadline),
+            retry=None,
+        )
+    guard()
+    proof = digest([uid, cid, start, end, [asdict(r) for r in originals], [asdict(r) for r in chunks]])
+    return RetryAudio(start, end, tuple(originals), tuple(chunks), proof)
