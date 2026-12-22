@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pytest
 
 from config.record_audio import record_identity
-from database import batch_pipeline_reads, record_wal_handoff as receipts
+from database import batch_pipeline_reads, listen_batch_reconnect, record_wal_handoff as receipts, server_batch_audio
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_store import FirestoreTransaction
 from routers import sync as router
@@ -330,11 +330,18 @@ def test_existing_receipt_blocks_replay(rollover, tmp_path, kind):
     ],
 )
 def test_authority_rechecked_after_matching(rollover, monkeypatch, path, change):
+    def change_row():
+        rollover.rows.setdefault(rollover.ledger if path == 'ledger' else path, {}).update(change)
+
+    _conflict_after_match(rollover, monkeypatch, change_row)
+
+
+def _conflict_after_match(rollover, monkeypatch, mutate):
     recheck = packets.recheck_manifest_inventory
 
     def race(*args):
         recheck(*args)
-        rollover.rows.setdefault(rollover.ledger if path == 'ledger' else path, {}).update(change)
+        mutate()
 
     fired = Mock(side_effect=race)
     monkeypatch.setattr(packets, 'recheck_manifest_inventory', fired)
@@ -457,3 +464,183 @@ def test_mixed_sources_cannot_share_the_batch_source(rollover):
     second = _make_opus_pack_bytes(rollover.payloads[6:-1])
     conflict(rollover.post(first, extra=[('files', (sibling, second, 'application/octet-stream'))]))
     rollover.load.assert_not_called()
+
+
+@pytest.fixture
+def sealed(rollover):
+    """Token lease rollout off at intake. Projection committed the current seal."""
+    seal = time() - 7000
+    rows = rollover.rows
+    del rows[UNIT]['record_input_upload_revision']
+    rows[UNIT]['record_sealed_at'] = seal
+    rows[ROW_PATH].update(record_sealed_at=seal, record_units_landed_seal_at=seal)
+    return rollover
+
+
+@pytest.fixture
+def finalized(sealed):
+    """Listen finalized before disconnect could replace its active transport marker."""
+    ended = datetime.now(timezone.utc) - timedelta(hours=2)
+    for path, sid in ((FIRST, ORIGIN), (ROW_PATH, LATEST)):
+        row = sealed.rows[path]
+        expires = ended + timedelta(seconds=300)
+        row['external_data']['server_batch_only'] = True
+        row.setdefault('record_sealed_at', ended.timestamp() + 10)
+        row.update(
+            record_upload_sessions={},
+            finalization_job_id='finalize-' + sid,
+            finished_at=ended,
+            server_batch_audio_start=ended.timestamp() - 10,
+            server_batch_audio_end=ended.timestamp(),
+            listen_batch_producer=dict(
+                version=1,
+                origin_id=ORIGIN,
+                recording_session_id=sid,
+                token=sid,
+                phase='active',
+                drained=False,
+                lease_expires_at=expires,
+            ),
+        )
+        sealed.rows[session(sid)].update(listen_producer_token=sid, lease_expires_at=expires)
+    return sealed
+
+
+def test_current_seal_without_token_revision(sealed):
+    for manual in (False, True):
+        if manual:
+            sealed.rows[UNIT]['v3_native_manual_input_revision'] = 7
+        before = deepcopy(sealed.rows)
+        assert sealed.post().status_code == 202
+        assert sealed.rows == before
+
+
+def test_finalized_expired_transport_still_requires_every_packet(finalized, client):
+    before = deepcopy(finalized.rows)
+    for _ in range(2):
+        response = finalized.post()
+        assert response.status_code == 202 and response.json()['job_id'] == JOB
+        assert client.get(f'/v2/sync-local-files/{JOB}').json()['status'] == 'completed'
+    conflict(finalized.post(_make_opus_pack_bytes(finalized.payloads)))
+    assert finalized.rows == before
+
+
+@pytest.mark.parametrize(
+    'path,change',
+    [
+        (ROW_PATH, dict(record_sealed_at=None)),
+        (ROW_PATH, dict(record_units_landed_seal_at=1.0)),
+        (ROW_PATH, dict(v3_native_manual_ready_revision=8)),
+        (UNIT, dict(record_sealed_at=123.0)),
+        (UNIT, dict(record_sealed_at=None)),
+        (UNIT, dict(record_input_upload_revision=None)),
+        (UNIT, dict(record_input_upload_revision=8)),
+        (UNIT, dict(v3_native_manual_input_revision=8)),
+        (UNIT, dict(v3_native_manual_input_revision=True)),
+        (UNIT, dict(record_input_upload_revision=7, v3_native_manual_input_revision=8)),
+        (UNIT, dict(record_input_upload_revision=7, record_sealed_at=1.0)),
+    ],
+)
+def test_seal_never_overrides_contradictions(sealed, path, change):
+    sealed.rows[path].update(change)
+    conflict(sealed.post())
+    sealed.load.assert_not_called()
+
+
+@pytest.mark.parametrize('seal', [None, True, 0, -1, float('inf'), float('nan'), '123', 10**11])
+def test_invalid_matching_seal_is_not_proof(sealed, seal):
+    sealed.rows[ROW_PATH].update(record_sealed_at=seal, record_units_landed_seal_at=seal)
+    sealed.rows[UNIT]['record_sealed_at'] = seal
+    conflict(sealed.post())
+    sealed.load.assert_not_called()
+
+
+@pytest.mark.parametrize('path,sid', [(FIRST, ORIGIN), (ROW_PATH, LATEST)])
+def test_expiry_alone_never_proves_closure(finalized, path, sid):
+    row = finalized.rows[path]
+    producer = row['listen_batch_producer']
+    current = finalized.rows[session(sid)]
+    future = datetime.now(timezone.utc) + timedelta(hours=1)
+    for target, key, bad in (
+        (row, 'finalization_job_id', None),
+        (row, 'record_audio_closed', False),
+        (row, 'record_upload_sessions', {'other': True}),
+        (row, 'server_batch_audio_start', None),
+        (row['external_data'], 'server_batch_only', False),
+        (producer, 'origin_id', 'other'),
+        (producer, 'recording_session_id', 'other'),
+        (producer, 'token', 'other'),
+        (producer, 'lease_expires_at', future),
+        (producer, 'lease_expires_at', None),
+        (producer, 'lease_expires_at', producer['lease_expires_at'] - timedelta(minutes=1)),
+        (producer, 'drained', True),
+        (current, 'lease_expires_at', future),
+        (current, 'lease_expires_at', None),
+        (current, 'listen_producer_token', 'other'),
+        (current, 'lifecycle_phase', 'in_progress'),
+    ):
+        previous = target[key]
+        target[key] = bad
+        conflict(finalized.post())
+        target[key] = previous
+    finalized.load.assert_not_called()
+
+
+def test_every_sibling_must_have_the_same_seal(sealed):
+    rows = sealed.rows
+    other = 'another'
+    keys = [SEGMENT, other]
+    rows[INTAKE]['segment_ids'] = rows[sealed.ledger]['batch_pipeline']['segment_ids'] = keys
+    rows[sealed.ledger]['result']['total_segments'] = 2
+    rows[UNIT]['projection_binding']['segment_ids'] = keys
+    sibling = rows[(NS + '_jobs', other)] = deepcopy(rows[UNIT])
+    sibling.update(segment_id=other, record_sealed_at=1.0)
+    conflict(sealed.post())
+    sibling.update(record_sealed_at=rows[UNIT]['record_sealed_at'], record_input_upload_revision=7)
+    conflict(sealed.post())
+    sealed.load.assert_not_called()
+
+
+@pytest.mark.parametrize('change', ['reseal', 'renew', 'revision'])
+def test_fresh_closure_must_survive_proof(finalized, monkeypatch, change):
+    def race():
+        rows = finalized.rows
+        if change == 'reseal':
+            seal = time() - 10
+            rows[ROW_PATH].update(record_sealed_at=seal, record_units_landed_seal_at=seal)
+            rows[UNIT]['record_sealed_at'] = seal
+        elif change == 'renew':
+            rows[session(LATEST)]['lease_expires_at'] = datetime.now(timezone.utc) + timedelta(minutes=5)
+        else:
+            rows[ROW_PATH]['record_upload_revision'] += 1
+
+    _conflict_after_match(finalized, monkeypatch, race)
+
+
+def test_stale_producer_cannot_renew_or_extend_the_finalized_window(finalized, world):
+    before = deepcopy(finalized.rows)
+    for cid, sid in ((ORIGIN, ORIGIN), (CID, LATEST)):
+        now = datetime.now(timezone.utc)
+        assert not listen_batch_reconnect.renew(UID, cid, sid, sid, now=now, firestore_client=world.client)
+        assert not server_batch_audio.note_server_batch_audio_received(
+            UID, cid, producer_token=sid, firestore_client=world.client
+        )
+        assert (
+            server_batch_audio.note_server_batch_audio(
+                UID, cid, now.timestamp() - 1, now.timestamp(), producer_token=sid, firestore_client=world.client
+            )
+            == 'finalized'
+        )
+    assert finalized.rows == before
+
+
+def test_no_seal_fallback_without_proof_of_projection(sealed):
+    del sealed.rows[ROW_PATH]['record_units_landed_seal_at']
+    conflict(sealed.post())
+    sealed.load.assert_not_called()
+
+
+def test_session_lease_is_checked_even_without_a_producer(sealed):
+    sealed.rows[session(LATEST)]['lease_expires_at'] = datetime.now(timezone.utc) + timedelta(minutes=5)
+    conflict(sealed.post())
+    sealed.load.assert_not_called()

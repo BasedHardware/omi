@@ -1,11 +1,12 @@
 """Read-only proof for an expired WAL stamped with the first Listen session."""
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from config import listen_reconnect
+from config import listen_reconnect, server_batch
 from config.capture_retention import RETAINED_AT
-from config.record_audio import record_identity
+from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
 from database import record_wal_duplicate as ledger, record_wal_handoff as receipts
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
@@ -14,6 +15,8 @@ from database.batch_pipeline_record_lease_recovery import recovery_segment
 from utils.batch_pipeline import record_wal_packet_diff as packets
 from utils.batch_pipeline.record_wal_sample import read_staged_packets
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
+from utils.conversations.v3.policy import NATIVE_MANUAL_INPUT_REVISION, NATIVE_MANUAL_READY
+from utils.sync import capture_end
 from utils.sync.content_id import sync_content_id_from_claims
 from utils.sync.files import detect_source_from_filenames
 
@@ -54,21 +57,53 @@ def _session(view, uid, sid, cid):
     return None
 
 
+def _valid_seal(value):
+    return type(value) in (int, float) and math.isfinite(value) and 0 < value <= datetime.now(timezone.utc).timestamp()
+
+
+def _producer_closed(row, origin, session):
+    now = datetime.now(timezone.utc)
+    producer = listen_reconnect.producer(row)
+    for document in (session, producer):
+        if 'lease_expires_at' in document:
+            expiry = document['lease_expires_at']
+            if not isinstance(expiry, datetime) or expiry.tzinfo is None or expiry >= now:
+                return False
+    if listen_reconnect.FIELD not in row:
+        return 'listen_producer_token' not in session
+    if (
+        producer.get('origin_id') != origin
+        or producer.get('recording_session_id') != session['recording_session_id']
+        or not isinstance(producer.get('token'), str)
+        or not producer['token'].strip()
+        or producer['token'] != session.get('listen_producer_token')
+    ):
+        return False
+    if producer.get('phase') != 'active':
+        return listen_reconnect.grace_expired(row, now)
+    # Finalization can fence disconnect before it stamps drained. The completed
+    # row forbids claim/renew and server_batch_audio returns 'finalized' on this
+    # exact archive. Neither elapsed lease alone proves a drain or any WAL bytes.
+    return (
+        producer.get('drained') is False
+        and 'deadline_at' not in producer
+        and 'lease_expires_at' in producer
+        and producer['lease_expires_at'] == session.get('lease_expires_at')
+        and server_batch.owned(row)
+        and server_batch.has_retained_audio(row)
+        and isinstance(row.get('finalization_job_id'), str)
+        and bool(row['finalization_job_id'].strip())
+        and _valid_seal(row.get('record_sealed_at'))
+    )
+
+
 def _closed(row, cid, source, device, origin, session):
+    try:
+        require_record_audio_barrier(row)
+    except ValueError:
+        return False
     external = row.get('external_data') or {}
     sid = session['recording_session_id']
-    if listen_reconnect.FIELD in row:
-        producer = listen_reconnect.producer(row)
-        if (
-            producer.get('origin_id') != origin
-            or producer.get('recording_session_id') != sid
-            or not listen_reconnect.grace_expired(row, datetime.now(timezone.utc))
-            or not producer.get('token')
-            or producer['token'] != session.get('listen_producer_token')
-        ):
-            return False
-    elif 'listen_producer_token' in session:
-        return False
     return (
         row.get('id') == cid
         and row.get('owner_id', session['uid']) == session['uid']
@@ -79,7 +114,9 @@ def _closed(row, cid, source, device, origin, session):
         and external.get('recording_origin_id') == origin
         and external.get('recording_session_id') == sid
         and row.get('private_cloud_sync_enabled') is True
-        and row.get('status') == 'completed'
+        and 'live_producer_version' not in row
+        and 'live_producer_token' not in session
+        and _producer_closed(row, origin, session)
         and isinstance(row.get('finished_at'), datetime)
         and row.get('record_audio_closed') is True
         and row['finished_at'].tzinfo is not None
@@ -94,7 +131,6 @@ def _closed(row, cid, source, device, origin, session):
                 'is_locked',
                 'deferred',
                 'uses_custom_stt',
-                'record_upload_sessions',
                 'record_audio_partial',
                 'record_upload_failed',
                 'record_audio_removal_pending',
@@ -189,25 +225,58 @@ def _snapshot(view, uid, cid, source, device, content_id, origin, first, files):
     status = ledger.completed_alias_status(view, uid, cid, record, intake, generation)
     if not status:
         return None
-    jobs = _committed_jobs(view, uid, cid, source, device, record, intake, generation, revision, user)
+    jobs = _committed_jobs(view, uid, cid, source, device, record, intake, generation, row, user)
     if not jobs or not _unclaimed(view, uid, cid, generation, files):
         return None
     return _Snapshot(status, jobs, generation, authority, owner, initial, current, canonical, intake)
 
 
-def _committed_jobs(view, uid, cid, source, device, record, intake, generation, revision, user):
+def _same_input(row, jobs):
+    # Intake validates the staging barrier and copies the seal to every native
+    # unit. Only token-lease intake also writes record_input_upload_revision.
+    revision = row['record_upload_revision']
+    seal = row.get('record_sealed_at')
+    stamped = 'record_input_upload_revision' in jobs[0]
+    if 'record_sealed_at' in row and not _valid_seal(seal):
+        return False
+    if not stamped or capture_end.UNITS_LANDED_FIELD in row:
+        # Projection writes this witness in the transaction completing all siblings.
+        landed = row.get(capture_end.UNITS_LANDED_FIELD)
+        if type(landed) is not type(seal) or landed != seal or not capture_end.units_landed(row):
+            return False
+    if NATIVE_MANUAL_READY in row and (
+        type(row[NATIVE_MANUAL_READY]) is not int or row[NATIVE_MANUAL_READY] != revision
+    ):
+        return False
+    for unit in jobs:
+        if ('record_sealed_at' in row) != ('record_sealed_at' in unit):
+            return False
+        if type(unit.get('record_sealed_at')) is not type(seal) or unit.get('record_sealed_at') != seal:
+            return False
+        if ('record_input_upload_revision' in unit) != stamped:
+            return False
+        for key in ('record_input_upload_revision', NATIVE_MANUAL_INPUT_REVISION):
+            if key in unit and (type(unit[key]) is not int or unit[key] != revision):
+                return False
+    return True
+
+
+def _committed_jobs(view, uid, cid, source, device, record, intake, generation, row, user):
     job = 'bp_' + record
     segments = intake['segment_ids']
     attestation = intake.get(SOURCE_FIELD)
     if SOURCE_FIELD in intake and (
         not attestation
         or attestation.get('units') != segments
-        or attestation.get('revision') != revision
+        or type(attestation.get('revision')) is not int
+        or attestation['revision'] != row['record_upload_revision']
         or attestation.get('bucket') != packets.private_archive_bucket()
         or not attestation.get('slices')
     ):
         return None
     jobs = [view.get('jobs', key) for key in segments]
+    if not _same_input(row, jobs):
+        return None
     expected = dict(
         owner_id=uid,
         content_id=record,
@@ -227,8 +296,6 @@ def _committed_jobs(view, uid, cid, source, device, record, intake, generation, 
             unit.get('segment_id') != key
             or unit.get('record_lane_owner') != 'batch_live_v1'
             or unit.get('record_origin') is not True
-            or type(unit.get('record_input_upload_revision')) is not int
-            or unit['record_input_upload_revision'] != revision
             or type(unit.get('privacy_generation')) is not int
             or type(binding.get('privacy_generation')) is not int
             or any(binding.get(k) != v for k, v in expected.items())
