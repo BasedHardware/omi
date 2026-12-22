@@ -14,10 +14,10 @@ import (
 )
 
 // A refusal delivered before the deletion already dropped the leases and kept their end in the
-// staging cleanup times.
+// staging cleanup times. An owner without leased work starts at once.
 const enqueueAccountPurge = `INSERT INTO session_privacy_purges(uid,conversation_id,retry_at)
 	SELECT $1,'',GREATEST(clock_timestamp(),LEAST(clock_timestamp()+interval '15 minutes',
-		max(GREATEST(lease_until,staging_purge_if_refused_at,staging_purge_at))))
+		COALESCE(max(GREATEST(lease_until,staging_purge_if_refused_at,staging_purge_at)),clock_timestamp())))
 	FROM session_chunks WHERE uid=$1
 	ON CONFLICT (uid,conversation_id) DO NOTHING`
 
