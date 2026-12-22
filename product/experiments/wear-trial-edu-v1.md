@@ -52,6 +52,14 @@ trial started.
 
 No lesson carries anything the owner said.
 
+The table is the built-in list. The payload of the Omi rule `wear-trial-morning-v1` can replace the
+lessons and the tips (id, title, body, tap target, text in other languages), the send hour and the
+31 days without a deploy; a field it leaves out keeps the value above. A payload that does not read
+is refused whole: the pass logs `wear_morning payload_refused`, counts a `feature_flags` fallback
+and sends the built-in lessons. The lessons a member was sent are stored by id, so an edited list
+never sends one twice. Fields, limits and commands:
+[`backend/docs/runbooks/wear-sequences.md`](../../backend/docs/runbooks/wear-sequences.md).
+
 ## Limits
 
 One lesson per account per local day and at least 20 hours after any other wear push. Each lesson

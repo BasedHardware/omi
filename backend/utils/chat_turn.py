@@ -559,13 +559,13 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
             if journey_attempt is not None and not journey_attempt.finished:
                 journey_attempt.finish(
                     'failure',
-                    failure_reason=chat_response_failure_reason(type(error).__name__),
+                    failure_reason=chat_response_failure_reason(f'stream_{type(error).__name__}'),
                     error_type=type(error).__name__,
                 )
             raise
         finally:
             if journey_attempt is not None and not journey_attempt.finished:
-                journey_attempt.finish('failure')
+                journey_attempt.finish('failure', failure_reason=ChatResponseFailureReason.STREAM_FAILURE)
 
     async def generate_stream_body(journey_attempt):
         callback_data = {}
@@ -743,7 +743,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
         except Exception as error:
             journey_attempt.finish(
                 'failure',
-                failure_reason=chat_response_failure_reason(type(error).__name__),
+                failure_reason=chat_response_failure_reason(f'stream_{type(error).__name__}'),
                 error_type=type(error).__name__,
             )
             await _release_chat_quota_question_best_effort(uid, idempotency_key=quota_idempotency_key)

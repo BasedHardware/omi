@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Budget is the unit's list read budget.
@@ -85,13 +86,23 @@ func appendRange(filters []docstore.Filter, field string, from, to *time.Time) [
 // bucket, the compatibility scan for rows with no completed field, and the completed
 // bucket are each a bounded prefix, ranked in process.
 func (s *Store) List(ctx context.Context, call apix.Call, q ListQuery) (ListResult, error) {
+	return s.list(ctx, call, q, false)
+}
+
+// MCPList applies the hosted privacy filters before ranking and offset slicing.
+// The app list keeps its existing projection and ordering.
+func (s *Store) MCPList(ctx context.Context, call apix.Call, q ListQuery) (ListResult, error) {
+	return s.list(ctx, call, q, true)
+}
+
+func (s *Store) list(ctx context.Context, call apix.Call, q ListQuery, hosted bool) (ListResult, error) {
 	need, window := rules.Demand(q.Limit, q.Offset)
 	m := s.meter(q.Budget)
 	var rows []rules.Row
 	var documents int
 	err := s.readWithCounts(ctx, call, func(tx *docstore.Tx, owner string) error {
 		documents = 0
-		reader := bucketReader{tx: tx, owner: owner, query: q, meter: m, documents: &documents}
+		reader := bucketReader{hosted: hosted, tx: tx, owner: owner, query: q, meter: m, documents: &documents}
 		var err error
 		rows, err = reader.rows(ctx, need)
 		return err
@@ -104,6 +115,7 @@ func (s *Store) List(ctx context.Context, call apix.Call, q ListQuery) (ListResu
 
 // bucketReader reads the buckets of one list query inside one fenced read.
 type bucketReader struct {
+	hosted    bool
 	tx        *docstore.Tx
 	owner     string
 	query     ListQuery
@@ -203,14 +215,28 @@ func (r bucketReader) scan(completed *bool, maxDocs int) ([]rules.Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scanItems(r.tx.ScanChildren, parent, itemScan{
-		filters: filters, orders: orders, fields: rules.ListProjection(), maxDocs: maxDocs,
-		meter: r.meter, documents: r.documents,
+	fields := rules.ListProjection()
+	if r.hosted {
+		fields = append(fields, "hidden", "suppressed", "pre_pairing_quarantined", "home_hidden_reason")
+	}
+	rows, err := scanItems(r.tx.ScanChildren, parent, itemScan{
+		filters: filters, orders: orders, fields: fields, maxDocs: maxDocs,
+		meter: r.meter, documents: r.documents, hosted: r.hosted,
 	})
+	if r.hosted {
+		rows = slices.DeleteFunc(rows, func(row rules.Row) bool { return MCPHidden(row.Fields) })
+	}
+	return rows, err
+}
+
+// MCPHidden also applies to sync pages, where visible soft tombstones are retained.
+func MCPHidden(row map[string]any) bool {
+	return playback.Quarantined(row) || row["hidden"] == true || row["suppressed"] == true
 }
 
 // itemScan describes one bounded, paged scan of an owner's action items.
 type itemScan struct {
+	hosted    bool
 	filters   []docstore.Filter
 	orders    []docstore.ScanOrder
 	fields    []string
@@ -225,7 +251,10 @@ type itemScan struct {
 // exhausted or the budget is spent.
 func scanItems[P any](readPage func(P, docstore.GroupScan) ([]docstore.ScanRow, error), parent P, scan itemScan) ([]rules.Row, error) {
 	var rows []rules.Row
-	page := docstore.GroupScan{Collection: itemsCollection, Filters: scan.filters, Orders: scan.orders, Fields: scan.fields}
+	// Hosted lexical search follows Python's implicit document ordering.
+	// Both created_at DESC indexes end in __name__ DESC.
+	desc := scan.hosted && len(scan.orders) > 0 && scan.orders[len(scan.orders)-1].Descending
+	page := docstore.GroupScan{Collection: itemsCollection, Filters: scan.filters, Orders: scan.orders, Fields: scan.fields, DocumentIDDescending: desc}
 	for read := 0; read < scan.maxDocs; {
 		if scan.meter != nil && !scan.meter.open() {
 			break

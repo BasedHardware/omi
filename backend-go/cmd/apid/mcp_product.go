@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,11 +25,22 @@ type mcpReads struct {
 	conversations *conversationviews.Store
 	memories      *memorystore.Store
 	index         memorystore.KeywordIndex
+	history       *crypt.Codec
+	cursors       memorystore.MCPCursors
 }
 
 func (b *batch) mcpProduct() (*mcpReads, error) {
 	secret := os.Getenv("ENCRYPTION_SECRET")
-	p := &mcpReads{batch: b, conversations: conversationviews.New(b.docs, crypt.New(secret)), memories: memorystore.New(b.docs)}
+	p := &mcpReads{batch: b, conversations: conversationviews.New(b.docs, crypt.New(secret)).WithMCPSearchCursor(secret, cursorTTL(os.Getenv("FSR_CONVERSATION_CURSOR_TTL_SECONDS"))), memories: memorystore.New(b.docs)}
+	ttl, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MEMORY_V3_CURSOR_TTL_SECONDS")))
+	if err != nil {
+		ttl = 86400
+	}
+	p.cursors = memorystore.MCPCursors{Key: os.Getenv("MEMORY_V3_CURSOR_SECRET"), TTL: time.Duration(max(ttl, 1)) * time.Second}
+	if crypt.Check(secret) == nil {
+		codec := crypt.New(secret)
+		p.history = &codec
+	}
 	host, key := os.Getenv("TYPESENSE_HOST"), os.Getenv("TYPESENSE_API_KEY")
 	// Older release manifests lack both settings. Keep the seven existing
 	// routes serving and fail index requests closed during an image rollout.
@@ -71,6 +83,18 @@ func (p *mcpReads) CanReadMemory(ctx context.Context, c apix.Call) (bool, error)
 }
 
 func (p *mcpReads) Execute(ctx context.Context, c apix.Call, op mcpoauth.Operation) (mcpoauth.Result, error) {
+	if op.Arguments["timezone"] == "profile" {
+		var profile struct {
+			Zone string `firestore:"time_zone"`
+		}
+		if _, err := p.docs.ReadTenantRoot(ctx, c, []string{"time_zone"}, &profile); err != nil {
+			return mcpoauth.Result{}, err
+		}
+		if profile.Zone == "" {
+			profile.Zone = "UTC"
+		}
+		op.Arguments["timezone"] = profile.Zone
+	}
 	q, err := mcpoauth.ParseRead(op)
 	if err != nil {
 		return mcpoauth.Result{}, err
@@ -85,14 +109,24 @@ func (p *mcpReads) Execute(ctx context.Context, c apix.Call, op mcpoauth.Operati
 	switch op.Name {
 	case "get_conversations":
 		body, err = p.conversations.MCPList(ctx, c, q)
+	case "get_chat_messages":
+		body, err = p.chatPage(ctx, c, q)
+	case "get_action_items":
+		body, err = p.taskPage(ctx, c, q)
+	case "get_conversations_by_ids":
+		body, err = p.conversations.MCPBatch(ctx, c, q)
+	case "search_transcripts":
+		body, err = p.conversations.MCPLiteral(ctx, c, q)
+	case "search_conversations":
+		body, err = p.searchCards(ctx, c, q)
 	case "get_conversation_by_id":
 		body, err = p.conversations.MCPDetail(ctx, c, q)
 	case "get_memories":
-		body, err = p.memories.MCPList(ctx, c, q)
+		body, err = p.memories.MCPList(ctx, c, q, p.history, p.cursors)
 	case "search_memories":
 		body, err = p.memories.MCPSearch(ctx, c, q, p.index)
 	default:
-		return mcpoauth.Result{}, errors.New("unknown MCP read")
+		body, err = p.otherRead(ctx, c, op.Name, q)
 	}
 	if err == nil {
 		if rows, ok := body["memories"].([]map[string]any); ok {
@@ -116,4 +150,22 @@ func localizeMemoryPage(rows []map[string]any, zone string) {
 			}
 		}
 	}
+}
+
+func (p *mcpReads) searchCards(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) (mcpRow, error) {
+	var profile struct {
+		Protection string `firestore:"data_protection_level"`
+	}
+	_, err := p.docs.ReadTenantRoot(ctx, c, []string{"data_protection_level"}, &profile)
+	if err != nil {
+		return nil, err
+	}
+	if profile.Protection == "e2ee" {
+		return nil, mcpoauth.ReadError(503, "Conversation search is unavailable.")
+	}
+	ids, err := p.index.ConversationIDs(ctx, c.Tenant(), q)
+	if err != nil {
+		return nil, err
+	}
+	return p.conversations.MCPKeywordCards(ctx, c, q, ids)
 }

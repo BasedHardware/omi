@@ -336,6 +336,37 @@ def test_python_admit_is_fenced_by_the_go_receipt(cohort, monkeypatch):
     assert result['outcome'] == 'busy'
 
 
+def test_retention_after_discovery_blocks_both_admission_transactions(cohort, monkeypatch):
+    from config.batch_pipeline import Priority
+    from database.batch_pipeline_intake import admit
+    from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+
+    store = store_with()
+    store.rows[TARGET]['retained_without_transcription_at'] = False
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts))
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    assert outcome == {'outcome': 'go_held'}
+    assert not posts and not store.rows.get(FENCE)
+
+    item = WorkItem(
+        SEGMENT, OWNER, 100.0, 'record:pending', 1.0, Priority.FRESH, conversation_id=CID, privacy_generation=4
+    )
+    binding = ProjectionBinding(
+        OWNER,
+        'bp_' + CONTENT,
+        CONTENT,
+        (SEGMENT,),
+        target_conversation_id=CID,
+        privacy_generation=4,
+        record_origin=True,
+        native_record=True,
+    )
+    with pytest.raises(ValueError, match='registered record target unavailable'):
+        admit(cast(Any, store), [item], binding, NOW, namespace='synthetic')
+    assert not store.rows.get(FENCE) and store.rows[JOB]['state'] == 'record_pending'
+
+
 def test_definitive_refusal_hands_back_to_python_in_the_same_pass(cohort, monkeypatch):
     def admit(envelope):
         raise GoAdmissionRefused('403')
@@ -1527,6 +1558,14 @@ def test_external_record_claim_rechecks_authority(external_record, monkeypatch, 
     assert store.rows.get(FENCE) == ({'job_id': 'prior'} if case == 'prior' else None)
 
 
+@pytest.mark.parametrize('marker', [None, False, 'malformed', SEALED])
+def test_retained_completed_recording_stops_before_resume_or_listing(monkeypatch, marker):
+    row = conversation(status='completed', record_audio_closed=True, retained_without_transcription_at=marker)
+    live, store, pending = _serving_off_admission(monkeypatch, row)
+    monkeypatch.setattr(go_native_record, 'resume', lambda *a, **kw: pytest.fail('resume reached'))
+    assert asyncio.run(live.admit_recording(store, pending, now=NOW)) == {'outcome': 'go_held'}
+
+
 @pytest.mark.parametrize('reason', ['epoch_sealed', 'store'])
 def test_external_record_only_hands_back_on_proven_epoch_refusal(external_record, monkeypatch, reason):
     import httpx
@@ -2414,3 +2453,54 @@ def test_paused_lookup_keeps_claim_exposure_through_rollback(external_record, mo
     assert run.store.rows[JOB][custody.OUTCOME] == 'go_claimed'
     assert counter._value.get() == before + 1
     assert len(run.posts) == len(run.hourly) == 1
+
+
+@pytest.mark.parametrize('reuse', [True, False])
+@pytest.mark.parametrize('marker_value', ['absent', None, False, {'bad': True}])
+def test_lookup_retention_reads_and_timing(external_record, monkeypatch, reuse, marker_value):
+    from unittest.mock import patch
+
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    store = external_record
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    row = store.rows[TARGET]
+    row['server_batch_only'] = True
+    store.rows[JOB]['record_snapshot'] = dict(row)
+    store.rows[JOB][go_native_record.MARKER] = {'lookup': True}
+    if marker_value != 'absent':
+        row['retained_without_transcription_at'] = marker_value
+        monkeypatch.setattr(go_native_record, '_admission_time', lambda *args: pytest.fail('retained admission'))
+        monkeypatch.setattr(
+            go_native_record, 'require_record_audio_barrier', lambda *args: pytest.fail('retained barrier')
+        )
+
+    def authority(tx, uid, cid, generation):
+        tx.check_privacy(uid, (cid,), generation)
+        return {'conversations': {cid: dict(row)}, 'user': store.rows['users', uid]} if reuse else {}
+
+    monkeypatch.setattr(go_native_record, '_claim_authority', authority)
+    now = SEALED.timestamp() + 1
+    marker = {'handle': H1, 'claim_token': T1, 'upload_revision': 3, 'engine_epoch': 9, 'routed_at': now}
+    with patch.object(MemoryTransaction, 'get', autospec=True, side_effect=MemoryTransaction.get) as reads:
+        result = go_native_record._claim(
+            store,
+            OWNER,
+            CONTENT,
+            SEGMENT,
+            marker,
+            now,
+            None,
+            None,
+            lease_until=now + 180,
+            external_evidence=(4, 'en', False),
+            declared_server_batch=True,
+        )
+    assert sum(call.args[1:] == TARGET for call in reads.call_args_list) == (0 if reuse else 1)
+    assert reads.call_count == (3 if reuse else 4 + (marker_value == 'absent'))
+    if marker_value == 'absent':
+        assert result == 'claimed'
+        assert store.rows[FENCE]['routed_at'] == now
+    else:
+        assert result == 'retained'
+        assert FENCE not in store.rows

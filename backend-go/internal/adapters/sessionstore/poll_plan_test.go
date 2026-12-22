@@ -60,6 +60,9 @@ func TestSessionPollPlans(t *testing.T) {
      CASE WHEN n%10=3 AND n%7=0 AND k=0 THEN '{}'::jsonb END,
      CASE WHEN n%10>=4 THEN now() END
  FROM generate_series(1,12500) n CROSS JOIN generate_series(0,3) k;
+ UPDATE sessions SET target_conversation_id=session_id;
+ INSERT INTO session_record_retention(uid,conversation_id,blocked) SELECT uid,session_id,false FROM sessions;
+ ANALYZE session_record_retention;
  ANALYZE session_chunks; ANALYZE sessions; ANALYZE queue_tenants;`)
 	if err != nil {
 		t.Fatal(err)

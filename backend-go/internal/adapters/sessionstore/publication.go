@@ -84,8 +84,8 @@ func (s *Store) RecordFinished(ctx context.Context, a queue.Admitting, id string
 	if err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET finished_at=clock_timestamp()
-		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND finished_at IS NULL AND deleted_at IS NULL`,
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions s SET finished_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND finished_at IS NULL AND deleted_at IS NULL AND `+recordPermission,
 		a.Tenant(), id, string(raw))
 	return tag.RowsAffected() == 1, err
 }
@@ -131,7 +131,7 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 		}
 		row.FirstFlush = tag.RowsAffected() == 1
 	}
-	return s.flush(ctx, a, id, now, row.FirstFlush, writer)
+	return s.flush(ctx, a, row, now, writer)
 }
 
 func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
@@ -176,12 +176,33 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 	return err
 }
 
-func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now time.Time, first bool, writer session.ConversationWriter) (err error) {
+// Lock in the same order as undo (retention, then session). A block must
+// wait for every Firestore replacement, even before its marker exists.
+func lockPublication(ctx context.Context, tx pgx.Tx, prior session.Session) error {
+	if prior.Kind != session.NativeRecord {
+		return nil
+	}
+	var permitted bool
+	if err := tx.QueryRow(ctx, `SELECT `+recordPermission+` FROM sessions s
+		WHERE uid=$1 AND session_id=$2`, prior.UID, prior.ID).Scan(&permitted); err != nil {
+		return err
+	}
+	if !permitted {
+		return session.ErrRetained
+	}
+	return nil
+}
+
+func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Session, now time.Time, writer session.ConversationWriter) (err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer rollbackSession(ctx, tx, &err)
+	id := prior.ID
+	if err = lockPublication(ctx, tx, prior); err != nil {
+		return err
+	}
 	row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
 	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
 		return err
@@ -212,7 +233,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	if queryErr := results.Err(); queryErr != nil {
 		return queryErr
 	}
-	row.FirstFlush = first && row.Flushed == 0
+	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
 	if errors.Is(err, session.ErrDeleted) {
 		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {

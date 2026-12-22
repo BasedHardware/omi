@@ -121,10 +121,10 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
               AND ($1<>'gpu' OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))`
 	sameClass := fresh + `=seed.fresh AND ` + priority + `=seed.foreground`
 	return expireClaims + `seed AS (
-        SELECT c.uid,c.session_id,c.kind,` + fresh + ` AS fresh, ` + priority + ` AS foreground,
+        SELECT c.uid,c.session_id,c.kind, CASE WHEN s.kind='native_record' THEN (` + openRecording + ` FOR SHARE) END AS generation,` + fresh + ` AS fresh, ` + priority + ` AS foreground,
           t.entitlement_check_at IS NOT NULL AS held
         FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=c.uid COLLATE "default"
-        WHERE s.deleted_at IS NULL AND ` + eligible + `
+        WHERE s.deleted_at IS NULL AND ` + recordEligible + ` AND ` + eligible + `
           AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
           AND ($1<>'gpu' OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))` + onlyFresh + `
         ORDER BY foreground DESC,fresh DESC,c.received_at,c.chunk_key LIMIT 1
@@ -155,7 +155,7 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
         LIMIT CASE WHEN (SELECT count(*) FROM candidates WHERE predecessor) > $5::int
                    THEN $5::int ELSE $2::int END
     ), claimed AS (
-		UPDATE session_chunks c SET state='reserved',allowance_deadline=NULL,attempts=c.attempts+1,reservation=nextval('session_claim_token')::text,
+		UPDATE session_chunks c SET retention_generation=(SELECT generation FROM seed),state='reserved',allowance_deadline=NULL,attempts=c.attempts+1,reservation=nextval('session_claim_token')::text,
 		  reserved_at=statement_timestamp(),lease_until=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM packed p WHERE c.uid=p.uid AND c.chunk_key=p.chunk_key
 		RETURNING c.*
@@ -215,6 +215,7 @@ const liveComputeReservation = `c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3
 
 // Admission and dispatch must check the same lease and current policy.
 const activeComputeReservation = liveComputeReservation + `
+          AND (s.kind<>'native_record' OR c.retention_generation=(` + openRecording + ` FOR SHARE))
           AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))`
 
 const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
@@ -269,7 +270,8 @@ func (s *Store) checkedGrant(ctx context.Context, a queue.Admitting, query strin
 }
 
 const expireAuthorizedSQL = `WITH expired AS (
-		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true
+		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true,
+        retention_ambiguous=CASE WHEN c.kind='native_record' THEN true END
 		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp() AND result IS NULL
 		RETURNING uid,` + byokChunk + ` AS byok
 	)

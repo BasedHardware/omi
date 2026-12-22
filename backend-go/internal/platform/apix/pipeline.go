@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"runtime/debug"
@@ -155,6 +156,9 @@ func (x *exchange) run(request context.Context) {
 	}
 	// The deadline is armed before anything that can wait, so it bounds the body read,
 	// authentication, the gate, the fences and the limiter as well as the handler.
+	split := x.s.cfg.MCPFallback != nil && x.m.unit == "mcp-hosted" && x.m.route.Method == http.MethodPost && (x.m.route.Pattern == "/v1/mcp" || x.m.route.Pattern == "/v1/mcp/sse")
+	// The incumbent can spend 45s on one mutation. Preserve the 120s
+	// request budget for fallback. Native reads have a shorter RPC deadline.
 	ctx, cancel := context.WithTimeout(request, x.m.timeout)
 	defer cancel()
 	x.connectionDeadline(ctx, writeGrace)
@@ -164,6 +168,17 @@ func (x *exchange) run(request context.Context) {
 		return
 	}
 	body, refusal := x.readBody(policy.MaxBodyBytes)
+	if refusal == nil && split {
+		if handler := x.s.cfg.MCPFallback(body); handler != nil {
+			// The incumbent owns admission, activity and rate charging for the
+			// whole request. Never retry an admitted native call at this boundary.
+			req := x.r.WithContext(ctx)
+			req.Body = io.NopCloser(bytes.NewReader(body))
+			req.GetBody = nil
+			handler.ServeHTTP(proxyWriter{x.w, x}, req)
+			return
+		}
+	}
 	if refusal == nil && policy.JSONBody {
 		refusal = checkJSON(x.r.Header.Get("Content-Type"), body)
 	}
@@ -296,13 +311,18 @@ func (x *exchange) serve(request context.Context, out Output) {
 // input is the handler's view: the body, and only the headers its Policy lists.
 func (x *exchange) input(body []byte) Input {
 	var query url.Values
+	var queryErr error
+	params := func() url.Values {
+		if query == nil {
+			query, queryErr = url.ParseQuery(x.r.URL.RawQuery)
+		}
+		return query
+	}
 	return Input{
-		Path: x.r.PathValue,
-		Query: func(name string) []string {
-			if query == nil {
-				query = x.r.URL.Query()
-			}
-			return query[name]
+		Path:  x.r.PathValue,
+		Query: func(name string) []string { return params()[name] },
+		QueryNames: func() ([]string, error) {
+			return slices.Collect(maps.Keys(params())), queryErr
 		},
 		Header: func(name string) string {
 			if !x.m.headers[http.CanonicalHeaderKey(name)] {

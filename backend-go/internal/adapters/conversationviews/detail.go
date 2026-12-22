@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/rules"
@@ -29,13 +30,14 @@ var (
 
 // Store reads a tenant's conversation documents through their deletion fence.
 type Store struct {
-	docs       *docstore.Store
-	batchStage string
-	log        *slog.Logger
-	codec      crypt.Codec
-	shares     ShareIndex
-	recordings RecordingObjects
-	list       *listRead
+	speechCursor pagecursor.Codec
+	docs         *docstore.Store
+	batchStage   string
+	log          *slog.Logger
+	codec        crypt.Codec
+	shares       ShareIndex
+	recordings   RecordingObjects
+	list         *listRead
 }
 
 // New constructs a read adapter with the configured transcript codec.
@@ -66,6 +68,8 @@ func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store
 }
 
 type storedDetail struct {
+	mcpRevision       string
+	mcpCorrection     string
 	Language          *string                   `firestore:"language"`
 	AppResults        []conversations.AppResult `firestore:"apps_results"`
 	HasPhotos         bool                      `firestore:"has_photos"`

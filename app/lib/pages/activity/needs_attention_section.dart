@@ -293,7 +293,13 @@ class _RecordingsRow extends StatelessWidget {
       subtitle: context.l10n.syncDetailsTitle,
       busy: false,
       onRetry: null,
-      onTap: () => openOfflineSyncDetails(context, sync),
+      onTap: () {
+        if (ModalRoute.isCurrentOf(context) == false) return;
+        // Read at tap time: the live owner's retryable phone file opens Offline Sync even while an
+        // unrelated recording waits on a disconnected wearable. Device-only work keeps the gate.
+        openOfflineSyncDetails(context, sync,
+            phoneLocal: ownerHasPhoneRetry(sync.derivedWals, store.session?.ownerUid));
+      },
     );
     // The cached uid can be written after the session change that reset the store.
     return StreamBuilder<void>(

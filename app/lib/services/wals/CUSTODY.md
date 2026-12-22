@@ -448,11 +448,18 @@ The upload gate applies the response body's `retry_after_seconds` to that record
 using the WAL upload group (conversation, session, batch family, location).
 Each refused file uses the larger of Retry-After and the body hint, doubling
 on repeated refusals up to 24 hours. The signed-in account's waits survive
-restart. A fresh 503 at least 72 hours after the first refusal parks only the
-submitted file. A typed privacy, BYOK or record custody conflict (409) parks it
-immediately. Parking blocks automatic and manual posts while leaving the audio
-pending on disk. The account limiter still takes precedence for manual retries.
-Daily coverage recovery can bypass transient waits but never a park. A compatible server can include an exact-bundle
+restart. A typed 409 privacy or BYOK refusal parks the file immediately. A new
+409 `record_capture_conflict` instead allows one retry of the submitted file
+after 24 hours. The server checks ownership and coverage again on every attempt.
+A fresh 503 at least 72 hours after the first refusal parks only the submitted
+file, except for `record_capture_pending` with `X-Omi-Record-Retry: missing-jobs-v1`,
+which also allows one retry after 24 hours. Any subsequent 503 keeps that
+daily delay. A request consisting entirely of daily probes does not extend
+the recording-wide wait for unsent files. Earlier parks have no stored
+reason and remain parked. The phone keeps the audio on disk.
+No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
+all respect the daily deadline, permanent parks and account limits.
+Daily coverage recovery can bypass ordinary transient waits. A compatible server can include an exact-bundle
 coverage ticket. The phone checkpoints the first wait and next due time per
 account and sealed filename and digest. On the next due pass it sends a
 metadata-only PUT when the bundle still matches, and defers the multipart

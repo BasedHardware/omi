@@ -205,6 +205,11 @@ approved+=(--set-string 'recordProducerProofCoverage=pusher\,pushd')
 fails "live speaker learning needs" "${approved[@]}"
 cutover="$(render "${approved[@]}" --set speakerLearning.readback=approved \
   --set speakerLearning.handlerUrl=https://sync.example/learn --set speakerLearning.invokerServiceAccount=learn@example.com)"
+fails "serve Service requires" "${approved[@]}" --set-string sharedSecretName=
+grep -qFx '  name: prod-omi-pushd-serve' <<<"$cutover"
+test "$(grep -c 'pushd-serve: "true"' <<<"$cutover")" = 2
+grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: PUSHER_SHARED_SECRET}' <<<"$cutover"
+grep -qF '{name: PUSHER_SHARED_SECRET_REQUIRED, value: "true"}' <<<"$cutover"
 grep -qF '{name: PUSHD_MODE, value: "serve"}' <<<"$cutover"
 grep -qF '{name: PUSHD_MAX_SESSIONS, value: "140"}' <<<"$cutover"
 grep -A1 -Fx '            limits:' <<<"$cutover" | grep -Fxq '              memory: 4Gi'
