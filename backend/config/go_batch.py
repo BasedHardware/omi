@@ -147,13 +147,14 @@ def external_native_record_candidate(uid: str) -> bool:
     )
 
 
-def external_native_record_enabled(uid: str) -> bool:
-    # New native Record claims keep the percent gate: this PR changes sync upload custody only.
-    return external_native_record_candidate(uid) and external_session_cohort_contains(uid)
+def external_native_record_enabled(uid: str, *, established: bool = False) -> bool:
+    # A new native Record claim keeps the percent gate. A recording Go already owns (``established``) is
+    # stopped by the pause alone, so late audio is never held for the percent.
+    return external_native_record_candidate(uid) and external_session_cohort_contains(uid, established=established)
 
 
-def native_record_cohort_contains(uid: str) -> bool:
-    return protected_native_record_enabled(uid) or external_native_record_enabled(uid)
+def native_record_cohort_contains(uid: str, *, established: bool = False) -> bool:
+    return protected_native_record_enabled(uid) or external_native_record_enabled(uid, established=established)
 
 
 def session_log_configured() -> bool:

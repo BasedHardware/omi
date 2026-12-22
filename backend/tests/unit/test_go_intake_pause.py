@@ -182,3 +182,15 @@ def test_an_unfinished_handback_finishes_on_retry_and_serving_never_starts_one(m
         monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None, engine=engine: EnginePin(engine, 4))
         assert asyncio.run(go_session_intake.admission_pin(OWNER, store=object())) == EnginePin(engine, 4)
         finish.assert_not_called()
+
+
+def test_late_audio_on_a_go_owned_recording_is_stopped_by_the_pause_alone(monkeypatch, clock):
+    """A recording Go already owns keeps resealing at percent 0; only a new claim needs the percent."""
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
+    serving(monkeypatch, clock, percent=0.0, intake=OPEN)
+    assert go_batch.external_native_record_enabled(OWNER) is False
+    assert go_batch.external_native_record_enabled(OWNER, established=True) is True
+    assert go_batch.native_record_cohort_contains(OWNER, established=True) is True
+    serving(monkeypatch, clock, percent=0.0, intake=None)  # paused
+    assert go_batch.external_native_record_enabled(OWNER, established=True) is False
+    assert go_batch.native_record_cohort_contains(OWNER, established=True) is False

@@ -652,7 +652,7 @@ def test_serving_off_refuses_python_fallback_when_go_declines(cohort, monkeypatc
     live, store, pending = _serving_off_admission(monkeypatch, row)
     _stub_record_audio(monkeypatch, live)
     checks = iter([True, not skip])
-    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', lambda uid: next(checks))
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', lambda uid, **_: next(checks))
     skipped = go_native_record._SKIPPED.labels('caller')
     before = skipped._value.get()
     route = AsyncMock(return_value=None)
