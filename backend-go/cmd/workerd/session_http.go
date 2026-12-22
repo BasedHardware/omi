@@ -489,12 +489,12 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	periods, err := s.store.OwnerSpeech(ctx, uid)
+	periods, fresh, err := s.store.OwnerSpeech(ctx, uid)
 	if err != nil {
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return
 	}
-	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "periods": periods})
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "periods": periods, "fresh": fresh})
 }
 
 // paidRelease unparks the proved owner's held chunks once Python has saved a

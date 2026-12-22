@@ -96,8 +96,9 @@ def seconds_on(store, uid='u', period='2026-12'):
     )
 
 
-def publish(store, periods, uid='u'):
-    return go_usage.publish_owner(uid, now=NOW, client=store, usage=lambda _: periods)
+def publish(store, periods, uid='u', fresh=None):
+    reply = {'periods': periods, 'fresh': fresh or {}}
+    return go_usage.publish_owner(uid, now=NOW, client=store, usage=lambda _: reply)
 
 
 def test_a_repeated_publish_debits_nothing_more(ledger):
@@ -160,7 +161,61 @@ def test_the_edge_signs_what_was_left_before_go_work(published):
     usage = {'transcription_seconds': 12000 + published, 'go_published_seconds': published}
     allowance = subscription._monthly_allowance('u', 18000, usage, None)
     seconds, _ = go_session_intake.allowance_claim(allowance, '2026-12') or (0, '')
-    # Fully published, the edge itself sees no minutes left and signs nothing; otherwise it signs what
-    # was left before Go's work, and Go's own 6000 seconds take all of it.
-    assert seconds == (6000 if published < 6000 else 0)
+    # Published or not, the edge signs what was left before Go's work; Go's own 6000 seconds take all of it.
+    assert seconds == 6000
     assert max(0, seconds - 6000) == 0
+
+
+# A free owner whose uploads all went through Go still gets the whole 5 hours with publishing on.
+@pytest.mark.parametrize('go_spent', [0, 4500, 9000, 17000])
+def test_a_go_only_free_owner_keeps_the_full_allowance_with_publishing_on(go_spent):
+    usage = {'transcription_seconds': go_spent, 'go_published_seconds': go_spent}
+    allowance = subscription._monthly_allowance('u', 18000, usage, None)
+    seconds, _ = go_session_intake.allowance_claim(allowance, '2026-12') or (0, '')
+    assert seconds == 18000
+    assert max(0, seconds - go_spent) == 18000 - go_spent
+
+
+@pytest.fixture
+def meter(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        go_usage.fair_use,
+        'record_speech_ms',
+        lambda uid, ms, source, idempotency_key=None, raise_on_error=False: calls.append((ms, source, idempotency_key)),
+    )
+    return calls
+
+
+def test_fair_use_gets_fresh_and_backfill_once_and_only_new_work(ledger, meter):
+    assert publish(ledger, {'2026-12': 600}, fresh={'2026-12': 200}) == 600
+    assert publish(ledger, {'2026-12': 600}, fresh={'2026-12': 200}) == 0
+    assert publish(ledger, {'2026-12': 700}, fresh={'2026-12': 200}) == 100
+    assert meter == [
+        (200000, 'sync_fresh', 'go:2026-12:1:fresh'),
+        (400000, 'sync_backfill', 'go:2026-12:1:rest'),
+        (100000, 'sync_backfill', 'go:2026-12:2:rest'),
+    ]
+    assert 'pending' not in ledger.data['users/u/go_usage_cursor/2026-12']
+
+
+def test_a_crash_between_the_debit_and_the_meter_is_repaired_without_a_second_debit(ledger, meter, monkeypatch):
+    real = go_usage.fair_use.record_speech_ms
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('redis down')
+
+    monkeypatch.setattr(go_usage.fair_use, 'record_speech_ms', broken)
+    with pytest.raises(RuntimeError):
+        publish(ledger, {'2026-12': 300}, fresh={'2026-12': 300})
+    assert seconds_on(ledger) == 300 and ledger.data['users/u/go_usage_cursor/2026-12']['pending']
+    monkeypatch.setattr(
+        go_usage.fair_use, 'record_speech_ms', lambda *a, **k: meter.append((a[1], a[2], k['idempotency_key']))
+    )
+    assert publish(ledger, {'2026-12': 300}, fresh={'2026-12': 300}) == 0
+    assert meter == [(300000, 'sync_fresh', 'go:2026-12:1:fresh')] and seconds_on(ledger) == 300
+
+
+def test_past_months_are_never_put_into_the_meter(ledger, meter):
+    assert publish(ledger, {'2026-11': 100}, fresh={'2026-11': 100}) == 100
+    assert meter == []

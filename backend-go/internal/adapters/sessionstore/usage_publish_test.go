@@ -51,7 +51,7 @@ func admitWithMetadata(t *testing.T, s *Store, uid string, start, duration float
 
 func speechOf(t *testing.T, s *Store, uid string) float64 {
 	t.Helper()
-	got, err := s.OwnerSpeech(t.Context(), uid)
+	got, _, err := s.OwnerSpeech(t.Context(), uid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,5 +108,18 @@ func TestSettlingGivesBackWhatTheChunkDidNotUse(t *testing.T) {
 	admitWithMetadata(t, s, "free", 4000, 1, `{}`, edge)
 	if got := reservedSeconds(t, s, "free", month); got != 32 {
 		t.Fatalf("reserved after repeat = %v, want 32", got)
+	}
+}
+
+func TestFreshLaneSpeechIsRecordedApartAndNeverAddsToReservationSums(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"mixed": {}})
+	speech := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)}
+	admitWithMetadata(t, s, "mixed", 1000, 100, `{"fresh":true}`, funded)
+	settleNext(t, s, "mixed", speech)
+	admitWithMetadata(t, s, "mixed", 2000, 100, `{}`, funded)
+	settleNext(t, s, "mixed", speech)
+	all, fresh, err := s.OwnerSpeech(t.Context(), "mixed")
+	if err != nil || all[thisMonth()] != 60 || fresh[thisMonth()] != 30 {
+		t.Fatalf("all %v fresh %v: %v", all, fresh, err)
 	}
 }

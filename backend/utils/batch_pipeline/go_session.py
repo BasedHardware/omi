@@ -370,10 +370,12 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
 
 
 def usage(uid):
-    """``{period: seconds}`` of ordinary speech workerd settled for the owner, or None when it has no route."""
+    """``{'periods': {period: seconds}, 'fresh': {...}}`` of ordinary speech workerd settled for the owner, or None."""
     reply = _call('GET', USAGE_PATH, uid, timeout=5, token_timeout=2)
-    periods = reply.get('periods') if isinstance(reply, dict) and reply.get('version') == 1 else None
-    return periods if isinstance(periods, dict) else None
+    if not (isinstance(reply, dict) and reply.get('version') == 1 and isinstance(reply.get('periods'), dict)):
+        return None
+    fresh = reply.get('fresh')
+    return {'periods': reply['periods'], 'fresh': fresh if isinstance(fresh, dict) else {}}
 
 
 def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:

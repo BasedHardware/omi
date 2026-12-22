@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -114,7 +115,8 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
 		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
-		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false))`
+		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
+		COALESCE(c.metadata->'fresh'='true'::jsonb,false)`
 
 func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route) (bool, error) {
 	state := session.Complete
@@ -122,8 +124,8 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 		state = session.Failed
 	}
 	var sid string
-	var byok, ordinary bool
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(route, &sid, handles, &byok, &ordinary)
+	var byok, ordinary, fresh bool
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(route, &sid, handles, &byok, &ordinary, &fresh)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks
@@ -143,7 +145,7 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 			return false, writeErr
 		}
 		if ordinary && !result.Failed && result.SpeechSeconds > 0 {
-			if writeErr := recordSpeech(ctx, tx, uid, result.SpeechSeconds); writeErr != nil {
+			if writeErr := recordSpeech(ctx, tx, uid, result.SpeechSeconds, fresh); writeErr != nil {
 				return false, writeErr
 			}
 		}
@@ -169,35 +171,43 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 const byokChunk = "COALESCE(c.metadata->>'funding'='byok',false)"
 
 // recordSpeech adds the settled speech seconds of an ordinary sync chunk to the
-// month's receipt. It only grows: the usage publisher takes the difference from
-// its own cursor, so a repeated or concurrent publish never charges twice.
-func recordSpeech(ctx context.Context, tx pgx.Tx, uid string, seconds float64) error {
+// month's receipts: all of it, and the fresh (live-lane) part, because fair use
+// meters the two lanes apart. They only grow: the usage publisher takes the
+// difference from its own cursor, so a repeated or concurrent publish never
+// charges twice.
+func recordSpeech(ctx context.Context, tx pgx.Tx, uid string, seconds float64, fresh bool) error {
 	_, err := tx.Exec(ctx, `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
- SELECT $1,$3||p,p,'none',$2 FROM (SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS p) m
+ SELECT $1,k||p,p,'none',$2 FROM (SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS p) m,
+ unnest(CASE WHEN $4 THEN ARRAY[$3::text,$5::text] ELSE ARRAY[$3::text] END) AS k
  ON CONFLICT(uid,request_key) DO UPDATE SET seconds=session_audio_reservations.seconds+excluded.seconds`,
-		uid, seconds, speechKey)
+		uid, seconds, speechKey, fresh, freshKey)
 	return err
 }
 
 // OwnerSpeech is every month's ordinary platform speech seconds this engine
-// settled for the owner. Erasing the owner removes it, so it can fall.
-func (s *Store) OwnerSpeech(ctx context.Context, uid string) (map[string]float64, error) {
-	rows, err := s.pool.Query(ctx, `SELECT period,seconds FROM session_audio_reservations
- WHERE uid=$1 AND request_key LIKE $2`, uid, speechKey+"%")
+// settled for the owner, in all and in the fresh lane. Erasing the owner removes
+// it, so it can fall.
+func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh map[string]float64, err error) {
+	rows, err := s.pool.Query(ctx, `SELECT request_key,period,seconds FROM session_audio_reservations
+ WHERE uid=$1 AND (request_key LIKE $2 OR request_key LIKE $3)`, uid, speechKey+"%", freshKey+"%")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
-	out := map[string]float64{}
+	all, fresh = map[string]float64{}, map[string]float64{}
 	for rows.Next() {
-		var period string
+		var key, period string
 		var seconds float64
-		if err := rows.Scan(&period, &seconds); err != nil {
-			return nil, err
+		if err := rows.Scan(&key, &period, &seconds); err != nil {
+			return nil, nil, err
 		}
-		out[period] = seconds
+		if strings.HasPrefix(key, freshKey) {
+			fresh[period] = seconds
+		} else {
+			all[period] = seconds
+		}
 	}
-	return out, rows.Err()
+	return all, fresh, rows.Err()
 }
 
 func meterOwner(ctx context.Context, tx pgx.Tx, uid string, result session.Result) error {

@@ -90,7 +90,7 @@ func available(ctx context.Context, tx database, uid string, plan AudioPlan, aut
 	}
 	var reserved float64
 	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
- WHERE uid=$1 AND ($2 OR period=$3) AND request_key NOT LIKE $4`, uid, automatic, plan.period(), speechKey+"%").Scan(&reserved)
+ WHERE uid=$1 AND ($2 OR period=$3) AND request_key NOT LIKE $4 AND request_key NOT LIKE $5`, uid, automatic, plan.period(), speechKey+"%", freshKey+"%").Scan(&reserved)
 	return max(0, userstail.FreeSeconds-reserved), err
 }
 
@@ -102,7 +102,10 @@ const grantKey = "monthly:"
 // ordinary sync uploads in a month (not the audio Python already debits: journals,
 // cap holds and Records). They are what the usage publisher reads, and no
 // reservation sum counts them.
-const speechKey = "speech:"
+const (
+	speechKey = "speech:"
+	freshKey  = "fresh:"
+)
 
 // settleReservedSQL gives back what a settled chunk reserved above what it used:
 // a complete chunk keeps its speech seconds, a failed one nothing. It runs once
