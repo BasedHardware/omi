@@ -527,6 +527,30 @@ void main() {
       expect(launches, 0);
     });
 
+    testWidgets('opening the page checks setup with the fresh grant, never the catalog URL', (tester) async {
+      App at(String token) => _app(external: true, setupCompletedUrl: 'https://plugin.test/done$token');
+      final provider = _FakeAppProvider(at(''))..load = () async => at('?omi_token=fresh');
+      final checked = <String?>[];
+      await pumpDetail(tester, at(''), appProvider: provider, setupChecker: (url) async {
+        checked.add(url);
+        return const ApiSuccess(AppSetupStatus.completed);
+      });
+      await settle(tester);
+      expect(checked, ['https://plugin.test/done?omi_token=fresh']);
+    });
+
+    testWidgets('setup is still checked when details fail to load', (tester) async {
+      final app = _app(external: true, setupCompletedUrl: 'https://plugin.test/done');
+      final provider = _FakeAppProvider(app)..load = () async => null;
+      final checked = <String?>[];
+      await pumpDetail(tester, app, appProvider: provider, setupChecker: (url) async {
+        checked.add(url);
+        return const ApiSuccess(AppSetupStatus.pending);
+      });
+      await settle(tester);
+      expect(checked, ['https://plugin.test/done']);
+    });
+
     testWidgets('a fresh setup grant adopts delayed completion and enables only once', (tester) async {
       App connectedApp(int grant) => _app(
             external: true,
