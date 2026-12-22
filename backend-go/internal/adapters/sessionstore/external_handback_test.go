@@ -328,9 +328,18 @@ func TestExternalOwnerRoundTripAdmitsOneEngineAtEveryStep(t *testing.T) {
 	if epoch, err := f.Enroll(t.Context(), externalUID, f.upload); err != nil || epoch != 1 {
 		t.Fatalf("enrolled owner at percent 0: %d %v", epoch, err)
 	}
-	// An operator parks it. Go no longer admits; only the drain advances.
-	if done, err := f.Handback(t.Context(), externalUID, 1); err != nil || !done {
-		t.Fatalf("drain: %t %v", done, err)
+	// An operator parks it. Go no longer admits; only the drain advances. Receipts from the old
+	// epoch are copied to the ledger on the way and stay there after the first move back to Go.
+	f.receipts(t, 2)
+	done := false
+	for i := 0; i < 4 && !done; i++ {
+		var err error
+		if done, err = f.Handback(t.Context(), externalUID, 1); err != nil {
+			t.Fatalf("drain: %v", err)
+		}
+	}
+	if !done || !f.db.Exists(t, f.ledger+fmt.Sprintf("%064x", 1)) {
+		t.Fatalf("drain incomplete or receipt not copied: %t", done)
 	}
 	owner := f.get(t, f.owner)
 	if owner["batch_engine"] != "python" || owner["batch_engine_epoch"] != int64(2) || owner[externalFlag] != nil {
@@ -348,6 +357,9 @@ func TestExternalOwnerRoundTripAdmitsOneEngineAtEveryStep(t *testing.T) {
 	f.intake(t, true)
 	if epoch, err := f.Enroll(t.Context(), externalUID, f.upload); err != nil || epoch != 3 || engine() != "to_go" {
 		t.Fatalf("re-entry at 100 with intake open: %d %v %v", epoch, err, engine())
+	}
+	if !f.db.Exists(t, f.ledger+fmt.Sprintf("%064x", 1)) {
+		t.Fatal("old receipts were lost by the first move back to Go")
 	}
 	// The old epoch can no longer be handed back.
 	if _, err := f.Handback(t.Context(), externalUID, 1); !errors.Is(err, queue.ErrState) {

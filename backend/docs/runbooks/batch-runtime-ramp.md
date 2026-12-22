@@ -166,14 +166,35 @@ for `apid` and `backend-listen`) at the `ro-prod` tier; it must print `SERVING_H
 from the serving revisions' image digests, never from a build or the spec.
 
 Owner pin check, after the last old revision has stopped and before opening (`ro-prod`,
-aggregate counts only, no owner id): `python -m scripts.go_owner_pin_counts` from `backend/`.
-It prints the count of `batch_pipeline_prod_owners` by `batch_engine` (`python`, `to_go`,
-`go`, `to_python`) and exits 1 if any owner is `to_python`. `to_python` means a handback an
-old revision or an operator started and nobody finished. Opening needs it to be zero, or
-each owner explained on the issue. Serving finishes such a handback on the owner's next
-retry (never starts one), so wait a few retry cycles and re-count before explaining any. The count is a check, not a
-deploy precondition: the new code finishes a started handback whatever the count is. At
-2026-12-22 about 21:12Z (ro-prod; re-read it yourself) it read python 1491, to_go 1782, go 0, to_python 477 (all external).
+aggregates only, no owner id): `python -m scripts.go_owner_pin_counts` from `backend/`. It
+prints the count of `batch_pipeline_prod_owners` by `batch_engine` (`python`, `to_go`, `go`,
+`to_python`) and the age of each `to_python` owner's last write in buckets, with how many hold
+a receipt cursor. It never fails on `to_python`: a parked owner whose phone never returns is
+harmless and finishes on its next retry, and serving never starts a handback. What must not
+exist is an owner that retries and cannot finish. No counter carries an owner id, so the honest
+signal is a trend over the last hour, read from Cloud Monitoring PromQL at `ro-prod` after the
+last old revision stops: `omi_batch_rollout_failures_total{reason="custody_conflict"}` and
+`{reason="handback_error"}`, `omi_batch_pipeline_go_handback_total{outcome="complete"}` against
+`{outcome="pending"}`, and `omi_sync_upload_responses_total` for the branches `go_epoch_draining`,
+`go_receipt_page`, `go_handback_unavailable` and `go_pin_changed`. Open when `handback_error` is
+near zero, `custody_conflict` is flat at the level of owners already explained on the issue (a
+conflict repeats at about one per retry, so a flat rate is a few owners, not many), and `complete`
+is above zero or `pending` is falling. A rising `custody_conflict`, any steady `handback_error`,
+or `pending` with no `complete` is an owner that retries and cannot finish: stop and explain it.
+At about 21:16Z on 2026-12-22 (old revisions still serving) the count read python 1491, to_go
+1782, go 0, to_python 477 (all external); ages <1h 58, 1-6h 78, 6-24h 97, 1-3d 129, >3d 115, 53
+with a cursor. Over the day `custody_conflict` was flat near 29 an hour, `handback_error` 97 to
+250 an hour since 14Z, `complete` 27 to 40 an hour, `go_epoch_draining` 3,400 to 5,000 an hour.
+
+Before the deploy, read `GO_BATCH_RECORD_WAL_ROUTE` from each serving revision of every service that
+serves uploads (Cloud Run `backend`, `backend-integration`, `backend-sync` by `status.traffic`
+revision, and the GKE `backend-listen` deployment and its config map). An old revision with the
+flag off lets coalescing accept an upload behind a Go pin (the Dec 17 and 21 custody conflicts).
+At about 21:20Z on 2026-12-22 the three Cloud Run revisions (`...-pae4bd8e-70892`, `-71072` and
+`-71055`, 100% each) had it `on` and `GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED=true`;
+`prod-omi-backend-listen` had neither in its spec or config map, so the route is off there.
+The new code checks the pin whatever the flag says. Roll every flag-off service before the others
+or confirm it serves no sync upload routes.
 
 To open or pause use `backend/scripts/go_batch_intake.py` (prod-operator tier,
 dry run by default, compare-and-set on the current document, prints before and
