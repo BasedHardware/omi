@@ -12,20 +12,29 @@ audio becomes their voice profile.
   the start with a sound meter, voice-sample progress, Continue (after 15 words)
   and Skip. Hosts supply only the frame and their analytics names.
 - First run: `FirstMemoryStep` (`app/lib/pages/onboarding/first_memory/`) puts
-  it in the Pocket onboarding card when an Omi is connected as the step opens; without one,
-  first run goes past it to the survey (it never asks to pair a second time).
+  it in the Pocket onboarding card. It listens through the connected Omi; with no Omi it listens
+  through the phone microphone when the capture layer says the phone may record
+  (`CaptureProvider.canStartPhoneMic`: not behind the kill switch, a call or another owner).
+  The microphone is asked for only after the reader taps Allow, with the reason shown, and Skip
+  always works. When the phone may not record either, first run goes past the step to the survey
+  (it never asks to pair a second time).
 - Home's "Teach Omi your voice" card and Settings > Voice Profile open
   `VoiceProfilePage` (`app/lib/pages/voice_profile/voice_profile_page.dart`)
   through `openVoiceProfile`. The card shows only with a connected Omi and no
   profile (`HomeProvider.hasSpeakerProfile`).
 - Capture: `PipelineActivationCapture`
   (`app/lib/pages/voice_profile/activation_capture.dart`) records through the connected Omi using the app's own capture
-  pipeline (live transport; Transcribe Later is suspended while it runs).
+  pipeline (live transport; Transcribe Later is suspended while it runs). With `phone: true`
+  (first run, no Omi) it starts the phone microphone through `CaptureProvider.startPhoneMic`; the
+  phone's audio stays inside capture, so no voice sample is taught from it (Home's "Teach Omi
+  your voice" card offers that once an Omi is connected).
 
 ## What Continue does
 
 - The recording is closed with `forceProcessingCurrentConversation`, so the
-  conversation is summarized now and lands on Home. Continue does not wait for it.
+  conversation is summarized now and lands on Home. Continue does not wait for it. A phone
+  recording is closed by the one Finish instead (`finishCaptureWithOutcome`, ux-contract 17.7),
+  which stops the phone and seals its audio.
 - The dictation's PCM (phone mic, or the Omi's opus packets decoded) is uploaded
   to `POST /v3/upload-audio` in the background when it has at least 6 seconds of
   audio and 10 words. Only a 200 sets `hasSpeakerProfile` and fires
@@ -35,7 +44,9 @@ audio becomes their voice profile.
   (`standalone: true`) always records one and replaces the profile, then
   restores Transcribe Later if it suspended it and reconnects live capture
   (`onRecordProfileSettingChanged`) once the upload succeeds.
-- Skip, back and leaving the screen cancel the recording without a conversation.
+- Skip, back and leaving the screen cancel the recording without a conversation. On the phone
+  they send the same Finish (the audio is already being captured and is never dropped), so
+  nothing is left recording behind the next screen.
 - The standalone page never stops, pauses or absorbs a recording the reader
   already has running (it may be a meeting): any phone recording, or an Omi
   conversation with words, photos or an open server conversation
@@ -58,7 +69,7 @@ audio becomes their voice profile.
 From `app/`:
 
 ```sh
-flutter test test/widgets/teach_voice_view_test.dart test/widgets/voice_profile_running_recording_test.dart test/widgets/onboarding_header_spacing_test.dart
+flutter test test/widgets/teach_voice_view_test.dart test/widgets/voice_profile_running_recording_test.dart test/widgets/onboarding_header_spacing_test.dart test/widgets/onboarding_phone_first_memory_test.dart
 ```
 
 Visual audit: `onboarding-first-memory`, `onboarding-first-memory-phone`,
