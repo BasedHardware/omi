@@ -164,3 +164,21 @@ def test_a_quiet_instance_refreshes_once_instead_of_reporting_paused(monkeypatch
     clock[0] += rp.GO_INTAKE_FAIL_CLOSED_SECONDS + 500
     asyncio.run(rp.warm_go_intake())
     assert go_batch.external_intake_open() is False
+
+
+@pytest.mark.parametrize('percent', [0.0, 100.0])
+def test_an_unfinished_handback_finishes_on_retry_and_serving_never_starts_one(monkeypatch, clock, percent):
+    """Rollout overlap: an old revision parked an owner. The new code only finishes that, at any percent."""
+    serving(monkeypatch, clock, percent=percent, intake=OPEN)
+    finish = MagicMock(return_value=EnginePin('python', 5))
+    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
+    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('to_python', 4))
+    assert asyncio.run(go_session_intake.admission_pin(OWNER, store=object())) == EnginePin('python', 5)
+    finish.assert_called_once()
+    assert finish.call_args.args[2] == 4
+    for engine in ('to_go', 'go'):
+        finish.reset_mock()
+        monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None, engine=engine: EnginePin(engine, 4))
+        assert asyncio.run(go_session_intake.admission_pin(OWNER, store=object())) == EnginePin(engine, 4)
+        finish.assert_not_called()

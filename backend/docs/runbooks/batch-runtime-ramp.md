@@ -165,6 +165,16 @@ each service itself with `backend/scripts/serving_has.py <sha> <service>` (add `
 for `apid` and `backend-listen`) at the `ro-prod` tier; it must print `SERVING_HAS yes`
 from the serving revisions' image digests, never from a build or the spec.
 
+Owner pin check, after the last old revision has stopped and before opening (`ro-prod`,
+aggregate counts only, no owner id): `python -m scripts.go_owner_pin_counts` from `backend/`.
+It prints the count of `batch_pipeline_prod_owners` by `batch_engine` (`python`, `to_go`,
+`go`, `to_python`) and exits 1 if any owner is `to_python`. `to_python` means a handback an
+old revision or an operator started and nobody finished. Opening needs it to be zero, or
+each owner explained on the issue. Serving finishes such a handback on the owner's next
+retry (never starts one), so wait a few retry cycles and re-count before explaining any. The count is a check, not a
+deploy precondition: the new code finishes a started handback whatever the count is. At
+2026-12-22 about 21:12Z (ro-prod; re-read it yourself) it read python 1491, to_go 1782, go 0, to_python 477 (all external).
+
 To open or pause use `backend/scripts/go_batch_intake.py` (prod-operator tier,
 dry run by default, compare-and-set on the current document, prints before and
 after). Opening requires `--confirmed-revisions` with a proven source SHA for each
