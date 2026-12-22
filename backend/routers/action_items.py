@@ -77,6 +77,15 @@ router = APIRouter()
 
 logger = logging.getLogger(__name__)
 
+
+def _index_saved_tasks(uid: str, items: list[dict]) -> None:
+    """The tasks are already saved, so a refused index write must not fail the request (SCA-6490)."""
+    try:
+        upsert_action_item_vectors_batch(uid, items)
+    except Exception:
+        logger.exception('task index write failed uid=%s count=%d (tasks saved, vectors missing)', uid, len(items))
+
+
 # Import-compatible aliases; canonical ownership lives in models.action_item.
 CreateActionItemRequest = ActionItemCreateRequest
 UpdateActionItemRequest = ActionItemUpdateRequest
@@ -316,7 +325,7 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
     updated_ids = set(result.updated_ids)
     desc_updates = [u for u in updates if u['id'] in updated_ids and 'description' in u['data']]
     if desc_updates:
-        upsert_action_item_vectors_batch(
+        _index_saved_tasks(
             uid,
             [{'action_item_id': u['id'], 'description': u['data']['description']} for u in desc_updates],
         )
@@ -1057,7 +1066,7 @@ def create_action_items_batch(
                     deleted=bool(item.get('deleted')),
                 )
 
-    upsert_action_item_vectors_batch(
+    _index_saved_tasks(
         uid,
         [
             {'action_item_id': aid, 'description': data['description']}

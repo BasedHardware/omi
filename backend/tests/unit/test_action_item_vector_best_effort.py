@@ -107,10 +107,15 @@ def account_gate_held(monkeypatch):
     monkeypatch.setattr(vector_db, 'external_write_fence', refuse)
 
 
-def test_index_writes_cannot_fail_their_caller_while_the_gate_is_held(account_gate_held):
+def test_index_writes_cannot_fail_a_request_while_the_gate_is_held(account_gate_held):
     assert vector_db.upsert_action_item_vector('uid-1', 'task-1', 'Ship the fix') is None
-    assert vector_db.upsert_action_item_vectors_batch('uid-1', [{'action_item_id': 'a', 'description': 'd'}]) == 0
+    action_items_router._index_saved_tasks('uid-1', [{'action_item_id': 'a', 'description': 'd'}])
     vector_db.index.upsert.assert_not_called()
+
+
+def test_a_refused_batch_still_reaches_background_processing_so_it_retries(account_gate_held):
+    with pytest.raises(DestructiveOperationInProgress):
+        vector_db.upsert_action_item_vectors_batch('uid-1', [{'action_item_id': 'a', 'description': 'd'}])
 
 
 def test_create_that_commits_during_a_fence_succeeds_with_exactly_one_item(account_gate_held, monkeypatch):

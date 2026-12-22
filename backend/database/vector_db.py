@@ -131,28 +131,24 @@ def _account_external_data_write(func: Callable[..., R]) -> Callable[..., R]:
     return wrapped
 
 
-def _post_commit_index_write(failed: Callable[[], Any]) -> Callable[[Callable[..., R]], Callable[..., R]]:
+def _post_commit_index_write(func: Callable[..., R]) -> Callable[..., R | None]:
     """A fenced index write whose caller has already committed the record (SCA-6490).
 
     Nothing may reach the caller, the fence's own refusal included: a 500 after the
     commit makes the client create the record again. On failure the vector is missing
-    until the record is next indexed, and ``failed()`` is returned.
+    until the record is next indexed, and None is returned.
     """
+    fenced = _account_external_data_write(func)
 
-    def decorate(func: Callable[..., R]) -> Callable[..., R]:
-        fenced = _account_external_data_write(func)
+    @wraps(func)
+    def wrapped(account: Any, *args: Any, **kwargs: Any) -> R | None:
+        try:
+            return fenced(account, *args, **kwargs)
+        except Exception:
+            logger.exception('%s failed uid=%s (record saved, vector missing)', func.__name__, account)
+            return None
 
-        @wraps(func)
-        def wrapped(account: Any, *args: Any, **kwargs: Any) -> R:
-            try:
-                return fenced(account, *args, **kwargs)
-            except Exception:
-                logger.exception('%s failed uid=%s (record saved, vector missing)', func.__name__, account)
-                return failed()
-
-        return wrapped
-
-    return decorate
+    return wrapped
 
 
 # ---------------------------------------------------------------------------
@@ -1136,7 +1132,7 @@ ACTION_ITEMS_NAMESPACE = "ns4"
 
 
 @_off_when_pinecone_disabled(_none)
-@_post_commit_index_write(_none)
+@_post_commit_index_write
 def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -> List[float] | None:
     """Index one action item for semantic search."""
     if index is None:
@@ -1161,8 +1157,12 @@ def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -
 
 
 @_off_when_pinecone_disabled(_zero)
-@_post_commit_index_write(_zero)
+@_account_external_data_write
 def upsert_action_item_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
+    """Index a batch of action items. An embedding or index failure returns 0.
+
+    The fence's refusal is raised: conversation processing must fail and retry, or the
+    vectors would be lost. A request whose tasks are saved catches it instead."""
     if index is None:
         logger.warning('Pinecone index not initialized, skipping action item vector batch upsert')
         return 0
@@ -1170,27 +1170,34 @@ def upsert_action_item_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> i
     if not items:
         return 0
 
-    descriptions: List[str] = [item['description'] for item in items]
-    vectors: List[List[float]] = embeddings.embed_documents(descriptions)
+    try:
+        descriptions: List[str] = [item['description'] for item in items]
+        vectors: List[List[float]] = embeddings.embed_documents(descriptions)
 
-    now_ts = int(datetime.now(timezone.utc).timestamp())
-    payload: List[VectorRecordDoc] = [
-        {
-            "id": f"{uid}-ai-{item['action_item_id']}",
-            "values": vectors[i],
-            "metadata": {
-                "uid": uid,
-                "action_item_id": item['action_item_id'],
-                "created_at": now_ts,
-            },
-        }
-        for i, item in enumerate(items)
-    ]
-    res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(
-        vectors=payload, namespace=ACTION_ITEMS_NAMESPACE
-    )
-    logger.info(f'upsert_action_item_vectors_batch count={len(payload)} {res}')
-    return len(payload)
+        now_ts = int(datetime.now(timezone.utc).timestamp())
+        payload: List[VectorRecordDoc] = [
+            {
+                "id": f"{uid}-ai-{item['action_item_id']}",
+                "values": vectors[i],
+                "metadata": {
+                    "uid": uid,
+                    "action_item_id": item['action_item_id'],
+                    "created_at": now_ts,
+                },
+            }
+            for i, item in enumerate(items)
+        ]
+        res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(
+            vectors=payload, namespace=ACTION_ITEMS_NAMESPACE
+        )
+        logger.info(f'upsert_action_item_vectors_batch count={len(payload)} {res}')
+        return len(payload)
+    except Exception as e:
+        logger.exception(
+            f'upsert_action_item_vectors_batch failed uid={uid} count={len(items)} '
+            f'(tasks saved, vectors missing): {e}'
+        )
+        return 0
 
 
 # Embedding input for action-item similarity is scraped/untrusted text. The
