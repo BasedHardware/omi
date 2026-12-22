@@ -30,7 +30,11 @@ that call changes before #29702 merges.
    row, pin, epoch or cursor since the dry run is refused.
 4. Require `committed`. On `uncertain_commit`, trust `row_after`, then run the
    dry run again. Never reuse or remove the undo file.
-5. The next drain (about two minutes) or phone retry finishes the handback.
+5. The next drain (about two minutes) or phone retry resumes the handback. One
+   attempt copies at most two pages of 100 receipts, and an empty page ends it.
+   Once Go's receipt is on the repaired row, the drain answers from that row and
+   no longer advances the handback. Any later page then waits for the owner to
+   send an upload that is not in the ledger yet. No timer does it.
    Repeat the dry run until it settles:
 
    | Dry run says | Meaning |
