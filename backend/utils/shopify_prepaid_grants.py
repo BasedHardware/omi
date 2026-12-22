@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import httpx
+import stripe
 
 from config import shopify_prepaid_grant as grant_config
 from database import action_items as action_items_db
@@ -23,6 +24,7 @@ from database import shopify_prepaid_grants as grants_db
 from database.auth import get_user_from_uid
 from database.redis_db import set_credits_invalidation_signal
 from models.users import PlanType
+from utils import prepaid_trial, subscription_mutation
 from utils.email.lifecycle import LIFECYCLE_FROM_ADDRESS, RESEND_API_URL
 from utils.log_sanitizer import sanitize
 from utils.subscription import get_plan_display_name
@@ -339,6 +341,35 @@ def _claimable_in_mode(grant: dict, mode_value: str) -> bool:
     return grant.get('sku') in grant_config.eligible_skus(mode_value) and not grant.get('shadow')
 
 
+def _protect_grant(uid: str, grant_id: str) -> None:
+    # Only replay the trial captured in the winning transaction, never discover a new target on retry.
+    try:
+        grant = grants_db.get_grant(grant_id) or {}
+        if (
+            grant.get('claimed_by_uid') == uid
+            and grant.get('status') == grant_config.STATUS_CLAIMED
+            and grant.get('overlapping_trial')
+            and grant['ends_at'] > datetime.now(timezone.utc)
+        ):
+            prepaid_trial.stop_renewal(uid, grant['overlapping_trial'], grant_id)
+    except Exception as error:
+        logger.error('prepaid_trial_recovery uid=%s receipt=%s error=%s', uid, grant_id, type(error).__name__)
+
+
+def _claim(uid: str, grant_id: str, grant: dict, method: str) -> tuple[str, Optional[int]]:
+    try:
+        with prepaid_trial.claim_lock(uid):
+            trial = prepaid_trial.find(uid) if grant.get('status') == grant_config.STATUS_UNCLAIMED else None
+            result = grants_db.claim_grant(grant_id, uid, method=method, trial=trial)
+            if result[0] in (grants_db.CLAIMED, grants_db.ALREADY_MINE) and prepaid_trial.enabled(uid):
+                _protect_grant(uid, grant_id)
+            return result
+    except prepaid_trial.PlanConflict:
+        return grants_db.HAS_PLAN, None
+    except (subscription_mutation.Unavailable, stripe.StripeError) as error:
+        raise ClaimError(503, 'try_again') from error
+
+
 def claim_with_token(uid: str, raw_token: str) -> dict:
     """1-tap claim. Same reader retrying gets the first result; anyone else gets a reason code."""
     mode_value = grant_config.mode()
@@ -347,7 +378,7 @@ def claim_with_token(uid: str, raw_token: str) -> dict:
         raise ClaimError(400, INVALID_TOKEN)
     grant_id, grant = found
     days = int(grant.get('days') or 30)
-    outcome, ends_at = grants_db.claim_grant(grant_id, uid, method='token')
+    outcome, ends_at = _claim(uid, grant_id, grant, 'token')
     if outcome == grants_db.CLAIMED:
         logger.info('shopify grant claimed grant=%s uid=%s method=token', grant_id, uid)
         after_claim(uid)
@@ -379,7 +410,7 @@ def _created_key(row: tuple[str, dict]) -> float:
 def auto_claim_for_user(uid: str) -> bool:
     """Claim the oldest unclaimed grant whose order email is this user's verified email.
 
-    The caller has already seen that the user has no paid plan; the claim transaction checks again.
+    The claim transaction checks live access, including any verified trial exception.
     Returns True only when a grant was claimed. Shadow mode logs matches and claims nothing.
     """
     mode_value = grant_config.mode()
@@ -388,19 +419,26 @@ def auto_claim_for_user(uid: str) -> bool:
     email_hash = grant_config.email_hash(_verified_email(uid))
     if not email_hash:
         return False
-    rows = [
-        row
-        for row in grants_db.grants_for_email_hash(email_hash)
-        if row[1].get('status') == grant_config.STATUS_UNCLAIMED
-    ]
+    rows = grants_db.grants_for_email_hash(email_hash)
+    if grant_config.is_live(mode_value) and prepaid_trial.enabled(uid):
+        for grant_id, grant in rows:
+            if (
+                grant.get('status') == grant_config.STATUS_CLAIMED
+                and grant.get('claimed_by_uid') == uid
+                and grant.get('overlapping_trial')
+                and grant['overlapping_trial']['trial_end'] > datetime.now(timezone.utc).timestamp()
+                and _claimable_in_mode(grant, mode_value)
+            ):
+                _protect_grant(uid, grant_id)
+    rows = [row for row in rows if row[1].get('status') == grant_config.STATUS_UNCLAIMED]
     if mode_value == 'shadow':
         for grant_id, grant in rows:
             logger.info(
                 'shopify grant shadow auto-match uid=%s grant_id=%s order_id=%s', uid, grant_id, grant.get('order_id')
             )
         return False
-    for grant_id, _ in sorted((row for row in rows if _claimable_in_mode(row[1], mode_value)), key=_created_key):
-        outcome, _ = grants_db.claim_grant(grant_id, uid, method='auto_email')
+    for grant_id, grant in sorted((row for row in rows if _claimable_in_mode(row[1], mode_value)), key=_created_key):
+        outcome, _ = _claim(uid, grant_id, grant, 'auto_email')
         if outcome == grants_db.CLAIMED:
             logger.info('shopify grant claimed grant=%s uid=%s method=auto_email', grant_id, uid)
             return True

@@ -36,6 +36,7 @@ COHORT_ENVS = {
     'transcription-final-pass': lambda: os.getenv('TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST', ''),
     'android-play-billing': lambda: '',
     'prepaid-code-redeem': lambda: '',
+    'prepaid-trial-overlap': lambda: '',
     'messaging-telegram': lambda: os.getenv('OMI_MESSAGING_CHANNELS_UIDS', ''),
     'messaging-imessage': lambda: os.getenv('OMI_MESSAGING_CHANNELS_UIDS', ''),
 }
