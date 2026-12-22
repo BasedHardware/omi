@@ -74,9 +74,7 @@ async def test_the_upload_is_transcribed_once_whether_or_not_go_has_it(runtime, 
 
     row = client.collection('users').document(uid).collection(tool.LEDGER).document(CONTENT)
     if go_state != 'absent':
-        if go_state == 'cancelled':
-            with pytest.raises(ValueError):  # this pass finishes the handback, the next one reads its receipt
-                await drain()
+        # The pass that finishes the handback also closes the group, for a cancelled upload too.
         assert await drain() and not await drain()
         group = client.collection(store.namespace + '_coalesce_groups').document(group_id).get().to_dict()
         assert group['state'] == 'done' and group['quota_released']
