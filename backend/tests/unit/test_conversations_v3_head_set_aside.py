@@ -1295,3 +1295,37 @@ def test_derived_budget_group_is_bounded_complete_and_never_renews_a_live_peer(f
     assert 'a' not in held.get(LIST, [])
     assert store.backoff_state('u')[0] is not None
     assert held.get(store.SIZE_QUARANTINE_AT_FIELD, {}) == before
+
+
+def test_size_rejection_cannot_borrow_a_derived_budget_run_or_hold_a_group(frozen, budget_group):
+    held = frozen.rows[LEASE]
+    park(times=PASSES - 1)
+    ripen(held)
+    for attempt in range(PASSES):
+        if attempt == PASSES - 1:
+            ripen(held)
+        assert store.record_blocked('u', 'token', 'document_too_large', size_head='a')
+        assert held[RUN]['passes'] == attempt + 1
+        assert held[RUN]['reason'] == 'document_too_large'
+        assert not held.get(LIST)
+    assert all(frozen.rows[C + rid]['v3_pending'] for rid in 'ab')
+
+
+def test_size_failure_does_not_release_a_derived_budget_group(frozen, budget_group):
+    held = frozen.rows[LEASE]
+    run_out(held)
+    assert held[WHY] == dict.fromkeys('ab', BUDGET)
+    assert store.record_blocked('u', 'token', 'document_too_large', pulled=('a', 'b'))
+    assert held[LIST] == ['a', 'b']
+    assert held[WHY] == dict.fromkeys('ab', BUDGET)
+
+
+@pytest.mark.parametrize('member', ['a', 'b'])
+def test_derived_budget_cannot_take_over_a_size_hold(frozen, budget_group, member):
+    held = frozen.rows[LEASE]
+    held.update({**hold(member, ago=timedelta(hours=2)), WHY: {member: 'document_too_large'}})
+    before = dict(held[store.SIZE_QUARANTINE_AT_FIELD])
+    run_out(held)
+    assert held[LIST] == [member]
+    assert held[WHY] == {member: 'document_too_large'}
+    assert held[store.SIZE_QUARANTINE_AT_FIELD] == before

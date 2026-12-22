@@ -500,7 +500,7 @@ HEAD_BUDGET_REASONS = frozenset({'v3_derived_budget', 'v3_source_closure_budget'
 # ... and a planned id that holds a deletion tombstone (#27655), when the commit can name the one pending recording
 # that alone feeds that new window (_deleted_head). The same run, time check and loader fence apply: a recording
 # of the head's time is never planned without it, so a copy of the deleted speech cannot take another id.
-HEAD_SET_ASIDE_REASONS = HEAD_BUDGET_REASONS | {'target_deleted'}
+HEAD_SET_ASIDE_REASONS = HEAD_BUDGET_REASONS | {'target_deleted', 'document_too_large'}
 HEAD_SET_ASIDE_PASSES = 5
 HEAD_SET_ASIDE_SPAN = timedelta(minutes=75)
 # Heads take at most half the shared list, so they never starve an all-or-nothing size closure, and stay under
@@ -568,30 +568,25 @@ def freeze_size_held(row):
     return owed
 
 
-def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=None, pulled=(), firestore_client=None):
+def record_blocked(
+    uid, token, reason, *, on_open=False, quarantine=(), head=None, size_head=None, pulled=(), firestore_client=None
+):
     """Deterministic conflicts back off per owner instead of retrying through the shared queue.
 
     Fenced by the builder token: a stale pass must not park an owner after a successor committed.
-    ``quarantine`` names the pending recordings a one-seed pass's rejected commit pinned to its seed: they
-    are set aside at once (all or nothing, up to SIZE_QUARANTINE_MAX), so a later seed sharing them is never
-    seeded into the same rejection. The early attempt is re-armed so the next seed runs on the following
-    wake. Held ids no longer pending (landed, deleted or repaired) are pruned first. A list too full for the
-    closure parks with the usual backoff and reports it.
+    Direct size quarantines apply at once, all or nothing. Prune settled holds before enforcing
+    SIZE_QUARANTINE_MAX. Adding a hold re-arms the early attempt for the next seed.
 
-    ``head`` names the pending recording a closure-budget park is pinned on (service._load_live_batch). Once its
-    run is long enough it is set aside when isolated or, for a derived budget, with its complete group
-    of stable contained peers. A lapsed hold for the same reason can be renewed on that attempt. A
-    run, or a lapsed hold, from before the recording last became pending proves nothing about it now: it starts
-    over. Never for an owner on the locked-closure allowlist: its budget is larger while the day's allowance
-    lasts, so an overflow after the allowance is spent is not the head's. A ``target_deleted`` park names its
-    head in the commit (_deleted_head) and follows the same run, whatever the owner's allowance. Completed
-    overlapping peers can be held with that head as one group.
-
-    ``pulled`` names the held heads the overflowing load pulled back in (Conflict.pulled). Their hold ends
-    here, counted as ``pulled_back``, and they are not set aside again (PULLED_BACK).
+    A closure-budget head is eligible after five parks over 75 minutes, outside the locked-closure allowance.
+    Only a derived budget can also hold a stable group contained within the head's time.
+    A deleted target can hold a group of completed overlapping peers.
+    Only a proven oversize dependency (``size_head``) can start a size run, never a bare size error.
+    Holds pulled back into another failing closure end here (PULLED_BACK).
     """
     client = firestore_client or get_firestore_client()
     ref = leases.lease_ref(client, uid, 'builder')
+    if reason == 'document_too_large':
+        head = size_head if not (on_open or quarantine) else None
     heading = head is not None and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
     heading = heading and not (reason in HEAD_BUDGET_REASONS and locked_closure_owner(uid))
     # Pruning only runs while live seeding skips held ids (the switch and bounded pending on): otherwise
@@ -602,7 +597,12 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
     revisions = {} if reason == 'v3_derived_budget' else None
-    verdict, pended, peers = _head_check(client, uid, head, revisions=revisions) if due else (None, None, ())
+    if due:
+        verdict, pended, peers = _head_check(
+            client, uid, head, strict=reason == 'document_too_large', revisions=revisions
+        )
+    else:
+        verdict, pended, peers = None, None, ()
 
     @firestore.transactional
     def park(tx):
@@ -645,9 +645,8 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
         outcome, added = None, [rid for rid in dict.fromkeys(quarantine) if rid not in held]
         # Heads this park's load pulled back in (held then, perhaps lapsed since): released, and kept on the list
         # as not to be set aside again.
-        back = [
-            rid for rid in (*held, *lapsed) if pulling and rid in pulled and reasons.get(rid) in HEAD_SET_ASIDE_REASONS
-        ]
+        release = {'document_too_large'} if reason == 'document_too_large' else HEAD_SET_ASIDE_REASONS
+        back = [rid for rid in (*held, *lapsed) if pulling and rid in pulled and reasons.get(rid) in release]
         for rid in back:
             stamps[rid] = now
             reasons[rid] = PULLED_BACK
@@ -708,7 +707,7 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
                     for rid in listed
                     if (heading and rid in added) or (rid in reasons and rid not in added)
                 }
-        if added and reason == 'document_too_large':
+        if added and quarantine and reason == 'document_too_large':
             from database.processing_attention import record_size_quarantine
 
             record_size_quarantine(tx, ref.parent.parent, added, now)
@@ -717,11 +716,9 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
 
     result = run_preloaded_transaction_with_contention_retry(client, park)
     if isinstance(result, str):
-        # By reason, for both kinds, one count per park: what was set aside, parks whose list had no room, heads
-        # left parked because another pending recording meets their time (overlap), heads whose time could not
-        # be checked (unproven: still recording, unreadable, too many pending recordings around, a failed read),
-        # and holds a later load ended by pulling the head back in (pulled_back).
-        metrics.safe_metric(lambda: metrics.SET_ASIDE.labels(reason, result).inc())
+        # Count indirect holds separately. Only direct size quarantine proves the recording itself is full.
+        kind = 'oversize_dependency' if reason == 'document_too_large' and (heading or pulling) else reason
+        metrics.safe_metric(lambda: metrics.SET_ASIDE.labels(kind, result).inc())
     if result in ('set_aside', 'full'):
         # The builder stops retrying these obligations and carries on with the rest: a degraded mode, and it
         # outlives the park (a later commit clears the park, not the set-aside). A full list is exhausted: the
@@ -733,11 +730,10 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
             component='conversations_v3',
             from_mode='pending_retry',
             to_mode='head_set_aside' if heading else 'size_quarantine',
-            reason=(
-                ('deleted_target' if reason == 'target_deleted' else 'closure_budget')
-                if heading
-                else 'document_size_limit'
-            ),
+            reason={
+                'target_deleted': 'deleted_target',
+                'document_too_large': 'document_size_limit',
+            }.get(reason, 'closure_budget'),
             outcome='degraded' if result == 'set_aside' else 'exhausted',
             log=logger,
         )
@@ -813,7 +809,7 @@ def _stable_budget_member(row, revision, cutoff):
     )
 
 
-def _head_check(client, uid, head, *, revisions=None):
+def _head_check(client, uid, head, *, strict=False, revisions=None):
     """Return the verdict, pending timestamp and ids of completed overlapping peers.
 
     Deleted targets take completed overlaps. For a derived budget fill revisions only for a complete,
@@ -824,7 +820,9 @@ def _head_check(client, uid, head, *, revisions=None):
         coll = user_conversations(client, uid)
         snapshot = coll.document(head).get()
         pended = (snapshot.to_dict() or {}).get('v3_pending_since') if snapshot.exists else None
-        source = recording_input(uid, snapshot)
+        source = recording_input(uid, snapshot, skip_terminal=strict)
+        if strict and not (source and source.get('v3_pending') and isinstance(pended, datetime)):
+            return 'unproven', pended, ()
         span = _speech_span(source)
         if span is None or span[1] == FOREVER:
             return 'unproven', pended, ()
@@ -845,6 +843,8 @@ def _head_check(client, uid, head, *, revisions=None):
                 continue
             peer = recording_input(uid, doc, skip_terminal=True)
             other = _speech_span(peer)
+            if strict and other is None:
+                return 'unproven', pended, ()
             if other is None and not terminal_recording(doc.to_dict() or {}):
                 complete = False
             # A terminal or unreadable peer is never placed; one that becomes readable is checked when loaded.

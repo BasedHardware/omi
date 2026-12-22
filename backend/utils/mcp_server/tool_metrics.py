@@ -93,7 +93,7 @@ MCP_TOOL_TRUNCATED_TOTAL: Counter = _registered(
     ['tool'],
     lambda: Counter(
         'omi_mcp_tool_truncated_results',
-        'Successful hosted MCP tool results that reported truncated=true (more to page), by tool',
+        'Successful hosted MCP tool results that reported truncation, by tool',
         ['tool'],
     ),
 )
@@ -142,7 +142,7 @@ def record_tool_result(tool_name: Any, result: Mapping[str, Any], payload: Mappi
         text = content[0].get('text') if content and isinstance(content[0], Mapping) else None
         if isinstance(text, str):
             MCP_TOOL_RESPONSE_CHARS.labels(tool).observe(len(text))
-        if result.get('truncated') is True:
+        if result.get('truncated') is True or bool(result.get('truncated_by')):
             MCP_TOOL_TRUNCATED_TOTAL.labels(tool).inc()
         # A full bounded window with no continuation is the exact state that
         # used to advertise a dangling has_more: the client cannot page further
