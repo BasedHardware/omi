@@ -174,7 +174,8 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
     judged = {}
     for key, _, _ in routes:
         r = per[key]
-        incumbent_classes = r['classes']['incumbent'] or set(carried.get(key, {}).get('incumbent_classes', []))
+        # A union: at 100% a few leftover Python answers must not hide the classes the baseline saw.
+        incumbent_classes = r['classes']['incumbent'] | set(carried.get(key, {}).get('incumbent_classes', []))
         paired = [u for u in r['urls'].values() if u['canary'] and u['incumbent']]
         if not r['canary']:
             level, samples, mismatches = 'unobserved', 0, 0

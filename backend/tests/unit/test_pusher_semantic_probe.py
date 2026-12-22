@@ -835,9 +835,9 @@ async def test_alignment_probe_requires_private_cloud_flag_on_finalized_conversa
     monkeypatch.setattr(
         probe,
         '_http_json_method',
-        lambda url, _token, *_method: (
-            (200, {'status': 'ok'})
-            if url.endswith('/v1/users/private-cloud-sync?value=true')
+        lambda url, _token: (
+            (200, {'private_cloud_sync_enabled': True})
+            if url.endswith('/v1/users/private-cloud-sync')
             else (200, {'id': conversation_id, 'private_cloud_sync_enabled': False})
         ),
     )

@@ -1580,19 +1580,6 @@
         "title": "MemoryAssistantSettings",
         "type": "object"
       },
-      "PrivateCloudSyncResponse": {
-        "properties": {
-          "private_cloud_sync_enabled": {
-            "title": "Private Cloud Sync Enabled",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "private_cloud_sync_enabled"
-        ],
-        "title": "PrivateCloudSyncResponse",
-        "type": "object"
-      },
       "ProactivityFeedItem": {
         "additionalProperties": false,
         "properties": {
@@ -4357,83 +4344,6 @@
           }
         ],
         "summary": "Get User Usage Stats Endpoint",
-        "tags": [
-          "v1"
-        ]
-      }
-    },
-    "/v1/users/private-cloud-sync": {
-      "get": {
-        "operationId": "get_private_cloud_sync_v1_users_private_cloud_sync_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Platform",
-            "required": false,
-            "schema": {
-              "title": "X-App-Platform",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Device-Id-Hash",
-            "required": false,
-            "schema": {
-              "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PrivateCloudSyncResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Get Private Cloud Sync",
         "tags": [
           "v1"
         ]

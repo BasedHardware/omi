@@ -85,6 +85,15 @@ def test_at_100_the_incumbent_classes_and_arm_come_from_the_baseline():
     assert observe('receipts-wait', [], weight=100, baseline=full)['baseline'] == full['baseline']
 
 
+def test_at_100_leftover_python_answers_add_to_the_baseline_classes():
+    path = '/v2/sync-local-files/receipts/wait'
+    before = observe('receipts-wait', [entry('POST', 200, path, BACKEND), entry('POST', 429, path, BACKEND)])
+    full = observe('receipts-wait', [entry('POST', 429, path), entry('POST', 200, path, BACKEND)],
+                   weight=100, baseline=before)
+    route = full['parity']['routes'][f'POST {path}']
+    assert (route['level'], route['mismatches'], route['incumbent_classes']) == ('pattern', 0, ['2xx', '4xx'])
+
+
 def test_methods_no_wave_route_serves_count_as_foreign_on_the_canary_arm_only():
     obs = observe('receipts-wait', [
         entry('GET', 405, '/v2/sync-local-files/receipts/wait'),
