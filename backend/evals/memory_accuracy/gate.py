@@ -55,7 +55,7 @@ class Chat:
             'max_completion_tokens': gateway.MAX_OUTPUT_TOKENS,
             'reasoning_effort': EFFORT,
         }
-        headers = {'Authorization': f'Bearer {self.endpoint.api_key}'}
+        headers = {'Authorization': f'Bearer {self.endpoint.api_key}', **self.endpoint.headers}
         for attempt in range(3):
             response = httpx.post(f'{self.endpoint.base_url}/chat/completions', headers=headers, json=body, timeout=180)
             if response.status_code != 429 and response.status_code < 500:

@@ -282,7 +282,9 @@ def test_canonical_extraction_hands_the_gate_each_candidates_quoted_segments(mon
     assert result.count == stored
 
 
-def test_imported_text_knows_the_owner_by_name(monkeypatch, pc):
+@pytest.mark.parametrize('judgements', ['false', 'true'])
+def test_imported_text_knows_the_owner_by_name(monkeypatch, pc, judgements):
+    monkeypatch.setenv('MEMORY_L1_JUDGEMENTS_ENABLED', judgements)
     # Imported text names the owner as written; a prescription about the owner is a fact, not a spec.
     monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'false')
     from models.memories import Memory, MemoryCategory

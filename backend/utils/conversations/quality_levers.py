@@ -409,18 +409,18 @@ class MemoryGate:
         support: str | None = None,
     ) -> str | None:
         content = field(memory, 'content')
-        # With judgements on, the extraction call decides what the words support; no wording rule runs here.
-        # An absent judgement (imported text) keeps the candidate.
+        # Imported text can lack a judgement. Only an explicit assertion bypasses wording guards.
+        asserted = self.judged and support == 'asserted'
         if self.judged and support in ('not_literal', 'unclear'):
             return 'unsupported_evidence'
-        if self.source_guard and not self.judged:
+        if self.source_guard and not asserted:
             if _SPEC.search(str(content or '')) and not _names_a_person(content, user_name):
                 return 'spec'
             if _uncorroborated_identity(memory, persisted_subject, user_name, evidence_segments):
                 return 'uncorroborated_identity'
         if (
             self.biography_guard
-            and not self.judged
+            and not asserted
             and _non_owner_biography(memory, persisted_subject, user_name, evidence_segments)
         ):
             return 'non_owner_biography'

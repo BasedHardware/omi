@@ -1,4 +1,4 @@
-"""With ``MEMORY_L1_JUDGEMENTS_ENABLED`` the extraction call judges each candidate and no wording rule runs."""
+"""With ``MEMORY_L1_JUDGEMENTS_ENABLED`` only asserted candidates bypass wording rules."""
 
 import json
 from types import SimpleNamespace
@@ -35,11 +35,16 @@ def test_an_unsupported_claim_in_any_language_is_dropped(monkeypatch, support):
     assert drop(monkeypatch, SPANISH_STRANGER, support)
 
 
-@pytest.mark.parametrize('support', ['asserted', None])
-def test_no_wording_rule_overrides_the_judgement(monkeypatch, support):
-    assert drop(monkeypatch, NETHERLANDS, support)  # off: identity from one short segment
+def test_only_enabled_assertions_bypass_wording_guards(monkeypatch):
+    assert drop(monkeypatch, NETHERLANDS, 'asserted')
     monkeypatch.setenv(MEMORY_L1_JUDGEMENTS_ENV, 'true')
-    assert not drop(monkeypatch, NETHERLANDS, support)
+    assert not drop(monkeypatch, NETHERLANDS, 'asserted')
+
+
+@pytest.mark.parametrize('support', [None, 'unknown'])
+def test_unjudged_identity_still_needs_corroboration(monkeypatch, support):
+    monkeypatch.setenv(MEMORY_L1_JUDGEMENTS_ENV, 'true')
+    assert drop(monkeypatch, NETHERLANDS, support)
 
 
 def test_the_extractor_asks_for_and_returns_the_judgements(monkeypatch):
