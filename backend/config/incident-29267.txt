@@ -12,7 +12,8 @@
 # by 168 hours. All remained held. Next deadline 2026-12-29 16:08:52 UTC.
 # Production bucket based-hardware-batch-pipeline-staging, metageneration 21,
 # Delete age 7, sole prefix batch-pipeline/batch_pipeline_prod/session-staging/.
-# Temporary target age 14 after compatible apid startup and workerd preflight.
+# At 2026-12-22 15:03:48 UTC, Delete age changed from 7 to 14 on that prefix.
+# Verified metageneration 22 and ready apid and workerd replicas on #29650.
 # Restore age 7 by 2027-01-05 14:00 UTC or earlier once to_go and holds clear.
 # Verify no dependent objects first. Preserve explicit erasure and Coldline.
 # Only a reviewed change to the last line can authorize a single increase.
