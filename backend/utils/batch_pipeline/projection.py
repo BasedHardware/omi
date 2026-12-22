@@ -909,7 +909,9 @@ class Projector:
         counts = {'partial': 0, 'waiting': 0, 'error': 0, 'units': 0, 'reads': 0, 'more': 0, 'pages': 0}
         while True:
             try:
-                page = held_candidates(self.store.client, self.store.store.namespace, limit, after_id=self.held_after)
+                page = held_candidates(
+                    self.store.client, self.store.store.namespace, limit, after_id=self.held_after, parked=True
+                )
             except Exception as error:
                 # A failed fetch bills nothing but must not lose the pages the
                 # pass already served: end the segment resumable, not by raise.

@@ -1263,10 +1263,14 @@ def parked_language_candidates(client, namespace: str, owner_id: str | None, lim
 
 
 @read_origin('job:batch_pipeline_quarantine_recovery:held_candidates')
-def held_candidates(client, namespace: str, limit: int = 32, *, after_id: str | None = None):
-    """Held/failed_held units in document order for the partial scan; eligibility is rechecked per upload."""
+def held_candidates(client, namespace: str, limit: int = 32, *, after_id: str | None = None, parked: bool = False):
+    """Held/failed_held units in document order; eligibility is rechecked per upload.
+
+    The partial scan also takes parked units: a parked piece must not hold back its finished siblings.
+    """
     collection = client.collection(f'{namespace}_jobs')
-    query = collection.where('recovery_state', 'in', ['held', 'failed_held']).order_by('__name__')
+    states = ['held', 'failed_held', 'parked'] if parked else ['held', 'failed_held']
+    query = collection.where('recovery_state', 'in', states).order_by('__name__')
     if after_id is not None:
         # A document-reference cursor requires no extra document read.
         query = query.start_after({'__name__': collection.document(after_id)})

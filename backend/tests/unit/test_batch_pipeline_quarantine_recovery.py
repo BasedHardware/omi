@@ -1731,6 +1731,56 @@ def test_partial_accounting_charges_only_the_remainder(setup, monkeypatch):
     assert again['charged'] == 3 and charged[-1] == {'transcription_seconds': 5, 'speech_seconds': 5}
 
 
+def test_parked_unit_does_not_hold_back_its_finished_siblings(setup, monkeypatch):
+    from database import batch_pipeline_store
+    from database.batch_pipeline_quarantine_recovery import held_candidates
+    from utils.batch_pipeline.projection import Projector
+
+    monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *_: 0.0)
+    client, store, binding, artifacts, _, recovery = setup
+    row(client).update(
+        audio_uri='gs://based-hardware-batch-pipeline-staging/synthetic.enc#1', enqueued_at=10, quarantined_at=20
+    )
+    assert recovery.protocol.park_quarantined('bad', 100, before=21)
+    parked = deepcopy(row(client))
+
+    class JobQuery:
+        """The one query shape ``held_candidates`` issues, which StrictFirestore does not model."""
+
+        def collection(self, name):
+            self.name, self.states = name, ()
+            return self
+
+        def where(self, field, op, states):
+            assert (field, op) == ('recovery_state', 'in')
+            self.states = states
+            return self
+
+        def order_by(self, field):
+            return self
+
+        def limit(self, count):
+            return self
+
+        def stream(self):
+            return [
+                SimpleNamespace(id=key[1], to_dict=lambda value=value: deepcopy(value))
+                for key, value in sorted(client.rows.items())
+                if key[0] == self.name and value.get('recovery_state') in self.states
+            ]
+
+    monkeypatch.setattr(
+        'utils.batch_pipeline.projection.held_candidates',
+        lambda _client, *args, **kwargs: held_candidates(JobQuery(), *args, **kwargs),
+    )
+    projector = Projector(store, artifacts.load_result, clock=lambda: 101)
+    projector.store.prepare_accounting = lambda *args, **kwargs: dict(PARTIAL_ACCOUNTING)
+    projector.sweep_held()
+
+    assert ledger_row(client, binding)['status'] == 'partial'
+    assert row(client) == parked
+
+
 def test_held_sweep_completes_each_upload_once_and_contains_failures(setup, monkeypatch):
     from utils import fair_use
     from utils.batch_pipeline.projection import Projector
@@ -1869,7 +1919,7 @@ def test_peer_wrap_and_advance_drops_dedupe_from_the_previous_pass(setup, monkey
     client, store, _, artifacts, _, _ = setup
     rows = held_unit_rows(client, 3)
 
-    def candidates(_client, _namespace, limit, *, after_id):
+    def candidates(_client, _namespace, limit, *, after_id, **_kwargs):
         return [(key, row) for key, row in rows if after_id is None or key > after_id][:limit]
 
     monkeypatch.setattr('utils.batch_pipeline.projection.held_candidates', candidates)
