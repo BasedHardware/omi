@@ -202,7 +202,7 @@ def _reserve_record(monkeypatch, store, uid, during_stage=None):
 
 
 @pytest.mark.parametrize('engine', ['to_go', 'go'])
-@pytest.mark.parametrize('rollback', ['open', 'closed', 'parked', 'parking_during_stage'])
+@pytest.mark.parametrize('rollback', ['open', 'parked', 'parking_during_stage'])
 async def test_external_go_sync_and_reserved_live_record_finish_independently(monkeypatch, caplog, engine, rollback):
     uid = 'synthetic'
     store: Any = MemoryStore()
@@ -210,13 +210,9 @@ async def test_external_go_sync_and_reserved_live_record_finish_independently(mo
     owner = ('owners', owner_key(uid))
     pin = {'batch_engine': engine, 'batch_engine_epoch': 7, EXTERNAL_PIN: True}
     store.rows[owner] = dict(pin)
-    failures = (batch_rollout.go_admission_required, batch_rollout.custody_conflict)
+    failures = (batch_rollout.go_admission_required,)
     before = [counter._value.get() for counter in failures]
     sync_content, posts, handle = await _sync_upload(monkeypatch, uid, store, owner)
-    if rollback != 'open':
-        # No further sync upload to finish handback.
-        monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
-        assert go_batch.external_batch_rollback_active()
 
     def park():
         pin.update(batch_engine='to_python', go_batch_handback_cursor='b' * 64)

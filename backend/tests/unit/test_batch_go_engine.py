@@ -867,17 +867,11 @@ def test_sync_result_waits_for_python_handback(marker, engine):
     assert entry is not None and entry['segment_id'] == item.segment_id
 
 
-@pytest.mark.parametrize('step0,engine', [(True, 'go'), (True, 'to_python'), (False, 'go')])
-def test_handback_never_parks_step0_or_treats_missing_control_as_zero(monkeypatch, step0, engine):
-    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: step0)
-    monkeypatch.setattr(go_session_intake, 'external_batch_rollback_active', lambda: step0)
-    park, finish = MagicMock(), MagicMock()
-    monkeypatch.setattr(go_session_intake, 'park_external_go_owner', park)
-    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
-    with pytest.raises(go_session.GoAdmissionUnavailable):
-        asyncio.run(go_session_intake.resume_external_handback(OWNER, None, EnginePin(engine, 4)))
-    park.assert_not_called()
-    finish.assert_not_called()
+def test_parked_owner_remains_fenced(monkeypatch):
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda _: True)
+    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda *_: EnginePin('to_python', 4))
+    with pytest.raises(go_session.GoAdmissionUnavailable, match='parked'):
+        asyncio.run(go_session_intake.admission_pin(OWNER))
 
 
 @pytest.mark.parametrize(

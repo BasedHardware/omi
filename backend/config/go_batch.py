@@ -47,12 +47,6 @@ def external_session_cohort_contains(uid: str) -> bool:
     return percent > 0 and cohort_bucket(uid, GO_BATCH_BUCKET_PERCENT) < percent
 
 
-def external_batch_rollback_active() -> bool:
-    # A missing or unavailable control closes the admission gate without
-    # transferring any custody. Handback needs an observed operator zero.
-    return production_session_cohort() and runtime_percent(GO_BATCH_BUCKET_PERCENT, env_default=-1.0) == 0
-
-
 def session_cohort_contains(uid: str) -> bool:
     return step0_session_cohort_contains(uid) or external_session_cohort_contains(uid)
 

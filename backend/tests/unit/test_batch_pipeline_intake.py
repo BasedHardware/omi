@@ -1112,55 +1112,13 @@ async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'result',
-    ['complete', 'empty', 'draining', 'pages', 'replay', 'deleted_target', 'cancelled', 'repinned', 'unavailable'],
-)
-async def test_external_rollback_retries_only_fenced_admission(vad_intake, monkeypatch, result):
+async def test_external_enrollment_race_refuses_without_replaying_admission(vad_intake, monkeypatch):
     store, artifacts, classify, _ = vad_intake
     monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     args = upload_arguments()
     owner = 'owners', owner_key(args['uid'])
     ledger = 'content', f"{args['uid']}/{args['content_id']}"
     store.rows[owner] = {'batch_engine': 'go', 'batch_engine_epoch': 4, 'go_batch_external': True}
-    handle = 'bp_go_' + 'a' * 64
-    calls = []
-    monkeypatch.setattr(go_session_intake, 'external_batch_rollback_active', lambda: True)
-
-    check = Mock(side_effect=go_session_intake.BatchPrivacyBlocked('conversation_deleted'))
-    if result == 'deleted_target':
-        args['conversation_id'] = 'target'
-        monkeypatch.setattr(go_session_intake, 'check_replay_target', check)
-
-    def park(store, uid):
-        store.rows[owner]['batch_engine'] = 'to_python'
-        return EnginePin('to_python', 4)
-
-    def finish(store, uid, epoch):
-        assert epoch == 4 and store.rows[owner]['batch_engine'] == 'to_python'
-        calls.append(epoch)
-        if result == 'draining':
-            raise go_session.GoEpochDraining('outstanding work')
-        if result == 'unavailable':
-            raise go_session.GoAdmissionUnavailable('lost response')
-        if result == 'pages' or (result != 'empty' and len(calls) == 1):
-            if result in ('replay', 'deleted_target', 'cancelled'):
-                status = 'owner_cancelled' if result == 'cancelled' else 'go_session_receipt'
-                store.rows[ledger] = {'engine': 'go', 'status': status, 'job_id': handle}
-            return EnginePin('to_python', epoch)
-        store.rows[owner] = {'batch_engine': 'python', 'batch_engine_epoch': epoch + 1}
-        if result == 'repinned':
-            store.rows[owner] = {'batch_engine': 'to_go', 'batch_engine_epoch': epoch + 2}
-        return EnginePin('python', epoch + 1)
-
-    monkeypatch.setattr(go_session_intake, 'park_external_go_owner', park)
-    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
-    status = Mock(
-        return_value=dict(
-            job_id=handle, status='completed', total_files=1, total_segments=1, poll_after_ms=0, lane='backfill'
-        )
-    )
-    monkeypatch.setattr(go_session, 'status', status)
     decode = Mock(side_effect=one_unit)
     stage = Mock(wraps=artifacts.stage_audio)
     monkeypatch.setattr(artifacts, 'stage_audio', stage)
@@ -1171,39 +1129,12 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
     decode.assert_called_once()
     stage.assert_called_once()
     classify.assert_called_once()
-    assert len(calls) == (1 if result in ('draining', 'unavailable', 'empty') else 2)
-    assert sum(table == 'jobs' for table, _ in store.rows) == int(result in ('complete', 'empty'))
-    if result == 'deleted_target':
-        assert response.status_code == 409
-        check.assert_called_once_with(store, args['uid'], 'target', store.rows[ledger])
-        status.assert_not_called()
-        return
-    if result in ('complete', 'empty', 'replay', 'cancelled'):
-        assert response.status_code == 202
-        body = json.loads(bytes(response.body))
-        assert body['job_id'] == ('bp_retry' if result in ('complete', 'empty') else handle)
-        if result == 'cancelled':
-            assert body['reason_code'] == 'owner_cancelled'
-        replay = await intake.accept_upload(**args, decode=decode)
-        assert replay is not None and replay.body == response.body
-        decode.assert_called_once()
-        stage.assert_called_once()
-        assert len(calls) == (1 if result == 'empty' else 2)
-    else:
-        assert ledger not in store.rows
-        assert response.headers['Retry-After'] == '30'
-        assert attribute(response) == (
-            '503',
-            'sync_batch_unavailable',
-            {
-                'draining': 'go_epoch_draining',
-                'pages': 'go_receipt_page',
-                'repinned': 'go_pin_changed',
-                'unavailable': 'go_handback_unavailable',
-            }[result],
-            '-',
-        )
-    assert status.call_count == (2 if result == 'replay' else 0)
+    assert response.status_code == 503
+    assert response.headers['Retry-After'] == '30'
+    assert attribute(response) == ('503', 'sync_batch_unavailable', 'go_pin_changed', '-')
+    assert store.rows[owner] == {'batch_engine': 'go', 'batch_engine_epoch': 4, 'go_batch_external': True}
+    assert ledger not in store.rows
+    assert not any(table == 'jobs' for table, _ in store.rows)
 
 
 @pytest.mark.asyncio
