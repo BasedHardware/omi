@@ -38,6 +38,10 @@ func testCatalogShape() {
     precondition(named.map(\.deviceType) == ["limitless"], "only the Limitless Pendant is found by name")
     // Migration needs one descriptor per saved device type: the service one for Limitless.
     precondition(OmiAccessoryCatalog.entry(forDeviceType: "limitless")?.kind == "service")
+    for entry in entries {
+        precondition(OmiAccessoryCatalog.entry(forKey: entry.key)?.key == entry.key)
+    }
+    precondition(OmiAccessoryCatalog.entry(forKey: "unknown_key") == nil)
     // The sheet's "Pendant" label and its numbered form read back as the advertised name.
     precondition(OmiAccessoryCatalog.appName("Limitless Pendant #2") == "Limitless Pendant")
     precondition(OmiAccessoryCatalog.appName("Pendant") == "Pendant")

@@ -105,3 +105,32 @@ def test_chat_memory_tool_caller_allows_denied_and_empty_memory_states_without_l
         assert result == safe_state
         assert 'content_quoted=' not in result
         assert 'source_marker=' not in result
+
+
+def test_quoted_memory_body_with_marker_text_is_not_wiped():
+    from utils.retrieval.memory_evidence import format_memory_evidence, render_memory_evidence
+
+    for title in ('User Memories', 'Memories matching \'27" monitor\''):
+        for body in ('notes content_quoted=keep', 'source_marker=vector_memory', 'say "hi" content_quoted=x'):
+            page = render_memory_evidence(
+                [format_memory_evidence(body, suffix='memory_id: m1, date: 2026-01-01')],
+                title=title,
+                max_chars=60000,
+            )
+
+            assert preserve_chat_memory_tool_result_boundary('get_memories_tool', page) == page
+            assert preserve_chat_memory_tool_result_boundary('search_memories_tool', page) == page
+
+
+def test_full_adapter_page_with_vector_marker_is_unchanged():
+    page = "\n".join(
+        [
+            "Found 1 memory vector memories:",
+            CHAT_MEMORY_BOUNDARY_NOTICE,
+            CHAT_MEMORY_POLICY_MARKER,
+            "",
+            '- memory_id=mem1 source_marker=vector_memory content_quoted="content_quoted=x" (tier: short_term)',
+        ]
+    )
+
+    assert preserve_chat_memory_tool_result_boundary('search_memories_tool', page) == page

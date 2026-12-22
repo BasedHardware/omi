@@ -82,8 +82,3 @@ def min_speech_seconds() -> float:
         0.0,
         MIN_SPEECH_SECONDS_MAX,
     )
-
-
-def vad_slicing_enabled() -> bool:
-    """Off restores full vendor audio without changing the strict speech floor."""
-    return os.getenv('BATCH_VENDOR_VAD_SLICING_ENABLED', 'true').strip().lower() not in ('0', 'false', 'no', 'off')

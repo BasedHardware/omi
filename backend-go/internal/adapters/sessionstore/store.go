@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -26,9 +27,10 @@ func MigrationFiles() embed.FS { return migrations }
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
-	pool  *pgxpool.Pool
-	queue *queue.Store
-	Plans *PlanReader
+	NativeDocs *docstore.Store
+	pool       *pgxpool.Pool
+	queue      *queue.Store
+	Plans      *PlanReader
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
 	DisableAmbientIdleOnly bool
 	// ObserveCompleted receives newly committed successful units.

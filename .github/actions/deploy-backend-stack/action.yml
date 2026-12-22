@@ -154,7 +154,7 @@ inputs:
     description: >-
       Plan B B2 role-image opt-in (manual profile only). Empty ships every service
       today's image. Otherwise space- or comma-separated service=gcr.io/<project>/<role
-      image>@sha256:<digest> pairs for backend, backend-sync, backend-sync-backfill,
+      image>@sha256:<digest> pairs for backend, backend-sync,
       backend-integration, backend-listen (deploy_targets=all) and llm-gateway
       (deploy_gateway=true); each digest must carry the admitted SHA's revision label.
       See backend/docs/runbooks/role-image-cutover.md.
@@ -199,7 +199,7 @@ runs:
       run: |
         set -euo pipefail
         CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE:-all}"
-        case "$CLOUD_RUN_SERVICE" in all|backend|backend-sync|backend-sync-backfill|backend-integration) ;; *) exit 1 ;; esac
+        case "$CLOUD_RUN_SERVICE" in all|backend|backend-sync|backend-integration) ;; *) exit 1 ;; esac
         if [[ -n "${REGISTERED_MAX_SCALE:-}" ]]; then
           [[ "$REGISTERED_MAX_SCALE" =~ ^[1-9][0-9]{0,2}$ && "$REGISTERED_MAX_SCALE" -le 500 &&
              ( "$CLOUD_RUN_SERVICE" == backend-integration || "$CLOUD_RUN_SERVICE" == backend-sync ) &&
@@ -215,7 +215,7 @@ runs:
           [[ "${{ inputs.integration_canary }}" != true || "$CLOUD_RUN_SERVICE" == backend-integration ]] || exit 1
           printf 'SELECTED_CLOUD_RUN_SERVICES=%s\n' "$CLOUD_RUN_SERVICE" >> "$GITHUB_ENV"
         else
-          printf 'SELECTED_CLOUD_RUN_SERVICES=backend backend-sync backend-sync-backfill backend-integration\n' >> "$GITHUB_ENV"
+          printf 'SELECTED_CLOUD_RUN_SERVICES=backend backend-sync backend-integration\n' >> "$GITHUB_ENV"
         fi
         if [[ "${{ inputs.integration_canary }}" != false ]]; then
           [[ "${{ inputs.integration_canary }}" == true &&
@@ -656,8 +656,9 @@ runs:
           gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:${{ steps.image-tag.outputs.short_sha }}
         labels: |
           org.opencontainers.image.revision=${{ inputs.admitted_sha }}
-        cache-from: type=registry,ref=gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:buildcache
-        cache-to: type=registry,ref=gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:buildcache,mode=max
+        # Share final-image layers with build-only. Cache export must not block deployment.
+        cache-from: type=gha,scope=backend-runtime
+        cache-to: type=gha,scope=backend-runtime,mode=min,ignore-error=true
 
     - name: Verify built runtime image before publish
       if: >-
@@ -671,9 +672,11 @@ runs:
       if: >-
         ${{ inputs.integration_only != 'true' && (success()) }}
       shell: bash
+      env:
+        PROJECT_ID: ${{ inputs.project_id }}
       run: |
-        docker push gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:latest
-        docker push gcr.io/${{ inputs.project_id }}/${{ inputs.service }}:${{ steps.image-tag.outputs.short_sha }}
+        docker push "gcr.io/${PROJECT_ID}/${{ inputs.service }}:latest"
+        docker push "gcr.io/${PROJECT_ID}/${{ inputs.service }}:${{ steps.image-tag.outputs.short_sha }}"
 
     - name: Install Helm for combined LLM Gateway deployment
       if: ${{ inputs.cloud_run_service == 'all' && (inputs.integration_only != 'true' && (inputs.deploy_profile == 'auto-dev' || inputs.deploy_gateway == 'true')) }}
@@ -1057,16 +1060,10 @@ runs:
       run: |
         echo "revision=backend-${{ steps.image-tag.outputs.revision_suffix }}" >> "$GITHUB_OUTPUT"
 
-    # deploy-cloudrun stamps a `commit-sha` label from GITHUB_SHA -- the ref the
-    # workflow was TRIGGERED on, not the release_sha this job checked out and
-    # built. For any pinned deploy (release_sha != main HEAD) that label names a
-    # commit that was never deployed, and it is the marker an operator reaches
-    # for first. On 2026-08-19 it sent an incident responder chasing five
-    # commits that were not in production. The label cannot be corrected here,
-    # so the fix is to publish a marker that is true by construction and then
-    # prove it: read the value back off the revision that was actually created.
+    # Retain the worker contract for static runtime validation and rollback.
+    # The retired service must never be deployed by this stack.
     - name: Deploy sync-backfill worker
-      if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend-sync-backfill') && (inputs.integration_only != 'true' && (success())) }}
+      if: ${{ false }}
       id: sync-backfill
       uses: ./.deploy-workflow-source/.github/actions/sync-backfill-lifecycle
       with:
@@ -1074,7 +1071,7 @@ runs:
         project_id: ${{ inputs.project_id }}
         region: ${{ inputs.region }}
         service: ${{ inputs.service }}
-        image: ${{ steps.service-images.outputs.backend_sync_backfill }}
+        image: ${{ steps.service-images.outputs.backend_sync }}
         revision_suffix: ${{ steps.image-tag.outputs.revision_suffix }}
         cloud_run_flags: ${{ steps.runtime-env.outputs.cloud_run_flags }}
         identity_flags: ${{ steps.runtime-env.outputs.backend_sync_backfill_identity_flags }}
@@ -1459,7 +1456,7 @@ runs:
           if [[ "$service" == backend-integration && "${{ inputs.integration_canary }}" == true ]]; then continue; fi
           ingress=backend-1
           if [[ "$service" == backend-integration ]]; then ingress=backend-integration; fi
-          # Backfill uses the shared profile. Sync also exports worker trial telemetry,
+          # Sync exports worker trial telemetry,
           # and Integration adds revision attribution to the shared scrape settings.
           gmp_config=cloud_run_gmp_sync.yaml
           if [[ "$service" == backend-sync ]]; then gmp_config=cloud_run_gmp_backend_sync.yaml; fi
@@ -1488,7 +1485,6 @@ runs:
         scope_args=()
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend "* ]]; then scope_args+=(--wait-revision-ready backend=${{ steps.capture-backend-revision.outputs.revision }}); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync "* ]]; then scope_args+=(--wait-revision-ready backend-sync=${{ steps.capture-backend-sync-revision.outputs.revision }}); fi
-        if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync-backfill "* ]]; then scope_args+=(--wait-revision-ready backend-sync-backfill=${{ steps.sync-backfill.outputs.revision }}); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then scope_args+=(--wait-revision-ready backend-integration=${{ steps.capture-backend-integration-revision.outputs.revision }}); fi
         python3 "$DEPLOY_CONTROL_SCRIPTS/preflight-cloud-run-deploy.py" \
           "${scope_args[@]}" \
@@ -1552,12 +1548,6 @@ runs:
           --service=backend-sync \
           --revision=${{ steps.capture-backend-sync-revision.outputs.revision }} \
           --tag=${{ inputs.candidate_tag }})"
-        backend_sync_backfill_url="$(python3 "$DEPLOY_CONTROL_SCRIPTS/resolve_cloud_run_tagged_url.py" \
-          --project=${{ inputs.project_id }} \
-          --region=${{ inputs.region }} \
-          --service=backend-sync-backfill \
-          --revision=${{ steps.sync-backfill.outputs.revision }} \
-          --tag=${{ inputs.candidate_tag }})"
         backend_integration_url="$(python3 "$DEPLOY_CONTROL_SCRIPTS/resolve_cloud_run_tagged_url.py" \
           --project=${{ inputs.project_id }} \
           --region=${{ inputs.region }} \
@@ -1566,20 +1556,16 @@ runs:
           --tag=${{ inputs.candidate_tag }})"
         backend_audience="$(gcloud run services describe backend --project=${{ inputs.project_id }} --region=${{ inputs.region }} --format='value(status.url)')"
         backend_sync_audience="$(gcloud run services describe backend-sync --project=${{ inputs.project_id }} --region=${{ inputs.region }} --format='value(status.url)')"
-        backend_sync_backfill_audience="$(gcloud run services describe backend-sync-backfill --project=${{ inputs.project_id }} --region=${{ inputs.region }} --format='value(status.url)')"
         backend_integration_audience="$(gcloud run services describe backend-integration --project=${{ inputs.project_id }} --region=${{ inputs.region }} --format='value(status.url)')"
         test -n "$backend_audience"
         test -n "$backend_sync_audience"
-        test -n "$backend_sync_backfill_audience"
         test -n "$backend_integration_audience"
         {
           echo "backend_url=${backend_url}"
           echo "backend_sync_url=${backend_sync_url}"
-          echo "backend_sync_backfill_url=${backend_sync_backfill_url}"
           echo "backend_integration_url=${backend_integration_url}"
           echo "backend_audience=${backend_audience}"
           echo "backend_sync_audience=${backend_sync_audience}"
-          echo "backend_sync_backfill_audience=${backend_sync_backfill_audience}"
           echo "backend_integration_audience=${backend_integration_audience}"
         } >> "$GITHUB_OUTPUT"
 
@@ -1652,11 +1638,9 @@ runs:
         python3 "$DEPLOY_CONTROL_SCRIPTS/run_dev_candidate_acceptance.py" \
           --candidate backend=${{ steps.candidate-urls.outputs.backend_url }} \
           --candidate backend-sync=${{ steps.candidate-urls.outputs.backend_sync_url }} \
-          --candidate backend-sync-backfill=${{ steps.candidate-urls.outputs.backend_sync_backfill_url }} \
           --candidate backend-integration=${{ steps.candidate-urls.outputs.backend_integration_url }} \
           --audience backend=${{ steps.candidate-urls.outputs.backend_audience }} \
           --audience backend-sync=${{ steps.candidate-urls.outputs.backend_sync_audience }} \
-          --audience backend-sync-backfill=${{ steps.candidate-urls.outputs.backend_sync_backfill_audience }} \
           --audience backend-integration=${{ steps.candidate-urls.outputs.backend_integration_audience }} \
           ${{ inputs.workload_identity_service_account != '' && format('--mint-impersonate {0}', inputs.workload_identity_service_account) || '' }} \
           --evidence-path artifacts/dev-backend-candidate-acceptance.json
@@ -1698,7 +1682,6 @@ runs:
       # A legitimate receiver URL change fails closed until this pin changes in a reviewed PR.
       run: |
         python3 "$DEPLOY_CONTROL_SCRIPTS/verify_backend_release_vector.py" \
-          ${{ inputs.runtime_env == 'prod' && inputs.integration_only != 'true' && (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend-sync-backfill') && '--backfill-binding-sha256 3a180b6e241438dbc43a7292b07de3866e95a35af1bb08210be1d05e80017ceb' || '' }} \
           ${{ inputs.integration_only == 'true' && '--integration-only' || '' }} \
           --candidate \
           --cloud-run-only \
@@ -1836,7 +1819,6 @@ runs:
         scope_args=()
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend "* ]]; then scope_args+=(--service backend); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync "* ]]; then scope_args+=(--service backend-sync); fi
-        if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync-backfill "* ]]; then scope_args+=(--service backend-sync-backfill); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then scope_args+=(--service backend-integration); fi
         if [[ "${{ inputs.deploy_profile }}" == manual && "$CLOUD_RUN_SERVICE" != all &&
               -z "${HOLDBACK_BINDING:-}" ]]; then
@@ -1857,9 +1839,6 @@ runs:
         fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync "* ]]; then
           test "$(gcloud run services describe backend-sync --project=${{ inputs.project_id }} --region=${{ inputs.region }} --format='value(status.latestCreatedRevisionName)')" = "${{ steps.capture-backend-sync-revision.outputs.revision }}"
-        fi
-        if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync-backfill "* ]]; then
-          test "$(gcloud run services describe backend-sync-backfill --project=${{ inputs.project_id }} --region=${{ inputs.region }} --format='value(status.latestCreatedRevisionName)')" = "${{ steps.sync-backfill.outputs.revision }}"
         fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then
           test "$(gcloud run services describe backend-integration --project=${{ inputs.project_id }} --region=${{ inputs.region }} --format='value(status.latestCreatedRevisionName)')" = "${{ steps.capture-backend-integration-revision.outputs.revision }}"
@@ -1894,7 +1873,6 @@ runs:
         WORKFLOW_CONTROL: ${{ github.workflow_sha }}
         BACKEND: ${{ steps.capture-backend-revision.outputs.revision }}
         SYNC: ${{ steps.capture-backend-sync-revision.outputs.revision }}
-        BACKFILL: ${{ steps.sync-backfill.outputs.revision }}
         INTEGRATION: ${{ steps.capture-backend-integration-revision.outputs.revision }}
       run: |
         set -euo pipefail
@@ -1902,7 +1880,6 @@ runs:
           case "$SERVICE" in
             backend) candidate="$BACKEND" ;;
             backend-sync) candidate="$SYNC" ;;
-            backend-sync-backfill) candidate="$BACKFILL" ;;
             backend-integration) candidate="$INTEGRATION" ;;
             *) exit 1 ;;
           esac
@@ -1953,9 +1930,6 @@ runs:
         fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync "* ]]; then
           gcloud run services update-traffic backend-sync --project=${{ inputs.project_id }} --region=${{ inputs.region }} --to-revisions=${{ steps.capture-backend-sync-revision.outputs.revision }}=100 --quiet
-        fi
-        if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync-backfill "* ]]; then
-          gcloud run services update-traffic backend-sync-backfill --project=${{ inputs.project_id }} --region=${{ inputs.region }} --to-revisions=${{ steps.sync-backfill.outputs.revision }}=100 --quiet
         fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then
         if [[ "${{ inputs.integration_canary }}" == true ]]; then
@@ -2234,12 +2208,10 @@ runs:
         scope_args=()
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend "* ]]; then scope_args+=(--cloud-run-service backend); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync "* ]]; then scope_args+=(--cloud-run-service backend-sync); fi
-        if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync-backfill "* ]]; then scope_args+=(--cloud-run-service backend-sync-backfill); fi
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then scope_args+=(--cloud-run-service backend-integration); fi
         if [[ -z "$HOLDBACK_BINDING" || "$SERVING_PERCENT" == 100 ]]; then
           if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend "* ]]; then scope_args+=(--expect-cloud-run-traffic backend=${{ steps.capture-backend-revision.outputs.revision }}); fi
           if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync "* ]]; then scope_args+=(--expect-cloud-run-traffic backend-sync=${{ steps.capture-backend-sync-revision.outputs.revision }}); fi
-          if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-sync-backfill "* ]]; then scope_args+=(--expect-cloud-run-traffic backend-sync-backfill=${{ steps.sync-backfill.outputs.revision }}); fi
           if [[ "${{ steps.shift-cloud-run-traffic.outcome }}" == success && " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then scope_args+=(--expect-cloud-run-traffic backend-integration=${{ steps.capture-backend-integration-revision.outputs.revision }}); fi
         fi
         set -o pipefail
@@ -2296,7 +2268,7 @@ runs:
         source, control, selection = (os.environ[k] for k in ('ADMITTED_SOURCE', 'WORKFLOW_CONTROL', 'CLOUD_RUN_SELECTION'))
         if not all(re.fullmatch('[0-9a-f]{40}', value) for value in (source, control)):
             raise ValueError('immutable selection source required')
-        if selection not in ('all', 'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
+        if selection not in ('all', 'backend', 'backend-sync', 'backend-integration'):
             raise ValueError('invalid selection')
         target = Path('artifacts/cloud-run-selection.json')
         target.parent.mkdir(exist_ok=True)

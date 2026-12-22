@@ -9,11 +9,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
+func (r *routes) stateless(path string) {
+	r.add("GET", path, public(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 405, Header: map[string]string{"Allow": "POST, HEAD, DELETE"}}))
+	r.add("HEAD", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 200}))
+	r.add("DELETE", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 204}))
+}
+
 func (r *routes) data(p Ports) {
 	for _, path := range []string{"/v1/mcp", "/v1/mcp/{$}", "/v1/mcp/sse"} {
-		r.add("GET", path, public(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 405, Header: map[string]string{"Allow": "POST, HEAD, DELETE"}}))
-		r.add("HEAD", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 200}))
-		r.add("DELETE", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, read, constant(output{Status: 204}))
+		r.stateless(path)
 		r.add("POST", path, mcp(), apix.SurfaceMCP, apix.DomainAuth, write, p.rpc(strings.TrimSuffix(path, "{$}")))
 	}
 	for _, spec := range []struct{ method, path, name string }{
@@ -163,8 +167,7 @@ func conversationDefaults(args object, app string) {
 func (p Ports) runProduct(ctx context.Context, c apix.Call, op Operation) (Result, error) {
 	scope := p.registry.scope(op.Name)
 	if op.AppID == "" && strings.HasPrefix(scope, "memories.") {
-		principal := c.Principal()
-		allowed, err := p.Store(ctx, c, c.Tenant()).MemoryAccess(principal.RateKey, principal.Class == apix.AuthMCPOAuth, scope == "memories.write")
+		allowed, err := p.memoryAccess(ctx, c, scope == "memories.write")
 		if err != nil {
 			return Result{}, err
 		}

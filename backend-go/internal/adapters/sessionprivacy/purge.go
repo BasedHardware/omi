@@ -9,6 +9,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const enqueuePurge = `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ($1,$2)
@@ -94,7 +95,7 @@ func (s Store) Purge(
 				return err
 			}
 		}
-		return runPurge(ctx, tx, uid, conversation, fenced, remove, &cleanupErr)
+		return s.runPurge(ctx, tx, uid, conversation, fenced, remove, &cleanupErr)
 	})
 	return processed, errors.Join(err, cleanupErr)
 }
@@ -132,7 +133,7 @@ func purgeRefusedStaging(ctx context.Context, tx pgx.Tx, remove func(context.Con
 	return true, err
 }
 
-func runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced bool, remove func(context.Context, string, string) error, cleanupErr *error) error {
+func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced bool, remove func(context.Context, string, string) error, cleanupErr *error) error {
 	var locked bool
 	if queryErr := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock("+ownerLockKey+")", uid).Scan(&locked); queryErr != nil {
 		return queryErr
@@ -151,7 +152,47 @@ func runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string, fenced b
 	if !done {
 		return nil
 	}
+	if conversation != "" {
+		if err = s.discardProvisional(ctx, tx, uid, conversation); err != nil {
+			*cleanupErr = err
+			return retryPurge(ctx, tx, uid, conversation)
+		}
+	}
 	return finishPurge(ctx, tx, uid, conversation)
+}
+
+// Initialize may have created a standalone document without acknowledging it
+// in SQL. Several journal generations can name the same recording. Retain
+// their fenced session rows until every cleanup has been acknowledged.
+func (s Store) discardProvisional(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
+	// Device witnesses survive until the first acknowledged flush or an
+	// empty discard. Both the session and the live target can be purged.
+	rows, err := tx.Query(ctx, `SELECT session_id, target_conversation_id='' FROM sessions
+		WHERE `+matchesPurge+` AND kind='external_upload'
+		  AND initialize_started_at IS NOT NULL AND deleted_at IS NOT NULL
+		  AND ((target_conversation_id=$2 AND session_id<>$2 AND conversation_id IS NULL)
+		    OR (target_conversation_id='' AND flushed=0 AND (conversation_id IS NULL OR live)))
+		ORDER BY session_id`, uid, conversation)
+	if err != nil {
+		return err
+	}
+	type cleanup struct {
+		ID     string
+		Device bool
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[cleanup])
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if s.DiscardProvisional == nil {
+			return errors.New("missing provisional session cleanup")
+		}
+		if err := s.DiscardProvisional(ctx, uid, item.ID, item.Device); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const matchesPurge = "uid=$1 AND ($2='' OR conversation_id=$2 OR (conversation_id IS NULL AND (session_id=$2 OR target_conversation_id=$2)))"
@@ -200,6 +241,23 @@ const purgeChunksSQL = `SELECT chunk_key FROM (
 		AND c.metadata->>'conversation_id'=$2
 ) page ORDER BY chunk_key LIMIT $3`
 
+// Save the debit in the same transaction that removes its only evidence.
+// The session is already fenced, so use its last flushed revision here.
+const savePurgeReceiptSQL = `WITH part AS (
+ SELECT c.metadata,c.speech_seconds,c.upload_ids,
+ c.state='silent' OR (c.state='complete' AND (c.result IS NULL OR
+ (s.conversation_id IS NOT NULL AND c.backfill_revision IS DISTINCT FROM 0 AND s.flushed >= COALESCE(c.backfill_revision,s.revision)))) AS projected
+ FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
+ WHERE c.uid=$1 AND c.chunk_key=$2)
+ UPDATE session_external_receipts r SET cancelled=true,
+ purged_count=COALESCE(purged_count,0)+1,
+ purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
+ purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
+ AND part.metadata->>'journal_content'=r.content_id THEN part.speech_seconds ELSE 0 END,
+ purged_hold_seconds=COALESCE(purged_hold_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
+ AND part.metadata->>'hold_content'=r.content_id THEN part.speech_seconds ELSE 0 END
+ FROM part WHERE r.uid=$1 AND $2=ANY(r.keys)`
+
 func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
 	if conversation == "" {
 		err := remove(ctx, uid, "")
@@ -221,11 +279,19 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		if err := remove(ctx, uid, key); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE session_external_receipts SET cancelled=true
-			WHERE uid=$1 AND $2=ANY(keys)`, uid, key); err != nil {
+		if _, err := tx.Exec(ctx, savePurgeReceiptSQL, uid, key); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2", uid, key); err != nil {
+		// The standalone ID fences only the initiating chunk. Preserve exact
+		// replay evidence for each additional key as its last mapping goes
+		// away. Finished, rangeless fences never dispatch a conversation purge.
+		k := session.IdempotencyKey(key)
+		if _, err := tx.Exec(ctx, `WITH removed AS (
+			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind)
+			INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at)
+			SELECT $1,$3,clock_timestamp(),clock_timestamp() FROM removed
+			WHERE kind='external_upload' AND session_id=$4 AND session_id<>$5
+			ON CONFLICT DO NOTHING`, uid, key, k.ReplayFence(), conversation, k.SessionID()); err != nil {
 			return false, err
 		}
 	}
@@ -234,6 +300,9 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 
 func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
 	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE "+matchesPurge, uid, conversation); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM session_record_retention WHERE uid=$1 AND ($2='' OR conversation_id=$2)`, uid, conversation); err != nil {
 		return err
 	}
 	if conversation == "" {
@@ -255,15 +324,33 @@ func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error
 	return err
 }
 
-// OldestPendingAge reports the age of the oldest unfinished purge.
+// PendingAges separates deletion requests from refused staging cleanup.
+type PendingAges struct {
+	Account, Conversation, Staging time.Duration
+}
+
+// Oldest is the age behind the existing alert gauge.
+func (a PendingAges) Oldest() time.Duration {
+	return max(a.Account, a.Conversation, a.Staging)
+}
+
+// OldestPendingAge reports the age of the oldest unfinished purge of any kind.
 func (s Store) OldestPendingAge(ctx context.Context) (time.Duration, error) {
-	var seconds float64
-	err := s.pool.QueryRow(ctx, `SELECT COALESCE(GREATEST(0,EXTRACT(epoch FROM
-		clock_timestamp()-min(enqueued_at))),0)::double precision
-		FROM (
-			SELECT enqueued_at FROM session_privacy_purges WHERE finished_at IS NULL
-			UNION ALL
-			SELECT settled_at FROM session_chunks WHERE staging_purge_at IS NOT NULL
-		) pending`).Scan(&seconds)
-	return time.Duration(seconds * float64(time.Second)), err
+	ages, err := s.OldestPendingAges(ctx)
+	return ages.Oldest(), err
+}
+
+// OldestPendingAges keeps the original age clocks and reads all kinds at one snapshot.
+func (s Store) OldestPendingAges(ctx context.Context) (PendingAges, error) {
+	var account, conversation, staging float64
+	err := s.pool.QueryRow(ctx, `SELECT
+ GREATEST(0,extract(epoch FROM statement_timestamp()-min(enqueued_at) FILTER (WHERE conversation_id='')))::float8,
+ GREATEST(0,extract(epoch FROM statement_timestamp()-min(enqueued_at) FILTER (WHERE conversation_id<>'')))::float8,
+ GREATEST(0,extract(epoch FROM statement_timestamp()-(SELECT min(settled_at) FROM session_chunks WHERE staging_purge_at IS NOT NULL)))::float8
+ FROM session_privacy_purges WHERE finished_at IS NULL`).Scan(&account, &conversation, &staging)
+	return PendingAges{
+		Account:      time.Duration(account * float64(time.Second)),
+		Conversation: time.Duration(conversation * float64(time.Second)),
+		Staging:      time.Duration(staging * float64(time.Second)),
+	}, err
 }

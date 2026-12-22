@@ -54,6 +54,16 @@ on:
       - '.github/scripts/verify_release_eligibility.py'
       - '.github/scripts/listen_helm_env_overrides.py'
       - '.github/scripts/listen_helm_argv.py'
+      - '.github/actions/deployment-notifier/action.yaml'
+      - '.github/actions/deployment-summary/action.yml'
+      - '.github/scripts/check-deployment-concurrency.py'
+      - '.github/scripts/check_duplicate_routes.py'
+      - '.github/scripts/deploy_diarizer_batch.py'
+      - '.github/scripts/pusher_image_only.py'
+      - '.github/scripts/pusher_image_rehearsal.py'
+      - '.github/scripts/test_detect_changes_scope_fetch.py'
+      - '.github/scripts/verify_backend_deploy_levers.py'
+      - '.github/scripts/verify_backend_release_floor.py'
       - '.github/checks-manifest.yaml'
       - '.github/workflows/sync_ledger_fence_cutover.yml'
       - '.github/workflows/**'
@@ -671,7 +681,11 @@ jobs:
           (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.full_ci == 'true')
       }}
     # #21780: all 2040 assertions passed in 535s; setup exhausted the old 10m job ceiling.
-    timeout-minutes: 15
+    # SCA-10073: 15m then sat inside the wall distribution. Run 50464042139 attempt 1
+    # (PR #29035) was cancelled at 15m with only 52% done on a ~4.6x slower runner; the
+    # same commit passed attempt 2 in 324s (372s job). Run 50422687889 passed at 893s of
+    # 900s (357s checkout + 528s tests). 35m matches the unit shard hang bound.
+    timeout-minutes: 35
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

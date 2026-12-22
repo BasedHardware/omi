@@ -143,3 +143,40 @@ async def test_no_credentials_or_transcripts(monkeypatch):
     await socket.task
     shadow.send.assert_not_awaited()
     assert primary.send.await_count == 3
+
+
+def test_release_route_is_explicit_exclusive_and_reversible(monkeypatch, tmp_path):
+    from config import listen_finalization as lf
+
+    def endpoint(tasks=True, byok=True):
+        return lf.pushd_endpoint('test', cloud_tasks=tasks, listen_local_byok=byok)
+
+    route = tmp_path / 'route'
+    monkeypatch.setattr(lf, '_PUSHD_ROUTE', route)
+    monkeypatch.setenv('LISTEN_PUSHD_ROUTE_MODE', 'shadow')
+    monkeypatch.setenv('LISTEN_PUSHD_MIRROR_PERCENT', '0')
+    monkeypatch.setenv('LISTEN_EXTERNAL_FINALIZATION_NOTICE_ENABLED', 'true')
+    monkeypatch.setenv('HOSTED_PUSHD_API_URL', 'http://mirror')
+    monkeypatch.setenv('PUSHER_SHARED_SECRET', 'test')
+    assert endpoint() is None
+    for value in (b'off', b'100', b'serve:0', b'serve:101', b'serve:-1', b'serve:1.0', b'\xff'):
+        route.write_bytes(value)
+        assert endpoint() is None
+    route.write_text('serve:100')
+    selected = endpoint()
+    assert selected == 'http://prod-omi-pushd-serve.prod-omi-backend.svc.cluster.local:8080'
+    assert not lf.pushd_mirror_endpoint('test', private_cloud=True)
+    assert endpoint(tasks=False) is None
+    assert endpoint(byok=False) is None
+    for name, value in (
+        ('LISTEN_PUSHD_ROUTE_MODE', 'off'),
+        ('LISTEN_PUSHD_MIRROR_PERCENT', '100'),
+        ('LISTEN_EXTERNAL_FINALIZATION_NOTICE_ENABLED', 'false'),
+        ('PUSHER_SHARED_SECRET', ''),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setenv(name, value)
+            assert endpoint() is None
+    route.write_text('off')
+    assert endpoint() is None
+    assert selected == lf._PUSHD_SERVE

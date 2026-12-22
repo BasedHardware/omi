@@ -301,10 +301,21 @@ write_v2_meta(uint32_t slot, uint64_t gen, uint64_t read_seq, uint64_t write_seq
     memcpy(fake_disk[slot], &rec, sizeof(rec));
 }
 
-static void
-write_batch(uint64_t base_seq, uint16_t version, uint64_t gen, uint16_t packets, uint64_t data_id, uint8_t tag)
+static uint32_t batch_sector_of(uint64_t base_seq)
 {
-    uint32_t sector = RAW_META_SECTORS + (uint32_t) ((base_seq / RAW_PACKETS_PER_BATCH) % 8) * RAW_BATCH_SECTORS;
+    return RAW_META_SECTORS + (uint32_t) ((base_seq / RAW_PACKETS_PER_BATCH) % 8) * RAW_BATCH_SECTORS;
+}
+
+/* stamp=false writes a batch the way firmware did before the payload CRC. */
+static void write_batch_raw(uint64_t base_seq,
+                            uint16_t version,
+                            uint64_t gen,
+                            uint16_t packets,
+                            uint64_t data_id,
+                            uint8_t tag,
+                            bool stamp)
+{
+    uint32_t sector = batch_sector_of(base_seq);
     memset(fake_disk + sector, tag, RAW_BATCH_SECTORS * 512);
     struct raw_batch_header h = {0};
     h.magic = RAW_BATCH_MAGIC;
@@ -315,6 +326,16 @@ write_batch(uint64_t base_seq, uint16_t version, uint64_t gen, uint16_t packets,
     h.data_id_lo = (uint32_t) (data_id & UINT32_MAX);
     h.data_id_hi = (uint32_t) (data_id >> 32);
     memcpy(fake_disk[sector], &h, sizeof(h));
+    if (stamp) {
+        uint8_t *batch = fake_disk[sector];
+        sys_put_le32(batch_payload_crc(batch, packets), batch + RAW_BATCH_CRC_OFFSET);
+    }
+}
+
+static void
+write_batch(uint64_t base_seq, uint16_t version, uint64_t gen, uint16_t packets, uint64_t data_id, uint8_t tag)
+{
+    write_batch_raw(base_seq, version, gen, packets, data_id, tag, true);
 }
 
 static void push_records(uint16_t packets, uint8_t tag, uint32_t session, uint16_t index)
@@ -384,6 +405,10 @@ static void test_clear_rotates_ids(void)
     CHECK(clear_ring_internal(false) == 0);
     CHECK(ring_state.ring_id != old_id);
     CHECK(ring_data_id != old_data_id);
+    sd_write_blocked = true;
+    writing_error_counter = 6;
+    CHECK(clear_ring_internal(false) == 0);
+    CHECK(!sd_write_blocked && writing_error_counter == 0);
     CHECK(advance_read_seq_internal(0, old_id, true) == -ESTALE);
     CHECK(advance_read_seq_internal(5, old_id, true) == -ESTALE);
     printf("clear_rotates ok\n");
@@ -635,6 +660,142 @@ static void test_tail_count_rollback(void)
     CHECK(read_packets_internal(36, buf, sizeof(buf), &bytes, &packets) == 0);
     CHECK(packets == 1 && buf[4] == 0x99);
     printf("tail_rollback ok\n");
+}
+
+/* Audio committed by firmware that predates the payload CRC stays readable. */
+static void test_legacy_committed_no_crc(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sizeof(struct raw_batch_header) == RAW_BATCH_HEADER_BYTES);
+    write_v2_meta(0, 10, 0, 36, 0xAULL, 0xBULL);
+    write_batch_raw(0, RAW_BATCH_VERSION, 9, 36, 0xBULL, 0x66, false);
+    write_batch_raw(36, RAW_BATCH_VERSION, 10, 2, 0xBULL, 0x55, false);
+    CHECK(sd_mount() == 0);
+    CHECK(ring_state.write_seq == 36);
+    CHECK(ring_state.ring_id == 0xAULL);
+    CHECK(ring_data_id == 0xBULL);
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x66);
+
+    /* Legacy tail batch whose count matches metadata: adopted without a CRC. */
+    disk_reset();
+    ram_reset();
+    write_v2_meta(0, 10, 0, 38, 0xAULL, 0xBULL);
+    write_batch_raw(0, RAW_BATCH_VERSION, 9, 36, 0xBULL, 0x66, false);
+    write_batch_raw(36, RAW_BATCH_VERSION, 10, 2, 0xBULL, 0x55, false);
+    CHECK(sd_mount() == 0);
+    CHECK(ring_state.write_seq == 38);
+    CHECK(ring_state.ring_id == 0xAULL);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(37, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x55);
+    printf("legacy_committed_no_crc ok\n");
+}
+
+/* The read path never consults the payload CRC for committed records. */
+static void test_committed_crc_byte_ignored(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    push_records(1, 0x44, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    uint32_t crc_sector = RAW_META_SECTORS + (RAW_BATCH_CRC_OFFSET / DISK_SECTOR_SIZE);
+    uint32_t crc_byte = RAW_BATCH_CRC_OFFSET % DISK_SECTOR_SIZE;
+    CHECK(sys_get_le32(&fake_disk[crc_sector][crc_byte]) == batch_payload_crc(fake_disk[RAW_META_SECTORS], 1));
+    CHECK(sys_get_le32(&fake_disk[crc_sector][crc_byte]) != 0U);
+    fake_disk[crc_sector][crc_byte] ^= 0xFF;
+    uint64_t ring_id = ring_state.ring_id;
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    CHECK(ring_state.write_seq == 1);
+    CHECK(ring_state.ring_id == ring_id);
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x44);
+    printf("committed_crc_byte_ignored ok\n");
+}
+
+/* A newer header whose payload never landed is not salvaged as audio. */
+static void test_torn_sector0_not_adopted(void)
+{
+    disk_reset();
+    ram_reset();
+    write_v2_meta(0, 10, 0, 36, 0xABCDEF02ULL, 0x12345679ULL);
+    write_batch(0, RAW_BATCH_VERSION, 9, 36, 0x12345679ULL, 0x66);
+    write_batch_raw(36, RAW_BATCH_VERSION, 11, 36, 0x12345679ULL, 0xAB, false);
+    CHECK(sd_mount() == 0);
+    CHECK(ring_state.write_seq == 36);
+    CHECK(ring_state.ring_id == 0xABCDEF02ULL);
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(37, buf, sizeof(buf), &bytes, &packets) == -ERANGE);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(36, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 0);
+
+    /* Torn rewrite of a committed partial tail: keep the committed 2 records. */
+    disk_reset();
+    ram_reset();
+    write_v2_meta(0, 10, 0, 38, 0xABCDEF06ULL, 0x12345683ULL);
+    write_batch(0, RAW_BATCH_VERSION, 9, 36, 0x12345683ULL, 0x66);
+    write_batch_raw(36, RAW_BATCH_VERSION, 11, 5, 0x12345683ULL, 0x99, false);
+    CHECK(sd_mount() == 0);
+    CHECK(ring_state.write_seq == 38);
+    CHECK(ring_state.ring_id == 0xABCDEF06ULL);
+    CHECK(current_batch_packets == 2);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(37, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x99);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(38, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 0);
+    push_records(1, 0x88, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(ring_state.write_seq == 39);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(38, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && buf[4] == 0x88);
+    printf("torn_sector0_not_adopted ok\n");
+}
+
+/* Six program failures latch writes off; the next committed batch reopens them. */
+static void test_write_block_clears_after_commit(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    atomic_set(&sd_boot_ready, 1);
+    push_records(1, 0x31, 0, 0);
+    z_data_write_fail_remaining = 6;
+    for (int i = 0; i < 6; i++) {
+        CHECK(flush_current_batch(false) == -EIO);
+    }
+    CHECK(sd_write_blocked);
+    CHECK(writing_error_counter == 6);
+    uint8_t rec[MAX_WRITE_SIZE];
+    memset(rec, 0x32, sizeof(rec));
+    z_data_write_fail_remaining = 1;
+    CHECK(flush_current_batch(false) == -EIO);
+    CHECK(sd_write_blocked);
+    CHECK(writing_error_counter == 7);
+    CHECK(sd_ring_write_record(rec, MAX_WRITE_SIZE, 0, 0) == 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(!sd_write_blocked);
+    CHECK(writing_error_counter == 0);
+    CHECK(ring_state.write_seq == 1);
+    CHECK(sd_ring_write_record(rec, MAX_WRITE_SIZE, 0, 0) == MAX_WRITE_SIZE);
+    sd_req_t req;
+    CHECK(k_msgq_get(&sd_msgq, &req, K_NO_WAIT) == 0 && req.type == REQ_WRITE_DATA);
+    process_write_data_req(&req);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(ring_state.write_seq == 2);
+    atomic_set(&sd_boot_ready, 0);
+    printf("write_block_clears_after_commit ok\n");
 }
 
 static void test_pending_clear_undo(void)
@@ -1133,6 +1294,10 @@ int main(void)
     test_torn_newer_data_ahead();
     test_transient_tail_read();
     test_tail_count_rollback();
+    test_legacy_committed_no_crc();
+    test_committed_crc_byte_ignored();
+    test_torn_sector0_not_adopted();
+    test_write_block_clears_after_commit();
     test_pending_clear_undo();
     test_full_dirty_batch_retained();
     test_poweroff_drain_retention();

@@ -1240,3 +1240,67 @@ def test_silent_backfill_budget_denial_cannot_persist_a_title_only_success(monke
         pc.process_conversation('uid', 'en', _existing_desktop(), trigger=pc.ProcessingTrigger.SILENT_BACKFILL)
     assert payloads == []
     spies['get_structured'].assert_not_called()
+
+
+def test_custom_stt_exhausted_budget_persists_completed_transcript_row(monkeypatch, pc):
+    """An admitted `processing` row must be stored completed, with no model work or derived effects."""
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
+    spies = _spy_managed_effects(monkeypatch, pc)
+    spies['should_defer'].return_value = False
+    monkeypatch.setattr(pc, 'should_skip_omi_paid_postprocessing', lambda *a, **kw: True)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    persisted, disposition = [], []
+    conversation = _desktop_custom_stt().model_copy(
+        update={'status': ConversationStatus.processing, 'structured': Structured()}
+    )
+    result = pc.process_conversation(
+        'uid',
+        'en',
+        conversation,
+        persistence_observer=persisted.append,
+        derived_effects_disposition_observer=disposition.append,
+    )
+    assert result.status == ConversationStatus.completed
+    assert persisted == [True]
+    assert disposition == [pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS]
+    (payload,) = payloads
+    assert payload['status'] == ConversationStatus.completed
+    assert payload['structured']['title'] == 'Hello from the desktop capture'
+    assert payload['transcript_segments'][0]['text'] == 'Hello from the desktop capture'
+    assert payload[pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is True
+    for spy in spies.values():
+        if spy is not spies['should_defer']:
+            spy.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_preview_registration_denial_precedes_result_write(monkeypatch, pc, anyio_backend):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    finalizer = _load_finalizer()
+    conversation = _existing_desktop()
+    conversation.source = ConversationSource.omi
+    conversation.status = ConversationStatus.processing
+    conversation.structured = Structured()
+    row = {'id': conversation.id, 'status': 'processing', 'record_lane_owner': 'batch_live_v1'}
+
+    async def inline(_executor, func, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    monkeypatch.setattr(finalizer, 'run_blocking', inline)
+    monkeypatch.setattr(finalizer, '_load_admitted_conversation', AsyncMock(return_value=(None, row, conversation)))
+    monkeypatch.setattr(finalizer, 'get_cached_user_geolocation', lambda uid: None)
+    monkeypatch.setattr(finalizer, 'await_meeting_evidence', AsyncMock(return_value='not_applicable'))
+    monkeypatch.setattr(pc, '_get_structured', lambda *a, **k: (Structured(title='Preview'), False))
+    monkeypatch.setattr(pc, '_get_conversation_obj', lambda *a, **k: conversation)
+    monkeypatch.setattr(pc, 'resolve_speakers_for_processing', lambda *a, **k: False)
+    persist = MagicMock(return_value=True)
+    monkeypatch.setattr(pc.lifecycle_service, 'persist_processed_conversation', persist)
+    register = MagicMock(side_effect=BatchPrivacyBlocked('recording_privacy_changed'))
+    monkeypatch.setattr(finalizer, 'register_recording', register)
+    with pytest.raises(BatchPrivacyBlocked):
+        await finalizer.finalize_persisted_conversation(
+            'uid', conversation.id, finalization_job_id='job', dispatch_generation=1, lease_epoch=1
+        )
+    register.assert_called_once()
+    persist.assert_not_called()

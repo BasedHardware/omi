@@ -20,6 +20,18 @@ logger = logging.getLogger(__name__)
 # Admit only a fresh close, never an old row a later pass replans (a row already deferred stays deferred).
 FRESH = timedelta(hours=2)
 CREDENTIALS = (('mcp_api_keys', 'user_id'), ('mcp_oauth_grants', 'uid'), ('dev_api_keys', 'user_id'))
+# Only the iOS and Android apps are trusted to mark every user open with X-Omi-Recording-Detail (SCA-3655 F1).
+MARKS_OPENS = frozenset({'ios', 'android'})
+
+
+def opened_by(request) -> bool:
+    """Whether a detail read is a GUI open. Without the header, any client but iOS/Android opens, so none strands a row."""
+    if request is None:
+        return False
+    intent = request.headers.get('X-Omi-Recording-Detail')
+    if intent is not None:
+        return intent == '1'
+    return (request.headers.get('X-App-Platform') or '').strip().lower() not in MARKS_OPENS
 
 
 def eligible(row):

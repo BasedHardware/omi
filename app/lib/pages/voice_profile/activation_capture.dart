@@ -27,6 +27,7 @@ import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_coverage.dart';
 import 'package:omi/services/live_preview/live_words_coordinator.dart' show LiveWordsCapturing;
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
 import 'package:omi/utils/logger.dart';
@@ -271,7 +272,7 @@ class PipelineActivationCapture
   /// Seconds of speech (not silence) that make a good sample; the progress fills toward this.
   /// Only loud chunks count, so 12 s of speech is about half a minute of talking: twice the
   /// server's 6 s minimum, and short enough that the step does not drag.
-  static const voiceTargetSeconds = 12;
+  static int get voiceTargetSeconds => RetentionKnob.firstRecordingVoiceSeconds.value;
 
   /// PCM chunks louder than this count as speech for [voiceProgress] (same scale as [_pcmLevel]).
   static const _speechLevel = 0.06;

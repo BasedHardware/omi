@@ -25,10 +25,11 @@ const (
 // One publish loop owns the cursors and cooldowns. Losing them can repeat a
 // fenced attempt, never acknowledge a revision or change its eligibility.
 type publicationSchedule struct {
-	cursor  sessionprivacy.PublicationCursor
-	after   [2]string
-	wait    *prometheus.HistogramVec
-	retries prometheus.Counter
+	cursor   sessionprivacy.PublicationCursor
+	after    [2]string
+	wait     *prometheus.HistogramVec
+	retries  prometheus.Counter
+	failures *prometheus.CounterVec
 }
 
 func newPublicationSchedule(registry *prometheus.Registry) publicationSchedule {
@@ -38,12 +39,16 @@ func newPublicationSchedule(registry *prometheus.Registry) publicationSchedule {
 			Help:    "Age since first dirty result or intake at selection, including retries.",
 			Buckets: []float64{1, 10, 30, 60, 120, 300, 900, 3600, 86400},
 		}, []string{"cohort"}),
+		failures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_go_batch_publication_failures_total",
+			Help: "Failed publication attempts deferred for retry by cause.",
+		}, []string{"cause"}),
 		retries: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "omi_go_batch_publication_retry_deferred_total",
 			Help: "Failed publication attempts deferred until a later pass.",
 		}),
 	}
-	registry.MustRegister(p.wait, p.retries)
+	registry.MustRegister(p.wait, p.retries, p.failures)
 	return p
 }
 
@@ -179,6 +184,7 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 				s.records.deferUntil(target, time.Now().Add(publicationRetry))
 				if s.records.retries != nil {
 					s.records.retries.Inc()
+					s.records.failures.WithLabelValues(sessionFailureCause(result)).Inc()
 				}
 				passErr = errors.Join(passErr, result)
 			}

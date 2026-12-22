@@ -60,6 +60,10 @@ func ShellReasons() []Reason {
 	}
 }
 
+// ErrForwardDetail requests one handoff after an admitted read found enrichment debt.
+// Only the detail route with CanForwardDetail may return it.
+var ErrForwardDetail = errors.New("apid: forward deferred detail")
+
 // ErrAccountErased is what an adapter returns when a write would recreate a permanently
 // erased account. The shell answers 410 {"detail":"Account has been erased."}, as
 // backend/main.py:123-125 does for ErasedAccountMutationRefused.

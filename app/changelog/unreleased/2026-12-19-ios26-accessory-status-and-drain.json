@@ -1,0 +1,4 @@
+{
+  "change": "Limitless Pendant iPhone flash downloads no longer splice stale fragments across mismatched packet counts, and iOS 26.3 remembers each paired accessory's type after setup.",
+  "platforms": ["ios"]
+}

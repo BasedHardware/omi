@@ -385,3 +385,13 @@ func sha256Hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
+
+// CorrectSegments applies a verified owner overlay to a copy of the stored
+// transcript. A malformed overlay cannot be treated as an empty one by MCP.
+func CorrectSegments(segments, entries []any) ([]any, error) {
+	projected, err := applyEntries(segments, entries)
+	if err != nil {
+		return nil, err
+	}
+	return asList(projected), nil
+}

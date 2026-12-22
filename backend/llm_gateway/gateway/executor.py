@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from llm_gateway.gateway import conversation_cap, flex_admission
+from llm_gateway.gateway.pilot_budget import authorize_pilot
 from llm_gateway.gateway.proactivity_budget import current_attempt, execute_budgeted_provider
 from llm_gateway.gateway.accounting import (
     AttemptTrace,
@@ -164,7 +165,7 @@ async def execute_chat_completion(
     _validate_credential_mode(serving_route, credential_context)
     budget_ms = serving_route.timeouts.request_ms
     caller_budget_ms = background_flex_budget_ms or 0
-    has_background_budget = 0 < caller_budget_ms <= BACKGROUND_FLEX_MAX_BUDGET_MS
+    has_background_budget = 0 < caller_budget_ms <= background_flex_limit_ms(serving_route.lane_id)
     if has_background_budget:
         budget_ms = min(budget_ms, caller_budget_ms)
     deadline_monotonic = monotonic() + budget_ms / 1000.0
@@ -180,7 +181,10 @@ async def execute_chat_completion(
         )
     ):
         reserve_ms = BACKGROUND_FLEX_STANDARD_RESERVE_MS.get(serving_route.lane_id, 45_000)
-        if budget_ms > reserve_ms:
+        # Newly eligible short outline windows share the expansion gate. Preserve the original
+        # >=60s baseline even when the fleet has insufficient samples.
+        short_outline = serving_route.lane_id == OUTLINE_LANE and budget_ms < 60_000
+        if budget_ms > reserve_ms and (not short_outline or flex_admission.gate.allows()):
             flex_deadline = deadline_monotonic - reserve_ms / 1000.0
             # Preserve the pre-expansion summary window and the full Standard deadline.
             if serving_route.lane_id == V3_SUMMARY_LANE and budget_ms > 110_000 and not flex_admission.gate.allows():
@@ -280,6 +284,7 @@ async def execute_embedding(
                 'provider request deadline exhausted',
                 failure_class=FailureClass.TIMEOUT_BEFORE_OUTPUT,
             )
+        await authorize_pilot(attempt_trace, provider_ref.provider, provider_ref.model, request)
         try:
             response = await create_embedding(
                 request,
@@ -365,6 +370,7 @@ async def execute_systemone(
             attempt_trace=attempt_trace,
         )
         return dict(response.response)
+    await authorize_pilot(attempt_trace, provider_ref.provider, provider_ref.model, request)
     try:
         # The provider timeout bounds per-phase httpx inactivity, not total
         # elapsed time: a trickled response body can hold the lane's worker
@@ -573,6 +579,8 @@ def _flex_first_applies(
         and route.lane_id not in DREAM_LANES
         and lane_service_tier(route.lane_id) != 'flex'
         and route.lane_id not in V3_SUMMARY_LANES
+        and route.lane_id != STRUCTURE_LANE
+        and route.lane_id not in BACKGROUND_ONLY_FIRST
         and credential_context.mode != CredentialMode.BYOK
         and max_provider_attempts is None
         and 'service_tier' not in resolved_route.validated_request.forwarded_params
@@ -582,8 +590,13 @@ def _flex_first_applies(
     )
 
 
+STRUCTURE_LANE = 'omi:auto:conv-structure'
 V3_SUMMARY_LANE = 'omi:auto:conversation-v3-summary'
 V3_SUMMARY_LANES = frozenset({V3_SUMMARY_LANE, 'omi:auto:conversation-v3-summary-open'})
+# These lanes also serve foreground calls. Never let the legacy path bypass caller intent.
+OUTLINE_LANE = 'omi:auto:conversation-v3-outline'
+CONVERSATION_EFFECT_LANES = frozenset({'omi:auto:conv-app-result', 'omi:auto:conv-action-items'})
+BACKGROUND_ONLY_FIRST = CONVERSATION_EFFECT_LANES | {OUTLINE_LANE}
 BACKGROUND_FLEX_MAX_BUDGET_MS = 110_000
 # Async desktop and daily-recap lanes: Standard p95 was 4-9s (desktop) and 16s (daily-summary)
 # on 2026-12-18 (ro-prod GMP, 24h), and their callers send a 55s budget under a 60s client timeout.
@@ -595,9 +608,15 @@ ASYNC_JOB_FLEX_LANES = frozenset(
         'omi:auto:desktop-vertex-flash-lite',
     }
 )
+# Each memory reserve stays above the lane's 7d Standard p99 (prod 2026-12-17: memory-l1 17.9s, memories 12.6s,
+# memory-l2 10.0s). Backend utils/llm/background_flex._MIN_BUDGET_MS mirrors the reserves.
 BACKGROUND_FLEX_STANDARD_RESERVE_MS = {
     'omi:auto:conv-structure': 40_000,
     'omi:auto:memory-l1': 24_000,
+    'omi:auto:memories': 20_000,
+    'omi:auto:memory-l2': 20_000,
+    'omi:auto:conv-action-items': 14_000,
+    'omi:auto:conv-app-result': 40_000,
     V3_SUMMARY_LANE: 42_000,
     'omi:auto:daily-summary': 30_000,
     'omi:auto:desktop-vertex-flash': 20_000,
@@ -611,11 +630,13 @@ BACKGROUND_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_FLEX_RETRY'
 OUTLINE_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX'
 # Summary Flex is qualified and ramped apart from outline Flex (SCA-6906, SCA-8137).
 SUMMARY_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'
-# A timed-out scoped Flex attempt on these lanes spends the Standard reserve instead of stopping, so a
-# background summary is still published. The timed-out Flex call may also bill (at Flex rates); that is
-# cheaper than dropping the summary to a later retry, which pays Standard anyway.
-# The async job lanes answer a waiting caller, so a Flex timeout also falls back to Standard.
-FLEX_TIMEOUT_STANDARD_LANES = frozenset({V3_SUMMARY_LANE}) | ASYNC_JOB_FLEX_LANES
+# Spend the Standard reserve on a scoped Flex timeout so a summary, memory extraction,
+# conversation effect or async job can finish. The timed-out Flex call may also bill,
+# but a later retry would pay Standard anyway.
+MEMORY_FLEX_LANES = frozenset({'omi:auto:memory-l1', 'omi:auto:memories', 'omi:auto:memory-l2'})
+FLEX_TIMEOUT_STANDARD_LANES = (
+    frozenset({V3_SUMMARY_LANE}) | MEMORY_FLEX_LANES | ASYNC_JOB_FLEX_LANES | CONVERSATION_EFFECT_LANES
+)
 
 
 def _enabled(name: str) -> bool:
@@ -626,11 +647,14 @@ def _switched_on(name: str) -> bool:
     return os.getenv(name, '').strip().lower() in {'on', 'true', '1', 'yes'}
 
 
+def background_flex_limit_ms(lane_id: str) -> int:
+    return 147_000 if lane_id == V3_SUMMARY_LANE else BACKGROUND_FLEX_MAX_BUDGET_MS
+
+
 def _background_flex_applies(resolved, route, credentials, max_attempts):
-    if route.lane_id == 'omi:auto:conversation-v3-outline':
-        if not _enabled(OUTLINE_FLEX_SWITCH):
-            return False
-    elif route.lane_id == V3_SUMMARY_LANE:
+    if route.lane_id in BACKGROUND_ONLY_FIRST and not _enabled(OUTLINE_FLEX_SWITCH):
+        return False
+    if route.lane_id == V3_SUMMARY_LANE:
         if not _switched_on(SUMMARY_FLEX_SWITCH):
             return False
     elif lane_service_tier(route.lane_id) == 'flex_first' and route.lane_id not in flex_first_lanes():
@@ -641,7 +665,7 @@ def _background_flex_applies(resolved, route, credentials, max_attempts):
         and credentials.mode != CredentialMode.BYOK
         and max_attempts is None
         and not params.get('stream')
-        and not params.get('tools')
+        and (not params.get('tools') or route.lane_id == STRUCTURE_LANE)
         and 'service_tier' not in params
     )
 
@@ -824,10 +848,8 @@ async def _execute_route(
     raise GatewayInvalidRouteConfigError(f'route {route.route_artifact_id} has no provider refs')
 
 
-def _record_flex_fallback(lane_id: str, reason: ConvStructureFlexFallbackReason, rejected: bool) -> None:
+def _record_flex_fallback(lane_id: str, reason: ConvStructureFlexFallbackReason) -> None:
     FLEX_FIRST_TOTAL.labels(lane_id=lane_id, outcome=FlexFirstOutcome.FALLBACK_STANDARD.value).inc()
-    if rejected:
-        flex_admission.gate.fallbacks += 1
     FLEX_FALLBACK_REASON_TOTAL.labels(
         lane_id=lane_id,
         reason=reason_label(ReasonFamily.GATEWAY_FLEX_FALLBACK, reason, ConvStructureFlexFallbackReason),
@@ -911,7 +933,7 @@ async def _attempt_provider(
                 # Only a confirmed 429 can schedule another scoped attempt.
                 # Admission or remaining slack may have changed during backoff.
                 if flex_attempts:
-                    _record_flex_fallback(route.lane_id, ConvStructureFlexFallbackReason.HTTP_429, True)
+                    _record_flex_fallback(route.lane_id, ConvStructureFlexFallbackReason.HTTP_429)
                 flex_deadline = None
         if flex_attempt:
             flex_attempts += 1
@@ -934,6 +956,7 @@ async def _attempt_provider(
                 if flex_deadline is not None
                 else flex_first_timeout_ms(route.lane_id, timeout_ms)
             )
+        await authorize_pilot(attempt_trace, provider_ref.provider, provider_ref.model, provider_request)
         if attempt_trace is not None and attempt_trace.keyed:
             KEYED_PROVIDER_ATTEMPTS_TOTAL.inc()
         try:
@@ -986,6 +1009,10 @@ async def _attempt_provider(
                 )
             rejected = exc.failure_class == FailureClass.PROVIDER_429_OMI_PAID and exc.upstream_http_status == 429
             if flex_attempt:
+                # Count every confirmed Flex HTTP 429 against the <5% fleet admission gate
+                # when it occurs, even if a subsequent Flex retry succeeds.
+                if rejected:
+                    flex_admission.gate.fallbacks += 1
                 if single_dispatch_flex:
                     FLEX_FIRST_TOTAL.labels(
                         lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
@@ -996,7 +1023,9 @@ async def _attempt_provider(
                 # can spend the scoped Standard reserve without paying twice, except on
                 # lanes that accept that risk to keep publishing (FLEX_TIMEOUT_STANDARD_LANES).
                 timeout_fallback = (
-                    timed_out and flex_deadline is not None and route.lane_id in FLEX_TIMEOUT_STANDARD_LANES
+                    timed_out
+                    and flex_deadline is not None
+                    and (route.lane_id == STRUCTURE_LANE or route.lane_id in FLEX_TIMEOUT_STANDARD_LANES)
                 )
                 if not timeout_fallback and (
                     timed_out or (flex_deadline is not None and (exc.accounting is not None or not rejected))
@@ -1026,7 +1055,7 @@ async def _attempt_provider(
                         else ConvStructureFlexFallbackReason.OTHER
                     )
                 )
-                _record_flex_fallback(route.lane_id, reason, rejected)
+                _record_flex_fallback(route.lane_id, reason)
                 continue
             if error.failure_class not in RETRYABLE_PROVIDER_FAILURE_CLASSES:
                 return None, error

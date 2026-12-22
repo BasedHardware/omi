@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-soft-arm-paywall-with-close.png",
+      "platform": "mobile-ios",
+      "description": "Soft arms (soft_start right after consent, soft_end after the last step): the shipped trial paywall with its close control, unchanged. A hard-arm reader gets this same page once the rule is switched off (close back 11 s after the switch). iOS simulator iPhone 17 Pro, debug build of this branch, arm from the local backend's flag rule.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-hard-arm-paywall-no-close.png",
+      "platform": "mobile-ios",
+      "description": "Hard arms (hard_start, hard_end): the same paywall with no close control; Restore, terms and the trial button stay. Identical after a tap where the close sits, system back, an edge swipe, a swipe down and a kill and relaunch. iOS simulator iPhone 17 Pro, debug build of this branch, arm from the local backend's flag rule.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-end-arm-last-step.png",
+      "platform": "mobile-ios",
+      "description": "End arms (soft_end, hard_end): the last onboarding step, reached with no paywall shown at sign-up; the paywall follows it, before Home. iOS simulator iPhone 17 Pro, debug build of this branch.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

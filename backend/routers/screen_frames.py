@@ -317,12 +317,16 @@ def adjudicate_screen_frames(
     # finalizer treats this marker as "the evidence is readable"
     # (utils/conversations/meeting_evidence_admission.py), so it must never precede the docs,
     # and a failure building the response (URL signing) must not leave the pass unmarked.
-    screen_frames_db.mark_conversation_screen_frames_adjudicated(
+    # An all-rejected pass on a live conversation still marks; a conversation deleted while it was
+    # judged is not recreated as a marker-only stub, and its persist above already removed the bytes.
+    stamp = screen_frames_db.mark_conversation_screen_frames_adjudicated(
         uid,
         request.subject.id,
         selection_fingerprint=selection_fingerprint,
         bucket=bucket,
     )
+    if stamp is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     frame_set = enforcement.build_frame_set_response(uid, request.subject.id)
     background_tasks.add_task(refresh_notes_after_evidence, uid, request.subject.id)
     response = ScreenFrameAdjudicationResponse(

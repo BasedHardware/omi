@@ -510,7 +510,7 @@ class _CountQuery:
             docs = [doc for doc in docs if field in doc]
         return matched_unordered, docs[: self._limit_count]
 
-    def stream(self):
+    def stream(self, **kwargs):
         return iter(_CountDoc(doc, self._projection) for doc in self._matched()[1])
 
     def count(self):
@@ -686,9 +686,9 @@ def test_donor_heavy_count_excludes_redirects_before_streaming(monkeypatch, visi
     streamed = Counter()
     original_stream = _CountQuery.stream
 
-    def track_stream(query):
+    def track_stream(query, **kwargs):
         layer = query._filters[0].field_path
-        for snapshot in original_stream(query):
+        for snapshot in original_stream(query, **kwargs):
             streamed[layer] += 1
             yield snapshot
 
@@ -939,12 +939,12 @@ def test_pending_bridge_preserves_user_curated_rows_and_layer_counts_use_aggrega
     original_stream = _CountQuery.stream
     streamed_projections = []
 
-    def stream(self):
+    def stream(self, **kwargs):
         assert not any(
             f.field_path in {'recording', 'home_hidden'} for f in self._filters
         ), 'layer count streamed documents'
         streamed_projections.append((self._filters[0].field_path, self._limit_count, self._projection))
-        return original_stream(self)
+        return original_stream(self, **kwargs)
 
     monkeypatch.setattr(_CountQuery, 'stream', stream)
     assert count_hidden(query, include_discarded=False, hide_home=True) == 5
@@ -1025,12 +1025,12 @@ def test_filtered_hidden_layers_use_bounded_metadata_scan_without_predicate_inde
     calls = []
     original = _CountQuery.stream
 
-    def stream(self):
+    def stream(self, **kwargs):
         if any(f.field_path in {'recording', 'home_hidden'} for f in self._filters):
             assert self._limit_count == 10001
             assert all(f.field_path in {'recording', 'home_hidden', 'discarded'} for f in self._filters)
             calls.append(self._limit_count)
-        return original(self)
+        return original(self, **kwargs)
 
     monkeypatch.setattr(_CountQuery, 'stream', stream)
     docs = [{'id': 'r', 'recording': True, 'discarded': False, 'source': 'omi', 'created_at': _T0}]
@@ -1089,3 +1089,52 @@ def test_pre_pairing_quarantined_rows_excluded_from_visibility_counts(hide_home)
     ]
     assert count_hidden(_CountQuery(docs, []), include_discarded=False, hide_home=hide_home) == 2
     assert count_hidden(_CountQuery(docs, []), include_discarded=True, hide_home=hide_home) == 2
+
+
+def test_filtered_scan_charges_all_layers_including_overlaps_and_probe(monkeypatch):
+    from database import conversation_visibility_counts as visibility
+    from fastapi import HTTPException
+
+    row = dict(
+        id='overlap',
+        status='completed',
+        discarded=False,
+        recording=True,
+        deleted=True,
+        pre_pairing_quarantined=True,
+        dream_duplicate_of='winner',
+        sync_bridge_pending={'expires_at': 1e12},
+    )
+    # One recording, probe, deletion, quarantine, duplicate, and pending follow-up.
+    monkeypatch.setattr(visibility, '_FILTERED_ROWS', 6)
+    assert visibility.count_hidden(_CountQuery([row], []), include_discarded=False, sources=['omi']) == 0
+    monkeypatch.setattr(visibility, '_FILTERED_ROWS', 5)
+    with pytest.raises(HTTPException) as error:
+        visibility.count_hidden(_CountQuery([row], []), include_discarded=False, sources=['omi'])
+    assert (error.value.status_code, error.value.detail) == (503, 'Filtered conversation count exceeds scan budget')
+
+
+@pytest.mark.parametrize('rpc_timeout', [True, False])
+def test_filtered_scan_uses_one_deadline_for_all_streams(monkeypatch, rpc_timeout):
+    from database import conversation_visibility_counts as visibility
+    from fastapi import HTTPException
+    from google.api_core.exceptions import DeadlineExceeded
+
+    elapsed = 0
+    timeouts = []
+
+    def stream(self, *, timeout, retry):
+        nonlocal elapsed
+        timeouts.append(timeout)
+        elapsed += min(10, timeout)
+        if timeout <= 10 and rpc_timeout:
+            raise DeadlineExceeded('late stream')
+        return iter(())
+
+    monkeypatch.setattr(visibility, 'monotonic', lambda: elapsed)
+    monkeypatch.setattr(_CountQuery, 'stream', stream)
+    with pytest.raises(HTTPException) as error:
+        visibility.count_hidden(_CountQuery([], []), include_discarded=False, sources=['omi'])
+    assert timeouts == [24, 14, 4]
+    assert elapsed == 24
+    assert error.value.status_code == 503

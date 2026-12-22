@@ -583,7 +583,8 @@ def get_daily_summary_recipients_by_uid(
 
 # The silent-device push (utils/other/silent_device_push.py). Its reads are served by automatic
 # single-field indexes, and none of them writes.
-_SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enabled', 'fcm_token']
+# ``language``: the account's language, for a push whose rule carries text in it.
+_SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enabled', 'fcm_token', 'language']
 
 # Conversation sources an Omi pendant writes ('friend' is its earlier name).
 OMI_DEVICE_SOURCES = ('omi', 'friend')

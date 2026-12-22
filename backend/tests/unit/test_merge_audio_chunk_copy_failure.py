@@ -289,3 +289,89 @@ def test_merge_aborts_before_deleting_sources_when_audio_file_records_fail(monke
     assert len(failures) == 1
     assert failures[0][0] == ['conv_a', 'conv_b']
     assert failures[0][1].get('failure_phase') == merge.MergeFailurePhase.BEFORE_SOURCE_DELETION
+
+
+def test_primary_raw_live_digest_is_decoded_not_copied(monkeypatch):
+    """PB-01: a primary-bucket raw-live chunk (no `bucket`) is named by its digest. A plain
+    copy lands under chunks/{uid}/{new}/{digest}.bin, which audio_chunk_entry cannot parse,
+    so the merged conversation has no AudioFile. It must be decoded and re-uploaded instead."""
+    import utils.other.storage as storage
+
+    digest = 'a' * 64
+    chunk = {
+        'path': f'raw-live/u1/conv_a/{digest}.bin',
+        'timestamp': 10.0,
+        'span': {'start': 10.0, 'samples': 160, 'sample_rate': 16000},
+    }
+    copied = []
+
+    class _RecordingBucket(_FakeBucket):
+        def copy_blob(self, source_blob, _bucket, new_path, **kwargs):
+            copied.append(new_path)
+
+    _install(monkeypatch, chunks_by_conv={'conv_a': [chunk]}, bucket=_RecordingBucket())
+    monkeypatch.setattr(storage, 'download_audio_chunks_and_merge', lambda *_a, **_k: b'\x00' * 320)
+    uploaded = []
+    monkeypatch.setattr(storage, 'upload_audio_chunks_batch', lambda items, uid, cid: uploaded.extend(items))
+
+    result = merge._copy_audio_chunks_for_merge('u1', [{'id': 'conv_a'}], 'merged_1')
+
+    assert result == ["audio-file-record"]
+    assert len(uploaded) == 1
+    assert uploaded[0]['timestamp'] == 10.0
+    assert len(uploaded[0]['data']) == 320
+    assert f'chunks/u1/merged_1/{digest}.bin' not in copied
+
+
+def _return_no_audio_files(uid, new_id):
+    return []
+
+
+def test_strict_empty_audio_files_aborts_before_source_delete(monkeypatch):
+    """PB-01: copied chunks that produce no AudioFile must abort a strict merge before step 9."""
+    from datetime import datetime, timezone
+
+    _install(monkeypatch, chunks_by_conv=_CHUNKS, bucket=_FakeBucket())
+    monkeypatch.setattr(merge.conversations_db, "create_audio_files_from_chunks", _return_no_audio_files)
+    with pytest.raises(RuntimeError, match="merge copied audio but produced no playable AudioFile"):
+        merge._copy_audio_chunks_for_merge('u1', _CONVS, 'merged_1', strict=True, skip_existing=True)
+
+    now = datetime.now(timezone.utc)
+    sources = [
+        {
+            'id': cid,
+            'created_at': now,
+            'started_at': now,
+            'finished_at': now,
+            'language': 'en',
+            'source': 'omi',
+            'transcript_segments': [],
+        }
+        for cid in ('conv_a', 'conv_b')
+    ]
+    monkeypatch.setattr(
+        merge.conversations_db,
+        'get_conversation',
+        lambda _uid, conv_id: next(c for c in sources if c['id'] == conv_id),
+    )
+    monkeypatch.setattr(merge, '_collect_all_photos', lambda *_a, **_k: [])
+    monkeypatch.setattr(merge, 'is_audio_merge_dispatch_enabled', lambda: False)
+    monkeypatch.setattr(merge.lifecycle_service, 'complete', lambda *_a, **_k: None)
+
+    created, deleted, failures = [], [], []
+    monkeypatch.setattr(
+        merge.lifecycle_service, 'create_processing_conversation', lambda uid, data: created.append(data)
+    )
+    monkeypatch.setattr(merge, '_delete_conversation_and_related_data', lambda *a, **_k: deleted.append(a))
+    monkeypatch.setattr(merge, '_handle_merge_failure', lambda uid, ids, **kw: failures.append((ids, kw)))
+
+    import utils.notifications as notifications
+
+    monkeypatch.setattr(notifications, 'send_merge_completed_message', lambda *_a, **_k: None)
+
+    merge.perform_merge_async('u1', ['conv_a', 'conv_b'], reprocess=False)
+
+    assert deleted == []
+    assert created == []
+    assert len(failures) == 1
+    assert failures[0][1].get('failure_phase') == merge.MergeFailurePhase.BEFORE_SOURCE_DELETION

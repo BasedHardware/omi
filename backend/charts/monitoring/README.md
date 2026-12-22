@@ -937,7 +937,7 @@ UIDs listed in `live-alert-gate.json`. The monitoring workflow uses `--mode
 import` to upsert, by stable UID (POST when absent, PUT when present), the
 committed live-STT allowlist, the two Redis cache connection rules
 (`omi-redis-cache-conn-warn`/`page` from `resilience.json`), and every UID in
-`live-alert-gate.json`, including the finalization rules in `alerts/resilience.json`.
+`live-alert-gate.json`, including the finalization rules in `alerts/pusher-finalization.json`.
 Production upserts the datasource canaries and reads them back before any
 KeepLast business rule is written. Development writes the same gated UIDs with
 `execErrState` Error and does not install canaries. Grafana-assigned query
@@ -1234,9 +1234,9 @@ helm upgrade prod-omi-prometheus-adapter prometheus-community/prometheus-adapter
   --values prometheus-adapter/prod_omi_prometheus_adapter.yaml \
   --atomic --wait --timeout 10m
 
-# Loki
+# Loki (chart pinned to the serving 6.33.0; an unpinned upgrade moves the chart)
 helm -n prod-omi-monitoring --kube-context "$PROD_CONTEXT" upgrade --install prod-omi-loki \
-  grafana/loki \
+  grafana/loki --version 6.33.0 \
   -f loki/prod_omi_loki_values.yaml
 
 # Alloy (k8s-monitoring) — release name is prod-omi-alloy (not prod-omi-k8s-monitoring)

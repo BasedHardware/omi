@@ -196,6 +196,7 @@ extension _CaptureUplinkPolicy on CaptureController {
     _stopLimitlessCustomLiveWatch();
     final previous = _bleBytesStream;
     _bleBytesStream = null;
+    if (_appSuspended) _syncContinuityWatch();
     CaptureIntervals.active?.listen(_preferences.uid, false);
     await previous?.cancel();
   }
@@ -270,7 +271,19 @@ extension _CaptureUplinkPolicy on CaptureController {
   // ---- locked_uplink_park (locked_uplink_park.dart) ---------------------------------------------------
 
   LockedUplinkPark _newLockedUplinkPark() {
-    PendantRingCustody.shared.addProgressListener(_ringCustodyListener);
+    final custody = PendantRingCustody.shared;
+    final onProgress = _queueRingCustodyCheck;
+    void onLiveChanged(String deviceId) {
+      // A silent reconnect can restore custody without a mark. Only proof progress can retry native handoff.
+      if (!_lockedPark.parked && LockedParkV2.enabled) onProgress(deviceId);
+    }
+
+    custody.addProgressListener(onProgress);
+    custody.addLiveListener(onLiveChanged);
+    _removeRingCustodyListeners = () {
+      custody.removeProgressListener(onProgress);
+      custody.removeLiveListener(onLiveChanged);
+    };
     return LockedUplinkPark(
       scheduling: _scheduling,
       now: _now,
@@ -293,15 +306,14 @@ extension _CaptureUplinkPolicy on CaptureController {
     );
   }
 
-  /// A live mark or durable frontier moved for some pendant. Coalesced to one park check per microtask
-  /// burst; never per packet.
-  void _onRingCustodyProgress(String deviceId) {
+  /// Coalesce live persistence changes, marks and durable writes into one park check per microtask burst.
+  void _queueRingCustodyCheck(String deviceId) {
     if (_captureControllerDisposed || _ringCustodyCheckQueued || !_lockedPark.awaitsCustody) return;
     if (deviceId != _recordingDevice?.id) return;
     _ringCustodyCheckQueued = true;
     scheduleMicrotask(() {
       _ringCustodyCheckQueued = false;
-      if (!_captureControllerDisposed) _lockedPark.custodyChanged();
+      if (!_captureControllerDisposed && deviceId == _recordingDevice?.id) _lockedPark.custodyChanged();
     });
   }
 
@@ -338,6 +350,20 @@ extension _CaptureUplinkPolicy on CaptureController {
         PhoneFirst.knownOutOfMinutes(_now())) {
       return _nativeParkRefused('unavailable');
     }
+    final interval = _lockedPark.interval;
+    bool eligible() =>
+        _preferences.uid == uid &&
+        activeRecordingId == recording &&
+        _lockedPark.blocker == null &&
+        !NativeLockedBgPark.disabled;
+    bool current() =>
+        _captureSessionIsCurrent(token) &&
+        _lockedPark.parked &&
+        (!LockedParkV2.enabled ||
+            (_lockedPark.interval == interval &&
+                _recordingDevice?.id == device.id &&
+                eligible() &&
+                !PhoneFirst.knownOutOfMinutes(_now())));
     final retry = (uid: uid, recording: recording, device: device.id, token: token);
     if (!PendantRingCustody.shared.canHandLiveToNativePark(device.id, requireProvedToWriteHead: false)) {
       return _nativeParkRefused('custody', retry);
@@ -345,15 +371,11 @@ extension _CaptureUplinkPolicy on CaptureController {
     String stage;
     try {
       final dir = await getApplicationDocumentsDirectory();
-      if (!_captureSessionIsCurrent(token) || !_lockedPark.parked) return _nativeParkRefused('session');
+      if (!current()) return _nativeParkRefused('session');
       await phone.sealForRouteChange();
+      if (!current()) return _nativeParkRefused('session');
       await PendantRingCustody.shared.flush();
-      if (!_captureSessionIsCurrent(token) ||
-          !_lockedPark.parked ||
-          _lockedPark.blocker != null ||
-          _preferences.uid != uid ||
-          activeRecordingId != recording ||
-          NativeLockedBgPark.disabled) {
+      if (!current() || (!LockedParkV2.enabled && !eligible())) {
         return _nativeParkRefused('session');
       }
       if (!PendantRingCustody.shared.canHandLiveToNativePark(device.id)) return _nativeParkRefused('proof', retry);
@@ -363,7 +385,11 @@ extension _CaptureUplinkPolicy on CaptureController {
       final batch = _mobileStandardBatch;
       batch?.authorize(false);
       await batch?.buffer.pending;
-      if (!_captureSessionIsCurrent(token) || !_lockedPark.parked) return _nativeParkRefused('session');
+      if (!current()) return _nativeParkRefused('session');
+      // Journal publication may have yielded to another mark, unlock or owner change.
+      if (LockedParkV2.enabled && !PendantRingCustody.shared.canHandLiveToNativePark(device.id)) {
+        return _nativeParkRefused('proof', retry);
+      }
       final codec = _localPreview.pendantCodec;
       final config = buildNativeBleStreamConfig(
         deviceId: device.id,
