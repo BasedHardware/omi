@@ -21,6 +21,8 @@ class RecordingWaitDeferrals {
   final SharedPreferencesUtil? _prefs;
   final _random = Random();
   final Map<String, ({int deadlineMs, int baseSeconds, int firstMs})> _waits = {};
+  // Keep the persisted wait tuples readable by clients that predate daily probes.
+  final Set<String> _daily = {};
   int _maxDeadlineMs = 0;
   bool _hasParked = false;
   String? _owner;
@@ -54,6 +56,9 @@ class RecordingWaitDeferrals {
     return _hasParked && _waits[_storageKey(key)]?.deadlineMs == _parked;
   }
 
+  bool blocksRecovery(String? key) =>
+      isParked(key) || (key != null && _daily.contains(_storageKey(key)) && isWaiting(key));
+
   bool isWaiting(String? key) {
     if (key == null) return false;
     _loadOwner();
@@ -66,7 +71,8 @@ class RecordingWaitDeferrals {
 
   /// Only a fresh refusal after 72 hours parks a file. Time spent offline
   /// alone must never strand a WAL. A group hold never parks unsent siblings.
-  Future<void> defer(Set<String> keys, int? retryAfterSeconds, {int? recordingWaitSeconds, bool park = false}) async {
+  Future<void> defer(Set<String> keys, int? retryAfterSeconds,
+      {int? recordingWaitSeconds, bool park = false, bool allowDailyRetry = false}) async {
     if (keys.isEmpty) return;
     _loadOwner();
     final now = _now().millisecondsSinceEpoch;
@@ -75,12 +81,19 @@ class RecordingWaitDeferrals {
     for (final key in keys) {
       final id = _storageKey(key);
       final previous = _waits[id];
+      if (previous?.deadlineMs == _parked) continue;
       final first = min(now, previous?.firstMs ?? now);
+      final terminal = key.startsWith('wal:') && (park || now - first >= _parkAfter.inMilliseconds);
+      if (terminal && allowDailyRetry) {
+        _daily.add(id);
+        _waits[id] = (deadlineMs: now + _maxBaseSeconds * 1000, baseSeconds: _maxBaseSeconds, firstMs: first);
+        continue;
+      }
+      _daily.remove(id);
       final base = min(_maxBaseSeconds, max(hint, (previous?.baseSeconds ?? 0) * 2));
       final jitter = base >= maxServerWaitSeconds ? 0 : min(_maxBaseSeconds - base, base ~/ 4);
-      final parked = !key.startsWith('group:') && (park || now - first >= _parkAfter.inMilliseconds);
       _waits[id] = (
-        deadlineMs: parked ? _parked : now + (base + _random.nextInt(jitter + 1)) * 1000,
+        deadlineMs: terminal ? _parked : now + (base + _random.nextInt(jitter + 1)) * 1000,
         baseSeconds: base,
         firstMs: first,
       );
@@ -95,7 +108,9 @@ class RecordingWaitDeferrals {
     if (_waits.isEmpty) return;
     var changed = false;
     for (final key in keys) {
-      if (_waits.remove(_storageKey(key)) != null) changed = true;
+      final id = _storageKey(key);
+      _daily.remove(id);
+      if (_waits.remove(id) != null) changed = true;
     }
     if (changed) {
       _recomputeMaxDeadline();
@@ -121,6 +136,7 @@ class RecordingWaitDeferrals {
     if (_owner == owner) return;
     _owner = owner;
     _waits.clear();
+    _daily.clear();
     _maxDeadlineMs = 0;
     _hasParked = false;
     if (owner.isEmpty) return;
@@ -150,6 +166,8 @@ class RecordingWaitDeferrals {
           }
         }
       }
+      final daily = decoded['daily'];
+      if (daily is List) _daily.addAll(daily.whereType<String>().where(_waits.containsKey));
     } on FormatException {
       // Corrupt pacing metadata expires independently of the audio ledger.
     }
@@ -164,6 +182,7 @@ class RecordingWaitDeferrals {
         _ownerKey(owner),
         jsonEncode({
           'owner': owner,
+          if (_daily.isNotEmpty) 'daily': _daily.toList(),
           'waits': {
             for (final entry in _waits.entries)
               entry.key: [entry.value.deadlineMs, entry.value.baseSeconds, entry.value.firstMs]
