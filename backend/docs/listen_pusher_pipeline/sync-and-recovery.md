@@ -603,6 +603,16 @@ An old progress timestamp alone cannot fail an active worker, override standby, 
 completed result. Inline coordinators retain terminal-write authority. See the
 [two-lane sync runbook](../runbooks/sync-two-lane.md) for recovery and retained-audio limits.
 
+Go session uploads keep the same chunk and upload handle through GPU recovery.
+A terminal authorized GPU failure with measured speech transfers the staged audio to
+Modulate. An empty reply or confirmed unbilled refusal permits one Soniox attempt.
+Each transfer retires the old lease. Two confirmed empty replies produce no text
+and zero speech usage. An ambiguous vendor send cannot authorize another call.
+
+An old GPU failure with no settlement, grant or result can miss the committed
+receipt lookup so the same bytes can be staged again. The manifest, original
+funding and completed siblings survive. Polling alone never restarts work.
+
 ### Sync backfill handler-budget deferral (Cloud Run request timeout)
 
 `backend-sync-backfill` runs each Cloud Tasks sync job inside one

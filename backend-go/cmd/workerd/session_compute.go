@@ -139,14 +139,37 @@ func (s sessionGPU) Settle(ctx context.Context, report batch.Settlement) (batch.
 			return s.complete(ctx, a, key, token, report, &receipt)
 		}
 		if report.Action == rules.ComputeFail {
-			return s.fail(ctx, a, key, token, report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0, &receipt)
+			return s.fail(ctx, a, key, token, report.Evidence, &receipt)
 		}
 		return s.release(ctx, a, key, token, report, &receipt)
 	})
 	return receipt, err
 }
 
-func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, quarantine bool, receipt *batch.SettlementReceipt) error {
+func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, ev rules.ComputeEvidence, receipt *batch.SettlementReceipt) error {
+	quarantine := ev.Quarantine || len(ev.WorkerFailure) > 0
+	if ev.SpeechSeconds != nil || ev.VAD != nil {
+		chunk, err := s.store.Lookup(ctx, a, key)
+		if err != nil {
+			return err
+		}
+		duration := chunk.CaptureEnd - chunk.CaptureStart
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(chunk.Object.URI)))
+		if !rules.ValidVADObservation(rules.Unit{DurationSeconds: duration}, ev.SpeechSeconds, ev.VAD, hash) {
+			return session.ErrInvalid
+		}
+		if ev.SpeechSeconds != nil && *ev.SpeechSeconds > 0 {
+			moved, err := s.store.RecoverGPU(ctx, a, key, token, s.attemptCap(), quarantine, min(*ev.SpeechSeconds, duration))
+			if err != nil {
+				return err
+			}
+			if moved {
+				receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
+				s.observeRecovery("batch", session.Modulate, "degraded")
+				return nil
+			}
+		}
+	}
 	state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), quarantine)
 	if err != nil {
 		return err
@@ -224,7 +247,7 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	}
 	if err = s.store.JournalOpen(ctx, a, meta.JournalGeneration); err != nil {
 		if errors.Is(err, session.ErrDeleted) {
-			return s.fail(ctx, a, key, token, true, receipt)
+			return s.fail(ctx, a, key, token, rules.ComputeEvidence{Quarantine: true}, receipt)
 		}
 		return err
 	}

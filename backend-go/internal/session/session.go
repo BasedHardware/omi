@@ -100,6 +100,7 @@ type Chunk struct {
 	Result        json.RawMessage
 	SpeechSeconds float64
 	Paid          bool
+	RetryGPU      bool // Lookup found a failed GPU report without a settlement.
 	Kind          Kind
 }
 

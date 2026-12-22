@@ -334,6 +334,7 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
 	var state session.State
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
         state=CASE WHEN $5 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
+        settled_at=CASE WHEN $5 OR attempts >= $4 THEN statement_timestamp() END,
         reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
         ready_at=statement_timestamp()+LEAST(600, 5 * (1 << LEAST(GREATEST(attempts-1,0),7))) * interval '1 second'
         FROM sessions s

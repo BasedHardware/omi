@@ -55,7 +55,8 @@ func maxMeasuredSpeech(prior, measured *float64) *float64 {
 	return prior
 }
 
-func validVADObservation(unit Unit, seconds *float64, vad *VADReceipt, inputURIHash string) bool {
+// ValidVADObservation checks the measurement and any receipt against the staged input.
+func ValidVADObservation(unit Unit, seconds *float64, vad *VADReceipt, inputURIHash string) bool {
 	if !validMeasuredSpeech(seconds, unit.DurationSeconds) {
 		return false
 	}

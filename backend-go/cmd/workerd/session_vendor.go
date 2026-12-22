@@ -99,16 +99,37 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 	return true, nil
 }
 
+// Only the store can add recovery evidence. Keep it out of admission metadata.
+type vendorMetadata struct {
+	session.Metadata
+	RecoverySeconds float64 `json:"gpu_recovery_seconds"`
+	ModulateEmpty   bool    `json:"modulate_empty"`
+}
+
+func (s sessionGPU) observeRecovery(from string, to session.Route, outcome string) {
+	if events := s.language.fallbacks; events != nil {
+		events.WithLabelValues("stt_selection", from, string(to), "other", outcome).Inc()
+	}
+}
+
 func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.Lease, vendor sessionVendor) error {
 	c, token := held.Chunk, held.Reservation()
 	return s.queue.Tenant(ctx, c.UID, func(sc *queue.Scope) error {
 		a := sc.Admitting()
-		var m session.Metadata
+		var m vendorMetadata
 		if err := json.Unmarshal(c.Metadata, &m); err != nil {
 			return err
 		}
 		duration := c.CaptureEnd - c.CaptureStart
-		speechSeconds, err := session.SpeechLength(m.VendorSpans, duration)
+		// GPU failure receipts measure speech but contain no interval positions.
+		// Never substitute audio duration or invent spans for those chunks.
+		speechSeconds := m.RecoverySeconds
+		var err error
+		if speechSeconds == 0 {
+			speechSeconds, err = session.SpeechLength(m.VendorSpans, duration)
+		} else if speechSeconds > duration {
+			return session.ErrInvalid
+		}
 		if err != nil || speechSeconds <= 0 || m.VendorSkip {
 			return session.ErrInvalid
 		}
@@ -130,14 +151,43 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 			return err
 		}
 		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint})
-		if err != nil {
-			// A lost vendor response offers no evidence that another call is
-			// safe. Record the attempt and never send this chunk again.
-			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: speech.ReservedSendMayBePaid(err), Failed: true})
-			return errors.Join(err, settleErr)
-		}
-		return s.finishVendor(ctx, a, held, transcript, speechSeconds, m.VendorSpans)
+		return s.vendorReply(ctx, a, held, m, speechSeconds, transcript, err)
 	})
+}
+
+func (s sessionGPU) vendorReply(ctx context.Context, a queue.Admitting, held sessionstore.Lease, m vendorMetadata, speechSeconds float64, transcript speech.Transcript, err error) error {
+	c, token := held.Chunk, held.Reservation()
+	empty := err == nil && len(transcript.Utterances) == 0
+	unbilled := err != nil && !speech.ReservedSendMayBePaid(err)
+	if m.RecoverySeconds > 0 && c.Route == session.Modulate && (empty || unbilled) {
+		if transcript.Release != nil {
+			defer transcript.Release()
+		}
+		if moveErr := s.store.RecoverModulate(ctx, a, c.Key, token, empty); moveErr != nil {
+			return moveErr
+		}
+		s.observeRecovery("modulate", session.Soniox, "degraded")
+		return nil
+	}
+	if err != nil {
+		// A lost vendor response offers no evidence that another call is
+		// safe. Record the attempt and never send this chunk again.
+		_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: !unbilled, Failed: true})
+		return errors.Join(err, settleErr)
+	}
+	if m.ModulateEmpty && c.Route == session.Soniox && empty {
+		if transcript.Release != nil {
+			defer transcript.Release()
+		}
+		// Both recognizers confirmed no words. Match GPU no_recoverable_speech.
+		changed, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: speechSeconds >= 2})
+		if changed {
+			s.observeRecovery("batch", "none", "exhausted")
+			s.reportCleanup(s.objects.Delete(ctx, a, c.Key, c.Object))
+		}
+		return settleErr
+	}
+	return s.finishVendor(ctx, a, held, transcript, speechSeconds, m.VendorSpans)
 }
 
 func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, spans []session.SpeechSpan) error {
@@ -171,6 +221,9 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	}
 	if err != nil {
 		return err
+	}
+	if spans == nil {
+		s.observeRecovery("batch", c.Route, "recovered")
 	}
 	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
 		return err
@@ -217,11 +270,15 @@ func vendorResult(transcript speech.Transcript, duration, speechSeconds float64,
 	if slices.ContainsFunc(lines, func(line speech.Utterance) bool { return line.SpeakerFallback }) {
 		turns = nil
 	}
-	raw, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"audio_seconds": duration, "speech_seconds": speechSeconds, "words_provider": provider, "recovery_version": 1,
-		"language": transcript.Language, "words": words, "speech_spans": spans,
+		"language": transcript.Language, "words": words,
 		"diarization": map[string]any{"turns": turns},
-	})
+	}
+	if spans != nil {
+		payload["speech_spans"] = spans
+	}
+	raw, err := json.Marshal(payload)
 	out.Payload = raw
 	return out, err
 }

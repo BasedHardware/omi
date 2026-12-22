@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -316,12 +317,21 @@ func (v blockingVendor) SendReserved(context.Context, queue.Admitting, speech.Re
 	return speech.Transcript{Utterances: []speech.Utterance{{Text: "word", Start: .1, End: .5}}}, nil
 }
 
-func seedVendorWork(t *testing.T, gpu *sessionGPU, routes []session.Route) {
+func seedVendorWork(t *testing.T, gpu *sessionGPU, routes []session.Route) *atomic.Int32 {
 	t.Helper()
+	var deletes atomic.Int32
 	const owner = "owner"
 	codec := crypt.New(strings.Repeat("a", 32))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			if _, err := w.Write([]byte(`{"generation":"8"}`)); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		if r.Method == http.MethodDelete {
+			deletes.Add(1)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -361,6 +371,7 @@ func seedVendorWork(t *testing.T, gpu *sessionGPU, routes []session.Route) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return &deletes
 }
 
 func TestVendorDispatchConcurrencyAndShutdown(t *testing.T) {

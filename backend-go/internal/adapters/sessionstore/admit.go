@@ -34,9 +34,18 @@ func ValidKey(key session.IdempotencyKey) bool {
 	return err == nil && hex.EncodeToString(raw) == string(key)
 }
 
+// Only the old explicit FailGPU path cleared the grant and failed a
+// claimed row without a settlement. Never reopen paid, expired, purged,
+// journal or deleted work. Share the predicate with the receipt fast path.
+const retryableGPU = `c.state='failed' AND c.route='gpu' AND c.attempts>0 AND NOT c.paid
+    AND c.reservation IS NULL AND c.settled_at IS NULL AND c.result IS NULL
+    AND c.object_uri IS NOT NULL AND c.allowance_deadline IS NULL
+    AND EXISTS (SELECT FROM sessions s WHERE s.uid=c.uid AND s.session_id=c.session_id
+      AND s.journal_generation IS NULL AND ` + recordEligible + ` AND ` + visibleSession + `)`
+
 func lookup(ctx context.Context, db database, uid string, key session.IdempotencyKey) (session.Chunk, error) {
 	var c session.Chunk
-	err := db.QueryRow(ctx, "SELECT "+chunkColumns+" FROM session_chunks c WHERE c.uid=$1 AND c.chunk_key=$2", uid, key).Scan(chunkFields(&c)...)
+	err := db.QueryRow(ctx, "SELECT "+chunkColumns+", "+retryableGPU+" FROM session_chunks c WHERE c.uid=$1 AND c.chunk_key=$2", uid, key).Scan(append(chunkFields(&c), &c.RetryGPU)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrAbsent
 	}
@@ -384,6 +393,10 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 		_, writeErr := tx.Exec(ctx, `UPDATE session_chunks SET upload_ids=array_append(upload_ids,$3),
  upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
 			WHERE uid=$1 AND chunk_key=$2 AND NOT upload_ids @> ARRAY[$3::text]`, c.UID, c.Key, handle, details.Files, details.Lane)
+		if writeErr == nil && out.RetryGPU && c.State == session.Pending {
+			// This row already reserved its allowance. Do not feed it to stampAdmission again.
+			writeErr = restageGPU(ctx, tx, &out, c.Object)
+		}
 		return out, false, writeErr
 	case !errors.Is(err, session.ErrAbsent):
 		return session.Chunk{}, false, err

@@ -112,7 +112,7 @@ func ValidateComputeResult(unit Unit, result *ResultReceipt, inputURIHash string
 	default:
 		return errors.New("invalid compute result outcome")
 	}
-	if !validVADObservation(unit, result.SpeechSeconds, result.VAD, inputURIHash) ||
+	if !ValidVADObservation(unit, result.SpeechSeconds, result.VAD, inputURIHash) ||
 		!validWorkerImageDigest(result.WorkerImageDigest) {
 		return errors.New("invalid compute result evidence")
 	}
@@ -162,7 +162,7 @@ func quarantineCompute(in ComputeInput) ComputeDecision {
 func failCompute(in ComputeInput, inputURIHash string) (ComputeDecision, error) {
 	ev := in.Evidence
 	if !validMeasuredSpeech(in.PreviousSpeech, in.Unit.DurationSeconds) ||
-		!validVADObservation(in.Unit, ev.SpeechSeconds, ev.VAD, inputURIHash) {
+		!ValidVADObservation(in.Unit, ev.SpeechSeconds, ev.VAD, inputURIHash) {
 		return ComputeDecision{}, errors.New("invalid compute VAD evidence")
 	}
 	in.PreviousSpeech = maxMeasuredSpeech(in.PreviousSpeech, ev.SpeechSeconds)

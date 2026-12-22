@@ -203,9 +203,13 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 	prior, err := s.Store.Lookup(ctx, a, chunk.Key)
 	if err == nil {
 		*chunk = prior
-		return nil
-	}
-	if !errors.Is(err, ErrAbsent) {
+		if !prior.RetryGPU {
+			return nil
+		}
+		// FailGPU used to delete this generation. Re-stage the identical
+		// owner/capture/audio key, retaining the first admission's metadata.
+		chunk.State = Pending
+	} else if !errors.Is(err, ErrAbsent) {
 		return err
 	}
 	if chunk.State == Silent {
