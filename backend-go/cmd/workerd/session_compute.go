@@ -183,7 +183,7 @@ func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.
 	if done, handErr := s.handover(ctx, a, key, token, true, nil, receipt); done || handErr != nil {
 		return handErr
 	}
-	changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true})
+	changed, err = s.store.Settle(ctx, a, key, token, session.Result{Paid: true, Failed: true, FailureReason: "released"})
 	if err != nil {
 		return err
 	}

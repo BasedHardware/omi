@@ -137,8 +137,9 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 		return false, err
 	}
 	// A BYOK chunk keeps its own speech_seconds and paid mark as cost evidence,
-	// but owner_usage meters platform funding only.
-	if !byok {
+	// but owner_usage meters platform funding only. A chunk is metered once, when
+	// it completes: the owner never pays for a failed or repeated send.
+	if !byok && !result.Failed {
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
 		}
