@@ -113,7 +113,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
         lease_until=NULL,settled_at=clock_timestamp()
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
-		RETURNING COALESCE(route,''),session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk
+		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk
 
 func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route) (bool, error) {
 	state := session.Complete
