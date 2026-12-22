@@ -3757,28 +3757,60 @@ FIELD_SITES = {
             ),
         ),
     ],
+    'utils/batch_pipeline/record_retry_partial.py': [
+        (
+            'commit.register',
+            'record_audio_closed',
+            'False',
+            (
+                'has_content',
+                'record_audio_closed',
+                'record_audio_partial',
+                'record_retry_partial',
+                'record_upload_revision',
+                'server_batch_audio_end',
+                'server_batch_audio_received',
+                'server_batch_audio_start',
+            ),
+        ),
+        (
+            'commit.register',
+            'record_audio_partial',
+            'mark',
+            (
+                'has_content',
+                'record_audio_closed',
+                'record_audio_partial',
+                'record_retry_partial',
+                'record_upload_revision',
+                'server_batch_audio_end',
+                'server_batch_audio_received',
+                'server_batch_audio_start',
+            ),
+        ),
+    ],
     'utils/conversations/lifecycle.py': [
         # Reviewed orphan completion: one in-memory relevance snapshot and
         # one persisted patch with bounded Home-pending metadata.
         (
-            'complete_orphan_batch_capture',
+            '_finish_registered_capture',
             'home_transcription_deadline_at',
             'now + timedelta(seconds=home_transcription_deadline_seconds())',
             ('home_transcription_deadline_at', 'home_transcription_pending_at', 'relevance_decision', 'status'),
         ),
         (
-            'complete_orphan_batch_capture',
+            '_finish_registered_capture',
             'home_transcription_pending_at',
             'now',
             ('home_transcription_deadline_at', 'home_transcription_pending_at', 'relevance_decision', 'status'),
         ),
         (
-            'complete_orphan_batch_capture',
+            '_finish_registered_capture',
             'status',
             "'completed'",
             ('home_transcription_deadline_at', 'home_transcription_pending_at', 'relevance_decision', 'status'),
         ),
-        ('complete_orphan_batch_capture', 'status', "'completed'", ('status',)),
+        ('_finish_registered_capture', 'status', "'completed'", ('status',)),
     ],
     'utils/conversations/late_meeting_notes.py': [
         (
@@ -5135,7 +5167,7 @@ KNOWN_TERMINAL_WRITERS = {
         ('database/no_speech_terminal.py', '_close_txn'): 'unclassified',
         ('utils/conversations/late_meeting_notes.py', 'refresh_notes_after_evidence'): 'unclassified',
         ('utils/conversations/lifecycle.py', 'complete'): 'owner',
-        ('utils/conversations/lifecycle.py', 'complete_orphan_batch_capture'): 'owner',
+        ('utils/conversations/lifecycle.py', '_finish_registered_capture'): 'owner',
         ('utils/conversations/lifecycle.py', 'fail_and_discard_processing'): 'owner',
         ('utils/conversations/lifecycle.py', 'transition'): 'owner',
         ('utils/conversations/process_conversation.py', '_store_budget_waiting'): 'unclassified',
