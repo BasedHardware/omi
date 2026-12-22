@@ -1,0 +1,113 @@
+"""Paused canonical-memory-outbox-drain. No scheduler or default production client.
+
+Only a pre-reserved test window can supply candidates. The activation layer
+must supply a metered client and enforce provider RPC deadlines. Never infer
+authorization from the users or events found in the outbox.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+from uuid import uuid4
+
+from database.memory_outbox_worker import ExactCandidate, _run_transaction
+from utils.memory.short_term_promotion import _drain_canonical_outbox
+
+CONTROL = "memory_outbox_drain/canary"
+WINDOW_READS = 20_000
+DELIVERY_READS = 12_000
+EVENT_READS = 100
+
+
+class DrainPaused(RuntimeError):
+    """No further claims until the operator reconciles the window."""
+
+
+def _reserve(transaction, ref, now, run_id, authorized_test_uids):
+    state = ref.get(transaction=transaction).to_dict() or {}
+    if state.get("phase") != "ready" or state.get("reserved_reads") != WINDOW_READS:
+        raise DrainPaused("missing reservation or paused")
+    slot = (now - state["starts_at"]) // timedelta(minutes=5)
+    if not 0 <= slot < 6 or slot != state["next_slot"]:
+        raise DrainPaused("duplicate, missed or expired slot")
+    batch = state["batches"][slot]["events"]
+    expired = sum(row["expired"] is True for row in batch)
+    if not batch or expired > 4 or len(batch) - expired > 16:
+        raise DrainPaused("invalid fixture count")
+    for row in batch:
+        if row["uid"] not in authorized_test_uids or type(row["expired"]) is not bool:
+            raise DrainPaused("unauthorized fixture")
+    spent = state["delivery_reads_reserved"]
+    if not 0 <= spent <= DELIVERY_READS - len(batch) * EVENT_READS:
+        raise DrainPaused("delivery reservation exhausted")
+    # Burn the entire batch before any claims. Even a killed process leaves
+    # the gate closed and the next uncheckpointed event identifiable.
+    transaction.update(
+        ref,
+        {
+            "phase": "running",
+            "run_id": run_id,
+            "checkpoint": 0,
+            "next_slot": slot + 1,
+            "delivery_reads_reserved": spent + len(batch) * EVENT_READS,
+        },
+    )
+    return batch, min(now + timedelta(seconds=240), state["starts_at"] + timedelta(minutes=5 * (slot + 1)))
+
+
+def _owned(state, run_id):
+    if state.get("phase") != "running" or state.get("run_id") != run_id:
+        raise DrainPaused("canary stopped")
+
+
+def _checkpoint(transaction, ref, run_id, count, phase):
+    state = ref.get(transaction=transaction).to_dict() or {}
+    _owned(state, run_id)
+    transaction.update(ref, {"checkpoint": count, "phase": phase})
+
+
+def run_canary_slot(
+    *,
+    db_client: Any,
+    authorized_test_uids: frozenset[str],
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+) -> int:
+    """Run one five-minute slot. Independent readback must release the next."""
+    if not authorized_test_uids:
+        raise DrainPaused("no authorized test accounts")
+    run_id = uuid4().hex
+    ref = db_client.document(CONTROL)
+    batch, deadline = _run_transaction(db_client, _reserve, ref, clock(), run_id, authorized_test_uids)
+
+    def guard():
+        _owned(ref.get().to_dict() or {}, run_id)
+        if clock() + timedelta(seconds=30) >= deadline:
+            raise DrainPaused("execution deadline")
+
+    count = 0
+    try:
+        for row in batch:
+            result = _drain_canonical_outbox(
+                row["uid"],
+                db_client=db_client,
+                run_id=run_id,
+                now=clock(),
+                candidate=ExactCandidate(row["event_id"], row["expired"], clock, guard),
+                job_budget_guard=guard,
+            )
+            if (
+                result["errors"]
+                or result["delivered_count"] != 1
+                or result["barrier_count"]
+                or result["stale_settled_count"]
+                or clock() >= deadline
+            ):
+                raise DrainPaused("candidate did not converge")
+            count += 1
+            phase = "awaiting_verification" if count == len(batch) else "running"
+            _run_transaction(db_client, _checkpoint, ref, run_id, count, phase)
+    except Exception:
+        _run_transaction(db_client, _checkpoint, ref, run_id, count, "paused")
+        raise
+    return count
