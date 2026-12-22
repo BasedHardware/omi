@@ -1076,6 +1076,8 @@ class CaptureController extends ChangeNotifier
         return committed.revision;
       }
       if (!committed.muted) _pausedRecording = null;
+      _noteStartStep(
+          committed.muted ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio, activeRecordingId);
       await _setIngressAuthorized(!committed.muted && _capture.stagedReadModel.pendantOwns);
       notifyListeners();
       return committed.revision;
@@ -2972,7 +2974,7 @@ class CaptureController extends ChangeNotifier
       _offlineMuteStartedAt = isPaused ? _nowSeconds : null;
     }
     if (_deviceIdentityStale(deviceRevision)) return note(changed);
-    note(RecordingStartStep.awaitingAudio);
+    note(isPaused ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio);
     updateRecordingState(isPaused ? RecordingState.pause : RecordingState.deviceRecord);
     if (connection is LimitlessDeviceConnection && connection.supportsCustomLiveRecovery) {
       _limitlessAudioConnection = connection;

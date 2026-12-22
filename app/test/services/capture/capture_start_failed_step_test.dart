@@ -151,21 +151,39 @@ void main() {
     expect(startFailures(), isEmpty);
   });
 
-  test('a muted pendant whose session ends unheard closes with capture_muted', () async {
+  test('a muted pendant whose session ends unheard is not a start failure', () async {
     await boot(muted: true, nativeIngress: true);
     world.deviceConnection = ScriptedDeviceConnection();
 
     await connect();
     expect(world.controller.recordingState, RecordingState.pause);
     expect(world.deviceConnection!.openAudioSubscriptions, 0, reason: 'mute is still enforced');
-    expect(startFailures(), isEmpty, reason: 'a muted start commits as paused');
 
     await world.controller.stopStreamDeviceRecording(cleanDevice: true);
     await world.settle();
 
-    final failure = startFailures().single;
-    expect(failure['failure_class'], 'pipeline_closed');
-    expect(failure['failure_step'], 'capture_muted');
+    expect(startFailures(), isEmpty);
+  });
+
+  test('muting while audio is unconfirmed is not a failure; unmuting and staying unheard is', () async {
+    await boot(nativeIngress: true);
+    world.deviceConnection = ScriptedDeviceConnection();
+
+    await connect();
+    await world.controller.pauseDeviceRecording();
+    await world.controller.stopStreamDeviceRecording(cleanDevice: true);
+    await world.settle();
+    expect(startFailures(), isEmpty);
+
+    await world.controller.resumeDeviceRecording();
+    await connect();
+    await world.controller.pauseDeviceRecording();
+    await world.controller.resumeDeviceRecording();
+    await world.settle();
+    await world.controller.stopStreamDeviceRecording(cleanDevice: true);
+    await world.settle();
+
+    expect(startFailures().single['failure_step'], 'awaiting_audio');
   });
 
   test('a session that ends before native audio is confirmed closes with awaiting_audio', () async {
