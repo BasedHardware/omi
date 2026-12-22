@@ -347,9 +347,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
         queue_job = parsed["jobs"]["android-emulator-checks-merge-group"]
         self.assertEqual(queue_job["name"], GUARD.ANDROID_QUEUE_CHECK_NAME)
         self.assertEqual([step.get("name") for step in queue_job["steps"]].count(GUARD.ANDROID_EMULATOR_STEP), 1)
-        triggers = parsed.get("on", parsed.get(True, {}))
-        self.assertNotIn("merge_group", triggers)
-        self.assertTrue({"push", "schedule", "workflow_call", "workflow_dispatch"}.issubset(triggers))
+        # OTA candidates retain the base workflow and its trigger contract in test_main_push_ci_economy.py.
         for job_id in (
             "journeys-hermetic",
             "android-compile-smoke",
