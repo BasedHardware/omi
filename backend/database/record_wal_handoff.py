@@ -181,6 +181,13 @@ def python_owns_recording(view, uid, content, content_id=None):
     return all(view.get('content', f'{uid}/{key}').get('engine') != 'go' for key in keys)
 
 
+def _require_unsettled(row):
+    if row.get(SETTLED_FIELD) is True:
+        raise HandoffConflict('duplicate settlement owns the record')
+    if row.get(ORIGINAL_FIELD):
+        raise HandoffConflict('separate original owns the record')
+
+
 def begin(client, namespace, uid, cid, files, source, device):
     """A scoped fence independent of RECORD_TOKEN_LEASE_MODE (including off)."""
     job_id = bundle_id(uid, cid, files)
@@ -197,8 +204,7 @@ def begin(client, namespace, uid, cid, files, source, device):
             raise BatchPrivacyBlocked('privacy_generation_changed')
         if previous.get('state') == 'accepted':
             return previous
-        if row.get(ORIGINAL_FIELD) or row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('retained custody owns the record')
+        _require_unsettled(row)
         file_rows = []
         new_files = []
         for entry in files:
@@ -276,8 +282,7 @@ def commit(client, namespace, fence, receipts, content_id=None):
             return current, False
         if not python_owns_recording(FirestoreTransaction(client, namespace, tx), uid, content, content_id):
             raise HandoffConflict('sync owner changed before WAL commit')
-        if row.get(ORIGINAL_FIELD) or row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('retained custody owns the record')
+        _require_unsettled(row)
         if current.get('fence_token') != fence['fence_token'] or current.get('fence_until', 0) < time.time():
             raise HandoffConflict('exact request fence lost')
         if len(receipts) != len(fence['files']) or not receipts:
@@ -377,8 +382,7 @@ def check_fence(client, namespace, fence):
         )
         if protection != fence['data_protection_level']:
             raise BatchPrivacyBlocked('data_protection_changed')
-        if row.get(ORIGINAL_FIELD) or row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('retained custody owns the record')
+        _require_unsettled(row)
         current = _ref(client, namespace, fence['job_id']).get(transaction=tx).to_dict() or {}
         if current.get('fence_token') != fence['fence_token'] or current.get('fence_until', 0) < time.time():
             raise HandoffConflict('exact request fence lost')
@@ -417,8 +421,7 @@ def settle(client, namespace, uid, job_id, method):
         )
         if protection != bundle['data_protection_level']:
             raise BatchPrivacyBlocked('data_protection_changed')
-        if row.get(ORIGINAL_FIELD) or row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('retained custody owns the record')
+        _require_unsettled(row)
         rows = []
         for entry in bundle['files']:
             file_ref = _file_ref(client, namespace, entry['file_id'])
