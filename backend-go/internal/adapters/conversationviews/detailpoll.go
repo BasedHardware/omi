@@ -35,6 +35,7 @@ import (
 const (
 	reasonPaidLockHeal       = "paid_lock_heal"
 	reasonEnrichmentOwed     = "enrichment_owed"
+	reasonUnopenedOpen       = "v3_unopened_open"
 	reasonPendingAudioCard   = "pending_audio_card"
 	reasonPendingAudioRead   = "pending_audio_read_failed"
 	reasonSubscription       = "subscription_unparsed"
@@ -52,9 +53,11 @@ func (s *Store) DetailBody(ctx context.Context, call apix.Call, q conversations.
 	body, err := s.detailBody(ctx, call, q)
 	err = classify(err)
 	if r, ok := errors.AsType[refusal](err); ok {
-		// The snapshot has closed. Only Python can reacquire the enrichment lease.
-		if r.reason == reasonEnrichmentOwed && q.CanForwardDetail {
-			return nil, apix.ErrForwardDetail
+		// The snapshot has closed. Only Python can reacquire the enrichment lease or write the
+		// paid-lock heal, and it answers the same request. The hop carries DetailFallbackHeader,
+		// which keeps Python from handing the read back.
+		if (r.reason == reasonEnrichmentOwed || r.reason == reasonPaidLockHeal || r.reason == reasonUnopenedOpen || r.reason == reasonLiveRecapUnset) && q.CanForwardDetail {
+			return nil, apix.ForwardDetail(r.reason)
 		}
 		s.list.metrics.refused(routeDetail, r)
 	}
@@ -75,7 +78,7 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 			}
 		}
 	}
-	query := readmodel.DetailQuery{ID: q.ID, Source: q.Source, IncludeDiscarded: q.IncludeDiscarded, StatusPoll: q.StatusPoll}
+	query := readmodel.DetailQuery{ID: q.ID, Source: q.Source, IncludeDiscarded: q.IncludeDiscarded, StatusPoll: q.StatusPoll, Opens: q.Opens}
 	var row readmodel.Row
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
@@ -136,6 +139,9 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	}
 	if visible, err := rowvisible.DetailVisible(row, q.IncludeDiscarded, now); err != nil || !visible {
 		return nil, orMissing(err)
+	}
+	if detailread.OpensUnopened(row, q) {
+		return nil, refusal{reasonUnopenedOpen, conversations.ErrUnsupported}
 	}
 	if detailread.OwesEnrichment(row, q) {
 		return nil, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}

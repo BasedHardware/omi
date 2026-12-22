@@ -212,6 +212,9 @@ func (x *exchange) handle(request, ctx context.Context, body []byte) {
 		// Stay inside the outer 30s LB budget, including admission and the snapshot.
 		upstream, cancel := context.WithDeadline(ctx, x.start.Add(25*time.Second))
 		defer cancel()
+		if forward, ok := errors.AsType[forwardDetail](err); ok {
+			upstream = context.WithValue(upstream, forwardReasonKey{}, forward.reason)
+		}
 		x.s.cfg.DetailFallback.ServeHTTP(proxyWriter{x.w, x}, x.r.WithContext(upstream))
 		return
 	}

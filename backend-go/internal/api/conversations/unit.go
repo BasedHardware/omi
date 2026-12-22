@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -123,6 +124,9 @@ type DetailRead struct {
 	IncludeDiscarded *bool // nil = omitted
 	StatusPoll       bool
 	Platform         string
+	// Opens is v3_unopened.opened_by: the read is a GUI open. A phone marks every open with
+	// X-Omi-Recording-Detail; without it, any client but iOS and Android opens.
+	Opens bool
 }
 
 const (
@@ -204,6 +208,15 @@ func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 	}
 	query.IncludeDiscarded, query.StatusPoll = discarded, poll
 	query.CanForwardDetail = in.CanForwardDetail && !poll
+	// ShapeReason builds an Input with no HeaderValues; its answer does not depend on Opens.
+	if in.HeaderValues == nil {
+		query.Opens = true
+	} else if intent := in.HeaderValues(explicitOpenHeader); len(intent) > 0 {
+		query.Opens = intent[0] == "1"
+	} else {
+		platform := strings.ToLower(strings.TrimSpace(query.Platform))
+		query.Opens = platform != "ios" && platform != "android"
+	}
 	return query, nil
 }
 

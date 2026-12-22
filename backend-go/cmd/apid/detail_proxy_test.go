@@ -52,10 +52,17 @@ func readDetail(h http.Handler, path string, auth string, headers http.Header) *
 
 func detailUnit(t *testing.T) (apix.Unit, *prometheus.Registry) {
 	t.Helper()
+	return detailUnitWith(t, true, nil)
+}
+
+// detailUnitWith is detailUnit with the live-recap cohort set or not, and the extra documents
+// seeded: "users/<owner>" or a conversation id under the owner's conversations.
+func detailUnitWith(t *testing.T, recapSet bool, extra map[string]map[string]any) (apix.Unit, *prometheus.Registry) {
+	t.Helper()
 	fs := docstoretest.Open(t)
 	reg := prometheus.NewRegistry()
 	b := batch{docs: fs.Store, metrics: reg, conversationList: conversationListConfig("")}
-	b.conversationList.LiveRecapSet = true
+	b.conversationList.LiveRecapSet = recapSet
 	u, err := b.conversations()
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +72,11 @@ func detailUnit(t *testing.T) (apix.Unit, *prometheus.Registry) {
 		id := fmt.Sprintf("note-%d", i)
 		row := map[string]any{"id": id, "source": "desktop", "created_at": now, "started_at": now, "finished_at": now.Add(time.Minute), "structured": map[string]any{"title": "fixture"}, "status": "completed", "discarded": false, "deferred": i < 4}
 		if _, err := fs.Raw.Doc("users/"+detailOwner+"/conversations/"+id).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, fields := range extra {
+		if _, err := fs.Raw.Doc(path).Set(t.Context(), fields); err != nil {
 			t.Fatal(err)
 		}
 	}

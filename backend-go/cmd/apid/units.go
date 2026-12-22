@@ -343,7 +343,7 @@ func (b *batch) telemetry() (apix.Unit, error) {
 		Preferences:       s,
 		Announcements:     s,
 		AnnouncementAdmin: s,
-		Notices:           telemetrystore.NoNotices{},
+		Notices:           noticesFrom(b.flags),
 	}, telemetry.Config{
 		UnsubscribeKey: b.unsubscribe,
 	}, c)

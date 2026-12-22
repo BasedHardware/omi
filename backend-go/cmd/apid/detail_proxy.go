@@ -19,11 +19,10 @@ func configureDetailProxy(cfg *apix.Config, opt options, primary docstore.Config
 		primary.Project != "based-hardware" || primary.Database != "omi-uc1" || primary.Emulator != "" {
 		return nil
 	}
-	attempts := prometheus.NewCounter(prometheus.CounterOpts{
-		Name:        "omi_apid_conversation_detail_fallback_total",
-		Help:        "Admitted plain detail reads handed to Python for first-open enrichment.",
-		ConstLabels: prometheus.Labels{"reason": "enrichment_owed"},
-	})
+	attempts := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_apid_conversation_detail_fallback_total",
+		Help: "Admitted plain detail reads handed to Python for a write only it makes: first-open enrichment or a paid-lock heal.",
+	}, []string{"reason"})
 	if err := registry.Register(attempts); err != nil {
 		return err
 	}
@@ -36,7 +35,7 @@ func configureDetailProxy(cfg *apix.Config, opt options, primary docstore.Config
 		req := r.Clone(r.Context())
 		req.Body, req.GetBody, req.Trailer, req.TransferEncoding = http.NoBody, nil, nil, nil
 		req.Header.Set(conversations.DetailFallbackHeader, "1")
-		attempts.Inc()
+		attempts.WithLabelValues(apix.ForwardReason(r.Context())).Inc()
 		upstream.ServeHTTP(w, req)
 	})
 	return nil

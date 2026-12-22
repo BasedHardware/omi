@@ -1,6 +1,7 @@
 package apix
 
 import (
+	"context"
 	"errors"
 	"strconv"
 )
@@ -63,6 +64,22 @@ func ShellReasons() []Reason {
 // ErrForwardDetail requests one handoff after an admitted read found enrichment debt.
 // Only the detail route with CanForwardDetail may return it.
 var ErrForwardDetail = errors.New("apid: forward deferred detail")
+
+// ForwardDetail is ErrForwardDetail that names why Python must answer, for the handoff's counter.
+func ForwardDetail(reason string) error { return forwardDetail{reason} }
+
+type forwardDetail struct{ reason string }
+
+func (e forwardDetail) Error() string      { return ErrForwardDetail.Error() + ": " + e.reason }
+func (forwardDetail) Is(target error) bool { return target == ErrForwardDetail }
+
+type forwardReasonKey struct{}
+
+// ForwardReason is the reason a detail handoff was requested, read by Config.DetailFallback.
+func ForwardReason(ctx context.Context) string {
+	reason, _ := ctx.Value(forwardReasonKey{}).(string)
+	return reason
+}
 
 // ErrAccountErased is what an adapter returns when a write would recreate a permanently
 // erased account. The shell answers 410 {"detail":"Account has been erased."}, as

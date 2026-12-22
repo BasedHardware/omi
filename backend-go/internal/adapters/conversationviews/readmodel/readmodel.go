@@ -201,6 +201,8 @@ type DetailQuery struct {
 	Source           *string
 	IncludeDiscarded *bool // nil = omitted
 	StatusPoll       bool
+	// Opens is v3_unopened.opened_by(request): the read is a GUI open that promotes a deferred row.
+	Opens bool
 }
 
 // Tap is one recorded oracle call. Values use the Firestore REST Value encoding.
