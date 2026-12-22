@@ -197,6 +197,12 @@ func TestHandoverPublishesVendorWords(t *testing.T) {
 	if row.Object.Generation != 7 || f.deletes.Load() != 0 {
 		t.Fatalf("staged audio not kept: %+v, %d deletes", row.Object, f.deletes.Load())
 	}
+	// A worker built before handovers reads only vendor_spans. Finding none, it
+	// refuses the chunk before its grant, so an install overlap spends and fails nothing.
+	var meta session.Metadata
+	if err := json.Unmarshal(row.Metadata, &meta); err != nil || len(meta.VendorSpans) != 0 || len(meta.GPUHandover) != 1 {
+		t.Fatalf("handover metadata: %s %v", row.Metadata, err)
+	}
 	// A replayed GPU report changes nothing.
 	if _, err := f.gpu.Settle(t.Context(), report); !errors.Is(err, session.ErrLease) {
 		t.Fatalf("stale report: %v", err)
@@ -524,7 +530,7 @@ func TestReuploadKeepsOtherFailuresClosed(t *testing.T) {
 		"cancelled": "UPDATE sessions SET deleted_at=now()",
 		"erased":    "UPDATE session_chunks SET settled_at=now(),paid=true",
 		"allowance": "UPDATE session_chunks SET settled_at=now()",
-		"vendor":    `UPDATE session_chunks SET route='modulate',settled_at=now(),metadata='{"gpu_handover":true}'`,
+		"vendor":    `UPDATE session_chunks SET route='modulate',settled_at=now(),metadata='{"gpu_handover":[{"start":0,"end":6}]}'`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHandoverFixture(t)

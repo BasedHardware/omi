@@ -108,7 +108,11 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 			return err
 		}
 		duration := c.CaptureEnd - c.CaptureStart
-		speechSeconds, err := session.SpeechLength(m.VendorSpans, duration)
+		spans := m.VendorSpans
+		if m.GPUHandover != nil {
+			spans = m.GPUHandover
+		}
+		speechSeconds, err := session.SpeechLength(spans, duration)
 		if err != nil || speechSeconds <= 0 || m.VendorSkip {
 			return session.ErrInvalid
 		}
@@ -131,7 +135,7 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		}
 		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint})
 		if err != nil {
-			if m.GPUHandover && c.Route == session.Modulate && !speech.ReservedSendMayBePaid(err) {
+			if m.GPUHandover != nil && c.Route == session.Modulate && !speech.ReservedSendMayBePaid(err) {
 				// Modulate did no work, so the chunk still gets its Soniox send.
 				if moved, moveErr := s.store.HandoverSoniox(ctx, a, c.Key, token, false); moved || moveErr != nil {
 					return errors.Join(err, moveErr)
@@ -142,7 +146,7 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: speech.ReservedSendMayBePaid(err), Failed: true})
 			return errors.Join(err, settleErr)
 		}
-		return s.finishVendor(ctx, a, held, transcript, speechSeconds, m.VendorSpans)
+		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
 }
 
@@ -151,7 +155,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
 	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
-		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover {
+		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil {
 			return s.emptyHandover(ctx, a, held, transcript, speechSeconds)
 		}
 	}

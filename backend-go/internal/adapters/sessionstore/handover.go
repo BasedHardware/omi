@@ -12,7 +12,7 @@ import (
 )
 
 // A chunk the GPU cannot transcribe moves to the vendor routes on the same row.
-// gpu_handover marks it for life, so it is handed over at most once and each
+// gpu_handover holds its speech spans and marks it for life, so it is handed over at most once and each
 // vendor's one-shot grant bounds it to one Modulate and one Soniox send.
 const handedOver = "COALESCE(c.metadata ? 'gpu_handover',false)"
 
@@ -43,7 +43,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		attempts=CASE WHEN $6::jsonb IS NULL THEN c.attempts ELSE 0 END,
 		lease_until=NULL,ready_at=statement_timestamp(),
 		metadata=CASE WHEN $6::jsonb IS NULL THEN c.metadata
-			ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('gpu_handover',true,'vendor_spans',$6::jsonb) END
+			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
 		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END`,
@@ -179,7 +179,7 @@ func reopen(ctx context.Context, tx pgx.Tx, c session.Chunk) (bool, error) {
 	tag, err := tx.Exec(ctx, `WITH reopened AS (
 		UPDATE session_chunks c SET state='pending',route='modulate',object_uri=$3,object_generation=$4,
 			attempts=0,authorized_at=NULL,ready_at=statement_timestamp(),staging_purge_at=NULL,staging_purge_if_refused_at=NULL,
-			metadata=COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('gpu_handover',true,'vendor_spans',
+			metadata=(COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
 				jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
 		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND `+reopenable+`
 		RETURNING c.uid,c.session_id
