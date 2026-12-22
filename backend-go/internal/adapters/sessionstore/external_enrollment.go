@@ -192,12 +192,12 @@ func (e ExternalOwners) Enroll(ctx context.Context, live docstore.Live, upload E
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))
 	var epoch int64
 	err := e.Docs.Fenced(ctx, live, uid, func(tx *docstore.Tx) error {
-		if err := externalIntake(tx); err != nil {
-			return err
+		if intakeErr := externalIntake(tx); intakeErr != nil {
+			return intakeErr
 		}
-		ref, owner, err := externalRead(tx, "batch_pipeline_prod_owners", hash)
-		if err != nil {
-			return err
+		ref, owner, readErr := externalRead(tx, "batch_pipeline_prod_owners", hash)
+		if readErr != nil {
+			return readErr
 		}
 		replay := owner["batch_engine"] == "to_go" || owner["batch_engine"] == "go"
 		if err := externalFirstMove(tx, uid, replay); err != nil {
@@ -241,7 +241,13 @@ func externalFirstMove(tx *docstore.Tx, uid string, replay bool) error {
 	if err != nil {
 		return err
 	}
-	owners, _ := quota["owners"].(map[string]any)
+	var owners map[string]any
+	if raw, set := quota["owners"]; set {
+		var ok bool
+		if owners, ok = raw.(map[string]any); !ok {
+			return queue.ErrState
+		}
+	}
 	if held(owners[fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))]) {
 		return queue.ErrState
 	}
