@@ -394,15 +394,76 @@ def test_every_self_sourced_ubuntu_refresh_retries_a_mirror_sync() -> None:
         self_sourced.append(path.name)
         for number, line in enumerate(text.splitlines(), start=1):
             stripped = line.strip()
-            if 'apt-get' not in stripped or ' update' not in stripped:
+            if stripped.startswith('#') or 'apt-get' not in stripped or ' update' not in stripped:
                 continue
             # Either the refresh sits directly in an enclosing `until`, or the
             # step hands it to its own bounded retry helper (`recycle_download`).
             if not stripped.startswith('until ') and not stripped.startswith('recycle_download '):
                 offenders.append(f'{path.name}:{number}: {stripped}')
 
-    assert self_sourced == ['backend-emulator-proofs.yml', 'backend-hermetic-e2e.yml', 'backend-unit-tests.yml']
+    assert self_sourced == [
+        'android_internal_build.yml',
+        'backend-edge.yml',
+        'backend-emulator-proofs.yml',
+        'backend-hermetic-e2e.yml',
+        'backend-slow-timing-tests.yml',
+        'backend-unit-tests.yml',
+        'desktop-windows-ci.yml',
+    ]
     assert not offenders, 'apt index refresh must retry a mirror sync:\n' + '\n'.join(offenders)
+
+
+def test_runner_apt_call_sites_install_from_a_job_controlled_source_list() -> None:
+    """Every distro install outside the hermetic gauntlets uses its own source list.
+
+    A hosted ubuntu-26.04 runner can boot with an empty
+    /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501), so an
+    apt-get install that reads the runner's sources fails with "no installation
+    candidate". Each of these call sites must generate the signed Ubuntu archive
+    list, pin apt to it, and verify the package actually landed.
+    """
+
+    expected = {
+        'backend-slow-timing-tests.yml': (
+            'install -y --no-install-recommends ffmpeg libopus0',
+            ('ffmpeg -version', 'libopus.so.0'),
+        ),
+        'backend-edge.yml': (
+            'install -y --no-install-recommends pkg-config libopus-dev',
+            ('pkg-config --modversion opus',),
+        ),
+        'android_internal_build.yml': (
+            'install -y libopus-dev opus-tools',
+            ('pkg-config --modversion opus', 'opusenc --version'),
+        ),
+        'desktop-windows-ci.yml': (
+            'install -y imagemagick fonts-dejavu-core tesseract-ocr tesseract-ocr-eng xvfb',
+            ('dpkg -s imagemagick fonts-dejavu-core tesseract-ocr tesseract-ocr-eng xvfb', 'tesseract --version'),
+        ),
+    }
+    for name, (install_command, verifications) in expected.items():
+        text = (_REPO_ROOT / '.github' / 'workflows' / name).read_text(encoding='utf-8')
+        assert 'Types: deb' in text, name
+        assert 'URIs: https://archive.ubuntu.com/ubuntu' in text, name
+        assert 'URIs: https://security.ubuntu.com/ubuntu' in text, name
+        assert 'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' in text, name
+        assert 'Dir::Etc::sourcelist "$RUNNER_TEMP/' in text, name
+        assert 'Dir::Etc::sourceparts "-"' in text, name
+        assert install_command in text, name
+        for verification in verifications:
+            assert verification in text, (name, verification)
+        apt_lines = [
+            line.strip()
+            for line in text.splitlines()
+            if not line.strip().startswith('#') and 'apt-get' in line and (' update' in line or ' install' in line)
+        ]
+        assert apt_lines, name
+        assert all('-c "$RUNNER_TEMP/' in line for line in apt_lines), (name, apt_lines)
+        # A failed warm replay falls back through the same isolated source list;
+        # a successful warm replay still exits before any refresh call.
+        if name == 'desktop-windows-ci.yml':
+            assert 'if sudo dpkg -i "$HOME"/apt-debs/*.deb; then\n              exit 0' in text
+            assert 'refresh_apt_index' in text
 
 
 def test_every_self_sourced_ubuntu_refresh_bounds_attempts_inside_its_step_ceiling() -> None:
@@ -431,7 +492,7 @@ def test_every_self_sourced_ubuntu_refresh_bounds_attempts_inside_its_step_ceili
                 for line in run.splitlines():
                     stripped = line.strip()
                     # The call that refreshes the indexes, whichever shape wraps it.
-                    if 'apt-get' not in stripped or ' update' not in stripped:
+                    if stripped.startswith('#') or 'apt-get' not in stripped or ' update' not in stripped:
                         continue
                     if 'timeout ' not in stripped:
                         offenders.append(f'{path.name}:{job_name}: {stripped}')
