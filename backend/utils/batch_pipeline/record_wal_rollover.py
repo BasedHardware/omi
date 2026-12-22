@@ -1,5 +1,6 @@
 """Read-only proof for an expired WAL stamped with the first Listen session."""
 
+import json
 import math
 import time
 from dataclasses import dataclass
@@ -335,7 +336,44 @@ def _unclaimed(view, uid, cid, generation, files):
     return True
 
 
-async def completed(store, uid, cid, source, device, content_id, origin, first, paths, artifacts):
+def _unambiguous(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate field')
+    return result
+
+
+def strict_s1(request, claims, manifest):
+    """The legacy parser normalizes away extensions. Only accept its complete, exact wire schema."""
+    evidence = request.headers.getlist('X-Omi-Capture-Evidence')
+    if not claims or len(evidence) != 1 or len(request.headers.getlist('X-Omi-Sync-Capture-Manifest')) != 1:
+        return False
+    try:
+        envelope = json.loads(evidence[0], object_pairs_hook=_unambiguous)
+        if envelope != {'version': 1, 'files': [dict(name=name, **claim) for name, claim in claims.items()]}:
+            return False
+        receipts = request.headers.getlist('X-Omi-Shared-Receipt')
+        if not request.scope['path'].endswith('/capture-receipts/upload'):
+            return not receipts
+        # Sparse expansion must have borrowed from the same source span.
+        if len(receipts) != 1 or len(claims) != 1:
+            return False
+        receipt = json.loads(receipts[0], object_pairs_hook=_unambiguous)
+        claim = claims[manifest[0]['name']]
+        return all(type(receipt[k]) is int for k in ('hour', 'epoch', 'first', 'count')) and receipt == dict(
+            **manifest[0],
+            conversation=request.query_params['conversation_id'],
+            hour=receipt['hour'],
+            root=claim['capture_root'],
+            epoch=claim['clock_epoch'],
+            first=claim['source_frame_start'],
+            count=claim['frame_count'],
+        )
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return False
+
+
+async def completed(store, uid, cid, source, device, content_id, origin, first, paths, artifacts, *, claims=None):
     if not all(
         isinstance(key, str) and key.strip() and key != '-' and '/' not in key for key in (first, cid, origin, device)
     ):
@@ -356,6 +394,20 @@ async def completed(store, uid, cid, source, device, content_id, origin, first, 
         ):
             return packets.PacketDiff('unsupported'), None
 
+        if claims is not None:
+            if claims.keys() != descriptors.keys():
+                return packets.PacketDiff('unsupported'), None
+            for name, entry in descriptors.items():
+                claim = claims[name]
+                if (
+                    entry['sample_rate'] != 16000
+                    or claim['rate_hz'] != entry['sample_rate']
+                    or claim['channel'] != 'mono'
+                    or claim['codec'] != entry['codec']
+                    or claim['frame_count'] != entry['frame_count']
+                ):
+                    return packets.PacketDiff('unsupported'), None
+
         def snapshot(view):
             return _snapshot(view, uid, cid, source, device, content_id, origin, first, files)
 
@@ -373,6 +425,7 @@ async def completed(store, uid, cid, source, device, content_id, origin, first, 
             enforce=True,
             jobs=before.jobs,
             files=staged,
+            source_claims=claims,
             artifacts=artifacts,
             allow_chunk_windows=False,
             attestation=before.intake.get(SOURCE_FIELD),

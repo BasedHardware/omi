@@ -400,6 +400,12 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
                         problems.append(f'{at}: {ln} {key}={py} is a partial rollout: Go has no per-uid cohort hash')
                     elif py != go:
                         problems.append(f'{at}: {ln} {key} is {py} on backend, {go} in apid\'s chart values')
+            if pname == 'conversation-list-indexed-reads' and 'OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT' in env:
+                # The percent replay covers only this single in-progress page.
+                capture = [{'name': 'statuses', 'exactMatch': 'in_progress'},
+                           {'name': 'limit', 'exactMatch': '1'}, {'name': 'offset', 'exactMatch': '0'}]
+                if w['name'] != 'P1' or any(r.get('queryParameterMatches') != capture for r in w['routes']):
+                    problems.append(f'{at}: OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT is set outside the capture poll')
             notes += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid (reported, not refused)'
                       for n in rules.get('reported', []) if n not in secret]
     for pname, pre in pres:
