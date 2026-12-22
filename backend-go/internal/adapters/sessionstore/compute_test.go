@@ -169,3 +169,53 @@ func TestClaimSkipsLockedSession(t *testing.T) {
 		t.Fatalf("expected one claim from the unlocked session, got %+v, %v", claims, err)
 	}
 }
+
+func TestAmbientClaimKeepsLateChunksOutOfForegroundPack(t *testing.T) {
+	for _, route := range []session.Route{session.GPU, session.Modulate} {
+		t.Run(string(route), func(t *testing.T) {
+			s, q := testStore(t)
+			ctx := t.Context()
+			err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+				// Same session, identical sync lane. The first chunk missed the
+				// 15 minute window by a second. The second is exactly on it.
+				old := addFundedChunk(t, s, sc.Admitting(), 100, route, session.PlatformFunded)
+				current := addFundedChunk(t, s, sc.Admitting(), 102, route, session.PlatformFunded)
+				if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET received_at=to_timestamp(CASE WHEN capture_start_s=100 THEN 1002 ELSE 1003 END)"); err != nil {
+					return err
+				}
+				for _, want := range []session.Chunk{current, old} {
+					got, err := s.Claim(ctx, route, 2, 10, time.Minute)
+					if err != nil || len(got) != 1 || got[0].Chunk.Key != want.Key {
+						t.Fatalf("claim at %v = %+v, %v", want.CaptureStart, got, err)
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestAmbientClaimRollbackAllowsMixedAgePack(t *testing.T) {
+	s, q := testStore(t)
+	s.DisableAmbientIdleOnly = true
+	ctx := t.Context()
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		for _, capture := range []float64{100, 102} {
+			addFundedChunk(t, s, sc.Admitting(), capture, session.GPU, session.PlatformFunded)
+		}
+		if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET received_at=to_timestamp(1002)"); err != nil {
+			return err
+		}
+		got, err := s.Claim(ctx, session.GPU, 2, 10, time.Minute)
+		if err != nil || len(got) != 2 {
+			t.Fatalf("rollback claim: %+v %v", got, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

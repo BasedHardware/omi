@@ -541,3 +541,75 @@ def test_real_claim_checkpoint_release_history_never_refunds(reservation, monkey
     assert h.choice['remaining'] == 7 and h.choice['reserved'] == h.reserved
     assert h.source == released and not h.client.transactions[-1].updates
     assert not any('usage' in '/'.join(path) for path in h.client.rows)
+
+
+@pytest.mark.parametrize('reason', ['privacy_blocked', 'deferred'])
+@pytest.mark.parametrize('remaining', [7.0, None])
+async def test_skipped_reserved_hold_refunds_choice_and_day_units_and_advances(
+    worker_reservation, monkeypatch, reason, remaining
+):
+    h = worker_reservation('audio', remaining)
+    # Mark both holds in-scope so the reserved hold reaches recover_selected instead of _release_excluded.
+    h.source['metadata'] = 'encrypted-live'
+    today = datetime.fromtimestamp(NOW, timezone.utc).strftime('%Y-%m-%d')
+    h.choice.update(
+        {
+            'automatic': True,
+            'cursor_audio': {'at': 20, 'id': 'excluded'},
+            'release_day': today,
+            'release_day_units': 5.0,
+        }
+    )
+    monkeypatch.setattr(worker.time, 'time', lambda: NOW)
+    monkeypatch.setattr(worker, 'release_enabled', lambda: True)
+    monkeypatch.setattr(
+        worker.backlog_release,
+        'decide',
+        lambda uid, job, units, **kw: worker.backlog_release.Decision(
+            True,
+            'granted',
+            False,
+            {'release_day': today, 'release_day_units': float(job.get('release_day_units') or 0) + units},
+        ),
+    )
+    seen = []
+
+    async def recover(uid, snap):
+        name = snap.to_dict()['name']
+        seen.append(name)
+        if name == 'excluded':
+            raise worker.cap_hold_recovery.HeldAdmissionDeferred(reason)
+        h.client.rows[source_path('audio', name)]['state'] = 'batch_admitted'
+        return True
+
+    monkeypatch.setattr(worker.cap_hold_recovery, 'recover_selected', AsyncMock(side_effect=recover))
+    await worker.run(UID, continuation=True)
+    # Reserved 'excluded' (3 units) was skipped (kept 'held'), refunded (+3 to remaining, -3 from day_units),
+    # then 'live' (2 units) was admitted in the same turn (-2 from remaining, +2 to day_units).
+    assert seen == ['excluded', 'live']
+    assert h.client.rows[source_path('audio', 'excluded')]['state'] == 'held'
+    assert h.client.rows[source_path('audio', 'live')]['state'] == 'batch_admitted'
+    assert h.choice['reserved'] == {}
+    assert h.choice['remaining'] == (None if remaining is None else 8.0)
+    assert h.choice['release_day_units'] == pytest.approx(4.0)
+    # Re-running never retries the skipped hold or double-refunds.
+    await worker.run(UID, continuation=True)
+    assert seen == ['excluded', 'live']
+    assert h.choice['remaining'] == (None if remaining is None else 8.0)
+    assert h.choice['release_day_units'] == pytest.approx(4.0)
+
+
+def test_skip_refund_leaves_prior_day_release_units_untouched():
+    today = datetime.fromtimestamp(NOW, timezone.utc).strftime('%Y-%m-%d')
+    updates = worker._skip_refund_updates(
+        {'remaining': 10.0, 'automatic': True, 'release_day': '2026-10-18', 'release_day_units': 12.0},
+        {'units': 3.0},
+        now=NOW,
+    )
+    assert updates == {'reserved': {}, 'remaining': 13.0}
+    same_day = worker._skip_refund_updates(
+        {'remaining': 10.0, 'automatic': True, 'release_day': today, 'release_day_units': 12.0},
+        {'units': 3.0},
+        now=NOW,
+    )
+    assert same_day == {'reserved': {}, 'remaining': 13.0, 'release_day_units': 9.0}

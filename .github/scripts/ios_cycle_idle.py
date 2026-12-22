@@ -56,7 +56,8 @@ def idle(*, now: datetime | None = None) -> bool:
     beta = train.ios_beta_group_sampling_builds(asc, group)
     if number not in beta:
         return False
-    ok, _ = train.release_health.sync_posthog_canary_builds(beta, platform="ios", http_request=_sampling_get)
+    # The approved build is the only iOS canary; beta group builds never get one (SCA-3665).
+    ok, _ = train.release_health.sync_posthog_canary_builds([number], platform="ios", http_request=_sampling_get)
     return ok
 
 

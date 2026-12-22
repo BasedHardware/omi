@@ -14,6 +14,7 @@ os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
 import asyncio  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -175,7 +176,8 @@ def test_registered_as_a_rollout_switch():
 def test_off_every_stage_runs_in_the_task(monkeypatch, lane, stage):
     off(monkeypatch)
     assert handoff.step(UID, lane, stage) == handoff.RUN
-    assert handoff.wake_lane(UID, user_end=True) == handoff.BACKGROUND
+    assert handoff.wake_lane(UID, user_end=True) == handoff.USER
+    assert handoff.wake_lane(UID, user_end=False) == handoff.BACKGROUND
 
 
 def test_on_only_the_user_lane_summary_runs_in_the_task(monkeypatch):
@@ -239,13 +241,25 @@ async def test_a_refused_enqueue_runs_the_stage_now_and_is_counted(monkeypatch):
 # ---- builder wakes --------------------------------------------------------------------------------
 
 
-def test_off_a_user_end_wake_is_the_task_it_always_was(monkeypatch, tasks):
+def test_off_user_end_wakes_still_use_the_user_queue_while_background_wakes_stay_on_builder(monkeypatch, tasks):
     off(monkeypatch)
     triggers.enqueue(UID, source='manual_end', manual_end_id='end-1')
     triggers.enqueue(UID, source='native_ready', native_manual_ready=('c', 3))
-    assert [(queue, payload) for queue, _, _, payload, _ in tasks.seen] == [
-        ('conversations-v3', {'uid': UID}),
-        ('conversations-v3', {'uid': UID, 'trigger': 'native_manual_ready'}),
+    triggers.enqueue(UID, source='finish_landed', finish_wake=('cut-1', AT))
+    triggers.enqueue(UID, source='speech_write')
+    assert [(queue, url, payload) for queue, url, _, payload, _ in tasks.seen] == [
+        ('conversations-v3-user', triggers.RECONCILE_PATH, {'uid': UID, 'lane': 'user'}),
+        (
+            'conversations-v3-user',
+            triggers.RECONCILE_PATH,
+            {'uid': UID, 'trigger': 'native_manual_ready', 'lane': 'user'},
+        ),
+        (
+            'conversations-v3-user',
+            triggers.RECONCILE_PATH,
+            {'uid': UID, 'finish_landed_at': AT.isoformat(), 'lane': 'user'},
+        ),
+        ('conversations-v3', triggers.RECONCILE_PATH, {'uid': UID}),
     ]
 
 
@@ -265,16 +279,18 @@ def test_on_a_user_end_wake_travels_on_the_user_queue(monkeypatch, tasks):
     ]
 
 
-def test_on_a_missing_user_queue_sends_the_wake_as_before(monkeypatch, tasks):
-    on(monkeypatch)
-    off_names = []
+@pytest.mark.parametrize('stage_queues', [False, True])
+def test_on_a_missing_user_queue_sends_the_wake_as_before(monkeypatch, tasks, stage_queues):
+    on(monkeypatch) if stage_queues else off(monkeypatch)
     tasks.missing.add('conversations-v3-user')
     before = fallbacks()
     triggers.enqueue(UID, source='manual_end', manual_end_id='end-1')
-    off(monkeypatch)
-    triggers.enqueue(UID, source='manual_end', manual_end_id='end-1')
-    off_names = [(queue, name, payload) for queue, _, name, payload, _ in tasks.seen]
-    assert off_names[0] == off_names[1] == ('conversations-v3', off_names[0][1], {'uid': UID})
+    tasks.missing.clear()
+    # Compare payload/name with an ordinary non-End wake on the builder queue.
+    triggers.enqueue(UID, source='speech_write')
+    fallback_row, ordinary_row = tasks.seen
+    assert fallback_row[0] == ordinary_row[0] == 'conversations-v3'
+    assert fallback_row[3] == {'uid': UID}
     assert fallbacks() == before + 1
 
 
@@ -446,6 +462,15 @@ async def test_on_the_user_lane_writes_only_the_user_ended_summary_here_and_firs
         ('conversations-v3-summary', 'auto')
     ]
     drain.memory.assert_awaited_once_with(UID, lane=handoff.USER)
+
+
+@pytest.mark.asyncio
+async def test_off_the_user_lane_still_runs_background_summaries_and_memories_inline(monkeypatch, drain):
+    off(monkeypatch)
+    await service.drain_processing(UID, lane=handoff.USER)
+    assert (drain.processed, drain.lanes) == (['ended', 'auto'], [handoff.USER, handoff.BACKGROUND])
+    assert drain.tasks.seen == []
+    drain.memory.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -924,6 +949,52 @@ def test_processing_reports_a_deferred_memory_step_at_the_point_it_would_run(har
         **({'defer_memory_extraction': True} if deferred else {}),
     )
     assert (extracted.call_count, owed.call_count) == ((0, 1) if deferred else (1, 0))
+
+
+def test_off_a_background_pass_scopes_inline_memory_flex_but_not_a_manual_or_backfilled_one(monkeypatch, summary_pass):
+    off(monkeypatch)
+    service._process('u', owed_row(), 'token')
+    scope = summary_pass.kwargs['memory_flex']
+    assert scope.func is memory.flex_scope and scope.args == (owed_row()['finished_at'],)
+    service._process('u', owed_row(backfilled=True), 'token')
+    assert 'memory_flex' not in summary_pass.kwargs
+    on(monkeypatch)
+    service._process('u', owed_row(), 'token')
+    assert 'memory_flex' not in summary_pass.kwargs
+
+
+def test_processing_runs_inline_memory_extraction_inside_the_callers_flex_scope(harness, monkeypatch):
+    harness.rows[path('pendant')] = legacy_row('pendant', 'omi', status='processing')
+    conversation = finalizer.deserialize_conversation(harness.rows[path('pendant')])
+    monkeypatch.setattr(processor, '_enrich_meeting_context', MagicMock())
+    monkeypatch.setattr(processor, '_get_structured', lambda *a, **kw: (conversation.structured, False))
+    monkeypatch.setattr(processor, '_get_conversation_obj', lambda *a, **kw: conversation)
+    monkeypatch.setattr(processor, 'trigger_conversation_apps', MagicMock())
+    monkeypatch.setattr(processor, 'submit_with_context', MagicMock())
+    monkeypatch.setattr(processor, '_save_action_items', MagicMock())
+    monkeypatch.setattr(
+        processor.conversations_db,
+        'update_conversation',
+        lambda uid, cid, updates: harness.rows[path(cid, uid)].update(updates),
+    )
+    monkeypatch.setattr(
+        processor.lifecycle_service,
+        'persist_processed_conversation',
+        lambda uid, payload: harness.rows[path(payload['id'], uid)].update(payload) or True,
+    )
+    events = []
+
+    @contextmanager
+    def scope():
+        events.append('enter')
+        yield
+        events.append('exit')
+
+    monkeypatch.setattr(processor, '_extract_memories', lambda *a, **kw: events.append('extract'))
+    processor.process_conversation(
+        SYNC_UID, 'en', conversation, trigger=processor.ProcessingTrigger.USER_REPROCESS, memory_flex=scope
+    )
+    assert events == ['enter', 'extract', 'exit']
 
 
 # ---- the memory marker ----------------------------------------------------------------------------

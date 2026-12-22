@@ -15,11 +15,11 @@ class RolloutError(RuntimeError):
     pass
 
 
-def active_backend(snapshot):
+def active_backend(snapshot, *, allow_listend=False):
     """Accept only a verified single-backend Listen rule."""
-    from scripts.listen_canary_routes import INCUMBENT, SECOND_SLOT, listen_rule
+    from scripts.listen_canary_routes import INCUMBENT, SECOND_SLOT, listen_rules
 
-    rule = listen_rule(snapshot, snapshot['pathMatchers'])
+    rule = listen_rules(snapshot, snapshot['pathMatchers'], allow_listend=allow_listend)[0]
     backend = rule.get('service')
     if backend not in (INCUMBENT, SECOND_SLOT) or 'weightedBackendServices' in rule.get('routeAction', {}):
         raise RolloutError('Listen route is split or does not match the reviewed rule')

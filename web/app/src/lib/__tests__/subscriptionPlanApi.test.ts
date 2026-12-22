@@ -10,7 +10,7 @@ vi.mock('@/lib/clientDevice', () => ({
   getWebDeviceIdHash: vi.fn(async () => 'test-device'),
 }));
 
-import { getUserSubscription } from '@/lib/api';
+import { createCheckoutSession, getUserSubscription } from '@/lib/api';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -64,3 +64,21 @@ describe('getUserSubscription plan decoding', () => {
     expect(result?.is_unlimited).toBe(planGrantsPaidCapability(decodePlan(raw)));
   });
 });
+
+it.each([undefined, '   ', '  ANNUAL-GIFT  '])(
+  'sends only nonblank checkout codes (%s)',
+  async (code) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ url: 'https://checkout.stripe.test' })),
+    );
+    await createCheckoutSession('price_year', code);
+    const [url, options] = vi.mocked(fetch).mock.calls[0];
+    expect(String(url)).toContain('/v1/payments/checkout-session');
+    expect(JSON.parse(String(options?.body))).toEqual(
+      code?.trim()
+        ? { price_id: 'price_year', promotion_code: 'ANNUAL-GIFT' }
+        : { price_id: 'price_year' },
+    );
+  },
+);

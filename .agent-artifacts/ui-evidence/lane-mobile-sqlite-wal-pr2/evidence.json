@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-synced-before-all-in-ram-dark.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync Synced, before: every row in RAM (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-synced-after-working-set-dark.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync Synced, after: 10 warm rows + SQLite history, pixel-identical (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-synced-before-all-in-ram-light.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync Synced, before: every row in RAM (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-synced-after-working-set-light.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync Synced, after: working set + SQLite history, pixel-identical (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-synced-warm-to-sqlite-boundary-dark.png",
+      "platform": "mobile-ios",
+      "description": "Scrolled past the last warm row: first SQLite page continues the list seamlessly",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-synced-first-older-page-dark.png",
+      "platform": "mobile-ios",
+      "description": "Older rows from the first SQLite page",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-synced-scrolled-to-oldest-dark.png",
+      "platform": "mobile-ios",
+      "description": "Scrolled to the oldest recording, every page loaded",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-cold-only-account-before.png",
+      "platform": "mobile-ios",
+      "description": "Before F1: an account whose recordings are all older SQLite history gets no Pending/Synced list",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-cold-only-account-after.png",
+      "platform": "mobile-ios",
+      "description": "After F1: the same account gets the Pending/Synced list; Synced pages its SQLite history",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-cold-recording-files-before.png",
+      "platform": "mobile-ios",
+      "description": "Before F2: tapping a two-file recording from SQLite history opens an empty files sheet",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-cold-recording-files-after.png",
+      "platform": "mobile-ios",
+      "description": "After F2: the sheet lists both files of the SQLite-history recording, with Share Recording",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-summary-tab-single-loader.png",
+      "platform": "mobile-ios",
+      "description": "Summary tab of a conversation still transcribing: one centred loader naming the step, no progress bar above the tabs",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-transcript-tab-single-loader.png",
+      "platform": "mobile-ios",
+      "description": "Transcript tab of the same conversation before any lines arrive: one centred loader naming the step, no progress bar above the tabs",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-ios-transcript-lines-keep-strip.png",
+      "platform": "mobile-ios",
+      "description": "Transcript tab with lines shown while the summary is still written: the activity strip under the tab row shows Writing summary…, no centred loader",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-ios-summary-read-failed-try-again.png",
+      "platform": "mobile-ios",
+      "description": "Astra F5: Summary tab of a transcribing conversation whose detail read failed: Try Again is the one surface, no spinner and no activity strip",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -11,7 +11,9 @@ never a sum across replicas.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import math
 import time
 from typing import Any
 
@@ -22,12 +24,78 @@ from utils.observability.batch_census import publish, publish_waiting_ages
 
 logger = logging.getLogger(__name__)
 
+_GRPC_STATUS_NAMES = frozenset(
+    {
+        'OK',
+        'CANCELLED',
+        'UNKNOWN',
+        'INVALID_ARGUMENT',
+        'DEADLINE_EXCEEDED',
+        'NOT_FOUND',
+        'ALREADY_EXISTS',
+        'PERMISSION_DENIED',
+        'RESOURCE_EXHAUSTED',
+        'FAILED_PRECONDITION',
+        'ABORTED',
+        'OUT_OF_RANGE',
+        'UNAUTHENTICATED',
+        'INTERNAL',
+        'UNAVAILABLE',
+        'DATA_LOSS',
+        'UNIMPLEMENTED',
+    }
+)
+
 # A failed stock is reported, not raised: one broken query must not hide the
 # other stocks the same pass measured.
 OUTCOME_OK = 'ok'
 OUTCOME_PARTIAL = 'partial'
 OUTCOME_DISABLED = 'disabled'
 CONCURRENCY = 4
+SNAPSHOT_CONCURRENCY = 6
+# Redis keeps the hour reservation and the stored count for two hours.
+EXACT_COUNT_MAX_AGE_SECONDS = 7200
+# A stored count is republished only within the UTC hour whose reservation
+# produced it. If that hour's count is missed or fails, every later pass in the
+# hour and the next hour until its own count succeeds fails these stocks closed
+# instead of carrying an older hour's count forward with a fresh observation.
+# Tolerated scheduler clock skew between the replica that stored a count and
+# the one that republishes it.
+EXACT_COUNT_CLOCK_SKEW_SECONDS = 60
+
+
+def _canonical_status(error: BaseException) -> str | None:
+    """Return only a recognized gRPC status or numeric HTTP status."""
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for attribute in ('grpc_status_code', 'code'):
+            try:
+                value = getattr(current, attribute, None)
+                if callable(value):
+                    value = value()
+            except Exception:
+                continue
+            name = getattr(value, 'name', None)
+            if isinstance(name, str) and name in _GRPC_STATUS_NAMES:
+                return name
+            if isinstance(value, str) and value in _GRPC_STATUS_NAMES:
+                return value
+            if attribute == 'code' and isinstance(value, int) and not isinstance(value, bool):
+                if 400 <= value <= 599:
+                    return f'HTTP_{value}'
+        current = (
+            getattr(current, 'cause', None)
+            or getattr(current, '__cause__', None)
+            or getattr(current, '__context__', None)
+        )
+    return None
+
+
+def _safe_exception_type(error: BaseException) -> str:
+    name = type(error).__name__
+    return name if name.isascii() and name.isidentifier() else 'Exception'
 
 
 def _firestore_client() -> Any:
@@ -51,12 +119,100 @@ def _prepare(firestore_client: Any) -> tuple[Any, float]:
     return (firestore_client or _firestore_client()), budget
 
 
-def _sample(client: Any, entry: CensusEntry, moment: float, budget: float) -> Any:
+def _claim_exact_count_hour(hour: int) -> bool:
+    from database.redis_db import r
+
+    # One fleet-wide exact count of the hourly stocks per UTC hour.
+    return bool(r.set(f'batch-census:exact-count:{hour}', '1', nx=True, ex=EXACT_COUNT_MAX_AGE_SECONDS))
+
+
+def _exact_count_key(key: str) -> str:
+    return f'batch-census:exact-count-value:{key}'
+
+
+def _store_exact_count(key: str, units: int, moment: float) -> None:
+    from database.redis_db import r
+
+    payload = json.dumps({'units': units, 'read_at': moment})
+    r.set(_exact_count_key(key), payload, ex=EXACT_COUNT_MAX_AGE_SECONDS)
+
+
+def _cached_exact_count(key: str, moment: float) -> int | None:
+    """Return a stored hourly exact count no older than the republish window."""
+    from database.redis_db import r
+
+    raw = r.get(_exact_count_key(key))
+    if raw is None:
+        return None
     try:
+        stored = json.loads(raw)
+        units = stored['units']
+        read_at = stored['read_at']
+    except (TypeError, ValueError, KeyError):
+        return None
+    if type(units) is not int or units < 0:
+        return None
+    if isinstance(read_at, bool) or not isinstance(read_at, (int, float)) or not math.isfinite(read_at):
+        return None
+    age = moment - read_at
+    if int(read_at // 3600) != int(moment // 3600) or age < -EXACT_COUNT_CLOCK_SKEW_SECONDS:
+        return None
+    logger.info('event=batch_census_exact_count outcome=cached key=%s count_age_s=%d', key, max(0, int(age)))
+    return units
+
+
+def _sample_hourly_stock(client: Any, entry: CensusEntry, moment: float, budget: float) -> Any:
+    """Fresh oldest-row age with the stored hourly exact count, or ``None``."""
+    units = _cached_exact_count(entry.key, moment)
+    if units is None:
+        logger.warning('event=batch_census_sample outcome=error operation=exact_count_cache key=%s', entry.key)
+        return None
+    oldest = batch_census_export.sample_oldest(client, entry, now=moment, timeout=budget)
+    return batch_census_export.StockSample(units=units, oldest_at=oldest)
+
+
+def _sample(client: Any, entry: CensusEntry, moment: float, budget: float, exact_count: bool = True) -> Any:
+    try:
+        if entry.key in batch_census_export.HOURLY_COUNT_STOCKS:
+            if not exact_count:
+                return _sample_hourly_stock(client, entry, moment, budget)
+            sample = batch_census_export.sample_entry(client, entry, now=moment, timeout=budget)
+            try:
+                _store_exact_count(entry.key, sample.units, moment)
+                logger.info('event=batch_census_exact_count outcome=stored key=%s', entry.key)
+            except Exception as error:
+                # The count was measured; this pass still publishes it.
+                logger.warning(
+                    'event=batch_census_exact_count outcome=store_error key=%s exception_type=%s',
+                    entry.key,
+                    _safe_exception_type(error),
+                )
+            return sample
         return batch_census_export.sample_entry(client, entry, now=moment, timeout=budget)
+    except batch_census_export.CensusOperationError as error:
+        cause = error.__cause__ or error
+        status = _canonical_status(cause)
+        operation = error.operation
+        if status is not None:
+            logger.warning(
+                'event=batch_census_sample outcome=error operation=%s key=%s status=%s',
+                operation,
+                entry.key,
+                status,
+            )
+        else:
+            logger.warning(
+                'event=batch_census_sample outcome=error operation=%s key=%s exception_type=%s',
+                operation,
+                entry.key,
+                _safe_exception_type(cause),
+            )
+        return None
     except Exception as error:  # One stock's failure must not blind the others.
         logger.warning(
-            'event=batch_census_sample outcome=error key=%s exception_type=%s', entry.key, type(error).__name__
+            'event=batch_census_sample outcome=error operation=sample_entry key=%s exception_type=%s',
+            entry.key,
+            _safe_exception_type(error),
         )
         return None
 
@@ -102,7 +258,7 @@ async def snapshot(
     firestore_client: Any = None,
     now: float | None = None,
     timeout: float | None = None,
-    concurrency: int = CONCURRENCY,
+    concurrency: int = SNAPSHOT_CONCURRENCY,
     entries: tuple[CensusEntry, ...] = ENTRIES,
 ) -> dict[str, Any]:
     """One census pass. Returns counts-only metadata; no uid or content."""
@@ -112,10 +268,21 @@ async def snapshot(
     moment = time.time() if now is None else now
     budget = configured_budget if timeout is None else timeout
     gate = asyncio.Semaphore(max(1, concurrency))
+    exact_count = True
+    if any(entry.key in batch_census_export.HOURLY_COUNT_STOCKS for entry in entries):
+        try:
+            exact_count = await run_blocking(db_executor, _claim_exact_count_hour, int(moment // 3600))
+        except Exception as error:
+            # Without the reservation no pass may run the large count; the
+            # cached-count path then fails closed if Redis stays down.
+            logger.warning(
+                'event=batch_census_exact_count outcome=claim_error exception_type=%s', _safe_exception_type(error)
+            )
+            exact_count = False
 
     async def one(entry: CensusEntry) -> tuple[str, Any]:
         async with gate:
-            sample = await run_blocking(db_executor, _sample, client, entry, moment, budget)
+            sample = await run_blocking(db_executor, _sample, client, entry, moment, budget, exact_count)
         return entry.key, sample
 
     samples: dict[str, Any] = {}

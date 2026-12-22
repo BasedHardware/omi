@@ -6,14 +6,16 @@ outbox lease; only a replacement owner fences the lifecycle writer.
 
 import logging
 import time
+import uuid
 from enum import Enum
 from typing import Any
 
-from google.api_core.exceptions import FailedPrecondition, NotFound
+from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition, NotFound
 from utils.observability import batch_rollout
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
+from database import conversation_headroom
 from database._client import firestore_failure_reason, is_retryable_firestore_transaction_error, run_transactional
 from models.finalization_owner import python_owns_finalization
 from database.enrichment_outbox_schema import summary_receipt_fields
@@ -57,10 +59,24 @@ def claim_from_snapshot(client: Any, uid: str, conversation_id: str, row: dict[s
         return False
     reference = client.collection('users').document(uid).collection('conversations').document(conversation_id)
     try:
-        reference.update(
-            {'summary_processing_owner': context['owner'], 'summary_processing_lease_until': context['lease_until']},
-            option=firestore.LastUpdateOption(revision),
-        )
+        patch = {'summary_processing_owner': context['owner'], 'summary_processing_lease_until': context['lease_until']}
+        if row.get('source') == 'external_integration' and conversation_headroom.enabled():
+
+            @firestore.transactional
+            def claim(tx):
+                snapshot = reference.get(transaction=tx)
+                if not snapshot.exists or snapshot.update_time != revision or context['lease_until'] <= time.time():
+                    return False
+                conversation_headroom.check_owner(tx, client, uid)
+                changes = dict(patch)
+                conversation_headroom.make_space(tx, reference, uid, snapshot.to_dict(), changes)
+                tx.update(reference, changes)
+                return True
+
+            if not run_transactional(client, claim):
+                return False
+        else:
+            reference.update(patch, option=firestore.LastUpdateOption(revision))
     except (FailedPrecondition, NotFound):
         return False
     context['claimed'] = True
@@ -88,9 +104,11 @@ def record_empty_failure(
     against newer content and could block a summary that would have succeeded.
     """
     outbox = client.collection(collection).document(document_id)
+    confirmation: list[tuple[Any, str, str]] = []
 
     @track_queue_transaction(firestore.transactional)
     def commit(transaction: Any) -> tuple[EmptyFailureOutcome, tuple[str, float] | None]:
+        confirmation.clear()
         old = outbox.get(transaction=transaction).to_dict() or {}
         if old.get('owner') != owner or old.get('task_token') != token or old.get('dormant'):
             return EmptyFailureOutcome.STALE, None
@@ -117,6 +135,7 @@ def record_empty_failure(
         }
         first_week = old.get('first_week_summary')
         conversation_updates: dict[str, Any] = {}
+        failed_source = None
         if isinstance(first_week, dict):
             attempts = old.get('first_week_attempts')
             attempts = attempts if type(attempts) is int and attempts > 0 else 0
@@ -142,6 +161,14 @@ def record_empty_failure(
                         'summary_due_at': None,
                     },
                 )
+                # A per-revision park can reopen. Only the lifetime cap settles
+                # the obligation, using the existing conversation write as its receipt.
+                if blocked_reason == EMPTY_LIFETIME_BLOCKED_REASON and not conversation.get(
+                    batch_rollout.SESSION_ERROR_RECEIPT
+                ):
+                    failed_source = batch_rollout.summary_source(old)
+                    if failed_source is not None:
+                        conversation_updates[batch_rollout.SESSION_ERROR_RECEIPT] = uuid.uuid4().hex
             updates.update(
                 dormant=True,
                 due_at=None,
@@ -159,8 +186,11 @@ def record_empty_failure(
         if conversation_updates:
             transaction.update(reference, conversation_updates)
         transaction.update(outbox, updates)
-        source = batch_rollout.summary_source(old) if blocked and not enriched else None
-        return (EmptyFailureOutcome.BLOCKED if blocked else EmptyFailureOutcome.RETRY), source
+        if failed_source is not None:
+            confirmation.append(
+                (reference, conversation_updates[batch_rollout.SESSION_ERROR_RECEIPT], failed_source[0])
+            )
+        return (EmptyFailureOutcome.BLOCKED if blocked else EmptyFailureOutcome.RETRY), failed_source
 
     try:
         # ``_Transactional`` replays the same transaction id on contention, which cannot
@@ -171,6 +201,25 @@ def record_empty_failure(
     except Exception as error:
         if not is_retryable_firestore_transaction_error(error):
             raise
+        if isinstance(error, DeadlineExceeded) and confirmation:
+            # Only this invocation can report its receipt. An uncommitted
+            # write or another worker's settlement cannot confirm it.
+            reference, receipt, engine = confirmation[0]
+            # The parked row will reject the next delivery as stale. Retry
+            # confirmation here, keeping the total RPC timeout budget at 3s.
+            for _ in range(2):
+                try:
+                    committed = reference.get(retry=None, timeout=1.5).to_dict() or {}
+                except Exception as read_error:
+                    if not is_retryable_firestore_transaction_error(read_error):
+                        raise
+                    continue
+                if committed.get(batch_rollout.SESSION_ERROR_RECEIPT) == receipt:
+                    batch_rollout.observe_session(engine, 'error')
+                    return EmptyFailureOutcome.BLOCKED
+                break
+            else:
+                logger.warning('event=batch_rollout_session outcome=unconfirmed engine=%s', engine)
         logger.warning('event=summary_empty_failure outcome=unavailable reason=%s', firestore_failure_reason(error))
         return EmptyFailureOutcome.UNAVAILABLE
     if failed_source is not None:

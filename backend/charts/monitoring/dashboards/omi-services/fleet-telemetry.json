@@ -21,7 +21,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "gridPos": {
         "x": 0,
@@ -39,7 +39,11 @@
         {
           "refId": "A",
           "expr": "sum by (outcome, platform, build_channel) (rate(omi_sync_upload_total[5m]))",
-          "legendFormat": "{{outcome}} {{platform}} {{build_channel}}"
+          "legendFormat": "{{outcome}} {{platform}} {{build_channel}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ],
       "options": {
@@ -55,7 +59,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "gridPos": {
         "x": 12,
@@ -73,7 +77,11 @@
         {
           "refId": "A",
           "expr": "sum by (event, outcome, platform) (rate(omi_client_events_total[5m]))",
-          "legendFormat": "{{event}} {{outcome}} {{platform}}"
+          "legendFormat": "{{event}} {{outcome}} {{platform}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ],
       "options": {
@@ -89,7 +97,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "gridPos": {
         "x": 0,
@@ -107,7 +115,11 @@
         {
           "refId": "A",
           "expr": "sum by (reason) (rate(omi_client_telemetry_rejected_total[5m]))",
-          "legendFormat": "{{reason}}"
+          "legendFormat": "{{reason}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          }
         }
       ],
       "options": {

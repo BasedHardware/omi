@@ -402,7 +402,7 @@ def test_pl144_worker_affinity_preserves_service_and_priority(h, monkeypatch, ca
     for shard, owner in owners.items():
         h.customer.add_user(owner)
         priority = Priority.RECENT if case == 'higher-priority' and shard == first else Priority.FRESH
-        assert queue.enqueue(WorkItem(shard, owner, 1, 'sim://audio', 30, priority), 1000)
+        assert queue.enqueue(WorkItem(shard, owner, 900, 'sim://audio', 30, priority), 1000)
 
     if case == 'lower-service':
         control = h.store.run(lambda tx: tx.get('control', first))
@@ -974,7 +974,10 @@ def test_pl1019_overflow_reaches_work_after_fenced_due_page(h, vendor_overflow, 
     assert claim.owner_id == h.uid('p') and claim.payload == {'segment_id': eligible}
 
 
-def test_pl1020_overflow_uses_destination_merge_class(h, vendor_overflow, monkeypatch):
+@pytest.mark.parametrize('idle_only', [True, False])
+def test_pl1020_overflow_uses_destination_merge_class(h, vendor_overflow, monkeypatch, idle_only):
+    if not idle_only:
+        monkeypatch.setenv('BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED', 'false')
     now, outbox, health, wakes = vendor_overflow
     reserve_slot = Mock(wraps=health.reserve_slot)
     monkeypatch.setattr(health, 'reserve_slot', reserve_slot)
@@ -985,6 +988,12 @@ def test_pl1020_overflow_uses_destination_merge_class(h, vendor_overflow, monkey
 
     result = run_overflow_pass(h, now, outbox, health)
 
+    if idle_only:
+        assert (result.scanned, result.settled, result.moved) == (0, 0, 0)
+        reserve_slot.assert_not_called()
+        assert not wakes
+        assert {lease.item.segment_id for lease in Scheduler(h.store).pull(now, limit=2)} == {eligible, too_old}
+        return
     assert (result.scanned, result.settled, result.moved) == (2, 1, 1)
     reserve_slot.assert_called_once_with('modulate', eligible)
     moved = h.store.run(lambda tx: tx.get('jobs', eligible))
@@ -1429,7 +1438,7 @@ def test_ready_for_capacity_cap_limits_the_aggregation(h, monkeypatch, cap, expe
     assert h.store.ready_for_capacity(1, 100.0, cap=cap) == 5  # the kill switch restores the full count
 
 
-@pytest.mark.parametrize('mode', ['eligible', 'paused', 'allowance_held', 'provider'])
+@pytest.mark.parametrize('mode', ['eligible', 'uncapped', 'paused', 'allowance_held', 'provider'])
 def test_pl945_only_eligible_recent_unit_ends_promote_an_old_upload(h, monkeypatch, mode):
     from functools import partial
 
@@ -1458,6 +1467,8 @@ def test_pl945_only_eligible_recent_unit_ends_promote_an_old_upload(h, monkeypat
 
     paused = Mock()
     if mode == 'paused':
+        monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'false')
+    if mode in ('paused', 'uncapped'):
         monkeypatch.setattr(fresh_class.PROMOTIONS.labels('paused'), 'inc', paused)
         existing = WorkItem('existing-fresh', h.uid('p'), now - 40, 'gs://synthetic/existing', 30, Priority.FRESH)
         assert queue.enqueue(existing, now)
@@ -1515,6 +1526,9 @@ def test_pl945_only_eligible_recent_unit_ends_promote_an_old_upload(h, monkeypat
     assert result['outcome'] == 'batch'
     if mode == 'paused':
         paused.assert_called_once_with()
+    elif mode == 'uncapped':
+        paused.assert_not_called()
+    promoted = mode in ('eligible', 'uncapped')
 
     rows, intake = h.store.run(
         lambda tx: ([tx.get('jobs', segment) for segment in segments], tx.get('intakes', binding.job_id))
@@ -1523,21 +1537,27 @@ def test_pl945_only_eligible_recent_unit_ends_promote_an_old_upload(h, monkeypat
     assert [row['priority'] for row in rows] == [
         Priority.RECENT,
         Priority.RECENT,
-        Priority.FRESH if mode == 'eligible' else Priority.RECENT,
+        Priority.FRESH if promoted else Priority.RECENT,
         Priority.RECENT,
     ]
     assert {row['segment_id']: row['admitted_priority'] for row in rows if 'admitted_priority' in row} == (
-        {'just-ended': Priority.RECENT} if mode == 'eligible' else {}
+        {'just-ended': Priority.RECENT} if promoted else {}
     )
     expected_state = {'allowance_held': 'allowance_held', 'provider': 'provider_pending'}.get(mode, 'ready')
     assert {row['state'] for row in rows} == {expected_state}
     expected = {
         'eligible': ['just-ended', 'older'],
         'paused': ['existing-fresh', 'older'],
+        'uncapped': ['existing-fresh', 'just-ended'],
         'allowance_held': [],
         'provider': [],
     }
-    assert [lease.item.segment_id for lease in queue.pull(now, limit=2)] == expected[mode]
+    pulled = [lease.item.segment_id for lease in queue.pull(now, limit=2)]
+    # The two fresh owners can tie on service and land on different shards.
+    if mode == 'uncapped':
+        assert set(pulled) == set(expected[mode])
+    else:
+        assert pulled == expected[mode]
 
 
 @pytest.mark.parametrize('first,second', [('live', 'receipt'), ('receipt', 'live')])
@@ -1704,6 +1724,8 @@ def test_oldest_uncommitted_age_skips_allowance_holds(h):
 
 @pytest.fixture
 def incident_window(monkeypatch):
+    # Incident share can lend slots to old captures only on rollback.
+    monkeypatch.setenv('BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED', 'false')
     now = 1_800_000_000.0
     floor = now - 26 * 3600
     monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'true')

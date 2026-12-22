@@ -1,0 +1,52 @@
+{
+  "projectId": "based-hardware",
+  "location": "US",
+  "servingPrincipal": "omi-admin-billing-ro@based-hardware.iam.gserviceaccount.com",
+  "configuration": {
+    "jobTimeoutMs": "30000",
+    "dryRun": false,
+    "query": {
+      "query": [
+        "",
+        "WITH spend AS (",
+        "  SELECT FORMAT_DATE('%F', date) AS day, SUM(usd) AS usd, IFNULL(MAX(flag), '') AS flag",
+        "  FROM `based-hardware.omi_finops.vendor_balance_spend_daily`",
+        "  WHERE vendor = 'soniox' AND date >= DATE_SUB(@today, INTERVAL @days DAY) AND date <= @today",
+        "  GROUP BY day",
+        "), snaps AS (",
+        "  SELECT COUNT(1) AS n, MAX(FORMAT_TIMESTAMP('%FT%TZ', ts)) AS latest,",
+        "    FORMAT_DATE('%F', MAX(date)) AS last_day",
+        "  FROM `based-hardware.omi_finops.vendor_balance_snapshot`",
+        "  WHERE vendor = 'soniox'",
+        ")",
+        "SELECT TO_JSON_STRING(STRUCT(",
+        "  ARRAY(SELECT AS STRUCT day, usd, flag FROM spend ORDER BY day) AS spend,",
+        "  (SELECT n FROM snaps) AS snapshots,",
+        "  (SELECT latest FROM snaps) AS latest_ts,",
+        "  (SELECT last_day FROM snaps) AS as_of",
+        ")) AS history"
+      ],
+      "useLegacySql": false,
+      "useQueryCache": true,
+      "maximumBytesBilled": "20971520",
+      "parameterMode": "NAMED",
+      "queryParameters": [
+        {
+          "name": "today",
+          "parameterType": {
+            "type": "DATE"
+          }
+        },
+        {
+          "name": "days",
+          "parameterType": {
+            "type": "INT64"
+          },
+          "parameterValue": {
+            "value": "62"
+          }
+        }
+      ]
+    }
+  }
+}

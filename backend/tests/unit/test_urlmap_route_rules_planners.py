@@ -6,10 +6,8 @@ api.omi.me matcher, one unrelated matcher, the host rules and the tests.
 """
 
 from copy import deepcopy
-import importlib.util
 import json
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
@@ -18,7 +16,6 @@ from scripts.listend_routes import advance, install, inverse
 from scripts.neg_coverage_exporter import routed_backend
 
 FIXTURES = Path(__file__).parent / 'fixtures/urlmap_route_rules'
-OVERLAY = Path(__file__).resolve().parents[3] / '.github/scripts/listen_overlay_evidence.py'
 RELAY = {
     'canaryPercent': 1,
     'backendService': 'listend-test',
@@ -255,20 +252,35 @@ def test_listend_route_rules_fail_closed_on_an_extra_path():
 
 
 def test_readers_resolve_the_slot_on_route_rules():
-    spec = importlib.util.spec_from_file_location('listen_overlay_evidence_route_rules', OVERLAY)
-    evidence = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(evidence)
     converted = load('converted.json')
-    reader = Mock()
-    reader.run.side_effect = [b'', json.dumps(converted).encode()]
-    assert evidence.active_target(reader) == evidence.ROUTE_TARGETS[INCUMBENT]
-    extra = deepcopy(converted)
-    rule_for(api(extra)['routeRules'], '/v3/listen')['matchRules'].append({'fullPathMatch': '/v9/extra'})
     split = {**converted, **plan(converted, INCUMBENT, 0, 10)}
-    for refused in (extra, split):
-        reader.run.side_effect = [b'', json.dumps(refused).encode()]
-        with pytest.raises(evidence.Refused, match='listen_route'):
-            evidence.active_target(reader)
     listen, slot_b = INCUMBENT.rsplit('/', 1)[1], SECOND_SLOT.rsplit('/', 1)[1]
     assert routed_backend(converted, listen) and not routed_backend(converted, slot_b)
     assert routed_backend(split, listen) and routed_backend(split, slot_b)
+
+
+def test_normal_selection_leaves_the_exact_listend_relay_alone():
+    from scripts.listen_canary_cloud import RELEASES, select_release
+
+    snapshot = load('converted.json')
+    rules = api(snapshot)['routeRules']
+    relay = rule_for(rules, '/v4/listen')
+    relay['service'] = BACKEND_ROOT + 'custom-domains-api-omi-me-listend-49a4-be'
+    before = deepcopy(snapshot)
+    for mode in ('deploy', 'rollback'):
+        assert select_release(mode, 'false', snapshot) == RELEASES[INCUMBENT]
+    assert before == snapshot
+    with pytest.raises(ValueError):
+        select_release('weighted', 'true', snapshot)
+    for change in ({'routeAction': {'weightedBackendServices': []}}, {'matchRules': [{'prefixMatch': '/v4/listen'}]}):
+        with pytest.raises(ValueError):
+            select_release('deploy', 'false', snapshot_with_change(snapshot, change))
+    rules.append(deepcopy(relay))
+    with pytest.raises(ValueError):
+        select_release('deploy', 'false', snapshot)
+
+
+def snapshot_with_change(snapshot, change):
+    changed = deepcopy(snapshot)
+    rule_for(api(changed)['routeRules'], '/v4/listen').update(change)
+    return changed

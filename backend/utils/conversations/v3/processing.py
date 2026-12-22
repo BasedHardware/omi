@@ -9,6 +9,7 @@ from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database import conversations_v3_processing as writers
 from models.finalization_owner import FinalizationOwnedElsewhere
 from utils.conversations.processing_retry import ProcessingNotCompleted
+from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import Conflict, models, policy
 from utils.conversations.v3.triggers import enqueue
 from utils.llm.notes_observability import notes_stage
@@ -44,7 +45,7 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
     started = monotonic()
     token = leases.acquire(uid, 'summary-' + conversation.id)
     if not token:
-        raise RuntimeError('v3_summary_busy')
+        raise ProcessingNotCompleted('summary_busy', elapsed_seconds=monotonic() - started)
     row = conversation.model_dump()
     revision, content_hash = row.get('sync_content_revision'), writers.processing_hash(row)
     backfilled = bool(row.get('backfilled'))
@@ -75,6 +76,8 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                     result = fn(uid, language, conversation, *args, persistence_observer=observed, **kwargs)
                 if not persisted or not persisted[-1] or getattr(result.status, 'value', result.status) != 'completed':
                     raise _not_completed(persisted, monotonic() - started)
+                # The custom-STT budget stop stores the transcript only: no notes, and coverage stays open.
+                transcript_only = bool(row.get('uses_custom_stt')) and not present(result.structured)
             except (models.BackfillNotesDeletionBlocked, models.BackfillNotesAdmissionTimeout):
                 if backfill_prior is not None:
                     writers.park_backfill_processing(uid, conversation.id, token, backfill_prior)
@@ -108,9 +111,22 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
                         raise error from settle_error
                     raise
                 raise
-            armed = writers.settle_processing(
-                uid, conversation.id, token, revision, conversation.finished_at, notes=True, content_hash=content_hash
-            )
+            try:
+                armed = writers.settle_processing(
+                    uid,
+                    conversation.id,
+                    token,
+                    revision,
+                    None if transcript_only else conversation.finished_at,
+                    notes=not transcript_only,
+                    content_hash=content_hash,
+                )
+            except Conflict as error:
+                if str(error) != 'processing_source_changed':
+                    raise
+                raise ProcessingNotCompleted(
+                    'processing_source_changed', elapsed_seconds=monotonic() - started, notes_stage=notes_stage()
+                ) from error
             result.tile_state = 'done'
             if not result.home_hidden and result.structured.title:
                 result.title_locked = True

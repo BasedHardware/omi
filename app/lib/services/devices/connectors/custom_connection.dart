@@ -20,6 +20,14 @@ abstract class CustomDeviceConnection extends DeviceConnection {
 
   Map<String, dynamic> parseResponse(List<int> data);
   List<int>? processAudioPacket(List<int> data);
+
+  /// Every audio payload one notification completes, in order. Connectors
+  /// whose frames can straddle or share notifications override this.
+  List<List<int>> processAudioPackets(List<int> data) {
+    final payload = processAudioPacket(data);
+    return payload == null || payload.isEmpty ? const [] : [payload];
+  }
+
   Map<String, dynamic>? parseBatteryResponse(List<int> payload);
 
   final _audioController = StreamController<List<int>>.broadcast();
@@ -55,9 +63,8 @@ abstract class CustomDeviceConnection extends DeviceConnection {
     });
 
     _audioSub = transport.getCharacteristicStream(serviceUuid, audioCharacteristicUuid).listen((data) {
-      final payload = processAudioPacket(data);
-      if (payload != null && payload.isNotEmpty) {
-        _audioController.add(payload);
+      for (final payload in processAudioPackets(data)) {
+        if (payload.isNotEmpty) _audioController.add(payload);
       }
     });
   }

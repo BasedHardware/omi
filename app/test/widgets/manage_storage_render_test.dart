@@ -132,6 +132,7 @@ void main() {
             onFreeUpSpace: () {},
             onDeletePendingOnPhone: () {},
             onDeletePendingOnOmi: () {},
+            onDeleteSavedBackups: () {},
             onDeleteAll: () {},
             // As on the Auto Sync page.
             footer: OmiSettingsRow.toggle(
@@ -158,6 +159,45 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
   }
+
+  testWidgets('saved conversation backups are their own row, apart from Not uploaded yet', (tester) async {
+    // The report that prompted it: 2 h never transcribed, 36 h of copies of saved conversations.
+    const amounts = StorageAmounts(
+      uploadedSeconds: 0,
+      uploadedCount: 0,
+      phonePendingSeconds: 2 * 3600,
+      devicePendingSeconds: 0,
+      phonePendingCount: 120,
+      devicePendingCount: 0,
+      allCount: 15120,
+      allSeconds: 38 * 3600,
+      savedBackupSeconds: 36 * 3600,
+      savedBackupCount: 15000,
+    );
+    final deleted = <String>[];
+    await pumpSheet(
+      tester,
+      OfflineSyncStorageSheet(
+        amounts: amounts,
+        onFreeUpSpace: () => deleted.add('uploaded'),
+        onDeletePendingOnPhone: () => deleted.add('notUploadedPhone'),
+        onDeletePendingOnOmi: () => deleted.add('notUploadedOmi'),
+        onDeleteSavedBackups: () => deleted.add('savedBackups'),
+        onDeleteAll: () => deleted.add('all'),
+      ),
+      title: 'Manage Storage',
+      surface: () => OmiColors.surface0,
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xl),
+    );
+    expect(find.text('Saved conversation backups'), findsOneWidget);
+    expect(find.text('36h'), findsNWidgets(2));
+    expect(find.text('2h'), findsNWidgets(2), reason: 'Not uploaded yet counts only the 2 h never transcribed');
+    expect(find.text('Free up space'), findsNothing, reason: 'backups never read as already uploaded');
+    await writeFrame(tester, '003-mobile-ios-manage-storage-saved-backups');
+    await tester.tap(find.text('Delete backups from this phone'));
+    expect(deleted, ['savedBackups']);
+    debugDefaultTargetPlatformOverride = null;
+  });
 
   testWidgets('deleting not-uploaded phone audio confirms its hours and that sync pauses', (tester) async {
     await pumpSheet(tester, const SizedBox(height: 200));

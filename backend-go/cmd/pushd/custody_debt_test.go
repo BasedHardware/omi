@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -39,39 +41,50 @@ func TestCommittedWindowsOweProjectionDebtUntilMarked(t *testing.T) {
 	}
 }
 
-// Marker attempts never exceed Python's: one inline Mark per flush (a tail whose flush ran
-// marks nothing more), then the drain's two close attempts (pusher_audio_projection.py:427).
-// After them the debt is abandoned and counted, and the producer is still released.
-func TestDrainAbandonsProjectionDebtAfterPythonsCloseAttempts(t *testing.T) {
+func TestProjectionDebtPrecedesCustodyAck(t *testing.T) {
+	t.Parallel()
+	f := newCustodyFixture()
+	c := f.session(newMetrics())
+	c.ack = func(context.Context, pushd.Receipt) error {
+		f.j.add("ack")
+		return nil
+	}
+	if err := c.audio(t.Context(), pushd.CustodyRun{ConversationID: "a", PCM: seconds(60)}); err != nil {
+		t.Fatal(err)
+	}
+	requireOrder(t, f.j, "commit:a", "mark:a", "ack")
+}
+
+func TestProjectionDebtFailureWithholdsAckAndProducerRelease(t *testing.T) {
 	t.Parallel()
 	f := newCustodyFixture()
 	f.debt.fail = 100
-	m := newMetrics()
-	c := f.session(m)
+	c := f.session(newMetrics())
+	c.ack = func(context.Context, pushd.Receipt) error {
+		t.Fatal("acknowledged audio without a durable marker")
+		return nil
+	}
 	clock := &fakeClock{now: time.Unix(1_765_400_000, 0)}
 	c.now = clock.Now
 	ctx := t.Context()
 	if err := c.switchConversation(ctx, pushd.ConversationSwitch{To: "a"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.audio(ctx, pushd.CustodyRun{ConversationID: "a", PCM: seconds(60)}); err != nil {
-		t.Fatal(err)
+	if err := c.audio(ctx, pushd.CustodyRun{ConversationID: "a", PCM: seconds(60)}); !errors.Is(err, errCustodyAck) {
+		t.Fatalf("expected withheld ack, got %v", err)
 	}
-	inline := f.j.count("mark_error")
 	c.tail(ctx)
-	if f.j.count("mark_error") != inline+1 {
-		t.Fatalf("the tail marks once, in its flush: %q", f.j.all())
+	for range 3 {
+		if c.finish(ctx, "a") || !c.owed["a"] || f.j.count("clear:") != 0 || f.j.count("seal:") != 0 {
+			t.Fatalf("debt must keep producer pending: %q", f.j.all())
+		}
+		clock.advance(closeRetryMax)
 	}
-	if c.finish(ctx, "a") || f.j.count("mark_error") != inline+2 {
-		t.Fatalf("a failed close marker is retried: %q", f.j.all())
-	}
-	clock.advance(closeRetryMax)
-	if !c.finish(ctx, "a") || f.j.count("mark_error") != inline+1+closeMarkAttempts {
-		t.Fatalf("the drain stops after Python's close attempts: %q", f.j.all())
-	}
-	requireOrder(t, f.j, "mark_error", "clear:a:"+tokenOf(t, f.j, "a"), "seal:a")
-	if c.owed["a"] || value(m.custodyDebt.WithLabelValues("abandoned")) != 1 {
-		t.Fatalf("abandoned debt is counted once: owed=%v", c.owed)
+	f.debt.fail = 0
+	c.drain(ctx)
+	requireOrder(t, f.j, "commit:a", "mark_error", "mark:a", "clear:a:"+tokenOf(t, f.j, "a"), "seal:a")
+	if f.j.count("commit:") != 1 || c.owed["a"] {
+		t.Fatalf("retry only the marker: %q", f.j.all())
 	}
 }
 

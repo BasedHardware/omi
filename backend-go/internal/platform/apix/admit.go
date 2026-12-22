@@ -102,6 +102,10 @@ func (x *exchange) authInput() Input {
 		Header:       x.r.Header.Get,
 		HeaderNames:  func() []string { return slices.Collect(maps.Keys(x.r.Header)) },
 		HeaderValues: func(name string) []string { return slices.Clone(x.r.Header.Values(name)) },
+		Method:       x.r.Method,
+		URLPath:      x.r.URL.Path,
+		RemoteAddr:   x.r.RemoteAddr,
+		ClientIP:     rules.ClientAddress(x.r.RemoteAddr, x.r.Header.Values("X-Forwarded-For"), x.s.cfg.TrustedProxyHops),
 	}
 }
 
@@ -235,7 +239,7 @@ func (x *exchange) stream(request context.Context, out Output, status int, reaso
 		return
 	}
 	ended := x.classify(ctx, err)
-	x.reason, x.undeclared = ended.reason, ended.undeclared
+	x.reason, x.undeclared, x.late = ended.reason, ended.undeclared, true
 }
 
 type streamWriter struct {

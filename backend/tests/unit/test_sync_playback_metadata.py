@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi import HTTPException
 
+import utils.llm.gateway_error_contract  # noqa: F401 - warm the failure path's lazy worker import outside the CPU guard
 from utils.sync import playback_metadata as module
 
 

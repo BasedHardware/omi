@@ -11,6 +11,7 @@ from typing import Any, Mapping, Sequence
 from config.refactor_modes import serving_for, shadow_or_serve
 from models.boundary_evidence import BoundarySignal
 from models.conversation_enums import ContentKind
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.speaker_evidence import OWNER, SpeakerEvidence
 from utils.capture.media import media_playback_signals, screen_time
 from utils.conversations.relevance_rules import has_explicit_keep_instruction, transcript_word_count
@@ -149,6 +150,8 @@ def exclude_from_derived(uid: str, conversation: Any, *, consumer: str) -> bool:
     """One check per consumer; both shadow and rollback preserve legacy behavior. Every consumer but notes also
     asks the R-20261026-02 life-graph gate and, for memories and action items, the zero-owner guard
     (``utils.conversations.admission``), independent of this mode."""
+    if is_pre_pairing_quarantined(conversation):
+        return True
     gated = consumer != 'notes' and blocks_personal_extraction(conversation, consumer)
     return _media_noise_excluded(uid, conversation, consumer=consumer) or gated
 

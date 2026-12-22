@@ -14,6 +14,9 @@ func TestScoutIsPythonTruthiness(t *testing.T) {
 		includeRecordings, hideHome bool
 		hidden                      bool
 	}{
+		{"quarantine", map[string]any{"pre_pairing_quarantined": true}, true, false, true},
+		{"reason", map[string]any{"home_hidden_reason": "pre_account_untrusted_capture"}, true, false, true},
+		{"not a boolean", map[string]any{"pre_pairing_quarantined": "true"}, true, false, false},
 		{"plain row", map[string]any{"created_at": time.Unix(0, 0)}, false, true, false},
 		{"recording", map[string]any{"recording": true}, false, false, true},
 		{"recording included", map[string]any{"recording": true}, true, false, false},

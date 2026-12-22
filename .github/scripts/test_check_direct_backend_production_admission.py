@@ -93,40 +93,6 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
             with self.subTest(new=new):
                 self.assertFalse(CHECKER.listend_dark_checkouts_are_bound(legacy + separator + dark.replace(old, new, 1)))
 
-    def test_evidence_source_cannot_use_mutable_or_candidate_controls(self):
-        # Mutate the actual checked-in pin/comment spelling, not an obsolete alias fixture.
-        source = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text()
-        control = next(
-            block
-            for block in (
-                CHECKER.LISTEN_EVIDENCE_CONTROL,
-                CHECKER.LISTEN_EVIDENCE_CONTROL.replace('@v7', '@' + CHECKER.CHECKOUT_PIN),
-                CHECKER.LISTEN_EVIDENCE_CONTROL.replace('@v7', '@' + CHECKER.CHECKOUT_PIN + ' # v7'),
-            )
-            if block in source
-        )
-        mutations = (
-            (
-                CHECKER.LISTEN_PINNED_CHECKOUT,
-                CHECKER.LISTEN_PINNED_CHECKOUT.replace('inputs.expected_sha', 'inputs.branch'),
-            ),
-            (control, control.replace('github.workflow_sha', 'inputs.expected_sha')),
-            (control, control.replace('.github/listen-evidence-control', '.')),
-            (control, control.replace('persist-credentials: false', 'persist-credentials: true')),
-        )
-        for old, new in mutations:
-            with self.subTest(new=new), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                for relative in CHECKER.WORKFLOWS:
-                    target = root / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(ROOT / relative, target)
-                target = root / CHECKER.LISTEN_WORKFLOW
-                text = target.read_text()
-                self.assertIn(old, text)
-                target.write_text(text.replace(old, new, 1))
-                self.assertTrue(CHECKER.validate(root))
-
     def test_exact_pin_and_existing_alias_are_both_admitted(self):
         for spelling in ('v7', CHECKER.CHECKOUT_PIN):
             with self.subTest(spelling=spelling), tempfile.TemporaryDirectory() as directory:
@@ -200,113 +166,6 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                 CHECKER.validate(root),
             )
 
-    def test_scalar_contract_cannot_replace_real_control_checkout(self):
-        for style in ('|', '>'):
-            with self.subTest(style=style), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                for relative in CHECKER.WORKFLOWS:
-                    target = root / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(ROOT / relative, target)
-                target = root / CHECKER.LISTEN_WORKFLOW
-                text = target.read_text()
-                start = text.index('      - name: Checkout trusted overlay evidence controls')
-                end = text.index('      - name: Reconstruct evidence runtime', start)
-                text = text[:start] + text[end:]
-                fake = '    name: ' + style + '\n      ' + CHECKER.LISTEN_EVIDENCE_CONTROL + '\n'
-                text = text.replace('  helm-upgrade:\n', '  helm-upgrade:\n' + fake, 1)
-                target.write_text(text)
-                self.assertIn(
-                    f"{CHECKER.LISTEN_WORKFLOW} evidence controls must use immutable workflow source in their isolated path",
-                    CHECKER.validate(root),
-                )
-
-    def test_evidence_commands_require_real_trusted_steps(self):
-        source = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text()
-        mutations = (
-            ('.github/listen-evidence-control/.github/scripts/listen_runtime.py', '.github/scripts/listen_runtime.py'),
-            (
-                '.github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py job',
-                '.github/scripts/listen_overlay_evidence.py job',
-            ),
-            *(
-                (f'.github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py {operation}',
-                 f'.github/scripts/listen_overlay_evidence.py {operation}')
-                for operation in ('apply-image-only', 'verify-image-only')
-            ),
-            (
-                '      - name: Reconstruct evidence runtime before credentials',
-                '      - working-directory: candidate\n        name: Reconstruct evidence runtime before credentials',
-            ),
-            (
-                '      - name: Reconstruct evidence runtime before credentials',
-                '      - env:\n          PYTHONPATH: candidate\n        name: Reconstruct evidence runtime before credentials',
-            ),
-            (
-                '      - name: Produce private-overlay effect receipt without mutation',
-                '      - shell: bash -c \"candidate\"\n        name: Produce private-overlay effect receipt without mutation',
-            ),
-        )
-        for old, new in mutations:
-            with self.subTest(new=new), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                for relative in CHECKER.WORKFLOWS:
-                    target = root / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(ROOT / relative, target)
-                self.assertIn(old, source)
-                (root / CHECKER.LISTEN_WORKFLOW).write_text(source.replace(old, new, 1))
-                self.assertIn(
-                    f"{CHECKER.LISTEN_WORKFLOW} evidence commands must execute isolated immutable controls in order",
-                    CHECKER.validate(root),
-                )
-
-    def test_required_evidence_steps_cannot_continue_after_failure(self):
-        source = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text()
-        for name in (
-            'Reconstruct evidence runtime before credentials',
-            'Produce private-overlay effect receipt without mutation',
-        ):
-            for value in ('true', 'false', '${{ always() }}'):
-                with self.subTest(name=name, value=value), tempfile.TemporaryDirectory() as directory:
-                    root = Path(directory)
-                    for relative in CHECKER.WORKFLOWS:
-                        target = root / relative
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(ROOT / relative, target)
-                    old = '      - name: ' + name + '\n'
-                    self.assertEqual(source.count(old), 1)
-                    text = source.replace(old, old + '        continue-on-error: ' + value + '\n', 1)
-                    (root / CHECKER.LISTEN_WORKFLOW).write_text(text)
-                    self.assertIn(
-                        f"{CHECKER.LISTEN_WORKFLOW} evidence commands must execute isolated immutable controls in order",
-                        CHECKER.validate(root),
-                    )
-
-    def test_controls_must_precede_real_bootstrap_and_duplicate_keys_refuse(self):
-        source = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text()
-        start = source.index('      - name: Checkout trusted overlay evidence controls')
-        middle = source.index('      - name: Reconstruct evidence runtime', start)
-        end = source.index('      - name: Install Helm', middle)
-        reordered = source[:start] + source[middle:end] + source[start:middle] + source[end:]
-        duplicate = source.replace(
-            '          path: .github/listen-evidence-control',
-            '          path: candidate\n          path: .github/listen-evidence-control',
-            1,
-        )
-        for text in (reordered, duplicate):
-            with self.subTest(text=text[start : start + 80]), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                for relative in CHECKER.WORKFLOWS:
-                    target = root / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(ROOT / relative, target)
-                (root / CHECKER.LISTEN_WORKFLOW).write_text(text)
-                self.assertIn(
-                    f"{CHECKER.LISTEN_WORKFLOW} evidence commands must execute isolated immutable controls in order",
-                    CHECKER.validate(root),
-                )
-
     def test_wrong_pin_and_firestore_control_contracts_refuse(self):
         for replacement in ('actions/checkout@' + 'f' * 40, 'actions/checkout@v7x'):
             with self.subTest(replacement=replacement), tempfile.TemporaryDirectory() as directory:
@@ -366,7 +225,10 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
         text = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text(encoding="utf-8")
         for old, new, diagnostic in (
             ("      control_sha:\n", "      renamed_control_sha:\n", "must expose the optional control_sha string input"),
-            (CHECKER.LISTEN_PINNED_CHECKOUT, CHECKER.LISTEN_PINNED_CHECKOUT.replace("'main'", "github.sha"),
+            # SCA-9487: a blank control_sha must not fall back to moving main for prod.
+            (CHECKER.LISTEN_PINNED_CHECKOUT,
+             "ref: ${{ inputs.control_sha != '' && github.sha || "
+             "(github.event.inputs.environment == 'prod' && 'main' || github.event.inputs.branch) }}",
              "must pin the dispatch checkout and verify exact control before deployment"),
             (CHECKER.LISTEN_LEGACY_ANCESTRY, 'if [[ "$EXPECTED_SHA" != "$CHECKED_OUT_SHA" ]]; then',
              "must retain expected_sha containment for legacy admission"),

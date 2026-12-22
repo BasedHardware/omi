@@ -120,12 +120,14 @@ allowlist before any client opens.
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
+| developer-cards | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |
 | integrations | 9 | 9 | 9 | 0 | 0 |
+| mcp-hosted | 9 | 9 | 3 | 9 | 3 |
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
@@ -134,14 +136,17 @@ allowlist before any client opens.
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
+| synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
+| synchttp-upload | 3 | 1 | 0 | 0 | 0 |
 | task-integrations-reads | 2 | 2 | 2 | 2 | 2 |
 | task-presence | 1 | 1 | 0 | 1 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
 | usage-quota | 1 | 1 | 1 | 1 | 1 |
 | user-content | 23 | 8 | 8 | 1 | 1 |
+| user-migration | 1 | 0 | 0 | 0 | 0 |
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
@@ -179,6 +184,11 @@ counts absent answers Redis failed to store. `APID_DELETION_MARKER_CACHE=off` is
 rollback: one Firestore read per gated request and no Redis call. `FSR_DELETION_NEGATIVE_TTL_SECONDS`
 is Python's TTL pin (default 30, 1–30): set it to the value `backend` runs, so an entry apid stores
 never outlives Python's. The chart accepts both names in `canary.env`.
+
+The request log line is written only for a status of 400 or above, a panic or an
+undeclared reason (SCA-3664). The request counter and latency histogram still count every
+request. `APID_LOG_SUCCESS_REQUESTS=on` restores a line per request; the chart accepts it in
+`canary.env`.
 
 `SHUTDOWN_SECONDS` (5–300, default 8) bounds API and ops shutdown together.
 The default leaves two seconds for closing clients within a ten-second stop window.
@@ -288,15 +298,11 @@ No `sync_http_jobs` read: those receipts are `bp_` + HMAC hex and never start wi
 No `held_audio`, `retry_after` or poll-hint rewrite: Python does none on this path.
 `synchttp.Result` lists its fields in the order of Python's `SyncLocalFilesResultResponse`.
 
-**Firestore: one read per poll, recorded exception (D2, design §5 and §7).** The unit reads no
-Firestore, including on a session miss. The shell's deletion gate (`GateEnforced`) reads
-`account_deletions/{uid}` uncached, so each poll costs exactly 1 read, against about 0.13 on
-Python's class-A path (its 30 s negative marker cache) and 6.1 on the Python `bp_` polls it
-replaces. The gate stays uncached: a negative cache would change the deletion fence for every
-apid route. This is a per-route exception to the harness `cost_over` rule; its ceiling is
-today's whole poll volume, about 7.03M reads a day against 42.73M. `TestStatusPollHTTP` measures
-it on the wire, through a gRPC proxy in front of the emulator that counts every RPC apid sends:
-one `account_deletions` get and nothing else per poll, for a found, settled, absent, erased, misrouted, throttled and deletion-pending poll.
+**Firestore.** The session lookup uses only Postgres. The shell shares Python's Redis
+deletion-marker cache. An absent marker costs one read on a miss and none on a hit for
+up to 30 seconds. A writer invalidates that entry before changing the marker. A Redis
+failure falls back to Firestore. `TestStatusPollHTTP` counts these RPCs through the emulator,
+including the first poll after a deletion starts.
 
 **Parity.** `testdata/statuspoll/record.py` runs Python's real route in-process (only the uid,
 the limiter's Redis script, workerd's reply and the class-B Firestore client are replaced) and
@@ -322,8 +328,8 @@ through when the counter fails (Python's `record_fallback` for `redis_ratelimit`
 the same [IAM login](#go-batch-database-login) and the same [`apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql)
 (no new grant: `TestReaderGrants` already runs this unit's tenant-scoped status read), Redis,
 `OMI_ENV_STAGE`, and `FIRESTORE_PROJECT` / `FIRESTORE_DATABASE_ID` for the deletion gate.
-Before traffic: the unit in the `deploy/apid` allowlist and the method- and regex-scoped route
-rule (design §4, gates G0–G3), neither of which is in this change.
+Before traffic, verify the `status-poll` wave allowlist on the serving pods and probe the
+GET-only regex as described in the [deployment guide](../../deploy/apid/README.md#status-poll).
 
 ## Go Batch database login
 
@@ -380,3 +386,36 @@ a cleartext password:
 - a pooled connection keeps working after its token expires;
 - connections made after expiry log in with new tokens;
 - a stale token is refused, and the error does not carry it.
+
+## synchttp-upload
+
+To select just the write route, use `--mode=routes --allowlist=synchttp-upload`
+with a `--routes` file containing `POST /v2/sync-local-files`. The read-only
+selection excludes it. Use the libopus build and the same Firestore project,
+Redis, `OMI_ENV_STAGE`, `ENCRYPTION_SECRET`, optional `SYNC_CONTENT_ID_SECRET`,
+`GO_BATCH_SESSION_BUCKET` and `GO_BATCH_SESSION_NAMESPACE` as the serving
+sync and worker processes. `APID_DATABASE_URL` must point at the migrated
+workerd database with session admission and erasure-barrier access. The
+read-only status login alone is insufficient.
+
+[Upload intake](../../internal/adapters/syncintake/README.md) requires
+`GO_BATCH_SESSION_UID_ALLOWLIST` with exactly one protected owner, and both
+`BATCH_PIPELINE_ENABLED` and `BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED` set to
+`true` to admit external uploads. A missing ramp, a closed account or an
+unsupported upload never transfers custody. One retry at explicit zero can
+start handback. Further retries drain one sealed page each.
+
+Add `POST /v1/sync-local-files` for the retired 410 and
+`PUT /v2/sync-local-files` for the metadata-only probe. A 204 asks the
+client to upload. Only an exact committed Go receipt can return a handle.
+Record waits, coverage recovery and legacy receipts still need their existing
+authority before traffic can move. No deployment or URL-map change is implied.
+
+## user-migration
+
+Select `--mode=routes --allowlist=user-migration` with only
+`POST /v1/users/migration/batch-requests`. It needs the same Firestore
+database and `ENCRYPTION_SECRET` as the Python writer. It mounts no other
+user-tail actions. Conversation changes include protected fields, photos
+and live re-derive undo copies in a fenced transaction. Unsupported pointers
+and transactions exceeding Firestore limits fail the group without acknowledging it.

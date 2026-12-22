@@ -1,0 +1,4 @@
+{
+  "change": "On Android 17, offline transcription pauses to prevent crashes. Recordings kept on your phone stay there.",
+  "platforms": ["android"]
+}

@@ -22,10 +22,12 @@ from utils.model_text import (
     untrusted_block,
 )
 from utils.user_clock import clock_for_config
+from utils.retrieval.chat_scope import conversation_scope_block
 
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
 from langchain_core.runnables import RunnableConfig
 
+from config.llm_spend import pinecone_enabled
 import database.screen_activity as screen_activity_db
 import database.vector_db as vector_db
 from database._client import db as firestore_db
@@ -446,6 +448,9 @@ def get_screen_activity_tool(
     uid = _get_uid(config)
     if not uid:
         return "Error: User ID not found in configuration"
+    scope_err = conversation_scope_block(config or _agent_config())
+    if scope_err:
+        return scope_err
     clock = clock_for_config(config or _agent_config(), uid)
 
     try:
@@ -705,6 +710,9 @@ def search_screen_activity_tool(
     uid = _get_uid(config)
     if not uid:
         return "Error: User ID not found in configuration"
+    scope_err = conversation_scope_block(config or _agent_config())
+    if scope_err:
+        return scope_err
 
     limit = max(1, min(limit, 20))
 
@@ -722,7 +730,8 @@ def search_screen_activity_tool(
     fallback_enabled = _env_flag_enabled('SCREEN_ACTIVITY_KEYWORD_FALLBACK_ENABLED', default=True)
     reason = None
     matches = []
-    if _screen_vectors_disabled(uid):
+    # Pinecone Exit: no Gemini query embedding; the keyword scan below answers.
+    if not pinecone_enabled() or _screen_vectors_disabled(uid):
         reason = 'dispatch_disabled'
     else:
         try:

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The recording index and pendant custody checkpoints move from rewritten JSON files to wal_index.sqlite with no visible change; wal_sqlite_store_off returns them to the JSON files."
+}

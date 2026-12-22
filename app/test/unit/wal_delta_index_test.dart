@@ -156,6 +156,27 @@ void main() {
     expect(inventory.takeDelta().isEmpty, isTrue, reason: 'runtime progress does not cause disk writes');
   });
 
+  test('a row in an uncommitted delta is never evicted, so a failed save cannot delete its index entry', () {
+    final inventory = WalIndexInventory();
+    final a = _CountedWal(1), b = _CountedWal(2);
+    final rows = inventory.track([a, b]);
+    inventory.settle(inventory.takeDelta()); // both rows are now durable
+    expect(rows.evictWhere((_) => false), 0);
+
+    a.retryCount = 4; // an old row changes
+    final inFlight = inventory.takeDelta();
+    expect(inventory.isClean(a), isFalse, reason: 'its new image is not durable yet');
+    expect(rows.evictWhere((_) => true), 1, reason: 'retention evicts only the untouched row');
+    expect(rows, [a]);
+
+    inventory.retry(inFlight); // the worker died before the commit
+    final next = inventory.takeDelta();
+    expect(next.removed, isEmpty, reason: 'the retry must never delete the row it failed to update');
+    expect(next.changed.values.single['retry_count'], 4);
+    inventory.settle(next);
+    expect(rows.evictWhere((_) => true), 1, reason: 'once committed, the row may leave RAM again');
+  });
+
   test('old 70k index loads off-isolate; delta worker keeps version 1 and all custody buckets', () async {
     final rows = List.generate(70000, (i) => _CountedWal(i)..ownerUid = i % 3 == 0 ? 'foreign' : 'current');
     final file = File('${dir.path}/wals.json');

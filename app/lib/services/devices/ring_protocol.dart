@@ -176,6 +176,15 @@ class RingProtocol {
   /// (custody firmware writes it when the RTC is unset). Legacy firmware never sets it.
   static const int recordTimestampUptimeFlag = 0x80000000;
 
+  /// Returns true when [record] carries bit 31 (`0x80000000`) in its big-endian
+  /// timestamp prefix, meaning custody firmware wrote it while the RTC was unset.
+  /// Distinct from a legacy `0` sentinel timestamp (`raw == 0`).
+  static bool hasUptimeFlag(List<int> record) {
+    if (record.length < timestampBytes) return false;
+    final raw = (record[0] << 24) | (record[1] << 16) | (record[2] << 8) | record[3];
+    return (raw & recordTimestampUptimeFlag) != 0;
+  }
+
   /// Read the 4-byte big-endian timestamp prefix of a ring record as epoch seconds,
   /// or 0 (no usable time) when the record carries the uptime flag.
   /// Caller is responsible for supplying a buffer of at least 4 bytes.

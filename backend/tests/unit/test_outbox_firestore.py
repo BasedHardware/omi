@@ -451,3 +451,32 @@ def test_expedite_makes_an_open_obligation_due_now_under_a_new_token():
     assert {k: v for k, v in new.items() if k not in {'due_at', 'task_due_at', 'task_token', 'version'}} == {
         'lease_until': 0
     }
+
+
+@pytest.mark.parametrize(
+    ('effects', 'version', 'revision', 'expected'),
+    [(True, 2, 7, 7), (False, 2, 7, None), (True, 3, 7, None), (True, 2, True, None), (True, 2, -1, None)],
+)
+def test_go_eager_metadata_is_scoped_to_the_published_effects_version(effects, version, revision, expected):
+    row = dict(
+        uid='u',
+        owner='owner',
+        task_token='a' * 32,
+        lease_until=123,
+        version=version,
+        effects_only=effects,
+        go_eager_version=2,
+        go_eager_revision=revision,
+    )
+    claim = outbox_firestore_module._claim(row, KEY)
+    assert claim.payload.get('go_eager_revision') == expected
+
+
+def test_expired_go_notes_reservation_keeps_its_paid_turn_and_releases_new_versions(rows):
+    _enqueue(1.0)
+    row = rows[0][KEY]
+    row.update(go_session_summary='session', go_batch_version=row['version'], go_batch_notes_key='operation')
+    assert outbox.claim_key(KEY, row['task_token'], 120, now=1000) == Outcome.BUSY
+    assert reprocess.run(KEY, row['task_token'], lambda *_: pytest.fail('duplicate paid turn'), now=1000) == 'busy'
+    _enqueue(50.0, now=20)
+    assert _claim(rows).lease_token

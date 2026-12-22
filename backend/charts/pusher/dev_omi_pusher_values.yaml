@@ -396,6 +396,9 @@ env:
         key: PINECONE_API_KEY
   - name: PINECONE_INDEX_NAME
     value: "memories-backend-dev"
+  # SCA-8262: "off" registers every new owner legacy; opt in with "ns2,ns4".
+  - name: PINECONE_NEW_OWNER_PARTITION_FAMILIES
+    value: "off"
   - name: REDIS_DB_PORT
     value: "13151"
   - name: REDIS_DB_HOST

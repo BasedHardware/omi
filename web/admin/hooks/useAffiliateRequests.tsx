@@ -14,7 +14,11 @@ import { useAuthFetch } from "@/hooks/useAuthToken";
 import type { PayoutHold } from "@/lib/affiliate-payout-claims";
 
 export class AffiliateReadError extends Error {
-  constructor(message: string, readonly holds?: PayoutHold[]) {
+  constructor(
+    message: string,
+    readonly holds?: PayoutHold[],
+    readonly permissionDenied = false
+  ) {
     super(message);
   }
 }
@@ -57,11 +61,17 @@ function useRequests() {
           data?.payout_holds
         );
       }
-      if (!response.ok || !data)
+      if (!response.ok || !data) {
+        const permissionDenied =
+          data?.permission_denied === true && typeof data?.error === "string";
         throw new AffiliateReadError(
-          "Unable to load affiliate data. Try refreshing.",
-          data?.payout_holds
+          permissionDenied
+            ? data.error
+            : "Unable to load affiliate data. Try refreshing.",
+          data?.payout_holds,
+          permissionDenied
         );
+      }
       return data;
     },
     [fetchWithAuth, paused, wait]

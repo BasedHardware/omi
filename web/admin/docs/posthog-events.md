@@ -218,7 +218,10 @@ containing `onboard`, `paywall`, `subscri`, `purchase`, `checkout`, `trial`,
     `found_kind_<service|name|company|unmatched>` counts them per descriptor kind. iOS 26.3
     hands back an empty descriptor, so a find is classified from its advertisement.
   - `limitless_ad_service` and `limitless_ad_no_service` count Limitless finds whose
-    advertisement does or does not list the Limitless service UUID.
+    advertisement does or does not list the Limitless service UUID. When no primary catalog
+    service matches, a single catalog UUID in service data also counts as advertised.
+  - The discovery query reports single-row Limitless picks that discovery could not classify
+    as a subset of unmatched finds. A selection alone gives no evidence of a name or service.
   - `picker_empty` marks a closed sheet that never listed a row.
 
   Every value is a bounded count; no event carries identifiers or names. Use the

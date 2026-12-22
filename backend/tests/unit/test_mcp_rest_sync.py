@@ -411,7 +411,7 @@ def client(monkeypatch):
     app = FastAPI()
     app.include_router(rest.router)
     app.dependency_overrides[rest.get_uid_with_mcp_action_items_read] = lambda: UID
-    app.dependency_overrides[rest.get_uid_with_mcp_conversations_read] = lambda: UID
+    app.dependency_overrides[rest.get_uid_with_mcp_conversations_detail_read] = lambda: UID
     app.dependency_overrides[rest.get_uid_with_mcp_conversations_list_read] = lambda: UID
     app.dependency_overrides[rest.get_auth_with_mcp_conversations_read] = lambda: SimpleNamespace(
         uid=UID, app_id="mcp-api", key_id="mcp-key", scopes=["conversations.read"]
@@ -764,7 +764,7 @@ class TestRestStatusContract:
             lambda uid, ids, **kw: [conv],
         )
 
-        def name_speakers(uid, conversations):
+        def name_speakers(uid, conversations, **kwargs):
             for c in conversations:
                 for seg in c.get("transcript_segments") or []:
                     seg["speaker_name"] = "Speaker 0"
@@ -778,7 +778,7 @@ class TestRestStatusContract:
         assert body["apps_results"] == [{"app_id": "app-1", "content": "note"}]
 
     def test_conversation_detail_locked_402_and_missing_404(self, monkeypatch, client):
-        monkeypatch.setattr(rest, "populate_speaker_names", lambda uid, convs: None)
+        monkeypatch.setattr(rest, "populate_speaker_names", lambda uid, convs, **kwargs: None)
         monkeypatch.setattr(
             rest.mcp_conversation_handlers.conversations_db,
             "get_mcp_conversations_by_id",
@@ -1111,7 +1111,7 @@ class TestRestDetailManualSpeakers:
         monkeypatch.setattr(
             render.users_db,
             "get_people_by_ids",
-            lambda uid, ids: [{"id": "p1", "name": "Alice"}],
+            lambda uid, ids, **kwargs: [{"id": "p1", "name": "Alice"}],
         )
         resp = client.get("/v1/mcp/conversations/c1")
         assert resp.status_code == 200

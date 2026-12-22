@@ -19,6 +19,7 @@ VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 BUILD_RE = re.compile(r"^[1-9][0-9]*$")
 PROVIDERS = frozenset({"testflight", "app_store", "play", "play_bundles", "play_production"})
 PLAY_BUNDLE_FIELDS = frozenset({"versionCode", "sha1", "sha256"})
+SHOREBIRD_VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\+([1-9][0-9]*)$")
 
 
 class StoreLookupError(ValueError):
@@ -145,7 +146,7 @@ def parse_play_bundles_output(raw: str, *, returncode: int = 0) -> StoreSnapshot
 
 
 def parse_play_production_output(raw: str, *, returncode: int = 0) -> StoreSnapshot:
-    """Read the public version independently of the highest uploaded Play code."""
+    """Read the production version floor independently of the highest uploaded Play code."""
     provider = "play_production"
     _require_success(returncode, provider)
     try:
@@ -162,8 +163,8 @@ def parse_play_production_output(raw: str, *, returncode: int = 0) -> StoreSnaps
     for release in releases:
         if not isinstance(release, dict) or release.get("status") not in ("draft", "halted", "completed", "inProgress"):
             raise StoreLookupError("invalid Play production release")
-        # Match the train's live set. Its separate halt and draft gates still apply.
-        if release["status"] in ("draft", "halted"):
+        # The operator brake requires a replacement newer than the halted release.
+        if release["status"] == "draft":
             continue
         codes = release.get("versionCodes")
         name = release.get("name")
@@ -174,6 +175,38 @@ def parse_play_production_output(raw: str, *, returncode: int = 0) -> StoreSnaps
     if not versions:
         return StoreSnapshot.empty(provider)
     return StoreSnapshot.available(provider, max(versions, key=version_parts), max(builds))
+
+
+def parse_shorebird_releases_output(raw: str, *, returncode: int = 0) -> StoreSnapshot:
+    """Parse ``shorebird releases list --flavor prod --json`` (CLI v1.6.156).
+
+    ``shorebird release`` registers ``version+build`` before the store upload,
+    so a failed upload leaves a Shorebird release the stores never saw. Both
+    platforms share one prod Shorebird app, so the highest registered build
+    across every release is a floor for either platform.
+    """
+    provider = "shorebird"
+    _require_success(returncode, provider)
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise StoreLookupError(f"{provider} returned invalid JSON") from error
+    if not isinstance(payload, dict) or payload.get("status") != "success":
+        raise StoreLookupError(f"{provider} did not return a success envelope")
+    data = payload.get("data")
+    releases = data.get("releases") if isinstance(data, dict) else None
+    if not isinstance(releases, list):
+        raise StoreLookupError(f"{provider} returned no release list")
+    builds: list[int] = []
+    for release in releases:
+        version = release.get("version") if isinstance(release, dict) else None
+        match = SHOREBIRD_VERSION_RE.fullmatch(version) if isinstance(version, str) else None
+        if match is None:
+            raise StoreLookupError(f"{provider} release version must use major.minor.patch+build form")
+        builds.append(_require_build(match.group(4), f"{provider}.build_number"))
+    if not builds:
+        return StoreSnapshot.empty(provider)
+    return StoreSnapshot.available(provider, None, max(builds))
 
 
 def _parse_pubspec_version(value: str) -> tuple[str, int]:
@@ -193,8 +226,14 @@ def resolve_next_release(
     platform: str,
     pubspec_version: str,
     snapshots: Mapping[str, StoreSnapshot],
+    *,
+    shorebird: StoreSnapshot | None = None,
 ) -> ReleasePlan:
-    """Choose the next release from already-parsed, successful store reads."""
+    """Choose the next release from already-parsed, successful store reads.
+
+    ``shorebird`` is the registered Shorebird release floor; its build number
+    is never reused, but it never sets the marketing version.
+    """
     if platform not in {"ios", "android"}:
         raise StoreLookupError("platform must be exactly ios or android")
     expected = frozenset({"testflight", "app_store"}) if platform == "ios" else PROVIDERS
@@ -213,10 +252,16 @@ def resolve_next_release(
     invalid_status = [snapshot.provider for snapshot in snapshots.values() if snapshot.status not in {"empty", "available"}]
     if invalid_status:
         raise StoreLookupError("invalid store status: " + ", ".join(sorted(invalid_status)))
-    if not available:
+    floors = list(available)
+    if shorebird is not None:
+        if shorebird.provider != "shorebird" or shorebird.status not in {"empty", "available"}:
+            raise StoreLookupError("invalid shorebird snapshot")
+        if shorebird.status == "available":
+            floors.append(shorebird)
+    if not floors:
         return ReleasePlan(platform=platform, version=version, build_number=pubspec_build)
 
-    builds = [snapshot.build_number for snapshot in available]
+    builds = [snapshot.build_number for snapshot in floors]
     assert all(build is not None for build in builds)
     # Once a store has history, it is authoritative. The pubspec build only
     # seeds a genuinely empty history and must not force a jump over the store.
@@ -237,11 +282,10 @@ def resolve_next_release(
     else:
         next_version = version
     if platform == "android":
-        # A Play hotfix can ship ahead of iOS. The train requires a strictly
-        # newer version name even when our new version code clears every track.
-        live = snapshots["play_production"].version
-        if live is not None and version_parts(next_version) <= version_parts(live):
-            next_version = _bump_patch(live)
+        # Both the train and brake require a newer version name as well as a new code.
+        floor = snapshots["play_production"].version
+        if floor is not None and version_parts(next_version) <= version_parts(floor):
+            next_version = _bump_patch(floor)
     return ReleasePlan(platform=platform, version=next_version, build_number=next_build)
 
 
@@ -304,8 +348,16 @@ def main(argv: list[str] | None = None) -> int:
                 str(inputs["play_production"]["stdout"]),
                 returncode=int(inputs["play_production"].get("exit_code", 0)),
             )
-        plan = resolve_next_release(args.platform, args.pubspec_version, snapshots)
-        if os.environ.get(f"OMI_SHOREBIRD_{args.platform.upper()}") == "true":
+        shorebird_enabled = os.environ.get(f"OMI_SHOREBIRD_{args.platform.upper()}") == "true"
+        shorebird = None
+        if shorebird_enabled:
+            # Required: a Shorebird store build must clear every registered release.
+            shorebird = parse_shorebird_releases_output(
+                str(inputs["shorebird"]["stdout"]),
+                returncode=int(inputs["shorebird"].get("exit_code", 0)),
+            )
+        plan = resolve_next_release(args.platform, args.pubspec_version, snapshots, shorebird=shorebird)
+        if shorebird_enabled:
             plan = shorebird_plan(plan)
     except (KeyError, TypeError, ValueError) as error:
         parser.error(str(error))

@@ -385,12 +385,16 @@ async def transcribe_async(
             if remaining <= 0:
                 raise SonioxBatchError('timeout')
             try:
+                # Only a request that reached client.request can have left the process:
+                # a permit-wait timeout or exhausted budget never makes a paid POST.
+                request_started = False
                 try:
                     async with asyncio.timeout(remaining):
                         async with semaphore:
                             remaining = deadline - clock()
                             if remaining <= 0:
                                 raise SonioxBatchError('timeout')
+                            request_started = True
                             response = await client.request(
                                 method,
                                 BASE_URL + path,
@@ -400,7 +404,7 @@ async def transcribe_async(
                                 **kwargs,
                             )
                 except Exception:
-                    if (method, path) == ('POST', '/transcriptions'):
+                    if request_started and (method, path) == ('POST', '/transcriptions'):
                         submitted = True
                     raise
                 if not 200 <= response.status_code < 300:
@@ -422,22 +426,14 @@ async def transcribe_async(
             (await request('POST', '/files', files={'file': ('recovery.wav', audio, 'audio/wav')}))['id']
         )
         body = transcription_body(file_id, language)
-        try:
-            from utils.stt.allowance_watch import observe_async
-            from utils.byok import get_byok_uid
+        from utils.stt.allowance_watch import observe_async
+        from utils.byok import get_byok_uid
 
-            await observe_async(get_byok_uid(), 'prerecorded', 'soniox', duration)
-            state = await request('POST', '/transcriptions', json=body)
-        except SonioxBatchError:
-            # request() preserves paid uncertainty on 5xx; explicit 429 refusals
-            # may retry, but accepted or uncertain paid submissions never do.
-            raise
-        except Exception:
-            submitted = True
-            raise
-        submitted = True
+        await observe_async(get_byok_uid(), 'prerecorded', 'soniox', duration)
+        # request() alone sets ``submitted``: on a 2xx, on a 5xx, or once the POST was started.
+        state = await request('POST', '/transcriptions', json=body)
         transcription_id = resource_id(state['id'])
-        for _ in range(60):
+        while True:  # Bounded by the deadline, not an iteration cap.
             if state['status'] == 'completed':
                 return transcript_words(
                     await request('GET', f'/transcriptions/{transcription_id}/transcript'),
@@ -451,7 +447,6 @@ async def transcribe_async(
                 raise SonioxBatchError('timeout')
             await sleep(min(2, remaining))
             state = await request('GET', f'/transcriptions/{transcription_id}')
-        raise SonioxBatchError('timeout')
     except Exception as error:
         raise final_failure(error, submitted) from None
     finally:

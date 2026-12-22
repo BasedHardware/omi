@@ -44,12 +44,23 @@ void main() {
     Env.overrideApiBaseUrl('http://127.0.0.1:18965/');
   });
   tearDown(Env.clearApiBaseUrlOverrideForTesting);
-  Future<ActionItemsProvider> render(WidgetTester t, {bool empty = false, bool light = false}) async {
+  Future<ActionItemsProvider> render(WidgetTester t,
+      {bool empty = false, bool light = false, bool paged = false}) async {
+    var pageAttempts = 0;
     final f = TaskDeliveryFixture()..rejected = true;
     final names = ['Spring launch', 'Studio move', 'Home renovation', 'Design workshop'];
     final provider = createProductionActionItemsProvider(send: (request) async {
       final path = Uri.parse(request.url).path;
       if (path == '/v1/action-items') {
+        if (paged && (Uri.parse(request.url).queryParameters['offset'] ?? '0') != '0') {
+          if (pageAttempts++ == 0) return f.response({}, 503);
+          return f.response({
+            'action_items': [
+              {...f.task, 'id': 'next', 'description': 'Buy sunflowers'}
+            ],
+            'has_more': false
+          });
+        }
         return f.response({
           'action_items': [
             if (!empty)
@@ -65,7 +76,7 @@ void main() {
                   if (i == 0 || i == 3) 'due_at': DateTime.now().toUtc().toIso8601String(),
                 }
           ],
-          'has_more': false
+          'has_more': paged
         });
       }
       if (path == '/v1/entities') {
@@ -115,6 +126,22 @@ void main() {
     await t.tap(label == 'Projects' ? find.byKey(const ValueKey('tasks_projects_entry')) : find.text(label).last);
     await settleRenderFrames(t);
   }
+
+  testWidgets('filtered tasks show continuation and retry until every page is searched', (t) async {
+    await render(t, paged: true);
+    await settleRenderFrames(t);
+    await t.enterText(find.byType(EditableText).first, 'sunflowers');
+    await settleRenderFrames(t);
+    expect(find.byKey(const Key('tasks_no_matches_clear_search')), findsNothing);
+    await t.tap(find.byKey(const Key('tasks_show_more')));
+    await settleRenderFrames(t);
+    final retry = find.byKey(const Key('tasks_load_more_failed'));
+    expect(retry, findsOneWidget);
+    await t.tap(find.descendant(of: retry, matching: find.byType(Text)).last);
+    await settleRenderFrames(t);
+    expect(find.text('Buy sunflowers'), findsOneWidget);
+    expect(find.byKey(const Key('tasks_show_more')), findsNothing);
+  });
 
   testWidgets('Task search with open and completed matches', (t) async {
     await render(t);

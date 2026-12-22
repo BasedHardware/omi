@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-restore-no-plan-hint-dark.png",
+      "platform": "mobile-ios",
+      "description": "Restore Purchases with no plan (dark): the order-email hint with its Enter code action, over the real Home shell",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-restore-enter-code-sheet-dark.png",
+      "platform": "mobile-ios",
+      "description": "Enter code sheet (dark) holding a typed Shopify claim code OMS-XXXX-XXXX-XXXX, which routes to the grant claim",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-restore-no-plan-hint-light.png",
+      "platform": "mobile-ios",
+      "description": "Restore Purchases with no plan (light): the order-email hint with its Enter code action",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-restore-enter-code-sheet-light.png",
+      "platform": "mobile-ios",
+      "description": "Enter code sheet (light) holding a typed Shopify claim code",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-trial-upsell-code-dark.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding 30-day trial offer after a paywall closes without a purchase (dark): the existing 'Have a code?' entry, small and secondary, in the top-right corner on the drag-handle row; the sheet's content and height are unchanged; shown only when a code can be redeemed",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-trial-upsell-code-light.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding 30-day trial offer (light) with the 'Have a code?' entry in the top-right corner on the drag-handle row",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-new-owner-offer-code-dark.png",
+      "platform": "mobile-ios",
+      "description": "New-owner first-year offer after a paywall closes without a purchase (dark): the 'Have a code?' entry in the top-right corner on the drag-handle row; the sheet's content and height are unchanged",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-new-owner-offer-code-light.png",
+      "platform": "mobile-ios",
+      "description": "New-owner first-year offer (light) with the 'Have a code?' entry in the top-right corner on the drag-handle row",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

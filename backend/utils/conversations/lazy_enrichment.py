@@ -5,6 +5,8 @@ import hashlib
 import json
 import time
 
+from config import historical_tier
+from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.sync import processing_hold
 
 from database import conversations as conversations_db
@@ -22,11 +24,20 @@ def fingerprint(conversation) -> str:
     return hashlib.sha256(json.dumps({key: row.get(key) for key in fields}, sort_keys=True).encode()).hexdigest()
 
 
-def enrich_settled(uid: str, conversation_id: str, language: str) -> None:
+def enrich_settled(
+    uid: str, conversation_id: str, language: str, *, eager_revision: int | None = None, source_snapshot=None
+) -> None:
     from utils.conversations.process_conversation import apply_settled_enrichment
 
-    row = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not row or row.get('deleted') or row.get('discarded') or is_silent_redrive(row):
+    kwargs = {'source_snapshot': source_snapshot} if source_snapshot is not None else {}
+    row = read_product_conversation(conversations_db.get_conversation, uid, conversation_id, **kwargs)
+    if (
+        not row
+        or row.get('deleted')
+        or row.get('discarded')
+        or is_silent_redrive(row)
+        or historical_tier.is_historical(row)
+    ):
         return
     if not python_owns_finalization(row):
         raise processing_hold.ProcessingDeferred(FINALIZATION_OWNER_REFUSAL, time.time() + 120)
@@ -43,9 +54,43 @@ def enrich_settled(uid: str, conversation_id: str, language: str) -> None:
         raise processing_hold.ProcessingDeferred('sync_hold', time.time() + 120)
     conversation = deserialize_conversation(row)
     digest = fingerprint(conversation)
+    if eager_revision is not None:
+        if row.get('id') != conversation_id or row.get('uid', uid) != uid or not row.get('summary_completed_at'):
+            return
+        if type(eager_revision) is not int or eager_revision <= 0 or row.get('sync_content_revision') != eager_revision:
+            return
+        if row.get('go_eager_applied_revision') != eager_revision:
+            _apply_eager(uid, conversation, row, eager_revision, digest)
+        return
     if row.get(CHECKPOINT) == digest:
         return
-    apply_settled_enrichment(uid, conversation)
+    # Durable background work: memory extraction may try Flex first (gateway Standard reserve on fallback).
+    with background_flex(getattr(conversation, 'finished_at', None), features=MEMORY_FEATURES, after_deadline=True):
+        apply_settled_enrichment(uid, conversation)
     # Existing writer applies deletion/privacy fences. A concurrent revision gets
     # its own dirty outbox version and a different input hash on the next run.
     conversations_db.record_demand_enrichment_checkpoint(uid, conversation_id, digest)
+
+
+def _apply_eager(uid, conversation, row, revision, digest):
+    from database.conversation_effect_fence import ConversationEffectSource
+    from utils.conversations.process_conversation import apply_eager_sync_enrichment
+    from utils.conversations.reprocess_contract import (
+        DERIVED_EFFECTS_TRANSCRIPT_FIELD,
+        derived_effects_transcript_digest,
+    )
+
+    source = ConversationEffectSource(conversation.id, revision, row.get('finalization_owner_epoch'))
+    apply_eager_sync_enrichment(uid, conversation, effect_source=source)
+    conversations_db.record_batch_enrichment(
+        uid,
+        source,
+        row['updated_at'],
+        {
+            DERIVED_EFFECTS_TRANSCRIPT_FIELD: derived_effects_transcript_digest(conversation.transcript_segments),
+            'apps_results': [result.dict() for result in conversation.apps_results],
+            'suggested_summarization_apps': conversation.suggested_summarization_apps,
+            'go_eager_applied_revision': revision,
+            CHECKPOINT: digest,
+        },
+    )

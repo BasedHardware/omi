@@ -284,6 +284,8 @@ def pair(monkeypatch):
         pytest.skip('requires a loopback Firestore emulator')
     # Compare the legacy experiment arms through the outline policy kill switch.
     monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
+    # Outline Flex (default on) has its own coverage; these arms compare the Standard outline path.
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
     # As in the other builder proofs: production keeps the first-week guarantee off until its gates are met.

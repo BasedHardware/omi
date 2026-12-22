@@ -135,7 +135,6 @@ def test_workflow_contract_sources_select_adjacent_tests(selector_and_all_tests,
         ".github/workflows/gcp_llm_gateway.yml": "tests/unit/test_preflight_cloud_run_deploy.py",
         ".github/workflows/gcp_diarizer.yml": "tests/unit/test_record_seal_cluster_repair_deploy.py",
         "backend/jobs/short_term_lifecycle_worker.py": "tests/unit/test_ws_b_short_term_lifecycle.py",
-        "backend/utils/memory_ingestion/export_runner.py": "tests/unit/test_memory_ingestion_pipeline.py",
     }
 
     for source_path, expected_test in selected_cases.items():
@@ -560,6 +559,8 @@ def test_backend_unit_ci_runner_stays_in_ci_while_pre_push_keeps_its_budget():
     assert "pre-push is intentionally a bounded local-feedback gate" in pre_push
     assert 'BACKEND_FAST_UNIT_WARN_SECONDS="0.1"' in runner
     assert 'BACKEND_FAST_UNIT_FAIL_SECONDS="1.0"' in runner
+    # Timing guards fail only pull_request runs; merge_group, main push and nightly report them.
+    assert "BACKEND_UNIT_TIMING_ENFORCE: ${{ github.event_name == 'pull_request' && '1' || '0' }}" in workflow_text
 
 
 def test_expensive_pr_contracts_cancel_only_superseded_pull_request_runs():
@@ -1422,9 +1423,11 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     assert "ready_for_review" in pull_request.get("types", [])
     assert dispatcher["jobs"]["standard"]["uses"] == "./.github/workflows/mobile-app-checks.yml"
     assert "pull_request:" not in header
-    assert "push:" not in header
-    assert "merge_group:" in header
-    assert "workflow_dispatch:" in header
+    # SCA-9202: main pushes, not the merge queue, mint mobile release evidence.
+    triggers = yaml.safe_load(mobile_checks)[True]
+    assert triggers["push"] == {"branches": "main"}
+    assert "merge_group" not in triggers
+    assert "workflow_dispatch" in triggers
 
 
 def test_installed_pre_push_hook_falls_back_for_older_worktrees():
@@ -1702,6 +1705,8 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
     assert 'if [[ "$DEPLOY_ENV" == "prod" ]]; then' in helm_script
     assert ".github/scripts/deploy_diarizer_batch.py" in helm_script
     assert '--drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml' in helm_script
+    # SCA-8387: prod is held at zero by the last steady overlay; dropping it restores the HPA floor.
+    assert '--steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_zero_values.yaml' in helm_script
     assert helm_step["timeout-minutes"] >= 45
 
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
@@ -1754,6 +1759,39 @@ def test_firestore_readiness_gate_covers_every_backend_image_shipment():
     policy = _workflow_policy()
     assert policy.repository_gate_violations(BACKEND_DIR.parent, validate_unrelated_workflows=False) == []
     assert policy._yaml_document.cache_info().hits > 0
+
+
+def _firestore_local_actions(repo):
+    actions_dir = repo / '.github/actions'
+    return {
+        str(path.relative_to(repo)): path.read_text(encoding='utf-8')
+        for pattern in ('action.yml', 'action.yaml')
+        for path in actions_dir.rglob(pattern)
+    }
+
+
+def test_pushd_route_stop_cannot_authorize_an_image_shipment():
+    policy = _workflow_policy()
+    repo = BACKEND_DIR.parent
+    name = 'gcp_backend.yml'
+    original = (repo / '.github/workflows' / name).read_text()
+    dockerfiles = policy._runtime_images(repo)
+    actions = _firestore_local_actions(repo)
+
+    def violations(text, workflow=name):
+        return policy.workflow_gate_violations(text, name=workflow, local_actions=actions, dockerfiles=dockerfiles)
+
+    assert not violations(original)
+    assert any('only valid in the manual backend' in error for error in violations(original, 'other.yml'))
+    assert violations(original.replace(policy.PUSHD_ROUTE_STOP_GUARD, "inputs.mode != 'pushd-serve'", 1))
+    prefix, deploy = original.split('\n  deploy:\n', 1)
+    for mode_check in (
+        "github.event.inputs.mode == 'pushd-python'",
+        'true',
+        "(inputs.mode == 'pushd-python' || github.event.inputs.mode == 'deploy')",
+    ):
+        changed = prefix + '\n  deploy:\n' + deploy.replace("github.event.inputs.mode == 'deploy'", mode_check, 1)
+        assert any(':deploy: image shipment' in error for error in violations(changed))
 
 
 def test_mobile_priority_call_cannot_forward_deployment_credentials():
@@ -2649,12 +2687,7 @@ def test_no_customer_data_gate_for_central_or_qa():
     policy = _workflow_policy()
     repo = BACKEND_DIR.parent
     dockerfiles = policy._runtime_images(repo)
-    actions_dir = repo / '.github/actions'
-    local_actions = {
-        str(path.relative_to(repo)): path.read_text(encoding='utf-8')
-        for pattern in ('action.yml', 'action.yaml')
-        for path in actions_dir.rglob(pattern)
-    }
+    local_actions = _firestore_local_actions(repo)
     for workflow_name in (
         'gcp_backend.yml',
         'gcp_backend_auto_dev.yml',
@@ -3423,6 +3456,15 @@ def test_detect_changes_sparse_checkout_covers_every_file_the_action_loads():
 
 BLOBLESS_CHECKOUT_JOBS = ("changes", "main-push-manifest", "hygiene", "formatting")
 
+# Run 50377370449 attempt 1 (job 155422385641, Priority / Detect Changes) died
+# with "Failed to connect to github.com port 443 ... Couldn't connect to
+# server" and "Connection reset by peer" across actions/checkout's three ref
+# fetches and the recovery's three 20s-spaced attempts (~90s total); attempt 2
+# of the same commit passed. The recovery must wait out a connectivity outage
+# inside its step ceiling instead of stopping at a fixed short attempt count.
+MIN_CHECKOUT_RETRY_SECONDS = 240
+MIN_CHECKOUT_RETRY_MARGIN_SECONDS = 60
+
 
 def _blobless_workflow_documents(workflows: list[Path]) -> dict[str, dict]:
     """Parse only the workflows whose text can declare a blobless checkout.
@@ -3493,6 +3535,25 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
             workdir = str(recovery.get("working-directory", ""))
             if workdir and "${{ github.workspace }}" not in workdir:
                 gaps.append(f"{where} recovery runs in {workdir!r}, not the checkout root")
+            deadline = re.search(r"retry_deadline=\$\(\( SECONDS \+ (\d+) \)\)", script)
+            if deadline is None:
+                gaps.append(f"{where} recovery has no wall-clock retry deadline")
+            else:
+                retry_seconds = int(deadline.group(1))
+                if retry_seconds < MIN_CHECKOUT_RETRY_SECONDS:
+                    gaps.append(
+                        f"{where} recovery retries for only {retry_seconds}s, shorter than {MIN_CHECKOUT_RETRY_SECONDS}s"
+                    )
+                if "while :; do" not in script:
+                    gaps.append(f"{where} recovery defines a deadline it never enforces")
+                if "sleep_for=$(( remaining / 2 ))" not in script:
+                    gaps.append(f"{where} recovery can sleep its remaining budget away instead of retrying")
+                ceiling = recovery.get("timeout-minutes")
+                if not isinstance(ceiling, int) or ceiling * 60 - retry_seconds < MIN_CHECKOUT_RETRY_MARGIN_SECONDS:
+                    gaps.append(
+                        f"{where} recovery ceiling {ceiling!r} leaves under "
+                        f"{MIN_CHECKOUT_RETRY_MARGIN_SECONDS}s beyond its {retry_seconds}s deadline"
+                    )
             for needed, reason in (
                 ("--filter=blob:none", "re-fetches without the blobless filter"),
                 ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
@@ -3590,11 +3651,55 @@ def test_adversarial_blobless_checkout_recovery_removal_detected():
         ("fetch-depth: 0", "fetch-depth: 1"),
         ("SPARSE_PATTERNS: /", "SPARSE_IGNORED: /"),
         ("git sparse-checkout set --no-cone", "true"),
+        ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 60 ))"),
+        ("while :; do", "for attempt in 1 2 3; do"),
+        ("sleep_for=$(( remaining / 2 ))", "sleep_for=$remaining"),
         ("exit 1", "exit 0"),
     ):
         assert tamper in text, tamper
         with_gap = yaml.safe_load(text.replace(tamper, replacement))
         assert _blobless_checkout_recovery_gaps(with_gap), tamper
+
+
+def test_checkout_recovery_uses_its_deadline_instead_of_sleeping_it_away(tmp_path):
+    """A final partial backoff must not consume the last attempts.
+
+    Panel review-20261218t204917-9652 F1: with 50s left and a 60s backoff the
+    loop slept all 50s and exited without another attempt, cutting the retry
+    window short. Run the real recovery script with a stubbed clock and git so
+    the last attempt lands at the deadline.
+    """
+    workflow = BACKEND_DIR.parent / ".github/workflows/repo-checks.yml"
+    document = yaml.load(workflow.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    recovery = next(
+        step
+        for step in document["jobs"]["changes"]["steps"]
+        if step.get("name") == "Recover checkout after a truncated blob fetch"
+    )
+    script = recovery["run"]
+    deadline_match = re.search(r"retry_deadline=\$\(\( SECONDS \+ (\d+) \)\)", script)
+    assert deadline_match is not None
+    deadline = int(deadline_match.group(1))
+    attempt_log = tmp_path / "attempts.log"
+    harness = (
+        "SECONDS=0\n"
+        'git() { printf "%s\\n" "$SECONDS" >> "$ATTEMPT_LOG"; return 1; }\n'
+        'sleep() { SECONDS=$(( SECONDS + $1 )); }\n'
+        f"{script}\n"
+    )
+    env = dict(os.environ, TARGET_SHA="0" * 40, SPARSE_PATTERNS=".github", ATTEMPT_LOG=str(attempt_log))
+    result = subprocess.run(
+        ["bash", "-e", "-c", harness],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 1, result.stderr
+    attempts = [int(line) for line in attempt_log.read_text(encoding="utf-8").splitlines()]
+    assert len(attempts) > 3
+    assert deadline - 1 <= attempts[-1] <= deadline + 2, attempts
 
 
 def test_blobless_sweep_still_parses_a_workflow_that_declares_one(tmp_path):

@@ -120,11 +120,13 @@ def _load_memory_service(monkeypatch):
 
         database.memories = memories_db_mod
         database.vector_db = vector_db_mod
+    service_mod._prod_recent_search_memories = service_mod.memories_db.recent_search_memories
     service_mod._prod_get_memories = service_mod.memories_db.get_memories
     service_mod._prod_get_memories_by_ids = service_mod.memories_db.get_memories_by_ids
     service_mod._prod_list_memory_updated_or_created_index = (
         service_mod.memories_db.list_memory_updated_or_created_index
     )
+    monkeypatch.setattr(service_mod.memories_db, "recent_search_memories", lambda *args, **kwargs: [])
     monkeypatch.setattr(service_mod.memories_db, "get_memories", lambda *args, **kwargs: [])
     monkeypatch.setattr(
         service_mod.memories_db,
@@ -303,11 +305,12 @@ def test_memory_service_search_permanent_provider_still_503(service_mod):
     assert service._canonical.search.call_count == 1
 
 
-def test_search_mcp_ranks_canonical_and_historical_hits_by_one_cosine_scale(service_mod):
+def test_search_mcp_ranks_canonical_and_historical_hits_by_one_cosine_scale(service_mod, monkeypatch):
     # Prod repro 2026-12-14: canonical hits carried a rank placeholder (1.0, 0.9999, ...)
     # that outranked every historical cosine, so an unrelated canonical memory scored 1.0.
     from models.memories import MemoryDB
 
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")  # SCA-8262: historical vector search is opt-in.
     date = datetime(2026, 12, 1, tzinfo=timezone.utc).isoformat()
     canonical_rows = [
         {"memory_id": "canon-korea", "content": "David likes Korea", "date": date, "vector_score": 0.41},

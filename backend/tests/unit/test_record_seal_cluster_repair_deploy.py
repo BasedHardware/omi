@@ -47,16 +47,16 @@ def test_independent_job_uses_worker_identity_and_has_separate_deadline():
     assert repair['concurrencyPolicy'] == 'Forbid'
     assert sweep['jobTemplate']['spec']['activeDeadlineSeconds'] == 240
     assert repair['jobTemplate']['spec']['activeDeadlineSeconds'] == 1680
-    assert repair['jobTemplate']['spec']['backoffLimit'] == 5
-    assert repair['jobTemplate']['spec']['backoffLimitPerIndex'] == 0
-    assert repair['jobTemplate']['spec']['maxFailedIndexes'] == 5
+    # One pod since SCA-3664: no per-index failure policy.
+    assert repair['jobTemplate']['spec']['backoffLimit'] == 0
+    assert 'backoffLimitPerIndex' not in repair['jobTemplate']['spec']
     pod = repair['jobTemplate']['spec']['template']['spec']
     worker = next(doc for (kind, _), doc in docs.items() if kind == 'Deployment')['spec']['template']['spec']
     assert pod['serviceAccountName'] == worker['serviceAccountName']
     assert pod['containers'][0]['image'] == worker['containers'][0]['image']
     assert pod['containers'][0]['command'] == ['python', 'scripts/record_seal_repair_job.py']
     env = {e['name']: e.get('value') for e in pod['containers'][0]['env']}
-    # Match the live per-pod worker count; five independent CPU pods supply the extra capacity.
+    # Match the live per-pod worker count.
     assert env['RECORD_SEAL_REPAIR_WORKERS'] == '8'
     assert env['RECORD_SEAL_REPAIR_ROW_SECONDS'] == '270'
     assert env['RECORD_SEAL_REPAIR_ENABLED'] == 'true'

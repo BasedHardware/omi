@@ -1,6 +1,6 @@
 # Build from repository root. Dedicated chain; never replace a live service image.
 # Python 3.11 and matching torch/torchaudio avoid the NGC Python3.12 ABI stubs.
-FROM python:3.11.15-slim-bookworm
+FROM mirror.gcr.io/library/python:3.11.15-slim-bookworm@sha256:d29f48a31a8b408ed19272ca1e7b10ebae13b240a27e862d3d4217c528e2e0c3
 WORKDIR /app
 # GKE mounts the host driver here; CUDA userspace stays in the pinned torch wheels.
 ENV PATH="/usr/local/nvidia/bin:/usr/local/cuda/bin:$PATH"

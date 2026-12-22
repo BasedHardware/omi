@@ -887,8 +887,9 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
     assert via_derived.state == 'partial'
     assert via_derived.unmatched_runs == {wal_path.name: ((0, 3), (20, 4))}
 
-    # Upload only the exact admitted slice (packets 3..19): shadow check-time derivation matches
-    # intake attestation, while enforce=True strictly requires explicit intake attestation.
+    # Upload only the exact admitted slice (packets 3..19): both shadow and enforce derive the
+    # same raw-live AAD-authenticated slices and answer matched (SCA-9435: enforce must not
+    # exit not_attested when the record has committed OMIRECORD1 manifests covering the upload).
     admitted_wal = tmp_path / 'audio_omi_opus_16000_1_fs320_1001.bin'
     admitted_wal.write_bytes(_make_opus_pack_bytes(p1_payloads[3:] + p2_payloads[:8]))
     matched_intake = pd.verdict([str(admitted_wal)], uid, cid, 'omi', 'd1', object(), budget, attestation=intake_att)
@@ -908,7 +909,7 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
     assert matched_derived == matched_intake
     assert matched_derived.state == 'matched'
 
-    enforced_unattested = pd.verdict(
+    enforced_derived = pd.verdict(
         [str(admitted_wal)],
         uid,
         cid,
@@ -921,11 +922,12 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
         jobs=[job1, job2],
         artifacts=artifacts,
     )
-    assert enforced_unattested == pd.PacketDiff('not_attested')
+    assert enforced_derived == matched_intake
+    assert enforced_derived.state == 'matched'
 
     called_factory = False
 
-    def _fail_factory():
+    def _trace_factory():
         nonlocal called_factory
         called_factory = True
         return artifacts
@@ -941,11 +943,71 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
             store=object(),
             attestation=None,
             jobs=[job1, job2],
-            artifacts_factory=_fail_factory,
+            artifacts_factory=_trace_factory,
         )
     )
-    assert enforce_state == 'not_attested'
-    assert called_factory is False
+    assert enforce_state == 'matched'
+    assert called_factory is True
+
+    # Enforce still refuses when jobs are uncommitted, overlap-masked or coalesced,
+    # and when the staged OMIRECORD1 manifest is tampered — the same closed-fail
+    # checks the shadow path uses.
+    uncommitted = {**job1, 'state': 'provider_pending'}
+    assert pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=True,
+        attestation=None,
+        jobs=[uncommitted, job2],
+        artifacts=artifacts,
+    ) == pd.PacketDiff('not_attested')
+    overlap_masked = {**job2, 'live_receipt_overlap_samples': [0, 320]}
+    assert pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=True,
+        attestation=None,
+        jobs=[job1, overlap_masked],
+        artifacts=artifacts,
+    ) == pd.PacketDiff('not_attested')
+    assert pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=True,
+        attestation=None,
+        jobs=[job1, job2],
+        artifacts=artifacts,
+        coalesced=True,
+    ) == pd.PacketDiff('not_attested')
+    non_manifest_job = _stage_record_job(artifacts, uid, cid, 's-wav', 1000.06, 0.18, refs1, magic=b'RIFF')
+    assert pd.verdict(
+        [str(admitted_wal)],
+        uid,
+        cid,
+        'omi',
+        'd1',
+        object(),
+        budget,
+        enforce=True,
+        attestation=None,
+        jobs=[non_manifest_job, job2],
+        artifacts=artifacts,
+    ) == pd.PacketDiff('not_attested')
 
 
 @pytest.mark.parametrize(
@@ -1052,7 +1114,9 @@ def test_check_time_derivation_rejects_non_manifest_and_chunks_only_and_enforces
         ).state
         == 'matched'
     )
-    # enforce=True still rejects chunks/-only jobs as not_attested.
+    # enforce=True now also matches a chunks/-only committed OMIRECORD1 record: the derived
+    # chunk_window carries the same AAD-authenticated custody as a raw-live slice, and 91.8%
+    # of live prod intakes reference only chunks/ (SCA-9435 F1).
     assert (
         pd.verdict(
             [str(wal_path)],
@@ -1066,7 +1130,7 @@ def test_check_time_derivation_rejects_non_manifest_and_chunks_only_and_enforces
             jobs=[chunks_only],
             artifacts=artifacts,
         ).state
-        == 'not_attested'
+        == 'matched'
     )
 
     # Mixed chunks/ + raw-live/ -> merges both admitted windows/slices cleanly.
@@ -1549,7 +1613,8 @@ def test_shadow_chunks_windows_matched_partial_unmatched_and_mixed_zero_chunk_re
         == 'matched'
     )
 
-    # 5. enforce=True MUST still return not_attested for chunks/ jobs and MUST reject chunk_window in attestation.
+    # 5. enforce=True derives the same chunk_window slices shadow does and matches a committed
+    # chunks/-only record (SCA-9435 F1: 91.8% of live prod intakes only reference chunks/).
     assert (
         pd.verdict(
             [str(wal_matched)],
@@ -1563,7 +1628,7 @@ def test_shadow_chunks_windows_matched_partial_unmatched_and_mixed_zero_chunk_re
             jobs=[job_matched],
             artifacts=artifacts,
         ).state
-        == 'not_attested'
+        == 'matched'
     )
     derived_chunk_slices = pd._derive_slices(uid, cid, 7, _closed_row(), [job_matched], artifacts, archive.name, budget)
     assert derived_chunk_slices and derived_chunk_slices[0]['kind'] == 'chunk_window'
@@ -1579,7 +1644,130 @@ def test_shadow_chunks_windows_matched_partial_unmatched_and_mixed_zero_chunk_re
             enforce=True,
             attestation={'slices': derived_chunk_slices},
         ).state
-        == 'check_failed'
+        == 'matched'
+    )
+
+
+def test_enforce_mode_chunks_window_rejects_tampered_uncommitted_overlap_bad_bucket_refs(monkeypatch, tmp_path):
+    """SCA-9435 F1: enforce=True derives the same chunk_window slices shadow does, so the
+    rejection contract must hold identically for chunks/ refs — a tampered OMIRECORD1 manifest,
+    an uncommitted or overlap-masked job, and an out-of-allowlist bucket all fail closed as
+    not_attested, exactly as they do for raw-live/ refs.
+    """
+    uid, cid = 'u1', 'c1'
+    archive = _MemoryBucket('omi-private-cloud-sync')
+    staging = _MemoryBucket('omi-staging-test')
+    artifacts = _artifact_store(staging, generation=7)
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(pd, 'private_archive_bucket', lambda: archive.name)
+    monkeypatch.setattr(pd, 'derived_audio_bucket', lambda: 'omi-derived-audio')
+    monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, _closed_row()))
+
+    payloads = [bytes((0xF8, i + 1)) for i in range(8)]
+    _add_live_opus_pack(archive, uid, cid, 'pack1', payloads, 1000.0)
+    wal_path = tmp_path / 'audio_omi_opus_16000_1_fs320_1000.bin'
+    wal_path.write_bytes(_make_opus_pack_bytes(payloads))
+    budget = pd.ArtifactReadBudget(float('inf'), pd.MAX_MANIFEST_TOTAL, pd.MAX_OBJECTS)
+
+    def chunk_ref(**patch):
+        base = {
+            'bucket': archive.name,
+            'path': f'chunks/{uid}/{cid}/1000.000.opus.enc',
+            'generation': 1,
+            'start_frame': 0,
+            'frames': 8 * 320,
+            'sample_rate': 16000,
+        }
+        return base | patch
+
+    # Baseline: a committed chunks/ record matches under enforce.
+    baseline = _stage_record_job(artifacts, uid, cid, 's-ok', 1000.0, 0.16, [chunk_ref()])
+    assert (
+        pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            budget,
+            enforce=True,
+            jobs=[baseline],
+            artifacts=artifacts,
+        ).state
+        == 'matched'
+    )
+
+    # Uncommitted job -> not_attested.
+    uncommitted = {**baseline, 'state': 'provider_pending'}
+    assert (
+        pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            budget,
+            enforce=True,
+            jobs=[uncommitted],
+            artifacts=artifacts,
+        ).state
+        == 'not_attested'
+    )
+
+    # Overlap-masked job -> not_attested (never even enters derivation).
+    overlap_masked = {**baseline, 'live_receipt_overlap_samples': [0, 320]}
+    assert (
+        pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            budget,
+            enforce=True,
+            jobs=[overlap_masked],
+            artifacts=artifacts,
+        ).state
+        == 'not_attested'
+    )
+
+    # Bad bucket (outside {private_archive_bucket(), derived_audio_bucket()}) -> not_attested.
+    bad_bucket = _stage_record_job(artifacts, uid, cid, 's-bad-bucket', 1000.0, 0.16, [chunk_ref(bucket='evil-bucket')])
+    assert (
+        pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            budget,
+            enforce=True,
+            jobs=[bad_bucket],
+            artifacts=artifacts,
+        ).state
+        == 'not_attested'
+    )
+
+    # Tampered OMIRECORD1 manifest (non-manifest magic) -> not_attested.
+    tampered = _stage_record_job(artifacts, uid, cid, 's-tamper', 1000.0, 0.16, [chunk_ref()], magic=b'RIFF')
+    assert (
+        pd.verdict(
+            [str(wal_path)],
+            uid,
+            cid,
+            'omi',
+            'd1',
+            object(),
+            budget,
+            enforce=True,
+            jobs=[tampered],
+            artifacts=artifacts,
+        ).state
+        == 'not_attested'
     )
 
 
@@ -1826,12 +2014,33 @@ def test_unframed_zero_sample_diagnostic_rows_and_empty_run_and_reason_logs(monk
             ).state
             == 'check_failed'
         )
-        assert any('reason=frame_table' in rec.message for rec in caplog.records)
+        # A FRAMED pack with samples == 0 trips the frame-field rule, not the generic frame-table bucket.
+        assert any('reason=frame_field' in rec.message for rec in caplog.records)
+        assert not any('reason=frame_table' in rec.message for rec in caplog.records)
 
     # Static reason helper never leaks arbitrary exception text.
     assert pd._check_failed_reason(ValueError('secret user pii string')) == 'other'
     assert pd._check_failed_reason(KeyError('raw-live/secret-uid/secret-cid/pack')) == 'manifest_missing'
     assert pd._check_failed_reason(ValueError('conflicting live manifests')) == 'manifest_conflict'
+
+
+def test_check_failed_reason_splits_former_frame_table_bucket():
+    """Each of the eight former ``frame_table`` violations gets its own static label."""
+    expectations = {
+        'invalid capture frame table': 'frame_table_shape',
+        'invalid capture frame': 'frame_field',
+        'capture frames overlap': 'frame_overlap',
+        'capture gap marker differs from frame positions': 'frame_gap_marker',
+        'invalid packet proof': 'packet_proof',
+        'invalid packet offset': 'packet_offset',
+        'invalid frame duration': 'frame_duration',
+        'PCM manifest byte length differs from sample count': 'pcm_byte_length',
+    }
+    assert len(set(expectations.values())) == len(expectations)
+    for message, reason in expectations.items():
+        assert pd._check_failed_reason(ValueError(message)) == reason
+    # The bucket name itself no longer answers for any message.
+    assert 'frame_table' not in set(expectations.values())
 
 
 def test_thread_safe_budget_and_bounded_parallel_inventory_and_slice_derivation(monkeypatch):

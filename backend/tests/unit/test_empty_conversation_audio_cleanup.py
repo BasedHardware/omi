@@ -11,6 +11,7 @@ from utils.other import storage
 
 @pytest.fixture
 def storage_boundaries(monkeypatch):
+    monkeypatch.setenv('RECORD_READ_CUT_ENABLED', 'off')
     bucket = Mock()
     client = Mock()
     client.bucket.return_value = bucket
@@ -20,6 +21,20 @@ def storage_boundaries(monkeypatch):
     photos = Mock()
     monkeypatch.setattr(lifecycle.conversations_db, 'delete_conversation_photos', photos)
     return bucket, photos
+
+
+def test_default_teardown_logs_without_listing_either_bucket(monkeypatch, storage_boundaries, caplog):
+    bucket, photos = storage_boundaries
+    monkeypatch.delenv('RECORD_READ_CUT_ENABLED')
+    monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'derived')
+    monkeypatch.setattr(
+        lifecycle.recording_sessions_db, 'tombstone_and_delete_empty_conversation', Mock(return_value=True)
+    )
+    with caplog.at_level(logging.INFO, logger=lifecycle.__name__):
+        assert lifecycle.delete_empty_recording_conversation('uid', 'conversation', 'recording')
+    photos.assert_called_once_with('uid', 'conversation')
+    assert bucket.mock_calls == []
+    assert 'retained_raw_objects=unmeasured' in caplog.text
 
 
 def test_committed_empty_generation_only_lists_raw_prefixes(monkeypatch, storage_boundaries, caplog):

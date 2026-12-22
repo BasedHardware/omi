@@ -78,6 +78,7 @@ from utils.llm.gateway_error_contract import (  # noqa: E402
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
     BYOK_RATE_LIMIT_ERROR_DETAIL,
+    BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL,
     GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL,
     byok_failure_class_of,
     classify_byok_provider_failure,
@@ -403,6 +404,69 @@ def test_other_402_responses_keep_the_generic_500(byok_openrouter_key):
     )
 
 
+@pytest.mark.parametrize(
+    'provider_detail',
+    [
+        *[
+            {'metadata': {'ineligibility_reasons': [{'reason': reason, 'endpoint_count': 1}]}}
+            for reason in ('zdr-violation-by-account', 'model-ignored-by-guardrail', 'endpoint-policy-excluded')
+        ],
+        {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'},
+        {
+            'message': 'No endpoints found that can be served by your own provider keys. '
+            'This workspace is restricted to BYOK capacity.'
+        },
+    ],
+)
+def test_openrouter_route_unavailable_is_typed_account_state(byok_openrouter_key, provider_detail, caplog, monkeypatch):
+    from utils.llm import byok_errors
+
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
+    error = _openrouter_error({'error': provider_detail}, status_code=404)
+    assert byok_errors.classify_byok_llm_error(error) == 'route_unavailable'
+    byok_errors.handle_llm_error(error, 'openrouter', feature='conv_structure')
+    mapped = conversation_processing_http_exception(error)
+
+    assert mapped.status_code == 429
+    assert mapped.detail == BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL
+    assert is_byok_account_state_http_exception(mapped)
+    assert byok_failure_class_of(mapped) == 'byok_route_unavailable'
+    assert [(record.levelno, record.exc_info) for record in caplog.records] == [(logging.WARNING, None)] * 2
+    assert 'failure_class=byok_route_unavailable provider=openrouter route=conversation_processing' in caplog.text
+    assert 'uid=' not in caplog.text
+
+
+def test_route_unavailable_requires_a_validated_openrouter_key():
+    error = _openrouter_error(
+        {'error': {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'}}, status_code=404
+    )
+    assert conversation_processing_http_exception(error).status_code == 500
+
+
+def test_unrelated_404s_keep_the_generic_500(byok_openrouter_key):
+    missing_model = _openrouter_error({'error': {'message': 'Model not found'}}, status_code=404)
+    other_provider = _gemini_error(
+        {'error': {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'}}, status_code=404
+    )
+    for error in (missing_model, other_provider):
+        assert conversation_processing_http_exception(error).status_code == 500
+
+
+def test_route_unavailable_switch_restores_existing_classification(byok_openrouter_key, monkeypatch):
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '0')
+    error = _openrouter_error(
+        {'error': {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'}}, status_code=404
+    )
+    mapped = conversation_processing_http_exception(error)
+    assert mapped.status_code == 429
+    assert mapped.detail == BYOK_INVALID_KEY_ERROR_DETAIL
+    route_detail = {'metadata': {'ineligibility_reasons': [{'reason': 'endpoint-policy-excluded'}]}}
+    new_only = conversation_processing_http_exception(_openrouter_error({'error': route_detail}, status_code=404))
+    assert new_only.status_code == 500
+    assert new_only.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
+    assert conversation_processing_http_exception(_openrouter_error(_OPENROUTER_CREDIT_BODY)).status_code == 429
+
+
 def test_other_provider_bad_requests_keep_the_generic_500(byok_anthropic_key):
     # Any other 400 (here: an invalid request) is not account state the user can
     # fix by topping up, so it keeps the privacy-safe generic response.
@@ -648,28 +712,31 @@ _OPENROUTER_IN_FLIGHT_BUDGET_402_BODY = {
 
 
 @pytest.mark.parametrize(
-    "body",
+    "body, expected_detail",
     [
-        _OPENROUTER_BYOK_WORKSPACE_404_BODY,
-        _OPENROUTER_GUARDRAIL_404_BODY,
-        _OPENROUTER_ZDR_404_BODY,
-        _OPENROUTER_DATA_POLICY_404_BODY,
+        (_OPENROUTER_BYOK_WORKSPACE_404_BODY, BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL),
+        (_OPENROUTER_GUARDRAIL_404_BODY, BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL),
+        (_OPENROUTER_ZDR_404_BODY, BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL),
+        (_OPENROUTER_DATA_POLICY_404_BODY, BYOK_INVALID_KEY_ERROR_DETAIL),
     ],
     ids=["byok_workspace_only", "guardrail_blocked", "zdr_account_settings", "data_policy"],
 )
-def test_openrouter_account_restriction_404_maps_to_typed_invalid_key(byok_openrouter_key, caplog, body):
+def test_openrouter_account_restriction_404_maps_to_typed_429(
+    byok_openrouter_key, caplog, body, expected_detail, monkeypatch
+):
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
     caplog.set_level(logging.WARNING, logger="utils.llm.gateway_error_contract")
     error = _openrouter_error(body, status_code=404)
 
-    assert classify_byok_provider_failure(error) == ("byok_invalid_key", "openrouter")
+    assert classify_byok_provider_failure(error) == (expected_detail["code"], "openrouter")
     mapped = conversation_processing_http_exception(error)
 
     assert mapped.status_code == 429
-    assert mapped.detail == BYOK_INVALID_KEY_ERROR_DETAIL
+    assert mapped.detail == expected_detail
     assert "openrouter.ai" not in str(mapped.detail["message"])
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "byok=true" in r.getMessage()]
     assert len(warnings) == 1
-    assert "failure_class=byok_invalid_key" in warnings[0].getMessage()
+    assert f'failure_class={expected_detail["code"]}' in warnings[0].getMessage()
     assert "provider=openrouter" in warnings[0].getMessage()
     assert warnings[0].exc_info is None
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
@@ -715,7 +782,8 @@ def test_openrouter_account_restrictions_stay_loud_500_on_server_paid_key(caplog
     assert not [r for r in caplog.records if r.levelno == logging.WARNING and "byok=true" in r.getMessage()]
 
 
-def test_openrouter_metadata_only_classifies_without_message_markers(byok_openrouter_key):
+def test_openrouter_metadata_only_classifies_without_message_markers(byok_openrouter_key, monkeypatch):
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
     step_only = _openrouter_error(
         {
             "error": {
@@ -741,7 +809,7 @@ def test_openrouter_metadata_only_classifies_without_message_markers(byok_openro
         status_code=403,
     )
     assert classify_byok_provider_failure(step_only) == ("byok_invalid_key", "openrouter")
-    assert classify_byok_provider_failure(reason_only) == ("byok_invalid_key", "openrouter")
+    assert classify_byok_provider_failure(reason_only) == ("byok_route_unavailable", "openrouter")
     assert classify_byok_provider_failure(key_limit_only) == ("byok_quota", "openrouter")
 
 

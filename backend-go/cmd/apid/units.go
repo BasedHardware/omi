@@ -25,9 +25,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/stagedtaskstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/workstreamstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
@@ -166,6 +168,9 @@ func (b *batch) conversations() (apix.Unit, error) {
 		b.conversationReads = m
 	}
 	list := b.conversationList
+	if b.flags != nil {
+		list.ExperimentEnabled = syncreceipts.Gate{Snapshot: b.flags.Snapshot}.Enabled
+	}
 	list.Redis = homemode.RedisExists(b.redis)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
 		WithList(list, clock.System{}, b.conversationReads)
@@ -184,7 +189,8 @@ func (b *batch) taskPresence() (apix.Unit, error) {
 
 func (b *batch) folders() (apix.Unit, error) {
 	s := folderstore.New(b.docs, newID)
-	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: conversationviews.New(b.docs, crypt.New(b.secret)), Clock: clock.System{}}), nil
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.conversationList, clock.System{}, nil)
+	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: clock.System{}}), nil
 }
 
 func (b *batch) itemStore() *actionitemstore.Store {
@@ -215,6 +221,17 @@ func (b *batch) tasks() (apix.Unit, error) {
 		return apix.Unit{}, err
 	}
 	return stagedtasks.WithResolution(u, s)
+}
+
+func (b *batch) userMigration() (apix.Unit, error) {
+	if b.docs == nil {
+		return userstail.MigrationUnit(nil), nil
+	}
+	if err := crypt.Check(b.secret); err != nil {
+		return apix.Unit{}, err
+	}
+	store := userstailstore.Store{Docs: b.docs, Codec: crypt.New(b.secret)}
+	return userstail.MigrationUnit(userstailstore.BatchMigration{Store: store}), nil
 }
 
 func (b *batch) userAudio() (apix.Unit, error) {

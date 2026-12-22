@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -70,7 +71,34 @@ func TestMetricsScrapeCountsJobsWithNoHandler(t *testing.T) {
 
 	workers.Stop()
 	h.Store.Close()
+	// With nothing else registered, a failed query leaves no metric to serve.
 	assertStatus(t, mux, http.MethodGet, "/metrics", http.StatusInternalServerError)
+}
+
+func TestMetricsScrapeServesCustodyCountersWhenDatabaseTimesOut(t *testing.T) {
+	t.Parallel()
+	registry := prometheus.NewRegistry()
+	custody := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_custody_failures_total",
+		Help: "External Go Batch custody failures observed by workerd."}, []string{"reason"})
+	custody.WithLabelValues("epoch_sealed").Inc()
+	stranded := strandedCollector{
+		count:  prometheus.NewDesc("omi_queue_stranded_jobs", "Due jobs this replica cannot claim.", nil, nil),
+		oldest: prometheus.NewDesc("omi_queue_stranded_oldest_due_seconds", "Oldest stranded job age.", nil, nil),
+		read: func(ctx context.Context) (int64, float64, error) {
+			<-ctx.Done() // the database never answers within the probe deadline
+			return 0, 0, ctx.Err()
+		},
+	}
+	registry.MustRegister(custody, stranded, newCustodyCollector(nil, nil))
+	body := scrape(t, metricsHandler(registry))
+	if !strings.Contains(body, `omi_go_batch_custody_failures_total{reason="epoch_sealed"} 1`) {
+		t.Fatalf("custody counter missing after a database timeout:\n%s", body)
+	}
+	for _, absent := range []string{"omi_queue_stranded_jobs ", "omi_go_batch_paid_unprocessed_owners_over_24h "} {
+		if strings.Contains(body, absent) {
+			t.Fatalf("served %q without a successful read", absent)
+		}
+	}
 }
 
 func assertGauge(t *testing.T, handler http.Handler, want string) {

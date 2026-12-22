@@ -7,12 +7,20 @@ import "encoding/base64"
 // and tag under the user's key. Unlike Open, an empty envelope is unreadable, because Python
 // cannot open one either. Every failure is ErrUnreadable and carries no detail.
 func (c Codec) OpenAAD(uid, envelope string, aad []byte) ([]byte, error) {
+	raw, err := base64.StdEncoding.Strict().DecodeString(envelope)
+	if err != nil {
+		return nil, ErrUnreadable
+	}
+	return c.OpenBinaryAAD(uid, raw, aad)
+}
+
+// OpenBinaryAAD verifies a raw nonce, ciphertext and tag bound to the given context.
+func (c Codec) OpenBinaryAAD(uid string, raw, aad []byte) ([]byte, error) {
 	aead, err := c.aead(uid)
 	if err != nil {
 		return nil, ErrUnreadable
 	}
-	raw, err := base64.StdEncoding.Strict().DecodeString(envelope)
-	if err != nil || len(raw) < aead.NonceSize()+aead.Overhead() {
+	if len(raw) < aead.NonceSize()+aead.Overhead() {
 		return nil, ErrUnreadable
 	}
 	plaintext, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], aad)

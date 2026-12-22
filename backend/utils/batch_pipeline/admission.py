@@ -17,6 +17,7 @@ from config.sync_telemetry import bounded_exception_class
 from config.batch_pipeline import allowance_hold_retry_seconds, batched_recheck_enabled
 from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
@@ -116,7 +117,7 @@ def _read_batch(tx, leases, current):
     prefetch = getattr(tx, '_prefetch', None)
     if prefetch:
         prefetch('jobs', [lease['segment_id'] for lease in leases])
-    checked, ready, blocked = {}, [], []
+    checked, ready, blocked = {}, [], {}
     for lease in leases:
         job = tx.get('jobs', lease['segment_id'])
         if not owns_lease(job, lease['token'], current):
@@ -130,7 +131,12 @@ def _read_batch(tx, leases, current):
             else:
                 checked[identity] = True
         if not checked[identity]:
-            blocked.append(lease['segment_id'])
+            blocked[lease['segment_id']] = 'privacy_blocked'
+            continue
+        try:
+            check_record_retention(tx, job)
+        except RetainedCapture:
+            blocked[lease['segment_id']] = 'retained_without_transcription'
             continue
         binding = job.get('projection_binding') or {}
         ready.append((lease, job, binding, legacy_period(job), stamped_period(job)))
@@ -144,8 +150,20 @@ def _read_batch(tx, leases, current):
     return groups, blocked
 
 
-async def authorize(store, leases: list[dict], *, now: float | None = None, budget: str | float | None = None) -> dict:
+async def authorize(
+    store,
+    leases: list[dict],
+    *,
+    now: float | None = None,
+    budget: str | float | None = None,
+    vocabularies=None,
+) -> dict:
     """Return completed decisions within the call's deadline; unfinished work never gets an allow.
+
+    ``vocabularies`` (an ``admission_vocabulary.VocabularyCache``, only when the worker
+    asked for them) adds ``vocabularies: {owner_id: {hash, phrases}}`` for owners with
+    an allowed lease. Loads start beside policy and are awaited only after every
+    decision is final, briefly and never past the deadline; a miss omits the owner.
 
     Keep each owner's leases serial: fresh funding/fair-use is check-then-act,
     not an atomic reservation. Only disjoint owners may overlap.
@@ -157,6 +175,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
     deadline = time.monotonic() + deadline_seconds(budget)
     allowed, retries, held_reason = [], {lease['segment_id']: 30 for lease in leases}, {}
     observations = []
+    owner_of: dict[str, str] = {}
 
     async def stage(name, fn, *args, **kwargs):
         # Check in the executor too: a queued call must not start after expiry.
@@ -328,6 +347,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 latest = tx.get('jobs', segment)
                 if not owns_lease(latest, token, time.time() if now is None else current):
                     return False
+                check_record_retention(tx, latest)
                 latest['compute_admission_token'] = token
                 latest['compute_decision'] = {'reason': allow_reason, 'outcome': 'allowed', 'at': current}
                 if not idle and legacy is not None and stamped_period(latest) is None:
@@ -361,6 +381,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     return False
                 if not already_sealed(latest) or _privacy_identity(latest) != _privacy_identity(job):
                     return False
+                check_record_retention(tx, latest)
                 identity = _privacy_identity(latest)
                 if checked is None:
                     tx.check_privacy(*identity)
@@ -390,6 +411,8 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 return
             approved = await snapshot_stage(recheck) if already_sealed(job) else await stage('seal', store.run, seal)
             settle(segment, approved, idle, observed)
+        except RetainedCapture:
+            held_reason[segment] = 'retained_without_transcription'
         except BatchPrivacyBlocked:
             retries[segment] = 30
             held_reason[segment] = 'privacy_blocked'
@@ -425,8 +448,12 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 bounded_exception_class(error),
             )
             return
-        for segment in blocked:
-            held_reason[segment] = 'privacy_blocked'
+        held_reason.update(blocked)
+        if vocabularies is not None:
+            for owner_id, rows in groups.items():
+                for row in rows:
+                    owner_of[row[0]['segment_id']] = owner_id
+            vocabularies.prefetch(groups)
         await asyncio.gather(*(evaluate_owner(rows) for rows in groups.values()))
 
     async def recheck_pending(entries):
@@ -439,9 +466,11 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             outcome = {}
             for segment, recheck, _, _ in entries:
                 try:
-                    outcome[segment] = recheck(tx, checked)
+                    outcome[segment] = recheck(tx, checked), None
+                except RetainedCapture:
+                    outcome[segment] = False, 'retained_without_transcription'
                 except BatchPrivacyBlocked:
-                    outcome[segment] = None
+                    outcome[segment] = False, 'privacy_blocked'
             return outcome
 
         try:
@@ -456,11 +485,10 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             )
             return
         for segment, _, idle, observed in entries:
-            if outcome.get(segment, False) is None:
-                retries[segment] = 30
-                held_reason[segment] = 'privacy_blocked'
-            else:
-                settle(segment, outcome.get(segment, False), idle, observed)
+            approved, reason = outcome[segment]
+            if reason:
+                held_reason[segment] = reason
+            settle(segment, approved, idle, observed)
 
     # Workers send four. Bound older callers too, and leave stores without
     # snapshot support on their original read -> policy -> seal sequence.
@@ -485,4 +513,9 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
         await asyncio.gather(*(observe(*row) for row in observations[start : start + _ADMISSION_WIDTH]))
     order = {lease['segment_id']: index for index, lease in enumerate(leases)}
     allowed.sort(key=order.__getitem__)
-    return {'allowed': allowed, 'retry_after': retries, 'held_reason': held_reason}
+    result = {'allowed': allowed, 'retry_after': retries, 'held_reason': held_reason}
+    if vocabularies is not None and allowed:
+        owners = [owner_of[segment] for segment in allowed if segment in owner_of]
+        # Always present on opt-in, even empty: its absence tells the worker the server cannot send any.
+        result['vocabularies'] = await vocabularies.lookup(owners, budget=deadline - time.monotonic())
+    return result

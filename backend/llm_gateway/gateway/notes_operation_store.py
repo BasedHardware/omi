@@ -10,7 +10,12 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.api_core.exceptions import AlreadyExists
 from google.cloud import firestore
 
-from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, user_day_update
+from database.llm_gateway_accounting import (
+    ATTEMPTS_COLLECTION,
+    USER_DAYS_COLLECTION,
+    record_selfheal_pilot_cost,
+    user_day_update,
+)
 from database.llm_usage import build_llm_usage_update, canonical_usage_plan_id
 from database.usage_units import gateway_shadow
 from llm_gateway.gateway.accounting import AccountingEvent
@@ -184,6 +189,9 @@ class NotesOperationStore(Store):
             return bool(daily_usage)
 
         projected_daily_usage = settle(self.client.transaction())
+        if event.get('selfheal_pilot_id'):
+            # The claim ID replaces attempt_id in the receipt. Settle the original hold.
+            record_selfheal_pilot_cost(self.client, event)
         if response is not None and update['state'] != 'committed':
             raise IdempotencyError(409, 'idempotency_indeterminate')
         self.gateway_daily_usage = projected_daily_usage

@@ -27,7 +27,12 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 # disables /etc/apt/sources.list.d.
 _APT_ACQUIRE_BOUNDS = '-o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
 _REDIS_APT_CONFIG = '-c "$RUNNER_TEMP/redis-apt.conf"'
-_REDIS_APT_UPDATE = f'sudo apt-get {_REDIS_APT_CONFIG} {_APT_ACQUIRE_BOUNDS} update'
+# Each attempt is sliced (`timeout`) below the step ceiling: a slow but
+# progressing index fetch must resume on the next attempt instead of the step
+# clock killing it (FC-wall-clock-kill-of-progressing-install).
+_REDIS_APT_UPDATE = (
+    f'sudo timeout --kill-after=5s "${{slice}}s" apt-get {_REDIS_APT_CONFIG} {_APT_ACQUIRE_BOUNDS} update'
+)
 _REDIS_APT_INSTALL = (
     f'sudo env DEBIAN_FRONTEND=noninteractive apt-get {_REDIS_APT_CONFIG} '
     f'{_APT_ACQUIRE_BOUNDS} install --yes redis-server'

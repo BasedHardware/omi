@@ -222,9 +222,95 @@ def test_the_backend_read_keeps_only_drift_names_and_secret_references(monkeypat
                                  'valueFrom': {'secretKeyRef': {'name': 'c', 'key': '1'}}},
                                 {'name': 'BUCKET_OBJECT_LAKE'}]
     assert all('--project' in a and 'us-central1' in a for a in calls)
+    assert 'backend' in calls[0]
+    assert wave_observe.backend_service(wave_plan.wave('2A')) == 'backend'
+    for name in ('mcp-hosted', 'mcp-read-post'):
+        assert wave_observe.backend_service(wave_plan.wave(name)) == 'backend-integration'
+    for name in ('sync-upload', 'user-migration'):
+        calls.clear()
+        wave_observe.backend_env(names, service_name=wave_observe.backend_service(wave_plan.wave(name)))
+        assert 'backend-sync' in calls[0]
     # Panel F2 (#28730): a secretRefs name set as a plain value keeps its name, never its value.
     plain = {'spec': {'containers': [{'env': [{'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT', 'value': 'leak'}]}]}}
     assert wave_observe.drift_entries(plain, names, ('CONVERSATIONS_V3_LIVE_RECAP_COHORT',)) == [
         {'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT'}]
+    plain['spec']['containers'][0]['env'][0]['name'] = 'SYNC_CONTENT_ID_SECRET'
+    assert wave_observe.drift_entries(plain, ['SYNC_CONTENT_ID_SECRET']) == [{'name': 'SYNC_CONTENT_ID_SECRET'}]
     with pytest.raises(ValueError, match='positive traffic'):
         wave_observe.serving_revisions({'status': {'traffic': [{'revisionName': 'r', 'percent': 0}]}})
+
+
+def test_status_poll_sample_includes_short_hex_but_excludes_legacy_and_head():
+    path = '/v2/sync-local-files/bp_go_' + 'ab' * 32
+    obs = observe('status-poll', [
+        entry('GET', 200, path + '?surface_open=true'), entry('GET', 200, path, BACKEND),
+        entry('GET', 404, path[:-1], BACKEND), entry('GET', 200, path.replace('bp_go_', 'bp_'), BACKEND),
+        entry('HEAD', 200, path, BACKEND), entry('HEAD', 200, path),
+    ])
+    assert obs['canary']['requests'] == 1 and obs['incumbent']['requests'] == 2
+    assert obs['canary']['non_get']['requests'] == 1
+    assert '/v2/sync-local-files/bp_go_[a-f0-9]+' in wave_observe.log_filter(wave_plan.wave('status-poll'), 'a', 'b')
+
+
+def test_detail_and_poll_cannot_count_each_others_requests():
+    rows = [entry('GET', 200, '/v1/conversations/id?status_poll=1'),
+            entry('GET', 500, '/v1/conversations/id?source=omi'),
+            entry('GET', 200, '/v1/conversations/id?status_poll=', BACKEND),
+            entry('GET', 200, '/v1/conversations/live', BACKEND),
+            entry('GET', 200, '/v1/conversations/id?translation_cursor=', BACKEND)]
+    for name, failures in [('P2', 0), ('D1', 1)]:
+        obs = observe(name, rows)
+        assert obs['canary']['requests'] == 1 and obs['canary']['status_5xx'] == failures
+        assert obs['incumbent']['requests'] == 0
+
+
+def test_migration_compares_against_sync_only():
+    path = '/v1/users/migration/batch-requests'
+    obs = observe('user-migration', [
+        entry('POST', 200, path), entry('POST', 200, path, 'custom-domains-api-omi-me-backend-sync-49a4-be'),
+        entry('POST', 500, path, BACKEND),
+    ])
+    assert obs['incumbent']['requests'] == 1 and obs['incumbent']['status_5xx'] == 0
+    assert obs['other_backends'] == {BACKEND: 1}
+
+
+def test_short_window_is_refused_before_collection(monkeypatch, capsys):
+    monkeypatch.setattr(wave_observe, '_entries', lambda *_: pytest.fail('unexpected collection'))
+    assert wave_observe.main(['--wave', 'D1', '--weight', '10', '--start', '2026-12-15T00:00:00Z',
+                              '--end', '2026-12-15T00:00:59.999Z']) == 2
+    out = capsys.readouterr()
+    assert not out.out and 'at least 1 full minute' in out.err
+    with pytest.raises(ValueError, match='1 full minute'):
+        wave_observe.refusal_queries('c', 0)
+    assert '[1m:1m]' in wave_observe.refusal_queries('c', 1)[0]
+
+
+def test_failed_prom_query_keeps_auth_out_of_argv_and_errors(monkeypatch, capsys):
+    token = 'ya29.synthetic'
+    header = f'Authorization: Bearer {token}'
+    monkeypatch.setattr(wave_observe, '_run', lambda argv: token)
+
+    def fail_curl(argv, **kwargs):
+        assert argv[0] == 'curl' and argv[argv.index('-H') + 1] == '@-'
+        assert token not in str(argv) and 'Authorization' not in str(argv)
+        assert kwargs['input'] == header + '\n' and kwargs['capture_output']
+        raise subprocess.CalledProcessError(56, argv, stderr=header)
+
+    monkeypatch.setattr(subprocess, 'run', fail_curl)
+    monkeypatch.setattr(wave_observe, '_entries', lambda *_: wave_observe._prom('up', 'now'))
+    assert wave_observe.main(['--wave', 'D1', '--weight', '10', '--start', '2026-12-15T00:00:00Z',
+                              '--end', '2026-12-15T00:01:00Z']) == 2
+    out = capsys.readouterr()
+    assert not out.out and out.err == 'error: collector command exited 56\n'
+
+
+@pytest.mark.parametrize('detail', ['Authorization: Bearer synthetic', 'ya29.synthetic'])
+def test_observer_redacts_exception_details(monkeypatch, capsys, detail):
+    def fail(*_):
+        raise RuntimeError(detail)
+
+    monkeypatch.setattr(wave_observe, '_entries', fail)
+    assert wave_observe.main(['--wave', 'D1', '--weight', '10', '--start', '2026-12-15T00:00:00Z',
+                              '--end', '2026-12-15T00:01:00Z']) == 2
+    out = capsys.readouterr()
+    assert not out.out and out.err == 'error: collector error (details redacted)\n'

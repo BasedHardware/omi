@@ -7,17 +7,27 @@ import 'package:ffi/ffi.dart';
 /// POSIX fcntl locks used by dart:io belong to the process. Foreground and
 /// headless Flutter engines share a process, so use flock on separately opened
 /// descriptions. The spawning isolate owns the handle until the worker exits,
-/// including a kill in the middle of an asynchronous write.
+/// including a kill in the middle of an asynchronous write. The worker locks
+/// through a descriptor of its own, which the spawning isolate takes with
+/// [dupFd] before the spawn and the worker [adopt]s: once the spawning isolate
+/// exits, its handle is closed by garbage collection, maybe while the worker
+/// still writes, and its number can then name any file opened next.
 class WalIndexLockHandle implements Finalizable {
   WalIndexLockHandle._(this._stream, this.fd) {
     _finalizer.attach(this, _stream, detach: this);
   }
   final Pointer<Void> _stream;
   final int fd;
+  bool _closed = false;
   static final _lib = DynamicLibrary.process();
   static final _open = _lib.lookupFunction<Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>),
       Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>)>('fopen');
   static final _fileno = _lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('fileno');
+  static final _dup = _lib.lookupFunction<Int32 Function(Int32), int Function(int)>('dup');
+  static final _fdopen =
+      _lib.lookupFunction<Pointer<Void> Function(Int32, Pointer<Utf8>), Pointer<Void> Function(int, Pointer<Utf8>)>(
+          'fdopen');
+  static final _closeFd = _lib.lookupFunction<Int32 Function(Int32), int Function(int)>('close');
   // fclose's integer return value is discarded by the native finalizer.
   static final _finalizer =
       NativeFinalizer(_lib.lookup<NativeFunction<Int32 Function(Pointer<Void>)>>('fclose').cast());
@@ -33,8 +43,37 @@ class WalIndexLockHandle implements Finalizable {
     });
   }
 
+  /// A second descriptor on [fd]'s open file description, so it shares that
+  /// description's lock. Null for null. Take it while the handle that owns
+  /// [fd] is still held. The caller owns the result until it is [adopt]ed.
+  static int? dupFd(int? fd) {
+    if (fd == null) return null;
+    final copy = _dup(fd);
+    if (copy < 0) throw const FileSystemException('duplicating WAL writer lock');
+    return copy;
+  }
+
+  static void closeFd(int fd) => _closeFd(fd);
+
+  /// The handle that owns [fd] from now on; [fd] is closed here if that fails.
+  /// Null for null.
+  static WalIndexLockHandle? adopt(int? fd) {
+    if (fd == null) return null;
+    final stream = using((arena) => _fdopen(fd, 'a+'.toNativeUtf8(allocator: arena)));
+    if (stream == nullptr) {
+      _closeFd(fd);
+      throw const FileSystemException('adopting WAL writer lock');
+    }
+    return WalIndexLockHandle._(stream, fd);
+  }
+
+  /// Also releases a lock taken through a duplicate, by a worker that was
+  /// killed while it held it. Later calls do nothing.
   void close() {
+    if (_closed) return;
+    _closed = true;
     _finalizer.detach(this);
+    _flock(fd, 8);
     _close(_stream);
   }
 }

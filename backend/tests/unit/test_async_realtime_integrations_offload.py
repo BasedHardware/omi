@@ -53,6 +53,7 @@ _utils_stubs = [
     "utils.conversations",
     "utils.conversations.factory",
     "utils.conversations.render",
+    "utils.conversations.search",
     "utils.llm",
     "utils.llm.clients",
     "utils.llm.proactive_notification",
@@ -201,6 +202,7 @@ sys.modules["utils.apps"].get_available_apps = MagicMock(return_value=[])
 sys.modules["utils.notifications"].send_notification = MagicMock()
 sys.modules["utils.notifications"].send_notification_async = AsyncMock()
 sys.modules["utils.conversations.factory"].deserialize_conversations = MagicMock(return_value=[])
+sys.modules["utils.conversations.search"].keyword_search_conversation_ids = MagicMock(return_value=[])
 sys.modules["utils.conversations.render"].conversations_to_string = MagicMock(return_value="")
 sys.modules["utils.conversations.render"].conversation_to_dict = MagicMock(return_value={})
 
@@ -224,10 +226,6 @@ sys.modules["utils.log_sanitizer"].sanitize_pii = MagicMock(side_effect=lambda x
 
 # Stub proactive_notification named imports
 _proactive_mod = sys.modules["utils.llm.proactive_notification"]
-_proactive_mod.evaluate_relevance = MagicMock(return_value=0.0)
-_proactive_mod.generate_notification = MagicMock(return_value="")
-_proactive_mod.validate_notification = MagicMock(return_value=False)
-_proactive_mod.FREQUENCY_TO_BASE_THRESHOLD = {1: 0.5, 2: 0.4, 3: 0.3}
 _proactive_mod.MAX_DAILY_NOTIFICATIONS = 10
 
 # Stub the current-date helper imported by utils.app_integrations. Keeping it

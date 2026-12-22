@@ -437,8 +437,8 @@ void main() {
     final sync = _Sync([hold])..failed = hold;
     _Disk.of([hold]);
     await _pump(tester, const SyncPage(), sync);
-    // The row label (two lines); the filter chip says Failed too.
-    expect(find.byWidgetPredicate((w) => w is Text && w.data == 'Failed' && w.maxLines == 2), findsOneWidget);
+    // The row label (12 pt, wraps in full); the filter chip says Failed too.
+    expect(find.byWidgetPredicate((w) => w is Text && w.data == 'Failed' && w.style?.fontSize == 12), findsOneWidget);
     expect(find.text(saved), findsNothing);
     expect(tester.takeException(), isNull);
   });

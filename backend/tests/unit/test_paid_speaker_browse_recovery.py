@@ -67,14 +67,19 @@ def scenario(monkeypatch, request):
     monkeypatch.setattr(recovery, 'external_write_fence', _context)
     monkeypatch.setattr(recovery.redis_db, 'set_credits_invalidation_signal', signal)
     monkeypatch.setattr(recovery.conversations_db, 'update_conversation', write)
-    monkeypatch.setattr(routes.users_db, 'get_person', lambda uid, pid: {'id': pid} if uid == UID else None)
     monkeypatch.setattr(routes.conversations_db, 'get_conversation', lambda uid, cid, **kw: deepcopy(rows.get(cid)))
-    budget = SimpleNamespace(truncated=False, observe=MagicMock())
-    monkeypatch.setattr(routes.conversation_scan_db, 'conversation_scan_budget', lambda *a, **kw: budget)
+    request_budget = SimpleNamespace(remaining_seconds=5.75, truncated=False, observe=MagicMock())
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: request_budget)
+
+    def get_person(uid, pid, *, budget):
+        assert budget is request_budget
+        return {'id': pid} if uid == UID else None
+
+    monkeypatch.setattr(routes.users_db, 'get_person', get_person)
 
     def scan(uid, **kwargs):
         assert uid == UID
-        assert kwargs['budget'] is budget
+        assert kwargs['budget'] is request_budget
         return iter(deepcopy(list(rows.values())))
 
     monkeypatch.setattr(routes.conversation_scan_db, 'speaker_browse_scan', scan)
@@ -90,7 +95,7 @@ def scenario(monkeypatch, request):
         write=write,
         persist=persist,
         signal=signal,
-        budget=budget,
+        budget=request_budget,
     )
 
 
@@ -218,7 +223,7 @@ def test_truncated_scan_header_is_preserved(scenario):
 
 
 def test_missing_named_person_is_still_404_before_any_recovery(scenario, monkeypatch):
-    monkeypatch.setattr(routes.users_db, 'get_person', lambda *args: None)
+    monkeypatch.setattr(routes.users_db, 'get_person', lambda uid, pid, *, budget: None)
     with TestClient(scenario.app) as client:
         response = client.post('/v1/conversations/search', json={'query': '', 'speaker_id': 'missing-person'})
     assert response.status_code == 404

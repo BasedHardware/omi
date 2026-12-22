@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,15 @@ import (
 // and say whether the check reads it literally or by truthiness. One
 // deliberate difference: Python's == treats True as 1, so a boolean revision
 // can match an integer one there; here a revision matches only an integer.
+
+// ErrRetained refuses processing without treating the recording as deleted.
+var ErrRetained = errors.New("session: retained without transcription")
+
+// RetainedCapture mirrors Python capture_retention.RETAINED_AT, including null.
+func RetainedCapture(fields map[string]any) bool {
+	_, present := fields["retained_without_transcription_at"]
+	return present
+}
 
 // RecordLaneOwner is the record lane that owns a native recording's custody.
 const RecordLaneOwner = "batch_live_v1"
@@ -51,8 +61,9 @@ type FinishStamp struct {
 
 // RecordRow holds the fields of the recording conversation the Finish checks read.
 type RecordRow struct {
-	ID     string
-	Status string
+	Retained bool // retained_without_transcription_at exists, regardless of value
+	ID       string
+	Status   string
 	// Intent is v3_native_manual_stop: nil when falsy, an empty intent when not a map.
 	Intent               *FinishIntent
 	FinalizationJobID    string // finalization_job_id
@@ -258,7 +269,7 @@ const (
 // row whose barrier is closed, with record text projected and no notes yet.
 func SealBarrier(row RecordRow) Barrier {
 	switch {
-	case row.LaneOwner != RecordLaneOwner:
+	case row.Retained || row.LaneOwner != RecordLaneOwner:
 		return SealAbsent
 	case row.Status != "completed" || !row.AudioClosed || row.AudioPartial || row.UploadSessions || row.UploadFailed:
 		return SealRecordOpen
@@ -288,7 +299,7 @@ func NativeManualBinding(row RecordRow, recordingID string) (ManualBinding, bool
 	intent := row.Intent
 	upload, uploadOK := row.ReadyRevision.Positive()
 	finalization, finalizationOK := row.FinalizationRevision.Positive()
-	if recordingID == "" || strings.Contains(recordingID, "/") || intent == nil || row.FinishedAt.IsZero() ||
+	if row.Retained || recordingID == "" || strings.Contains(recordingID, "/") || intent == nil || row.FinishedAt.IsZero() ||
 		!sameTime(intent.FinishedAt, row.FinishedAt) || intent.JobID == "" || intent.JobID != row.FinalizationJobID ||
 		!finalizationOK || !intent.Revision.Is(finalization) || !uploadOK || !row.UploadRevision.Is(upload) ||
 		!finite(row.SealedAt) || row.SealedAt <= 0 || row.ReadyProof == nil || row.ReadyProof.Seal != row.SealedAt ||
@@ -345,7 +356,7 @@ func (p FinishPatch) Changed() bool { return p.ClearRequest || p.Promote }
 // window; it is called only for a silent recording that names one.
 func RequestedFinish(row RecordRow, recordingID string, silent bool, job FinishUnit, now time.Time,
 	window func(id string) (FinishWindow, error)) (FinishPatch, error) {
-	if row.Intent != nil || (row.FinishWindowID == "" && !row.FinishRecording) || !row.ManualEndRequested ||
+	if row.Retained || row.Intent != nil || (row.FinishWindowID == "" && !row.FinishRecording) || !row.ManualEndRequested ||
 		row.ManualEnd || row.AudioPartial || row.UploadFailed || row.Locked || row.ProtectionLevel == "private" ||
 		!requestedRevisionMatches(row, job) {
 		return FinishPatch{}, nil

@@ -24,6 +24,7 @@ if str(BACKEND_ROOT) not in sys.path:
 if str(ROOT / ".github" / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 
+from check_admin_deploy_scope_admission import LOCK_GROUP as ADMIN_LOCK_GROUP  # noqa: E402
 from scripts.firestore_workflow_policy import (  # noqa: E402
     has_direct_firestore_mutation,
     reconciliation_invocations,
@@ -51,9 +52,7 @@ LOCK_CONTRACTS = {
     "desktop_backend_auto_dev.yml": LockContract("desktop-backend-auto-dev"),
     "desktop_backend_prod.yml": LockContract("desktop-backend-prod"),
     "desktop_backend_recover_prod.yml": LockContract("desktop-backend-prod"),
-    "gcp_admin.yml": LockContract(
-        "deploy-cloud-run-omi-admin-dashboard-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
-    ),
+    "gcp_admin.yml": LockContract(ADMIN_LOCK_GROUP),
     "gcp_app.yml": LockContract(
         "deploy-cloud-run-omi-web-app-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
     ),
@@ -435,7 +434,7 @@ def validate_phase_aware_backend_promotion(name: str, text: str) -> list[str]:
         )
     ):
         errors.append(f"{name}: pre-promotion snapshot must use the canonical Cloud Run snapshot helper")
-    for service in ("backend", "backend-sync", "backend-sync-backfill", "backend-integration"):
+    for service in ("backend", "backend-sync", "backend-integration"):
         if f"--service {service}" not in snapshot_step:
             errors.append(f"{name}: pre-promotion snapshot must include {service}")
 
@@ -879,10 +878,11 @@ BUILD_ONLY_LANES = {
 BUILD_ONLY_OTHER_MODES = {
     "gcp_backend.yml": ("deploy", "workerd-install", "workerd-rollback",
                         "workerd-install-batchshadow", "workerd-rollback-batchshadow",
-                        "apid-install", "apid-rollback",
+                        "apid-install", "apid-rollback", "pushd-install", "pushd-rollback",
+                        "pushd-mirror", "pushd-mirror-stop", "pushd-serve", "pushd-python",
                         "repair-traffic-only", "operator-qualify-publish",
                         "recover-split", "probe-app-icon", "plan-pipeline-ledger-ttl",
-                        "enable-pipeline-ledger-ttl"),
+                        "enable-pipeline-ledger-ttl", "db-resize", "workerd-summary-cohort"),
 }
 
 
@@ -1439,7 +1439,6 @@ jobs:
           $DEPLOY_CONTROL_SCRIPTS/cloud_run_traffic_snapshot.py capture \\
             --service backend \\
             --service backend-sync \\
-            --service backend-sync-backfill \\
             --service backend-integration \\
             --output cloud-run-pre-promotion-traffic-snapshot.json
       - name: Shift Cloud Run traffic to validated revisions

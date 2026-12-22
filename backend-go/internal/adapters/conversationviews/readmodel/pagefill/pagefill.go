@@ -41,8 +41,10 @@ const (
 	branchBoth   = "both"
 )
 
-// scoutFields is _Scout.fields for sort_field created_at: sorted({created_at, recording, home_hidden, deleted}).
-func scoutFields() []string { return []string{"created_at", "deleted", "home_hidden", "recording"} }
+// scoutFields matches Python's sorted _Scout.fields for created_at.
+func scoutFields() []string {
+	return []string{"created_at", "deleted", "home_hidden", "home_hidden_reason", "pre_pairing_quarantined", "recording"}
+}
 
 // Scout is _Scout.hidden (database/conversations.py:1475): the stored flags alone hide a raw
 // recording (unless the route includes recordings), a home_hidden row (when the route hides
@@ -51,7 +53,7 @@ func scoutFields() []string { return []string{"created_at", "deleted", "home_hid
 // :1591-1600); the caller passes nil to Fill otherwise.
 func Scout(includeRecordings, hideHome bool) func(map[string]any) bool {
 	return func(f map[string]any) bool {
-		return truthy(f["recording"]) && !includeRecordings || hideHome && truthy(f["home_hidden"]) || truthy(f["deleted"])
+		return readmodel.Quarantined(f) || truthy(f["recording"]) && !includeRecordings || hideHome && truthy(f["home_hidden"]) || truthy(f["deleted"])
 	}
 }
 

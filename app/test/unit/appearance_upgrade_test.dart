@@ -220,13 +220,8 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('lastKnownAppVersion', '1.0.553+1000');
 
-      if (throwsOnWrite) {
-        // Sign-out currently propagates a failed restoration. Its pending
-        // appearance decision must already be safe before that write occurs.
-        await expectLater(clearPreferencesForSignOut(), throwsStateError);
-      } else {
-        await clearPreferencesForSignOut();
-      }
+      // Sign-out removes only what it does not keep: it never rewrites the kept decision.
+      await clearPreferencesForSignOut();
       expect(store.data['flutter.${SharedPreferencesUtil.appearanceDefaultMigrationKey}'], 'light');
       expect(store.data.containsKey('flutter.appearanceMode'), isFalse);
 

@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -59,6 +62,50 @@ class RetentionTests(unittest.TestCase):
                 retention.unreferenced_notes(notes, referenced),
                 ["2026-11-02-orphan.md", "2026-11-03-self.md"],
             )
+
+    def test_only_a_change_adding_an_unreferenced_note_over_the_cap_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _git(root, "init", "-q")
+            _git(root, "config", "user.email", "t@example.com")
+            _git(root, "config", "user.name", "t")
+            changes = root / retention.CHANGES_DIR
+            changes.mkdir(parents=True)
+            # The base is already over the cap.
+            for index in range(retention.MAX_UNREFERENCED_NOTES + 1):
+                (changes / f"2026-10-01-old-{index:03d}.md").write_text("# note\n", encoding="utf-8")
+            (root / "code.py").write_text("x = 1\n", encoding="utf-8")
+            _git(root, "add", "-A")
+            _git(root, "commit", "-q", "-m", "base")
+
+            def run(base: str = "HEAD~1") -> tuple[int, str]:
+                stderr = io.StringIO()
+                cwd = os.getcwd()
+                os.chdir(root)
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+                        code = retention.main(["--base", base])
+                finally:
+                    os.chdir(cwd)
+                return code, stderr.getvalue()
+
+            (root / "code.py").write_text("x = 2\n", encoding="utf-8")
+            _git(root, "commit", "-q", "-am", "no note")
+            self.assertEqual(run(), (0, ""))
+
+            (changes / "2026-12-01-referenced.md").write_text("# note\n", encoding="utf-8")
+            (root / "code.py").write_text("# see 2026-12-01-referenced.md\n", encoding="utf-8")
+            _git(root, "add", "-A")
+            _git(root, "commit", "-q", "-m", "referenced note")
+            self.assertEqual(run(), (0, ""))
+
+            (changes / "2026-12-02-new.md").write_text("# note\n", encoding="utf-8")
+            _git(root, "add", "-A")
+            _git(root, "commit", "-q", "-m", "unreferenced note")
+            code, stderr = run()
+            self.assertEqual(code, 1)
+            self.assertIn(f"git rm \\\n  {retention.CHANGES_DIR}/2026-10-01-old-000.md", stderr)
+            self.assertNotIn("2026-12-02-new.md", stderr)
 
     def test_missing_changes_dir_in_sparse_checkout_lists_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

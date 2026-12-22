@@ -77,8 +77,9 @@ func New(cfg Config, breakers *safehttp.Breakers, c clock.Clock) (*Client, error
 func (c *Client) Close() { c.http.Close() }
 
 // List reads every page of the release list, newest first, and keeps the releases whose tag
-// keep accepts. Any page that does not arrive as a list makes the whole refresh
-// rules.FetchFailed.
+// keep accepts. A page that does not arrive makes the refresh rules.FetchFailed, carrying what
+// the earlier pages kept; a page that arrives as JSON other than a list ends the list, as in
+// Python (utils/github_releases.py reads it as an empty page).
 //
 // CLEANUP-NOTE: live is apix.Call's Err method. Replace the parameter type with apix.Call
 // when internal/platform/apix is published, so the client satisfies the unit's port directly.
@@ -94,9 +95,15 @@ func (c *Client) List(ctx context.Context, live interface{ Err() error }, keep f
 			return rules.Refresh{Outcome: rules.FetchFailed, Cause: rules.CauseCancelled}
 		}
 		page, cause := c.page(ctx, pages+1)
+		if cause != rules.CauseNone && (live.Err() != nil || ctx.Err() != nil) {
+			// The request ended while the page was in flight: its own end, not GitHub's fault,
+			// and nothing it read is served (panel F1/F3, #28742).
+			c.breakers.Release(c.target)
+			return rules.Refresh{Outcome: rules.FetchFailed, Cause: rules.CauseCancelled}
+		}
 		if cause != rules.CauseNone {
 			c.breakers.Failure(c.target)
-			return rules.Refresh{Outcome: rules.FetchFailed, Cause: cause}
+			return rules.Refresh{Outcome: rules.FetchFailed, Raw: kept, Cause: cause}
 		}
 		pages++
 		for _, raw := range page {
@@ -118,19 +125,23 @@ func (c *Client) List(ctx context.Context, live interface{ Err() error }, keep f
 }
 
 func (c *Client) page(ctx context.Context, number int) ([]json.RawMessage, rules.FetchCause) {
-	var page []json.RawMessage
+	var body json.RawMessage
 	fault := c.http.Do(ctx, httpx.Request{
 		Method: "GET",
 		Path:   c.path + "?per_page=" + strconv.Itoa(pageSize) + "&page=" + strconv.Itoa(number),
-		Out:    &page,
+		Out:    &body,
 		Header: c.headers(),
 	})
 	if fault == nil {
+		var page []json.RawMessage
+		if json.Unmarshal(body, &page) != nil {
+			return nil, rules.CauseNone // JSON, but not a list: an empty page
+		}
 		return page, rules.CauseNone
 	}
 	switch fault.Kind {
 	case httpx.FaultDecode:
-		return nil, rules.CauseNotAList
+		return nil, rules.CauseNotJSON
 	case httpx.FaultStatus:
 		if fault.Status == 403 || fault.Status == 429 {
 			return nil, rules.CauseRateLimited

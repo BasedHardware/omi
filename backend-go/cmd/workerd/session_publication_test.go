@@ -36,7 +36,8 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := sessionprivacy.New(pool).Migrate(ctx); err != nil {
+	privacy := sessionprivacy.New(pool)
+	if err := privacy.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	db := docstoretest.Open(t)
@@ -123,7 +124,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		if err := finish(leases[1], "late"); err != nil {
 			return err
 		}
-		if err := s.Summarize(ctx, a, sid, now.Add(20*time.Minute), outbox); err != nil {
+		if err := s.Summarize(ctx, a, sessionstore.SummaryTarget{UID: uid, ID: sid, Revision: 1}, now.Add(20*time.Minute), outbox); err != nil {
 			return err
 		}
 		if ops["summary/write"] != 0 {
@@ -176,14 +177,14 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		t.Fatalf("capture order or offsets: %+v", transcript)
 	}
 	scope(func(a queue.Admitting) error {
-		if err := s.Summarize(ctx, a, sid, now.Add(9*time.Minute), outbox); err != nil {
+		if err := s.Summarize(ctx, a, sessionstore.SummaryTarget{UID: uid, ID: sid, Revision: 2}, now.Add(9*time.Minute), outbox); err != nil {
 			return err
 		}
 		if ops["summary/write"] != 0 {
 			t.Fatal("summary ran before ten minutes")
 		}
 		for range 2 {
-			if err := s.Summarize(ctx, a, sid, now.Add(11*time.Minute), outbox); err != nil {
+			if err := s.Summarize(ctx, a, sessionstore.SummaryTarget{UID: uid, ID: sid, Revision: 2}, now.Add(11*time.Minute), outbox); err != nil {
 				return err
 			}
 		}
@@ -228,6 +229,57 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	})
 	if db.Exists(t, "users/"+uid+"/conversations/"+sid) {
 		t.Fatal("conversation was recreated")
+	}
+
+	// A free owner's parked chunk opens no processing placeholder until it is released.
+	free := "session-free-plan"
+	if _, err := db.Raw.Collection("users").Doc(free).Set(ctx, map[string]any{"data_protection_level": "standard"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Plans = &sessionstore.PlanReader{Docs: db.Store, Clock: clock.Fixed{T: now}}
+	freeScope := func(fn func(queue.Admitting) error) {
+		t.Helper()
+		if err := q.Tenant(ctx, free, func(sc *queue.Scope) error { return fn(sc.Admitting()) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var held session.Chunk
+	freeScope(func(a queue.Admitting) error {
+		var err error
+		held, _, err = s.Admit(ctx, a, session.Chunk{UID: free, Key: session.Key(free, 200, sha256.Sum256([]byte("held"))),
+			State: session.Pending, Route: session.Soniox, CaptureStart: 200, CaptureEnd: 201,
+			Object: session.ObjectRef{URI: "gs://fixture/held", Generation: 7}})
+		return err
+	})
+	// Mirror the workerd loop: publish only what discovery offers.
+	publishDiscovered := func() {
+		t.Helper()
+		page, _, err := privacy.PublicationPage(ctx, time.Now(), sessionprivacy.PublicationCursor{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range page {
+			if row.UID == free {
+				freeScope(func(a queue.Admitting) error { return s.Publish(ctx, a, row.ID, now, writer) })
+			}
+		}
+	}
+	heldDoc := "users/" + free + "/conversations/" + held.SessionID
+	publishDiscovered()
+	if db.Exists(t, heldDoc) {
+		t.Fatal("parked chunk opened a processing placeholder")
+	}
+	freeScope(func(a queue.Admitting) error {
+		backlog, err := s.ProcessHeld(ctx, a, "release", sessionstore.AudioPlan{Plan: "basic", Now: now})
+		if err == nil && backlog.State != "processing" {
+			t.Fatalf("release state = %q", backlog.State)
+		}
+		return err
+	})
+	publishDiscovered()
+	released, releaseErr := db.Raw.Doc(heldDoc).Get(ctx)
+	if releaseErr != nil || released.Data()["status"] != "processing" {
+		t.Fatalf("released chunk placeholder: %v %v", releaseErr, released.Data())
 	}
 }
 

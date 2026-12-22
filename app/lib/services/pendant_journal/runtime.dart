@@ -15,6 +15,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/logger.dart';
 
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'leaf.dart';
 import 'store.dart';
 import 'transport.dart';
@@ -33,6 +34,7 @@ class PendantJournal {
   Timer? _wake;
   Timer? _renewal;
   Future<void>? _sending;
+  final _replay = JournalReplay();
   bool Function()? _allowed;
   bool Function()? _eligible;
   bool Function()? _stream;
@@ -181,7 +183,8 @@ class PendantJournal {
         eligible();
     try {
       final store = await _open();
-      if (!current() || !store.hasWriterCapacity) return;
+      if (!current()) return;
+      // A full journal still owns pending audio. Only start() needs writer capacity.
       // Offer is read-only. Probe the actual data path while legacy capture
       // continues. These synthetic bytes are never put or claimed as audio.
       final probe = [
@@ -202,7 +205,7 @@ class PendantJournal {
       // ranges even when this login currently has no new source to write.
       // The Omi Opus BLE path sends audio only at ATT MTU >= 100.
       // ATT notification and Omi fragment headers consume three bytes each.
-      _source = store.start(key, fragmentFloor: 100 - 3 - 3);
+      if (store.hasWriterCapacity) _source = store.start(key, fragmentFloor: 100 - 3 - 3);
       _awaitingFrameStart = true;
     } catch (_) {
       Logger.debug('Pendant journal writer unavailable');
@@ -231,6 +234,7 @@ class PendantJournal {
       Logger.debug('Pendant journal storage unavailable');
       return false;
     }
+    if (fragment == 0) CaptureIntervals.active?.journaledFrame(_key!.owner);
     _awaitingFrameStart = false;
     return true;
   }
@@ -326,9 +330,13 @@ class PendantJournal {
         store.endStored(key.owner, end, reply);
       }
       for (var i = 0; i < 8 && current(); i++) {
-        final leaves = store.nextPage(key.owner, key.generation, live: _stream?.call() == true || _source == null);
-        if (leaves.isEmpty) break;
-        if (!await sendJournalPage(store, leaves, send: adapter.call, authorized: current, socket: preferSocket)) break;
+        if (!await _replay.sendNext(store, key.owner, key.generation,
+            live: _stream?.call() == true || _source == null,
+            send: adapter.call,
+            authorized: current,
+            socket: preferSocket)) {
+          break;
+        }
       }
     } catch (error) {
       if (!current()) return;
@@ -344,6 +352,8 @@ class PendantJournal {
       Logger.debug('Pendant journal transfer pending');
     }
   }
+
+  int? pendingRanges(String owner) => _store?.pendingRanges(owner);
 
   Future<int> pendingFrames(String owner) async {
     if (_store == null && !await File(await _path()).exists()) return 0;
@@ -401,9 +411,8 @@ class PendantJournal {
           store.endStored(owner, end, response);
           continue;
         }
-        final leaves = store.nextPage(owner, cap['generation'], live: false);
-        if (leaves.isEmpty ||
-            !await sendJournalPage(store, leaves, send: adapter.call, authorized: current, socket: false)) {
+        if (!await _replay.sendNext(store, owner, cap['generation'],
+            live: false, send: adapter.call, authorized: current, socket: false)) {
           break;
         }
       }

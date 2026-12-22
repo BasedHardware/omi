@@ -80,7 +80,7 @@ func (p *stub) Purge(_ context.Context, _ apix.Call, plan convwrite.PurgePlan) e
 	if !plan.DeleteFrames || !plan.DeleteEvidence || !plan.DeleteConversationVectors || !plan.DeleteChunkVectors {
 		return errors.New("missing cleanup")
 	}
-	p.effects = append(p.effects, "frames", "pinecone")
+	p.effects = append(p.effects, "frames", "conversation-vectors")
 	if plan.ScheduleAudio && plan.RetractMemories && plan.CancelTasks && plan.DeleteTaskVectors {
 		p.effects = append(p.effects, "gcs-audio", "task-vectors")
 	}

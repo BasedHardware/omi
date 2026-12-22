@@ -4,9 +4,13 @@ import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { BarChart3, ArrowRight } from "lucide-react";
+import { useAdminAccess } from "@/hooks/useAdminAccess";
 import PromptTester from "./prompt-tester";
 
 export default function NotificationsPage() {
+  // The tester loads one user's notifications and conversation context,
+  // which needs users:content:read; without it the control would only 403.
+  const { can } = useAdminAccess();
   return (
     <div className="space-y-6 p-6">
       <AdminPageHeader
@@ -36,7 +40,7 @@ export default function NotificationsPage() {
         </CardContent>
       </Card>
 
-      <PromptTester />
+      {can("users:content:read") ? <PromptTester /> : null}
     </div>
   );
 }

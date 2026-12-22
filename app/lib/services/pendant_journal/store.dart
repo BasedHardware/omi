@@ -197,6 +197,11 @@ class PendantJournalStore {
     WHERE owner=? AND (end_state=1 OR EXISTS(SELECT 1 FROM frames f
     WHERE f.source=s.id AND f.stored=0 AND f.seq<s.next))) AS pending''', [owner]).single['pending'] == 1;
 
+  // Receipts cover whole leaves. A leaf's first ordinal therefore counts it
+  // exactly once, including a short or unproven retained tail.
+  int pendingRanges(String owner) => _db.select('''SELECT count(*) AS n FROM sources
+    JOIN frames ON sources.id=frames.source WHERE owner=? AND stored=0 AND seq%50=0''', [owner]).single['n'] as int;
+
   int pendingFrames(String owner) => _db.select('''SELECT count(*) AS n FROM sources
     JOIN frames ON sources.id=frames.source WHERE owner=? AND stored=0''', [owner]).single['n'] as int;
 

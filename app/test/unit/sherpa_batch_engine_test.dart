@@ -9,7 +9,7 @@ import 'package:omi/utils/audio/wav_bytes.dart';
 void main() {
   group('decodePcm16Wav', () {
     test('reads mono 16-bit samples and the rate', () {
-      final pcm = Uint8List(8);
+      final pcm = Uint8List(80 * 2);
       ByteData.sublistView(pcm)
         ..setInt16(0, 0, Endian.little)
         ..setInt16(2, 16384, Endian.little)
@@ -18,10 +18,33 @@ void main() {
       final wav = WavBytes.fromPcm(pcm, sampleRate: 16000, numChannels: 1).asBytes();
       final decoded = decodePcm16Wav(wav);
       expect(decoded.sampleRate, 16000);
-      expect(decoded.samples, hasLength(4));
+      expect(decoded.samples, hasLength(80));
       expect(decoded.samples[1], closeTo(0.5, 1e-6));
       expect(decoded.samples[2], -1.0);
-      expect(decoded.seconds, closeTo(4 / 16000, 1e-9));
+      expect(decoded.seconds, closeTo(80 / 16000, 1e-9));
+    });
+
+    test('refuses sub-frame PCM including a valid 2.5 ms Opus payload before native inference', () {
+      for (final rate in [8000, 16000, 22050, 44100, 48000]) {
+        final minimum = (rate / 200).ceil();
+        Uint8List wav(int samples) =>
+            WavBytes.fromPcm(Uint8List(samples * 2), sampleRate: rate, numChannels: 1).asBytes();
+        for (final samples in [1, rate ~/ 400, minimum - 1]) {
+          expect(() => decodePcm16Wav(wav(samples)), throwsFormatException, reason: '$samples at $rate Hz');
+        }
+        for (final samples in [minimum, minimum + 1, rate ~/ 50]) {
+          expect(decodePcm16Wav(wav(samples)).samples, hasLength(samples));
+        }
+      }
+    });
+
+    test('other models keep their original PCM and window boundaries', () {
+      final wav = WavBytes.fromPcm(Uint8List(80), sampleRate: 16000, numChannels: 1).asBytes();
+      for (final model in [AsrModelId.senseVoice, AsrModelId.whisperBase, AsrModelId.whisperSmall]) {
+        expect(decodePcm16Wav(wav, model: model).samples, hasLength(40));
+        final windows = sherpaPcmWindows(Uint8List(960080), 16000, model: model);
+        expect(windows.map((w) => w.bytes.length), [960000, 80]);
+      }
     });
 
     test('rejects empty, odd, truncated, non-PCM and out-of-range audio', () {
@@ -51,6 +74,30 @@ void main() {
       expect(() => decodePcm16Wav(stereo), throwsFormatException);
       expect(() => decodePcm16Wav(Uint8List(10)), throwsFormatException);
     });
+  });
+
+  test('long WAV windows preserve every byte and offset without a sub-frame tail', () {
+    for (final rate in [8000, 16000, 22050, 44100, 48000]) {
+      final cap = 30 * rate;
+      final minimum = (rate / 200).ceil();
+      for (final tail in [0, 1, minimum - 1, minimum, minimum + 1]) {
+        final audio = Uint8List(2 * (2 * cap + tail));
+        final windows = sherpaPcmWindows(audio, rate).toList();
+        expect(windows, hasLength(tail == 0 ? 2 : 3));
+        expect(windows.first.bytes.length, 2 * cap);
+        var next = 0;
+        for (final w in windows) {
+          expect(w.offset, next);
+          expect(w.bytes.buffer, audio.buffer);
+          expect(w.bytes.offsetInBytes, audio.offsetInBytes + next);
+          expect(w.bytes.length, inInclusiveRange(2 * minimum, 2 * cap));
+          expect(w.bytes.length.isEven, isTrue);
+          next += w.bytes.length;
+        }
+        expect(next, audio.length);
+        if (tail >= minimum) expect(windows.last.bytes.length, 2 * tail);
+      }
+    }
   });
 
   group('wordsFromTokens', () {

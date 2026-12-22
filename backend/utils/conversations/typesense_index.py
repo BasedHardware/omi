@@ -48,6 +48,8 @@ from typing import Any, Dict, Optional, cast
 
 from prometheus_client import Counter
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+
 logger = logging.getLogger(__name__)
 
 
@@ -104,6 +106,8 @@ _INDEXED_FIRESTORE_FIELDS = (
     "discarded",
     "deleted",
     "recording",
+    "home_hidden_reason",
+    "pre_pairing_quarantined",
     "dream_duplicate_of",
     "started_at",
     "finished_at",
@@ -268,7 +272,7 @@ def build_conversation_index_document(uid: str, conversation_data: Dict[str, Any
     declares ever leave this function. ``transcript_segments``, speaker fields,
     photos, and app results cannot be indexed because they are never read.
     """
-    if conversation_data.get('recording'):
+    if conversation_data.get('recording') or is_pre_pairing_quarantined(conversation_data):
         return None
     conversation_id = str(conversation_data.get("id") or "").strip()
     created_at = _epoch_seconds(conversation_data.get("created_at"))
@@ -383,7 +387,12 @@ def _sync_conversation_index_after_write(
         # this sync); converge the index to absence instead of upserting stale
         # content — the race the extension's delete trigger otherwise covered.
         return delete_conversation_index_doc(uid, conversation_id)
-    if data.get("recording") or data.get("deleted") or data.get("dream_duplicate_of"):
+    if (
+        data.get("recording")
+        or data.get("deleted")
+        or data.get("dream_duplicate_of")
+        or is_pre_pairing_quarantined(data)
+    ):
         # Redirect tombstones must not stay searchable, including after a later
         # discarded=True write that would otherwise upsert them again.
         return delete_conversation_index_doc(uid, conversation_id)

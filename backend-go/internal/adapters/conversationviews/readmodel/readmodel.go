@@ -18,6 +18,11 @@ type Stored struct {
 	UpdateTime time.Time
 }
 
+// Quarantined matches Python's is_pre_pairing_quarantined on stored conversation rows.
+func Quarantined(fields map[string]any) bool {
+	return fields["pre_pairing_quarantined"] == true || fields["home_hidden_reason"] == "pre_account_untrusted_capture"
+}
+
 // TranscriptForm is how transcript_segments is stored.
 type TranscriptForm string // "absent" | "inline" ([]any) | "compressed" ([]byte zlib JSON)
 //                           | "encrypted" (string: Seal(hex(zlib JSON)) or Seal(JSON); enhanced)

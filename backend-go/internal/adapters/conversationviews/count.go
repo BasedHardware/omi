@@ -12,12 +12,13 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // The count ports backend/database/conversations.py get_conversations_count and
 // conversation_visibility_counts.count_hidden; the noise counts port
-// backend/database/hidden_noise_counts.py. Each query is the one Python sends: the same
-// filters, projection, order and limit, read in the request's one fenced snapshot.
+// backend/database/hidden_noise_counts.py. Go also excludes either quarantine marker
+// independently, even without home_hidden, in the same fenced snapshot.
 
 const (
 	conversationsCollection = "conversations"
@@ -42,7 +43,7 @@ func pendingFields() []string {
 
 // noiseFields is HIDDEN_NOISE_FIELDS.
 func noiseFields() []string {
-	return []string{"created_at", "discarded", "content_kind", "sync_relevance_user_kept", "deleted", "sync_merged_into", "status"}
+	return []string{"pre_pairing_quarantined", "home_hidden_reason", "created_at", "discarded", "content_kind", "sync_relevance_user_kept", "deleted", "sync_merged_into", "status"}
 }
 
 // errPythonRaises is a count Python answers with its unhandled 500: a date bound compared
@@ -156,6 +157,11 @@ func (c hiddenCount) streams() ([]hiddenStream, error) {
 		deleted = append(deleted, equal("discarded", false))
 	}
 	streams := []hiddenStream{{query: docstore.Stream{Collection: conversationsCollection, Fields: hiddenFields(), Filters: deleted}}}
+	// Both marker streams share the deleted/duplicate ID set. Rows already
+	// subtracted by the recording or Home layers are skipped in count.
+	for _, marker := range []docstore.Filter{equal("pre_pairing_quarantined", true), equal("home_hidden_reason", "pre_account_untrusted_capture")} {
+		streams = append(streams, hiddenStream{query: docstore.Stream{Collection: conversationsCollection, Fields: hiddenFields(), Filters: []docstore.Filter{marker}}})
+	}
 	if c.f.IncludeDiscarded {
 		return streams, nil
 	}
@@ -305,7 +311,7 @@ func (s *Store) NoiseCounts(ctx context.Context, call apix.Call, q conversations
 				return true, nil
 			}
 			data := row.Fields
-			if data["discarded"] != true || data["content_kind"] != "media" && data["content_kind"] != "noise" ||
+			if playback.Quarantined(data) || data["discarded"] != true || data["content_kind"] != "media" && data["content_kind"] != "noise" ||
 				truthy(data["sync_relevance_user_kept"]) || truthy(data["deleted"]) || truthy(data["sync_merged_into"]) ||
 				data["status"] != "completed" && data["status"] != "processing" {
 				return false, nil

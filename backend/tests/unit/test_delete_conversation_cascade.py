@@ -89,8 +89,12 @@ class _FakeDocumentReference(StrictFirestoreDocument):
         return self.subcollections[name]
 
     def collections(self):
-        # Firestore only lists subcollections that still hold documents.
-        return [sub for sub in self.subcollections.values() if any(d.exists for d in sub.documents.values())]
+        # Firestore only lists subcollections that still hold documents (existing or phantom parents).
+        return [
+            sub
+            for sub in self.subcollections.values()
+            if any(d.exists or bool(d.collections()) for d in sub.documents.values())
+        ]
 
     def get(self, transaction=None, *, field_paths=None):
         assert field_paths in (None, ['sync_batch_session_id'])
@@ -139,6 +143,9 @@ class _FakeCollectionReference:
 
     def stream(self):
         return _FakeQuery(self).stream()
+
+    def list_documents(self, page_size: int | None = None):
+        return (doc for doc in list(self.documents.values()) if doc.exists or bool(doc.collections()))
 
 
 class _CascadeTransaction(StrictFirestoreTransaction):

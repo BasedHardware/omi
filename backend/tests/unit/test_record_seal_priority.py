@@ -101,7 +101,7 @@ def test_coordinator_orders_urgent_first_deduplicates_and_keeps_existing_budget(
     cursors = {}
 
     class Frontier:
-        def __init__(self, client, secret, *, jobs=False, urgent=False):
+        def __init__(self, client, secret, *, jobs=False, urgent=False, partition=None):
             self.writes = []
             cursors[(jobs, urgent)] = self
 
@@ -335,7 +335,10 @@ def test_conversation_newest_first_encrypted_resume_frozen_horizon_and_wrap(monk
     def conversation(name, finished):
         return SimpleNamespace(
             reference=SimpleNamespace(path=f'users/synthetic/conversations/{name}'),
-            to_dict=lambda: {'finished_at': datetime.fromtimestamp(finished, timezone.utc)},
+            to_dict=lambda: {
+                'finished_at': datetime.fromtimestamp(finished, timezone.utc),
+                'private_cloud_sync_enabled': True,
+            },
         )
 
     docs = [conversation('old', now - 7000), conversation('a', now - 5000), conversation('z', now - 5000)]
@@ -383,7 +386,7 @@ def test_ordinary_reserve_survives_sustained_urgent_backlog_and_returns_unused_c
     allocation = max(1, workers // 2)
     reserve = max(1, allocation // 4)
     expected_ordinary = min(reserve, ordinary_count)
-    normal = RepairCursor(client, b'k' * 32, jobs=True)
+    normal = RepairCursor(client, b'k' * 32, jobs=True, partition=(0, 1))
     # An exhausted ordinary pass can be empty while urgent has independent work.
     normal.write(
         {

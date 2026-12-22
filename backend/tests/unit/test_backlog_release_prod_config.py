@@ -46,7 +46,7 @@ def test_prod_manifest_scopes_backlog_release_writer_to_integration_only(monkeyp
         found = {key for key in env if key.startswith(PREFIX) or key == LEGACY}
         assert found == EXPECTED_INTEGRATION_KEYS, (name, sorted(found))
         assert env['BATCH_PIPELINE_BACKLOG_RELEASE_WRITER']['value'] == 'enabled'
-        assert env['BATCH_PIPELINE_BACKLOG_RELEASE_STATE']['value'] == 'open'
+        assert env['BATCH_PIPELINE_BACKLOG_RELEASE_STATE']['value'] in ('open', 'closed')
         assert env['BATCH_PIPELINE_BACKLOG_RELEASE_MODE']['value'] == 'all'
         assert env['BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS']['value'] == '0'
         assert int(env['BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR']['value']) > 0

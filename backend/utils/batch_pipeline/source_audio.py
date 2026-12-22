@@ -226,6 +226,7 @@ def read_reference(
     report_payload_bytes=False,
     retry_stale_metadata=False,
     memo=None,
+    fragment_memo: ReadMemo | None = None,
 ) -> bytes:
     validate_reference(ref, uid, conversation_id, allowed_buckets)
     generation = int(ref['generation'])
@@ -272,10 +273,31 @@ def read_reference(
             retry=None,
         )
 
+    fragment_key = None
+    fragment_hit = False
+    if (
+        fragment_memo is not None
+        and use_listing
+        and listed.get('storage_class') == 'COLDLINE'
+        and listed.get('raw_offset_samples') is not None
+        and listed.get('source_metadata_reuse') is True
+        and read_budget is None
+        and not retry_stale_metadata
+        and type(size) is int
+        and 0 < size <= MAX_SOURCE_BYTES
+    ):
+        # Only encoded bytes are immutable. Resolve the independent frame
+        # manifest and verify/decode again before selecting each slice.
+        fragment_key = (ref['bucket'], ref['path'], generation, metageneration, size)
     if use_listing:
         metadata = listed.get('metadata') or {}
+        raw = fragment_memo.get(fragment_key) if fragment_memo is not None and fragment_key is not None else None
         try:
-            raw = download(size, metageneration)
+            if raw is None:
+                raw = download(size, metageneration)
+            else:
+                avoided('coldline_fragment', 'payload', payload_bytes=len(raw))
+                fragment_hit = True
         except PreconditionFailed:
             # Seal and ACK callers must refuse raced inventory proof. Only a
             # materializer with an authenticated decoded-PCM digest may retry.
@@ -288,7 +310,7 @@ def read_reference(
             size, metageneration, metadata = reload_source()
             raw = download(size, metageneration)
         else:
-            if listed.get('source_metadata_reuse'):
+            if not fragment_hit and listed.get('source_metadata_reuse'):
                 avoided('source_metadata', 'metadata')
     else:
         size, metageneration, metadata = reload_source()
@@ -302,7 +324,8 @@ def read_reference(
         ref['source_metageneration'] = metageneration
     if report_payload_bytes:
         ref['_gcs_payload_bytes'] = len(raw)
-    record_seal_profile.received(len(raw))
+    if not fragment_hit:
+        record_seal_profile.received(len(raw))
     if read_budget is not None:
         read_budget.record_received(len(raw))
         read_budget.timeout(60)
@@ -317,13 +340,22 @@ def read_reference(
             and metadata.get('frame_schema') != FRAME_SCHEMA
             and int(metadata.get('gap_count') or 0) != 0
         ):
-            frames, _ = gapped_frames(client.bucket(ref['bucket']), blob, uid, metadata=metadata, memo=memo)
+            frames, _ = gapped_frames(
+                client.bucket(ref['bucket']),
+                blob,
+                uid,
+                metadata=metadata,
+                memo=memo,
+                reuse_inventory_body=use_listing and listed.get('source_metadata_reuse') is True,
+            )
     want_opus_verified = ref.pop('_want_opus_verified', None) is True
     ref.pop('_raw_sha256', None)
     ref.pop('_want_raw_sha256', None)
     if record_raw_sha256 and '.opus' in ref['path'] and not ref['path'].startswith('raw-live/'):
         ref['_want_raw_sha256'] = True
     pcm = decode_source(raw, ref, key, frames=frames)
+    if fragment_memo is not None and fragment_key is not None and not fragment_hit and len(raw) == size:
+        fragment_memo.put(fragment_key, raw, len(raw) + len(ref['path']))
     if not want_opus_verified:
         ref.pop('_retained_opus_verified', None)
     raw_sha256 = ref.pop('_raw_sha256', None)

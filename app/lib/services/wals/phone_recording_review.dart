@@ -25,7 +25,9 @@ class _PhoneReviewIndex {
   _PhoneReviewIndex(this.key, this.candidates);
 
   factory _PhoneReviewIndex.build((int, int) key, List<Wal> rows) {
-    final seen = <String>{}, collisions = <String>{}, linkedSessions = <String>{};
+    final seen = <String>{}, collisions = <String>{};
+    // Transcribed time per recording session; null when a transcribed sibling has no valid span.
+    final transcribed = <String, List<(int, int)>?>{};
     for (final w in rows) {
       for (final key in [
         'id:${w.id}',
@@ -34,18 +36,39 @@ class _PhoneReviewIndex {
       ]) {
         if (!seen.add(key)) collisions.add(key);
       }
-      if (w.recordingSessionId != null && w.hasTranscriptionEvidence) linkedSessions.add(w.recordingSessionId!);
+      final session = w.recordingSessionId;
+      if (session != null && w.hasTranscriptionEvidence) {
+        final spans = transcribed.putIfAbsent(session, () => []), span = _span(w);
+        if (spans == null || span == null) {
+          transcribed[session] = null;
+        } else {
+          spans.add(span);
+        }
+      }
     }
     return _PhoneReviewIndex(key, [
       for (final w in rows)
         if (w.capturedOnDeviceOnly == true &&
             w.filePath != null &&
-            !linkedSessions.contains(w.recordingSessionId) &&
+            !_overlapsTranscribed(w, transcribed) &&
             !collisions.contains('id:${w.id}') &&
             !collisions.contains('file:${path.basename(w.filePath!)}') &&
             (w.fileSha256 == null || !collisions.contains('digest:${w.fileSha256}')))
           w,
     ]);
+  }
+
+  static (int, int)? _span(Wal w) =>
+      w.timerStart > 0 && w.seconds > 0 ? (w.timerStart, w.timerStart + w.seconds) : null;
+
+  // A sibling's job can only have covered the time it recorded. The user picks each recording,
+  // so one whose own time no transcribed sibling touches may go; unknown time fails closed.
+  static bool _overlapsTranscribed(Wal w, Map<String, List<(int, int)>?> transcribed) {
+    final session = w.recordingSessionId;
+    if (session == null || !transcribed.containsKey(session)) return false;
+    final spans = transcribed[session], own = _span(w);
+    if (spans == null || own == null) return true;
+    return spans.any((s) => own.$1 < s.$2 && s.$1 < own.$2);
   }
 }
 
@@ -89,10 +112,28 @@ extension PhoneRecordingRecovery on LocalWalSyncImpl {
     }
   }
 
-  PhoneRecordingReview? reviewPhoneRecordings() {
+  /// Recordings the user may pick for cloud transcription, one by one. Never selected for them.
+  List<Wal> get phoneReviewCandidates => _reviewAllowed ? _reviewable(_currentWalOwnerUid()).toList() : const [];
+
+  /// The eligible original with this id, if any. Ids are unique among candidates.
+  Wal? phoneReviewCandidate(String id) {
+    if (!_reviewAllowed) return null;
+    for (final w in _reviewable(_currentWalOwnerUid())) {
+      if (w.id == id) return w;
+    }
+    return null;
+  }
+
+  /// Approval of exactly [selected]. Null unless every selected row is eligible now.
+  PhoneRecordingReview? reviewPhoneRecordings(Iterable<Wal> selected) {
     if (!_reviewAllowed) return null;
     final owner = _currentWalOwnerUid();
-    final rows = {for (final w in _reviewable(owner)) w: w.persistentFingerprint};
+    final eligible = _reviewable(owner).toSet();
+    final rows = <Wal, int>{};
+    for (final w in selected) {
+      if (!eligible.contains(w)) return null;
+      rows[w] = w.persistentFingerprint;
+    }
     return rows.isEmpty
         ? null
         : PhoneRecordingReview._(this, owner, _sessionGeneration, SharedPreferencesUtil().sttRevision, rows);

@@ -318,14 +318,20 @@ func (s *Store) fencedTo(ctx context.Context, live Live, owner string, fn func(*
 		rotated = fenced.privacyPaths
 		return live.Err()
 	}, options...)
-	if err == nil && len(rotated) > 0 && s.privacyCommits != nil {
+	if err == nil {
+		s.notifyPrivacyCommits(ctx, rotated, response)
+	}
+	return attempts, classify(err)
+}
+
+func (s *Store) notifyPrivacyCommits(ctx context.Context, rotated map[string]struct{}, response *firestore.CommitResponse) {
+	if len(rotated) > 0 && s.privacyCommits != nil {
 		tokens := make([]string, 0, len(rotated))
 		for path := range rotated {
 			tokens = append(tokens, strings.TrimPrefix(path, privacyCollection+"/"))
 		}
 		s.privacyCommits(ctx, tokens, response.CommitTime())
 	}
-	return attempts, classify(err)
 }
 
 // Get reads a document into dst, a pointer to a struct or map. It reports false when the

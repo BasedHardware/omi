@@ -93,7 +93,11 @@ from database.batch_pipeline_projection_protocol import (
 )
 from utils.batch_pipeline import tail_priority_metrics
 from utils.conversations.v3.policy import native_manual_binding
-from database.batch_pipeline_projection_session import ProjectionSession as ProjectionSession, SOURCE_DELETED_JOBS
+from database.batch_pipeline_projection_session import (
+    ProjectionSession as ProjectionSession,
+    SOURCE_DELETED_JOBS,
+    check_retained_target,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -398,35 +402,55 @@ class ProjectionStore:
 
         return self.run(commit)
 
-    def acknowledge(self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None) -> bool:
+    def acknowledge(
+        self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None, expire=False
+    ) -> bool:
         """Mark one part's terminal projection state; True only on the applied transition."""
 
         policy = policy or self.policy(segment_id)
         first_applied = False
+        touched = []
 
         @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             nonlocal first_applied
+            touched.clear()
             session = self.session(segment_id, binding, now, policy=policy)
-            session.prepare(transaction, replay=False)
+            session.prepare(transaction, replay=False, lazy_owner=expire)
             if session.ledger.get('status') != 'completed':
                 raise ProjectionBlocked('client publication preceded durable completion')
             first_applied = session.entry.get('projection_state') != 'completed'
-            flow.stage_projection(transaction, session.entry, 'completed')
             delivered_at, delivered_in_target = delivery_stamp(session.job, now)
             completion = {'projection_state': 'completed', **projection_finish_state_fields('completed', now)}
             # The wake or legacy sweep can finish before the outbox reader claims this row.
             # Retire the due entry in the same write. An in-flight dispatcher settles its own token.
             if session.entry.get(outbox.TOKEN_FIELD) is None and outbox.due_obligation(segment_id, session.entry):
                 completion.update(outbox.metadata(None, None, 'completed'))
+            delivery = {'delivered_at': delivered_at, 'delivered_in_target': delivered_in_target}
+            if expire:
+                from utils.batch_pipeline.retention import stage_completion_expiry
+
+                if session.job.get('shadow') or not stage_completion_expiry(
+                    self.store,
+                    transaction,
+                    binding.owner_id,
+                    segment_id,
+                    datetime.fromtimestamp(now, timezone.utc),
+                    session.job,
+                    session.entry,
+                    delivery,
+                    completion,
+                    touched,
+                ):
+                    raise ProjectionBlocked('completion retention receipt unavailable')
+            flow.stage_projection(transaction, session.entry, 'completed')
             if not stored_matches(session.entry, completion):
                 transaction.update(session.result_ref, completion)
-            delivery = {'delivered_at': delivered_at, 'delivered_in_target': delivered_in_target}
             if not stored_matches(session.job, delivery):
                 transaction.update(session.job_ref, delivery)
 
         self.run(commit, policy=policy)
-        self._mirror(binding)
+        self._mirror(binding, touched)
         return first_applied
 
     def status(self, uid: str, content_id: str) -> dict | None:
@@ -1598,6 +1622,7 @@ class ProjectionStore:
                 )
             ):
                 raise ProjectionBlocked('content ledger owner lost')
+            check_retained_target(self.client, transaction, binding)
             receipts, seconds, held = [], 0.0, 0
             settled_ids = []
             finish_jobs = []

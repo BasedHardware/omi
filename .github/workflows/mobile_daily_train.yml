@@ -2,14 +2,14 @@ name: Mobile daily train
 run-name: "Mobile train mode=${{ github.event.schedule == '17,47 * * * *' && 'ios-cycle' || github.event.schedule == '0 14 * * *' && 'promote-beta' || (inputs.mode || 'train') }} scope=${{ inputs.platform || 'both' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}${{ inputs.pin_ios && format(' ios-pin={0}', inputs.pin_ios) || '' }}"
 
 # The iOS cycle submits processed builds for MANUAL review and releases
-# approved builds after soak and health. Evaluate the regular train every 12 hours.
+# approved builds after soak and health. Evaluate the regular train every six hours.
 on:
   schedule:
     # Check processed builds and approved manual releases independently of Android.
     - cron: "17,47 * * * *"
-    # Check for a qualifying store build every 12 hours. Keep the 13:30 UTC
+    # Check for a qualifying store build every six hours. Keep the 13:30 UTC
     # window ahead of the daily 14:00 TestFlight promotion.
-    - cron: "30 1,13 * * *"
+    - cron: "30 1,7,13,19 * * *"
     # Daily public beta promotion (iOS TestFlight Everyone)
     - cron: "0 14 * * *"
   workflow_dispatch:
@@ -94,9 +94,14 @@ jobs:
             if [[ "$busy" != 0 ]]; then exit 0; fi
           done
           echo 'idle=true' >> "$GITHUB_OUTPUT"
+  # iOS polls can run directly without Play credentials. Keep the two writers mutually exclusive.
   dispatch:
     needs: cycle-check
-    if: ${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}
+    if: >-
+      ${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') &&
+          !(vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' ||
+            (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'ios-cycle' &&
+             (github.event.schedule == '17,47 * * * *' || inputs.mode == 'ios-cycle'))) }}
     # Dispatched on main only; CODEMAGIC_API_TOKEN lives in the release
     # environment, not at repo level.
     concurrency:
@@ -157,7 +162,11 @@ jobs:
 
   run-direct:
     needs: cycle-check
-    if: ${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}
+    if: >-
+      ${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') &&
+          (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' ||
+            (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'ios-cycle' &&
+             (github.event.schedule == '17,47 * * * *' || inputs.mode == 'ios-cycle'))) && github.ref == 'refs/heads/main' }}
     concurrency:
       group: mobile-release-writer
       cancel-in-progress: false

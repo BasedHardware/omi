@@ -212,7 +212,8 @@ func assignFiller(word string) bool {
 // on an untitled record after speech lands.
 func assignSummaryDebt(row AssignmentRow, now time.Time, policy AssignmentPolicy) {
 	if policy.SuppressSummaryDebt || assignText(row, "status") != "completed" ||
-		assignAny(row, "deleted", "discarded", "terminal_no_derived_effects", "deferred", "summary_completed_at", "summary_output_present") ||
+		assignAny(row, "deleted", "discarded", "terminal_no_derived_effects", "deferred", "pre_pairing_quarantined", "summary_completed_at", "summary_output_present") ||
+		assignText(row, "home_hidden_reason") == "pre_account_untrusted_capture" ||
 		assignText(row, "processing_state") == "local_pending" || row["user_title"] != nil || row["user_overview"] != nil ||
 		row["summary_due_at"] != nil || row["summary_blocked_reason"] != nil {
 		return

@@ -3,7 +3,7 @@
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from models.recorded_span import RecordedClock
@@ -13,6 +13,24 @@ from utils.conversations.structured_defaults import project_structured_defaults
 from utils.speakers.display import display_participants
 from utils.mcp_data import parse_date_only_utc
 from utils.mcp_server.errors import ToolExecutionError
+from utils.other.recap_window import parse_utc
+
+
+def is_backfill(arrival: Any, source: Any) -> bool:
+    end, start = parse_utc(arrival), parse_utc(source)
+    return end is not None and start is not None and end - start > timedelta(days=7)
+
+
+def list_fields(value: Any, allowed: tuple[str, ...]) -> Optional[list[str]]:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, list)
+        or len(value) > 30
+        or any(not isinstance(key, str) or key not in allowed for key in value)
+    ):
+        raise ToolExecutionError("Invalid fields. Expected an array of supported field names.", code=-32602)
+    return sorted(set(value))
 
 
 def parse_mcp_date(value: Optional[str], field: str) -> Optional[datetime]:
@@ -103,6 +121,9 @@ def conversation_card(
         "created_at": conversation.get("created_at"),
         "started_at": conversation.get("started_at"),
         "finished_at": conversation.get("finished_at"),
+        "is_backfill": is_backfill(
+            conversation.get("arrival_at"), conversation.get("finished_at") or conversation.get("started_at")
+        ),
         "arrival_at": conversation.get("arrival_at") if stamped else None,
         "updated_at": conversation.get("updated_at"),
         **({"clock": clock} if stamped else {}),

@@ -360,7 +360,7 @@ def test_the_heads_time_is_read_only_on_a_park_that_could_set_it_aside(lease, sw
     held = lease.rows[LEASE]
     checks = []
     check = store._head_check
-    monkeypatch.setattr(store, '_head_check', lambda *a: checks.append(a[-1]) or check(*a))
+    monkeypatch.setattr(store, '_head_check', lambda *a, **kw: checks.append(a[-1]) or check(*a, **kw))
     park(times=PASSES + 2)  # Enough parks, inside the span.
     assert checks == []
     ripen(held)
@@ -868,7 +868,7 @@ def test_a_set_aside_head_a_load_pulled_back_in_is_released_counted_and_not_set_
     assert datetime.now(timezone.utc) - held[store.SIZE_QUARANTINE_AT_FIELD]['a'] < timedelta(minutes=1)
     # It is never set aside again while it stays owed, and its time is not read for it either.
     checks = []
-    monkeypatch.setattr(store, '_head_check', lambda *a: checks.append(a) or ('alone', None))
+    monkeypatch.setattr(store, '_head_check', lambda *a, **kw: checks.append(a) or ('alone', None, ()))
     run_out(held)
     assert checks == []
     assert store.size_quarantined('u') == frozenset() and held[WHY] == {'a': store.PULLED_BACK}
@@ -1072,15 +1072,36 @@ def test_a_head_whose_new_window_takes_a_deleted_id_is_set_aside_after_its_run(l
     )
 
 
-def test_a_deleted_target_head_is_left_parked_while_another_pending_recording_meets_its_time(lease, switched_on):
-    # A copy of the head's minutes planned without the head would start elsewhere and take another id.
+def test_deleted_target_holds_all_completed_copies_together_or_none(lease, switched_on, monkeypatch):
     timed(lease, 'a')
-    lease.rows[C + 'b'] = source('b', **at(5))
+    late_copy(lease.rows)
+    late_copy(lease.rows, 'd', seconds=20)
     held = lease.rows[LEASE]
-    before = counted(DELETED, 'overlap')
+    monkeypatch.setattr(store, 'HEAD_SET_ASIDE_MAX', 2)
     run_out(held, reason=DELETED)
     assert LIST not in held and store.backoff_state('u')[0] is not None
-    assert counted(DELETED, 'overlap') == before + 1
+    monkeypatch.setattr(store, 'HEAD_SET_ASIDE_MAX', 3)
+    park(reason=DELETED)
+    assert store.size_quarantined('u') == {'a', 'b', 'd'}
+    assert held[WHY] == dict.fromkeys('abd', DELETED)
+    assert held[RUN] is None
+
+
+def test_deleted_target_does_not_hold_a_partial_page(lease, switched_on, monkeypatch):
+    timed(lease, 'a')
+    late_copy(lease.rows)
+    late_copy(lease.rows, 'd')
+    monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 1)
+    run_out(lease.rows[LEASE], reason=DELETED)
+    assert LIST not in lease.rows[LEASE]
+
+
+def test_deleted_target_stays_parked_with_an_open_copy(lease, switched_on):
+    timed(lease, 'a')
+    lease.rows[C + 'b'] = source('b', **at(5, status='in_progress'))
+    held = lease.rows[LEASE]
+    run_out(held, reason=DELETED)
+    assert LIST not in held and store.backoff_state('u')[0] is not None
 
 
 def test_a_set_aside_head_that_feeds_a_deleted_id_again_when_pulled_back_in_loses_its_hold(monkeypatch):
@@ -1119,11 +1140,15 @@ def test_a_pulled_back_deleted_target_head_is_released_and_not_set_aside_again(l
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('copies', [[], ['b']])
 async def test_one_head_that_keeps_planning_a_deleted_id_no_longer_freezes_the_recordings_behind_it(
-    frozen, switched_on, monkeypatch
+    frozen, switched_on, monkeypatch, copies
 ):
     rows = frozen.rows
     monkeypatch.setattr(store, 'DERIVED_LIMIT', 1024)
+    for rid in copies:
+        late_copy(rows, rid)
+    group = ['a', *copies]
     landed = service._commit
 
     def commit(uid, token, recordings, existing, planned, cache, **kw):
@@ -1140,11 +1165,167 @@ async def test_one_head_that_keeps_planning_a_deleted_id_no_longer_freezes_the_r
     assert LIST not in rows[LEASE] and rows[C + 'c']['v3_pending'] is True
     ripen(rows[LEASE])
     assert await frozen.run(1) == ['blocked']
-    assert rows[LEASE][LIST] == ['a'] and rows[LEASE][WHY] == {'a': DELETED}
+    assert rows[LEASE][LIST] == group and rows[LEASE][WHY] == dict.fromkeys(group, DELETED)
     assert frozen.wakes and frozen.wakes[-1].get('wake_key') == 'token'  # The next seed runs on the post-park wake.
     # The next pass seeds past the head and places the recording behind it. The head is untouched and still owed.
     assert await service.reconcile('u') == 'committed'
     assert frozen.passes == [(['c'], ['dc'])]
     assert rows[C + 'c']['v3_pending'] is False and rows[C + 'a']['v3_pending'] is True
     assert {key: rows[key] for key in before} == before
-    assert rows[LEASE]['v3_blocked_reason'] is None and rows[LEASE][LIST] == ['a']
+    assert rows[LEASE]['v3_blocked_reason'] is None and rows[LEASE][LIST] == group
+    assert all(rows[C + rid]['v3_pending'] for rid in group)
+
+
+@pytest.fixture
+def budget_group(frozen, switched_on, monkeypatch):
+    """Firestore's source revisions for both the peer scan and the transaction's masked BatchGet."""
+    late_copy(frozen.rows)
+    revision = AT + timedelta(hours=2)
+    current = {'a': revision, 'b': revision}
+    query_get = MemoryQuery.get
+    document_get = StrictFirestoreDocument.get
+
+    def query(self, **options):
+        snapshot = query_get(self, **options)
+        snapshot.update_time = current.get(snapshot.id, revision)
+        return snapshot
+
+    def document(self, *args, **kwargs):
+        snapshot = document_get(self, *args, **kwargs)
+        snapshot.update_time = current.get(self.id, revision)
+        return snapshot
+
+    monkeypatch.setattr(MemoryQuery, 'get', query)
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', document)
+    return current
+
+
+@pytest.mark.asyncio
+async def test_completed_copy_inside_a_derived_budget_head_no_longer_blocks_unrelated_work(frozen, budget_group):
+    rows = frozen.rows
+    before = {k: dict(v) for k, v in rows.items() if k.startswith((C + 'a', C + 'b'))}
+    assert await frozen.run(PASSES - 1) == ['blocked'] * (PASSES - 1)
+    assert LIST not in rows[LEASE]
+    ripen(rows[LEASE])
+    assert await frozen.run(1) == ['blocked']
+    assert rows[LEASE][LIST] == ['a', 'b']
+    assert rows[LEASE][WHY] == dict.fromkeys('ab', BUDGET)
+    assert frozen.wakes[-1].get('wake_key') == 'token'
+    assert await service.reconcile('u') == 'committed'
+    assert frozen.passes == [(['c'], ['dc'])]
+    assert rows[C + 'c']['v3_pending'] is False
+    assert {k: rows[k] for k in before} == before
+    assert all(rows[C + rid]['v3_pending'] for rid in 'ab')
+    rows[LEASE].update(hold('a', 'b', ago=store.SIZE_QUARANTINE_HOLD))
+    assert store.size_quarantined('u') == frozenset()
+
+
+def test_all_contained_peers_must_fit_together_before_any_is_held(frozen, budget_group, monkeypatch):
+    late_copy(frozen.rows, 'd', seconds=10)
+    held = frozen.rows[LEASE]
+    monkeypatch.setattr(store, 'HEAD_SET_ASIDE_MAX', 2)
+    run_out(held)
+    assert LIST not in held
+    monkeypatch.setattr(store, 'HEAD_SET_ASIDE_MAX', 3)
+    park()
+    assert store.size_quarantined('u') == {'a', 'b', 'd'}
+    assert held[WHY] == dict.fromkeys('abd', BUDGET)
+
+
+@pytest.mark.parametrize('member', ['a', 'b'])
+def test_late_edit_to_either_member_vetoes_the_whole_group(frozen, budget_group, monkeypatch, member):
+    get_all = frozen.strict.get_all
+    checks = []
+
+    def edit(refs, *, field_paths=None, transaction=None):
+        if transaction is not None:
+            checks.append((len(refs), field_paths))
+            budget_group[member] += timedelta(seconds=1)
+        return get_all(refs, field_paths=field_paths, transaction=transaction)
+
+    monkeypatch.setattr(frozen.strict, 'get_all', edit)
+    run_out(frozen.rows[LEASE])
+    assert checks == [(2, ['v3_pending'])]
+    assert LIST not in frozen.rows[LEASE] and store.backoff_state('u')[0] is not None
+
+
+@pytest.mark.parametrize(
+    'case',
+    [
+        'truncated',
+        'open',
+        'partial',
+        'claims',
+        'new',
+        'settling',
+        'late',
+        'outside',
+        'full',
+        'source',
+        'pulled',
+        'held',
+    ],
+)
+def test_derived_budget_group_is_bounded_complete_and_never_renews_a_live_peer(frozen, budget_group, monkeypatch, case):
+    held = frozen.rows[LEASE]
+    peer = frozen.rows[C + 'b']
+    if case == 'truncated':
+        monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 0)
+    if case == 'open':
+        peer['status'] = 'in_progress'
+    if case == 'partial':
+        late_copy(frozen.rows, 'd')
+        frozen.rows[C + 'd']['data_protection_level'] = 'private'
+    if case == 'claims':
+        peer['claims'] = [claim('dc', AT, 10)]
+    if case == 'new':
+        peer['v3_pending_since'] = datetime.now(timezone.utc)
+    if case == 'settling':
+        peer['v3_settle_until'] = datetime.now(timezone.utc) + timedelta(hours=1)
+    if case == 'late':
+        budget_group['b'] = datetime.now(timezone.utc)
+    if case == 'outside':
+        late_copy(frozen.rows, seconds=25)
+    if case == 'full':
+        monkeypatch.setattr(store, 'HEAD_SET_ASIDE_MAX', 1)
+    if case in ('pulled', 'held'):
+        held.update({**hold('b', ago=timedelta(hours=2)), WHY: {'b': BUDGET if case == 'held' else store.PULLED_BACK}})
+    before = dict(held.get(store.SIZE_QUARANTINE_AT_FIELD, {}))
+    run_out(held, reason=SOURCES if case == 'source' else BUDGET)
+    assert 'a' not in held.get(LIST, [])
+    assert store.backoff_state('u')[0] is not None
+    assert held.get(store.SIZE_QUARANTINE_AT_FIELD, {}) == before
+
+
+def test_size_rejection_cannot_borrow_a_derived_budget_run_or_hold_a_group(frozen, budget_group):
+    held = frozen.rows[LEASE]
+    park(times=PASSES - 1)
+    ripen(held)
+    for attempt in range(PASSES):
+        if attempt == PASSES - 1:
+            ripen(held)
+        assert store.record_blocked('u', 'token', 'document_too_large', size_head='a')
+        assert held[RUN]['passes'] == attempt + 1
+        assert held[RUN]['reason'] == 'document_too_large'
+        assert not held.get(LIST)
+    assert all(frozen.rows[C + rid]['v3_pending'] for rid in 'ab')
+
+
+def test_size_failure_does_not_release_a_derived_budget_group(frozen, budget_group):
+    held = frozen.rows[LEASE]
+    run_out(held)
+    assert held[WHY] == dict.fromkeys('ab', BUDGET)
+    assert store.record_blocked('u', 'token', 'document_too_large', pulled=('a', 'b'))
+    assert held[LIST] == ['a', 'b']
+    assert held[WHY] == dict.fromkeys('ab', BUDGET)
+
+
+@pytest.mark.parametrize('member', ['a', 'b'])
+def test_derived_budget_cannot_take_over_a_size_hold(frozen, budget_group, member):
+    held = frozen.rows[LEASE]
+    held.update({**hold(member, ago=timedelta(hours=2)), WHY: {member: 'document_too_large'}})
+    before = dict(held[store.SIZE_QUARANTINE_AT_FIELD])
+    run_out(held)
+    assert held[LIST] == [member]
+    assert held[WHY] == {member: 'document_too_large'}
+    assert held[store.SIZE_QUARANTINE_AT_FIELD] == before

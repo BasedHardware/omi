@@ -26,7 +26,7 @@ class _Actions extends NoopCaptureExternalActions {
 
   @override
   Future<bool> assignSpeaker(String id, List<String> ids, String person,
-      {int? speakerId, (String, String)? voice}) async {
+      {int? speakerId, (String, String)? voice, String? tappedSegmentId}) async {
     assigned++;
     return true;
   }

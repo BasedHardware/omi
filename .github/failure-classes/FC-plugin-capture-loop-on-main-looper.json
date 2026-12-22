@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "FC-plugin-capture-loop-on-main-looper",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A continuous capture loop, including one inside a third-party plugin's native engine, must not run on or re-post itself to the Android main looper. Android delivers input, activity and service callbacks on that looper and reports an ANR when they wait; flutter_sound 9.30.0 polls AudioRecord there and re-posts its read loop once per buffer, so the looper never drains while the phone mic records.",
+  "canonical_prevention": "Read the audio source on a dedicated thread with blocking reads, post only the captured bytes to the main looper, and stop by ending the read and joining the thread before release. When the plugin's published engine does this on main, build its engine from patched source instead of the published artifact.",
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/android/flutter_sound_core/"
+  ],
+  "status": "open"
+}

@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
 
@@ -6,7 +9,6 @@ from prometheus_client import CollectorRegistry, Counter, generate_latest
 from starlette.requests import Request
 
 from utils import product_metrics as metrics
-from utils.journey_metrics_contract import CLIENT_KINDS
 from utils.metrics import OMI_PRODUCT_EVENT_TOTAL, OMI_PRODUCT_EVENT_USER_DAILY_OVER_TOTAL
 
 SECRET_UID = 'uid_SHOULD_NEVER_APPEAR'
@@ -313,30 +315,18 @@ def test_observe_per_user_daily_does_not_replay_crossings_after_pod_rotation(cou
     )
 
 
-def test_zero_init_covers_event_by_client_kind_not_app_build():
+def test_only_daily_thresholds_are_preinitialized():
     names = set(OMI_PRODUCT_EVENT_TOTAL._labelnames)
     assert names == {'event', 'client_kind', 'app_build', 'outcome', 'source', 'op'}
-    children = {
-        tuple(sorted(sample.labels.items()))
-        for family in OMI_PRODUCT_EVENT_TOTAL.collect()
-        for sample in family.samples
-        if sample.name == 'omi_product_event_total'
-    }
-    expected = {
-        (
-            ('app_build', 'unknown'),
-            ('client_kind', kind),
-            ('event', event),
-            ('op', 'none'),
-            ('outcome', 'none'),
-            ('source', 'none'),
-        )
-        for event in metrics.EVENTS
-        for kind in CLIENT_KINDS
-    }
-    assert expected <= children
-    unknown_only = {dict(child)['app_build'] for child in expected}
-    assert unknown_only == {'unknown'}
+    # A fresh interpreter: in a shared pytest process an earlier test file may have counted an event.
+    code = (
+        "from utils import product_metrics; from utils.metrics import OMI_PRODUCT_EVENT_TOTAL; "
+        "print(any(family.samples for family in OMI_PRODUCT_EVENT_TOTAL.collect()))"
+    )
+    backend = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    out = subprocess.run([sys.executable, "-c", code], cwd=backend, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip().splitlines()[-1] == "False"
     over_names = set(OMI_PRODUCT_EVENT_USER_DAILY_OVER_TOTAL._labelnames)
     assert over_names == {'event', 'threshold'}
     over_children = {

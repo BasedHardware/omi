@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -26,6 +28,7 @@ import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
 import 'package:omi/pages/home/widgets/device_glyph.dart';
 import 'package:omi/pages/home/widgets/phone_mic_sheet.dart';
+import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart' show removeAccessoryDevice;
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
@@ -33,7 +36,10 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
+import 'package:omi/services/services.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'package:omi/ui/ui.dart';
@@ -53,11 +59,16 @@ class _FakeDevice extends ChangeNotifier implements DeviceProvider {
   bool get havingNewFirmware => false;
 
   _FakeDevice({this.paired});
-  final BtDevice? paired;
+  BtDevice? paired;
   @override
   BtDevice? connectedDevice;
   @override
   BtDevice? get pairedDevice => paired;
+
+  /// Who [paired] was loaded for; null is whoever is signed in.
+  String? pairedFor;
+  @override
+  BtDevice? get accountPairedDevice => pairedFor == null || pairedFor == SharedPreferencesUtil().uid ? paired : null;
   @override
   bool isConnecting = false;
   @override
@@ -81,6 +92,40 @@ class _FakeDevice extends ChangeNotifier implements DeviceProvider {
   bool get isCharging => false;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The real provider, so what it offers Home is the app's own answer; only Connect is counted, not run.
+class _RealDevice extends DeviceProvider {
+  _RealDevice() : super(deviceInfoConnectionLoader: (_) async => null);
+  int userReconnects = 0;
+  @override
+  Future<void> reconnectSavedDeviceFromUser(String trigger) async => userReconnects++;
+}
+
+/// Counts every look at its elements.
+class _CountedList extends ListBase<String> {
+  _CountedList(this._items);
+  final List<String> _items;
+  int reads = 0;
+  @override
+  int get length => _items.length;
+  @override
+  set length(int value) => throw UnsupportedError('read only');
+  @override
+  String operator [](int index) {
+    reads++;
+    return _items[index];
+  }
+
+  @override
+  void operator []=(int index, String value) => throw UnsupportedError('read only');
+}
+
+class _Offline extends ConnectivityPlatform {
+  @override
+  Future<List<ConnectivityResult>> checkConnectivity() async => [ConnectivityResult.none];
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged => const Stream.empty();
 }
 
 /// Only what the sheet, the pill, the live row and Finish read; the real provider needs the capture stack.
@@ -279,9 +324,13 @@ void main() {
   /// Home's header as the app draws it (the device pill on the left), above the live row Home
   /// shows while the phone records. [paired] null is a user with no pendant.
   Future<void> pumpHeader(WidgetTester tester, _FakeCapture capture,
-      {BtDevice? paired, double height = 520, Brightness brightness = Brightness.dark}) async {
+      {BtDevice? paired,
+      DeviceProvider Function()? provider,
+      Map<String, Object> prefs = const {},
+      double height = 520,
+      Brightness brightness = Brightness.dark}) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues(prefs);
     await SharedPreferencesUtil.init();
     tester.view.physicalSize = Size(393, height);
     tester.view.devicePixelRatio = 1;
@@ -293,7 +342,7 @@ void main() {
       child: MultiProvider(
         providers: [
           ChangeNotifierProvider<CaptureProvider>.value(value: capture),
-          ChangeNotifierProvider<DeviceProvider>.value(value: _FakeDevice(paired: paired)),
+          ChangeNotifierProvider<DeviceProvider>.value(value: provider?.call() ?? _FakeDevice(paired: paired)),
           ChangeNotifierProvider(create: (_) => HomeProvider()),
         ],
         child: MaterialApp(
@@ -424,6 +473,645 @@ void main() {
         ..notifyListeners();
       await tester.pump();
       oneLine('phone recording');
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  // A cold start: the pairing is on disk and nothing has hydrated the provider yet.
+  group('Saved pendant before hydration', () {
+    BtDevice pendant(String id) =>
+        BtDevice(id: id, name: 'Omi', type: DeviceType.omi, rssi: -40, locator: DeviceLocator.bluetooth(deviceId: id));
+    final savedOmi = pendant('omi-1');
+    Map<String, Object> saved({String owner = 'u1', BtDevice? device}) => {
+          'uid': 'u1',
+          'btDevice': jsonEncode((device ?? savedOmi).toJson()),
+          'btDevices': [jsonEncode((device ?? savedOmi).toJson())],
+          'pairedDeviceIds:$owner': ['OMI-1'],
+        };
+    final connectDevice = find.byKey(const Key('phone_mic_sheet_connect'));
+
+    // [inMemory] is what the provider holds: null before hydration, empty after one that found nothing.
+    for (final (name, inMemory) in [('no hydration yet', null), ('a stale empty state', BtDevice.empty())]) {
+      testWidgets('$name: the first tap offers Connect for the saved pendant, then the phone', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), paired: inMemory, prefs: saved(), height: 620);
+        expect(find.descendant(of: pill, matching: find.text('Not connected')), findsOneWidget);
+        expect(glyphAway(tester, pill), isTrue);
+        await openSheet(tester);
+        expect(textOf(tester, title), 'Omi');
+        expect(connectDevice, findsNothing);
+        expect(tester.getTopLeft(connect).dy, lessThan(tester.getTopLeft(record).dy));
+        // The same reconnect the hydrated pill uses, once.
+        await tester.tap(connect);
+        await tester.pump();
+        expect(device(tester).userReconnects, 1);
+        await tester.pump(PhoneMicSheet.minimumWait);
+        await tester.pumpAndSettle();
+        expect(find.descendant(of: connect, matching: find.text('Try Again')), findsOneWidget);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    testWidgets('the phone still starts from that sheet', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture, prefs: saved(), height: 620);
+      await openSheet(tester);
+      await tester.tap(record);
+      await tester.pump();
+      expect(capture.starts, 1);
+      expect(device(tester).userReconnects, 0);
+      await tester.pump(const Duration(seconds: 1));
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('hydrating, connecting and connected read as they did', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), prefs: saved());
+      device(tester)
+        ..isConnecting = true
+        ..notifyListeners();
+      await tester.pump();
+      expect(find.descendant(of: pill, matching: find.text('Connecting…')), findsOneWidget);
+      device(tester)
+        ..isConnecting = false
+        ..paired = omi
+        ..notifyListeners();
+      await tester.pump();
+      expect(find.descendant(of: pill, matching: find.text('Not connected')), findsOneWidget);
+      device(tester)
+        ..connectedDevice = omi
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+      await tester.pump();
+      expect(find.descendant(of: pill, matching: find.text('82%')), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a pendant another account paired stays Connect, with the phone first', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), prefs: saved(owner: 'someone-else'), height: 620);
+      expect(find.descendant(of: pill, matching: find.text('Connect')), findsOneWidget);
+      await openSheet(tester);
+      expect(connect, findsNothing);
+      expect(tester.getTopLeft(record).dy, lessThan(tester.getTopLeft(connectDevice).dy));
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    final pillSaysSaved = find.descendant(of: pill, matching: find.text('Not connected'));
+    final pillSaysConnect = find.descendant(of: pill, matching: find.text('Connect'));
+
+    for (final (name, device) in [
+      ('no locator', omi),
+      (
+        'another pendant\'s locator',
+        BtDevice(
+            id: 'omi-1',
+            name: 'Omi',
+            type: DeviceType.omi,
+            rssi: 0,
+            locator: DeviceLocator.bluetooth(deviceId: 'omi-2'))
+      ),
+      ('an unsupported type', savedOmi.copyWith(type: DeviceType.limitless)),
+    ]) {
+      testWidgets('$name: Connect would not reach it, so the phone stays first', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), prefs: saved(device: device), height: 620);
+        expect(pillSaysConnect, findsOneWidget);
+        await openSheet(tester);
+        expect(connect, findsNothing);
+        expect(tester.getTopLeft(record).dy, lessThan(tester.getTopLeft(connectDevice).dy));
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    final prefs = SharedPreferencesUtil();
+    // The provider holds no device in any of these and says nothing: only storage changes.
+    final losses = <String, Future<void> Function()>{
+      'Forget': () => prefs.btDeviceForget('omi-1'),
+      'Remove From Omi': () async {
+        final original = AccessorySetup.instance;
+        AccessorySetup.instance = AccessorySetup(
+            isIOS: true,
+            invoke: (method, [args]) async => method == 'isSupported' ? true : {'removed': true},
+            debugLog: (_) {});
+        try {
+          expect(await removeAccessoryDevice(savedOmi), isTrue);
+        } finally {
+          AccessorySetup.instance = original;
+        }
+      },
+      'another account': () => prefs.saveString('uid', 'u2'),
+      'another account that also connected it': () async {
+        await prefs.saveStringList('pairedDeviceIds:u2', ['omi-1']);
+        await prefs.saveString('uid', 'u2');
+      },
+      'an expired session': () async => prefs.clearUserDisplayCache(),
+      'a cleared pairing history': () => prefs.remove('pairedDeviceIds:u1'),
+      'a replacement pendant': () async {
+        await prefs.saveStringList('pairedDeviceIds:u1', ['omi-1', 'omi-2']);
+        await prefs.btDeviceSet(pendant('omi-2'));
+      },
+    };
+    // Still a saved pendant of the signed-in account, so the pill keeps showing one.
+    const stillSaved = {'another account that also connected it', 'a replacement pendant'};
+    for (final MapEntry(key: name, value: lose) in losses.entries) {
+      testWidgets('$name: the pill follows with nothing from the provider', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), prefs: saved());
+        expect(pillSaysSaved, findsOneWidget);
+        await tester.runAsync(lose);
+        await tester.pump();
+        expect(device(tester).paired, isNull);
+        expect(stillSaved.contains(name) ? pillSaysSaved : pillSaysConnect, findsOneWidget);
+        debugDefaultTargetPlatformOverride = null;
+      });
+
+      testWidgets('$name with the sheet open: the phone comes first and nothing reconnects', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+        await openSheet(tester);
+        // A tap that lands before the sheet has redrawn is refused too.
+        final stale = tester.widget<OmiButton>(connect).onPressed!;
+        final settings = tester.widget<GestureDetector>(find.byKey(const Key('phone_mic_sheet_settings'))).onTap!;
+        await tester.runAsync(lose);
+        settings();
+        stale();
+        await tester.pump();
+        expect(device(tester).userReconnects, 0);
+        expect(connect, findsNothing);
+        expect(tester.getTopLeft(record).dy, lessThan(tester.getTopLeft(connectDevice).dy));
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    void returnDevice(WidgetTester tester, String id) {
+      device(tester)
+        ..connectedDevice = pendant(id)
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+    }
+
+    for (final (change, id) in [
+      ('a replacement pendant', 'omi-2'),
+      ('an expired session', 'omi-1'),
+      ('another account that also connected it', 'omi-1'),
+      ('a different connection without a pairing change', 'omi-2'),
+    ]) {
+      testWidgets('automatic return after $change cannot restore the old card', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+        await openSheet(tester);
+        expect(title, findsOneWidget);
+        final lose = losses[change];
+        if (lose != null) {
+          await tester.runAsync(lose);
+          await tester.pump();
+          expect(title, findsNothing);
+        }
+        returnDevice(tester, id);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        if (change == 'a replacement pendant') await shoot(tester, 'replacement');
+        expect(title, findsNothing);
+        expect(status, findsNothing);
+        expect(find.byKey(const Key('phone_mic_sheet_settings')), findsNothing);
+        expect(connectDevice, findsOneWidget);
+        await tester.pump(PhoneMicSheet.backHold);
+        await tester.pumpAndSettle();
+        expect(sheet, findsOneWidget);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    testWidgets('automatic return of the saved Omi shows its battery and closes the sheet', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+      await openSheet(tester);
+      returnDevice(tester, 'omi-1');
+      await tester.pump();
+      expect(textOf(tester, status), 'Connected · 82%');
+      expect(device(tester).userReconnects, 0);
+      await tester.pump(const Duration(milliseconds: 300));
+      await shoot(tester, 'matching');
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a direct switch between connected devices cancels the saved card dismissal', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+      await openSheet(tester);
+      returnDevice(tester, 'omi-1');
+      await tester.pump();
+      expect(textOf(tester, status), 'Connected · 82%');
+      returnDevice(tester, 'omi-2');
+      await tester.pump();
+      expect(title, findsNothing);
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pumpAndSettle();
+      expect(connectDevice, findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('owner loss during the automatic return cancels the pending dismissal', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+      await openSheet(tester);
+      returnDevice(tester, 'omi-1');
+      await tester.pump();
+      expect(textOf(tester, status), 'Connected · 82%');
+      await tester.runAsync(losses['an expired session']!);
+      await tester.pump();
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pumpAndSettle();
+      expect(connectDevice, findsOneWidget);
+      expect(title, findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a pairing lost while Connect runs drops the device, and Try Again never shows', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), prefs: saved(), height: 620);
+      await openSheet(tester);
+      await tester.tap(connect);
+      await tester.pump();
+      expect(device(tester).userReconnects, 1);
+      await tester.runAsync(losses['Forget']!);
+      await tester.pump();
+      expect(connect, findsNothing);
+      await tester.pump(PhoneMicSheet.minimumWait);
+      await tester.pumpAndSettle();
+      expect(find.text('Try Again'), findsNothing);
+      expect(record, findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('Home gone under the sheet: Connect is refused and the phone line only closes it', (tester) async {
+      final capture = _FakeCapture();
+      await pumpHeader(tester, capture, prefs: saved(), height: 620);
+      final provider = device(tester);
+      await openSheet(tester);
+      final stale = tester.widget<OmiButton>(connect).onPressed!;
+      final navigator = Navigator.of(tester.element(sheet));
+      // Home leaves under the open sheet, as the auth page replaces it on an expired session.
+      navigator.replaceRouteBelow(
+          anchorRoute: ModalRoute.of(tester.element(sheet))!,
+          newRoute: MaterialPageRoute(builder: (_) => const SizedBox()));
+      await tester.pumpAndSettle();
+      expect(pill, findsNothing);
+      stale();
+      await tester.pump();
+      expect(provider.userReconnects, 0);
+      expect(connect, findsNothing);
+      await tester.tap(record);
+      await tester.pumpAndSettle();
+      expect(capture.starts, 0);
+      expect(sheet, findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    for (final (name, key, value) in <(String, String, Object)>[
+      ('a mistyped uid', 'uid', 7),
+      ('a mistyped history', 'pairedDeviceIds:u1', 'omi-1'),
+      ('a history of other things', 'pairedDeviceIds:u1', <Object>[7]),
+      ('a saved device that is not JSON', 'btDevice', 'not-json'),
+      ('a saved device that is not an object', 'btDevice', '[1]'),
+      ('a mistyped saved device', 'btDevice', true),
+      ('a malformed locator', 'btDevice', '{"id":"omi-1","type":"omi","locator":{"kind":0,"extras":7}}'),
+    ]) {
+      testWidgets('$name: Home shows Connect and writes nothing', (tester) async {
+        // Start-up has its own repair of `uid`; the bad value lands after it.
+        await pumpHeader(tester, _FakeCapture(), prefs: saved());
+        SharedPreferences.setMockInitialValues({...saved(), key: value});
+        final stored = SharedPreferencesUtil.rawPreferences!;
+        await stored.reload();
+        Map<String, Object?> contents() => {for (final key in stored.getKeys()) key: stored.get(key)};
+        final before = contents();
+        expect(before[key], value);
+        device(tester)
+          ..paired = BtDevice.empty()
+          ..notifyListeners();
+        await tester.pump();
+        expect(pillSaysConnect, findsOneWidget);
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+        await stored.reload();
+        expect(contents(), before);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+  });
+
+  // The running app already holds the pendant when the account changes; nothing relaunches.
+  group('Loaded pendant after an account change', () {
+    final prefs = SharedPreferencesUtil();
+    final pillSaysAway = find.descendant(of: pill, matching: find.text('Not connected'));
+    final pillSaysConnect = find.descendant(of: pill, matching: find.text('Connect'));
+    final connectDevice = find.byKey(const Key('phone_mic_sheet_connect'));
+    final onDisk = {'uid': 'a', 'btDevice': jsonEncode(omi.toJson())};
+
+    void phoneFirst(WidgetTester tester) {
+      expect(title, findsNothing);
+      expect(connect, findsNothing);
+      expect(tester.getTopLeft(record).dy, lessThan(tester.getTopLeft(connectDevice).dy));
+    }
+
+    for (final (name, uid) in [('another account', 'b'), ('signed out', '')]) {
+      testWidgets('$name: the pill and the first tap offer Connect and the phone', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), paired: omi, prefs: onDisk, height: 620);
+        device(tester).pairedFor = 'a';
+        expect(pillSaysAway, findsOneWidget);
+        await tester.runAsync(() => prefs.saveString('uid', uid));
+        await tester.pump();
+        expect(pillSaysConnect, findsOneWidget);
+        await openSheet(tester);
+        phoneFirst(tester);
+        expect(prefs.btDevice.id, omi.id);
+        debugDefaultTargetPlatformOverride = null;
+      });
+
+      testWidgets('$name: a tap that lands before the redraw is checked too', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), paired: omi, prefs: onDisk, height: 620);
+        device(tester).pairedFor = 'a';
+        final stale = tester
+            .widget<GestureDetector>(find.descendant(of: pill, matching: find.byType(GestureDetector)).first)
+            .onTap!;
+        await tester.runAsync(() => prefs.saveString('uid', uid));
+        stale();
+        await tester.pumpAndSettle();
+        phoneFirst(tester);
+        debugDefaultTargetPlatformOverride = null;
+      });
+
+      testWidgets('$name with the sheet open: the pendant goes and nothing reconnects', (tester) async {
+        await pumpHeader(tester, _FakeCapture(), paired: omi, prefs: onDisk, height: 620);
+        device(tester).pairedFor = 'a';
+        await openSheet(tester);
+        expect(textOf(tester, title), 'Omi');
+        final stale = tester.widget<OmiButton>(connect).onPressed!;
+        await tester.runAsync(() => prefs.saveString('uid', uid));
+        stale();
+        await tester.pump();
+        expect(device(tester).userReconnects, 0);
+        phoneFirst(tester);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    testWidgets('the same account reconnects as before', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, prefs: onDisk, height: 620);
+      device(tester).pairedFor = 'a';
+      await tester.runAsync(() => prefs.saveString('uid', 'a'));
+      await tester.pump();
+      expect(pillSaysAway, findsOneWidget);
+      await openSheet(tester);
+      await tester.tap(connect);
+      await tester.pump();
+      expect(device(tester).userReconnects, 1);
+      device(tester)
+        ..connectedDevice = omi
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+      await tester.pump();
+      expect(textOf(tester, status), 'Connected · 82%');
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pump(PhoneMicSheet.minimumWait);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a connected pendant keeps its battery pill through the change', (tester) async {
+      await pumpHeader(tester, _FakeCapture(), paired: omi, prefs: onDisk);
+      device(tester)
+        ..pairedFor = 'a'
+        ..connectedDevice = omi
+        ..displayBatteryLevel = 82
+        ..notifyListeners();
+      await tester.runAsync(() => prefs.saveString('uid', 'b'));
+      await tester.pump();
+      expect(find.descendant(of: pill, matching: find.text('82%')), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  // The running app holds X, loaded from storage, while storage moves on and says nothing to the provider. X and Y
+  // were both connected by this account, so only the current selection can tell them apart.
+  group('Loaded pendant after the saved device changes', () {
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+    setUpAll(() async {
+      ConnectivityPlatform.instance = _Offline();
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+      try {
+        await ServiceManager.init();
+      } catch (_) {} // already initialized
+    });
+
+    BtDevice pendant(String id, String name) =>
+        BtDevice(id: id, name: name, type: DeviceType.omi, rssi: -40, locator: DeviceLocator.bluetooth(deviceId: id));
+    final x = pendant('omi-x', 'Omi X');
+    final y = pendant('omi-y', 'Omi Y');
+    final prefs = SharedPreferencesUtil();
+    final pillSaysAway = find.descendant(of: pill, matching: find.text('Not connected'));
+    final pillSaysConnect = find.descendant(of: pill, matching: find.text('Connect'));
+    final settings = find.byKey(const Key('phone_mic_sheet_settings'));
+    final connectDevice = find.byKey(const Key('phone_mic_sheet_connect'));
+    _RealDevice real(WidgetTester tester) => tester.element(pill).read<DeviceProvider>() as _RealDevice;
+
+    Future<void> pumpLoaded(WidgetTester tester) async {
+      late _RealDevice provider;
+      await pumpHeader(tester, _FakeCapture(), provider: () {
+        addTearDown(() => provider.dispose());
+        return provider = _RealDevice();
+      }, prefs: {
+        'uid': 'u1',
+        'btDevice': jsonEncode(x.toJson()),
+        'btDevices': [jsonEncode(x.toJson()), jsonEncode(y.toJson())],
+        'pairedDeviceIds:u1': ['omi-x', 'omi-y'],
+      }, height: 620);
+      await tester.runAsync(provider.getDeviceInfo);
+      await tester.pump();
+      expect(provider.pairedDevice?.id, x.id);
+      expect(pillSaysAway, findsOneWidget);
+    }
+
+    /// The link alone, as the pill and the sheet read it.
+    void link(WidgetTester tester, BtDevice? device) {
+      real(tester)
+        ..connectedDevice = device
+        ..notifyListeners();
+    }
+
+    void phoneFirst(WidgetTester tester) {
+      expect(title, findsNothing);
+      expect(connect, findsNothing);
+      expect(tester.getTopLeft(record).dy, lessThan(tester.getTopLeft(connectDevice).dy));
+    }
+
+    Future<void> removeFromOmi() async {
+      final original = AccessorySetup.instance;
+      AccessorySetup.instance = AccessorySetup(
+          isIOS: true,
+          invoke: (method, [args]) async => method == 'isSupported' ? true : {'removed': true},
+          debugLog: (_) {});
+      try {
+        expect(await removeAccessoryDevice(x, forgetDevice: (_) async {}), isTrue);
+      } finally {
+        AccessorySetup.instance = original;
+      }
+    }
+
+    for (final (name, change, next) in <(String, Future<void> Function(), BtDevice?)>[
+      ('Forget', () => prefs.btDeviceForget(x.id), null),
+      ('Remove From Omi', removeFromOmi, null),
+      ('a replacement', () => prefs.btDeviceSet(y), y),
+    ]) {
+      testWidgets('$name: a fresh tap offers ${next?.name ?? 'the phone'}', (tester) async {
+        await pumpLoaded(tester);
+        await tester.runAsync(change);
+        await tester.pump();
+        expect(real(tester).pairedDevice?.id, x.id, reason: 'the provider was not told');
+        expect(next == null ? pillSaysConnect : pillSaysAway, findsOneWidget);
+        await openSheet(tester);
+        if (next == null) {
+          phoneFirst(tester);
+        } else {
+          expect(textOf(tester, title), next.name);
+          await tester.tap(connect);
+          await tester.pump();
+          expect(real(tester).userReconnects, 1);
+          await tester.pump(PhoneMicSheet.minimumWait);
+          await tester.pumpAndSettle();
+        }
+        debugDefaultTargetPlatformOverride = null;
+      });
+
+      testWidgets('$name: a pill tap that lands before the redraw opens the phone first', (tester) async {
+        await pumpLoaded(tester);
+        final stale = tester
+            .widget<GestureDetector>(find.descendant(of: pill, matching: find.byType(GestureDetector)).first)
+            .onTap!;
+        await tester.runAsync(change);
+        stale();
+        await tester.pumpAndSettle();
+        phoneFirst(tester);
+        debugDefaultTargetPlatformOverride = null;
+      });
+
+      testWidgets('$name with the sheet open: the card goes and its old taps do nothing', (tester) async {
+        await pumpLoaded(tester);
+        await openSheet(tester);
+        expect(textOf(tester, title), x.name);
+        final staleConnect = tester.widget<OmiButton>(connect).onPressed!;
+        final staleSettings = tester.widget<GestureDetector>(settings).onTap!;
+        await tester.runAsync(change);
+        staleSettings();
+        staleConnect();
+        await tester.pump();
+        expect(real(tester).userReconnects, 0);
+        expect(sheet, findsOneWidget);
+        phoneFirst(tester);
+        debugDefaultTargetPlatformOverride = null;
+      });
+
+      testWidgets('$name while the returned card is closing: the sheet stays', (tester) async {
+        await pumpLoaded(tester);
+        await openSheet(tester);
+        link(tester, x);
+        await tester.pump();
+        expect(textOf(tester, status), startsWith('Connected'));
+        await tester.runAsync(change);
+        await tester.pump();
+        await tester.pump(PhoneMicSheet.backHold);
+        await tester.pumpAndSettle();
+        expect(title, findsNothing);
+        expect(sheet, findsOneWidget);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    testWidgets('unrelated provider updates read no pairing record, connected or not', (tester) async {
+      await pumpLoaded(tester);
+      final others = _CountedList(['omi-z']);
+      SharedPreferences.setMockInitialValues({
+        'uid': 'u1',
+        'btDevice': jsonEncode(x.toJson()),
+        'pairedDeviceIds:u2': others,
+      });
+      await SharedPreferencesUtil.rawPreferences!.reload();
+      real(tester).notifyListeners();
+      await tester.pump();
+      expect(pillSaysAway, findsOneWidget, reason: 'nobody is known to have connected it');
+      expect(others.reads, isPositive);
+      others.reads = 0;
+      for (var i = 0; i < 20; i++) {
+        real(tester).notifyListeners();
+        await tester.pump();
+      }
+      expect(others.reads, 0);
+      // A live pill needs no owner at all, even when a record has just changed.
+      link(tester, x);
+      await tester.pump();
+      await tester.runAsync(() => prefs.saveStringList('pairedDeviceIds:u3', ['omi-z']));
+      for (var i = 0; i < 20; i++) {
+        real(tester).notifyListeners();
+        await tester.pump();
+      }
+      expect(others.reads, 0);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    for (final (name, loaded, bad) in <(String, bool, Map<String, Object>)>[
+      ('a mistyped uid', true, {'uid': 7}),
+      ('a mistyped uid with nothing loaded', false, {'uid': 7}),
+      (
+        'a mistyped history',
+        true,
+        {
+          'pairedDeviceIds:u1': 'omi-x',
+          'pairedDeviceIds:u2': [x.id]
+        }
+      ),
+      ('a saved device that is not JSON', true, {'btDevice': 'not-json'}),
+      ('a mistyped saved device', true, {'btDevice': true}),
+      ('a saved device with no usable id', true, {'btDevice': '{"id":7,"type":"omi"}'}),
+    ]) {
+      testWidgets('$name: the real provider offers nothing and writes nothing', (tester) async {
+        await pumpLoaded(tester);
+        if (!loaded) real(tester).pairedDevice = null;
+        SharedPreferences.setMockInitialValues({'uid': 'u1', 'btDevice': jsonEncode(x.toJson()), ...bad});
+        final stored = SharedPreferencesUtil.rawPreferences!;
+        await stored.reload();
+        Map<String, Object?> contents() => {for (final key in stored.getKeys()) key: stored.get(key)};
+        final before = contents();
+        real(tester).notifyListeners();
+        await tester.pump();
+        expect(pillSaysConnect, findsOneWidget);
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+        await stored.reload();
+        expect(contents(), before);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    testWidgets('another live device is not this card\'s success', (tester) async {
+      await pumpLoaded(tester);
+      await openSheet(tester);
+      link(tester, y);
+      await tester.pump();
+      expect(title, findsNothing);
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pumpAndSettle();
+      expect(sheet, findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the saved device\'s own return still closes the sheet', (tester) async {
+      await pumpLoaded(tester);
+      await openSheet(tester);
+      await tester.tap(connect);
+      await tester.pump();
+      expect(real(tester).userReconnects, 1);
+      link(tester, x);
+      await tester.pump();
+      expect(textOf(tester, status), startsWith('Connected'));
+      await tester.pump(PhoneMicSheet.backHold);
+      await tester.pump(PhoneMicSheet.minimumWait);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
       debugDefaultTargetPlatformOverride = null;
     });
   });

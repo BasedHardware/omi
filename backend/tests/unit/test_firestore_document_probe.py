@@ -13,6 +13,7 @@ from database.firestore_document_probe import (  # noqa: E402
     FIRESTORE_QUERY_OPERATIONS,
     collection_pattern,
     install_document_read_probe,
+    record_raw_count_aggregation,
 )
 
 
@@ -509,6 +510,28 @@ def _billed(collection, kind):
         collection=collection, kind=kind, tier=tier_context.current_tier()
     )._value.get()
     return float(value or 0)
+
+
+@pytest.mark.parametrize(
+    ('matched_count', 'expected_reads', 'outcome'),
+    [(0, 1, 'miss'), (1001, 2, 'hit'), (None, 1, 'floor')],
+)
+def test_raw_count_aggregation_hook_records_billed_reads_and_query_operations(matched_count, expected_reads, outcome):
+    firestore_agg = pytest.importorskip('google.cloud.firestore_v1.aggregation')
+    AggregationQuery = firestore_agg.AggregationQuery
+    query = AggregationQuery.__new__(AggregationQuery)
+    query._collection_ref = _AggCollection(('users', 'u1', 'conversations'))
+    install_document_read_probe()
+
+    read_before = _count('users/conversations', outcome)
+    billed_before = _billed('users/conversations', 'query')
+    operations_before = _count_operations('users/conversations')
+
+    record_raw_count_aggregation(query, matched_count)
+
+    assert _count('users/conversations', outcome) == read_before + expected_reads
+    assert _billed('users/conversations', 'query') == billed_before + expected_reads
+    assert _count_operations('users/conversations') == operations_before + 1
 
 
 def test_collection_pattern_resolves_a_unique_collection_group_parent():

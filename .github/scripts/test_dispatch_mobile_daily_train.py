@@ -34,7 +34,7 @@ class IdlePollTests(unittest.TestCase):
         self.stub("ios_beta_group_sampling_builds", ["1778", "1779"])
         self.http = self.enterContext(patch.object(poll.urllib.request, "urlopen"))
         self.enterContext(patch.dict(os.environ, {"POSTHOG_PERSONAL_API_KEY": "test"}))
-        self.set_sampling("android:1787,ios:1778,ios:1779")
+        self.set_sampling("android:1787,ios:1779")
 
     def stub(self, name, value=None):
         return self.enterContext(patch.object(self.train, name, return_value=value))
@@ -72,7 +72,7 @@ class IdlePollTests(unittest.TestCase):
         self.http.assert_not_called()
 
     def test_sampling_drift_or_unavailable_runs_train_without_writes(self):
-        for value in ("ios:1778", "ios:1777,ios:1778,ios:1779"):
+        for value in ("ios:1778", "ios:1778,ios:1779"):
             self.set_sampling(value)
             self.assertFalse(poll.idle(now=self.now))
         self.http.side_effect = TimeoutError()

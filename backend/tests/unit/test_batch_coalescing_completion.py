@@ -112,6 +112,7 @@ async def exercise_publication(client, tmp_path, monkeypatch, mode, start, with_
     monkeypatch.setattr(intake, 'with_context', lambda wav, _: wav)
 
     states = ['fg60', 'bg300', 'fg_preview300', 'none']
+    arms = ['treatment', 'control', 'control', 'treatment'] if with_seal_age else ['control'] * len(states)
     seal_ages = [60_500, 300_000, 325_000, 50]
 
     def phone_age_count(state):
@@ -136,6 +137,7 @@ async def exercise_publication(client, tmp_path, monkeypatch, mode, start, with_
                 'X-App-Platform': platform,
                 'X-Device-Id-Hash': 'abcd1234',
                 'X-Omi-Upload-Hold': state,
+                'X-Omi-Batch-Silence-Arm': arms[index],
                 'X-Omi-Upload-Hold-Age-Ms': '000086400',
                 'X-Omi-Upload-Trace': f'sealed={now - 100};gate=none',
                 'X-Omi-Upload-Journal-Recovery': 'fresh',
@@ -203,8 +205,10 @@ async def exercise_publication(client, tmp_path, monkeypatch, mode, start, with_
     delivered = Mock()
     monkeypatch.setattr(metrics, 'DELIVERED', delivered)
     monkeypatch.setattr(projection, 'time', lambda: now + 22)
-    for target in targets:
+    for index, target in enumerate(targets):
         segment_ids = db.rows['intakes', target]['segment_ids']
+        expected = 'unknown' if mode == 'merged' and len(set(arms)) > 1 else arms[index]
+        assert {db.rows['jobs', sid]['silence_arm'] for sid in segment_ids} == {expected}
         binding = ProjectionBinding(**db.rows['jobs', segment_ids[0]]['projection_binding'])
         publish, _, _ = native_finish_completion(
             monkeypatch,

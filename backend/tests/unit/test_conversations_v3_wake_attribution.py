@@ -208,6 +208,34 @@ def test_every_production_wake_names_a_closed_source():
     assert unused <= {'late_follow_up', 'budget_continuation'}, unused
 
 
+def test_every_production_result_is_a_closed_result():
+    """Every ``wake_attribution.wake(source, result)`` names results from ``WAKE_RESULTS`` (a literal, or a
+    conditional between literals). The presence decision of a late follow-up is a separate counter."""
+    path = BACKEND / 'utils' / 'conversations' / 'v3' / 'triggers.py'
+    tree = ast.parse(path.read_text())
+    found = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == 'wake'
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == 'wake_attribution'
+        ):
+            source, result = node.args
+            pending = [result]
+            while pending:
+                value = pending.pop()
+                if isinstance(value, ast.IfExp):
+                    pending.extend((value.body, value.orelse))
+                    continue
+                assert isinstance(value, ast.Constant), ast.dump(value)
+                assert value.value in wake_attribution.WAKE_RESULTS, value.value
+                found.append((ast.unparse(source), value.value))
+    assert ('source', 'created') in found and ("'late_follow_up'", 'deduped') in found
+    assert wake_attribution.WAKE_RESULTS == ('created', 'deduped', 'error', 'skipped', 'coalesced')
+
+
 def test_source_is_required():
     calls = [
         lambda: triggers.enqueue('u'),
@@ -228,6 +256,7 @@ class Queue:
         self.names = set()
         self.fail = fail
         self.created = []
+        self.payloads = {}
 
     def enqueue(self, queue, url, task_id, payload, *, schedule_at=None, **_):
         if self.fail:
@@ -236,6 +265,7 @@ class Queue:
             return False
         self.names.add(task_id)
         self.created.append(task_id)
+        self.payloads[task_id] = payload
         return True
 
 
@@ -245,6 +275,7 @@ def tasks(monkeypatch):
     monkeypatch.setattr(triggers, 'enqueue_named_task', fake.enqueue)
     monkeypatch.setattr(triggers, 'task_base', lambda: 'https://tasks.test')
     monkeypatch.delenv(reliability_experiments.ENV, raising=False)
+    monkeypatch.delenv('REDIS_DB_HOST', raising=False)  # the presence read never leaves the process
 
     class Clock(datetime):
         @classmethod
@@ -317,6 +348,25 @@ def test_late_follow_up_is_its_own_attempt(tasks, monkeypatch):
     assert moved[('late_follow_up', 'created')] == 1
     assert moved[('late_follow_up', 'deduped')] == 1
     assert len(tasks.created) == 2
+
+
+def test_late_follow_up_presence_is_counted_apart_from_its_create_attempt(tasks, monkeypatch):
+    monkeypatch.setenv(reliability_experiments.ENV, 'instant_live_text')
+    monkeypatch.setattr(triggers, 'owner_presence', lambda uid: 'hidden')
+    decisions = {d: wake_attribution.LATE_FOLLOW_UP_PRESENCE.labels(d)._value.get() for d in ('would_skip', 'skipped')}
+    before = snapshot('speech_write', 'late_follow_up')
+    triggers.enqueue('u', source='speech_write')
+    triggers.enqueue('u', source='speech_write')  # refused: measured, and still followed up (suppression off)
+    moved = delta(before)
+    assert moved[('late_follow_up', 'created')] == 1 and sum(moved.values()) == 3
+    assert wake_attribution.LATE_FOLLOW_UP_PRESENCE.labels('would_skip')._value.get() - decisions['would_skip'] == 1
+    assert wake_attribution.LATE_FOLLOW_UP_PRESENCE.labels('skipped')._value.get() == decisions['skipped']
+
+
+def test_an_unlisted_presence_decision_is_bounded():
+    before = wake_attribution.LATE_FOLLOW_UP_PRESENCE.labels('invalid')._value.get()
+    wake_attribution.presence('not-a-decision')
+    assert wake_attribution.LATE_FOLLOW_UP_PRESENCE.labels('invalid')._value.get() - before == 1
 
 
 def test_summary_stage_attempts_are_counted(tasks):
@@ -481,7 +531,7 @@ def test_lease_module_marks_its_transactions_as_bookkeeping(monkeypatch, name):
 
 
 def deliveries(name_class, outcome, writes):
-    return wake_attribution.DELIVERIES.labels(name_class, outcome, writes)._value.get()
+    return wake_attribution.DELIVERIES.labels(name_class, outcome, writes, 'unknown')._value.get()
 
 
 def task_request(name):
@@ -565,7 +615,14 @@ def _keep_rules(node):
             yield from _keep_rules(value)
 
 
-@pytest.mark.parametrize('metric', ['omi_conversations_v3_wakes_total', 'omi_conversations_v3_deliveries_total'])
+@pytest.mark.parametrize(
+    'metric',
+    [
+        'omi_conversations_v3_wakes_total',
+        'omi_conversations_v3_deliveries_total',
+        'omi_conversations_v3_late_follow_up_presence_total',
+    ],
+)
 @pytest.mark.parametrize(
     'profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml', 'cloud_run_gmp_sidecar.yaml']
 )
@@ -574,7 +631,78 @@ def test_the_counters_are_registered_and_survive_the_scrape_allow_lists(metric, 
 
     wake_attribution.wake('sweep', 'created')
     wake_attribution.delivered(None, 'committed', None)
+    wake_attribution.presence('no_entry')
     assert metric in generate_latest(REGISTRY).decode()
     documents = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
     rules = [rule for document in documents for rule in _keep_rules(document) if 'omi_' in rule]
     assert any(re.fullmatch(rule, metric) for rule in rules)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cid,cohort', [('r', 'on'), ('a', 'passes')])
+async def test_write_and_slot_share_original_clock_and_bucket_even_after_rollback(tasks, monkeypatch, cid, cohort):
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE', 'passes')
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT', '10')
+    monkeypatch.setenv(reliability_experiments.ENV, 'instant_live_text')
+    monkeypatch.setattr(triggers.store, 'mark_pending', lambda *args, **kwargs: True)
+    monkeypatch.setattr(triggers, 'late_follow_up_presence_read_enabled', lambda: False)
+    monkeypatch.setattr(triggers.time, 'time_ns', lambda: 100_000_000_000)
+    triggers.changed('u', cid, source='speech_write')
+    triggers.changed('u', cid, source='speech_write')
+    first, late = tasks.created
+    for name in (first, late):
+        assert tasks.payloads[name]['c1_cohort'] == cohort
+        assert tasks.payloads[name]['c1_wake_ms'] == 100_000
+        assert 'cid' not in tasks.payloads[name]
+
+    async def busy(uid, *, background):
+        return 'busy'
+
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT', '0')
+    monkeypatch.setattr(service, 'reconcile', busy)
+    monkeypatch.setattr(wake_attribution.time, 'time_ns', lambda: 112_500_000_000)
+    child = wake_attribution.C1_WAKE.labels(cohort)
+    before = child._sum.get()
+    body = route.ReconcileRequest(**tasks.payloads[late])
+    assert await route.reconcile(body, task_request(late), _retry=0) == {'outcome': 'busy'}
+    assert child._sum.get() - before == 12.5
+    assert any(
+        sample.name.endswith('_total')
+        and sample.labels['c1_cohort'] == cohort
+        and sample.labels['name_class'] == 'late'
+        and sample.labels['outcome'] == 'busy'
+        and sample.value > 0
+        for sample in wake_attribution.DELIVERIES.collect()[0].samples
+    )
+
+
+@pytest.mark.parametrize('kind', ['settle', 'backoff'])
+def test_first_locks_match_sources_once_and_use_actual_delivery_class(monkeypatch, kind):
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE', 'passes')
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT', '10')
+    locked = dict(status='completed', finished_at=NOW)
+    rows = [
+        dict(locked, id='a', v3_recording_ids=['r']),
+        dict(locked, id='r', v3_recording_ids=['a']),
+        dict(locked, id='mixed', v3_recording_ids=['a', 'r']),
+        dict(locked, id='old', v3_recording_ids=['r']),
+        dict(locked, id='backfill', v3_recording_ids=['a'], backfilled=True),
+        dict(locked, id='open', v3_recording_ids=['r'], v3_unlocked=True),
+    ]
+    counts = [wake_attribution.C1_CONVERSATIONS.labels(c)._value for c in ('on', 'passes')]
+    delays = [wake_attribution.C1_FINISH.labels(c, kind)._sum for c in ('on', 'passes')]
+    before = [v.get() for v in counts + delays]
+    with wake_attribution.delivery(f'conversations-v3-{"a"*32}-{kind}-123', None, None):
+        service._observe_first_locks(rows, {'a': {'status': 'in_progress'}, 'old': locked}, NOW + timedelta(seconds=42))
+        service._observe_first_locks(rows, {r['id']: r for r in rows}, NOW + timedelta(seconds=100))
+    assert [v.get() - start for v, start in zip(counts + delays, before)] == [1, 1, 42, 42]
+    assert wake_attribution._delivery_class.get() is None
+
+
+def test_backend_sync_scrapes_guard_inputs():
+    docs = yaml.safe_load_all((BACKEND / 'deploy/cloud_run_gmp_backend_sync.yaml').read_text())
+    rules = [rule for doc in docs for rule in _keep_rules(doc)]
+    for metric in (wake_attribution.C1_CONVERSATIONS, wake_attribution.C1_WAKE, wake_attribution.C1_FINISH):
+        suffixes = ('_total',) if metric is wake_attribution.C1_CONVERSATIONS else ('_bucket', '_count', '_sum')
+        for suffix in suffixes:
+            assert any(re.fullmatch(rule, metric._name + suffix) for rule in rules), metric._name + suffix

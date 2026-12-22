@@ -18,7 +18,8 @@ class ChartMessageWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (chartData.datasets.isEmpty || chartData.datasets.first.dataPoints.isEmpty) {
+    final datasets = chartData.datasets.where((d) => d.dataPoints.isNotEmpty).toList();
+    if (datasets.isEmpty) {
       return const SizedBox.shrink();
     }
 
@@ -37,8 +38,15 @@ class ChartMessageWidget extends StatelessWidget {
             chartData.title,
             style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 20),
-          SizedBox(height: 200, child: chartData.chartType == 'bar' ? _buildBarChart() : _buildLineChart()),
+          for (final dataset in datasets) ...[
+            const SizedBox(height: 20),
+            if (chartData.datasets.length > 1 && dataset.label.isNotEmpty)
+              Padding(
+                  padding: const EdgeInsets.only(bottom: OmiSpacing.sm),
+                  child: Text(dataset.label, style: OmiType.footnote)),
+            SizedBox(
+                height: 200, child: chartData.chartType == 'bar' ? _buildBarChart(dataset) : _buildLineChart(dataset)),
+          ],
         ],
       ),
     );
@@ -73,8 +81,7 @@ class ChartMessageWidget extends StatelessWidget {
     );
   }
 
-  Widget _buildLineChart() {
-    final dataset = chartData.datasets.first;
+  Widget _buildLineChart(ChartDataset dataset) {
     final color = _parseColor(dataset.color);
     final points = dataset.dataPoints;
 
@@ -82,7 +89,7 @@ class ChartMessageWidget extends StatelessWidget {
     double maxY = points.map((p) => p.value).reduce((a, b) => a > b ? a : b);
     double padding = (maxY - minY) * 0.15;
     if (padding == 0) padding = 1;
-    minY = (minY - padding).clamp(0, double.infinity);
+    minY = minY < 0 ? minY - padding : (minY - padding).clamp(0, double.infinity);
     maxY = maxY + padding;
 
     return LineChart(
@@ -167,23 +174,28 @@ class ChartMessageWidget extends StatelessWidget {
     );
   }
 
-  Widget _buildBarChart() {
-    final dataset = chartData.datasets.first;
+  Widget _buildBarChart(ChartDataset dataset) {
     final color = _parseColor(dataset.color);
     final points = dataset.dataPoints;
 
-    double maxY = points.map((p) => p.value).reduce((a, b) => a > b ? a : b);
-    double padding = maxY * 0.15;
-    if (padding == 0) padding = 1;
-    maxY = maxY + padding;
+    final low = points.fold(0.0, (min, p) => p.value < min ? p.value : min);
+    final high = points.fold(0.0, (max, p) => p.value > max ? p.value : max);
+    final padding = (high - low) * 0.15;
+    final minY = low < 0 ? low - padding : 0.0;
+    final maxY = padding == 0
+        ? 1.0
+        : high > 0
+            ? high + padding
+            : 0.0;
 
     return BarChart(
       BarChartData(
+        minY: minY,
         maxY: maxY,
         gridData: FlGridData(
           show: true,
           drawVerticalLine: false,
-          horizontalInterval: _niceInterval(0, maxY),
+          horizontalInterval: _niceInterval(minY, maxY),
           getDrawingHorizontalLine: (value) =>
               FlLine(color: OmiColors.textPrimary.withValues(alpha: 0.06), strokeWidth: 1),
         ),
@@ -205,7 +217,7 @@ class ChartMessageWidget extends StatelessWidget {
             sideTitles: SideTitles(
               showTitles: true,
               reservedSize: 42,
-              interval: _niceInterval(0, maxY),
+              interval: _niceInterval(minY, maxY),
               getTitlesWidget: (value, meta) {
                 if (value == meta.max || value == meta.min) return const SizedBox.shrink();
                 return Text(_formatValue(value), style: OmiType.caption.copyWith(color: OmiColors.textTertiary));

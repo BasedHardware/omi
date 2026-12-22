@@ -26,6 +26,7 @@ from database import processing_attention as attention_db
 from database import redis_db
 from database import users as users_db
 from database.firestore_read_metrics import FirestoreReadSite
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations import transcribing_hold
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
@@ -239,7 +240,7 @@ def _reread(uid: str, conversation_id: str, operation: dict, slots: list) -> dic
         attention_db.finish(uid, operation, 'failed')
         release(slots)
         raise _retry(error) from error
-    if current is None or conversations_db.is_soft_deleted(current):
+    if current is None or conversations_db.is_soft_deleted(current) or is_pre_pairing_quarantined(current):
         attention_db.finish(uid, operation, 'failed')
         release(slots)
         raise _refuse(Outcome.NOT_FOUND, 404, 'not_found', 'Conversation not found')
@@ -252,7 +253,7 @@ def _reread(uid: str, conversation_id: str, operation: dict, slots: list) -> dic
 def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
     """Return ``(wire body, outcome)`` or raise the typed refusal."""
     row = conversations_db.get_conversation(uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID)
-    if row is None or conversations_db.is_soft_deleted(row) or row.get('recording'):
+    if row is None or conversations_db.is_soft_deleted(row) or row.get('recording') or is_pre_pairing_quarantined(row):
         raise _refuse(Outcome.NOT_FOUND, 404, 'not_found', 'Conversation not found')
     if row.get('is_locked'):
         raise _refuse(Outcome.LOCKED, 409, 'conversation_locked', 'A paid plan is required to open this conversation')

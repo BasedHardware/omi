@@ -98,6 +98,16 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _CountingSync extends _Sync {
+  _CountingSync(super.wals);
+  int builds = 0;
+  @override
+  SyncState get syncState {
+    builds++;
+    return super.syncState;
+  }
+}
+
 class _User extends ChangeNotifier implements UserProvider {
   @override
   bool get privateCloudSyncEnabled => false;
@@ -307,6 +317,35 @@ void main() {
     await _pump(tester, const AutoSyncPage(), WalStatus.miss,
         recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(600, 20 * 60)]);
     expect(find.text('20m ready to sync'), findsOneWidget, reason: 'copies never inflate the ready amount');
+  });
+
+  testWidgets('Sync details: the 15 s freshness tick makes no callbacks while the app is hidden (SCA-9445)',
+      (tester) async {
+    final sync = _CountingSync(rows()), device = _Device();
+    addTearDown(sync.dispose);
+    addTearDown(device.dispose);
+    await _pump(
+        tester, Scaffold(body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})), WalStatus.miss);
+    await tester.pump(const Duration(seconds: 15));
+    final shown = sync.builds;
+    expect(shown, greaterThan(1), reason: 'in front, the tick refreshes the relative times');
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    final hidden = sync.builds;
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(seconds: 15));
+    }
+    expect(sync.builds, hidden, reason: 'zero tick callbacks over 10 min hidden');
+    for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(sync.builds, hidden + 1, reason: 'one refresh on return');
+    await tester.pump(const Duration(seconds: 15));
+    expect(sync.builds, hidden + 2, reason: 'then the normal tick');
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   group('backup copies of saved conversations are internal custody, never shown as waiting', () {

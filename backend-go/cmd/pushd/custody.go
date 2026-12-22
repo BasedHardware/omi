@@ -92,6 +92,7 @@ func prefixedAccounting(m *metrics, prefix string) docstore.Accounting {
 // newCustodian is the GCS writer behind the owner fence; tests pass a probe for objects.
 func newCustodian(objects *gcs.ObjectsService, a adapterConfig, fence pushdcustody.Fence) custodian {
 	return pushdcustody.Writer{
+		RegionalBucket: a.regionalBucket, RegionalPercent: a.regionalPercent,
 		Objects: objects, Bucket: a.privateBucket, Codec: crypt.New(a.encryptionSecret), Fence: fence,
 	}
 }

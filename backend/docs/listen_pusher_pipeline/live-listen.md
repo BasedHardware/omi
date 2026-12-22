@@ -2,6 +2,26 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Go batch session admission
+
+`LISTEND_DIRECT_PERCENT` is a per-owner percentage in [0, 100] with default
+zero. Its independent salt is `listend_direct_v1`. At zero, no direct clients
+open. At a positive setting, listend can open or resume a verified owner's
+English mono Opus batch recording without a Python listen socket. The
+[receipt adapter](changes/2026-12-21-listend-batch-receipts.md) requires
+mobile shared-receipt enrollment, matching device and an indexed quiet
+check. [Fresh recordings](changes/2026-12-21-listend-fresh-batch.md) must
+also pass the separate mobile and pipeline cohorts. Their initial claim
+creates the indexed check. Unsupported requests retain the existing proxy or LEP1 selection.
+[Passive socket measurements](changes/2026-12-21-listend-direct-readiness.md)
+separate local handshake candidates from actual direct upgrades.
+
+[Offline Soniox replay](changes/2026-12-21-listend-soniox-replay.md)
+accepts only an explicit zero replay percentage. Its [native persistence differential](changes/2026-12-21-listend-live-segments.md)
+runs against local emulators only. The [shared producer fence and Home receipts](changes/2026-12-21-listend-live-fence.md)
+cover explicitly marked replay rows. The [loopback session harness](changes/2026-12-21-listend-live-orchestration.md)
+exercises the mobile handler through disconnect and drain. No serving route enrolls these rows.
+
 ## Windowed live transcription deadlines
 
 Prod listen explicitly sets `PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED=false`
@@ -97,7 +117,8 @@ paid provider only after an explicit background report and a lifecycle read
 showing the current recording has native batch ownership, durable content and
 published audio. The raw archive and PCM relay continue through the pause.
 Foreground demand starts a fresh live provider connection and capture epoch.
-See the [Stage 1 rollout](changes/2026-12-08-background-vendor-stt.md).
+See the [Stage 1 rollout](changes/2026-12-08-background-vendor-stt.md) and
+[exposure and custody checks](changes/2026-12-17-listen-stt-idle-and-custody.md).
 
 ## Demand-driven live provider lane
 
@@ -735,12 +756,14 @@ visibility edges but do not renew a lease or opt into detail translation.
 ### Soniox idle transport
 
 Soniox bills a real-time stream for every connected second, keepalive silence
-included, so the idle close is default-on. `SONIOX_IDLE_CLOSE_SECONDS` defaults
-to `45` seconds, the value prod listen ran since 2026-10-06; `0`, a negative
-value, `inf` or `off`/`false` is the kill switch and preserves the
+included, so the idle close is default-on. The code default for
+`SONIOX_IDLE_CLOSE_SECONDS` is `45` seconds, the value prod listen ran since
+2026-10-06; prod listen pins `20` seconds (SCA-3656, 2026-12-18) and dev or
+other hosts keep the code default. Rollback removes the pin or sets `45`. `0`,
+a negative value, `inf` or `off`/`false` is the kill switch and preserves the
 always-connected adapter and keepalive wire behavior. Unset, blank or unreadable
 values keep the default. Positive values below `20` seconds clamp to `20`, with
-one warning per process. No environment overrides it.
+one warning per process.
 
 Two triggers start a planned close:
 
@@ -758,21 +781,17 @@ Two triggers start a planned close:
   watchdog wakes once per interval; the next frame reopens through the same
   onset path below.
 
-`SONIOX_IDLE_REARM_SECONDS` defaults to `60` seconds (floor `5`): after a
-successful reopen, the socket stays connected for at least that interval even
-if VAD flaps. Non-finite or invalid rearm values use `60`.
-`SONIOX_IDLE_MAX_CLOSES_PER_HOUR` defaults to `12` planned closes per logical
-session in a rolling monotonic hour, shared by both triggers; invalid or
-non-positive values use `12`. Both legacy and managed connectors retain one
-receiver-owned budget through provider leg rotation/recovery. When a limit
-blocks a close, the transport stays open and continues normal audio/keepalive
-handling. Expired hourly slots rearm naturally without resetting the silence
-timer. Only Soniox legs participate; Modulate, Parakeet and Deepgram continue
-their existing paths.
+`SONIOX_IDLE_REARM_SECONDS` defaults to 60 seconds (floor 5).
+`SONIOX_IDLE_MAX_CLOSES_PER_HOUR` defaults to 12 ordinary closes per rolling
+hour. Both triggers share one receiver budget through provider replacement.
+Each reopen starts a new provider speaker scope.
 
-Every reopen starts a new provider speaker scope (see below), so the VAD policy
-keeps the prod values. Lower VAD thresholds wait for speaker scope to survive a
-reopen: keep the conversation scope and remap the new socket's `SPEAKER_N`.
+`SONIOX_IDLE_CLOSE_REFUSED_ENABLED` defaults on. After either limit refuses
+a close, allow one extra keepalive interval (10 seconds) of continuous idle
+before draining, or close sooner if the normal budget allows it. At the hourly
+cap, also wait out the reopen cooldown. Speech, pre-roll or hangover audio
+cancels the pending exception. Set `false`, `off`, `no`, `disabled` or `0`
+for new sessions to restore both strict limits. Other providers are unaffected.
 
 The first raw VAD silence decision starts a monotonic timer. After the threshold
 and the normal VAD hangover, a skipped-silence chunk schedules a planned close:
@@ -1059,12 +1078,12 @@ or duplicate receipt; timeout/unknown outcomes have no Go fallback or retry.
 Python remains the owner of app lookup, signed webhook delivery, health, usage,
 proactive processing and user-visible sinks.
 
-The adapter defaults off in both pushd and backend-sync. Enabling either side
-does not route traffic: the chart remains at zero replicas until separately
-approved. Authorization approval and backend-sync capacity readbacks are both
-required; the rolling 7-day p99.9 peak concurrency must be no more than 50% of
-measured free backend-sync capacity before headroom approval. See the
-[implementation note](changes/2026-12-11-pushd-app-integration-adapter.md).
+The [adapter](changes/2026-12-11-pushd-app-integration-adapter.md) defaults off in pushd
+and backend-sync. The chart stays at zero replicas until separately approved.
+Authorization and a backend-sync capacity check are required. Rolling seven-day
+p99.9 peak concurrency must be at most 50% of measured free backend-sync capacity.
+[Writer routing](changes/2026-12-21-pushd-writer-route.md) defaults to Python.
+Only `serve:N` selects a Go cohort for new sessions. Reconnects keep the original writer.
 
 Audio-bytes apps use the sibling route `POST /internal/pushd/realtime-audio-bytes`
 behind the same gate, flag and caller identity. The body is the batched raw PCM

@@ -1008,17 +1008,24 @@ def check_no_unprovisioned_beta_backend_hosts() -> list[str]:
 def check_mobile_codemagic_release_triggers() -> list[str]:
     errors: list[str] = []
     codemagic = ROOT / "codemagic.yaml"
-    codemagic_text = codemagic.read_text(encoding="utf-8")
-
+    document, _, yaml_errors = _load_codemagic_with_duplicates(codemagic.read_bytes())
+    errors.extend(yaml_errors)
+    workflows = document.get("workflows")
     for workflow_id in ("ios-internal-auto", "android-internal-auto"):
-        pattern = rf"\n  {re.escape(workflow_id)}:\n(?P<body>.*?)(?=\n  [A-Za-z0-9_-]+:\n|\Z)"
-        match = re.search(pattern, codemagic_text, flags=re.DOTALL)
-        if match is None:
+        workflow = workflows.get(workflow_id) if isinstance(workflows, dict) else None
+        if not isinstance(workflow, dict):
             errors.append(f"codemagic.yaml is missing {workflow_id}")
             continue
-        body = match.group("body")
-        if "    when:\n      changeset:\n        includes:\n          - 'app/**'" not in body:
-            errors.append(f"{workflow_id} must retain its app/** changeset guard")
+        for key in ("when", "triggering"):
+            if key in workflow:
+                errors.append(f"{workflow_id} must leave build selection to the GitHub dispatcher (found {key})")
+        scripts = workflow.get("scripts")
+        first = scripts[0] if isinstance(scripts, list) and scripts else None
+        command = first.get("script") if isinstance(first, dict) and "when" not in first else None
+        lines = command.splitlines() if isinstance(command, str) else []
+        commands = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+        if commands != ["bash scripts/checkout_release_source_pin.sh"]:
+            errors.append(f"{workflow_id} must check out the dispatcher source pin in its first script")
 
     dispatcher = ROOT / ".github/workflows/mobile_internal_build.yml"
     if not dispatcher.exists():

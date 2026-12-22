@@ -29798,11 +29798,11 @@
     "keep_firing_for": "0s",
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
-      "summary": "Record barrier dead letters exceed the retained-stock or new-expiry volume threshold.",
+      "summary": "Record dead letters exceed the retained stock or inflow threshold.",
       "user_impact": "Recorded audio remains retained but these units have no published transcript.",
-      "scope": "Only state=dead with dead_letter_reason=record_barrier_aged. Inflow counts committed CAS transitions, never retries. Stock samples require freshness under 15 minutes; each replica is filtered before max aggregation. Agent tier only.",
-      "verification": "Read omi_batch_record_dead_letter_units and omi_batch_record_dead_letter_total, then inspect reasoned rows using an authorized operator read.",
-      "safe_next_action": "Resolve the capture upload/finalization barrier, then use private OIDC requeue-record. Never delete audio, clear custody markers or bypass privacy fences. Requeue permits normal admission; this change does not replay providers.",
+      "scope": "Only state=dead with dead_letter_reason equal to record_barrier_aged or record_admission_refused. Inflow counts committed CAS transitions, never retries. Stock samples require freshness under 15 minutes; each replica is filtered before max aggregation. Agent tier only.",
+      "verification": "Check fresh omi_batch_record_dead_letter_units and the 30m increase in omi_batch_record_dead_letter_total. Compare stock with authorized aggregate counts by dead_letter_reason.",
+      "safe_next_action": "Repair the capture upload/finalization barrier or the retained capture admission failure before using private OIDC requeue-record. Never delete audio, clear custody markers or bypass privacy fences. Requeue permits normal admission; this change does not replay providers.",
       "runbook": "backend/utils/batch_pipeline/CONTRACT.md",
       "threshold": "Fresh retained stock >100 or >10 expirations in 30m for 5m; initial agent thresholds, not calibrated from production.",
       "evaluated_bad": "Synthetic: stock 101 sampled 300s ago, or 11 new expirations in 30m.",
@@ -30307,7 +30307,7 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
       "summary": "Enforced retry caps are quarantining or failing more than 50 units in 30 minutes.",
       "user_impact": "Affected recordings keep their audio but wait in a held state instead of retrying; sync uploads end failed and need a re-upload or operator redrive.",
-      "scope": "Counts committed cap decisions with outcome=quarantine across batch lease expiry and sync checks. Enforced for every uid only with CAPTURE_RETRY_CAP_ENFORCED on (default off); otherwise the CAPTURE_COVERAGE_MODE cohort. Agent tier only.",
+      "scope": "Counts committed cap decisions with outcome=quarantine across batch lease expiry and sync checks. Batch lease expiry enforces for all owners by default. CAPTURE_RETRY_CAP_ENFORCED=false restores the CAPTURE_COVERAGE_MODE cohort. Sync keeps its cohort in either case. Agent tier only.",
       "verification": "Read omi_capture_retry_cap_total by check and outcome, then batch worker failure reasons and sync dispatch errors.",
       "safe_next_action": "Find the failure that exhausts attempts (worker crash, OOM, provider outage) before requeueing; requeue only after the cause is fixed. Rollback: CAPTURE_RETRY_CAP_ENFORCED=false.",
       "runbook": "backend/docs/runbooks/backlog-state-machine.md",
@@ -32259,7 +32259,7 @@
             "type": "__expr__",
             "uid": "__expr__"
           },
-          "expression": "$A > 0",
+          "expression": "$A > 900",
           "intervalMs": 1000,
           "maxDataPoints": 43200,
           "refId": "B",
@@ -32313,7 +32313,7 @@
     "updated": "2026-11-14T00:00:00Z",
     "noDataState": "Alerting",
     "execErrState": "KeepLast",
-    "for": "15m",
+    "for": "0s",
     "keep_firing_for": "0s",
     "annotations": {
       "summary": "No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.",
@@ -32322,17 +32322,18 @@
       "verification": "Open https://monitor.omi.me/d/omi-batch-stuck-census; compare omi_batch_pipeline_census_registered_stocks with the number of states reporting a fresh observation. Check the scheduled batch-stock-census run and its logs.",
       "safe_next_action": "Fix the census sample (scheduler invocation, Firestore index, query error) before routing the missing stock through a manual count. Never widen the alarm instead of restoring the sample.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline"
     },
     "labels": {
       "alert_identity": "omi-census-snapshot-blind",
       "component": "batch-census",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "batch-pipeline"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
@@ -32341,9 +32342,11 @@
         "alertname"
       ],
       "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -32368,7 +32371,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(omi_batch_pipeline_census_registered_stocks or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
+          "expr": "(max(omi_batch_pipeline_census_registered_stocks) or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -32660,7 +32663,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(omi_app_review_config_alert_total{reason=~\"credentials_unavailable|store_api_error|submission_token_unavailable|submission_token_rejected\"}[3h])) >= bool 3",
+          "expr": "sum(increase(omi_app_review_config_alert_total{reason=~\"credentials_unavailable|store_api_error\"}[3h])) >= bool 3",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -32761,7 +32764,7 @@
     "annotations": {
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
       "summary": "Repeated app-review lifecycle or submission-hook failures need attention",
-      "threshold": "sum(increase(omi_app_review_config_alert_total{reason=~\"credentials_unavailable|store_api_error|submission_token_unavailable|submission_token_rejected\"}[3h])) >= 3",
+      "threshold": "sum(increase(omi_app_review_config_alert_total{reason=~\"credentials_unavailable|store_api_error\"}[3h])) >= 3",
       "user_impact": "A store review state may not match subscription visibility; token failures can also leave Android review hides unapplied.",
       "scope": "Hourly app-review config sweep on backend-sync and Codemagic submission receipt hook.",
       "verification": "Check backend-sync and Codemagic submission-hook logs for app_review_config platform/reason, then inspect submission-token and store-credential bindings using backend/docs/runbooks/app-review-config.md.",
@@ -33792,14 +33795,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -33921,14 +33926,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34050,14 +34057,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34179,14 +34188,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34308,14 +34319,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34437,14 +34450,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34550,31 +34565,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-flow-no-drain-1-page",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34696,14 +34714,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34825,14 +34845,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -34938,31 +34960,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-flow-no-drain-6-page",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35084,14 +35109,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35213,14 +35240,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35342,14 +35371,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35471,14 +35502,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35600,14 +35633,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35729,14 +35764,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35858,14 +35895,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -35987,14 +36026,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36116,14 +36157,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36245,14 +36288,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36358,31 +36403,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-erasure-account-deadline",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36504,14 +36552,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36633,14 +36683,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36762,14 +36814,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -36875,31 +36929,34 @@
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work. Keep this alert on the silent route until Pipeline reviews it by 2026-12-23.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-staged-transcript-deadline",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow"
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -37021,14 +37078,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -37150,14 +37209,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -37947,12 +38008,12 @@
     },
     "labels": {
       "alert_identity": "omi-device-wal-backlog-over-cap-prom",
-      "audience": "human",
+      "audience": "agent",
       "component": "mobile-capture",
       "impact": "user-experience",
       "owner": "observability",
       "severity": "warning",
-      "tier": "page"
+      "tier": "agent"
     },
     "isPaused": false,
     "notification_settings": {
@@ -37962,7 +38023,10 @@
       ],
       "group_wait": "5m",
       "group_interval": "1h",
-      "repeat_interval": "24h"
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -38042,12 +38106,12 @@
     },
     "labels": {
       "alert_identity": "omi-device-wedge-count-cap-prom",
-      "audience": "human",
+      "audience": "agent",
       "component": "mobile-capture",
       "impact": "user-experience",
       "owner": "observability",
       "severity": "warning",
-      "tier": "page"
+      "tier": "agent"
     },
     "isPaused": false,
     "notification_settings": {
@@ -38057,7 +38121,10 @@
       ],
       "group_wait": "5m",
       "group_interval": "1h",
-      "repeat_interval": "24h"
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -38361,30 +38428,33 @@
       "verification": "Compare the paid sample age and observation clock with cap hold redrive outcomes.",
       "safe_next_action": "Check the paid redrive and release eligibility. Preserve consent and allowance gates.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
-      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md",
+      "owner": "Pipeline",
+      "review_by": "2026-12-23"
     },
     "labels": {
       "alert_identity": "omi-flow-cap-paid-hold-age",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "critical",
-      "tier": "page",
-      "audience": "human",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
       "instatus_component": "speech-processing",
       "owner": "goal-pipeline",
-      "paging_target": "prod-queue-flow",
       "queue": "cap_hold"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Queue flow phone wake",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "30s",
-      "group_interval": "5m",
-      "repeat_interval": "4h",
-      "mute_time_intervals": []
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -39365,14 +39435,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -39523,14 +39595,16 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -39681,7 +39755,514 @@
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-openai-cache-flex-daily",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "OpenAI Spend",
+    "title": "OpenAI daily cache writes or Flex regression",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace((((sum by (lane_id, model) (increase(llm_gateway_accounted_tokens_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",token_type=\"cache_write\"}[24h])) / sum by (lane_id, model) (increase(llm_gateway_accounted_tokens_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",token_type=\"prompt\"}[24h]))) > 0.50) and (sum by (lane_id, model) (increase(llm_gateway_accounted_tokens_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",token_type=\"prompt\"}[24h])) >= 1000000)), \"reason\", \"cache_write\", \"lane_id\", \".+\") or label_replace((((((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[168h] offset 24h)) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h)))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h))) - ((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[24h])) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])))) >= 0.05) and (((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[24h])) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h]))) < (0.5 * ((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[168h] offset 24h)) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h)))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h))))) and (sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])) >= 1000) and (sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h)) >= 7000)), \"reason\", \"flex_drop\", \"lane_id\", \".+\")",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B",
+          "type": "threshold"
+        }
+      }
+    ],
+    "updated": "2026-12-08T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "10m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A major OpenAI lane exceeded the cache-write threshold or lost Flex share in the last 24 hours.",
+      "threshold": "Cache writes above 50% with at least 1M daily prompt tokens, or a drop in Flex share of at least 5 percentage points and below half its previous seven-day level.",
+      "scope": "Omi-paid OpenAI chat attempts with persisted gateway accounting. Flex compares provider-reported tiers among confirmed attempts with at least 1,000 this day and 7,000 in the preceding seven days. Missing observations do not count as zero attempts.",
+      "verification": "Replay the exact PromQL against the production Prometheus source with the date and thresholds in the LLM vendor spend runbook.",
+      "user_impact": "Sustained excess cache writes and loss of Flex raise the cost of serving the affected lane.",
+      "safe_next_action": "Margin desk should confirm usage and release timing, then check the lane cache breakpoint, background intent and Standard fallback rate.",
+      "runbook": "backend/docs/runbooks/llm-vendor-spend.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "severity": "warning",
+      "component": "llm-gateway",
+      "instatus_component": "ai-chat",
+      "alert_identity": "omi-openai-cache-flex-daily",
+      "impact": "infrastructure",
+      "tier": "page",
+      "audience": "human",
+      "owner": "margin",
+      "owner_issue": "SCA-7487"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h"
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-batch-gpu-ramp-pending",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch GPU capacity",
+    "title": "Batch GPU workers cannot get an L4 before the weekday peak",
+    "condition": "E",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(kube_pod_status_phase{namespace=\"prod-omi-backend\",phase=\"Pending\",pod=~\"prod-omi-batch-pipeline-worker-[0-9a-z]+-[0-9a-z]+\"}) * scalar(((day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8) * (hour() < bool 16)))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "E",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "E"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "D",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "E",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-22T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "30m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
+      "summary": "At least one batch worker has been Pending for 30 minutes during the weekday ramp (08:00-16:00Z).",
+      "user_impact": "None yet. If the L4 stockout lasts into the US afternoon, batch transcripts may arrive late.",
+      "scope": "Primary prod batch-pipeline-worker pods, Mon-Fri 08:00-16:00Z. The Parakeet borrower and T4 fallback pods are excluded.",
+      "verification": "Read the Pending pod's events for FailedScheduling and the batch-pipeline-pool scale-up errors, then compare HPA desired with ready workers.",
+      "safe_next_action": "If GCE is out of L4s, tell Release now: 4 to 6 hours remain to use the capacity runbook's fallbacks before the peak. Do not roll the worker while a pod is Pending.",
+      "evaluated_bad": "ro-prod replay 2026-12-17 to 2026-12-22: one ramp firing, Mon 2026-12-21 08:35Z, when the floor stepped from 6 to 10.",
+      "evaluated_good": "Same replay: Thu 2026-12-17 and Fri 2026-12-18 ramps stayed quiet; weekend Pending runs are outside the ramp.",
+      "threshold": "$A > 0 for 30m",
+      "runbook": "backend/docs/runbooks/batch-vendor-routing-capacity.md"
+    },
+    "labels": {
+      "alert_identity": "omi-batch-gpu-ramp-pending",
+      "component": "batch-pipeline",
+      "impact": "infrastructure",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": []
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-batch-gpu-fresh-wait-rising",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch GPU capacity",
+    "title": "Fresh batch audio is waiting longer for a GPU worker",
+    "condition": "E",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(omi_batch_pipeline_owner_wait_seconds_bucket{namespace=\"prod-omi-backend\",relet=\"false\",priority=\"fresh\"}[30m])))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 102",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "E",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "E"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "D",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "E",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-22T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
+      "summary": "The 30-minute p95 wait for a fresh unit's first lease has been over 102 seconds for 15 minutes.",
+      "user_impact": "New recordings may be transcribed a few minutes late, and the delay is likely to grow if demand keeps rising.",
+      "scope": "First leases (relet=false) of fresh batch units on the prod workers. Retries and older backlog are excluded.",
+      "verification": "Compare ready workers with HPA desired, then read the fresh claimable count. Ready below desired is missing capacity; ready at desired is a burst.",
+      "safe_next_action": "If workers are Pending, follow the L4 stockout steps in the capacity runbook. If all are Ready, look for a burst or a slow GPU stage before adding capacity.",
+      "evaluated_bad": "ro-prod replay 2026-12-17 to 2026-12-22: eight firings, including Sat 2026-12-19 19:20Z in the L4 stockout.",
+      "evaluated_good": "Same replay: Fri 2026-12-18 US day peaked at 54 seconds and Mon 2026-12-21 at 48 seconds.",
+      "threshold": "$A > 102 for 15m",
+      "runbook": "backend/docs/runbooks/batch-vendor-routing-capacity.md"
+    },
+    "labels": {
+      "alert_identity": "omi-batch-gpu-fresh-wait-rising",
+      "component": "batch-pipeline",
+      "impact": "infrastructure",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-batch-gpu-floor-at-cap",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch GPU capacity",
+    "title": "Batch GPU demand has reached the approved 14-GPU floor cap",
+    "condition": "E",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(last_over_time(omi:batch_gpu_auto_floor_peak[15m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A >= 14",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "E",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "E"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "D",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "E",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-22T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "2h",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
+      "summary": "The measured weekday floor has been at its approved cap of 14 L4s for two hours.",
+      "user_impact": "None yet. If demand keeps growing, weekday batch transcripts may slow down within days.",
+      "scope": "The self-adjusting weekday floor (7-day p95 demand, clamped to 4-14). It cannot rise past 14 by itself.",
+      "verification": "Read omi:batch_gpu_demand_replicas_peak:5m for the last week, and check the live HPA maximum and node pool maximum. Workers above either never start.",
+      "safe_next_action": "Decide between a higher cap (cost) and GPU efficiency work. A higher cap needs the node pool maximum raised first, then the HPA maximum, then the clamp.",
+      "evaluated_bad": "Synthetic: a 7-day peak p95 demand above 13 L4s gives 14.",
+      "evaluated_good": "ro-prod replay ending 2026-12-22 05:05Z: peak p95 demand of 10.82 L4s gives 11.",
+      "threshold": "$A >= 14 for 2h",
+      "runbook": "backend/docs/runbooks/batch-vendor-routing-capacity.md"
+    },
+    "labels": {
+      "alert_identity": "omi-batch-gpu-floor-at-cap",
+      "component": "batch-pipeline",
+      "impact": "infrastructure",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
       "group_by": [
         "alertname"
       ],

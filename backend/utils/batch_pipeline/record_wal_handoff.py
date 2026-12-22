@@ -10,12 +10,14 @@ from config.batch_pipeline_record_wal_handoff import handoff_enabled
 from database import record_wal_handoff as receipts
 from database.record_wal_capacity import CapacityExceeded
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.record_wal_handoff import HandoffConflict
 from utils.executors import db_executor, storage_executor, sync_executor, run_blocking
 from utils.other.raw_audio import filename_provenance, wal_packets
 from utils.other.audio_opus import opus_packet_samples
 from utils.other.storage import archive_record_wal_bytes, delete_record_wal_original
 from utils.batch_pipeline import record_wal_metrics as metrics
 from utils.batch_pipeline import record_wal_settle
+from utils.sync.content_id import compute_sync_content_id, sync_content_id_from_claims
 
 logger = logging.getLogger(__name__)
 SETTLEMENT_METHOD = 'record_envelope_v2'
@@ -109,17 +111,35 @@ def retain_original(uid, cid, entry, path, protection, client, namespace, fence)
     return receipt
 
 
-async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=False):
+def _check_replay_identity(uid, content_id, paths, files):
+    # Reuse exact digests when available. Other layouts need a full file read.
+    actual = (
+        compute_sync_content_id(uid, paths)
+        if files is None
+        else sync_content_id_from_claims(uid, ((f['name'], f['sha256']) for f in files))
+    )
+    if content_id != actual:
+        raise HandoffConflict('WAL content identity mismatch')
+
+
+async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=False, content_id=None, replay_only=False):
     # Even rollback must discover accepted receipts. Identity is server-derived
     # from every basename and original byte, never a caller-supplied content id.
     files = await run_blocking(sync_executor, inspect_files, paths)
     if files is None:
+        if replay_only:
+            await run_blocking(sync_executor, _check_replay_identity, uid, content_id, paths, files)
         return None
     job_id = await run_blocking(sync_executor, receipts.bundle_id, uid, cid, files)
     old = await run_blocking(db_executor, receipts.read_status, store.client, store.namespace, uid, job_id)
     if old is not None:
         metrics.answers.labels('replayed').inc()
         return old
+    if replay_only:
+        # Only a distinct, correctly identified bundle can seek independent
+        # native coverage after a miss.
+        await run_blocking(sync_executor, _check_replay_identity, uid, content_id, paths, files)
+        return None
     if not admit_recovery and not handoff_enabled():
         return None
     try:
@@ -134,28 +154,45 @@ async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=Fals
         return await run_blocking(db_executor, receipts.status, fence)
     by_name = {Path(path).name: path for path in paths}
     stored = []
+    uploaded = []
     try:
         for entry in fence['files']:
             await run_blocking(db_executor, receipts.check_fence, store.client, store.namespace, fence)
-            stored.append(
-                entry.get('receipt')
-                or await run_blocking(
-                    storage_executor,
-                    retain_original,
-                    uid,
-                    cid,
-                    entry,
-                    by_name[entry['name']],
-                    fence['data_protection_level'],
-                    store.client,
-                    store.namespace,
-                    fence,
-                )
+            existing = entry.get('receipt')
+            if existing:
+                stored.append(existing)
+                continue
+            receipt = await run_blocking(
+                storage_executor,
+                retain_original,
+                uid,
+                cid,
+                entry,
+                by_name[entry['name']],
+                fence['data_protection_level'],
+                store.client,
+                store.namespace,
+                fence,
             )
-        accepted = await run_blocking(db_executor, receipts.commit, store.client, store.namespace, fence, stored)
+            stored.append(receipt)
+            uploaded.append(receipt)
+        accepted = await run_blocking(
+            db_executor, receipts.commit, store.client, store.namespace, fence, stored, content_id
+        )
     except BatchPrivacyBlocked:
         for receipt in stored:
             await run_blocking(storage_executor, delete_record_wal_original, uid, receipt)
+        raise
+    except HandoffConflict:
+        # A Go fence, retained settlement or superseding request landed between
+        # routing and commit. Release this exact-request fence and its capacity
+        # reservation; only when that succeeds (we still owned both) delete the
+        # generations we just uploaded, so an accepted receipt elsewhere keeps
+        # its storage.
+        released = await run_blocking(db_executor, receipts.abandon, store.client, store.namespace, fence)
+        if released:
+            for receipt in uploaded:
+                await run_blocking(storage_executor, delete_record_wal_original, uid, receipt)
         raise
     metrics.answers.labels('accepted').inc()
     return await run_blocking(db_executor, receipts.status, accepted)

@@ -11,6 +11,7 @@ package apix
 
 import (
 	"context"
+	"io"
 	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/internal/callseal"
@@ -104,10 +105,14 @@ func Typed[Req, Resp any](
 
 // Input is the read-only view of a request. It carries no net/http type.
 type Input struct {
+	// CanForwardDetail is set only on a gated, effect-free, bare detail GET.
+	CanForwardDetail bool
 	// Path returns a path value by its name in the pattern.
 	Path func(name string) string
 	// Query returns every value of a query parameter.
 	Query func(name string) []string
+	// QueryNames enumerates decoded parameter names, including empty values.
+	QueryNames func() ([]string, error)
 	// Header returns a request header. A handler sees only the headers its Policy.Headers
 	// lists. Authenticators and fences see all of them.
 	Header func(name string) string
@@ -118,10 +123,24 @@ type Input struct {
 	// Body contains the original request bytes, bounded by Policy.MaxBodyBytes. It is nil
 	// for an Authenticator, a fence or a BodyNone route.
 	Body []byte
+	// Upload is borrowed for the call only. Length is -1 for chunked transfers.
+	Upload io.Reader
+	Length int64
+	// Method, URLPath, RemoteAddr and ClientIP describe the request for authenticators and
+	// fences only, so an authenticator can attribute what it accepts. URLPath never carries
+	// the query string. RemoteAddr is the socket peer; ClientIP is the address the rate
+	// limiter keys by, which trusts X-Forwarded-For only up to the configured proxy hops.
+	// All four are empty for handlers.
+	Method     string
+	URLPath    string
+	RemoteAddr string
+	ClientIP   string
 }
 
 // Output is a handler's response.
 type Output struct {
+	// ForwardUpload is valid only before the first custody effect.
+	ForwardUpload bool
 	// Status is the HTTP status; zero means 200.
 	Status int
 	// Body is marshalled with encoding/json; nil means no body.

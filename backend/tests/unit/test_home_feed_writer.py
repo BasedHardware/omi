@@ -18,7 +18,7 @@ from google.cloud.firestore_v1.types import (
     Write,
 )
 
-from config.home import HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV
+from config.home import HOME_PRODUCER_LEASE_SKIP_ENV, HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV
 
 from database import home_feed_writer as writer
 from database.batch_privacy_write_fence import augment_commit
@@ -105,6 +105,20 @@ def test_upload_custody_progress_preserves_home_but_combined_content_edits_inval
         assert writer.augment_home_writes([source]) == [source]
     edited = update(record_upload_sessions=sessions, user_title=Value(string_value='edited'))
     assert len(writer.augment_home_writes([edited])) > 1
+
+
+def test_producer_lease_renewal_skips_home_unless_switched_off_or_combined(monkeypatch):
+    lease = {writer.PRODUCER_LEASE_PATH: Value(timestamp_value={'seconds': 1})}
+    renewal = update(**lease)
+    assert writer.augment_home_writes([renewal]) == [renewal]
+    # A whole-producer write (claim, disconnect) and a mixed edit still invalidate Home.
+    claim = update(listen_batch_producer=Value(map_value={'fields': {'phase': Value(string_value='active')}}))
+    assert len(writer.augment_home_writes([claim])) > 1
+    edited = update(**lease, user_title=Value(string_value='edited'))
+    assert len(writer.augment_home_writes([edited])) > 1
+
+    monkeypatch.setenv(HOME_PRODUCER_LEASE_SKIP_ENV, 'off')
+    assert len(writer.augment_home_writes([renewal])) == 3
 
 
 def test_transcript_redaction_invalidates_old_source_display_until_fresh_notes():
@@ -288,6 +302,28 @@ def test_commit_boundary_drops_the_receipt_only_for_the_hinted_attempt():
         plain, _ = augment_commit(request)
         assert [w.update.name for w in _receipts(plain.writes)] == [f'{OWNER}/episode_links/c']
         assert plain.writes[len(plain.writes) - 2].update.fields['home_dirty'].boolean_value is True
+
+
+def test_a_write_fenced_on_the_read_that_proved_the_receipt_dirty_skips_it():
+    database = 'projects/p/databases/(default)'
+    fenced = update(user_title=Value(string_value='New title'))
+    fenced.current_document = Precondition(update_time=datetime(2026, 12, 17, tzinfo=timezone.utc))
+    unfenced = update(user_title=Value(string_value='New title'))
+    with writer.fenced_known_dirty('users/u/conversations/c'):
+        hinted, _ = augment_commit({'database': database, 'writes': [fenced]})
+        exists_only, _ = augment_commit({'database': database, 'writes': [unfenced]})
+        other = update(cid='d', user_title=Value(string_value='Other'))
+        other.current_document = Precondition(update_time=datetime(2026, 12, 17, tzinfo=timezone.utc))
+        other_commit, _ = augment_commit({'database': database, 'writes': [other]})
+    assert _receipts(hinted.writes) == []
+    assert any(w.update.name == f'{OWNER}/episode_links/{writer.CONTROL}' for w in hinted.writes)
+    assert [w.update.name for w in _receipts(exists_only.writes)] == [f'{OWNER}/episode_links/c']
+    assert [w.update.name for w in _receipts(other_commit.writes)] == [f'{OWNER}/episode_links/d']
+    # Outside the scope the same fenced write keeps its receipt.
+    plain, _ = augment_commit({'database': database, 'writes': [fenced]})
+    assert [w.update.name for w in _receipts(plain.writes)] == [f'{OWNER}/episode_links/c']
+    with writer.fenced_known_dirty(None):
+        assert writer.known_dirty_receipts({'writes': [fenced]}) == frozenset()
 
 
 @pytest.fixture

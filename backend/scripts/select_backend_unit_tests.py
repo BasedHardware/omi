@@ -131,6 +131,7 @@ MEMORY_POLICY_CORE_TESTS = (
 # drift apart and silently stop selecting the monitoring unit contracts.
 MONITORING_CONTRACT_SOURCES = (
     'backend/charts/monitoring/core-features/recording-rules.yaml',
+    'backend/charts/monitoring/batch-cost/auto-floor-recording-rules.yaml',
     'backend/charts/backend-secrets/',
     'backend/charts/monitoring/prometheus-adapter/',
     'backend/scripts/diff_prod_adapter.py',
@@ -326,6 +327,10 @@ LIFECYCLE_INVARIANT_TESTS = (
     'tests/unit/test_lifecycle_invariants.py',
 )
 LIFECYCLE_SOURCE_REGRESSION_TESTS = {
+    # Area and workflow mappings already cover these sources, so their import
+    # dependents are not consulted. Keep these queue regressions additive.
+    'backend/utils/batch_pipeline/pump.py': ('tests/unit/test_batch_read_origin_thread_hops.py',),
+    'backend/utils/conversations/search.py': ('tests/unit/test_paid_user_conversation_unlock_recovery.py',),
     'backend/utils/batch_pipeline/scheduler.py': ('tests/unit/test_batch_pipeline_scheduler.py',),
     'backend/utils/fair_use.py': ('tests/unit/test_lifecycle_ladder_properties.py',),
     'backend/database/fair_use.py': ('tests/unit/test_lifecycle_ladder_properties.py',),

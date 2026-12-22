@@ -33,7 +33,7 @@ var ErrPythonRaises = errors.New("rowvisible: python raises")
 
 // Visible is is_visible_conversation(fields, **options) over a stored document.
 func Visible(fields map[string]any, o readmodel.Visibility) (bool, error) {
-	if len(fields) == 0 {
+	if len(fields) == 0 || readmodel.Quarantined(fields) {
 		return false, nil
 	}
 	if o.CaptureOnly && truthy(fields["v3_derived"]) {
@@ -71,7 +71,7 @@ func settlingHidden(fields map[string]any, now float64, o readmodel.Visibility) 
 
 // ScoutHidden is _Scout.hidden: the stored-flag clauses a lean refill reads before a full row.
 func ScoutHidden(fields map[string]any, includeRecordings, hideHome bool) bool {
-	return (truthy(fields["recording"]) && !includeRecordings) ||
+	return readmodel.Quarantined(fields) || (truthy(fields["recording"]) && !includeRecordings) ||
 		(hideHome && truthy(fields["home_hidden"])) ||
 		truthy(fields["deleted"])
 }

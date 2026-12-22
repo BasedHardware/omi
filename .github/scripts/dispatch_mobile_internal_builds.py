@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 import zipfile
 import zlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -33,6 +34,15 @@ MOBILE_WORKFLOWS = ("ios-internal-auto", "android-internal-auto")
 ANDROID_WORKFLOW = "android-internal-auto"
 WORKFLOW_PLATFORMS = {"ios-internal-auto": "ios", ANDROID_WORKFLOW: "android"}
 APP_PATHS = ("app/",)
+# Release automation and agent instructions do not affect the binary. A new
+# archive would give an unchanged iOS app a fresh TestFlight soak window.
+BATCH_PATHS = (
+    *APP_PATHS,
+    ":(exclude,literal)app/AGENTS.md",
+    ":(exclude,literal)app/scripts/mobile_daily_train.py",
+    ":(exclude,literal)app/scripts/mobile_release_health.py",
+    ":(exclude,literal)app/scripts/mobile_release_health_test.py",
+)
 GITHUB_ACTIONS_API = "https://api.github.com/repos/BasedHardware/omi/actions"
 GITHUB_ANDROID_WORKFLOW = "android_internal_build.yml"
 GITHUB_ANDROID_RUNS = f"/workflows/{GITHUB_ANDROID_WORKFLOW}"
@@ -249,8 +259,34 @@ def _bundle_mode(artifact: dict, token: str) -> str | None:
     return None
 
 
+def active_source(build: dict[str, Any], app_id: str, workflow_id: str) -> str | None:
+    """Only defer one scheduled batch. An in-flight build never proves distribution."""
+    if (build.get("appId") != app_id or build.get("fileWorkflowId") != workflow_id
+            or build.get("branch") != "main" or build.get("tag")
+            or build.get("status") not in ("queued", "preparing", "fetching", "building")):
+        return None
+    try:
+        created = datetime.fromisoformat(build["createdAt"].replace("Z", "+00:00"))
+        variables = build["dynamicConfig"]["environment"]["variables"]
+        pin = variables["OMI_RELEASE_SOURCE_SHA"]
+        if not timedelta(0) <= datetime.now(timezone.utc) - created < timedelta(hours=2):
+            return None
+    except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
+        return None
+    if (not isinstance(pin, str) or not valid_source_sha(pin)
+            or variables != {"OMI_RELEASE_PLATFORM": WORKFLOW_PLATFORMS[workflow_id], "OMI_RELEASE_SOURCE_SHA": pin}
+            or not is_ancestor(pin)):
+        return None
+    diff = subprocess.run(
+        ["git", "diff", "--quiet", pin, "HEAD", "--", *APP_PATHS, "codemagic.yaml", ".github/scripts"],
+        capture_output=True, check=False,
+    )
+    return pin if diff.returncode == 0 else None
+
+
 def last_built(
-    app_id: str, workflow_id: str, token: str, *, platform: Optional[str] = None
+    app_id: str, workflow_id: str, token: str, *, platform: Optional[str] = None,
+    in_flight: dict[str, str] | None = None,
 ) -> Optional[dict[str, Any]]:
     payload = _api_get(f"{BUILDS_API}?appId={app_id}&workflowId={workflow_id}", token)
     selected_platform = platform or WORKFLOW_PLATFORMS.get(workflow_id)
@@ -272,6 +308,10 @@ def last_built(
         if detail.get("branch", build.get("branch", "main")) != "main":
             continue
         if str(detail.get("status")).lower() not in SETTLED_STATUSES:
+            if in_flight is not None and workflow_id not in in_flight:
+                pin = active_source(detail, app_id, workflow_id)
+                if pin:
+                    in_flight[workflow_id] = pin
             continue
         details.append(detail)
     # Stop after the newest eligible timestamp instead of fetching every old ZIP.
@@ -296,7 +336,7 @@ def is_ancestor(sha: str) -> bool:
 
 
 def app_commits_since(sha: Optional[str]) -> list[str]:
-    """App-path commits between ``sha`` and HEAD. No usable baseline means treat HEAD as pending."""
+    """List commits affecting scheduled builds. Missing baselines leave HEAD pending."""
     if not sha:
         return ["HEAD"]
     if not is_ancestor(sha):
@@ -305,7 +345,7 @@ def app_commits_since(sha: Optional[str]) -> list[str]:
         return ["HEAD"]
     revision_range = f"{sha}..HEAD"
     result = subprocess.run(
-        ["git", "log", "--format=%H", revision_range, "--", *APP_PATHS],
+        ["git", "log", "--format=%H", revision_range, "--", *BATCH_PATHS],
         capture_output=True,
         text=True,
         check=False,
@@ -439,6 +479,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     # Per workflow: iOS and Android drift apart whenever one is built on its own, and a shared
     # baseline would let the newer platform suppress the other's build.
+    in_flight: dict[str, str] = {}
     pending_by_workflow: dict[str, list[str]] = {}
     android_review_mode: Optional[str] = None
     if args.event == "schedule":
@@ -450,7 +491,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                     raise DispatchError("GITHUB_TOKEN is required to read the Android GitHub Actions baseline")
                 baseline_sha, android_review_mode = last_github_android_build(github_token)
             else:
-                baseline = last_built(args.app_id, workflow_id, token, platform=WORKFLOW_PLATFORMS[workflow_id])
+                baseline = last_built(
+                    args.app_id, workflow_id, token, platform=WORKFLOW_PLATFORMS[workflow_id], in_flight=in_flight
+                )
                 baseline_sha = build_sha(baseline) if baseline else None
                 if workflow_id == ANDROID_WORKFLOW and baseline:
                     android_review_mode = baseline.get(PLAY_REVIEW_MODE_KEY)
@@ -458,12 +501,17 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     # Keep pending counts and the distribution baseline intact. Recheck on every batch.
     deferred = None
-    if pending_by_workflow.get("ios-internal-auto"):
+    if pending_by_workflow.get("ios-internal-auto") and "ios-internal-auto" not in in_flight:
         try:
             deferred = ios_beta_wait(args.app_id, token)
         except Exception as exc:
             print(f"iOS beta wait unconfirmed ({type(exc).__name__}), keeping the scheduled build")
-    targets = [w for w, commits in pending_by_workflow.items() if commits and not (deferred and w == "ios-internal-auto")]
+    targets = [
+        w for w, commits in pending_by_workflow.items()
+        if commits and w not in in_flight and not (deferred and w == "ios-internal-auto")
+    ]
+    for workflow_id, pin in in_flight.items():
+        print(f"{workflow_id} in flight on equivalent mobile inputs: {pin}")
     should, reason = decide_dispatch(
         event=args.event,
         actor=args.actor,

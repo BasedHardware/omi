@@ -375,3 +375,16 @@ func TestDeleteAfterStage(t *testing.T) {
 		t.Fatal("handoff after deletion")
 	}
 }
+
+func TestQuarantinePlayback(t *testing.T) {
+	f := open(t)
+	ref := f.db.Raw.Doc("users/" + f.owner + "/conversations/conv")
+	for key, value := range map[string]any{"pre_pairing_quarantined": true, "home_hidden_reason": "pre_account_untrusted_capture"} {
+		if _, err := ref.Set(t.Context(), map[string]any{key: value, "is_locked": true}); err != nil {
+			t.Fatal(err)
+		}
+		for action, method := range map[string]string{"urls": "GET", "precache": "POST", "file": "GET"} {
+			check(t, f.request(t, f.owner, method, "/v1/sync/audio/conv/"+action, "", nil), 404, "Conversation not found")
+		}
+	}
+}

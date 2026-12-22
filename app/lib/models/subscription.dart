@@ -417,10 +417,9 @@ class HeldAudioSummary {
   }
 }
 
-/// Allowance-held audio already in the cloud (SCA-6157 C, contract §3, v4). It is processed on
-/// idle server capacity (usually within a few days, billed to its capture month) and never deleted;
-/// "Process now" (§4) skips the wait with this month's minutes. Omitted by the server when nothing
-/// is held.
+/// Allowance-held audio already in the cloud (SCA-6157 C, contract §3). It waits until "Process
+/// now" (§4) uses this month's minutes or a plan upgrade processes it; a new month does not process
+/// it on its own. Omitted by the server when nothing is held.
 ///
 /// Parsed from the raw subscription JSON (not the generated wire) so the app reads the field the
 /// moment the server sends it.

@@ -7,7 +7,6 @@ import com.friend.ios.R
 
 import com.friend.ios.batch.LimitlessBatchAudioWriter
 import com.friend.ios.batch.OmiBackgroundAudioStreamer
-import com.friend.ios.batch.OmiBatchAudioWriter
 import com.friend.ios.fgs.ForegroundStartContract
 import com.friend.ios.limitless.LimitlessFlashDrainEngine
 
@@ -211,7 +210,7 @@ class OmiBleForegroundService : Service() {
 
     private val bleManager get() = OmiBleManager.instance
     private val backgroundAudioStreamer by lazy { OmiBackgroundAudioStreamer(applicationContext) }
-    private val batchAudioWriter by lazy { OmiBatchAudioWriter(applicationContext) }
+    private val batchAudioWriter get() = bleManager.batchAudioWriter
     private val limitlessBatchWriter by lazy { LimitlessBatchAudioWriter(applicationContext) }
     private val limitlessDrainEngine by lazy { LimitlessFlashDrainEngine(applicationContext, limitlessBatchWriter) }
 
@@ -857,16 +856,17 @@ class OmiBleForegroundService : Service() {
                 serviceUuid: String,
                 characteristicUuid: String,
                 value: ByteArray
-            ) {
+            ): Boolean {
                 if (characteristicUuid.equals(AUDIO_CHAR, ignoreCase = true)) recordAudioPacket(address, value)
                 if (characteristicUuid.equals(BATTERY_LEVEL_CHAR, ignoreCase = true) && value.isNotEmpty()) {
                     readFirmwareDiagnosticsIfDue(address)
                 }
                 // Batch mode and background streaming are mutually exclusive (gated by
                 // their respective prefs); calling all sinks is safe — each self-gates.
-                batchAudioWriter.handleCharacteristic(address, serviceUuid, characteristicUuid, value)
+                if (batchAudioWriter.handleCharacteristic(address, serviceUuid, characteristicUuid, value)) return true
                 backgroundAudioStreamer.handleCharacteristic(address, serviceUuid, characteristicUuid, value)
                 limitlessDrainEngine.handleCharacteristic(address, serviceUuid, characteristicUuid, value)
+                return false
             }
         }
         Log.d(TAG, "Service created")

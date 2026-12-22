@@ -921,3 +921,35 @@ def test_a_landed_move_is_recognised_on_a_service_without_the_plan_prices(world,
     assert outcome == am.PAID and updated is not None
     assert 'resume' not in world.writes()
     assert store.unfinished_attempts(NOW + DAY) == []
+
+
+@pytest.mark.parametrize('arm', am.ARMS)
+def test_server_assignment_is_distinct_from_a_home_impression(monkeypatch, arm):
+    world = World(monkeypatch, arm=None)
+    monkeypatch.setattr(am, 'arm_for', lambda uid: arm)
+    assert _decide(world).arm == _decide(world).arm == arm
+    assert len(world.events) == 1
+    event = world.events[0]
+    assert event == {
+        'event': 'Subscription Auto Monthly Assigned',
+        'experiment': am.KEY,
+        'arm': arm,
+        '$insert_id': event['$insert_id'],
+    }
+    assert UID not in event['$insert_id'] and 'in_yearly' not in event['$insert_id']
+    # Concurrent webhook readers may both have observed the arm as absent.
+    world.paywall_tests.clear()
+    assert _decide(world).arm == arm
+    assert world.events[1] == event
+
+
+def test_no_assignment_before_the_arm_write_succeeds(monkeypatch):
+    world = World(monkeypatch, arm=None)
+
+    def fail(*args):
+        raise RuntimeError('write failed')
+
+    monkeypatch.setattr(am.users_db, 'set_paywall_test_arm', fail)
+    with pytest.raises(RuntimeError, match='write failed'):
+        _decide(world)
+    assert world.events == []

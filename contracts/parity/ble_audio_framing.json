@@ -1,0 +1,127 @@
+{
+  "description": "BLE audio framing contract: how each device family frames Opus on the wire, and the WAL container every client writes and the backend reads. Every platform runs these vectors through its own production code. Opus payload bytes are deterministic synthetic bytes behind real TOC bytes; the framing headers and sizes match the firmware and connection code.",
+  "wal_max_frame_bytes": 65536,
+  "cases": [
+    {
+      "name": "cv1_codec21_packet_framed",
+      "description": "Omi CV1 (codec 21, opusFS320): one VBR Opus packet per notification behind [u16 index LE][u8 fragment 0]. A 40-byte cut of these buffers is the bug this fixture guards.",
+      "device": "omi",
+      "codec_id": 21,
+      "framing": "packet",
+      "frame_length": 160,
+      "buffers": [
+        "070000b82d3094c69673b507530c9d785bf2827556f8257e3f7774420d1580ff23651b458310bc8567a54eed06e47ae431389a3b5aef8d9aef0d75dc",
+        "080000b847b5cb50b73455b54b13577c660bb90944ed30599c399fe17a9197f0df10e2bf169ef3e62b26f4553dec2671b6384662c013216edc80ac7df6df08d800b4",
+        "090000b8ae9a859445d1317831f700ae2f40d47c30a3116a2e2c83982afd6e09673c29a181a10bfd082e9e",
+        "0a0000b8ebd59b353ec42c7b2b1d765068bc226ee33acf5a599b3c9bf9de59a38696ef2c0132f8397630756cec2cdb4df49e2779f04e873ea8aab240a34ae2729f42b8416468815cd44de1f2509b16f968e8b3f2",
+        "0b0000b871cc939ac21dfdbffe8ae13778ad2556eaa3fb058f21d834844fd8dc525c0a23fdcadd07525210b3bb5cb1ac3b89ec843dba8ff80eed840fcab7256cb8303d8d3449ec9e16b7a0d61c75616589a91be0061782296088695a5f4f6ef522387284f4e3dd76e648c9fd6cb72e67a3dd132cc7cd308754193d4a89a2e63414927ac4fdb93f0b7eaa9320f3129369764b8bee811d11d95e6d80672a80df2992885f",
+        "0c0000b897533ced582a4dfdfa27a9280513297b442660115cc79672083c1021e3059137"
+      ],
+      "expected_packets": [
+        "b82d3094c69673b507530c9d785bf2827556f8257e3f7774420d1580ff23651b458310bc8567a54eed06e47ae431389a3b5aef8d9aef0d75dc",
+        "b847b5cb50b73455b54b13577c660bb90944ed30599c399fe17a9197f0df10e2bf169ef3e62b26f4553dec2671b6384662c013216edc80ac7df6df08d800b4",
+        "b8ae9a859445d1317831f700ae2f40d47c30a3116a2e2c83982afd6e09673c29a181a10bfd082e9e",
+        "b8ebd59b353ec42c7b2b1d765068bc226ee33acf5a599b3c9bf9de59a38696ef2c0132f8397630756cec2cdb4df49e2779f04e873ea8aab240a34ae2729f42b8416468815cd44de1f2509b16f968e8b3f2",
+        "b871cc939ac21dfdbffe8ae13778ad2556eaa3fb058f21d834844fd8dc525c0a23fdcadd07525210b3bb5cb1ac3b89ec843dba8ff80eed840fcab7256cb8303d8d3449ec9e16b7a0d61c75616589a91be0061782296088695a5f4f6ef522387284f4e3dd76e648c9fd6cb72e67a3dd132cc7cd308754193d4a89a2e63414927ac4fdb93f0b7eaa9320f3129369764b8bee811d11d95e6d80672a80df2992885f",
+        "b897533ced582a4dfdfa27a9280513297b442660115cc79672083c1021e3059137"
+      ]
+    },
+    {
+      "name": "cv1_codec21_index_wraps",
+      "description": "The u16 packet index wraps 65535 -> 0 with no loss.",
+      "device": "omi",
+      "codec_id": 21,
+      "framing": "packet",
+      "frame_length": 160,
+      "buffers": [
+        "feff00b86b4e10fb745bfa38ec3ec6ab68492d2a301e668c267d0198fe51267e9a4208c57a3eda761d4838eab20ac8",
+        "ffff00b82a9bb1de4a4d9a88fa98a7fb2d58dc8fbd698d78d5d2087d5e3e2a4479d2fca26abbe2f2115f3d0a854399e911b5dc178956f1",
+        "000000b8a26b4fde9e55d389ab9ec3fa4efa1bb4ddb4181f16d9346709a6632768bfbade893865b847a16ba899c682ae0987",
+        "010000b8d579f40583e96c02c465fa1b45a8bc60fceb874a8ba0937b258cd03b21b00b84df6807212208a96e875fab79cfd7337e06981043a1756197edc0600e"
+      ],
+      "expected_packets": [
+        "b86b4e10fb745bfa38ec3ec6ab68492d2a301e668c267d0198fe51267e9a4208c57a3eda761d4838eab20ac8",
+        "b82a9bb1de4a4d9a88fa98a7fb2d58dc8fbd698d78d5d2087d5e3e2a4479d2fca26abbe2f2115f3d0a854399e911b5dc178956f1",
+        "b8a26b4fde9e55d389ab9ec3fa4efa1bb4ddb4181f16d9346709a6632768bfbade893865b847a16ba899c682ae0987",
+        "b8d579f40583e96c02c465fa1b45a8bc60fceb874a8ba0937b258cd03b21b00b84df6807212208a96e875fab79cfd7337e06981043a1756197edc0600e"
+      ]
+    },
+    {
+      "name": "devkit_codec20_packet_framed",
+      "description": "DevKit (codec 20, opus): same packet framing, 80-byte frame length.",
+      "device": "omi",
+      "codec_id": 20,
+      "framing": "packet",
+      "frame_length": 80,
+      "buffers": [
+        "2c0100b06787f967a629629718e1224c6e6bd1294cc46f1d60e084bbda75c13d04fc96066208aa0408",
+        "2d0100b0471c7c9a7d6812917900d6b17f0919eea8d98d9fb2d650e4dfd4197594aaf27974c4f49053c41de53ec39fe3a407ad8f61b5691d263eca68248ce98d6218056d4b11f1c39c78ce22e245e1cccb0c93",
+        "2e0100b03b05bdc44a962b3c05502f52e64c23a15c743dd3bbf32484548a4e1d",
+        "2f0100b02d1ccd08234a588e1283c886c6ebf53f1ae0637623811a6fa87148f7e67d77868f34249aabdc72f8fd493f63"
+      ],
+      "expected_packets": [
+        "b06787f967a629629718e1224c6e6bd1294cc46f1d60e084bbda75c13d04fc96066208aa0408",
+        "b0471c7c9a7d6812917900d6b17f0919eea8d98d9fb2d650e4dfd4197594aaf27974c4f49053c41de53ec39fe3a407ad8f61b5691d263eca68248ce98d6218056d4b11f1c39c78ce22e245e1cccb0c93",
+        "b03b05bdc44a962b3c05502f52e64c23a15c743dd3bbf32484548a4e1d",
+        "b02d1ccd08234a588e1283c886c6ebf53f1ae0637623811a6fa87148f7e67d77868f34249aabdc72f8fd493f63"
+      ]
+    },
+    {
+      "name": "plaud_80_byte_frames",
+      "description": "Plaud: the connection yields one 80-byte Opus frame per buffer. Each buffer is one packet.",
+      "device": "plaud",
+      "codec_id": null,
+      "framing": "whole",
+      "buffers": [
+        "b8ebc80905dd22d41f9d72ad188c1bd447261d5a2a4706efc4d8f0125bd365f8260fac5fb4a567b4dab16a12b02110a15384c0af0a790b7c0ca50c2aea70e6049f62056fe43deb0e4b5ee1e1926b900b",
+        "b8cc06a1e9a6795694bf971d2b0151beb7976078e478106bbc1fa9832554776b5e677d2d83a3f0fdaeb37a5ce60cc085260c371d1b3731d2088f55830dfacee5e935ffa29a23916d60db19339eba8bff",
+        "b89b1406e81a79f6eba3062c665269a5af652ca2b805c7e7cc995dba7f586268f5c4089476a2134e3908206ba58113574e9f62b0a3708c3e9ec82bd460d131cb6adb7d57a49a10d9c0bbb874687b0cff"
+      ],
+      "expected_packets": [
+        "b8ebc80905dd22d41f9d72ad188c1bd447261d5a2a4706efc4d8f0125bd365f8260fac5fb4a567b4dab16a12b02110a15384c0af0a790b7c0ca50c2aea70e6049f62056fe43deb0e4b5ee1e1926b900b",
+        "b8cc06a1e9a6795694bf971d2b0151beb7976078e478106bbc1fa9832554776b5e677d2d83a3f0fdaeb37a5ce60cc085260c371d1b3731d2088f55830dfacee5e935ffa29a23916d60db19339eba8bff",
+        "b89b1406e81a79f6eba3062c665269a5af652ca2b805c7e7cc995dba7f586268f5c4089476a2134e3908206ba58113574e9f62b0a3708c3e9ec82bd460d131cb6adb7d57a49a10d9c0bbb874687b0cff"
+      ]
+    },
+    {
+      "name": "fieldy_40_byte_frames",
+      "description": "Fieldy: each notification carries six 40-byte Opus frames back to back.",
+      "device": "fieldy",
+      "codec_id": null,
+      "framing": "fixed",
+      "frame_size": 40,
+      "buffers": [
+        "b8cbfb85e19716a66145ccc56683f957d8d7ae42a8a4f5fd6b9889f68526ad8b5d1b1815ebd2938bb81ea244fde5b24619ba83c9f8d0b6bfdd877361a02509e0ad53d7dfe1e3c396bb7896a016bf6c84b8bdeeb05cdcd244c6b4814eb227c7b2308cec42d67063b4181d5f3634e8b24f099c5a0577601142b878140702d55d9364f692a697ab42cce8638c0a4761a26841c093406eb328146dea2b4991c5059db8e4573d2dc3430aced02604c99ef5129f656d1b1dff6fb4553e9ecfc1b6cce42620605ff67b7c8eb881f62e82adaec9d8a7e1c5c608dc2d225a7abe74b1706252cf9f41034d93ff67362c2989fa28b1",
+        "b8f12ee97e1393b3111a7a36613ca0ba96734efc41bd668e180bcbb91136020eb813710b7b632a53b8558815915ca784c8e2c701cc2a1768f5e6ef814481806f1c208c0a675fbbbfc8be1df298370c14b8fd973a66989a377f8a889df86d8a487e118a5af4480e1798c44895b3ffcee2d5d7ff438daa4891b885be615fc99aa910bc19489dc80e70d212fd74cfdc62c71f9d0e21a1373efaf272db1d6fd9cb33b8cb0e0c8f07129d162b42464a5b12d220e30cbc82b20975f92fb1851ff6666635c6b7126a7cb6f8b80a6f6ae55f59246c207cbd97a6777bbc0f416237827fc8c456a1f7478d9bf5897ab0f661885603"
+      ],
+      "expected_packets": [
+        "b8cbfb85e19716a66145ccc56683f957d8d7ae42a8a4f5fd6b9889f68526ad8b5d1b1815ebd2938b",
+        "b81ea244fde5b24619ba83c9f8d0b6bfdd877361a02509e0ad53d7dfe1e3c396bb7896a016bf6c84",
+        "b8bdeeb05cdcd244c6b4814eb227c7b2308cec42d67063b4181d5f3634e8b24f099c5a0577601142",
+        "b878140702d55d9364f692a697ab42cce8638c0a4761a26841c093406eb328146dea2b4991c5059d",
+        "b8e4573d2dc3430aced02604c99ef5129f656d1b1dff6fb4553e9ecfc1b6cce42620605ff67b7c8e",
+        "b881f62e82adaec9d8a7e1c5c608dc2d225a7abe74b1706252cf9f41034d93ff67362c2989fa28b1",
+        "b8f12ee97e1393b3111a7a36613ca0ba96734efc41bd668e180bcbb91136020eb813710b7b632a53",
+        "b8558815915ca784c8e2c701cc2a1768f5e6ef814481806f1c208c0a675fbbbfc8be1df298370c14",
+        "b8fd973a66989a377f8a889df86d8a487e118a5af4480e1798c44895b3ffcee2d5d7ff438daa4891",
+        "b885be615fc99aa910bc19489dc80e70d212fd74cfdc62c71f9d0e21a1373efaf272db1d6fd9cb33",
+        "b8cb0e0c8f07129d162b42464a5b12d220e30cbc82b20975f92fb1851ff6666635c6b7126a7cb6f8",
+        "b80a6f6ae55f59246c207cbd97a6777bbc0f416237827fc8c456a1f7478d9bf5897ab0f661885603"
+      ]
+    }
+  ],
+  "wal_rejects": [
+    {
+      "name": "length_over_cap",
+      "description": "A length prefix above 65536 ends the stream: nothing is yielded even if that many bytes follow.",
+      "length_prefix": 65537,
+      "payload_bytes": 65537
+    },
+    {
+      "name": "length_all_ones",
+      "description": "FF FF FF FF followed by a short body.",
+      "length_prefix": 4294967295,
+      "payload_bytes": 1000
+    }
+  ]
+}

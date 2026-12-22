@@ -90,6 +90,38 @@ change. Compacted waveforms, other units and shape mismatches run pyannote's
 own segmentation. Scores of VAD-silent units are dropped at once; the rest live
 no longer than the decoded waveform (about 11% of its bytes).
 
+**Kernel fast path** (`BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED`, chart
+`kernelFastpathEnabled`, **default on**; `false` is the kill switch, SCA-5987).
+Three changes from the dev-L4 Bench A replay (omi-knowledge-base
+`projects/compute-cost/evidence/2026-12-17-dev-l4-kernel-and-mps-bench.md`):
+244/244 identical words and speaker counts, WER and DER unchanged.
+
+- *TDT graph reservation.* `reserve_tdt_graph` sizes NeMo's label-looping CUDA
+  graph state to at least the model batch (8) by 900 projected steps on its
+  first capture. Stock NeMo recaptured every time a call brought more windows or
+  longer audio (19 times after warmup on the replay); now it captures once.
+  Real lengths and dynamic encoder shapes are unchanged. A longer call (a padded
+  retry past 72 s) grows the graph exactly as before and counts
+  `omi_batch_asr_tdt_graph_captures_total{shape="grown"}`. Captures only run
+  with CUDA-graph decoding on; phrase boosting reserves its multi-model first.
+- *WeSpeaker-only TF32.* The serial shared trunk runs `forward_frames` and
+  `forward_embedding` with TF32 matmul and cuDNN enabled and restores both
+  flags after each forward. Segmentation, ASR and the per-pair fallback stay
+  FP32. Pyannote-wide TF32 (segmentation cosine 0.8977) and global TF32 (33
+  changed transcripts) were falsified and must not be enabled.
+- *Two-anchor single-speaker bypass.* A unit with more than two active chunks
+  and at most one active local speaker per chunk embeds only its first and last
+  active chunk. At cosine >= 0.85 it gets one cluster (VBx's own one-cluster
+  return), and pyannote keeps the segmented activity, so turns follow
+  segmentation exactly. Below the threshold the unit embeds every chunk and
+  clusters as before. Placeholder vectors never reach VBx.
+  `omi_batch_diarize_single_speaker_anchor_total{outcome}` counts both.
+
+Not built, falsified on the same replay: static encoder padding,
+`torch.compile`/reduce-overhead, off-lock VBx, batched recovery credit. The
+replay's direct ASR call and single host transfer were left out: together they
+added under 2% and would bypass NeMo's `transcribe` contract.
+
 **Enablement gate.** CPU equality does not cover the L4: packing moves a unit's
 last chunk out of its own batch-of-one forward into a shared batch, so cuDNN may
 pick a different kernel, and a ~1e-5 embedding move or a powerset frame near 0.5

@@ -44,11 +44,16 @@ COLD_START_ENVIRONMENT = {
 }
 COLD_START_TIMEOUT_SECONDS = 300
 NATIVE_READY_TIMEOUT_SECONDS = 60
+# BuildKit fetches base-image layers lazily when a build step first needs them.
+# mirror.gcr.io can serve the manifest while one layer blob briefly 404s until its
+# cache fills (SCA-9763); retrying asks the mirror again instead of failing the job.
+BUILD_ATTEMPTS = 4
+BUILD_RETRY_DELAYS_SECONDS = (10, 30, 60)
+TRANSIENT_BUILD_ERROR_MARKERS = ("httpReadSeeker: failed open: could not fetch content descriptor",)
 # Services deploy-backend-stack can move onto a role image by digest (service_images).
 STACK_SERVICES = (
     "backend",
     "backend-sync",
-    "backend-sync-backfill",
     "backend-integration",
     "backend-listen",
     "llm-gateway",
@@ -124,7 +129,19 @@ def build_command(entry: dict[str, Any], tag: str, sha: str, base: str | None) -
     return command + ["--tag", tag, entry["context"]]
 
 
-def build(args: argparse.Namespace, run: Runner = _run) -> dict[str, Any]:
+def _build_failure_is_transient(result: subprocess.CompletedProcess) -> bool:
+    output = f"{result.stdout or ''}\n{result.stderr or ''}".casefold()
+    return any(marker.casefold() in output for marker in TRANSIENT_BUILD_ERROR_MARKERS)
+
+
+def _emit_build_output(result: subprocess.CompletedProcess) -> None:
+    for stream, text in ((sys.stdout, result.stdout), (sys.stderr, result.stderr)):
+        if text:
+            stream.write(text)
+            stream.flush()
+
+
+def build(args: argparse.Namespace, run: Runner = _run, sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
         raise RoleImageError("--sha must be a full 40-character commit SHA")
     entries = role_image_entries(load_registry())
@@ -139,10 +156,22 @@ def build(args: argparse.Namespace, run: Runner = _run) -> dict[str, Any]:
     manifest = {"sha": args.sha, "registry": args.registry, "base": args.base, "images": []}
     for entry in entries:
         tag = image_tag(entry["name"], args.sha, args.registry if entry["kind"] != "baseline" else None)
+        command = build_command(entry, tag, args.sha, args.base)
         started = time.monotonic()
-        result = run(build_command(entry, tag, args.sha, args.base), cwd=args.context)
-        if result.returncode:
-            raise RoleImageError(f"docker build failed for {entry['name']} (exit {result.returncode})")
+        for attempt in range(1, BUILD_ATTEMPTS + 1):
+            result = run(command, cwd=args.context, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            _emit_build_output(result)
+            if not result.returncode:
+                break
+            if attempt == BUILD_ATTEMPTS or not _build_failure_is_transient(result):
+                raise RoleImageError(f"docker build failed for {entry['name']} (exit {result.returncode})")
+            delay = BUILD_RETRY_DELAYS_SECONDS[attempt - 1]
+            print(
+                f"{entry['name']}: transient registry layer fetch failed on attempt {attempt}/{BUILD_ATTEMPTS}; "
+                f"retrying in {delay}s",
+                flush=True,
+            )
+            sleep(delay)
         manifest["images"].append({**entry, "tag": tag, "build_seconds": round(time.monotonic() - started, 1)})
     return manifest
 
