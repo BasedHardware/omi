@@ -17,6 +17,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+
 class FirmwareUpdateHold {
   FirmwareUpdateHold(this._prefs);
 
@@ -54,9 +56,9 @@ class FirmwareUpdateHold {
   /// The held release for [deviceId], if any.
   String? heldVersion(String deviceId) => deviceId.isEmpty ? null : _read()[deviceId];
 
-  /// Whether [version] is withheld from [deviceId]; see [isHeld].
-  static Future<bool> heldFor(String deviceId, String version, {required String currentFirmware}) async =>
-      (await load()).isHeld(deviceId: deviceId, version: version, currentFirmware: currentFirmware);
+  /// Whether [version] is withheld from [device]; see [isHeld].
+  static Future<bool> heldFor(BtDevice device, String version) async =>
+      (await load()).isHeld(deviceId: device.id, version: version, currentFirmware: device.firmwareRevision);
 
   /// True when [version] already failed to install on [deviceId], or when the pendant rejected any
   /// release and still runs the stock firmware ([currentFirmware]).

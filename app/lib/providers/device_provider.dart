@@ -1534,9 +1534,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       currentFirmware: device.firmwareRevision,
       latestFirmwareDetails: latestFirmwareDetails,
     );
-    if (hasUpdate && await FirmwareUpdateHold.heldFor(device.id, version, currentFirmware: device.firmwareRevision)) {
-      hasUpdate = false;
-    }
+    if (hasUpdate && await FirmwareUpdateHold.heldFor(device, version)) hasUpdate = false;
     return (message, hasUpdate, version, latestFirmwareDetails);
   }
 
