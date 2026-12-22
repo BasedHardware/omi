@@ -1400,7 +1400,8 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 # after the first hour (a fixed object count cannot clear). Transient
                 # failures stay at 60 s, and a seal wake still pulls a row forward.
                 # A row already deferred stays up to 24 h out after a kill switch or
-                # rollback unless its available_at is reset.
+                # rollback unless its available_at is reset. See
+                # docs/listen_pusher_pipeline/changes/2026-12-22-inventory-limit-daily-retry.md.
                 delay = inventory_limit_retry_delay(age) if inventory_limit else failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.
