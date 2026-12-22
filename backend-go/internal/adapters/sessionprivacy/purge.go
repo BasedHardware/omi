@@ -279,10 +279,12 @@ type PendingAges struct {
 	Account, Conversation, Staging time.Duration
 }
 
+// Oldest is the age behind the existing alert gauge.
 func (a PendingAges) Oldest() time.Duration {
 	return max(a.Account, a.Conversation, a.Staging)
 }
 
+// OldestPendingAge reports the age of the oldest unfinished purge of any kind.
 func (s Store) OldestPendingAge(ctx context.Context) (time.Duration, error) {
 	ages, err := s.OldestPendingAges(ctx)
 	return ages.Oldest(), err
