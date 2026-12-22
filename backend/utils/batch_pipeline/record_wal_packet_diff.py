@@ -133,7 +133,9 @@ class PacketDiff:
     unmatched_runs: dict[str, tuple[tuple[int, int], ...]] = field(default_factory=dict)
 
 
-def _extend(wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, check) -> dict[int, tuple[int, int]]:
+def _extend(
+    wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, check, *, repeats_only=False
+) -> dict[int, tuple[int, int]]:
     """Place unanchored packets one step from a placed neighbour, on its own run and diagonal."""
     placed = dict(anchored)
     for step in (1, -1):
@@ -142,6 +144,8 @@ def _extend(wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, c
                 check(2)
             neighbour = placed.get(index - step)
             if index in placed or neighbour is None:
+                continue
+            if repeats_only and wal[index].identity != wal[index - step].identity:
                 continue
             run, position = neighbour[0], neighbour[1] + step
             live = runs[run]
@@ -154,6 +158,14 @@ def _extend(wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, c
     ordered = [placed[index] for index in sorted(placed)]
     if any(left >= right for left, right in zip(ordered, ordered[1:])):
         return {}
+    if repeats_only and len(placed) > len(anchored):
+        # Keep overlap()'s two-millisecond bound over the whole expanded file.
+        # A per-step tolerance alone allows small clock errors to accumulate.
+        if len(placed) != len(wal):
+            return {}
+        offsets = [runs[r][p].start - wal[i].start for i, (r, p) in enumerate(ordered)]
+        if max(offsets) - min(offsets) > 96:
+            return {}
     return placed
 
 
@@ -187,9 +199,11 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, quali
             unsupported = True
             continue
         anchors = overlap(wal, runs, live_index, check)
-        if qualify is not None and not qualify(name, wal, anchors):
+        # Repeated Opus packets cannot each form a distinct four-packet anchor.
+        # S1 still has to prove every position, including each exact repeat.
+        placed = _extend(wal, runs, anchors, check, repeats_only=qualify is not None)
+        if qualify is not None and not qualify(name, wal, placed):
             return PacketDiff('not_attested')
-        placed = _extend(wal, runs, anchors, check)
         if admitted is not None:
             placed = {index: where for index, where in placed.items() if where in admitted}
         if claimed.intersection(placed.values()):
