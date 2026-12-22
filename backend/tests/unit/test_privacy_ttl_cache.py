@@ -1034,16 +1034,22 @@ def test_owner_memo_attempt_scope_reuses_across_id_sets_and_survives_it(world, m
     assert reads == [TOKEN, MARKER]
 
 
-def test_owner_memo_lane_check_uses_the_certified_user_sync_default(world, monkeypatch):
+@pytest.mark.parametrize('setting, reversible', [(False, True), (None, False), (0, False)])
+def test_owner_memo_lane_check_rechecks_disabled_sync_for_a_new_source(world, monkeypatch, setting, reversible):
     db, reads, _, _ = world
     owner_enable(monkeypatch)
-    db.rows[('users', UID)] = {'data_protection_level': 'standard', 'private_cloud_sync_enabled': False}
+    db.rows[('users', UID)]['private_cloud_sync_enabled'] = setting
     db.rows[('users', UID, 'conversations', 'plain')] = {}
-    assert check(db, ids=('plain',)) == 7  # cold walk stores the user opt-out
+    assert check(db, ids=('plain',)) == 7
     reads.clear()
-    with pytest.raises(privacy.BatchPrivacyBlocked, match='recording_privacy_changed'):
+    assert check(db, ids=('plain',)) == 7
+    assert reads == [TOKEN, MARKER]
+    reads.clear()
+    # The memo collapses false, null and zero. Only an explicit false permits a later opt-in check.
+    with pytest.raises(privacy.BatchPrivacyBlocked, match='recording_privacy_changed') as caught:
         check(db, ids=('source',))
-    assert reads == [TOKEN, MARKER, TOMBSTONE, SOURCE]
+    assert reads == [TOKEN, MARKER, ('users', UID), TOMBSTONE, SOURCE]
+    assert caught.value.account_sync_disabled is reversible
 
 
 def test_owner_memo_follows_redirect_chains_when_verifying_new_ids(world, monkeypatch):
