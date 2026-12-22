@@ -18,7 +18,9 @@ import yaml
 
 from economic_diff import ROOT, changed
 
-CHART = re.compile(r'((?:backend/charts|backend-go/deploy)/[^/]+)/')
+CHART = re.compile(
+    r'((?:backend/charts|backend(?:-go)?/deploy)/.+?)/(?:templates/|[^/]*values[^/]*\.ya?ml$|Chart\.yaml$)'
+)
 NONPROD = re.compile(r'(?:^|[/_.-])(?:dev|development|staging|test|rollback)(?:$|[/_.-])')
 ACTION = '.github/actions/deploy-backend-stack/action.yml'
 UNITS = {
@@ -90,7 +92,12 @@ def declared(body, today):
     return len(fields) == 2 and lease(dict(fields).get('cost-delta-usd-day'), dict(fields).get('expires'), today)
 
 
-def resources(source, *, retention=False):
+def mapping(value):
+    # GMP RunMonitoring.spec.targetLabels.metadata is a list of label names.
+    return value if isinstance(value, dict) else {}
+
+
+def resources(source, *, retention=False, kubernetes=False):
     """Key quantities by workload and rule identity, independent of YAML/list order."""
     result = {}
 
@@ -100,7 +107,7 @@ def resources(source, *, retention=False):
                 name = index
                 if isinstance(item, dict):
                     name = item.get('name', index)
-                    if 'condition' in item and 'action' in item:
+                    if isinstance(item.get('condition'), dict) and isinstance(item.get('action'), dict):
                         condition = item['condition']
                         name = (
                             item['action'].get('type'),
@@ -111,7 +118,7 @@ def resources(source, *, retention=False):
             return
         if not isinstance(value, dict):
             return
-        annotations = (value.get('metadata') or {}).get('annotations') or value.get('annotations') or {}
+        annotations = mapping(value.get('metadata')).get('annotations') or value.get('annotations')
         if isinstance(annotations, dict) and 'cost-delta-usd-day' in annotations:
             annotated = (annotations['cost-delta-usd-day'], annotations.get('expires'))
         for key, child in value.items():
@@ -119,11 +126,21 @@ def resources(source, *, retention=False):
                 continue
             label = (*path, str(key))
             field = str(key).removeprefix('--').replace('-', '_')
-            if isinstance(child, dict) and key in ('max_instances', 'min_instances'):
+            if path[-2:] in (('resources', 'requests'), ('resources', 'limits')):
+                if field in ('cpu', 'memory', 'gpu') or field.endswith('/gpu'):
+                    result[label] = quantity(child), annotated
+            elif isinstance(child, dict) and key in ('max_instances', 'min_instances'):
                 for bound in ('floor', 'ceiling'):
                     result[(*label, bound)] = quantity(child[bound]), annotated
             elif isinstance(child, (dict, list)):
                 walk(child, label, annotated)
+            elif path[2:] == ('spec',) and (
+                (path[0] in ('Deployment', 'StatefulSet') and key == 'replicas')
+                or (path[0] == 'HorizontalPodAutoscaler' and key in ('minReplicas', 'maxReplicas'))
+            ):
+                result[label] = quantity(child), annotated
+            elif kubernetes:
+                continue
             elif (
                 child is not None
                 and not isinstance(child, bool)
@@ -154,13 +171,23 @@ def resources(source, *, retention=False):
     for doc in yaml.safe_load_all(source or ''):
         if not isinstance(doc, dict) or doc.get('environment') in ('dev', 'staging'):
             continue
-        name = (doc.get('metadata') or {}).get('name', '')
-        walk(doc, (doc.get('kind', ''), name))
+        kind = doc.get('kind', '')
+        name = mapping(doc.get('metadata')).get('name', '')
+        if kind in ('Deployment', 'StatefulSet', 'HorizontalPodAutoscaler'):
+            # Kubernetes defaults omitted replica counts and HPA floors to one.
+            spec = mapping(doc.get('spec'))
+            spec.setdefault('minReplicas' if kind == 'HorizontalPodAutoscaler' else 'replicas', 1)
+            doc['spec'] = spec
+        walk(doc, (kind, name))
+        if kubernetes:
+            continue
         if 'collection_groups' in doc:
             for group in doc['collection_groups']:
                 result[('ttl policy', group)] = 0, False
-        for step in doc.get('runs', {}).get('steps', []):
-            flags = step.get('with', {}).get('flags', '')
+        for step in mapping(doc.get('runs')).get('steps') or []:
+            if not isinstance(step, dict):
+                continue
+            flags = mapping(step.get('with')).get('flags') or ''
             # Resolve the production arm of the deploy action. Dynamic maxima
             # are live-preserved, and ops-memory is compared in ops/prod.yaml.
             flags = re.sub(r"\$\{\{\s*inputs\.runtime_env == 'prod' && '([^']*)' \|\| '[^']*'\s*\}\}", r'\1', flags)
@@ -194,18 +221,30 @@ def render(chart):
         for f in overlays
         if f.stem == f'prod_omi_{name}_values'.replace('-', '_') or f.stem == f'prod_omi_{name}_values'
     ]
+    primary.extend(f for f in (chart / 'values-prod.yaml', chart / 'prod-values.yaml') if f.is_file())
     variants = [primary]
     if name == 'pushd':
-        variants = [[chart / 'values-prod.yaml', chart / 'values-prod-serve.yaml']]
+        variants = [primary + [chart / 'values-prod-serve.yaml']]
     if name == 'parakeet':
         variants += [[f] for f in overlays if '_lid_' in f.name]
     if name == 'diarizer':
         batch = chart / 'prod_omi_diarizer_batch_values.yaml'
         variants += [primary + [batch, f] for f in overlays if f.name.endswith('_hpa_values.yaml')]
-    image = 'image.digest=sha256:' + '1' * 64 if name in ('batch-pipeline-worker', 'pushd') else 'image.tag=ci'
+    digest = 'sha256:' + '1' * 64
+    release = 'prod-omi-' + ('batchshadow' if name == 'batchshadowd' else name)
+    if name in ('batch-pipeline-worker', 'pushd', 'workerd', 'apid', 'batchshadowd', 'gatewayd'):
+        image = 'image.digest=' + digest
+    elif name in ('incluster-guards', 'redis-serving-probe', 'listend', 'messaging-maintenance'):
+        image = 'image=fixture.invalid/ci@' + digest
+    else:
+        image = 'image.tag=ci'
     result = {}
     for files in variants:
         args = [arg for f in files for arg in ('-f', str(f))]
+        if name == 'backend-secrets':
+            args += ['--set-string', 'gsa.name=ci@example.invalid,gke.projectID=fixture,gke.clusterName=fixture']
+        if name == 'redis-serving-probe':
+            args += ['--set', 'redisAddresses[0]=192.0.2.1,dnsResolverAddresses[0]=192.0.2.2']
         if name == 'pushd':
             # Simulate the same fully activated overlay as pushd/test-render.sh.
             args += [
@@ -221,10 +260,10 @@ def render(chart):
             [
                 'helm',
                 'template',
-                'prod-omi-' + name,
+                release,
                 str(chart),
                 '--namespace',
-                'prod-omi-backend',
+                'prod-omi-monitoring' if name == 'neg-coverage-exporter' else 'prod-omi-backend',
                 '--set-string',
                 image,
                 *args,
@@ -232,35 +271,24 @@ def render(chart):
             timeout=15,
             text=True,
         )
-        for doc in yaml.safe_load_all(output):
-            if doc and doc.get('kind') == 'HorizontalPodAutoscaler':
-                for field in ('minReplicas', 'maxReplicas'):
-                    key = (files[-1].name if files else name, doc['metadata']['name'], field)
-                    annotations = doc['metadata'].get('annotations') or {}
-                    result[key] = quantity(doc['spec'].get(field, 1)), (
-                        annotations.get('cost-delta-usd-day'),
-                        annotations.get('expires'),
-                    )
+        variant = files[-1].name if files else name
+        for key, entry in resources(output, kubernetes=True).items():
+            result[(variant, *key)] = entry
     return result
 
 
 def rendered(ref, chart):
-    def hpas(directory):
-        if not (directory / 'Chart.yaml').is_file():
-            return {}
-        templates = (directory / 'templates').rglob('*')
-        if not any(p.is_file() and 'HorizontalPodAutoscaler' in p.read_text() for p in templates):
-            return {}
-        return render(directory)
+    def snapshot(directory):
+        return render(directory) if (directory / 'Chart.yaml').is_file() else {}
 
     if not ref:
-        return hpas(ROOT / chart)
+        return snapshot(ROOT / chart)
     if not subprocess.check_output(['git', 'ls-tree', ref, '--', chart], cwd=ROOT):
         return {}
     data = subprocess.check_output(['git', 'archive', ref, '--', chart], cwd=ROOT)
     with tempfile.TemporaryDirectory() as temp, tarfile.open(fileobj=io.BytesIO(data)) as archive:
         archive.extractall(temp, filter='data')
-        return hpas(Path(temp) / chart)
+        return snapshot(Path(temp) / chart)
 
 
 def check(base, head, today):
@@ -269,7 +297,7 @@ def check(base, head, today):
         if NONPROD.search(path) or not path.endswith(('.yaml', '.yml', '.json', '.tpl')):
             continue
         chart = CHART.match(path)
-        if chart and ('/templates/' in path or 'values' in path or path.endswith('Chart.yaml')):
+        if chart:
             charts.add(chart[1])
             continue
         retention = 'retention' in path or 'lifecycle' in path or 'bucket' in path

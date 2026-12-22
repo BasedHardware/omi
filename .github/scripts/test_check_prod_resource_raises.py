@@ -3,6 +3,9 @@ from datetime import date
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import check_prod_resource_raises as guard
 
 from check_prod_resource_raises import declared, increases, render, resources
 
@@ -34,6 +37,66 @@ class ResourceRaisesTest(unittest.TestCase):
     def test_node_pool_and_hpa(self):
         old = 'node_pools: {gpu: {max_node_count: 2}}\n---\nspec: {minReplicas: 2, maxReplicas: 2}'
         self.assertEqual(len(self.diff(old, old.replace('2', '3'))), 3)
+
+    def test_run_monitoring_label_metadata_is_a_list(self):
+        monitoring = """kind: RunMonitoring
+metadata: {name: backend}
+spec:
+  targetLabels:
+    metadata: [service, revision]
+  limits: {samples: 25000}
+"""
+        self.assertFalse(resources(monitoring))
+        self.assertTrue(self.diff(monitoring, monitoring + '---\ncloud_run: {api: {max_instances: 4}}'))
+
+    def test_go_prod_replicas_without_autoscaler(self):
+        for name, kind, count in (('workerd', 'Deployment', 2), ('apid', 'StatefulSet', 6)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                chart = Path(temp) / 'backend-go/deploy' / name
+                (chart / 'templates').mkdir(parents=True)
+                (chart / 'Chart.yaml').write_text(f'apiVersion: v2\nname: {name}\nversion: 1.0.0')
+                (chart / 'values.yaml').write_text('replicaCount: 1')
+                (chart / 'templates/workload.yaml').write_text(
+                    f'kind: {kind}\napiVersion: apps/v1\nmetadata: {{name: {name}}}\n'
+                    'spec: {replicas: {{ .Values.replicaCount }} }'
+                )
+                overlay = chart / 'values-prod.yaml'
+                overlay.write_text(f'replicaCount: {count}')
+                with patch.object(guard, 'ROOT', Path(temp)):
+                    old = guard.rendered(None, f'backend-go/deploy/{name}')
+                    overlay.write_text(f'replicaCount: {count * 10}')
+                    new = guard.rendered(None, f'backend-go/deploy/{name}')
+                errors = list(increases(old, new, TODAY))
+                self.assertEqual(len(errors), 1)
+                self.assertIn(f'{name}.spec.replicas {count} -> {count * 10}', errors[0])
+
+    def test_pusher_container_requests_and_limits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            chart = Path(temp) / 'pusher'
+            (chart / 'templates').mkdir(parents=True)
+            (chart / 'Chart.yaml').write_text('apiVersion: v2\nname: pusher\nversion: 1.0.0')
+            (chart / 'templates/workload.yaml').write_text("""apiVersion: apps/v1
+kind: Deployment
+metadata: {name: pusher}
+spec:
+  template:
+    spec:
+      containers:
+        - name: pusher
+          resources: {{ .Values.resources | toJson }}
+""")
+            overlay = chart / 'prod_omi_pusher_values.yaml'
+            overlay.write_text('resources: {requests: {cpu: 0.45, memory: 2Gi}, limits: {cpu: 1, memory: 3.5Gi}}')
+            old = render(chart)
+            overlay.write_text(
+                'resources: {requests: {cpu: 32, memory: 4Gi, nvidia.com/gpu: 1}, '
+                'limits: {cpu: 32, memory: 8Gi, nvidia.com/gpu: 1}}'
+            )
+            errors = list(increases(old, render(chart), TODAY))
+            self.assertEqual(len(errors), 6)
+            for section in ('requests', 'limits'):
+                for metric in ('cpu', 'memory', 'nvidia.com/gpu'):
+                    self.assertTrue(any(f'pusher.resources.{section}.{metric} ' in error for error in errors))
 
     def test_effective_helm_values_and_template(self):
         with tempfile.TemporaryDirectory() as temp:

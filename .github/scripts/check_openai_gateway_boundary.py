@@ -270,9 +270,17 @@ def bindings(source):
     return Counter(pair for doc in yaml.safe_load_all(source) for pair in visit(doc, '<manifest>'))
 
 
+GATEWAY_PATHS = (
+    'backend/llm_gateway/',
+    'backend/charts/llm-gateway/',
+    'backend-go/cmd/gatewayd/',
+    'backend-go/deploy/gatewayd/',
+)
+
+
 def new_access(base):
     for path, old, new in changed(base, None, 'backend', 'backend-go', '.github/actions/deploy-backend-stack'):
-        if not new or path.startswith(('backend/llm_gateway/', 'backend/charts/llm-gateway/')):
+        if not new or path.startswith(GATEWAY_PATHS):
             continue
         if path.startswith('backend/tests/') and not path.startswith('backend/tests/eval/'):
             continue
@@ -401,7 +409,7 @@ def source_paths():
         cwd=ROOT,
     ).decode()
     for path in sorted(set(tracked.split('\0'))):
-        if path.startswith('backend/llm_gateway/') or (
+        if path.startswith(GATEWAY_PATHS) or (
             path.startswith('backend/tests/') and not path.startswith('backend/tests/eval/')
         ):
             continue

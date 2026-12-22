@@ -2,6 +2,9 @@
 
 import ast
 import unittest
+from unittest.mock import patch
+
+import check_openai_gateway_boundary as boundary
 
 from check_openai_gateway_boundary import ROOT, OpenAISignals, bindings, go_signals, python_signals
 
@@ -127,6 +130,21 @@ class OpenAIGatewayBoundaryTest(unittest.TestCase):
                 self.assertTrue(go_signals(f'get("https://{host}/v1")'))
         self.assertFalse(bindings('llm_gateway: {env: {OPENAI_API_KEY: secret}}'))
         self.assertFalse(go_signals('// get("https://api.deepgram.com/")'))
+
+    def test_go_gateway_exemption_is_directory_scoped(self):
+        files = {
+            'backend-go/cmd/gatewayd/main.go': 'os.Getenv("OPENAI_API_KEY")',
+            'backend-go/deploy/gatewayd/values-prod.yaml': 'env: [ANTHROPIC_API_KEY]',
+            'backend-go/cmd/gatewayd-other/main.go': 'os.Getenv("OPENAI_API_KEY")',
+            'backend-go/deploy/workerd/values-prod.yaml': 'env: [ANTHROPIC_API_KEY]',
+        }
+        with patch.object(boundary, 'changed', return_value=[(path, None, text) for path, text in files.items()]):
+            self.assertEqual([item.split(':')[0] for item in boundary.new_access('base')], list(files)[2:])
+        # The legacy OpenAI inventory must use the same exception.
+        with patch.object(boundary.subprocess, 'check_output', return_value='\0'.join(files).encode()), patch.object(
+            boundary.Path, 'is_file', return_value=True
+        ):
+            self.assertEqual(list(boundary.source_paths()), ['backend-go/cmd/gatewayd-other/main.go'])
 
     def test_go_sdk_reuse(self):
         old = 'import direct "github.com/anthropics/anthropic-sdk-go"\nfunc old() { direct.NewClient() }'
