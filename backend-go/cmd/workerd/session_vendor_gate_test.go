@@ -9,6 +9,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -112,29 +113,68 @@ func TestPausedVendorsChunkWaitsWithBothSends(t *testing.T) {
 	f.want(session.Complete, session.Modulate)
 }
 
-// downVendor is a vendor that is down for everyone.
-type downVendor struct{ cause queue.Cause }
+// failingVendor answers every send with the same vendor-side error.
+type failingVendor struct {
+	cause queue.Cause
+	sends int
+}
 
-func (v downVendor) SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error) {
+func (v *failingVendor) SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error) {
+	v.sends++
 	return speech.Transcript{}, queue.Classify(errors.New("down"), queue.Fail(v.cause))
 }
 
-// A chunk on its second send waits for a vendor that is down. Sends that may have been
-// billed stop at the attempt cap.
-func TestSecondSendWaitsForADownVendor(t *testing.T) {
+// A chunk on its second send waits for a vendor that is down. Audio that itself makes
+// healthy vendors answer 5xx looks the same, so it must stop after its three tries and
+// must not pause either vendor.
+func TestChunkThatBreaksVendorsStopsAndPausesNobody(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.gpu.gates = newVendorGates(prometheus.NewRegistry(), 6)
 	f.admitVendor(session.Modulate)
-	down := downVendor{speech.CauseUnresolved}
-	f.fail(session.Modulate, down)
-	for range 2 {
-		f.fail(session.Soniox, down)
+	vendor := &failingVendor{cause: speech.CauseUnresolved}
+	f.fail(session.Modulate, vendor)
+	for range sessionstore.DefaultMaxAttempts - 1 {
+		f.fail(session.Soniox, vendor)
 		f.want(session.Pending, session.Soniox)
 		if f.vendor(session.Soniox, &countingVendor{}) {
 			t.Fatal("retried at once")
 		}
 		f.exec("UPDATE session_chunks SET ready_at=now()")
 	}
-	f.fail(session.Soniox, down)
+	f.fail(session.Soniox, vendor)
 	f.wantExhausted(session.Soniox, "unresolved")
+	if vendor.sends != 4 {
+		t.Fatalf("sends = %d, want 4", vendor.sends)
+	}
+	for route, gate := range f.gpu.gates {
+		if reason, _ := gate.paused(time.Now()); reason != vendorServing || !gate.enter(time.Now()) {
+			t.Fatalf("one chunk paused %s: %s", route, reason)
+		}
+	}
+}
+
+// A refusal that was certainly not billed uses no try, however often it repeats.
+func TestSecondSendOutlastsUnbilledRefusals(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.gpu.gates = newVendorGates(prometheus.NewRegistry(), 6)
+	f.admitVendor(session.Modulate)
+	f.fail(session.Modulate, &failingVendor{cause: speech.CauseUnresolved})
+	leases, err := f.gpu.claimVendor(t.Context(), session.Soniox)
+	for range sessionstore.DefaultMaxAttempts + 2 {
+		if err != nil || len(leases) != 1 {
+			t.Fatalf("claim: %v %v", leases, err)
+		}
+		f.tenant(func(a queue.Admitting) error {
+			granted, err := f.gpu.store.Authorize(t.Context(), a, handoverKey(), leases[0].Reservation())
+			if !granted || err != nil {
+				t.Fatalf("grant: %t %v", granted, err)
+			}
+			waiting, err := f.gpu.store.WaitForVendor(t.Context(), a, leases[0], sessionstore.VendorRefused, 0)
+			if !waiting {
+				t.Fatal("refused chunk stopped waiting")
+			}
+			return err
+		})
+		leases, err = f.gpu.claimVendor(t.Context(), session.Soniox)
+	}
 }

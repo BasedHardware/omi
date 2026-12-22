@@ -8,6 +8,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -18,6 +19,11 @@ const (
 	vendorPauseMin   = time.Minute
 	vendorPauseMax   = 5 * time.Minute
 )
+
+// One chunk makes at most DefaultMaxAttempts possibly billed sends to a vendor. The
+// pause needs more failures than that, so audio that breaks a healthy vendor cannot
+// pause it alone. This stops compiling if that changes.
+const _ = uint(vendorPauseAfter - sessionstore.DefaultMaxAttempts - 1)
 
 // vendorDown is why a vendor cannot serve anyone, not why one chunk failed.
 // Credentials and balance need a person; an outage ends by itself.
