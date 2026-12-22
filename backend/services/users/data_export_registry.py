@@ -13,7 +13,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional
 
-from database.open_loops import _reveal as reveal_open_loop
+from database.open_loops import reveal as reveal_open_loop
 from database.review_store import decode_doc
 from utils import encryption
 from utils.other.portability_read import verified_encrypted_read

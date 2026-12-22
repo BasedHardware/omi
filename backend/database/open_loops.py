@@ -70,7 +70,7 @@ def _protect(value: Any, uid: str) -> str:
     return encryption.encrypt(payload.hex(), uid)
 
 
-def _reveal(raw: Any, uid: str) -> Any:
+def reveal(raw: Any, uid: str) -> Any:
     if isinstance(raw, (dict, list)):
         return raw
     if isinstance(raw, str):
@@ -116,7 +116,7 @@ def get_loops(uid: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]
         if not raw.get(DATA_COMPRESSED_FIELD):
             continue
         try:
-            value = _reveal(raw.get(DATA_FIELD), uid)
+            value = reveal(raw.get(DATA_FIELD), uid)
         except (ValueError, TypeError, json.JSONDecodeError, zlib.error):
             logger.error('open_loop_store_undecodable uid=%s loop_id=%s', uid, doc.id)
             continue
@@ -137,7 +137,7 @@ def get_cards(uid: str, date_str: str, *, firestore_client: Any = None) -> Optio
     if raw is None:
         return None
     try:
-        value = _reveal(raw.get(DATA_FIELD), uid)
+        value = reveal(raw.get(DATA_FIELD), uid)
     except (ValueError, TypeError, json.JSONDecodeError, zlib.error):
         logger.error('open_loop_cards_undecodable uid=%s date=%s', uid, date_str)
         return []
@@ -183,7 +183,7 @@ def _transition_card(
     if not raw:
         return None
     try:
-        cards = _reveal(raw.get(DATA_FIELD), uid)
+        cards = reveal(raw.get(DATA_FIELD), uid)
     except (ValueError, TypeError, json.JSONDecodeError, zlib.error):
         logger.error('open_loop_cards_undecodable uid=%s date=%s', uid, date_str)
         return None
