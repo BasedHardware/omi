@@ -29,7 +29,7 @@ from database import conversations, fair_use, legal_holds, support_actions, user
 from database.support_actions import ActionContext, ActionRecord
 from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline.owner_cancel import CancelDisabled
-from utils.support import account, dsar_export, held_uploads, holds, retention, transcription_credit
+from utils.support import account, dsar_export, held_uploads, holds, retention, staging_sweep, transcription_credit
 from utils.support_api_auth import OperatorContext, SupportCaller, get_operator_context, get_support_caller
 from utils.support_trace import project_support_trace
 
@@ -191,6 +191,8 @@ def run_action(
         raise HTTPException(
             status_code=500, detail={'error': 'support_audit_incomplete', 'action_id': record.action_id}
         ) from None
+    except staging_sweep.SweepFailed as exc:
+        raise HTTPException(status_code=503, detail=exc.counts) from None
     except _COMMAND_ERRORS as exc:
         raise HTTPException(
             status_code=409,
@@ -492,6 +494,19 @@ def show_conversation(
         handler,
         attributes={'conversation_id': conversation_id, 'customer_consent': True},
     )
+
+
+@router.post('/session-staging/sweep')
+def sweep_session_staging(
+    body: _Body,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, int]:
+    # Only completed, applied sweeps return 200. The independent monitor uses that receipt.
+    if not body.apply:
+        raise HTTPException(status_code=422, detail='explicit apply required')
+    result = run_action(caller, operator, 'hold sweep', {}, staging_sweep.sweep, apply=True)
+    return {key: result[key] for key in ('held', 'newly_marked', 'failed')}
 
 
 @router.get('/holds')

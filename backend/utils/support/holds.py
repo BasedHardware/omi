@@ -16,8 +16,7 @@ can stop. ``place`` therefore also sets a GCS temporary hold and
 on the account's live staging and ``syncing-local`` objects; ``release`` clears
 only objects carrying this hold's marker and restores an operational hold that
 was there first. Re-running ``place`` on an active hold is the idempotent
-backfill. Objects staged after a ``place`` are not covered until ``place`` runs
-again.
+backfill. The support service also sweeps session staging daily when scheduled.
 """
 
 from __future__ import annotations
@@ -60,7 +59,9 @@ STAGING_SCAN_LIMIT: int | None = None
 STAGING_MARKER_KEY = "legal_hold_owner"
 STAGING_MARKER = "support_legal_hold"
 STAGING_PRIOR_HOLD_KEY = "legal_hold_prior_temporary_hold"
+STAGING_SWEEP_KEY = "legal_hold_sweep"
 STAGING_METADATA_KEYS = (
+    STAGING_SWEEP_KEY,
     STAGING_MARKER_KEY,
     "legal_hold_uid",
     "legal_hold_ticket",
@@ -327,7 +328,9 @@ def _scan_bucket_counts(
     return counts
 
 
-def _patch_hold_blob(blob: Any, uid: str, ctx: ActionContext, now: datetime) -> bool:
+def _patch_hold_blob(blob: Any, uid: str, ctx: ActionContext, now: datetime, *, sweep_id: str | None = None) -> bool:
+    if blob.generation is None or blob.metageneration is None:
+        return False
     ours = _ours(blob, uid)
     metadata = getattr(blob, "metadata", None) or {}
     prior = metadata.get(STAGING_PRIOR_HOLD_KEY) if ours else str(bool(getattr(blob, "temporary_hold", False)))
@@ -337,21 +340,24 @@ def _patch_hold_blob(blob: Any, uid: str, ctx: ActionContext, now: datetime) -> 
         "legal_hold_ticket": ctx.ticket,
         "legal_hold_placed_at": now.isoformat(),
         STAGING_PRIOR_HOLD_KEY: prior or "False",
+        STAGING_SWEEP_KEY: f"{sweep_id}:{blob.generation}" if sweep_id else None,
     }
     blob.temporary_hold = True
     try:
-        blob.patch(if_metageneration_match=blob.metageneration)
+        blob.patch(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration)
     except Exception:  # noqa: BLE001 - counted and reported; a rerun of place retries it
         return False
     return True
 
 
 def _patch_release_blob(blob: Any) -> bool:
+    if blob.generation is None or blob.metageneration is None:
+        return False
     prior = (getattr(blob, "metadata", None) or {}).get(STAGING_PRIOR_HOLD_KEY) == "True"
     blob.metadata = {key: None for key in STAGING_METADATA_KEYS}
     blob.temporary_hold = prior
     try:
-        blob.patch(if_metageneration_match=blob.metageneration)
+        blob.patch(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration)
     except Exception:  # noqa: BLE001 - counted and reported; a rerun of release retries it
         return False
     return True

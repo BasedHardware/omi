@@ -36,6 +36,9 @@ class _Reference:
         del transaction, field_paths
         return _Snapshot(self.path, self.client.docs.get(self.path))
 
+    def delete(self):
+        self.client.docs.pop(self.path, None)
+
     def set(self, payload, merge=False):
         if self.client.fail_writes_under and self.path.startswith(self.client.fail_writes_under):
             raise RuntimeError("write refused")
@@ -110,11 +113,13 @@ class _Blob:
         self.bucket_name = bucket or holds.DEFAULT_STAGING_BUCKET
         self.custom_time = custom_time
         self._stored = {"temporary_hold": temporary_hold, "metadata": dict(metadata or {})}
+        self.generation = 42
         self.metageneration = 1
         self.temporary_hold = temporary_hold
         self.metadata = dict(metadata or {}) or None
 
-    def patch(self, if_metageneration_match=None):
+    def patch(self, if_generation_match=None, if_metageneration_match=None):
+        assert if_generation_match == self.generation
         if self.name in self.storage.fail_patch:
             raise RuntimeError("412 precondition failed")
         assert if_metageneration_match == self.metageneration

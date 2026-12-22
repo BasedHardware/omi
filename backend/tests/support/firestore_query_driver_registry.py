@@ -201,6 +201,7 @@ BODY_DIGEST = {
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
     'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
+    'utils.support.staging_sweep._documents': 'a060e2502ea92e3b968294a5946e28cce65f60609739262a7819ed425d39c22a',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
     'utils.support.holds._held_deferred_deletes': '612a521045553ef1b02d1eb81aac37a3c63a75c598ce5e99484c007c7c87e878',
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
@@ -5040,6 +5041,11 @@ for _key, _reason in (
         'Support operator CLI `hold list`, and batch artifact cleanup at most once a minute (SCA-8001): bounded '
         'limit() scan of the small legal_holds collection by document id (no filter, no order); active/review '
         'state filtered in Python.',
+    ),
+    (
+        'utils.support.staging_sweep._documents',
+        'Internal support sweep only: legal_holds and support_staging_pending paged 200 at a time '
+        'by built-in __name__ order with a snapshot cursor and no filter or composite index.',
     ),
     (
         'utils.support.holds._events',
