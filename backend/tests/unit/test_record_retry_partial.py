@@ -27,7 +27,16 @@ WAL = 'b' * 64
 NOW = datetime.now(timezone.utc)
 START = NOW - timedelta(hours=4)
 END = START + timedelta(minutes=3)
-REQ = dict(uid=UID, cid=CID, session_id=SID, source='omi', device_id='phone', content_id=WAL)
+REQ = dict(
+    uid=UID,
+    cid=CID,
+    session_id=SID,
+    source='omi',
+    device_id='phone',
+    content_id=WAL,
+    audio_start=START.timestamp() + 1,
+    audio_end=START.timestamp() + 8,
+)
 PROOF: dict[str, Any] = dict(audio_start=START.timestamp() + 1, audio_end=START.timestamp() + 8, proof_sha256='f' * 64)
 
 
@@ -347,3 +356,15 @@ def test_no_recent_wal_admitted_even_with_long_expired_producer_window(store):
     producer['boundary_at'] = NOW
     candidate = retry.prepare(store, **REQ)
     assert candidate and NOW - timedelta(minutes=31) < candidate.finished_at < NOW - timedelta(minutes=29)
+
+
+def test_home_commit_stamp_is_not_a_custody_change_but_other_new_fields_are(store):
+    row = store.client.rows[ROW]
+    row['home_source_version'] = '1' * 32
+    candidate = retry.prepare(store, **REQ)
+    assert candidate
+    store.client.rows[ROW]['home_source_version'] = '2' * 32
+    assert retry.check_authority(store, candidate)
+    store.client.rows[ROW]['other_producer_marker'] = True
+    assert not retry.check_authority(store, candidate)
+    assert not retry.commit(store, candidate, **PROOF)

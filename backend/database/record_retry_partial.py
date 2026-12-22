@@ -210,7 +210,21 @@ def _window(row, session, now):
     return (start, ceiling) if start < ceiling else None
 
 
-def prepare(store, *, uid, cid, session_id, source, device_id, content_id, digest, upload_session=None):
+def prepare(
+    store,
+    *,
+    uid,
+    cid,
+    session_id,
+    source,
+    device_id,
+    content_id,
+    digest,
+    capture_digest,
+    audio_start: float,
+    audio_end: float,
+    upload_session=None,
+):
     if (
         not enabled()
         or upload_session is not None
@@ -233,6 +247,8 @@ def prepare(store, *, uid, cid, session_id, source, device_id, content_id, diges
         if job is not None or window is None:
             return None
         start, end = window
+        if not start.timestamp() <= audio_start < audio_end <= end.timestamp():
+            return None
         expiry = now + timedelta(seconds=listen_reconnect.LEASE_SECONDS)
         producer = {
             **listen_reconnect.producer(row),
@@ -260,7 +276,7 @@ def prepare(store, *, uid, cid, session_id, source, device_id, content_id, diges
             row['data_protection_level'],
             pin,
             expiry,
-            digest({**row, listen_reconnect.FIELD: producer}),
+            capture_digest({**row, listen_reconnect.FIELD: producer}),
             digest({**session, **session_patch}),
             {
                 **{

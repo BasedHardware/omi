@@ -185,13 +185,14 @@ def _decode(uid: str, paths: list[str], content_id: str) -> list[_Piece]:
     return pieces
 
 
-def validate_retry_audio(uid: str, paths: list[str], *, content_id: str) -> bool:
+def validate_retry_audio(uid: str, paths: list[str], *, content_id: str) -> tuple[float, float] | None:
     """CPU-only screen before requesting a lease. No remote storage or admission."""
     try:
-        _decode(uid, paths, content_id)
+        pieces = _decode(uid, paths, content_id)
     except (ValueError, OSError, HTTPException):
-        return False
-    return True
+        return None
+    start = pieces[0].capture
+    return start, start + sum(len(piece.pcm) // 2 for piece in pieces) / gap.RATE
 
 
 def _original(bucket, uid: str, cid: str, piece: _Piece, deadline: float) -> RetryReceipt:
@@ -308,8 +309,14 @@ def _inventory(bucket, uid, cid, start, end, expected, coverage, deadline):
             if span['sample_rate'] == gap.RATE and int(chunk.get('generation') or 0) > 0:
                 left = round(span['start'] * gap.RATE)
                 spans.append((left, left + span['samples']))
-    if coverage and union(spans + coverage) != union(spans):
-        raise ValueError('committed retry no longer present')
+    # Extra objects could belong to a writer that crashed before commit.
+    # Only this packet may prove its own interrupted writes by exact readback.
+    if (
+        len(spans) != len(prior)
+        or union(spans) != coverage
+        or sum(right - left for left, right in spans) != sum(item['end'] - item['start'] for item in coverage)
+    ):
+        raise ValueError('committed retry inventory mismatch')
     if len(chunks) + len(expected) - len(present) > MAX_SOURCES:
         raise ValueError('retry source budget exceeded')
     return present, inventory_digest(sorted(prior, key=lambda chunk: chunk['path']))

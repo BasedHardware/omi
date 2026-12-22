@@ -17,8 +17,25 @@ from utils.batch_pipeline.record_seal_nojob import registration
 from utils.conversations.lifecycle import complete_retry_partial
 
 
+def capture_digest(row):
+    # The Firestore Commit hook mints a fresh Home invalidation id for our
+    # producer claim after the transaction callback returns. It carries no
+    # recording evidence. Bind every other field, including unknown fields.
+    return row_state({k: v for k, v in row.items() if k != 'home_source_version'})
+
+
 def prepare(
-    store, *, uid, cid, session_id, source, device_id, content_id, upload_session=None
+    store,
+    *,
+    uid,
+    cid,
+    session_id,
+    source,
+    device_id,
+    content_id,
+    audio_start: float,
+    audio_end: float,
+    upload_session=None
 ) -> fence.Candidate | None:
     return fence.prepare(
         store,
@@ -29,7 +46,10 @@ def prepare(
         device_id=device_id,
         content_id=content_id,
         upload_session=upload_session,
+        audio_start=audio_start,
+        audio_end=audio_end,
         digest=row_state,
+        capture_digest=capture_digest,
     )
 
 
@@ -50,7 +70,7 @@ def _matches(candidate, row, session, now):
     return (
         candidate.lease_expires_at > now
         and session.get('record_retry_window') == {'start': candidate.started_at, 'end': candidate.finished_at}
-        and row_state(row) == candidate.row_digest
+        and capture_digest(row) == candidate.row_digest
         and row_state(session) == candidate.session_digest
     )
 

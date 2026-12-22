@@ -435,3 +435,21 @@ def test_prior_marker_with_odd_sample_count_rounds_to_firestore_clock(tmp_path, 
     new = [wal(tmp_path, second='1770000000.3')]
     storage.archive_mobile_batch_raw_files(UID, new)
     assert retain(new, row=partial).audio_start == START + 0.3
+
+
+@pytest.mark.parametrize('continuation', [False, True])
+def test_other_packet_cannot_inherit_partial_storage_before_commit(tmp_path, bucket, request, continuation):
+    row = request.getfixturevalue('partial') if continuation else ROW
+    count = len(bucket.chunks())
+    first = [wal(tmp_path, second='1770000000.25'), wal(tmp_path, second='1770000000.26')]
+    later = [wal(tmp_path, second='1770000000.5')]
+    storage.archive_mobile_batch_raw_files(UID, first + later)
+    with pytest.raises(ValueError, match='authority'):
+        retain(first, row=row, check_authority=lambda: len(bucket.chunks()) == count)
+    interrupted = bucket.chunks()
+    assert len(interrupted) == count + 1
+    with pytest.raises(ValueError, match='committed retry'):
+        retain(later, row=row)
+    assert bucket.chunks() == interrupted
+    assert len(retain(first, row=row).chunks) == 2
+    assert len(bucket.chunks()) == count + 2
