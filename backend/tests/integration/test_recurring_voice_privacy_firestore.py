@@ -125,6 +125,31 @@ def test_manual_binding_bumps_people_generation_atomically(recurring):
     assert recurring_voices.open_profile(uid, 'v', row['sealed'])['bound_person_id'] == 'p'
 
 
+def test_optout_bumps_people_generation_with_pool_removal_before_deferred_scrub(recurring, monkeypatch):
+    from database import rpc_deadline
+    from database.people_generation import generation_ref
+
+    client, uid, user, _ = recurring
+    monkeypatch.setenv('PRIVACY_SCRUB_BUDGET_SECONDS', '15')
+    person = user.collection('people').document('p')
+    pool = speaker_auto_enroll.policy.POOL_FIELD
+    person.update({pool: 'synthetic'})
+    user.update({speaker_auto_enroll.OWNER_INDEX: ['p']})
+    head = generation_ref(user)
+    head.set({'generation': 7})
+
+    speaker_auto_enroll.update_privacy(
+        uid, {'private_cloud_sync_enabled': False}, firestore_client=client, request_deadline=rpc_deadline.now() + 20
+    )
+
+    owner, cleared, generation = user.get(), person.get(), head.get()
+    assert owner.get('private_cloud_sync_enabled') is False
+    assert recurring_voice_privacy.SCRUB_FIELD in owner.to_dict()
+    assert cleared.exists and pool not in cleared.to_dict()
+    assert generation.get('generation') == 8
+    assert generation.update_time == cleared.update_time == owner.update_time
+
+
 def test_scheduler_recovers_pre_marker_revocation(recurring, monkeypatch):
     client, uid, user, _ = recurring
     monkeypatch.delenv('PRIVACY_SCRUB_BUDGET_SECONDS', raising=False)

@@ -76,6 +76,8 @@ PROCESS_ISOLATED_TESTS = {
     # The frame evidence import check needs a process that has never imported merge_conversations.
     "backend/tests/unit/test_conversation_frame_evidence.py",
     "backend/tests/unit/test_go_privacy_push.py",
+    # The idle counter assertion requires a registry untouched by other tests' real breaker trips.
+    "backend/tests/unit/test_stt_circuit_trip_causes.py",
     "backend/tests/unit/test_sync_enrichment_custody.py",
     "backend/tests/unit/test_sync_transcription_prefs.py",
     "backend/tests/unit/test_voice_terminal_notification.py",
