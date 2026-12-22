@@ -5,12 +5,12 @@ only about 9-11% of them carried a ``sync_upload_refused`` designed-refusal
 record (ro-prod request logs vs stdout, 2026-12-10T03:00-03:02Z: 2,666 503s,
 243 records). The remaining 503s carry no reason, so neither the refusal loop
 nor its Firestore cost can be attributed. SCA-7276 already names every final
-503 on ``/v2/capture-receipts/upload`` with a stdout line; this module covers
-both upload paths with counters instead (no per-request log line).
+503 on ``/v2/capture-receipts/upload`` with a stdout line. Reuse that record
+and emit one ``sync_upload_decision`` for other final HTTP refusals.
 
 ``utils.multipart.MultipartMaxPartSizeRoute`` wraps each POST on these routes
 (multipart parsing, dependencies, decorators and handler) and calls
-:func:`observe` once with the object that became the answer, returned or
+:meth:`Observation.finish` once with the object that became the answer, returned or
 raised. The counters include:
 
 - ``omi_sync_upload_responses_total{route,status,reason,branch,memo}``: every
@@ -33,13 +33,14 @@ Reconcile the response counter against unsampled Cloud Run ``request_count``
 for the same route and window; a gap is an answer produced outside the app
 (platform, proxy). Only bounded tokens reach a label: no uid, id, header, body
 text or audio. ``SYNC_UPLOAD_RESPONSE_ATTRIBUTION_ENABLED`` (ops kill, default
-on) turns the counters and the read trace off.
+on) disables new decision records, counters and read tracing when off.
 """
 
 from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,6 +51,7 @@ from utils.observability.firestore_request_reads import (
     bind_request_read_trace,
     reset_request_read_trace,
 )
+from utils.sync import capture_receipt_telemetry as receipt
 from utils.sync.capture_receipt_telemetry import MARKER_ATTR, UNKNOWN, bounded
 
 SWITCH = 'SYNC_UPLOAD_RESPONSE_ATTRIBUTION_ENABLED'
@@ -245,6 +247,68 @@ def attribute(answer: Any) -> tuple[str, str, str, str]:
         return 'other', UNKNOWN, 'attribution_error', '-'
 
 
+# Markers are shape-checked for counters. Per-request logs require a closed vocabulary
+# even for plausible-looking tokens such as a lowercase account name.
+_LOG_BRANCHES = (REASONS - BODY_CODES) | frozenset("""
+    - body_code body_code_unlisted http_exception unmarked attribution_error
+    session_invalid session_mismatch recovery_invalid recovery_not_ready handoff_conflict replay_not_ready
+    conversation coverage settle capacity privacy wal_invalid exact_original_write limiter custody_lease coalescing_wait
+    caller_owner caller_target caller_byok pin_not_external pin_changed user_byok lane_owner deleted merged source device
+    attestation_stale bind_raced proof_raced privacy_blocked
+    account_deleted account_missing data_protection_changed privacy_generation_changed conversation_redirect_cycle
+    conversation_fence_budget conversation_deleted recording_privacy_changed conversation_redirect_missing
+    result_lease_lost owner_cancelled privacy_epoch_frozen privacy_epoch_unavailable recording_policy_changed
+    shadow_artifact_owner shadow_artifact_state
+    intake_error go_router_ineligible go_status_missing repaired_clock_batch_declined go_intake_ineligible go_byok
+    go_missing_target backfill_capacity go_pin_changed python_intake_refused go_epoch_draining go_receipt_page
+    go_handback_unavailable go_pin_unavailable go_record_target go_unsupported_target go_session_closed
+    go_cohort_closed go_content_missing go_submit_not_sent go_record_snapshot
+    """.split())
+
+
+def _record_refusal(
+    route: str,
+    answer: Any,
+    reason: str,
+    branch: str,
+    memo: str,
+    rollover: str | None,
+    headers: Iterable[tuple[bytes, bytes]],
+) -> None:
+    status = getattr(answer, 'status_code', None)
+    if not isinstance(status, int) or not 400 <= status < 600 or route not in ROUTES:
+        return
+    legacy = route == receipt.ROUTE and status == 503
+    event: dict[str, Any] = {
+        'event': receipt.EVENT if legacy else 'sync_upload_decision',
+        'severity': 'INFO',
+        'route': receipt.ROUTE if legacy else ('receipt' if route == receipt.ROUTE else 'sync'),
+        'status_code': int(status),
+        'reason': bounded_reason(reason),
+        'branch': branch if branch in _LOG_BRANCHES else UNKNOWN,
+    }
+    if legacy:
+        # Preserve SCA-7276's route, reason and memo dimensions, including unmarked exits.
+        event.update(message=receipt.EVENT, memo=memo if memo in ('hit', 'miss', 'off', '-') else UNKNOWN)
+        if not hasattr(answer, MARKER_ATTR):
+            if reason in BODY_CODES:
+                event['body_code'] = reason
+            event.update(reason=UNKNOWN, branch='-')
+    if rollover is not None:
+        event['rollover'] = rollover
+    receipt.emit(event, headers)
+
+
+def record_legacy_receipt(answer: Any) -> None:
+    """Keep SCA-7276 on its own when upload attribution is disabled."""
+    try:
+        if getattr(answer, 'status_code', None) == 503:
+            reason, branch, memo = getattr(answer, MARKER_ATTR, (UNKNOWN, '-', '-'))
+            _record_refusal(receipt.ROUTE, answer, reason, branch, memo, None, ())
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @dataclass
 class Observation:
     route: str
@@ -252,7 +316,7 @@ class Observation:
     token: Any
     done: bool = False
 
-    def finish(self, answer: Any) -> None:
+    def finish(self, answer: Any, *, headers: Iterable[tuple[bytes, bytes]] = ()) -> None:
         """Count ``answer`` once and close the read trace. Never raises."""
         if self.done:
             return
@@ -267,14 +331,21 @@ class Observation:
             reset_request_read_trace(self.token)
         except Exception:  # noqa: BLE001 - a different context (task switch) keeps the trace closed
             pass
+        status, reason, branch, memo = attribute(answer)
         try:
-            status, reason, branch, memo = attribute(answer)
             RESPONSES.labels(
                 route=self.route, status=status, reason=bounded_reason(reason), branch=branch, memo=memo
             ).inc()
             if reads:
                 FIRESTORE_READS.labels(route=self.route, status=status, reason=bounded_reason(reason)).inc(reads)
-            _observe_rollover(self.route, answer, status, branch)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            rollover = _observe_rollover(self.route, answer, status, branch)
+        except Exception:  # noqa: BLE001
+            rollover = None
+        try:
+            _record_refusal(self.route, answer, reason, branch, memo, rollover, headers)
         except Exception:  # noqa: BLE001
             pass
 
