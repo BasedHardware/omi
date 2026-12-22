@@ -82,7 +82,7 @@ void main() {
   late Directory directory;
   late CaptureReplayWorld world;
 
-  Future<void> boot({bool muted = false, bool nativeIngress = false}) async {
+  Future<void> boot({bool muted = false, bool nativeIngress = false, bool batch = false}) async {
     directory = await Directory.systemTemp.createTemp('capture_start_step_');
     CaptureReplayWorld.bleListenersForNextBoot = nativeIngress ? _NativeIngress() : null;
     world = await CaptureReplayWorld.boot(
@@ -90,6 +90,7 @@ void main() {
       startTime: DateTime.utc(2026, 3, 1, 12),
       pendantCodec: BleAudioCodec.opus,
       initialPrefs: {
+        if (batch) 'batchModeEnabled': true,
         if (muted) SharedPreferencesUtil.capturePolicyKey: const CapturePolicy(revision: 3, muted: true).encode(),
       },
       deviceMuteReader: (_) async => muted,
@@ -183,6 +184,18 @@ void main() {
     await world.controller.stopStreamDeviceRecording(cleanDevice: true);
     await world.settle();
 
+    expect(startFailures().single['failure_step'], 'awaiting_audio');
+  });
+
+  test('a batch pendant lost before audio is still a failure, though the disconnect mutes capture', () async {
+    await boot(nativeIngress: true, batch: true);
+    world.deviceConnection = ScriptedDeviceConnection();
+    await connect();
+
+    world.controller.updateRecordingDevice(null);
+    await world.settle();
+
+    expect(world.controller.isPaused, isTrue, reason: 'the batch disconnect writes the mute policy');
     expect(startFailures().single['failure_step'], 'awaiting_audio');
   });
 

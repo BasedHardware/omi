@@ -1076,8 +1076,6 @@ class CaptureController extends ChangeNotifier
         return committed.revision;
       }
       if (!committed.muted) _pausedRecording = null;
-      _noteStartStep(
-          committed.muted ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio, activeRecordingId);
       await _setIngressAuthorized(!committed.muted && _capture.stagedReadModel.pendantOwns);
       notifyListeners();
       return committed.revision;
