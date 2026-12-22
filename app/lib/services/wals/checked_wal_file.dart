@@ -2,6 +2,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 /// Read-only file view for the uploader. Preserve names for manifests and ledger
 /// lookups, but never reopen a path after its contents have been verified.
 final class CheckedWalFile implements File {
@@ -57,4 +59,58 @@ final class CheckedWalFile implements File {
 
   @override
   Never noSuchMethod(Invocation invocation) => throw UnsupportedError('Only verified WAL reads are supported');
+}
+
+/// Hash the actual stream consumed by the upload. An interrupted or partial read
+/// cannot grant a later retry. Each new request invalidates the previous digest.
+final class SentWalFile implements File {
+  SentWalFile(this._file);
+  final File _file;
+  Digest? _digest;
+  Digest? get digest => _digest;
+  int _generation = 0;
+
+  @override
+  String get path => _file.path;
+  @override
+  Uri get uri => _file.uri;
+  @override
+  Future<int> length() => _file.length();
+
+  @override
+  Stream<List<int>> openRead([int? start, int? end]) {
+    _digest = null;
+    return _read(++_generation, start, end);
+  }
+
+  Stream<List<int>> _read(int generation, int? start, int? end) async* {
+    final sink = _CompletedDigest();
+    final hash = sha256.startChunkedConversion(sink);
+    await for (final bytes in _file.openRead(start, end)) {
+      hash.add(bytes);
+      yield bytes;
+    }
+    hash.close();
+    if (generation == _generation && (start ?? 0) == 0 && end == null) _digest = sink.result;
+  }
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in openRead()) {
+      bytes.add(chunk);
+    }
+    return bytes.takeBytes();
+  }
+
+  @override
+  Never noSuchMethod(Invocation invocation) => throw UnsupportedError('Only upload reads are supported');
+}
+
+class _CompletedDigest implements Sink<Digest> {
+  Digest? result;
+  @override
+  void add(Digest data) => result = data;
+  @override
+  void close() {}
 }

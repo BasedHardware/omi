@@ -141,7 +141,8 @@ class SyncUploadGate {
       for (final file in files) {
         final key = RecordingWaitDeferrals.key(filePath: file.path);
         if (key == null || result.containsKey(key)) return const {};
-        final digest = await sha256.bind(file.openRead()).first;
+        final digest = file is SentWalFile ? file.digest : await sha256.bind(file.openRead()).first;
+        if (digest == null) return const {};
         result[key] =
             sha256.convert(utf8.encode(jsonEncode([owner, key, conversation, session, digest.toString()]))).toString();
       }
@@ -332,6 +333,8 @@ class SyncUploadGate {
         }
         outgoing = snapshot;
         checked = fingerprints;
+      } else if (owner.isNotEmpty && conversationId != null && recordingSessionId != null) {
+        outgoing = files.map<File>(SentWalFile.new).toList(growable: false);
       }
       final attemptId = _attemptIdFactory();
       final startedAt = _clock();
@@ -492,10 +495,10 @@ class SyncUploadGate {
               if (error.accountSyncDisabled && sameSession() && revision == _recordingWaits.accountRevision) {
                 _recordingWaits.confirmAccountSync(owner, false);
               }
-              await _recordingWaits.parkRefusal(owner, fileKeys,
-                  fingerprints: error.accountSyncDisabled
-                      ? () => _fingerprints(files, owner, conversationId, recordingSessionId)
-                      : null);
+              final proofs = error.accountSyncDisabled
+                  ? checked ?? await _fingerprints(outgoing, owner, conversationId, recordingSessionId)
+                  : null;
+              await _recordingWaits.parkRefusal(owner, fileKeys, fingerprints: proofs);
             }
           }
         }

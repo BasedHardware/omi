@@ -124,37 +124,24 @@ class RecordingWaitDeferrals {
     return target;
   }
 
-  /// Install a permanent hold before opening any file. The gate serializes
-  /// uploads, so only this refusal can grant an exception for these new parks.
-  Future<void> parkRefusal(String owner, Set<String> keys,
-      {Future<Map<String, String>> Function()? fingerprints}) async {
+  /// Persist a refusal and any available proof in one write. Never reopen the
+  /// file here. A missed digest or a prior permanent refusal keeps the park.
+  Future<void> parkRefusal(String owner, Set<String> keys, {Map<String, String>? fingerprints}) async {
     if (keys.isEmpty) return;
     final target = _forOwner(owner);
     final now = _now().millisecondsSinceEpoch;
-    final added = <String>{};
     for (final key in keys) {
       final id = _storageKey(key);
       if (fingerprints == null) target._accountHolds.remove(id);
       if (target._waits[id]?.deadlineMs == _parked) continue;
       target._daily.remove(id);
       target._waits[id] = (deadlineMs: _parked, baseSeconds: defaultWaitSeconds, firstMs: now);
-      added.add(key);
+      if (fingerprints?[key] case final fingerprint?) {
+        target._accountHolds[id] = (fingerprint: fingerprint, nextMs: 0);
+      }
     }
     target._recomputeMaxDeadline();
     await target._save();
-    if (fingerprints == null || added.isEmpty) return;
-
-    final verified = await fingerprints();
-    if (verified.isEmpty) return;
-    // Sign-out can replace the active ledger during the file reads.
-    final latest = _forOwner(owner);
-    for (final key in added) {
-      final id = _storageKey(key);
-      final wait = latest._waits[id];
-      if (wait?.deadlineMs != _parked || wait?.firstMs != now || !verified.containsKey(key)) continue;
-      latest._accountHolds[id] = (fingerprint: verified[key]!, nextMs: 0);
-    }
-    await latest._save();
   }
 
   /// Only a fresh refusal after 72 hours parks a file. Time spent offline

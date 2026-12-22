@@ -25,19 +25,17 @@ SyncUploadHttpException refused(String code, {String? disabled = 'account', int 
     SyncUploadHttpException.refused(http.Response(jsonEncode({'code': code}), status,
         headers: {if (disabled != null) 'x-omi-sync-disabled': disabled}));
 
-class _SlowFingerprint implements File {
-  _SlowFingerprint(this.file);
+class _OneRead implements File {
+  _OneRead(this.file);
   final File file;
-  final started = Completer<void>();
-  final release = Completer<void>();
+  int reads = 0;
   @override
   String get path => file.path;
   @override
   Future<int> length() => file.length();
   @override
   Stream<List<int>> openRead([int? start, int? end]) async* {
-    started.complete();
-    await release.future;
+    if (++reads > 1) fail('the original cannot be reopened after refusal');
     yield* file.openRead(start, end);
   }
 
@@ -63,6 +61,7 @@ void main() {
   SyncUploadHttpException? answer;
   Future<bool> Function()? check;
   Future<UploadFilesResult> Function()? respond;
+  var readBody = true;
 
   void restart() {
     waits = RecordingWaitDeferrals(() => now, persist: true);
@@ -86,6 +85,11 @@ void main() {
           claimLiveCapture = false,
           geolocation}) async {
         posts++;
+        if (readBody) {
+          for (final item in files) {
+            await item.openRead().drain<void>();
+          }
+        }
         if (respond != null) return respond!();
         if (answer != null) throw answer!;
         return UploadFilesResult.queued('accepted');
@@ -103,6 +107,7 @@ void main() {
     file = await File('${dir.path}/original.bin').writeAsString('original');
     now = DateTime.now();
     checks = posts = 0;
+    readBody = true;
     respond = null;
     check = null;
     answer = refused(privacy);
@@ -492,26 +497,42 @@ void main() {
     await expectLater(guarded.upload([file], heldForUser: true), held);
   });
 
-  test('a tagged refusal is parked before hashing and survives logout mid-read', () async {
-    final delayed = _SlowFingerprint(file);
-    final refusedUpload = expectLater(upload(files: [delayed]), rejected);
-    await delayed.started.future;
-    final blockedWhileHashing = RecordingWaitDeferrals(() => now, persist: true).isParked('wal:original.bin');
-    await clearPreferencesForSignOut();
-    final prefs = SharedPreferencesUtil();
-    await prefs.saveString('uid', 'other');
-    delayed.release.complete();
-    await refusedUpload;
-    expect(blockedWhileHashing, isTrue);
-    expect(gate.blocksFileRecovery(file.path), isFalse);
-    await prefs.saveString('uid', owner);
+  test('a marked refusal without a completed file read is permanent', () async {
+    readBody = false;
+    await expectLater(upload(), rejected);
     restart();
+    waits.confirmAccountSync(owner, true);
     answer = null;
     await expectLater(upload(), held);
-    waits.confirmAccountSync(owner, true);
-    expect((await upload()).jobId, 'accepted');
-    expect([posts, checks], [2, 1]);
+    expect([posts, checks], [1, 0]);
   });
+
+  for (final logout in [false, true]) {
+    test('the first refusal binds only what was sent, even with a late response, logout = $logout', () async {
+      final original = _OneRead(file);
+      respond = () async {
+        if (logout) {
+          await clearPreferencesForSignOut();
+          await SharedPreferencesUtil().saveString('uid', 'other');
+        }
+        await file.writeAsString('replaced');
+        throw refused(privacy);
+      };
+      await expectLater(upload(files: [original]), rejected);
+      expect(original.reads, 1);
+      if (logout) await SharedPreferencesUtil().saveString('uid', owner);
+      restart();
+      respond = null;
+      answer = null;
+      waits.confirmAccountSync(owner, true);
+      await expectLater(upload(), held);
+      expect([posts, checks], [1, 0]);
+      await file.writeAsString('original');
+      now = now.add(const Duration(minutes: 16));
+      expect((await upload()).jobId, 'accepted');
+      expect([posts, checks], [2, 1]);
+    });
+  }
 
   for (final (code, tagged) in [(batch, true), (privacy, false), ('record_capture_byok_conflict', false)]) {
     test('a late $code response is recorded for the original owner after sign out', () async {

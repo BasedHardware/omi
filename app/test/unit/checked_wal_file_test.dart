@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
@@ -39,6 +40,22 @@ void main() {
     expect(await saved.openRead(65535, 65538).expand((part) => part).toList(), [255, 0, 1]);
   });
 
+  test('each new stream invalidates a previous digest until the full body is consumed', () async {
+    final sent = SentWalFile(file);
+    expect(sent.digest, isNull);
+    await sent.readAsBytes();
+    expect(sent.digest, sha256.convert(utf8.encode('original')));
+    await file.writeAsString('replaced');
+    final next = sent.openRead();
+    expect(sent.digest, isNull);
+    await next.drain<void>();
+    expect(sent.digest, sha256.convert(utf8.encode('replaced')));
+    await sent.openRead(1, 4).drain<void>();
+    expect(sent.digest, isNull);
+    await sent.openRead().first;
+    expect(sent.digest, isNull);
+  });
+
   test('missing, empty and oversized batches do not yield a partial snapshot', () async {
     final other = File('${file.path}.other');
     expect(await CheckedWalFile.capture([file, other]), isNull);
@@ -72,6 +89,7 @@ void main() {
           claimLiveCapture = false,
           geolocation}) async {
         if (++attempts == 1) {
+          await files.single.openRead().drain<void>();
           throw const SyncUploadHttpException(409, 'off', reasonCode: 'retain_local_audio', accountSyncDisabled: true);
         }
         final checked = files.single;

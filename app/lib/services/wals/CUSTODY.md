@@ -470,6 +470,12 @@ target and files permits the ordinary upload. The check never acknowledges audio
 Failed probes defer another metadata check for at least 15 minutes. A later
 recording conflict sets a daily deadline for the check. It never grants permission
 to send a file. A kept-on-device answer also leaves the park intact.
+The first refusal binds the hold to the digest of the completed upload stream.
+An incomplete read grants no retry. After the account check, the phone verifies
+a snapshot of the whole batch and uses it for receipt fallback and authentication
+replays. A batch over 16 MiB stays parked. If the path has changed when the
+response arrives, that response cannot retire the replacement file.
+
 Sign-out saves only hashed keys, fingerprints and integer wait values for parked
 files. A new login must reconfirm the cloud setting. Returning to the same account
 does not revalidate work queued by the old login. A clock correction cannot erase

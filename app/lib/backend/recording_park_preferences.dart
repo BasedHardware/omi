@@ -16,9 +16,10 @@ Future<void> retainRecordingParks(SharedPreferences prefs) async {
   for (final key in prefs.getKeys().where(isRecordingWaitsKey)) {
     while (true) {
       final raw = prefs.get(key);
-      final park = raw is String
-          ? await offUiIsolate(() => _parkSnapshot(raw),
-              size: raw.length, threshold: 0, debugName: 'recording_parks_sign_out')
+      final input = raw is String ? _ParkInput(raw) : null;
+      final park = input != null
+          ? await offUiIsolate(input.decode,
+              size: input.raw.length, threshold: 0, debugName: 'recording_parks_sign_out')
           : null;
       if (prefs.get(key) != raw) continue;
       if (park == null || (key != recordingWaitsKey && key != park.key)) {
@@ -38,35 +39,41 @@ Future<void> retainRecordingParks(SharedPreferences prefs) async {
   }
 }
 
-({String key, String value})? _parkSnapshot(String raw) {
-  final digest = RegExp(r'^[0-9a-f]{64}$');
-  try {
-    final data = jsonDecode(raw);
-    if (data is! Map || data['waits'] is! Map) return null;
-    final owner = data['owner'];
-    final hash =
-        owner is String && owner.isNotEmpty ? sha256.convert(utf8.encode(owner)).toString() : data['ownerHash'];
-    if (hash is! String || !digest.hasMatch(hash)) return null;
-    final waits = <String, List<int>>{};
-    final holds = <String, List<Object>>{};
-    final disabled = data['accountDisabled'];
-    for (final entry in (data['waits'] as Map).entries) {
-      final id = entry.key;
-      final tuple = entry.value;
-      if (id is! String || !digest.hasMatch(id) || tuple is! List || tuple.firstOrNull != -1) continue;
-      if ((tuple.length != 2 && tuple.length != 3) || !tuple.every((value) => value is int)) continue;
-      waits[id] = tuple.cast<int>();
-      if (disabled is! Map) continue;
-      if (disabled[id] case [String fingerprint, int nextMs] when digest.hasMatch(fingerprint)) {
-        holds[id] = [fingerprint, nextMs];
+// The worker must only receive the serialized row, never the preferences cache.
+final class _ParkInput {
+  const _ParkInput(this.raw);
+  final String raw;
+
+  ({String key, String value})? decode() {
+    final digest = RegExp(r'^[0-9a-f]{64}$');
+    try {
+      final data = jsonDecode(raw);
+      if (data is! Map || data['waits'] is! Map) return null;
+      final owner = data['owner'];
+      final hash =
+          owner is String && owner.isNotEmpty ? sha256.convert(utf8.encode(owner)).toString() : data['ownerHash'];
+      if (hash is! String || !digest.hasMatch(hash)) return null;
+      final waits = <String, List<int>>{};
+      final holds = <String, List<Object>>{};
+      final disabled = data['accountDisabled'];
+      for (final entry in (data['waits'] as Map).entries) {
+        final id = entry.key;
+        final tuple = entry.value;
+        if (id is! String || !digest.hasMatch(id) || tuple is! List || tuple.firstOrNull != -1) continue;
+        if ((tuple.length != 2 && tuple.length != 3) || !tuple.every((value) => value is int)) continue;
+        waits[id] = tuple.cast<int>();
+        if (disabled is! Map) continue;
+        if (disabled[id] case [String fingerprint, int nextMs] when digest.hasMatch(fingerprint)) {
+          holds[id] = [fingerprint, nextMs];
+        }
       }
+      if (waits.isEmpty) return null;
+      return (
+        key: '$recordingWaitsKey.$hash',
+        value: jsonEncode({'ownerHash': hash, 'waits': waits, if (holds.isNotEmpty) 'accountDisabled': holds}),
+      );
+    } on FormatException {
+      return null;
     }
-    if (waits.isEmpty) return null;
-    return (
-      key: '$recordingWaitsKey.$hash',
-      value: jsonEncode({'ownerHash': hash, 'waits': waits, if (holds.isNotEmpty) 'accountDisabled': holds}),
-    );
-  } on FormatException {
-    return null;
   }
 }
