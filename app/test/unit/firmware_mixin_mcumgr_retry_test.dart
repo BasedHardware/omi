@@ -113,8 +113,9 @@ void main() {
     expect(analytics.events.last.properties['failure_class'], 'upload_error');
   });
 
-  for (final legacy in [false, true]) {
-    testWidgets('a wedged disconnect fails before firmware acquisition (legacy: $legacy)', (tester) async {
+  for (final (legacy, wedged) in [(false, true), (true, true), (false, false), (true, false)]) {
+    testWidgets('${wedged ? 'wedged' : 'failed'} disconnect stops DFU before acquisition (legacy: $legacy)',
+        (tester) async {
       final factory = _Factory(_Manager(errorCode: null), _Manager(errorCode: null));
       final provider = _DeviceProvider()..disconnect = Completer<void>();
       final analytics = _Analytics();
@@ -125,12 +126,13 @@ void main() {
       ));
       final state = key.currentState!..isLegacySecureDFU = legacy;
       final attempt = state.startDfu(BtDevice.empty(), zipFilePath: 'unused');
+      if (!wedged) provider.disconnect!.completeError(StateError('Native BLE release was not acknowledged'));
       await tester.pump(const Duration(seconds: 3));
       await attempt;
       expect(provider.resets, 1);
       expect(state.updateFailure, FirmwareUpdateFailure.install);
       expect(analytics.events.last.properties['failure_class'], 'disconnected');
-      provider.disconnect!.complete();
+      if (wedged) provider.disconnect!.complete();
       await tester.pump(const Duration(seconds: 3));
       expect(provider.resets, 1);
       expect(factory.acquisitions, 0);

@@ -505,7 +505,8 @@ class DeviceService {
     await ensureConnection(deviceId, force: true);
   }
 
-  Future<void> disconnectDevice(String deviceId, {bool userInitiated = false}) async {
+  Future<void> disconnectDevice(String deviceId,
+      {bool userInitiated = false, bool requireNativeRelease = false}) async {
     if (userInitiated) _setManualDisconnect(deviceId, true);
     if (userInitiated || reconnectPaused || _staleBondRecoveryRequired || _manuallyDisconnected(deviceId)) {
       // Explicit retirement precedes transport release. Capture recovery leaves
@@ -523,10 +524,15 @@ class DeviceService {
       return;
     }
     Logger.debug("DeviceService: Disconnecting device $deviceId...");
+    final transport = connection.transport;
     try {
       await connection.disconnect();
+      // Ordinary teardown tolerates a failed unmanage. DFU needs exclusive ownership.
+      if (requireNativeRelease && transport is NativeBleTransport && !transport.unmanageAcknowledged) {
+        throw StateError('Native BLE release was not acknowledged');
+      }
     } finally {
-      await connection.transport.dispose();
+      await transport.dispose();
     }
   }
 

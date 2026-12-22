@@ -2149,7 +2149,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       return;
     }
     setFirmwareUpdateInProgress(true);
-    await ServiceManager.instance().device.disconnectDevice(device.id);
+    await ServiceManager.instance().device.disconnectDevice(device.id, requireNativeRelease: true);
   }
 
   // Reset firmware update state when update completes or fails
