@@ -272,7 +272,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'per merge or pull owner head decision',
         'Use the indexed owner fresh head',
-        'd86a166225044ba735efb7deefe16690c8e4c8ec99cc346280cd7c7ae6f6ca08',
+        'ec03fb8b515ff78af8452276b5194e0f47c91b03b4945e2e0de978e9280f5d63',
     ),
     'database.batch_pipeline_store.fresh_pending': _legacy(
         'Existing fresh result and predecessor ordering',
@@ -617,7 +617,7 @@ _SQL_PORTS = (
         'PostgresTransaction._fresh_first',
         'fresh_first_pending',
         1,
-        '23cde8ff0e6dddd0eb41525dbc622930681c2a444bef13cf1dd442f29b687eed',
+        '25651afc35243b412e771eef8e00b41f7b216a6b5e3f22442a60116a62218401',
     ),
 )
 SQL_EXCEPTIONS = {
