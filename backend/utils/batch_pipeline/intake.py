@@ -861,6 +861,20 @@ async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligi
     return None
 
 
+def _desktop_record_origin(provider, target, source, policy, user, language) -> bool:
+    return bool(
+        not provider
+        and target
+        and source == 'desktop'
+        and policy.live_record_enabled
+        and not target.get('uses_custom_stt')
+        and account_cloud_sync_setting(user)
+        # The same conversation-or-user language as the escape above: a blank
+        # conversation language must replace, not append beside provisional text.
+        and language in PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL['nvidia/parakeet-tdt-0.6b-v3']
+    )
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -1229,17 +1243,7 @@ async def accept_upload(
             )
             future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
             return None
-        record_origin = bool(
-            not provider
-            and target
-            and source == 'desktop'
-            and policy.live_record_enabled
-            and not target.get('uses_custom_stt')
-            and account_cloud_sync_setting(user)
-            # The same conversation-or-user language as the escape above: a blank
-            # conversation language must replace, not append beside provisional text.
-            and language in PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL['nvidia/parakeet-tdt-0.6b-v3']
-        )
+        record_origin = _desktop_record_origin(provider, target, source, policy, user, language)
         phase = 'artifact_setup'
         artifacts = await run_blocking(storage_executor, artifacts_for, store)
         upload_arguments = {
