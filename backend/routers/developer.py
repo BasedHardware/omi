@@ -2583,7 +2583,9 @@ async def _await_from_segments(
             ),
         )
         writing = (ConversationStatus.in_progress, ConversationStatus.processing)
-        if conversation is None or conversation.get('deleted') or conversation.get('status') not in writing:
+        finished = conversation is not None and conversation.get('status') not in writing
+        expired = time.monotonic() >= deadline
+        if conversation is None or conversation.get('deleted') or finished or expired:
             # A delete can be committed while the row is still there, under either identity.
             if (
                 (conversation or {}).get('deleted')
@@ -2591,9 +2593,9 @@ async def _await_from_segments(
                 or await run_blocking(db_executor, conversation_tombstones.is_deleted, uid, request.client_session_id)
             ):
                 return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
-            if conversation is not None:
+            if finished:
                 return await run_blocking(db_executor, _replay_from_segments, uid, conversation, request)
-        if time.monotonic() >= deadline:
+        if expired:
             raise retryable_processing_response('from_segments_processing_in_flight')
         await asyncio.sleep(FROM_SEGMENTS_POLL_SECONDS)
 

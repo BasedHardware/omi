@@ -938,11 +938,7 @@ async def _load_admitted_conversation(
             raise ConversationFinalizationError('missing_conversation_fanout_claim_conflict')
         # A deleted conversation is a successful no-fanout outcome. Retrying
         # its lease would only risk resurrecting a stale processor result.
-        logger.info(
-            'persisted conversation finalization fenced because row is missing uid=%s conversation=%s',
-            uid,
-            conversation_id,
-        )
+        logger.info('persisted conversation finalization fenced because row is missing')
         return ConversationFinalizationDisposition.fenced, None, None
 
     if not python_owns_finalization(conversation_data):

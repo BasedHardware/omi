@@ -221,3 +221,19 @@ async def test_finalization_job_stops_for_a_deleted_upload(monkeypatch, tombston
 
     assert disposition == finalizer.ConversationFinalizationDisposition.fenced
     assert delete.called is removes_row
+
+
+def test_delete_during_notes_answers_deleted_instead_of_asking_for_a_retry(store, client, monkeypatch):
+    admit = store.request_finalization
+
+    def admit_and_delete(uid, conversation_id, **kwargs):
+        result = admit(uid, conversation_id, **kwargs)
+        store.tombstones.add('session-1')
+        return result
+
+    monkeypatch.setattr(developer.lifecycle_service, 'request_finalization', admit_and_delete)
+
+    response = client.post(PATH, json=_body())
+
+    assert response.status_code == 200
+    assert response.json()['status'] == 'deleted'
