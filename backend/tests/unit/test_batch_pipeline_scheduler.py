@@ -1491,3 +1491,17 @@ def test_shadow_parked_stock_counts_whole_fifo_after_one_failed_head_probe():
     unlinked = next(classify(tx, jobs, queue, control, 10, 30, False))
     assert unlinked == {'unlinked': count}
     tx.probe_write_privacy.assert_called_once()
+
+
+def test_retained_native_retry_without_compute_rpc_cannot_lease():
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(replace(item('a'), conversation_id='record'), 0)
+    store.rows['jobs', 'a']['projection_binding'] = {'native_record': True, 'target_conversation_id': 'record'}
+    assert queue.pull(0)[0].attempt == 1
+    assert queue.recover(121) == 1
+    store.rows['conversations', 'heavy/record'] = {'retained_without_transcription_at': False}
+    assert queue.recover(126) == 1
+    assert not queue.pull(126)
+    assert store.rows['jobs', 'a']['state'] == 'ready'
+    assert store.rows['jobs', 'a']['audio_uri'] == 'gs://synthetic/a'
