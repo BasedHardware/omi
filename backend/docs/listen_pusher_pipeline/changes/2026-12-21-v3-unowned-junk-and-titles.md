@@ -11,7 +11,7 @@ stay. The transcript is kept.
 
 | `home_hidden_reason` | Rule |
 | --- | --- |
-| `recognizer_loop` | One voice on a spaced-language card; a clause of 3+ words said 3+ times; repeated clauses hold 60% of the words (40% when the text has a run such as フフフフ). Never `zh`, `ja`, `ko`, `th`, `multi` or no language. |
+| `recognizer_loop` | One voice by the final diarization pass, on a spaced-language card; a clause of 3+ words said 3+ times; repeated clauses hold 60% of the words (40% when the text has a run such as フフフフ). Never `zh`, `ja`, `ko`, `th`, `multi` or no language. |
 | `transit_announcement` | 3+ different announcement phrases, in sentences holding half of the words. Riders talking over announcements hold the majority, so their card stays. |
 | `uncertain_background_short_clip` | The outline called it background and it lasts under 60 seconds, whatever its word count. |
 
@@ -23,7 +23,7 @@ consecutive and it lasted six minutes, under the ten of the hollow-envelope rule
 - **Wrong language.** A locked title that names a language the card is not in, and shares no topic with the notes, is
   replaced by the title the notes propose when the notes support it. This now also works on a late rewrite. New
   speech on such a card owes a rewrite, inside `late_absorb.MAX_REWRITES`.
-- **Repeats.** The builder sets `v3_title_repeats` on a card still owed its first notes when a visible card within 30
+- **Repeats.** The builder sets `v3_title_repeats` on a card still owed its first notes when a visible card within 20
   minutes has the same title. Its first notes may then replace the title. Of two cards in one pass, the earlier keeps it.
 
 A user title or curated card never changes. `CONVERSATIONS_V3_NOTES_RETITLE=off` turns both off too.

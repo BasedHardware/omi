@@ -40,8 +40,8 @@ LANG_MISMATCH_ENV = 'CONVERSATIONS_V3_RETITLE_LANG_MISMATCH'
 REPEATS_FIELD = 'v3_title_repeats'
 
 GROWTH = 3
-# Cards this close to one another must not share a title.
-REPEAT_REACH = timedelta(minutes=30)
+# Cards this close to one another must not share a title: the margin of stored cards a builder pass reads.
+REPEAT_REACH = timedelta(minutes=20)
 _LANGUAGES = {
     'japanese': {'ja'},
     'chinese': {'zh', 'yue', 'cmn', 'wuu'},
@@ -98,6 +98,11 @@ def _topics(text: str) -> set[str]:
 _SPEECH_WORDS = frozenset('exchange phrases speech talk words'.split())
 
 
+def _corrections_enabled() -> bool:
+    """Off with either switch, so a rollback never buys a rewrite ``contradicted`` would then refuse."""
+    return default_on(NOTES_RETITLE_ENV) and default_on(LANG_MISMATCH_ENV)
+
+
 def language_mismatch(card: Any, title: Any, overview: str) -> bool:
     """``title`` names a language other than the card's, and shares no topic with the notes ``overview``."""
     language = str(field(card, 'language') or '').lower().replace('_', '-').split('-')[0]
@@ -109,7 +114,7 @@ def language_mismatch(card: Any, title: Any, overview: str) -> bool:
         and language not in {'', 'multi'}
         and not any(language in codes for codes in named)
         and not (topics - _SPEECH_WORDS) & _topics(overview)
-        and default_on(LANG_MISMATCH_ENV)
+        and _corrections_enabled()
     )
 
 
@@ -129,7 +134,7 @@ def contradicted(card: Any, current: str, proposed: str, overview: str, *, units
     if units < MIN_HOME_WORDS or stale_title(proposed):
         return False
     notes = _topics(overview)
-    if mismatch or (first and field(card, REPEATS_FIELD) and default_on(LANG_MISMATCH_ENV)):
+    if mismatch or (first and field(card, REPEATS_FIELD) and _corrections_enabled()):
         return normalize(proposed) != normalize(current) and bool(_topics(proposed) & notes)
     old = _topics(current)
     # A short kana-only title may have no four-character tokens. Require support in the new notes.
@@ -200,7 +205,7 @@ def mark_repeats(rows, existing):
     def owed(card):
         return bool(card.get('v3_process_pending') and card.get('title_locked') and first_notes(card))
 
-    enabled = default_on(LANG_MISMATCH_ENV)
+    enabled = _corrections_enabled()
     planned = {row.get('id') for row in rows}
     shown = [
         (key(card), card)

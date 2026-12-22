@@ -25,7 +25,8 @@
           "speaker": "SPEAKER_00",
           "is_user": false
         }
-      ]
+      ],
+      "batch_scope": true
     },
     {
       "id": "K",

@@ -10,6 +10,7 @@ from utils.conversations.v3 import outline, planner, pre_filter, visibility
 
 T0 = datetime(2026, 12, 17, 22, 18, tzinfo=timezone.utc)
 KITCHEN = 'Nå skal vi se om det er noen som har hatt en kjøkken.'
+SCOPE = 'final:batch:conversation:rec'
 NEXT = 'Nå skal vi se på hva som skjer.'
 # The shape of a six-minute near-silent card: copies in no fixed order, a kana run and a subtitle credit.
 LOOP = f'{NEXT} Ok. {KITCHEN} フフフフ。 {KITCHEN} {NEXT} {KITCHEN} {KITCHEN} Nå er det en gang. {KITCHEN} Teksting av noen.'
@@ -27,7 +28,15 @@ def production_listing(monkeypatch):
 
 
 def said(text, start=0, end=383, **extra):
-    return {'text': text, 'start': start, 'end': end, 'is_user': False, 'speaker_id': 0, **extra}
+    return {
+        'text': text,
+        'start': start,
+        'end': end,
+        'is_user': False,
+        'speaker_id': 0,
+        'speaker_id_scope': SCOPE,
+        **extra,
+    }
 
 
 def build(segments, *, language='en', kind='conversation', prior=None, **window):
@@ -85,6 +94,20 @@ def test_two_voices_and_ordinary_repetition_are_not_loops():
     assert not pre_filter.hallucination_loop([said(speech)], 'en')
     # One stray kana run on an English monologue proves nothing by itself.
     assert not pre_filter.hallucination_loop([said('We could take the bus to the lake. フフフフ。 Sam agreed.')], 'en')
+
+
+@pytest.mark.parametrize(
+    'label',
+    [
+        {'speaker_id': None, 'speaker': 'SPEAKER_00'},  # a fast-finish line, or a provider without diarization
+        {'speaker_id_scope': None},
+        {'speaker_id_scope': 'sync:part'},
+        {'speaker_id': -1},
+    ],
+)
+def test_undiarized_turns_never_count_as_one_voice(label):
+    assert pre_filter.hallucination_loop([said(LOOP), said(LOOP)], 'en')
+    assert not pre_filter.hallucination_loop([said(LOOP, **label), said(LOOP, **label)], 'en')
 
 
 def test_transit_announcements_leave_home_but_riders_stay():

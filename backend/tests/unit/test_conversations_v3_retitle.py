@@ -375,8 +375,10 @@ def test_new_speech_on_a_mismatched_card_owes_one_bounded_rewrite_and_keeps_the_
     assert not unlock(prior, rebuilt(), before=1000, words=1000)  # nothing new was said
     assert not unlock({**prior, 'v3_rewrites': late_absorb.MAX_REWRITES}, rebuilt(), before=1000, words=1010)
     assert not unlock({**prior, 'user_title': 'Mine'}, rebuilt(), before=1000, words=1010)
-    monkeypatch.setenv('CONVERSATIONS_V3_RETITLE_LANG_MISMATCH', 'off')
-    assert not unlock(prior, rebuilt(), before=1000, words=1010)
+    for switch in ('CONVERSATIONS_V3_RETITLE_LANG_MISMATCH', 'CONVERSATIONS_V3_NOTES_RETITLE'):
+        with monkeypatch.context() as patch:
+            patch.setenv(switch, 'off')
+            assert not unlock(prior, rebuilt(), before=1000, words=1010)
 
 
 def titled(cid, minutes, title='Ski Rentals and Lift Passes', **extra):
@@ -413,12 +415,12 @@ def test_later_neighbour_with_the_same_title_takes_its_notes_title():
     [
         (titled('a', -14, **SETTLED), True),
         (titled('a', 14, **SETTLED), True),  # already settled: this card is the one still being named
-        (titled('a', -41, **SETTLED), False),
+        (titled('a', -31, **SETTLED), False),
         (titled('a', -14, title='Lunch at the lodge', **SETTLED), False),
         (titled('a', -14, **{**SETTLED, 'home_hidden': True}), False),
         (titled('a', -14, **{**SETTLED, 'deleted': True}), False),
     ],
-    ids=['before', 'after', 'over-30-minutes', 'other-title', 'hidden', 'deleted'],
+    ids=['before', 'after', 'over-20-minutes', 'other-title', 'hidden', 'deleted'],
 )
 def test_stored_neighbours_decide_a_repeat(monkeypatch, neighbour, marked):
     row = titled('b', 0)

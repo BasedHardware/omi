@@ -207,25 +207,20 @@ def unowned(segments: Sequence[Any]) -> bool:
     )
 
 
-def _voices(segments: Sequence[Any]) -> int:
-    return len(
-        {
-            (
-                speaker
-                if (speaker := segment_field(segment, 'speaker_id')) is not None
-                else segment_field(segment, 'speaker')
-            )
-            for segment in segments
-        }
-    )
+def _one_voice(segments: Sequence[Any]) -> bool:
+    """The final diarization pass (``final:`` scope) gave every segment the same speaker. A missing number, a default
+    ``SPEAKER_00`` or a provider without diarization proves nothing about how many people spoke."""
+    voices = {(segment_field(s, 'speaker_id_scope'), segment_field(s, 'speaker_id')) for s in segments}
+    scope, speaker = next(iter(voices), (None, None))
+    return len(voices) == 1 and str(scope or '').startswith('final:') and isinstance(speaker, int) and speaker >= 0
 
 
 def hallucination_loop(segments: Sequence[Any], language: Any) -> bool:
-    """One ``unowned`` voice on a spaced-language card that mostly says the same clauses again, in any order: what a
+    """One diarized ``unowned`` voice on a spaced-language card that mostly says the same clauses again, in any order: what a
     recognizer writes over near-silence. ``collapse_segments`` keeps such text, because its copies are not in a row
     or its speaker is unresolved. A card in an unspaced script, ``multi`` or without a language never qualifies."""
     base = str(language or '').lower().replace('_', '-').split('-')[0]
-    if base in {'', 'multi', *UNSPACED_LANGUAGES} or not segments or not unowned(segments) or _voices(segments) != 1:
+    if base in {'', 'multi', *UNSPACED_LANGUAGES} or not unowned(segments) or not _one_voice(segments):
         return False
     text = ' '.join(str(segment_field(segment, 'text', '') or '') for segment in segments)
     clauses = [(key, text_word_count(key)) for clause in _CLAUSES.findall(text) if (key := normalize(clause))]
