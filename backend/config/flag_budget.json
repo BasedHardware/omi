@@ -31,6 +31,11 @@
       "review_by": "2027-01-15",
       "reason": "Cloud Run service identity gates long Finish provider telemetry to Integration (SCA-4434)"
     },
+    "BATCH_WORKER_SPLIT_LOGGING_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "SCA-3664 ship-on kill switch for batch worker stdout/stderr log split (~4 GiB/day Cloud Logging); rollback Helm worker.splitLoggingEnabled=false"
+    },
     "BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED": {
       "owner": "Goal: Churn",
       "review_by": "2027-01-15",
@@ -1344,6 +1349,16 @@
     "SYNC_RECORD_COVERAGE_PRECHECK_PERCENT": {
       "owner": "Goal: Margin (SCA-6052)",
       "review_by": "2027-01-15"
+    },
+    "SYNC_RECORD_RETRY_PARTIAL_KEY": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "Limit the expired active recording repair to one explicitly selected recording"
+    },
+    "SYNC_RECORD_COVERAGE_RECOVERY_OWNER_KEYS": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "Limit the expired coverage wait extension to at most 20 selected owners inside the recovery cohort"
     },
     "SYNC_RECORD_COVERAGE_RECOVERY_PERCENT": {
       "owner": "Goal: Margin (SCA-6052)",

@@ -98,6 +98,7 @@ __all__ = [
     'bound_caller',
     'collection_pattern',
     'install_document_read_probe',
+    'record_raw_count_aggregation',
 ]
 
 
@@ -800,6 +801,29 @@ def _aggregation_amount(query: Any, result: Any) -> list[tuple[int, int]]:
             billed = max(1, math.ceil(matched / _AGGREGATION_INDEX_ENTRIES_PER_READ))
         billed_rows.append((matched, billed))
     return billed_rows
+
+
+def record_raw_count_aggregation(query: Any, matched_count: int | None) -> None:
+    """Record one COUNT RPC submitted below the SDK's patched aggregation stream.
+
+    The direct census RPC path uses this hook because it must retain the raw
+    Firestore response's read time. ``None`` accounts for the one-read floor
+    when the RPC failed or did not return a valid count.
+    """
+    try:
+        path = _parent_path(query)
+        caller = call_site()
+        if isinstance(matched_count, int) and not isinstance(matched_count, bool) and matched_count >= 0:
+            billed = max(
+                1,
+                (matched_count + _AGGREGATION_INDEX_ENTRIES_PER_READ - 1) // _AGGREGATION_INDEX_ENTRIES_PER_READ,
+            )
+            _record(path, matched_count > 0, amount=billed, kind='query', caller=caller, sdk_object=query)
+        else:
+            _record(path, False, kind='query', caller=caller, outcome='floor', sdk_object=query)
+        _record_operation(path)
+    except Exception:
+        logger.warning('firestore raw aggregation probe failed to record', exc_info=True)
 
 
 def _patch(cls: Any, name: str, factory: Callable[[Any], Any]) -> None:

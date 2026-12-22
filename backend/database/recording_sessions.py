@@ -19,6 +19,7 @@ from config import listen_reconnect
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
 from database import conversations as conversations_db, record_projection_rebuild, transcript_pointer
+from database.live_producer import LiveProducer, TOKEN, VERSION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 from database._client import get_firestore_client
@@ -107,6 +108,7 @@ def _create_or_get_recording_session_txn(
     proposed_conversation_id: str,
     now: datetime,
     include_conversation_snapshot: bool,
+    live_producer: LiveProducer | None = None,
 ) -> dict[str, Any]:
     snapshot = session_ref.get(transaction=transaction)
     session_exists = bool(getattr(snapshot, 'exists', False))
@@ -142,16 +144,25 @@ def _create_or_get_recording_session_txn(
     conversation_snapshot = conversation_ref.get(transaction=transaction)
     conversation = conversation_snapshot.to_dict() or {} if getattr(conversation_snapshot, 'exists', False) else None
 
+    if live_producer is not None:
+        if not live_producer.matches(
+            uid, proposed_conversation_id, recording_session_id
+        ) or not live_producer.can_claim(conversation or {}, current if session_exists else None):
+            raise ValueError('live producer fenced')
+        current[TOKEN] = live_producer.token
+    elif VERSION in (conversation or {}) or TOKEN in current:
+        raise ValueError('live producer required')
+
     if session_exists:
         if (
             current.get('conversation_id') == proposed_conversation_id
             and str(current.get('lifecycle_phase') or 'in_progress') == 'in_progress'
             and not listen_reconnect.producer(conversation or {})
         ):
-            transaction.update(
-                session_ref,
-                {'lease_expires_at': now + RECORDING_SESSION_LEASE_DURATION, 'updated_at': now},
-            )
+            renewal: dict[str, Any] = {'lease_expires_at': now + RECORDING_SESSION_LEASE_DURATION, 'updated_at': now}
+            if live_producer is not None:
+                renewal[TOKEN] = live_producer.token
+            transaction.update(session_ref, renewal)
     else:
         transaction.create(session_ref, current)
 
@@ -176,6 +187,7 @@ def create_or_get_recording_session(
     *,
     firestore_client: Any = None,
     include_conversation_snapshot: bool = False,
+    live_producer: LiveProducer | None = None,
 ) -> dict[str, Any]:
     """Atomically bind a session to exactly one canonical conversation ID."""
     if not uid or not recording_session_id or not proposed_conversation_id:
@@ -192,6 +204,7 @@ def create_or_get_recording_session(
         proposed_conversation_id,
         _now(),
         include_conversation_snapshot,
+        live_producer,
     )
 
 
@@ -202,6 +215,7 @@ def _renew_recording_session_lease_txn(
     recording_session_id: str,
     conversation_id: str,
     now: datetime,
+    live_producer: LiveProducer | None = None,
 ) -> bool:
     snapshot = session_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
@@ -214,6 +228,11 @@ def _renew_recording_session_lease_txn(
         or str(current.get('lifecycle_phase') or 'in_progress') != 'in_progress'
         or current.get('listen_producer_token')
     ):
+        return False
+    if live_producer is None:
+        if TOKEN in current:
+            return False
+    elif not live_producer.bound(current) or current.get(TOKEN) != live_producer.token:
         return False
     transaction.update(
         session_ref,
@@ -228,6 +247,7 @@ def renew_recording_session_lease(
     conversation_id: str,
     *,
     firestore_client: Any = None,
+    live_producer: LiveProducer | None = None,
 ) -> bool:
     """Renew a live session's lease against its identity and phase fence."""
     if not uid or not recording_session_id or not conversation_id:
@@ -242,6 +262,7 @@ def renew_recording_session_lease(
         recording_session_id,
         conversation_id,
         _now(),
+        live_producer,
     )
 
 

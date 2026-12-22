@@ -123,10 +123,12 @@ def hold_source(
     """Read the callback source and defer its display title during scheduling."""
     from utils.conversations.home_titles import neutralize_minimum_title, user_zone_provider
     from utils.conversations.summary_delivery import PROCESS_CONTEXT, python_ordinary_sync_source
+    from utils.observability import enrichment_route
 
     context = PROCESS_CONTEXT.get()
     defer_title = not force and bool(context and context.get('sync_hold'))
     row, completed = callback_source(uid, conversation_id, force=force, defer_home_title=defer_title)
+    enrichment_route.source_profile(row)
     if not force and not completed and row and python_ordinary_sync_source(row, status='completed'):
         classify_python_sync_workload()
 

@@ -13,6 +13,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
@@ -29,6 +30,7 @@ import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
 import 'package:omi/services/experiments/onboarding_paywall_tests.dart';
 import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
 import 'package:omi/services/services.dart';
@@ -45,8 +47,19 @@ import 'package:omi/utils/enums.dart';
 //    still in the arm on the server, and a relaunch at any point neither repeats Connect nor counts
 //    an offer twice.
 // The shipped sign-up order is pinned on its own in onboarding_signup_order_parity_test.dart.
+//
+// The last group is the hard/soft, start/end test on the same wrapper: where its plan puts the
+// paywall, and that a hard one holds the reader only while the server keeps saying so.
 
 const _flag = 'onboarding-trial-paywall-after-connect';
+const _hardFlag = 'onboarding-paywall-hard-position';
+const _softStart = OnboardingPaywallPlan(arm: 'soft_start', atEnd: false, dismissible: true);
+const _hardStart = OnboardingPaywallPlan(arm: 'hard_start', atEnd: false, dismissible: false);
+const _softEnd = OnboardingPaywallPlan(arm: 'soft_end', atEnd: true, dismissible: true);
+const _hardEnd = OnboardingPaywallPlan(arm: 'hard_end', atEnd: true, dismissible: false);
+
+/// The last onboarding step (AI tools); leaving it finishes onboarding.
+const _lastStep = 8;
 // The server splits enrolled accounts; the fake below puts these accounts in these arms.
 const _afterConnectUid = 'u3';
 const _signupUid = 'u1';
@@ -62,8 +75,22 @@ String _placementKey(String uid) => 'onboarding/trialPaywallPlacement/$uid';
 String _paywallKey(String uid) => 'onboarding/signupPaywall/$uid';
 String _upsellKey(String uid) => 'onboarding/trialUpsell/$uid';
 String _secondPaywallKey(String uid) => 'onboarding/secondPaywall/$uid';
+String _planKey(String uid) => 'onboarding/paywallPlan/$uid';
 String _resumeKey(String uid) => 'onboarding/pocket/v3/resumeStep/$uid';
 String _bypassKey(String uid) => 'onboarding/pocket/v3/voiceStepBypassed/$uid';
+
+/// No session: onboarding's completion cannot be saved, so a run that reaches its end stays on its
+/// last step instead of routing Home.
+final class _NoSessionGateway implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot? get currentUser => null;
+
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+
+  @override
+  Future<void> signOut() async {}
+}
 
 final class _SignedInGateway implements AuthTokenGateway {
   _SignedInGateway(this.uid);
@@ -238,6 +265,9 @@ class _FlagStore
 /// while the rule enrolls it, null otherwise. Every read is recorded with whether it may assign.
 class _Server {
   String? arm;
+
+  /// The hard/soft, start/end plan while its rule enrolls the account; the server then sends no [arm].
+  OnboardingPaywallPlan? plan;
   bool offline = false;
   Completer<void>? hold;
   final asks = <bool>[];
@@ -246,7 +276,7 @@ class _Server {
     asks.add(assign);
     await hold?.future;
     if (offline) return null;
-    return OnboardingPaywallArms(placement: arm);
+    return OnboardingPaywallArms(placement: plan == null ? arm : null, hardPosition: plan);
   }
 }
 
@@ -295,9 +325,10 @@ class _World {
 
   int get resumeStep => SharedPreferencesUtil().getInt(_resumeKey(uid), defaultValue: -1);
   int count(String event) => flags.events.where((e) => e.$1 == event).length;
-  List<Object?> get exposures => [
+  List<Object?> get exposures => exposuresOf(_flag);
+  List<Object?> exposuresOf(String flag) => [
         for (final e in flags.events)
-          if (e.$1 == r'$feature_flag_called' && e.$2[r'$feature_flag'] == _flag) e.$2[r'$feature_flag_response'],
+          if (e.$1 == r'$feature_flag_called' && e.$2[r'$feature_flag'] == flag) e.$2[r'$feature_flag_response'],
       ];
 }
 
@@ -363,6 +394,8 @@ Future<_World> _launch(
   // A run that already has its arm on the phone is in that arm on the server too, unless a test says.
   final storedArm = stored[_placementKey];
   if (storedArm is String) world.server.arm = storedArm;
+  final storedPlan = stored[_planKey];
+  if (storedPlan is String) world.server.plan = OnboardingPaywallPlan.decode(storedPlan);
   arrange?.call(world);
   OnboardingPaywallTests.debugRead = world.server.read;
   SharedPreferences.setMockInitialValues({});
@@ -438,6 +471,7 @@ void main() {
   tearDown(() {
     AnalyticsManager.resetForTesting();
     OnboardingTrialPaywallPlacement.resetForTesting();
+    OnboardingPaywallHardPosition.resetForTesting();
     OnboardingPaywallTests.debugRead = null;
   });
 
@@ -925,7 +959,7 @@ void main() {
       expect(world.exposures, isEmpty);
     });
 
-    testWidgets('a rule turned off mid-run drops the deferred offer and never moves it back to sign-up',
+    testWidgets('a rule turned off mid-run still shows the deferred offer once, after Connect, never at sign-up',
         (tester) async {
       final world = await _launch(tester, uid: 'u6', consent: false, arrange: (world) => world.enroll());
       expect(world.stored(_placementKey), 'after_connect');
@@ -941,9 +975,28 @@ void main() {
       await _relaunch(tester, world);
       expect(find.byType(TrialPaywallPage), findsNothing);
       await _skipPairing(tester);
+      // This reader has had no paywall: the one deferred past Connect is not lost with the rule.
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      await _close(tester, false);
+      expect(find.byType(TrialUpsellContent), findsOneWidget);
+      await _close(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      // Once: a relaunch past Connect does not offer it again.
+      await _relaunch(tester, world);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+    });
+
+    testWidgets('an arm that cannot be read offers nothing after Connect; the next launch asks again', (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
+      world.server.offline = true;
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
       expect(find.byType(FoundOmiWidget), findsOneWidget);
-      expect(world.server.asks.last, isFalse); // the deferred offer only reads the arm
+      expect(world.stored(_paywallKey), isEmpty);
+
+      world.server.offline = false;
+      await _relaunch(tester, world);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
     });
 
     testWidgets('a run that already started is not enrolled later', (tester) async {
@@ -1260,6 +1313,256 @@ void main() {
       await _settle(tester);
       expect(find.byType(FirstMemoryStep), findsNothing);
       expect(find.byType(PocketPairingStep), findsOneWidget);
+    });
+  });
+
+  group('hard or soft, start or end', () {
+    Map<String Function(String), Object> planned(OnboardingPaywallPlan plan) => {_planKey: plan.encode()};
+    final close = find.byKey(const Key('trial_paywall_close'));
+
+    Future<void> leaveLastStep(WidgetTester tester) async {
+      tester.widget<AiToolsStep>(find.byType(AiToolsStep)).goNext();
+      await _settle(tester);
+    }
+
+    testWidgets('the server\'s answer on the consent screen puts the run in its plan, not in a placement arm',
+        (tester) async {
+      final world = await _launch(tester, consent: false, arrange: (world) {
+        world.server.arm = 'both';
+        world.server.plan = _hardEnd;
+      });
+      expect(world.server.asks, [true]);
+      expect(world.stored(_planKey), 'hard_end|end|hard');
+      expect(world.stored(_placementKey), isEmpty);
+      await _agree(tester);
+      await _settle(tester);
+      // An end arm: nothing at sign-up, and entering the steps is the exposure.
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+      await _deliver(tester);
+      expect(world.exposuresOf(_hardFlag), ['hard_end']);
+      expect(world.exposures, isEmpty);
+    });
+
+    testWidgets('soft_start is the shipped order, counted as control', (tester) async {
+      final world = await _launch(tester, stored: planned(_softStart));
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(tester.widget<TrialPaywallPage>(find.byType(TrialPaywallPage)).source, 'onboarding');
+      expect(close, findsOneWidget);
+      await _deliver(tester);
+      expect(world.exposuresOf(_hardFlag), ['control']);
+      await tester.tap(close);
+      await _settle(tester);
+      expect(find.byType(TrialUpsellContent), findsOneWidget);
+      await _close(tester);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+      expect(world.stored(_paywallKey), 'closed');
+      expect(world.count('Paywall Opened'), 1);
+      expect(world.count('Trial Upsell Shown'), 1);
+    });
+
+    testWidgets('hard_start: no close, back does nothing, a relaunch comes back to it, buying goes on', (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart));
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(close, findsNothing);
+      // Everything else the paywall has stays.
+      expect(find.byKey(const Key('trial_paywall_restore')), findsOneWidget);
+      expect(find.byKey(const Key('trial_paywall_cta')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(find.byType(PocketOnboardingFlow), findsNothing);
+      expect(world.stored(_paywallKey), 'presented');
+
+      await _relaunch(tester, world);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(close, findsNothing);
+      expect(world.count('Paywall Opened'), 1); // the same presentation, not a second impression
+      await _deliver(tester);
+      expect(world.exposuresOf(_hardFlag), ['hard_start']);
+
+      await _close(tester, true); // what a finished checkout or a restore pops
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+      expect(world.stored(_paywallKey), 'purchased');
+    });
+
+    testWidgets('a held reader who still gets out without buying is not through: the paywall comes back',
+        (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart));
+      await _close(tester, false);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(close, findsNothing);
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      expect(world.stored(_paywallKey), 'presented');
+      expect(world.count('Paywall Opened'), 1);
+      await _close(tester, true);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+    });
+
+    testWidgets('a held paywall that keeps closing at once stops holding instead of looping', (tester) async {
+      await _launch(tester, stored: planned(_hardStart));
+      // The first one had been open for a while; the next three close within a moment of opening.
+      for (var i = 0; i < 4; i++) {
+        globalNavigatorKey.currentState!.pop(false);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await _settle(tester);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      await _close(tester); // the downsell, as after any close
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+    });
+
+    testWidgets('the rule switched off frees a held reader at the next read: the close control is back',
+        (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart));
+      expect(close, findsNothing);
+      world.server.plan = null; // the kill switch: the server no longer returns a hard arm
+      await tester.pump(PaywallHold.defaultEvery);
+      await _settle(tester);
+      expect(close, findsOneWidget);
+      expect(world.server.asks.last, isFalse); // a hold only reads, it never enrolls
+      await tester.tap(close);
+      await _settle(tester);
+      // From here it is the soft paywall: the downsell, then the steps, and it does not come back.
+      expect(find.byType(TrialUpsellContent), findsOneWidget);
+      await _close(tester);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+      expect(world.stored(_paywallKey), 'closed');
+      await _relaunch(tester, world);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+    });
+
+    testWidgets('a server that cannot be read never holds: a hard arm opens as the soft paywall', (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart), arrange: (world) => world.server.offline = true);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(close, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(world.stored(_paywallKey), 'closed');
+      await _close(tester);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+    });
+
+    testWidgets('a server that stops answering while the paywall is open releases after two reads', (tester) async {
+      final world = await _launch(tester, stored: planned(_hardStart));
+      world.server.offline = true;
+      await tester.pump(PaywallHold.defaultEvery);
+      await tester.pump();
+      expect(close, findsNothing); // one lost read is not yet "cannot be read"
+      await tester.pump(PaywallHold.defaultRetry);
+      await _settle(tester);
+      expect(close, findsOneWidget);
+      world.server.offline = false;
+      await tester.pump(PaywallHold.defaultEvery);
+      await _settle(tester);
+      expect(close, findsNothing); // readable again and still hard
+      await _close(tester, true);
+    });
+
+    testWidgets('a hard paywall with no prices to show keeps its close control', (tester) async {
+      await _launch(tester, stored: planned(_hardStart), arrange: (world) => world.catalog = null);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(close, findsOneWidget);
+      await tester.tap(close);
+      await _settle(tester);
+    });
+
+    testWidgets('a reader who cannot get a trial is never held: no paywall, straight to the steps', (tester) async {
+      await _launch(tester,
+          stored: planned(_hardStart), arrange: (world) => world.account.plan = _subscription(trialEligible: false));
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+    });
+
+    testWidgets('soft_end: nothing at sign-up; after the last step the paywall, its downsell, then onboarding ends',
+        (tester) async {
+      final world = await _launch(tester, stored: planned(_softEnd));
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+      await _deliver(tester);
+      expect(world.exposuresOf(_hardFlag), ['soft_end']); // on entering the steps, like every arm
+
+      await SharedPreferencesUtil().saveInt(_resumeKey(world.uid), _lastStep);
+      await _relaunch(tester, world);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      final reads = world.account.reads;
+      await leaveLastStep(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(tester.widget<TrialPaywallPage>(find.byType(TrialPaywallPage)).source, 'onboarding');
+      expect(close, findsOneWidget);
+      expect(world.account.reads, reads + 1); // the plan is read again before the end paywall
+      // Onboarding is not complete while its last offer is open.
+      expect(SharedPreferencesUtil().onboardingCompleted, isFalse);
+      expect(world.stored(_paywallKey), 'presented');
+      await tester.tap(close);
+      await _settle(tester);
+      expect(find.byType(TrialUpsellContent), findsOneWidget);
+      expect(SharedPreferencesUtil().onboardingCompleted, isFalse);
+      expect(world.count('Paywall Opened'), 1);
+      expect(world.count('Trial Upsell Shown'), 1);
+    });
+
+    testWidgets('soft_end: a reader who paid during onboarding gets no end paywall', (tester) async {
+      final world = await _launch(tester, step: _lastStep, stored: planned(_softEnd));
+      world.account.plan = _subscription(plan: PlanType.unlimited, trialEligible: false);
+      AuthService.installLocalHarnessTokenGateway(_NoSessionGateway());
+      await leaveLastStep(tester);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      await _settle(tester, 60); // the "could not save" notice comes and goes
+    });
+
+    testWidgets('hard_end: no close after the last step, and a relaunch comes straight back to the paywall',
+        (tester) async {
+      final world = await _launch(tester, step: _lastStep, stored: planned(_hardEnd));
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      await leaveLastStep(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(close, findsNothing);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(SharedPreferencesUtil().onboardingCompleted, isFalse);
+
+      await _relaunch(tester, world);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(find.byType(AiToolsStep), findsNothing);
+      expect(close, findsNothing);
+      expect(world.count('Paywall Opened'), 1);
+      expect(SharedPreferencesUtil().onboardingCompleted, isFalse);
+    });
+
+    testWidgets('hard_end with the rule switched off before the end: the paywall still comes, soft', (tester) async {
+      final world = await _launch(tester, step: _lastStep, stored: planned(_hardEnd));
+      world.server.plan = null;
+      await leaveLastStep(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(close, findsOneWidget);
+    });
+
+    testWidgets('hard_end when the plan cannot be read at the end: the paywall opens soft', (tester) async {
+      final world = await _launch(tester, step: _lastStep, stored: planned(_hardEnd));
+      world.account.offline = true;
+      await leaveLastStep(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(close, findsOneWidget);
+    });
+
+    testWidgets('a run that already started in the placement test is not moved into a plan', (tester) async {
+      final world = await _launch(tester,
+          step: _pairingStep, stored: _afterConnect, arrange: (world) => world.server.plan = _hardEnd);
+      expect(world.stored(_planKey), isEmpty);
+      // The server now sends no placement arm for the account. The reader has had no paywall, so
+      // the one deferred past Connect still shows, once, with its close control.
+      await _skipPairing(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(close, findsOneWidget);
+      await _deliver(tester);
+      expect(world.exposuresOf(_hardFlag), isEmpty);
     });
   });
 }

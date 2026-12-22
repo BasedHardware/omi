@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
@@ -39,8 +40,14 @@ class SuperwallPaywallPage extends StatefulWidget {
     this.paywall,
     this.prepare,
     this.decline,
+    this.hold,
     this.loadTimeout = const Duration(seconds: 8),
   });
+
+  /// The placement param a hard paywall is registered with. Each Superwall paywall on the
+  /// onboarding placement hides its own close control when it is true and shows it when it is
+  /// absent, so the agency's designs and their test stay one set of paywalls.
+  static const hardParam = 'omi_hard';
 
   /// The route's result when Superwall showed nothing (skipped, holdout, no audience match, error,
   /// not ready, timeout).
@@ -72,11 +79,33 @@ class SuperwallPaywallPage extends StatefulWidget {
   /// Test seam: replaces [SuperwallSession.readyForPaywall].
   final Future<bool> Function(BuildContext context)? prepare;
 
+  /// Onboarding's hard arms (`PaywallHold`). True when the paywall opens: it is registered with
+  /// [hardParam] and system back does nothing. If it turns false while the paywall is open (the
+  /// rule was switched off, or the server cannot be read), the page draws its own close control over
+  /// the paywall, whose own one stays hidden for this presentation.
+  final ValueListenable<bool>? hold;
+
   /// Test seam: replaces [showDecline] for the yearly checkout the reader left.
   final Future<bool> Function(BuildContext context, String source)? decline;
 
   /// How long the paywall may load before the opener's own paywall replaces it.
   final Duration loadTimeout;
+
+  /// What a placement is registered with: the opener, the catalog prices the paywall shows, and
+  /// [hardParam] only for a paywall that opens hard (absent means the paywall shows its close control).
+  @visibleForTesting
+  static Map<String, Object> placementParams({
+    required String source,
+    required String placement,
+    required bool hard,
+    required PaywallOffer offer,
+  }) =>
+      {
+        'source': source,
+        if (hard) hardParam: true,
+        if (placement == SuperwallService.checkoutAbandonedPlacement) 'interval': 'year',
+        ...SuperwallSession.priceAttributes(offer),
+      };
 
   /// The reader left the yearly checkout without buying: the `omi_checkout_abandoned` campaign may
   /// show a decline paywall (today's paywall offers monthly at this moment). True when a plan was
@@ -129,9 +158,20 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
 
   String get _placement => widget.placement ?? SuperwallService.placementFor(widget.source);
 
+  /// The paywall was registered hard: its own close control is hidden for this presentation.
+  bool _openedHard = false;
+
+  bool get _held => widget.hold?.value == true;
+
+  void _holdChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    _openedHard = _held;
+    widget.hold?.addListener(_holdChanged);
     SuperwallPurchases.attach(this);
     SuperwallPaywallActions.attach(_onBuyAction);
     if (widget.source == 'home_next_launch' && widget.placement == null) {
@@ -183,6 +223,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     _launchLifecycle?.dispose();
     _loadTimer?.cancel();
     _boughtTimer?.cancel();
+    widget.hold?.removeListener(_holdChanged);
     SuperwallPurchases.detach(this);
     SuperwallPaywallActions.detach(_onBuyAction);
     super.dispose();
@@ -352,11 +393,8 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     if (custom != null) return custom(callbacks);
     return sw.PaywallView(
       placement: _placement,
-      params: {
-        'source': widget.source,
-        if (_placement == SuperwallService.checkoutAbandonedPlacement) 'interval': 'year',
-        ...SuperwallSession.priceAttributes(_offer!),
-      },
+      params: SuperwallPaywallPage.placementParams(
+          source: widget.source, placement: _placement, hard: _openedHard, offer: _offer!),
       onPresent: (info) => unawaited(() async {
         final experimentId = info.experiment?.id ?? '';
         var variantId = '';
@@ -391,13 +429,32 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
       onError: () => _notShown(SuperwallPaywallFallbackReason.error),
     );
     return PopScope(
-      canPop: !_busy,
+      // Before the paywall is on screen there is nothing to hold the reader on.
+      canPop: !_busy && !(_held && _presented),
       child: Scaffold(
         backgroundColor: Colors.white,
         body: Stack(
           fit: StackFit.expand,
           children: [
             if (_offer != null) _embedded(callbacks),
+            // Released while open: the paywall was registered without a close control.
+            if (_presented && _openedHard && !_held && !_busy)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + 8,
+                right: 12,
+                child: Material(
+                  color: Colors.white,
+                  shape: const CircleBorder(),
+                  elevation: 0.5,
+                  child: IconButton(
+                    key: const Key('superwall_paywall_released_close'),
+                    tooltip: context.l10n.useFreePlan,
+                    onPressed: () => _onFinished(SuperwallPaywallFinish.declined),
+                    constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+                    icon: const Icon(Icons.close, color: Colors.black, size: 20),
+                  ),
+                ),
+              ),
             if (!_presented || _busy) const AbsorbPointer(child: Center(child: OmiSpinner())),
           ],
         ),

@@ -314,6 +314,20 @@ func (c Codec) Encode(uid string, format Format, raw, nonce []byte) (Transcript,
 	return Transcript{}, ErrUnreadable
 }
 
+// OpenProtectedJSON reverses ProtectJSON for enhanced storage only. Reject
+// plaintext, invalid JSON, and envelopes that fail owner authentication.
+func (c Codec) OpenProtectedJSON(uid, envelope string) ([]byte, error) {
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		return nil, ErrUnreadable
+	}
+	raw, err := c.plain(uid, Transcript{Segments: encoded, Compressed: true})
+	if err != nil || !json.Valid(raw) {
+		return nil, ErrUnreadable
+	}
+	return raw, nil
+}
+
 // ProtectJSON stores a derived JSON blob in the Python compressed format.
 // Enhanced storage seals the lowercase hex representation of the zlib bytes.
 func (c Codec) ProtectJSON(uid string, raw []byte, enhanced bool) (any, error) {

@@ -9,6 +9,7 @@ result while the suite stayed green (issue #11438). These tests run the real
 projection through the real response model behind a real FastAPI route.
 """
 
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -41,6 +42,8 @@ from models.product_memory import (  # noqa: E402
     MemoryLayer,
     ProcessingState,
 )
+from omi_logging import InfoBurstFilter  # noqa: E402
+from routers import memory_product  # noqa: E402
 from utils.memory.default_read_rollout import (  # noqa: E402
     DefaultReadRolloutDecision,
     build_default_read_rollout_observability,
@@ -403,15 +406,75 @@ def test_product_search_scan_exhaustion_returns_retry_before_get_deadline(
     assert calls == ['authorization', 'authorization', 'canonical scan']
 
 
-def test_product_search_backing_store_error_does_not_return_empty_page(budgeted_product_search):
+def test_product_search_backing_store_error_does_not_return_empty_page(budgeted_product_search, caplog):
     client, calls, failing_scan, _, _, _ = budgeted_product_search
     failing_scan(PermissionDenied('synthetic permission failure'))
 
-    response = client.get('/memory/search', params={'query': 'coffee'})
+    caplog.set_level(logging.INFO, logger=memory_product.logger.name)
+    info_cap = _exhaust_info_cap()
+    with caplog.filtering(info_cap):
+        memory_product.logger.info('ordinary info should stay capped')
+        response = client.get('/memory/search', params={'query': 'coffee'})
 
-    assert response.status_code == 503
-    assert response.json() == {'detail': 'Canonical memory unavailable'}
-    assert calls == ['authorization', 'authorization', 'canonical scan']
+        assert response.status_code == 503
+        assert response.json() == {'detail': 'Canonical memory unavailable'}
+        assert calls == ['authorization', 'authorization', 'canonical scan']
+        assert not [
+            record
+            for record in caplog.records
+            if record.name == memory_product.logger.name and record.getMessage().startswith('memory search outcome ')
+        ]
+        assert not any(record.getMessage() == 'ordinary info should stay capped' for record in caplog.records)
+    assert info_cap.tokens == 0
+    _assert_ordinary_info_capture_resumes(caplog)
+
+
+def _exhaust_info_cap():
+    info_cap = InfoBurstFilter(rate=0, burst=1)
+    info_cap.tokens = 0
+    return info_cap
+
+
+def _assert_ordinary_info_capture_resumes(caplog):
+    message = 'ordinary info capture resumed after filter cleanup'
+    memory_product.logger.info(message)
+    assert any(record.getMessage() == message for record in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ('max_scan_rows', 'expected_outcome'),
+    [(None, 'complete'), (1, 'truncated')],
+)
+def test_product_search_logs_one_privacy_safe_outcome_matching_response_header(
+    budgeted_product_search, monkeypatch, caplog, max_scan_rows, expected_outcome
+):
+    if max_scan_rows is None:
+        monkeypatch.delenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', raising=False)
+    else:
+        monkeypatch.setenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', str(max_scan_rows))
+    caplog.set_level(logging.INFO, logger=memory_product.logger.name)
+    info_cap = _exhaust_info_cap()
+    with caplog.filtering(info_cap):
+        memory_product.logger.info('ordinary info should stay capped')
+
+        client, *_ = budgeted_product_search
+        response = client.get('/memory/search', params={'query': 'synthetic query must not be logged'})
+
+        assert response.status_code == 200
+        expected_header = 'true' if expected_outcome == 'truncated' else None
+        assert response.headers.get('X-Omi-List-Truncated') == expected_header
+        records = [
+            record
+            for record in caplog.records
+            if record.name == memory_product.logger.name and record.getMessage().startswith('memory search outcome ')
+        ]
+        assert len(records) == 1
+        assert records[0].msg == 'memory search outcome route=/memory/search outcome=%s'
+        assert records[0].args == (expected_outcome,)
+        assert records[0].getMessage() == f'memory search outcome route=/memory/search outcome={expected_outcome}'
+        assert not any(record.getMessage() == 'ordinary info should stay capped' for record in caplog.records)
+    assert info_cap.tokens == 0
+    _assert_ordinary_info_capture_resumes(caplog)
 
 
 def test_product_search_scan_cap_returns_truncated_canonical_prefix(budgeted_product_search, monkeypatch):

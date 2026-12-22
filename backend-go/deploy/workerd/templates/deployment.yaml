@@ -41,6 +41,15 @@ spec:
         - name: intake-tls
           secret:
             secretName: {{ .Values.intake.tlsSecret | quote }}
+        {{- if not (kindIs "bool" .Values.intake.summaryCohort) }}{{ fail "intake.summaryCohort must be boolean" }}{{ end }}
+        {{- if .Values.intake.summaryCohort }}
+        - name: summary-cohort
+          downwardAPI:
+            items:
+              - path: revision
+                fieldRef:
+                  fieldPath: metadata.labels['omi_image_revision']
+        {{- end }}
       {{- end }}
       containers:
         - name: workerd
@@ -130,6 +139,9 @@ spec:
             {{- end }}
             {{- if .Values.intake.enabled }}
             - {name: intake-tls, mountPath: /var/run/workerd-intake, readOnly: true}
+            {{- if .Values.intake.summaryCohort }}
+            - {name: summary-cohort, mountPath: /var/run/workerd-summary, readOnly: true}
+            {{- end }}
             {{- end }}
           {{- end }}
 

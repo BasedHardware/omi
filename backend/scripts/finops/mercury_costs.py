@@ -164,7 +164,16 @@ def days(start: str, end: str) -> list[str]:
     return [(lo + dt.timedelta(days=i)).isoformat() for i in range((hi - lo).days + 1)]
 
 
-def aggregate_page(transactions: list[dict], config: dict, start: str, end: str, totals: dict, seen: set) -> None:
+def aggregate_page(
+    transactions: list[dict],
+    config: dict,
+    start: str,
+    end: str,
+    totals: dict,
+    seen: set,
+    unmatched_saas: dict[str, Decimal] | None = None,
+) -> None:
+    lower = (dt.date.fromisoformat(end) - dt.timedelta(days=29)).isoformat()
     for transaction in transactions:
         ident = transaction['id']
         if ident in seen:
@@ -182,6 +191,10 @@ def aggregate_page(transactions: list[dict], config: dict, start: str, end: str,
         if amount >= 0:
             continue  # incoming payments, credits and incoming refunds are outside outgoing spend
         vendor, category = classify(transaction, config)
+        if unmatched_saas is not None and day >= lower and category == 'saas' and vendor in SYNTHETIC_VENDORS:
+            # Only the pull can distinguish merchants before the synthetic category collapses them.
+            merchant = normalize(transaction.get('counterpartyName') or '')
+            unmatched_saas[merchant] = unmatched_saas.get(merchant, Decimal(0)) - amount
         # No raw counterparty, id, account or personal fields leave this projection.
         key = day, vendor, category
         total = totals.setdefault(key, [Decimal(0), 0])
@@ -344,28 +357,40 @@ def saas_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:
     return run_rate_rows(rows, dates, config, SAAS_RUN_RATE_CATEGORIES[0])
 
 
-def spend_saas_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:
-    """Ledger SaaS excludes vendors represented by separate cash rows.
-
-    Filter before cadence detection, including retained annual history. Keep
-    coverage/unmapped markers so classification completeness still gates rates.
-    The legacy mercury_saas_daily calculation retains its existing contract.
-    """
-    # Pinecone is its own variable usage line (invoice ÷ days, ruling (i) 2026-11-28).
-    # PostHog is its own line at its bank run rate (the class split adds it once).
-    split_vendors = {'anthropic', 'replicate', 'xai', 'openrouter', 'pinecone', 'posthog'}
-    return saas_rows([row for row in rows if row['vendor'] not in split_vendors], dates, config)
-
-
+SEPARATE_VENDORS = frozenset({'anthropic', 'replicate', 'xai', 'openrouter', 'pinecone', 'posthog'})
 CODING_PLAN_VENDORS = frozenset(
     {"cursor", "windsurf", "cognition", "replit", "cline", "conductor", "opencode", "codex"}
 )
 
 
-def coding_plan_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:
-    """Named coding plans use the same vendor cadence and coverage as the SaaS total."""
-    members = CODING_PLAN_VENDORS | {"unmapped"}
-    return saas_rows([row for row in rows if row["vendor"] in members], dates, config)
+def saas_groups(rule: dict) -> dict[str, frozenset[str]]:
+    """Private vendor membership. A missing product list must never publish zero COGS."""
+    groups = {'coding_plans': CODING_PLAN_VENDORS}
+    used = SEPARATE_VENDORS | CODING_PLAN_VENDORS | set(SYNTHETIC_VENDORS) | {'unmapped', 'excluded'}
+    for group in ('product_runtime', 'engineering_tooling'):
+        vendors = rule.get(group + '_vendors')
+        if not isinstance(vendors, list) or (group == 'product_runtime' and not vendors):
+            raise ValueError(f'Invalid SaaS {group} vendor list')
+        if not all(isinstance(v, str) and re.fullmatch(r'[a-z][a-z0-9_]*', v) for v in vendors):
+            raise ValueError(f'Invalid SaaS {group} vendor key')
+        if len(set(vendors)) != len(vendors) or used.intersection(vendors):
+            raise ValueError(f'Duplicate or separately accounted SaaS {group} vendor')
+        groups[group] = frozenset(vendors)
+        used = used.union(vendors)
+    return groups
+
+
+def spend_saas_rows(rows: list[dict], dates: list[str], config: dict, rule: dict) -> list[dict]:
+    """Price disjoint vendor groups with the same annual history and coverage as the ledger total."""
+    ledger = [row for row in rows if row['vendor'] not in SEPARATE_VENDORS]
+    totals = saas_rows(ledger, dates, config)
+    for group, members in saas_groups(rule).items():
+        if group != 'coding_plans' and any(config['vendors'].get(v, {}).get('category') != 'saas' for v in members):
+            raise MercuryError(f'Unknown or non-SaaS vendor in {group}')
+        selected = [row for row in ledger if row['vendor'] in members or row['vendor'] == 'unmapped']
+        for total, rate in zip(totals, saas_rows(selected, dates, config), strict=True):
+            total[group] = rate['amount_usd']
+    return totals
 
 
 def infra_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:

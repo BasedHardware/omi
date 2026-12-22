@@ -6,6 +6,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from config.record_wal_storage import canonical_regional_bucket
 from database._client import get_firestore_client
+from database.firestore_retry import FIRESTORE_NO_RETRY
 
 
 def route_collection(client, uid):
@@ -24,11 +25,12 @@ def receipt_for_path(uid, path, *, timeout):
 
 
 def committed_receipts(uid, cid, *, limit, timeout):
-    return (
+    # Drain the bounded query before per-object GCS reads can exhaust its RPC deadline.
+    return [
         snapshot.get('receipt')
         for snapshot in route_collection(get_firestore_client(), uid)
         .where(filter=FieldFilter('published_for', '==', cid))
         .select(('receipt',))
         .limit(limit)
-        .stream(timeout=timeout, retry=None)
-    )
+        .stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)
+    ]

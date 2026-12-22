@@ -15,6 +15,7 @@ import pytest
 
 from database import conversations as conversations_db
 from database import record_projection_rebuild, recording_sessions
+from database.live_producer import LiveProducer
 from routers.listen.conversations import LiveConversationController
 from routers.listen.receiver import ListenReceiver
 from utils.conversations import lifecycle as lifecycle_service
@@ -144,6 +145,52 @@ def test_session_open_atomically_marks_the_conversation_before_a_recovery_sweep(
         'recording_session_id': 'session',
     }
     assert ('users', 'uid', 'recording_sessions', 'session') in recording_store.documents
+
+
+def test_live_producer_takeover_is_explicit_and_final(recording_store):
+    row = ('users', 'uid', 'conversations', 'c')
+    session = ('users', 'uid', 'recording_sessions', 'r')
+    recording_store.documents[row] = dict(
+        id='c', status='in_progress', data_protection_level='enhanced', live_producer_version=1
+    )
+
+    def claim(producer):
+        return recording_sessions.create_or_get_recording_session(
+            'uid', 'r', 'c', firestore_client=recording_store, live_producer=producer
+        )
+
+    first = LiveProducer('uid', 'c', 'r')
+    assert 'live_producer_token' not in claim(first)
+    successor = LiveProducer('uid', 'c', 'r', predecessor=first.token)
+    rival = LiveProducer('uid', 'c', 'r', predecessor=first.token)
+    assert claim(successor) == claim(successor)
+    recording_store.documents[session]['lease_expires_at'] = datetime.now(timezone.utc) - timedelta(days=1)
+    for stale in (first, rival, None, LiveProducer('uid', 'c', 'r')):
+        with pytest.raises(ValueError, match='live producer'):
+            claim(stale)
+        assert not recording_sessions.renew_recording_session_lease(
+            'uid', 'r', 'c', firestore_client=recording_store, live_producer=stale
+        )
+    assert recording_store.documents[session]['live_producer_token'] == successor.token
+    assert recording_sessions.renew_recording_session_lease(
+        'uid', 'r', 'c', firestore_client=recording_store, live_producer=successor
+    )
+    with pytest.raises(ValueError, match='live producer'):
+        recording_sessions.create_or_get_recording_session('uid', 'other', 'c', firestore_client=recording_store)
+    assert recording_store.documents[row]['external_data'] == {'recording_session_id': 'r'}
+
+
+def test_live_claim_never_enrolls_legacy_or_malformed_rows(recording_store):
+    row = ('users', 'uid', 'conversations', 'c')
+    producer = LiveProducer('uid', 'c', 'r')
+    for extra in ({}, {'live_producer_version': True}, {'live_producer_version': 2}, {'live_producer_version': None}):
+        recording_store.documents[row] = dict(id='c', status='in_progress', data_protection_level='enhanced', **extra)
+        with pytest.raises(ValueError, match='live producer'):
+            recording_sessions.create_or_get_recording_session(
+                'uid', 'r', 'c', firestore_client=recording_store, live_producer=producer
+            )
+        assert len(recording_store.documents) == 1
+        assert 'external_data' not in recording_store.documents[row]
 
 
 def test_a_second_recording_joining_a_conversation_restamps_its_session_marker(recording_store):

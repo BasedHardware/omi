@@ -23,7 +23,7 @@ type PromotionTarget struct {
 	Finish  session.Finish
 }
 
-const promotionTargetsSQL = `SELECT uid,session_id,finish FROM sessions s WHERE ` + promotionDue + `
+const promotionTargetsSQL = `SELECT uid,session_id,finish FROM sessions s WHERE ` + promotionDue + " AND " + recordEligible + `
 		ORDER BY last_chunk_at,uid,session_id LIMIT $1`
 
 // PromotionTargets lists finished, drained and published native recordings
@@ -58,6 +58,6 @@ func (s *Store) PromoteFinished(ctx context.Context, a queue.Admitting, id strin
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE sessions s SET finished_at=clock_timestamp()
-		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND `+promotionDue, a.Tenant(), id, string(raw))
+		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND `+promotionDue+` AND `+recordPermission, a.Tenant(), id, string(raw))
 	return tag.RowsAffected() == 1, err
 }

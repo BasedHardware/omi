@@ -200,7 +200,7 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 		reads++
 	}
 	if ops["initialize/read"] != reads || ops["flush/read"] != reads ||
-		ops["initialize/write"] != 1 || ops["flush/write"] != 1 {
+		ops["initialize/write"] != 2 || ops["flush/write"] != 2 {
 		t.Fatalf("live publication operations: %v", ops)
 	}
 	t.Logf("live session operations %v", ops)

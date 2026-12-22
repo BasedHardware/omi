@@ -11,7 +11,7 @@ both upload paths with counters instead (no per-request log line).
 ``utils.multipart.MultipartMaxPartSizeRoute`` wraps each POST on these routes
 (multipart parsing, dependencies, decorators and handler) and calls
 :func:`observe` once with the object that became the answer, returned or
-raised. Two counters result:
+raised. The counters include:
 
 - ``omi_sync_upload_responses_total{route,status,reason,branch,memo}``: every
   application-handled answer exactly once. ``reason`` comes from, in order, the
@@ -20,6 +20,9 @@ raised. Two counters result:
   ``sync_batch_privacy_blocked`` 409 built from a caught ``BatchPrivacyBlocked``
   is marked, so its ``branch`` is the privacy reason (``conversation_deleted``,
   ``recording_privacy_changed``, ...) rather than ``body_code`` (#28256).
+- ``omi_record_wal_handoff_rollover_total{route,outcome}``: only expired
+  session mismatches, including a proven replay of a completed job. A strict
+  legacy envelope prefixes the final outcome with ``s1_`` on both routes.
 - ``omi_sync_upload_firestore_reads_total{route,status,reason}``: the billed
   Firestore reads the request made before answering, from the request-scoped
   read trace (``utils.observability.firestore_request_reads``). Reads by
@@ -29,7 +32,7 @@ Reconcile the response counter against unsampled Cloud Run ``request_count``
 for the same route and window; a gap is an answer produced outside the app
 (platform, proxy). Only bounded tokens reach a label: no uid, id, header, body
 text or audio. ``SYNC_UPLOAD_RESPONSE_ATTRIBUTION_ENABLED`` (ops kill, default
-on) turns both counters and the read trace off.
+on) turns the counters and the read trace off.
 """
 
 from __future__ import annotations
@@ -73,6 +76,7 @@ BODY_CODES = frozenset(
         'invalid_file',
         'malformed_multipart',
         'record_capture_byok_conflict',
+        'record_capture_conflict',
         'record_capture_pending',
         'record_capture_privacy_blocked',
         'sync_batch_privacy_blocked',
@@ -132,6 +136,62 @@ FIRESTORE_READS = Counter(
     'Billed Firestore reads made before the final answer on the sync upload POST routes (SCA-3376)',
     ('route', 'status', 'reason'),
 )
+
+
+ROLLOVER = Counter(
+    'omi_record_wal_handoff_rollover_total',
+    'Final answers to expired recording session mismatches by first exclusion or closed proof outcome',
+    ('route', 'outcome'),
+)
+_ROLLOVER_REFUSALS = frozenset(
+    {
+        'skip_target',
+        'skip_pin_or_checkpoint',
+        'skip_recovery',
+        'skip_routing',
+        'skip_lease',
+        'skip_capture_evidence',
+        'skip_multipart',
+        'skip_missing_binding',
+        'skip_prior',
+        'skip_no_jobs',
+        'skip_coalesced',
+        'skip_source_or_device',
+        'skip_not_selected',
+        'invalid_identity',
+        'authority_refused',
+        'inexact_match',
+        'not_attested',
+        'no_live_packets',
+        'unsupported',
+        'unmatched',
+        'partial',
+        'skipped_busy',
+        'timed_out',
+        'over_limit',
+        'check_failed',
+    }
+)
+
+
+def mark_rollover(answer: object, outcome: str, *, s1: bool = False) -> None:
+    # A replacement response drops the marker. Keep the existing attribution untouched.
+    setattr(answer, '_closed_rollover', (outcome, s1))
+
+
+def _observe_rollover(route: str, answer: Any, status: str, branch: str) -> None:
+    marker = getattr(answer, '_closed_rollover', None)
+    if marker is None:
+        return
+    outcome, s1 = marker
+    if status == '409' and branch == 'session_mismatch':
+        if outcome not in _ROLLOVER_REFUSALS:
+            outcome = UNKNOWN
+    elif status != '202' or outcome != 'replayed' or json.loads(answer.body).get('status') != 'completed':
+        return
+    if s1:
+        outcome = f's1_{outcome}'
+    ROLLOVER.labels('sync' if route == '/v2/sync-local-files' else 'receipt', outcome).inc()
 
 
 def enabled() -> bool:
@@ -210,6 +270,7 @@ class Observation:
             ).inc()
             if reads:
                 FIRESTORE_READS.labels(route=self.route, status=status, reason=bounded_reason(reason)).inc(reads)
+            _observe_rollover(self.route, answer, status, branch)
         except Exception:  # noqa: BLE001
             pass
 

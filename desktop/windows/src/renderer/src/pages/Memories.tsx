@@ -727,7 +727,7 @@ export function Memories(): React.JSX.Element {
           onDelete={requestDelete}
           onOpenConversation={(id) => {
             setDetailMemory(null)
-            navigate(`/conversations/${id}`)
+            navigate(`/conversations/${id}`, { state: { userOpen: id } })
           }}
           togglingVisibility={togglingVis}
         />

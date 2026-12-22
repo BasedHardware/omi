@@ -285,7 +285,7 @@ def test_external_record_wait_is_recording_scoped(client, monkeypatch, owner):
     assert response.status_code == 503
     assert response.json()['code'] == 'record_capture_pending'
     assert response.json()['retry_after_seconds'] > 0
-    assert 'Retry-After' not in response.headers
+    assert response.headers['retry-after'].endswith(' GMT')
     assert calls == []
 
 

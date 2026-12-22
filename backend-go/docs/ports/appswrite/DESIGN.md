@@ -50,13 +50,17 @@ standalone generation endpoints are outside this core signed-in user unit.
   Rating is derived on read, with no durable rating_avg/rating_count fields and no list eviction
   on review or install (backend/utils/apps.py:323-331,562-584,604-645). POST preserves replies.
   PATCH also preserves username when absent or null. Only the creator can reply.
+  A missing Redis key is unknown, not empty: reads rebuild it from Firestore (an app with no
+  reviews is cached as {}), and the merge script never creates it; the writer stores the
+  Firestore snapshot with NX and merges again if another writer won.
 * **Keys** live in plugins_data/{id}/api_keys/{key_id}. Only the bare 32 hex characters
   enter SHA-256. Firestore gets the hash, label, ID and creation time. Only issuance returns
   the sk_ secret (backend/utils/apps.py:1158-1163, backend/database/apps.py:669-674,708-717).
 * **Personas** share plugins_data. Query by uid, category personality-emulation and capabilities
   containing persona, limit one (backend/database/apps.py:590-603). Null username and connected_accounts
   on PATCH mean omitted. Generated usernames use the first available suffix
-  (backend/utils/apps.py:1148-1155).
+  (backend/utils/apps.py:1148-1155). A name another account's persona doc holds is taken even
+  with no Redis latch; an explicit taken name is 409 and claims nothing.
 
 ### Redis key and TTL parity
 
@@ -64,14 +68,14 @@ standalone generation endpoints are outside this core signed-in user unit.
 | --- | --- | --- | --- |
 | users:{uid}:enabled_plugins | SADD / SREM | persistent | backend/database/redis_db.py:373-389 |
 | plugins:{id}:installs | INCRBY +1 or -1 only on transition | persistent, existing TTL retained | backend/database/redis_db.py:418-428 |
-| plugins:{id}:reviews | GET and Lua merge SET JSON by uid | persistent | backend/database/redis_db.py:310-347,392-399 |
+| plugins:{id}:reviews | GET, Firestore rebuild with SET NX, Lua merge SET JSON by uid (missing key returns 0) | 21600 s | backend/database/redis_db.py:310-347,392-399 |
 | users:{uid}:paid_apps:{id} | GET only | billing supplies expiry | backend/database/redis_db.py:349-357 |
 | apps:projection:v2:{id} | warm redacted JSON, DEL on app change | 600 s | backend/database/redis_db.py:195-213 |
 | cache:public_approved_apps:v3:zlib | DEL approved catalog | 600 s | backend/database/apps_catalog_cache.py:18,53-56, backend/database/apps.py:98-111 |
 | cache:{base64(get_public_approved_apps_data:v2)} | DEL legacy catalog | legacy writer, no renewal | backend/database/apps_catalog_cache.py:53-56 |
 | cache:{base64(get_popular_apps_data:v2)} | DEL popular list | 1800 s | backend/database/redis_db.py:183-196, backend/utils/apps.py:368-398 |
 | cache_invalidation | PUBLISH invalidate event, keys and Unix timestamp | transient | backend/database/redis_pubsub.py:116-126, backend/database/apps.py:98-100,131-138 |
-| username:{name}:uid and uid:{uid}:usernames | SET and SADD | persistent | backend/database/redis_db.py:221-240 |
+| username:{name}:uid and uid:{uid}:usernames | Lua latch: SET unless another uid holds it, and SADD | 86400 s latch; the set has no TTL | backend/database/redis_db.py:221-240 |
 
 The approved message lists get_public_approved_apps_data:v2 and its :reviews=0 and :reviews=1
 memory views. Popular publishes get_popular_apps_data:v2 separately. Python retains local
@@ -106,7 +110,7 @@ rating views for 30 seconds (backend/utils/apps.py:432,645). This unit has no lo
 | Concurrent enable or disable | One Lua script changes membership and counter. Duplicate enable succeeds. Duplicate disable returns 404. |
 | Owner changes during a request | Firestore re-reads the visible app inside each write transaction and refuses a changed snapshot. No external work runs inside a retry. |
 | Two reviewers | Lua preserves other uids. Same-uid edits and replies can overwrite each other as in Python. |
-| Firestore review committed before Redis failure | The write returns an error. The mirror can lag until another write. There is no automatic rebuild. |
+| Firestore review committed before Redis failure | The write returns an error. The cached copy can lag until it expires (6 h) or another write lands. |
 | App committed before eviction or billing | A stale projection may last to expiry. Payment reconciliation and cross-service retry handling remain D5 work. |
 | Username or logo allocated before create fails | Reservation or upload may be orphaned. Concurrent default creation can create multiple clones. |
 | Key issue response lost | Plaintext cannot be recovered. Revoke and issue another key. Parent deletion leaves subcollections intact. |

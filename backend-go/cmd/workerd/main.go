@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	_ "time/tzdata" // Resolve recorded capture timezones even without host zoneinfo.
 
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/idtoken"
@@ -34,6 +35,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) > 0 && args[0] == "summary-cohort" {
+		return runSummaryCohort(ctx, args[1:], os.LookupEnv, os.Stdout)
+	}
 	if len(args) == 1 && args[0] == "preflight" {
 		return runPreflight(ctx, os.LookupEnv, os.Stdout, livePreflightProbes())
 	}
@@ -42,14 +46,14 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	}
 	migrate := len(args) == 1 && args[0] == "migrate"
 	if len(args) != 0 && !migrate {
-		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight]")
+		return errors.New("usage: workerd [migrate|migration-plan|migrate-additive|preflight|summary-cohort <S>]")
 	}
 	cfg, err := readConfig(os.LookupEnv, migrate)
 	if err != nil {
 		return err
 	}
 
-	kinds := workerdKinds()
+	kinds := cfg.session.profile.kinds()
 	registry := prometheus.NewRegistry()
 	metrics := newQueueMetrics(registry, kinds, cfg.policy.GateAbandoned)
 
@@ -132,7 +136,9 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 	// can let them finish for SHUTDOWN_SECONDS.
 	workerCtx, cancelWorkers := workerParent(ctx)
 	defer cancelWorkers()
-	workers, err := queue.Start(workerCtx, store, workerdHandlers(maintenance.family), func(err error) {
+	handlers := cfg.session.profile.bind(sessionLog, maintenance, cfg.session.summaryBasisPoints)
+	registerBatchAdmission(registry, sessionLog)
+	workers, err := queue.Start(workerCtx, store, handlers, func(err error) {
 		reportQueueError(logger, "worker", err)
 	})
 	if err != nil {

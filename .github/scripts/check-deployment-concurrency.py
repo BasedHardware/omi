@@ -434,7 +434,7 @@ def validate_phase_aware_backend_promotion(name: str, text: str) -> list[str]:
         )
     ):
         errors.append(f"{name}: pre-promotion snapshot must use the canonical Cloud Run snapshot helper")
-    for service in ("backend", "backend-sync", "backend-sync-backfill", "backend-integration"):
+    for service in ("backend", "backend-sync", "backend-integration"):
         if f"--service {service}" not in snapshot_step:
             errors.append(f"{name}: pre-promotion snapshot must include {service}")
 
@@ -879,9 +879,10 @@ BUILD_ONLY_OTHER_MODES = {
     "gcp_backend.yml": ("deploy", "workerd-install", "workerd-rollback",
                         "workerd-install-batchshadow", "workerd-rollback-batchshadow",
                         "apid-install", "apid-rollback", "pushd-install", "pushd-rollback",
+                        "pushd-mirror", "pushd-mirror-stop", "pushd-serve", "pushd-python",
                         "repair-traffic-only", "operator-qualify-publish",
                         "recover-split", "probe-app-icon", "plan-pipeline-ledger-ttl",
-                        "enable-pipeline-ledger-ttl", "db-resize"),
+                        "enable-pipeline-ledger-ttl", "db-resize", "workerd-summary-cohort"),
 }
 
 
@@ -1438,7 +1439,6 @@ jobs:
           $DEPLOY_CONTROL_SCRIPTS/cloud_run_traffic_snapshot.py capture \\
             --service backend \\
             --service backend-sync \\
-            --service backend-sync-backfill \\
             --service backend-integration \\
             --output cloud-run-pre-promotion-traffic-snapshot.json
       - name: Shift Cloud Run traffic to validated revisions
