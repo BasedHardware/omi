@@ -11,6 +11,7 @@ import pytest
 import main
 from app_roles import AppRole
 from database import pinecone_mutation_lifecycle, pinecone_partition_state
+from database.legal_holds import DestructiveOperationInProgress
 from utils.batch_pipeline import serving
 from utils.messaging.adapters import runtime as messaging_runtime
 from utils.other import fsr_leader_lease
@@ -122,3 +123,7 @@ def test_run_fsr_loop_leases_the_loop(monkeypatch):
     monkeypatch.setattr(fsr_leader_lease, 'loop_lease', Mock(return_value=lease))
     assert main._run_fsr_loop('reconcile_pending_deletion_wipes', Mock(), 300) == {'requeued': 1}
     fsr_leader_lease.loop_lease.assert_called_once_with('reconcile_pending_deletion_wipes')
+
+
+def test_the_served_app_answers_a_held_account_gate():
+    assert DestructiveOperationInProgress in main.app.exception_handlers

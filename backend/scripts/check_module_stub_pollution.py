@@ -71,6 +71,8 @@ DEFAULT_ALLOWLIST = BACKEND_DIR / "tests" / ".module_stub_legacy_allowlist"
 # restoring sys.modules after each test cannot repair. Keep them selected
 # and run them in fresh processes until their fixtures are order-independent.
 PROCESS_ISOLATED_TESTS = {
+    # The PCM startup check needs histograms untouched by codec calls in other test files.
+    "backend/tests/unit/test_audio_pcm_storage.py",
     # The owner-lab snapshot must observe the full registry without another file's rollout thread (run 51015181796).
     "backend/tests/unit/test_batch_final_pass.py",
     # The frame evidence import check needs a process that has never imported merge_conversations.

@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 import subprocess
 import sys
 import threading
+import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -96,7 +98,7 @@ def test_real_purge_fence_drain_and_retry(monkeypatch, crash):
             return real_purge(owner)
 
         monkeypatch.setattr(cell.store, 'purge_space', purge)
-        monkeypatch.setattr(wipe.time, 'sleep', lambda delay: events.append('drain'))
+        monkeypatch.setattr(wipe, 'time', SimpleNamespace(time=time.time, sleep=lambda delay: events.append('drain')))
         if crash:
             with pytest.raises(RuntimeError, match='crash'):
                 wipe.purge_owner_planes(uid, now=2)
