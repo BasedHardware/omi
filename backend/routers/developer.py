@@ -2582,11 +2582,17 @@ async def _await_from_segments(
                 read_site=FirestoreReadSite.DEVELOPER_FROM_SEGMENTS_IDEMPOTENCY,
             ),
         )
-        if conversation is None:
-            if await run_blocking(db_executor, conversation_tombstones.is_deleted, uid, conversation_id):
+        writing = (ConversationStatus.in_progress, ConversationStatus.processing)
+        if conversation is None or conversation.get('deleted') or conversation.get('status') not in writing:
+            # A delete can be committed while the row is still there, under either identity.
+            if (
+                (conversation or {}).get('deleted')
+                or await run_blocking(db_executor, conversation_tombstones.is_deleted, uid, conversation_id)
+                or await run_blocking(db_executor, conversation_tombstones.is_deleted, uid, request.client_session_id)
+            ):
                 return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
-        elif conversation.get('status') not in (ConversationStatus.in_progress, ConversationStatus.processing):
-            return await run_blocking(db_executor, _replay_from_segments, uid, conversation, request)
+            if conversation is not None:
+                return await run_blocking(db_executor, _replay_from_segments, uid, conversation, request)
         if time.monotonic() >= deadline:
             raise retryable_processing_response('from_segments_processing_in_flight')
         await asyncio.sleep(FROM_SEGMENTS_POLL_SECONDS)

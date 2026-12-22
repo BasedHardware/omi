@@ -191,20 +191,33 @@ def test_byok_upload_runs_with_the_request_keys_and_never_enters_the_queue(store
     assert store.jobs == []
 
 
+@pytest.mark.parametrize('identity', ['row', 'session'])
+def test_delete_wins_while_the_row_is_still_there(store, client, monkeypatch, identity):
+    admit = store.request_finalization
+
+    def admit_finish_and_delete(uid, conversation_id, **kwargs):
+        result = admit(uid, conversation_id, **kwargs)
+        store.finish()
+        store.tombstones.add(conversation_id if identity == 'row' else 'session-1')
+        return result
+
+    monkeypatch.setattr(developer.lifecycle_service, 'request_finalization', admit_finish_and_delete)
+
+    assert client.post(PATH, json=_body()).json()['status'] == 'deleted'
+
+
 @pytest.mark.asyncio
-async def test_finalization_job_drops_a_recording_deleted_under_its_session_id(monkeypatch):
+@pytest.mark.parametrize(('tombstoned', 'removes_row'), [('c1', False), ('session-1', True)])
+async def test_finalization_job_stops_for_a_deleted_upload(monkeypatch, tombstoned, removes_row):
     row = {'id': 'c1', 'external_data': {'from_segments_client_session_id': 'session-1'}}
     delete = MagicMock()
     monkeypatch.setattr(finalizer.conversations_db, 'get_conversation', MagicMock(return_value=row))
     monkeypatch.setattr(finalizer.conversations_db, 'delete_conversation', delete)
-    monkeypatch.setattr(finalizer.conversation_tombstones, 'is_deleted', lambda _uid, identity: identity == 'session-1')
-    monkeypatch.setattr(
-        finalizer.lifecycle_service, 'claim_finalization_fanout', MagicMock(return_value={'status': 'fenced'})
-    )
+    monkeypatch.setattr(finalizer.conversation_tombstones, 'is_deleted', lambda _uid, identity: identity == tombstoned)
 
     disposition, _data, _conversation = await finalizer._load_admitted_conversation(
         'uid1', 'c1', 'job', 1, 1, developer.ProcessingTrigger.CLIENT_FINALIZE
     )
 
     assert disposition == finalizer.ConversationFinalizationDisposition.fenced
-    delete.assert_called_once_with('uid1', 'c1')
+    assert delete.called is removes_row

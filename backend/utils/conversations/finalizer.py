@@ -199,10 +199,18 @@ async def _await_live_archive_commit(uid: str, conversation_id: str, conversatio
     return conversation_data
 
 
-def _delete_if_session_retired(uid: str, conversation_id: str, conversation_data: dict) -> bool:
-    """An uploaded recording can be deleted under its client session id, not the row id."""
+def _upload_was_deleted(uid: str, conversation_id: str, conversation_data: dict) -> bool:
+    """A delete of an uploaded recording wins, by row id or by client session id.
+
+    A tombstoned row id is left for the delete that owns it. Only the session id has no owner
+    for the row, so this removes it.
+    """
     session_id = (conversation_data.get('external_data') or {}).get('from_segments_client_session_id')
-    if not session_id or not conversation_tombstones.is_deleted(uid, session_id):
+    if not session_id:
+        return False
+    if conversation_tombstones.is_deleted(uid, conversation_id):
+        return True
+    if not conversation_tombstones.is_deleted(uid, session_id):
         return False
     conversations_db.delete_conversation(uid, conversation_id)
     return True
@@ -554,9 +562,9 @@ async def _finalize_admitted_conversation(
             )
             return ConversationFinalizationDisposition.fenced
 
-        # A delete that committed while the notes were written still wins; the claim
-        # below then fences the job on the missing row.
-        await run_blocking(db_executor, _delete_if_session_retired, uid, conversation_id, conversation_data)
+        # A delete that committed while the notes were written still wins: no derived effects.
+        if await run_blocking(db_executor, _upload_was_deleted, uid, conversation_id, conversation_data):
+            return ConversationFinalizationDisposition.fenced
 
         # Completed replays skip the coordinator but still owe registration.
         conversation_discarded = bool(getattr(conversation, 'discarded', False))
@@ -910,9 +918,9 @@ async def _load_admitted_conversation(
         include_transcript_decode_status=verify_transcript,
     )
     if conversation_data and await run_blocking(
-        db_executor, _delete_if_session_retired, uid, conversation_id, conversation_data
+        db_executor, _upload_was_deleted, uid, conversation_id, conversation_data
     ):
-        conversation_data = None
+        return ConversationFinalizationDisposition.fenced, None, None
     if not conversation_data:
         # A prior delivery can have durably completed fanout just before the
         # worker crashes.  Preserve that acknowledgement even if the row is
