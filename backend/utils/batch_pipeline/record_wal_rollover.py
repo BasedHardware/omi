@@ -1,6 +1,7 @@
 """Read-only proof for an expired WAL stamped with the first Listen session."""
 
 import math
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -10,9 +11,10 @@ from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
 from database import record_wal_duplicate as ledger, record_wal_handoff as receipts
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
-from database.batch_pipeline_privacy import privacy_owner_key, read_batch_owner_snapshot
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, read_batch_owner_snapshot
 from database.batch_pipeline_record_lease_recovery import recovery_segment
 from utils.batch_pipeline import record_wal_packet_diff as packets
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.record_wal_sample import read_staged_packets
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.conversations.v3.policy import NATIVE_MANUAL_INPUT_REVISION, NATIVE_MANUAL_READY
@@ -337,9 +339,9 @@ async def completed(store, uid, cid, source, device, content_id, origin, first, 
     if not all(
         isinstance(key, str) and key.strip() and key != '-' and '/' not in key for key in (first, cid, origin, device)
     ):
-        return None
+        return None, 'invalid_identity'
 
-    def check(budget):
+    def check(budget: ArtifactReadBudget):
         descriptors = {}
         staged = read_staged_packets(paths, budget, descriptors=descriptors, normalize_opus_names=True)
         files = [descriptors[name] for name in sorted(descriptors)]
@@ -391,5 +393,27 @@ async def completed(store, uid, cid, source, device, content_id, origin, first, 
         budget.timeout(1)
         return result, before.status
 
-    _, status = await packets.bounded_check('enforce', check)
-    return status
+    # The shared counter folds exceptions outside verdict() into check_failed.
+    # Preserve that contract while retaining the cause for this upload alone.
+    failure = None
+
+    def observed_check(budget: ArtifactReadBudget):
+        nonlocal failure
+        try:
+            return check(budget)
+        except ArtifactReadLimit as error:
+            failure = (
+                'timed_out'
+                if time.monotonic() >= budget.deadline or error.args == ('artifact read deadline',)
+                else 'over_limit'
+            )
+            raise
+        except TimeoutError:
+            failure = 'timed_out'
+            raise
+        except (BatchPrivacyBlocked, PermissionError):
+            failure = 'authority_refused'
+            raise
+
+    result, status = await packets.bounded_check('enforce', observed_check)
+    return status, failure or ('inexact_match' if result.state == 'matched' and not status else result.state)
