@@ -131,7 +131,10 @@ def workerd(monkeypatch):
     fakes = SimpleNamespace(
         due=lambda now, limit: list(fake.rows),
         finish=lambda snapshot: fake.settled.append(('finish', snapshot.row['uid'])),
-        defer=lambda snapshot, due_at, attempts: fake.settled.append(('defer', snapshot.row['uid'], due_at - NOW)),
+        defer=lambda snapshot, due_at, attempts, key=None: fake.settled.append(
+            ('again' if key else 'defer', snapshot.row['uid'], due_at - NOW)
+        ),
+        new_key=lambda: 'next',
     )
     monkeypatch.setattr(go_paid_release, 'store', fakes)
     monkeypatch.setattr(go_paid_release, 'time', SimpleNamespace(time=lambda: NOW))
@@ -213,6 +216,15 @@ def test_a_failed_release_is_retried_until_workerd_answers(workerd):
     workerd.reply, workerd.allowance, workerd.settled = {}, {}, []
     assert go_paid_release.reconcile() == 4
     assert {row[0] for row in workerd.settled} == {'finish'}
+
+
+def test_a_long_backlog_is_asked_for_again_until_nothing_more_fits(workerd):
+    workerd.rows = [Snapshot('owner')]
+    workerd.reply['owner'] = {'state': 'processing', 'chunks': 90, 'seconds': 28800.0, 'over_limit': 40}
+    assert go_paid_release.reconcile() == 1
+    workerd.reply['owner'] = {'state': 'capped', 'chunks': 0, 'seconds': 0.0, 'over_limit': 40}  # a spent allowance
+    assert go_paid_release.reconcile() == 1
+    assert workerd.settled == [('again', 'owner', 7200.0), ('finish', 'owner')]
 
 
 def test_an_intent_older_than_the_hold_is_given_up_loudly(workerd):

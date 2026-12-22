@@ -816,6 +816,7 @@ overlay:
           # SCA-7612: dry run. The review logs event=go_cover_review totals and releases nothing.
           # Do not turn any group on until the change that keeps a released chunk's staged audio is live:
           # today workerd deletes the server's only copy once a chunk settles.
+          # Also required: TestReleasedDeviceUploadReachesAConversation passes on a commit that contains #29728.
           BATCH_GO_COVER_RELEASE_ENABLED: &go_cover_release {value: 'false', category: ops_kill}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
           GO_QUEUE_ERASE_URL: &go_queue_erase_url {value: 'https://workerd-erase.internal.omi.me/internal/v1/tenant-erase', category: service_discovery}

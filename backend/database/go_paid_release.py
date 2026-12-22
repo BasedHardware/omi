@@ -13,7 +13,7 @@ from uuid import uuid4
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
-from database._client import get_firestore_client
+import database._client as firestore_client_module
 
 COLLECTION = 'go_paid_releases'
 _TIMEOUT = 3
@@ -23,9 +23,13 @@ def _at(seconds: float) -> datetime:
     return datetime.fromtimestamp(seconds, tz=timezone.utc)
 
 
+def new_key() -> str:
+    return f'cover-release:{uuid4().hex}'
+
+
 def owe(transaction, client, uid: str) -> None:
     """Record the owed release in the transaction that stores the owner's new cover."""
-    key = f'cover-release:{uuid4().hex}'
+    key = new_key()
     now = _at(time.time())
     transaction.set(
         client.collection(COLLECTION).document(key),
@@ -46,7 +50,7 @@ def _plain(value: Any) -> Any:
 
 
 def due(now: float, limit: int, *, firestore_client=None) -> list:
-    client = firestore_client or get_firestore_client()
+    client = firestore_client or firestore_client_module.get_firestore_client()
     query = (
         client.collection(COLLECTION)
         .where(filter=firestore.FieldFilter('due_at', '<=', _at(now)))
@@ -58,7 +62,7 @@ def due(now: float, limit: int, *, firestore_client=None) -> list:
 
 def finish(snapshot, *, firestore_client=None) -> None:
     """Delete a row unless a newer arm replaced it while workerd was answering."""
-    client = firestore_client or get_firestore_client()
+    client = firestore_client or firestore_client_module.get_firestore_client()
     try:
         snapshot.reference.delete(
             option=client.write_option(last_update_time=snapshot.update_time), timeout=_TIMEOUT, retry=None
@@ -67,11 +71,12 @@ def finish(snapshot, *, firestore_client=None) -> None:
         pass
 
 
-def defer(snapshot, *, due_at: float, attempts: int, firestore_client=None) -> None:
-    client = firestore_client or get_firestore_client()
+def defer(snapshot, *, due_at: float, attempts: int, key: str | None = None, firestore_client=None) -> None:
+    """Ask again later. A new key asks workerd for more audio; the same key repeats the last call."""
+    client = firestore_client or firestore_client_module.get_firestore_client()
     try:
         snapshot.reference.update(
-            {'due_at': _at(due_at), 'attempts': attempts},
+            {'due_at': _at(due_at), 'attempts': attempts, **({'key': key} if key else {})},
             option=client.write_option(last_update_time=snapshot.update_time),
             timeout=_TIMEOUT,
             retry=None,

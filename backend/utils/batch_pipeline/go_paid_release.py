@@ -46,6 +46,8 @@ CALL_TIMEOUT_SECONDS = 5
 RETRY_AFTER_SECONDS = 120
 MAX_RETRY_WAIT_SECONDS = 3600
 RECONCILE_INTERVAL_SECONDS = 60
+# workerd's PaidReleaseRate: seconds of released audio it makes claimable per second.
+RELEASE_RATE = 4
 # workerd fails a parked chunk 6 days after staging; the review recovers what an intent could not.
 GIVE_UP_SECONDS = 6 * 24 * 3600
 
@@ -151,7 +153,11 @@ def reconcile(limit: int = 4) -> int:
         answered += 1
         state = reply['state'] if reply else 'nothing_owed'
         logger.info('event=go_paid_release outcome=%s uid=%s chunks=%d', state, uid, reply['chunks'] if reply else 0)
-        store.finish(snapshot)
+        if reply and reply['seconds'] > 0 and reply.get('over_limit'):
+            # One call releases 8 h at most. Ask for the rest when workerd has worked through these.
+            store.defer(snapshot, due_at=now + reply['seconds'] / RELEASE_RATE, attempts=0, key=store.new_key())
+        else:
+            store.finish(snapshot)
     try:
         review(now)
     except Exception as error:  # noqa: BLE001 - the next tick resumes at the same cursor
