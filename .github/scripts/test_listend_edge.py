@@ -78,6 +78,10 @@ class Upgrade(unittest.TestCase):
             forward = mode == "listend-edge-one"
             generation = 41 if forward else 42
             ready(live["Deployment"], generation)
+            if mode == "listend-edge-zero":
+                # Both the protected check and real post-renderer see the outage.
+                live["Deployment"]["status"].pop("readyReplicas")
+                live["Deployment"]["status"]["unavailableReplicas"] = 8
             ticket = arm()
             proof = edge.receipt(ticket, "123", 8 if forward else 7)
             directory = tempfile.TemporaryDirectory()
@@ -175,11 +179,15 @@ class Guards(unittest.TestCase):
         ticket = arm()
         proof = edge.receipt(ticket, "123", 8)
         pins = dict(LISTEND_GUARD=ticket + ":123:" + CONTROL, SOURCE_SHA=SOURCE)
-        state = (UID, 42, IMAGE, 1, True)
+        state = (UID, 42, IMAGE, 1, 42, False)
         with patch.dict(os.environ, pins), patch.object(edge, "get"), patch.object(edge, "deployment", return_value=state), \
                 patch.object(edge, "read") as read:
             read.return_value = json.dumps(deployed(8, proof))
             self.assertEqual(edge.before_edge(0, IMAGE, 8), proof)
+            for drift in ((UID, 42, IMAGE, 1, 41, False), ("replacement", 42, IMAGE, 1, 42, False),
+                          (UID, 43, IMAGE, 1, 43, False), (UID, 42, NEXT, 1, 42, False)):
+                with patch.object(edge, "deployment", return_value=drift), self.assertRaisesRegex(ValueError, "Deployment"):
+                    edge.before_edge(0, IMAGE, 8)
             for version, description, requested in ((9, "Rollback to 8", 8), (9, proof, 9),
                                                     (8, edge.receipt(ticket, "999", 8), 8)):
                 read.return_value = json.dumps(deployed(version, description))
@@ -195,15 +203,15 @@ class Guards(unittest.TestCase):
         ticket = arm()
         with patch.dict(os.environ, LISTEND_GUARD=ticket, SOURCE_SHA=SOURCE, GITHUB_RUN_ID="123", GITHUB_SHA=CONTROL), \
                 patch.object(edge, "get"), patch.object(edge, "deployment") as deployment, patch.object(edge, "revision"):
-            for state in (("replacement", 41, IMAGE, 0, True), (UID, 42, IMAGE, 0, True),
-                          (UID, 41, IMAGE, 0, False), (UID, 41, NEXT, 0, True), (UID, 41, IMAGE, 1, True)):
+            for state in (("replacement", 41, IMAGE, 0, 41, True), (UID, 42, IMAGE, 0, 42, True),
+                          (UID, 41, IMAGE, 0, 41, False), (UID, 41, NEXT, 0, 41, True), (UID, 41, IMAGE, 1, 41, True)):
                 deployment.return_value = state
                 with self.assertRaisesRegex(ValueError, "Deployment changed"):
                     edge.before_edge(1, IMAGE, 7)
             with patch.object(edge.time, "time", return_value=time.time() + 1000):
                 with self.assertRaisesRegex(ValueError, "expired"):
                     edge.before_edge(1, IMAGE, 7)
-                deployment.return_value = (UID, 42, IMAGE, 1, True)
+                deployment.return_value = (UID, 42, IMAGE, 1, 42, True)
                 with patch.dict(os.environ, LISTEND_GUARD=ticket + ":123:" + CONTROL):
                     self.assertEqual(edge.before_edge(0, IMAGE, 8), edge.receipt(ticket, "123", 8))
 
@@ -333,8 +341,8 @@ class Guard(unittest.TestCase):
         self.args = SimpleNamespace(image=IMAGE, source=SOURCE, control=CONTROL, uid=UID, generation=41,
                                     arm=arm(), run="123", revision=8,
                                     kill_file=Path(temp.name).resolve() / "stop")
-        self.zero = (UID, 41, IMAGE, 0, True)
-        self.one = (UID, 42, IMAGE, 1, True)
+        self.zero = (UID, 41, IMAGE, 0, 41, True)
+        self.one = (UID, 42, IMAGE, 1, 42, True)
         token = patch.object(guard, "gmp_token", return_value="fake")
         token.start()
         self.addCleanup(token.stop)
@@ -483,6 +491,44 @@ class Guard(unittest.TestCase):
                 with patch.dict(obj["metadata"], change), self.assertRaises(ValueError):
                     edge.deployment(obj)
 
+    def test_unready_inverse_only_reads_named_deployment_on_host(self):
+        def snapshot(percent, ready_count, observed):
+            relay = dict(name="listend", image=IMAGE, env=[dict(name=edge.EDGE, value=str(percent))])
+            obj = ready(dict(kind="Deployment", metadata=dict(name=edge.RELEASE),
+                             spec=dict(replicas=8, template=dict(spec=dict(containers=[relay])))), 41 + percent)
+            obj["status"].update(readyReplicas=ready_count, observedGeneration=observed)
+            return json.dumps(obj)
+
+        zero, one = snapshot(0, 8, 41), snapshot(1, 8, 42)
+        for observed in (41, 42):
+            self.posts.clear()
+            (self.args.kill_file.parent / "forward-run").unlink(missing_ok=True)
+            states = iter([zero, zero, one, one, snapshot(1, 0, observed)])
+
+            def command(argv, **kwargs):
+                if argv[0] == "gh":
+                    return self.read(*argv)
+                # Refuse every other subprocess, including Helm and Secret reads.
+                self.assertEqual(argv, ["kubectl", "-n", edge.NS, "get", "deployment", edge.RELEASE, "-o", "json"])
+                return next(states)
+
+            fake = SimpleNamespace(monotonic=lambda: self.clock, time=lambda: self.clock, sleep=self.sleep)
+            with patch.object(subprocess, "check_output", side_effect=command) as calls, \
+                    patch.object(guard, "time", fake), patch.object(guard, "verified_revision", return_value=8), \
+                    patch.object(guard, "samples", side_effect=lambda name, query, start, end, token: {end: 1}), \
+                    patch.dict(os.environ, OMI_PROMETHEUS_TOKEN="fixture"), patch("builtins.print", self.dispatch), \
+                    patch.object(guard, "timed_observation", side_effect=[[], [], ["down"], ["down"], ["down"]]):
+                self.assertEqual(guard.preflight(self.args, self.comparator), 0)
+                if observed == 42:
+                    self.assertEqual(guard.watch(self.args, self.comparator), 1)
+                    self.assertEqual(len(self.posts), 1)
+                    self.assertIn("inputs[mode]=listend-edge-zero", self.posts[0])
+                else:
+                    with self.assertRaisesRegex(ValueError, "drift before inverse"):
+                        guard.watch(self.args, self.comparator)
+                    self.assertEqual(self.posts, [])
+                self.assertEqual(calls.call_count, 7 if observed == 42 else 5)
+
     def test_exact_successful_run_only(self):
         info = dict(id=123, run_attempt=1, repository=dict(full_name="BasedHardware/omi"),
                     path=".github/workflows/" + guard.WORKFLOW, event="workflow_dispatch",
@@ -495,6 +541,10 @@ class Guard(unittest.TestCase):
                 return guard.verified_revision(self.args, "123")
 
         self.assertEqual(verify(info, artifact), 8)
+        self.assertEqual(verify(info | dict(path=info["path"] + "@main"), artifact), 8)
+        for path in (info["path"] + "@other", info["path"] + "@main@other", ".github/workflows/other.yml@main"):
+            with self.assertRaisesRegex(ValueError, "wrong forward run"):
+                verify(info | dict(path=path), artifact)
         self.assertIsNone(verify(info | dict(status="queued", conclusion=None), artifact))
         for change in (dict(conclusion="failure"), dict(run_attempt=2), dict(id=124), dict(head_sha=SOURCE),
                        dict(path="other"), dict(event="push"), dict(head_branch="other")):

@@ -137,7 +137,9 @@ or historical Helm rollback for this switch.
    `listend_guard` (original arm plus forward run ID and forward SHA).
    The current deployed revision and Helm description must still match
    that operation. Never replace the receipt revision with a newer one.
-   Receiver and telemetry failures do not gate the inverse. On a failed
+   An unready relay can roll back if its controller has observed the exact
+   pinned generation. Promotion and post-rollback verification still
+   require full readiness. Receiver and telemetry failures do not gate the inverse. On a failed
    run have the protected writer owner reconcile the Helm operation
    and actual pods first, since atomic recovery can advance the revision.
 3. Confirm the next deployed revision, ready and updated replicas equal to

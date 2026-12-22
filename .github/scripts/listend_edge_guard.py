@@ -156,7 +156,8 @@ def live(release=RELEASE):
 
 
 def pinned(args, percent):
-    return args.uid, args.generation + percent, args.image, percent, True
+    generation = args.generation + percent
+    return args.uid, generation, args.image, percent, generation, True
 
 
 def verified_revision(args, run):
@@ -164,9 +165,10 @@ def verified_revision(args, run):
     # recent run by branch, timestamp, or matching Deployment state.
     url = f"{REPO}/actions/runs/{run}"
     info = json.loads(read("gh", "api", url))
+    path = ".github/workflows/" + WORKFLOW
     require(info["id"] == int(run) and info["run_attempt"] == 1
             and info["repository"]["full_name"] == "BasedHardware/omi"
-            and info["path"] == ".github/workflows/" + WORKFLOW
+            and info["path"] in (path, path + "@main")
             and info["event"] == "workflow_dispatch" and info["head_branch"] == "main"
             and info["head_sha"] == args.control, "wrong forward run")
     if info["status"] != "completed":
@@ -229,7 +231,7 @@ def preflight(args, comparator):
 
 
 def inverse(args):
-    require(live() == pinned(args, 1), "release drift before inverse")
+    require(live()[:-1] == pinned(args, 1)[:-1], "release drift before inverse")
     # Admission requires the workflow SHA at dispatch. Never follow changes
     # to the reviewed writer, workflow or chart while refreshing that SHA.
     sha = read("gh", "api", REPO + "/commits/main", "--jq", ".sha").strip()

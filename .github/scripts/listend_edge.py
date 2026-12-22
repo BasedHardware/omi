@@ -70,11 +70,12 @@ def deployment(obj):
     percent = env_value(relay, EDGE)
     require(percent in ("0", "1") and re.fullmatch(PINNED, relay["image"]), "invalid relay")
     count = spec["replicas"]
-    ready = (count > 0 and status.get("observedGeneration") == generation
-             and all(status.get(key) == count for key in
-                     ("replicas", "updatedReplicas", "readyReplicas", "availableReplicas"))
+    require(count > 0, "expected live replicas")
+    observed = status.get("observedGeneration")
+    counts = ("replicas", "updatedReplicas", "readyReplicas", "availableReplicas")
+    ready = (observed == generation and all(status.get(key) == count for key in counts)
              and not status.get("unavailableReplicas") and not status.get("terminatingReplicas"))
-    return uid, generation, relay["image"], int(percent), ready
+    return uid, generation, relay["image"], int(percent), observed, ready
 
 
 def arm_pin(prefix, image, source, control):
@@ -105,7 +106,11 @@ def edge_pins(target, image, number):
 def before_edge(target, image, number):
     uid, generation, proof = edge_pins(target, image, number)
     start = 1 - target
-    require(deployment(get("deployment", RELEASE)) == (uid, generation + start, image, start, True),
+    state = deployment(get("deployment", RELEASE))
+    # A failed relay may need rollback. Its controller must still have
+    # observed the exact forward generation, even if no pod is ready.
+    expected = generation + start
+    require(state[:-1] == (uid, expected, image, start, expected) and (not target or state[-1]),
             "Deployment changed before mutation")
     revision(number, None if target else proof)
     return proof
@@ -308,7 +313,8 @@ def change(mode, image, number):
     require(route() == fingerprint, "route changed during rollout")
     if is_edge:
         uid, generation, _ = edge_pins(target, image, number)
-        require(deployment(get("deployment", RELEASE)) == (uid, generation + 2 - target, image, target, True),
+        final_generation = generation + 2 - target
+        require(deployment(get("deployment", RELEASE)) == (uid, final_generation, image, target, final_generation, True),
                 "Deployment drift after rollout")
         revision(number + 1, description)
         if target:
