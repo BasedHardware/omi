@@ -126,10 +126,10 @@ class TranscriptionRetryService: @unchecked Sendable {
     createdOnOrAfter: Date? = nil,
     now: Date = Date()
   ) async throws {
-    // Snapshot both sides of the sleep handoff in one actor turn. Keep this
+    // Snapshot both sides of the stop handoff in one actor turn. Keep this
     // snapshot through the sweep even if the drain finishes during the query.
     let active = activeSessionId ?? AppState.current?.currentSessionId
-    var protected = AppState.pendingSleepAttempts
+    var protected = AppState.pendingLocalStops
     if active == nil, let unbound = AppState.current?.captureAttempt?.attemptId {
       protected.insert(unbound)
     }
@@ -142,7 +142,7 @@ class TranscriptionRetryService: @unchecked Sendable {
     log("TranscriptionRetryService: Found \(abandoned.count) abandoned recording sessions")
     for session in abandoned {
       if let attempt = session.captureAttemptId,
-        protected.contains(attempt) || AppState.pendingSleepAttempts.contains(attempt)
+        protected.contains(attempt) || AppState.pendingLocalStops.contains(attempt)
       {
         continue
       }

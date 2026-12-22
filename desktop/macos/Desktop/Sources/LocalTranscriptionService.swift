@@ -117,7 +117,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
   private var modelLoadTask: Task<Void, Never>?
   private var pumpTask: Task<Void, Never>?
   private var finalDrain: Task<Void, Never>?
-  @MainActor private var sleepSegments: [TranscriptionService.BackendSegment]?
+  @MainActor private var retiredSegments: [TranscriptionService.BackendSegment]?
 
   init(
     language: STTLanguageCapability.Selection = .english, isUser: Bool = true,
@@ -179,7 +179,7 @@ final class LocalTranscriptionService: @unchecked Sendable {
         logError("LocalTranscriptionService: model load failed", error: error)
         if self.onModelLoadFailed != nil {
           await MainActor.run {
-            if self.sleepSegments == nil { self.onModelLoadFailed?() }
+            if self.retiredSegments == nil { self.onModelLoadFailed?() }
           }
         }
       }
@@ -231,17 +231,19 @@ final class LocalTranscriptionService: @unchecked Sendable {
   }
 
   /// Switch the destination synchronously, including for an already decoding window.
-  /// Let the pump exit without cancelling its decoder when the Mac goes to sleep.
+  /// Let the pump exit without cancelling its decoder at a capture boundary.
   @MainActor
-  func retireForSleep() -> Task<[TranscriptionService.BackendSegment], Never> {
-    sleepSegments = []
+  func retireForStop(waitForModel: Bool) -> Task<[TranscriptionService.BackendSegment], Never> {
+    retiredSegments = []
     let draining = beginFinalDrain()
     return Task {
       await draining.value
       // Sleep alone waits for a model that was still loading at stop.
-      await modelLoadTask?.value
-      await drainAll()
-      return sleepSegments ?? []
+      if waitForModel {
+        await modelLoadTask?.value
+        await drainAll()
+      }
+      return retiredSegments ?? []
     }
   }
 
@@ -375,8 +377,8 @@ final class LocalTranscriptionService: @unchecked Sendable {
       if self.onSegments != nil {
         let segs = [segment]
         await MainActor.run {
-          if self.sleepSegments != nil {
-            self.sleepSegments?.append(contentsOf: segs)
+          if self.retiredSegments != nil {
+            self.retiredSegments?.append(contentsOf: segs)
           } else {
             self.onSegments?(segs)
           }

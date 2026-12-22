@@ -911,56 +911,84 @@ class AppState: ObservableObject {
       }
   }
 
-  /// A long sleep can age an in-flight row past the abandoned-recording cutoff.
-  /// Keep all outstanding attempts protected until their final database write.
-  static private(set) var pendingSleepAttempts: Set<String> = []
+  /// A long drain can age a row past the abandoned-recording cutoff.
+  static private(set) var pendingLocalStops: Set<String> = []
 
-  /// A quick wake can begin recording before local recognition finishes. Retire
-  /// the old capture before yielding, then finish only its database row.
+  /// Detach both decoders and the session before stopAudioCapture allows a new
+  /// start. Only a stop that still owns the UI may feed the live transcript.
+  func drainLocalCapture(
+    reason: TranscriptionFinalizationReason, stoppedAt: Date,
+    onCurrent: (@MainActor (Int64?) -> Void)? = nil
+  ) -> Task<Void, Never> {
+    let owner = RewindDatabase.currentUserId
+    let attempt = captureAttempt?.attemptId
+    if let attempt { Self.pendingLocalStops.insert(attempt) }
+    let bound = currentSessionId
+    currentSessionId = nil
+    let creating = sessionCreationTask
+    sessionCreationTask = nil
+    let buffered = takeSegmentsBufferedBeforeSession()
+    let previousWrites = transcriptPersistenceTail
+    let previousSegments = speakerSegments
+    let assignments = liveManualSpeakerPersonMap
+    let playback = FloatingBarVoicePlaybackService.shared.recentlySpokenWords
+    let mic = localMicService?.retireForStop(waitForModel: reason == .systemSleep)
+    let system = localSystemService?.retireForStop(waitForModel: reason == .systemSleep)
+    localMicService = nil
+    localSystemService = nil
+    return Task {
+      defer { if let attempt { Self.pendingLocalStops.remove(attempt) } }
+      var session = bound
+      if session == nil { session = await creating?.value }
+      await previousWrites?.value
+      let micSegments = await mic?.value ?? []
+      let systemSegments = await system?.value ?? []
+      guard owner == RewindDatabase.currentUserId else {
+        if self.captureAttempt?.attemptId == attempt { onCurrent?(nil) }
+        return
+      }
+      let incoming = micSegments + systemSegments
+      var remaining: [TranscriptionService.BackendSegment]
+      if let onCurrent, self.captureAttempt?.attemptId == attempt {
+        if !incoming.isEmpty { self.handleBackendSegments(incoming) }
+        _ = await self.adoptStoppedRecordingSession(
+          sessionAtStop: session, bufferedSegments: buffered + self.takeSegmentsBufferedBeforeSession(), creation: nil)
+        await self.flushTranscriptPersistence()
+        if self.captureAttempt?.attemptId == attempt {
+          // Do not yield between the identity check and clearing the old UI.
+          onCurrent(owner == RewindDatabase.currentUserId ? session : nil)
+          return
+        }
+        // The restart happened during persistence. Only the row transition remains.
+        remaining = []
+      } else {
+        remaining =
+          buffered
+          + self.localStopSegments(
+            incoming.sorted { $0.start < $1.start }, previous: previousSegments,
+            assignments: assignments, playback: playback)
+      }
+      guard let session, let attempt, owner == RewindDatabase.currentUserId else { return }
+      let tail = TranscriptionStorage.LocalStopTail(owner: owner, attempt: attempt, segments: remaining)
+      _ = await Self.finishStoppedSession(
+        id: session, reason: reason, finishedAt: stoppedAt,
+        finish: { id, reason, end in
+          try await TranscriptionStorage.shared.finishSession(
+            id: id, reason: reason, finishedAt: end, localStopTail: tail)
+        })
+    }
+  }
+
   @discardableResult
   func stopCaptureForSleep() async -> Task<Void, Never>? {
     guard isTranscribing else { return nil }
     if sttSession.useLocalSTT {
       recordingGeneration &+= 1
-      let owner = RewindDatabase.currentUserId
-      let attempt = captureAttempt?.attemptId
-      if let attempt { Self.pendingSleepAttempts.insert(attempt) }
-      let stoppedAt = Date()
-      let bound = currentSessionId
-      let creating = sessionCreationTask
-      sessionCreationTask = nil
-      let buffered = takeSegmentsBufferedBeforeSession()
-      let previousWrites = transcriptPersistenceTail
-      let previousSegments = speakerSegments
-      let assignments = liveManualSpeakerPersonMap
-      let playback = FloatingBarVoicePlaybackService.shared.recentlySpokenWords
-      let mic = localMicService?.retireForSleep()
-      let system = localSystemService?.retireForSleep()
-      localMicService = nil
-      localSystemService = nil
+      let drain = drainLocalCapture(reason: .systemSleep, stoppedAt: Date())
       _ = stopAudioCapture()
       clearTranscriptionState(
         finalizationReason: .systemSleep, runFinalizer: false, allowCloudForceProcess: false, finishSession: false)
-      return Task {
-        defer { if let attempt { Self.pendingSleepAttempts.remove(attempt) } }
-        var session = bound
-        if session == nil { session = await creating?.value }
-        await previousWrites?.value
-        let micSegments = await mic?.value ?? []
-        let systemSegments = await system?.value ?? []
-        guard let session, let attempt, owner == RewindDatabase.currentUserId else { return }
-        let incoming = (micSegments + systemSegments).sorted { $0.start < $1.start }
-        let segments = self.localSleepSegments(
-          incoming, previous: previousSegments, assignments: assignments, playback: playback)
-        let tail = TranscriptionStorage.SleepTail(
-          owner: owner, attempt: attempt, segments: buffered + segments)
-        _ = await Self.finishStoppedSession(
-          id: session, reason: .systemSleep, finishedAt: stoppedAt,
-          finish: { id, reason, end in
-            try await TranscriptionStorage.shared.finishSession(
-              id: id, reason: reason, finishedAt: end, sleepTail: tail)
-          })
-      }
+      return drain
     }
 
     let sessionId = currentSessionId

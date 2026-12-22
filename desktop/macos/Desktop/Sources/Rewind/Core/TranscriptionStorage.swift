@@ -73,7 +73,7 @@ actor TranscriptionStorage {
     return record.id!
   }
 
-  struct SleepTail: Sendable {
+  struct LocalStopTail: Sendable {
     let owner: String?
     let attempt: String
     let segments: [TranscriptionService.BackendSegment]
@@ -85,7 +85,7 @@ actor TranscriptionStorage {
     strategy: TranscriptionFinalizationStrategy? = nil,
     reason: TranscriptionFinalizationReason = .userStop,
     finishedAt: Date? = nil,
-    sleepTail: SleepTail? = nil
+    localStopTail: LocalStopTail? = nil
   ) async throws {
     let db = try await ensureInitialized()
 
@@ -99,10 +99,10 @@ actor TranscriptionStorage {
         return false
       }
 
-      if let tail = sleepTail {
+      if let tail = localStopTail {
         // A session ID alone is only unique within one account. Commit the
         // tail and the upload transition together, never reopening a closed row.
-        guard reason == .systemSleep, record.status == .recording,
+        guard reason != .crashRecovery, record.status == .recording,
           !record.deleted, !record.discarded, record.finalizationStrategy == .localSegments,
           record.captureAttemptId == tail.attempt, RewindDatabase.currentUserId == tail.owner
         else { return false }

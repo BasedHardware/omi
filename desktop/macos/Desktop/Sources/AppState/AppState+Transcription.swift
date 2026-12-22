@@ -948,7 +948,6 @@ extension AppState {
     let meetingCaptureEnd = audioRecordingMode == .onlyMeetings ? meetingDetector?.resumeOffAt : nil
     // A short take can stop while its DB row is still being written; the stop
     // adopts that row rather than abandoning the segments buffered for it.
-    let sessionCreation = sessionCreationTask
     // On-device path: await both Parakeet tail flushes before clearing state so the last words persist to the current conversation.
     if sttSession.useLocalSTT {
       // Leave ownership intact until teardown runs. Sleep may take over
@@ -956,48 +955,39 @@ extension AppState {
       let attempt = captureAttempt?.attemptId
       return Task { @MainActor in
         guard self.isTranscribing, self.captureAttempt?.attemptId == attempt else { return }
-        let mic = self.localMicService
-        let sys = self.localSystemService
-        self.localMicService = nil
-        self.localSystemService = nil
-        self.sessionCreationTask = nil
-        settleUnsent(self.stopAudioCapture())
-        await mic?.finish()
-        await sys?.finish()
-        guard self.captureAttempt?.attemptId == attempt else { return }
-        let sessionId = await self.adoptStoppedRecordingSession(
-          sessionAtStop: self.currentSessionId,
-          bufferedSegments: self.takeSegmentsBufferedBeforeSession(),
-          creation: sessionCreation)
-        await self.flushTranscriptPersistence()
-        guard self.captureAttempt?.attemptId == attempt else { return }
-        // Same stop contract as cloud: hold the Live card's slot with the
-        // Saving card until the finalized conversation is loaded as a row.
-        self.isFinalizingCapture = sessionId != nil
-        self.clearTranscriptionState(
-          finalizationReason: finalizationReason,
-          runFinalizer: false,
-          allowCloudForceProcess: false,
-          finishSession: false,
-          finishedAt: meetingCaptureEnd)
-        self.silentMicFallbackInProgress = false
-        // Teardown ends here; callers (settings restart, Siri) await only that.
-        // Finalization and the list reload follow without holding them up.
-        Task { @MainActor in
-          if let sessionId,
-            await Self.finishStoppedSession(id: sessionId, reason: finalizationReason, finishedAt: meetingCaptureEnd)
-          {
-            await ConversationFinalizationService.shared.finalizeSession(
-              id: sessionId,
-              reason: finalizationReason,
-              allowCloudForceProcess: false
-            )
+        let drain = self.drainLocalCapture(reason: finalizationReason, stoppedAt: meetingCaptureEnd ?? Date()) {
+          sessionId in
+          // Same stop contract as cloud: hold the Live card's slot with the
+          // Saving card until the finalized conversation is loaded as a row.
+          self.isFinalizingCapture = sessionId != nil
+          self.clearTranscriptionState(
+            finalizationReason: finalizationReason,
+            runFinalizer: false,
+            allowCloudForceProcess: false,
+            finishSession: false,
+            finishedAt: meetingCaptureEnd)
+          self.silentMicFallbackInProgress = false
+          // Teardown ends here; callers (settings restart, Siri) await only that.
+          // Finalization and the list reload follow without holding them up.
+          Task { @MainActor in
+            if let sessionId,
+              await Self.finishStoppedSession(id: sessionId, reason: finalizationReason, finishedAt: meetingCaptureEnd)
+            {
+              await ConversationFinalizationService.shared.finalizeSession(
+                id: sessionId,
+                reason: finalizationReason,
+                allowCloudForceProcess: false
+              )
+            }
+            await self.loadConversations()
           }
-          await self.loadConversations()
         }
+        settleUnsent(self.stopAudioCapture())
+        await drain.value
       }
     }
     // Capture session metadata BEFORE clearing state (clearTranscriptionState sets sessionId to nil).
+    let sessionCreation = sessionCreationTask
     sessionCreationTask = nil
     let capturedSessionId = currentSessionId
     let capturedBackendId = currentBackendConversationId ?? pendingBackendConversationId

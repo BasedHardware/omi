@@ -290,9 +290,9 @@ extension AppState {
     )
   }
 
-  /// Apply the sleeping session's playback, speaker and dedup rules without
-  /// running live commands or mutating the transcript of a newly awake Mac.
-  func localSleepSegments(
+  /// Apply the stopped session's playback, speaker and dedup rules without
+  /// running live commands or mutating the transcript of a new recording.
+  func localStopSegments(
     _ segments: [TranscriptionService.BackendSegment], previous: [SpeakerSegment],
     assignments: [Int: String], playback: [String]
   ) -> [TranscriptionService.BackendSegment] {
