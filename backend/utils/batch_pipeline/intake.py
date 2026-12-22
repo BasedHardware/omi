@@ -856,7 +856,7 @@ async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligi
         target = await run_blocking(
             db_executor, store.run, lambda tx: tx.get('conversations', f'{uid}/{conversation_id}')
         )
-    if target.get('record_lane_owner') or previous.get('record_content_id'):
+    if go_session_intake.replays_through_record(target, previous):
         return await replay(pin, target)
     return None
 
@@ -936,8 +936,16 @@ async def accept_upload(
                 replay_pin=pin,
             )
             if isinstance(response, JSONResponse):
+                if target.get('record_lane_owner') != 'batch_live_v1':
+                    go_session_intake.count_target_refusal(target_cause(target))
                 return response
-        return go_session_intake.record_refusal(target.get('record_lane_owner'), 'go_record_target')
+        go_session_intake.count_record_refusal(target.get('record_lane_owner'))
+        return go_session_intake.target_refusal(target_cause(target))
+
+    def target_cause(target):
+        return go_session_intake.record_target_cause(
+            target, source, client_device_id, should_lock, intake_context, replay_eligible, byok_enabled
+        )
 
     try:
         # A journal store is fenced per claim. Never cache it in the namespace-wide shadow store.
@@ -1070,6 +1078,18 @@ async def accept_upload(
             lane,
             mode,
         )
+        record_owner, sync_wal = go_session_intake.moved_owner_route(
+            (record_owner, sync_wal),
+            pin,
+            target,
+            source,
+            client_device_id,
+            should_lock,
+            intake_context,
+            replay_eligible and not previous,
+            byok_enabled,
+            mode,
+        )
 
         async def enroll_owner(pin):
             if routed and go_backfill.supports_target(conversation_id, target):
@@ -1126,6 +1146,7 @@ async def accept_upload(
                 store=store,
                 vendor_table=vendor_table,
                 record_owned=bool(record_owner),
+                record_cause=target_cause(target) if record_owner else None,
                 wal_target=sync_wal,
                 unsupported=bool(repair_job_id or _coalescing_group is not None),
                 user=user,

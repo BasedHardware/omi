@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from config.batch_pipeline_language import batch_admission_language
+from config.go_batch import sync_target_parity_enabled
 from config.record_audio import require_record_audio_barrier
 from utils.batch_pipeline import go_session
 from utils.batch_pipeline.capture_decode import decode_units
@@ -48,6 +49,50 @@ def sync_target(target, user, source, device, context):
             )
         )
     )
+
+
+SYNC_TARGET_REFUSALS = (
+    'gone',
+    'discarded',
+    'privacy',
+    'custody',
+    'custom_stt',
+    'desktop',
+    'end_checkpoint',
+    'clock',
+    'source',
+    'device',
+    'session',
+    'lock',
+)
+
+
+def sync_target_refusal(target, source, device, locked, context) -> str | None:
+    """Why a moved owner's upload may not join its ``batch_sync_v1`` conversation, or None when it may.
+
+    The marker only records who served an earlier upload; Go already takes the same conversation
+    unmarked. So lane, language and progress flags are not asked. What stays is the proof that this
+    audio belongs here: source, device, session, lock state and a start time (``overlaps_target``
+    then checks each unit), and the targets that need another writer or must not receive audio.
+    """
+    session = context.get('recording_session_id')
+    checks = (
+        not target or target.get('deleted') or target.get('sync_merged_into'),
+        target.get('discarded'),
+        target.get('private_cloud_sync_enabled') is False,
+        target.get('record_wal_handoff_present'),
+        target.get('uses_custom_stt'),
+        source == 'desktop',
+        context.get('end_id'),
+        context.get('capture_clock_policy')
+        or context.get('capture_source_conversation_id')
+        or not isinstance(target.get('started_at'), datetime),
+        target.get('source') != source,
+        not device or target.get('client_device_id') != device,
+        session and (target.get('external_data') or {}).get('recording_session_id') != session,
+        bool(target.get('is_locked')) != bool(locked),
+    )
+    return next((cause for cause, refused in zip(SYNC_TARGET_REFUSALS, checks, strict=True) if refused), None)
 
 
 def overlaps_target(target, unit, capture):
@@ -156,7 +201,9 @@ def still_owned(store, uid, cid, content_id, pin, generation, target):
             not requires_python_byok(user)
             and user.get('private_cloud_sync_enabled', True)
             and snapshots['conversations'][cid] == target
-            and batch_admission_language(user, target) == (target.get('language'), None)
+            and (
+                sync_target_parity_enabled() or batch_admission_language(user, target) == (target.get('language'), None)
+            )
         )
 
     return store.run_read_only(read)

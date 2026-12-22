@@ -309,7 +309,7 @@ def check_record_route(root, errors):
     for service, config in services.items():
         env = config.get("env", {})
         settlement = str(env.get("GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED", {}).get("value", "")).lower()
-        if str(env.get("GO_BATCH_RECORD_WAL_ROUTE", {}).get("value", "")).strip().lower() == "on" and (
+        if str(env.get("GO_BATCH_RECORD_WAL_ROUTE", {}).get("value", "")).strip().lower() in {"on", "narrow"} and (
             settlement not in {"1", "true", "on"}
         ):
             errors.append(f"{overlay}: {service} must enable GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED "
