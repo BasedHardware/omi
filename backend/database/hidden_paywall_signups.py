@@ -11,7 +11,7 @@ _CLAIM_TTL_SECONDS = 60 * 60 * 48  # outlives the 24h new-account window
 def get_signup_at(uid: str, *, firestore_client: Any = None) -> Any:
     """When the account was first seen from an app (``signup_platform_at``); None when not stamped yet."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    snapshot = client.collection('users').document(uid).get(field_paths=['signup_platform_at'])
+    snapshot = client.collection('users').document(uid).get(field_paths=['signup_platform_at'], timeout=5)
     return (snapshot.to_dict() or {}).get('signup_platform_at') if snapshot.exists else None
 
 

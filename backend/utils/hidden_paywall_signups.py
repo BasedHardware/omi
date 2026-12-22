@@ -13,6 +13,7 @@ from prometheus_client import Counter
 
 from database.app_review_config import version_is_hidden
 from database.hidden_paywall_signups import claim_hidden_paywall_signup, get_signup_at
+from utils.executors import db_executor, run_blocking, start_background_task
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,13 @@ for _platform in _PLATFORMS:
 
 def _now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def start_hidden_signup_check(uid: str, platform: Optional[str], app_version: Optional[str]) -> None:
+    """Check in a detached task, outside the read budget, so a slow read can never delay or fail it."""
+    start_background_task(
+        run_blocking(db_executor, record_hidden_signup, uid, platform, app_version), name='hidden_paywall_signup'
+    )
 
 
 def record_hidden_signup(uid: str, platform: Optional[str], app_version: Optional[str]) -> None:

@@ -163,7 +163,7 @@ from database import (
 )
 from database.speaker_evidence_verification import observe_sweep
 from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
-from utils.hidden_paywall_signups import record_hidden_signup
+from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
 from utils.llm.followup import followup_question_prompt
@@ -1306,6 +1306,8 @@ async def get_user_subscription_endpoint(
     response, already_read = await run_billing_read(
         budget, lambda: _get_user_subscription(request, uid, x_app_platform, x_app_version, x_app_build)
     )
+    if not response.show_subscription_ui:
+        start_hidden_signup_check(uid, x_app_platform, x_app_version)
     response.cloud_screen_vectors = await run_billing_read(
         budget,
         lambda: _subscription_screen_vectors(uid, already_read),
@@ -1715,8 +1717,6 @@ async def _user_subscription_response(
             )
 
     show_subscription_ui = not await read_billing_db(should_hide_subscription_ui, uid, x_app_platform, x_app_version)
-    if not show_subscription_ui:
-        await read_billing_db(record_hidden_signup, uid, x_app_platform, x_app_version)
     # Read from the true plan, before the client remap below.
     trial_eligible = subscription.plan == PlanType.basic and await read_billing_db(_never_subscribed, uid)
 

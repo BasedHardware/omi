@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "path": "utils/hidden_paywall_signups.py",
+      "function": "start_hidden_signup_check",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Hidden-paywall alert (2026-12-22): counts a new account whose released app version hides the paywall. Detached so a slow read cannot delay or fail GET /v1/users/me/subscription. Losing it at SIGKILL misses at most one telemetry count per account"
+    },
+    {
       "path": "utils/ai_profile_refresh.py",
       "function": "schedule_refresh",
       "kind": "submit_with_context",
