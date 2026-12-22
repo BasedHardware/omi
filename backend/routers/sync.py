@@ -642,7 +642,7 @@ def get_audio_signed_urls_endpoint(
         uid, conversation_id, conversation.get('audio_files', []), conversation=conversation
     )
     try:
-        ids = record_wal_handoff.original_ids(conversation)
+        ids = record_wal_handoff.published_ids(conversation)
     except record_wal_handoff.HandoffConflict:
         return result
     if ids:
@@ -714,7 +714,7 @@ def download_audio_file_endpoint(
     # An archived phone file is separate from the live playback timeline.
     if audio_file_id.startswith(record_wal_handoff.JOB_PREFIX):
         try:
-            if audio_file_id in record_wal_handoff.original_ids(conversation):
+            if audio_file_id in record_wal_handoff.published_ids(conversation):
                 store = FirestoreStore(f'batch_pipeline_{sync_stage.current_stage()}')
                 pcm = record_wal_handoff.read_original_audio(
                     store.client, store.namespace, uid, conversation_id, audio_file_id

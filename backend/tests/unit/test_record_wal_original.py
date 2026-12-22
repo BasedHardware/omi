@@ -514,3 +514,122 @@ def test_original_playback_refusals(chunks, world, client, monkeypatch, original
     assert response.status_code == expected
     assert len(reads) == int(change in ('corrupt', 'during_get', 'during_delete', 'during_quarantine'))
     assert world.bucket.attempts == 1
+
+
+@pytest.mark.parametrize('side', ['first', 'target'])
+@pytest.mark.parametrize('field', ['deleted_spans', 'pre_pairing_quarantined'])
+def test_partial_deletion_or_quarantine_blocks_acceptance_and_readback(
+    chunks, world, original_audio, client, monkeypatch, field, side
+):
+    from tests.unit.test_record_wal_rollover import FIRST
+
+    row = chunks.rows[FIRST if side == 'first' else ROW_PATH]
+    value = [{'start': 1, 'end': 2}] if field == 'deleted_spans' else True
+    row[field] = value
+    assert chunks.post(headers=chunks.signed).status_code == 409
+    assert world.bucket.attempts == 0
+    row.pop(field)
+    job = chunks.post(headers=chunks.signed).json()['job_id']
+    download = Blob.download_as_bytes
+
+    def revoke(self, **opts):
+        row[field] = value
+        return download(self, **opts)
+
+    monkeypatch.setattr(Blob, 'download_as_bytes', revoke)
+    assert client.get(original_audio(job)).status_code == 404
+    row.pop(field)
+    with pytest.raises(receipts.HandoffConflict):
+        receipts.read_status(world.client, NS, UID, job, poll=True)
+    assert chunks.post(headers=chunks.signed).status_code == 409
+    assert world.bucket.attempts == 1
+
+
+@pytest.fixture
+def visible_card(chunks, world, original_audio, monkeypatch):
+    from routers import sync
+
+    cid = 'visible-card'
+    chunks.rows[ROW_PATH].update(recording=True, claims=[dict(conversation_id=cid)])
+    card = dict(
+        id=cid, v3_derived=True, status='completed', v3_recording_ids=[CID], recording_pieces=[dict(recording_id=CID)]
+    )
+    chunks.rows[('users', UID, 'conversations', cid)] = card
+    monkeypatch.setattr(
+        sync.conversations_db,
+        'get_conversation',
+        lambda uid, key, **kw: deepcopy(chunks.rows.get(('users', uid, 'conversations', key))),
+    )
+    monkeypatch.setattr(sync.sync_playback, 'close_fast_path_enabled', lambda: False)
+    monkeypatch.setattr(sync.sync_playback, 'get_conversation_playback_unavailable_fingerprint', lambda *_: None)
+    monkeypatch.setattr(sync.sync_playback, 'enqueue_conversation_artifact_build', lambda *a, **kw: None)
+    return card
+
+
+@pytest.mark.parametrize(
+    'change', ['no_claim', 'split', 'hidden', 'quarantine', 'deleted', 'partial', 'different', 'piece', 'purge']
+)
+def test_original_requires_a_visible_reciprocal_claim(chunks, world, visible_card, change):
+    card = visible_card
+    if change == 'no_claim':
+        chunks.rows[ROW_PATH].pop('claims')
+    elif change == 'split':
+        chunks.rows[ROW_PATH]['claims'].append(dict(conversation_id='other-card'))
+    elif change == 'different':
+        card['v3_recording_ids'] = ['other']
+    elif change == 'piece':
+        card['recording_pieces'] = []
+    else:
+        card[
+            dict(
+                hidden='home_hidden',
+                quarantine='pre_pairing_quarantined',
+                deleted='deleted',
+                partial='deleted_spans',
+                purge='v3_audio_purge_pending',
+            )[change]
+        ] = True
+    assert chunks.post(headers=chunks.signed).status_code in (409, 503)
+    assert world.bucket.attempts == 0
+
+
+def test_separate_playback_uses_visible_card_and_rechecks_claim(
+    chunks, world, client, visible_card, original_audio, monkeypatch
+):
+    card = visible_card
+    result = chunks.post(headers=chunks.signed)
+    assert result.status_code == 202, result.text
+    job = result.json()['job_id']
+    assert receipts.read_status(world.client, NS, UID, job, poll=True)['status'] == 'completed'
+    prefix = f"/v1/sync/audio/{card['id']}/"
+    assert client.get(prefix + 'urls').json()['original_file_ids'] == [job]
+    assert client.get(original_audio(job)).status_code == 404
+    assert client.get(prefix + job).content.startswith(b'RIFF')
+    assert chunks.post(headers=chunks.signed).json() == result.json()
+    download = Blob.download_as_bytes
+
+    def disappear(self, **opts):
+        card['home_hidden'] = True
+        return download(self, **opts)
+
+    monkeypatch.setattr(Blob, 'download_as_bytes', disappear)
+    assert client.get(prefix + job).status_code == 404
+    assert not client.get(prefix + 'urls').json()['original_file_ids']
+    with pytest.raises(receipts.HandoffConflict):
+        receipts.read_status(world.client, NS, UID, job, poll=True)
+
+
+def test_concurrent_publish_preserves_real_authority_snapshot(chunks, world, monkeypatch):
+    archive = original.Original.archive
+    won = []
+
+    def interleave(self, store, row, raw):
+        if not won:
+            won.append(archive(self, store, row, raw))
+        return archive(self, store, row, raw)
+
+    monkeypatch.setattr(original.Original, 'archive', interleave)
+    result = chunks.post(headers=chunks.signed)
+    assert result.status_code == 202, result.text
+    assert result.json()['job_id'] == won[0]['job_id']
+    assert world.bucket.attempts == 1

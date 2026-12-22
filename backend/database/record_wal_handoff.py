@@ -20,6 +20,7 @@ from config.record_wal_duplicate import (
     MERGE_TARGET_FIELD,
     ORIGINAL_FIELD,
     ORIGINAL_IDS_FIELD,
+    PROJECTED_ORIGINAL_IDS_FIELD,
     RETAINED_DONORS_FIELD,
     SETTLED_FIELD,
 )
@@ -581,6 +582,86 @@ def accepted_bundle(view, uid, cid, files, generation, revision, source, device)
     return status(bundle)
 
 
+def original_blocked(row):
+    # Deleted intervals may remain on a recording whose other claims still need audio.
+    return (
+        is_pre_pairing_quarantined(row)
+        or row.get('status') == 'failed'
+        or any(
+            row.get(k)
+            for k in (
+                'deleted',
+                'deleted_spans',
+                'v3_backfill_deleted_copies',
+                'is_locked',
+                'discarded',
+                'v3_audio_purge_pending',
+                'record_audio_removal_pending',
+                'v3_claims_transferred_to',
+                'sync_merged_into',
+                'dream_duplicate_of',
+            )
+        )
+    )
+
+
+def original_card(client, tx, uid, cid, row, generation):
+    """Return the unique reciprocal, visible V3 claimant, or None for an ordinary row."""
+    if original_blocked(row):
+        raise HandoffConflict('original unavailable')
+    if not row.get('recording'):
+        if row.get('home_hidden') or row.get('v3_derived') or row.get('claims'):
+            raise HandoffConflict('unsupported original target')
+        return None
+    claims = row.get('claims')
+    if not isinstance(claims, list) or not claims or not all(isinstance(c, dict) for c in claims):
+        raise HandoffConflict('no visible claim')
+    card_id = claims[0].get('conversation_id')
+    if (
+        not isinstance(card_id, str)
+        or not card_id
+        or card_id == cid
+        or '/' in card_id
+        or any(c.get('conversation_id') != card_id for c in claims)
+    ):
+        raise HandoffConflict('ambiguous original claim')
+    from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+
+    snapshots = {}
+    read_batch_owner_snapshot(
+        client,
+        tx,
+        uid,
+        conversation_ids=(card_id,),
+        expected_generation=generation,
+        snapshots=snapshots,
+        read_budget=ArtifactReadBudget(time.monotonic() + 3, 0, 0),
+    )
+    card = snapshots['conversations'].get(card_id) or {}
+    if (
+        original_blocked(card)
+        or card.get('id') != card_id
+        or card.get('recording')
+        or card.get('home_hidden')
+        or card.get('v3_derived') is not True
+        or card.get('status') != 'completed'
+        or cid not in (card.get('v3_recording_ids') or [])
+        or not any(piece.get('recording_id') == cid for piece in card.get('recording_pieces') or [])
+    ):
+        raise HandoffConflict('visible original binding unavailable')
+    return card
+
+
+def published_ids(row):
+    if original_blocked(row) or row.get('recording') or row.get('home_hidden'):
+        return []
+    if row.get('v3_derived'):
+        return original_ids(
+            {ORIGINAL_FIELD: MAX_ORIGINALS, ORIGINAL_IDS_FIELD: row.get(PROJECTED_ORIGINAL_IDS_FIELD, [])}
+        )
+    return original_ids(row)
+
+
 def original_ids(row):
     """Only list accepted handles. The count also covers in-flight reservations."""
     ids = row.get(ORIGINAL_IDS_FIELD, [])
@@ -614,7 +695,7 @@ def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid):
         if receipt.get('owner_id') != uid or receipt.get('state') != 'accepted':
             return None
         if playback_cid is not None and (
-            receipt.get('conversation_id') != playback_cid or receipt.get('schema') != ORIGINAL_ONLY
+            receipt.get('original_card_id') != playback_cid or receipt.get('schema') != ORIGINAL_ONLY
         ):
             return None
         if receipt.get('version') != VERSION:
@@ -638,14 +719,11 @@ def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid):
                 _, protection, row = check_owner_authority(
                     client, tx, uid, cid, receipt['source'], receipt['client_device_id'], receipt['privacy_generation']
                 )
-                if (
-                    protection != receipt['data_protection_level']
-                    or row.get('is_locked')
-                    or is_pre_pairing_quarantined(row)
-                    or row.get('v3_audio_purge_pending')
-                    or row.get('record_audio_removal_pending')
-                ):
+                if protection != receipt['data_protection_level'] or original_blocked(row):
                     raise HandoffConflict('original no longer available')
+            card = original_card(client, tx, uid, receipt['conversation_id'], row, receipt['privacy_generation'])
+            if receipt.get('original_card_id') != (card or row).get('id') or job_id not in published_ids(card or row):
+                raise HandoffConflict('original no longer discoverable')
             binding = row.get('external_data') or {}
             if (
                 job_id not in original_ids(row)

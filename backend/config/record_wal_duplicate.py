@@ -54,6 +54,7 @@ def mode(uid: str, now: float, *, positioned=False) -> tuple[str, int | None]:
 # These persisted fields remain authoritative when admission is disabled.
 ORIGINAL_FIELD = 'record_wal_original_v1'
 ORIGINAL_IDS_FIELD = 'record_wal_original_ids_v1'
+PROJECTED_ORIGINAL_IDS_FIELD = 'record_wal_projected_original_ids_v1'
 # Keep the conversation document bounded. Never evict a previously accepted original.
 MAX_ORIGINALS = 128
 SETTLED_FIELD = 'wal_duplicate_settled_v1'

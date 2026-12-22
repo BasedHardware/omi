@@ -60,3 +60,11 @@ The response is private and uncached. The player releases its local URL on
 switch or unmount. The file stays separate from live playback, transcript
 timings and billing. Previously shipped mobile clients ignore the extra
 field. Clearing the writer key retains access to verified copies.
+
+A hidden V3 recording must have exactly one distinct claimant, a completed
+visible card with a matching recording ID and piece. The same transaction
+publishes its handle on that card. The hidden source cannot serve playback.
+Missing, split or inconsistent links refuse admission. Removal of the link
+or its card invalidates later polling and downloads. Quarantine or partial
+deletion on either recording blocks the entire original because a deleted
+time interval cannot safely be mapped to the original packet bytes.
