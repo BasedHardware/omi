@@ -318,6 +318,9 @@ func (s *Store) batchDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.Rea
 	if err != nil {
 		return nil, err
 	}
+	if selected, ok := item["conversation"].(mcpDoc); ok {
+		selected["transcript_truncated"] = item["truncated"]
+	}
 	item["id"], item["truncated_fields"] = q.ID, []string{}
 	return item, nil
 }

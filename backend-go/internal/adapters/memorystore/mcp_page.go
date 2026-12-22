@@ -169,6 +169,12 @@ func (page *memoryPage) collect(tx docstore.TenantReadTx, uid string, q mcpoauth
 		}
 		page.scanned++
 		if page.scanned > skip && mcpMatches(q, item, r.raw) {
+			if q.HostedMemory {
+				enrichMemory(item, r, q)
+				if q.ExcludeBackfill && item["is_backfill"] == true {
+					continue
+				}
+			}
 			page.rows = append(page.rows, item)
 		}
 	}
@@ -177,6 +183,13 @@ func (page *memoryPage) collect(tx docstore.TenantReadTx, uid string, q mcpoauth
 
 func (c MCPCursors) present(uid string, page memoryPage, q mcpoauth.ReadQuery, pos memoryResume) (productRow, error) {
 	rows := page.rows
+	if q.Fields != nil {
+		// Keep the original page intact for natural cursor timestamps.
+		rows = slices.Clone(rows)
+		for i, row := range rows {
+			rows[i] = mcpoauth.Project(row, q.Fields, "id")
+		}
+	}
 	start := min(pos.Offset, len(rows))
 	stop := start
 	for left := 52000; stop < len(rows) && stop-start < q.Limit; stop++ {
@@ -195,6 +208,12 @@ func (c MCPCursors) present(uid string, page memoryPage, q mcpoauth.ReadQuery, p
 	more := stop < len(rows)
 	older := page.older && page.scanned < 5000
 	out := productRow{"memories": rows[start:stop], "returned_count": stop - start, "has_more": more || older, "offset": pos.Offset, "limit": q.Limit, "more_in_window": more, "more_in_window_known": true, "sort": q.Sort, "scanned_count": max(0, page.scanned-pos.Window), "matched_count": len(rows), "source_window_start": pos.Window, "source_window_limit": pos.Size, "scan_truncated": older, "include_activity": q.Activity, "include_sensitive": q.Sensitive, "coverage": "Bounded newest-updated source window. Follow next_cursor for older records."}
+	if q.HostedMemory {
+		out["effective_limit"] = q.Limit
+		if more && stop-start < q.Limit {
+			out["truncated_by"] = "response_size"
+		}
+	}
 	if !more && !older {
 		return out, nil
 	}

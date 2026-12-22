@@ -28,6 +28,10 @@ func keyScopes(d Doc) []string {
 		}
 	}
 	slices.Sort(defaults)
+	if d["explicit_scopes"] == true && validScopes(d["scopes"]) {
+		created, _ := d["created_at"].(time.Time)
+		return rules.UpgradeLegacyReadScopes(defaults, created)
+	}
 	return defaults
 }
 

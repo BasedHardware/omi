@@ -275,6 +275,9 @@ func scanItems[P any](readPage func(P, docstore.GroupScan) ([]docstore.ScanRow, 
 			fields := rules.Fields(row.Fields)
 			if !scan.raw {
 				fields = rules.Normalize(fields)
+				if scan.hosted {
+					fields["owner"] = row.Fields["owner"]
+				}
 			}
 			rows = append(rows, rules.Row{ID: documentID(row.Path), Fields: fields})
 		}

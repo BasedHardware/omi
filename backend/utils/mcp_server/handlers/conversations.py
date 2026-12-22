@@ -946,6 +946,7 @@ def get_conversations_by_ids(
             ),
             'truncated_fields': [],
         }
+        item["conversation"]["transcript_truncated"] = item["truncated"]
         return localize_timestamps(item, zone) if zone is not None else item
 
     def envelope(items: List[Dict[str, Any]]) -> Dict[str, Any]:
