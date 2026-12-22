@@ -26,6 +26,14 @@ From `backend/`, run `python tests/promql/wake_coalesce_finish.py --print-querie
 inline PromQL expressions. Omit the option to replay synthetic fixtures with promtool on PATH.
 These queries leave the deployed rules and controller unchanged.
 
+Initializing a counter at request entry does not guarantee GMP scraped its zero. A first
+lock can precede the first 120-second scrape. In that case `increase()` misses the event.
+Both queries check each contributing series separately, including revision and instance.
+A series without an observed zero in the preceding 27 hours or with a reset in the three-hour
+window invalidates the affected result, even when other instances have valid samples.
+The 27 hours cover a three-hour window plus a day of replay. If the zero ages out, hold
+the result or extend the baseline lookback to include a verified zero for that series.
+
 1. Read eligible, delayed and unmeasured event counts separately for each cohort and class.
    A single late backoff remains visible even without a control sample. Prometheus extrapolates
    increases between scrapes, so displayed counts can be fractional.

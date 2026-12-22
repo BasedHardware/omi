@@ -28,8 +28,24 @@ def mean(cohort):
 )"""
 
 
-COUNTS = f'sum by (c1_cohort, delivery_class, event) (increase({EVENTS}{{{SCOPE}}}[3h]))'
-DELTA = f"{mean('on')}\n-\n{mean('passes')}"
+def unverified(metric):
+    # Match every raw series (including revision and instance) before grouping.
+    # Keep a zero scraped before the first 3h window throughout a 24h replay.
+    series = f'{metric}{{{SCOPE}}}'
+    return f"""(
+  (present_over_time({series}[3h]) unless (min_over_time({series}[27h]) == 0))
+  or (resets({series}[3h]) > 0)
+)"""
+
+
+# Suppress the entire affected result. Filtering out just the new instance
+# would let an older peer supply an apparently clean comparison.
+COUNTS = f"""sum by (c1_cohort, delivery_class, event) (increase({EVENTS}{{{SCOPE}}}[3h]))
+unless on (c1_cohort, delivery_class) {unverified(EVENTS)}"""
+DELTA = f"""{mean('on')}
+-
+{mean('passes')}
+unless on (delivery_class) ({unverified(EVENTS)} or {unverified(SECONDS)})"""
 
 
 def fixture(kind, *, delay=0, baseline=0, missing=None, idle=False, invalid=False):
@@ -67,9 +83,46 @@ def fixture(kind, *, delay=0, baseline=0, missing=None, idle=False, invalid=Fals
     }
 
 
+def first_scrape_fixture(kind, cohort):
+    # A healthy peer must not hide a new revision's missed first lock. The first
+    # scrape already includes 17.25 s of delay, then only eligible increments.
+    test = fixture(kind)
+    test['interval'] = '2m'
+    counts, delta = test['promql_expr_test']
+    counts['exp_samples'] = [s for s in counts['exp_samples'] if f'c1_cohort="{cohort}"' not in s['labels']]
+    delta['exp_samples'] = []
+    for series in list(test['input_series']):
+        series['values'] = '0x44 1x45' if 'event="eligible"' in series['series'] else '0x90'
+        if f'c1_cohort="{cohort}"' not in series['series']:
+            continue
+        name = series['series'][:-1] + ',revision="new"}'
+        values = '_x87 1 2 2' if 'event="eligible"' in name else '_x87 1 1 1'
+        if 'event="unmeasured"' in name:
+            values = '_x87 0 0 0'
+        if SECONDS in name:
+            values = '_x87 17.25 17.25 17.25'
+        test['input_series'].append({'series': name, 'values': values})
+    return test
+
+
+def warm_series_fixture(kind):
+    # A previously scraped zero remains evidence after it leaves the 3h window.
+    test = fixture(kind, delay=17.25)
+    for series in test['input_series']:
+        if 'event="unmeasured"' in series['series']:
+            series['values'] = '0x5'
+        else:
+            series['values'] = '0 1 ' + ' '.join(str(float(v) + 1) for v in series['values'].split())
+    for query in test['promql_expr_test']:
+        query['eval_time'] = '5h'
+    return test
+
+
 def replay(promtool):
     tests = []
     for kind in ('settle', 'backoff'):
+        tests.append(warm_series_fixture(kind))
+        tests.extend(first_scrape_fixture(kind, cohort) for cohort in ('on', 'passes'))
         tests.extend([fixture(kind), fixture(kind, delay=17.25), fixture(kind, delay=2, baseline=2)])
         tests.extend([fixture(kind, idle=True), fixture(kind, invalid=True)])
         # Even without control traffic a single late finish must remain visible in COUNTS.
