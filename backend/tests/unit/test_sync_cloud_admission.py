@@ -91,3 +91,24 @@ def test_batch_handoff_preserves_lock_and_lookup_policy(client, monkeypatch, gat
     assert accept.await_args.kwargs['should_lock'] is lock
     assert wrapper.call_count == int(gate != 'true' and not single)
     assert resolve.call_count == int(gate == 'true' or single or not first)
+
+
+def test_enrolled_free_user_with_failed_receipt_is_refused_not_replayed(client, monkeypatch):
+    """The gate runs before the receipt lookup, so a FAILED earlier receipt never reaches an enrolled
+    free user; the phone gets kept_on_device and stops looping on the old failure."""
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    monkeypatch.setattr(
+        sync,
+        'resolve_transcription_allowance',
+        Mock(return_value=TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted')),
+    )
+    ledger = Mock(return_value={'status': 'failed', 'engine': 'go'})
+    monkeypatch.setattr(sync.legacy_dark, 'read_ledger_row', ledger)
+    monkeypatch.setattr(sync, '_retrieve_file_paths_v2', Mock())
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Phone-First': '1'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202 and response.json()['status'] == 'kept_on_device'
+    ledger.assert_not_called()

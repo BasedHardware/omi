@@ -25,6 +25,24 @@ def record_cloud_admission_shadow(reason: str) -> None:
         logger.warning('event=cloud_admission_shadow outcome=metric_unavailable')
 
 
+CLOUD_ADMISSION_REFUSALS = Counter(
+    'omi_cloud_admission_enrolled_refusals_total',
+    'Refusals of users enrolled in cloud admission, by reason and the answer they received',
+    ['reason', 'answer'],
+)
+_REFUSAL_ANSWERS = frozenset({'kept_on_device', '429', 'listen_refused'})
+
+
+def record_cloud_admission_refusal(reason: str, answer: str) -> None:
+    try:
+        CLOUD_ADMISSION_REFUSALS.labels(
+            reason=reason_label(ReasonFamily.CLOUD_ADMISSION, reason, CloudAdmissionReason),
+            answer=answer if answer in _REFUSAL_ANSWERS else 'unknown',
+        ).inc()
+    except Exception:
+        logger.warning('event=cloud_admission_refusal outcome=metric_unavailable')
+
+
 AUDIO_SECONDS = Counter(
     'omi_stt_cap_provider_audio_seconds',
     'Provider-accepted or cap-suppressed audio; never the legacy monthly usage counter',

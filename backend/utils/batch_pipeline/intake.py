@@ -585,7 +585,7 @@ async def _probe_upload_allowance(
 ) -> allowance_hold.IntakeRefusal | None:
     """Recognize the funded gate's monthly refusal using a verified usage total."""
     if not (
-        not cloud_admission_enabled()
+        not cloud_admission_enabled(uid)
         and policy.stt_route == 'parakeet'
         and policy.provider_reason != 'byok'
         and lane in {'fresh', 'backfill'}

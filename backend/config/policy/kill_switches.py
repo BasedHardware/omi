@@ -130,8 +130,35 @@ def _log_switch(env, policy_id: str, name: str, enabled: bool) -> None:
             logger.info(message + ' changed=%s', policy_id, name, enabled, 'false' if previous is None else 'true')
 
 
-def cloud_admission_enabled() -> bool:
-    return kill_switch('CLOUD_ADMISSION_GATE_ENABLED', log=False)
+CLOUD_ADMISSION_ROLLOUT_KEY = 'cloud_admission_gate'
+
+
+def cloud_admission_enabled(uid: str) -> bool:
+    """Whether cloud admission is enforced for ``uid``: one answer for every service and caller.
+
+    The ``CLOUD_ADMISSION_GATE_ENABLED`` env switch is the master (false: off for everyone). When it is
+    true, the live ``cloud_admission_gate`` rule in the Omi flag store decides per user: its allow list,
+    or its rollout percentage by the store's stable uid hash. No rule, an inactive rule, a deny-listed
+    uid, an empty uid or a store that never loaded is off, which is today's monthly-allowance behaviour.
+    """
+    if not kill_switch('CLOUD_ADMISSION_GATE_ENABLED', log=False):
+        return False
+    return _cloud_admission_enrolled(uid)
+
+
+def _cloud_admission_enrolled(uid: str) -> bool:
+    if not uid or not isinstance(uid, str):
+        return False
+    try:
+        from dataclasses import replace
+
+        from utils import omi_flags
+
+        rule = omi_flags.snapshot().rules.get(CLOUD_ADMISSION_ROLLOUT_KEY)
+        # A server read carries no platform, so the rule's platform limit is ignored.
+        return bool(rule and omi_flags.evaluate(replace(rule, platforms=()), uid).enabled)
+    except Exception:
+        return False
 
 
 def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool = True) -> bool:
@@ -224,3 +251,7 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
     if log:
         _log_switch(env, policy_id, name, enabled)
     return enabled
+
+
+# Stable handle for tests that replace the module attribute with a fixed answer.
+_cloud_admission_enrolled_real = _cloud_admission_enrolled

@@ -1592,7 +1592,7 @@ def resolve_transcription_allowance(
     """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission."""
     now = time.time()
     limit = remaining = None
-    enforce = cloud_admission_enabled()
+    enforce = cloud_admission_enabled(uid)
     snapshots = []
     try:
         if is_marketplace_reviewer(uid):

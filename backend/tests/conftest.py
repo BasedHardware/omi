@@ -54,6 +54,15 @@ def luna_model() -> str:
     return LUNA_MODEL
 
 
+@pytest.fixture(autouse=True)
+def _cloud_admission_enrolls_everyone_by_default(monkeypatch):
+    """Tests that set CLOUD_ADMISSION_GATE_ENABLED=true exercise enforcement for their user; the
+    per-user rollout is covered by tests/unit/test_cloud_admission_rollout.py, which undoes this."""
+    from config.policy import kill_switches
+
+    monkeypatch.setattr(kill_switches, '_cloud_admission_enrolled', lambda uid: True)
+
+
 _network_guard = None
 _redis_guard = None
 _test_file_durations = defaultdict(float)

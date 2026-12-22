@@ -194,6 +194,7 @@ from utils.product_metrics import record_product_event, sanitize_app_build
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.client_device import resolve_client_device, resolve_client_device_from_request
 from config.policy.kill_switches import cloud_admission_enabled
+from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal
 from config.firestore_read_levers import lever_enabled
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
@@ -1087,7 +1088,7 @@ async def sync_local_files_v2(
             cloud_trace_context=x_cloud_trace_context if isinstance(x_cloud_trace_context, str) else None,
         )
 
-    if cloud_admission_enabled():
+    if cloud_admission_enabled(uid):
         should_lock = False
         allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
         if not allowance.managed:
@@ -1097,9 +1098,11 @@ async def sync_local_files_v2(
                     status_code=503, headers={'Retry-After': '60'}, content={'code': 'allowance_unavailable'}
                 )
             if (x_omi_phone_first or '').strip() == '1':
+                record_cloud_admission_refusal(allowance.reason, 'kept_on_device')
                 return JSONResponse(
                     status_code=202, content={'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
                 )
+            record_cloud_admission_refusal(allowance.reason, '429')
             return JSONResponse(
                 status_code=429,
                 headers={'Retry-After': '86400'},
