@@ -128,6 +128,11 @@ def delivery(monkeypatch, pending):  # noqa: F811
     from utils.sync import go_finalization
 
     monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        callback,
+        'deserialize_conversation',
+        lambda row: SimpleNamespace(discarded=False, language='en', client_platform=None),
+    )
     monkeypatch.setattr(callback, 'get_firestore_client', lambda: MagicMock())
     permit = MagicMock()
     permit.denied = None
