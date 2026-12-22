@@ -14,7 +14,10 @@ check. It also requires live owner discovery, backend-sync and a nonzero
 [packet enforcement percentage](../record-seal-and-scheduling.md#native-record-wal-packet-hash-diff)
 in enforce mode. The named QA owner may be outside the percentage. The
 percentage alone does not grant this path to anyone. The signed selector
-is independent. This change sets no deployed value.
+is independent. The production backend-sync overlay pins both selectors to
+version 2 of the same Secret Manager resource, `RECORD_WAL_ROLLOVER_S1_OWNER_KEY`,
+for one QA owner. The two environment variables have separate version pins.
+No account identifier or digest belongs in the manifest.
 
 - Require a signed-in mobile upload with one explicit target, original
   session and device. Require one exact legacy S1 capture evidence header
@@ -66,7 +69,14 @@ at 162 pairs. Use `outcome=~"(s1_|unsigned_)?replayed"` for total replays.
 Early routing, privacy and pre-handler responses outside the mismatch
 branch retain their existing counters. Counts include retries.
 
-Clear the unsigned key to restore prior routing. Check both routes for proof
-timeouts, read cost, sync latency and memory before any expansion.
+For rollback, pin only `RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY` to version 1
+(the inactive value) in `backend/deploy/runtime_env/prod.overlay.yaml` and
+its approved binding in `backend/tests/unit/test_render_backend_runtime_env.py`.
+Leave the signed selector at version 2. Regenerate the manifest with
+`python backend/deploy/compose_runtime_env.py` and run it again with `--check`.
+After approval and normal deployment through `gcp_backend.yml`, verify both
+version references on every serving backend-sync revision without reading
+the secret. Never disable or rotate the shared secret for this rollback.
+Check both routes for timeouts, read cost, latency and memory.
 [Regression cases](../../../tests/unit/test_record_wal_unsigned.py) use
 in-memory state and synthetic bytes. Real device reach remains unknown.

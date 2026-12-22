@@ -1058,6 +1058,7 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             locked_owners,
             recovery_dsn,
             ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
+            ('RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
         }
         | batch_step0,
         ('services', 'backend-sync-backfill'): {settle_older, locked_owners, recovery_dsn} | batch_step0,

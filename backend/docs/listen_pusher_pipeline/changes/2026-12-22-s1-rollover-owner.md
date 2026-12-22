@@ -10,7 +10,9 @@ The extra owner can attempt the [strict S1 proof](2026-12-22-rollover-legacy-s1.
 only while packet enforcement is active at a positive percentage.
 A verified manifest, session lineage, consent and matching committed packets
 are still required. A successful replay returns the existing completed job.
-Unsigned requests and ordinary packet checks keep their original selection.
+This key cannot authorize unsigned requests or change ordinary packet checks.
+The [unsigned trial](2026-12-22-unsigned-rollover-replay.md) uses a separate
+environment variable with an independent version pin on the same secret.
 
 [HTTP tests](../../../tests/unit/test_record_wal_rollover_s1.py) cover both
 routes with synthetic audio and in-memory storage. Production backend-sync uses version 2 of the
