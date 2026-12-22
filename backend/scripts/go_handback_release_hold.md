@@ -25,23 +25,37 @@ that call changes before #29702 merges.
 
 1. Put `{"uid": ..., "content_id": ...}` in a 0600 file in a 0700 directory.
 2. Dry run at `ro-prod`. Require `eligible`. Get approval for that `plan_sha256`.
-3. Apply at `prod-operator` with that hash and a new `--undo-file`. The script
+3. `source ~/.local/bin/gcp-agent-env.sh prod-operator`, then apply with that hash and a new `--undo-file`. The script
    saves the row, then rechecks everything in the delete transaction. A changed
    row, pin, epoch or cursor since the dry run is refused.
 4. Require `committed`. On `uncertain_commit`, trust `row_after`, then run the
    dry run again. Never reuse or remove the undo file.
 5. The next drain (about two minutes) or phone retry finishes the handback.
-   Repeat the dry run until it says `already_repaired` with `row_after`
-   `go_receipt`, or `python_work_exists` if Go had no receipt and Python
-   admitted the held audio. Confirm the owner pin is `python` at the next epoch
-   and that `custody_conflict` stops rising.
+   Repeat the dry run until it settles:
 
-If the conflict continues with `row_after` `absent`, another row is blocking.
-Use `--undo` and stop. Undo is refused once the handback has moved on.
+   | Dry run says | Meaning |
+   |---|---|
+   | `already_repaired`, `row_after` `go_receipt` | Go's receipt is in place. Go keeps the upload. |
+   | `refused`, reason `owner_state` | The owner has left `to_python`. With no Go receipt, this is the success answer: Python has admitted the held audio. |
+   | `already_repaired`, `row_after` `absent` | Not settled yet. Wait for the next drain. |
+
+   In both settled cases confirm that the owner pin is `python` at the next
+   epoch and that `custody_conflict` has stopped rising.
+
+If the conflict continues with `row_after` `absent`, another receipt in the same
+page is blocking. Leave the row absent and investigate that one. Do not undo:
+that puts back a row known to conflict. The held audio stays in its group.
+
+Use `--undo` only when the target file named the wrong row. It is refused once
+the handback has moved on.
 
 ## The coalescing group
 
-The next individual drain closes the group on Go's receipt and releases the owner's
-quota slot. The held copy of the audio stays stored with no expiry. This needs
-the change in `docs/listen_pusher_pipeline/changes/2026-12-22-go-held-coalescing-group.md`
-to be serving on `backend-integration`. Never close a group by hand.
+The next individual drain closes the group on Go's receipt and releases the
+owner's quota slot. This needs the change in
+`docs/listen_pusher_pipeline/changes/2026-12-22-go-held-coalescing-group.md` to
+be serving on `backend-integration`. Never close a group by hand.
+
+The held copy of the audio stays stored with no expiry, also for an upload the
+user cancelled. Only an account or conversation purge removes it. Deleting it
+needs its own decision.
