@@ -156,6 +156,14 @@ enrolled at 2026-12-22 20:28Z). Sequence: ship every other condition for opening
 merge; deploy the Python services with `backend-sync` last, then `apid`; prove all five
 upload services below; open. Target 30 minutes from merge to open, hard limit 6 hours.
 
+Conditions that must hold before opening, besides the proofs below:
+- Go saves playable audio for the uploads it transcribes. It never has: this is a new
+  condition, and the fix is owned by agent a33e718bc05352265. Do not open before it is live.
+- The seal is not failing for a reason nobody has named. At 2026-12-22 21:30Z workerd's
+  publication failures ran at about 2,300 an hour (causes `unknown`, `rejected`, `timeout`) and a
+  privacy purge had been failing on `staging_delete` for about 3.4 days. Both stop an owner from
+  sealing; see "Held audio and other seal blockers" below.
+
 No older Python or apid revision may serve uploads: an older Python parks enrolled
 owners at percent 0, and an older apid starts a handback. The upload services are Cloud
 Run `backend`, `backend-integration` and `backend-sync`, GKE `backend-listen` (the same
@@ -195,6 +203,28 @@ At about 21:20Z on 2026-12-22 the three Cloud Run revisions (`...-pae4bd8e-70892
 `prod-omi-backend-listen` had neither in its spec or config map, so the route is off there.
 The new code checks the pin whatever the flag says. Roll every flag-off service before the others
 or confirm it serves no sync upload routes.
+
+Held audio and other seal blockers. An owner in `to_python` finishes only when its epoch seals,
+and workerd seals only when the owner has no chunk in state `pending` or `reserved`, no session
+with an unflushed publish or a missing summary, and no unfinished privacy purge
+(`backend-go/internal/adapters/sessionstore/engine_seal.go:44-50`). A held chunk is
+`state='pending'` with `ready_at='infinity'` (`allowance.go:24-28`): it counts. It leaves only when
+the owner's plan is paid and the hold is released, or when its deadline passes, which is 6 days
+after it was parked or 6 days after the staged object was created, whichever is earlier
+(`allowance.go:25`, expiry at `compute.go:60`). So an owner in `to_python` with held chunks can
+take up to 6 days to finish. That is expected, not stuck: do not count it against the opening rule
+and do not repair it. What is stuck is a seal blocked by something that never clears (a purge or a
+publish that fails every pass). Read those by their counters, not by owner:
+`omi_session_privacy_oldest_pending_purge_age_seconds` (should not grow for days),
+`omi_session_privacy_purge_failures_total` and `omi_go_batch_publication_failures_total` by `cause`.
+Owners that hold chunks, an unflushed publish or an open purge are counted with the aggregate query
+for the workerd database (counts only), run by an operator with the SELECT-only login.
+
+`backend-listen` likely serves no upload route. Evidence: at 2026-12-22 21:20Z
+`omi_sync_upload_responses_total` existed only for Cloud Run `backend` and `backend-sync`, none from
+the GKE `backend-listen` pods, and its `omi_batch_rollout_failures_total` was 0 over 6 hours. Read
+that again before the deploy (the same query over 6 hours); if it shows upload responses, treat
+`backend-listen` as an upload service whose route flag is off and roll it first.
 
 To open or pause use `backend/scripts/go_batch_intake.py` (prod-operator tier,
 dry run by default, compare-and-set on the current document, prints before and
