@@ -22,6 +22,7 @@ from check_feature_flag_registry import (
     check,
     check_fast,
     check_expiry,
+    check_settlements,
     check_record_route,
     check_go_batch_cap,
     normalize_owner,
@@ -839,12 +840,52 @@ class RegistryFixture(unittest.TestCase):
         direct["shadow"] = {"readout_by": "2026-12-01", "metric": "omi_thing_total"}
         self.assertIn("only for config.refactor_modes", self._shadow_errors(direct))
 
+    def test_settlement_deadline_includes_day_seven_without_review_grace(self):
+        for row in (
+            flag("TEST_MODE", shadow={"readout_by": "2026-12-03", "metric": "test_total"}),
+            flag("TEST_PERCENT"),
+            flag("direct-shadow"),
+            flag("CUSTOM", partial=True),
+            flag("RAMP", ramp=ramp_plan(initial_percent=5)),
+            flag("CHANNEL", intent="cohort_feature"),
+        ):
+            row.update(created="2026-12-01", review_by="2027-01-01", extension={"until": "2027-01-10"})
+            for day, expected in ((7, False), (8, True), (9, True)):
+                errors = []
+                check_settlements({"flags": [row]}, date(2026, 12, day), errors)
+                self.assertEqual(bool(errors), expected, row)
+            for rows in ([], [dict(row, decision="graduate")], [dict(row, decision="kill")]):
+                errors = []
+                check_settlements({"flags": rows}, date(2026, 12, 9), errors)
+                self.assertEqual(errors, [])
+
+    def test_only_reasoned_bounded_ruling_extends_runtime_and_check(self):
+        key = "TEST_MODE"
+        row = flag(key, created="2026-12-01", shadow={"readout_by": "2026-12-03", "metric": "test_total"})
+        registry = {"flags": [row]}
+        with mock.patch.dict("feature_flag_registry.EXPIRY_RULINGS", {key: ("R-20261201-01", "Finish readout", date(2026, 12, 10))}):
+            self.assertEqual(shadow_expiry(registry)[key], "2026-12-10")
+            errors = []
+            check_settlements(registry, date(2026, 12, 9), errors)
+            self.assertEqual(errors, [])
+        for reason, end in (("", 10), ("Finish readout", 23)):
+            with mock.patch.dict("feature_flag_registry.EXPIRY_RULINGS", {key: ("R-20261201-01", reason, date(2026, 12, end))}):
+                with self.assertRaises(ValueError):
+                    shadow_expiry(registry)
+
+    def test_settlement_refuses_reset_or_unmarked_partial(self):
+        row = flag("CUSTOM", created="2026-12-01", partial=True)
+        for change in ({"created": "2026-12-08"}, {"partial": False}):
+            errors = []
+            check_settlements({"flags": [{**row, **change}]}, date(2026, 12, 9), errors, base={"flags": [row]})
+            self.assertTrue(errors)
+
     def test_shadow_block_bounds_readout_and_names_metric(self) -> None:
         base = dict(created="2026-11-28", review_by="2026-12-20", ramp=ramp_plan(done_by="2026-12-20"))
-        ok = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-19", "metric": "omi_new_path_agree_total"}, **base)
+        ok = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-05", "metric": "omi_new_path_agree_total"}, **base)
         self.assertEqual("", self._shadow_errors(ok))
-        late = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-20", "metric": "omi_new_path_agree_total"}, **base)
-        self.assertIn("0 to 21 days after created", self._shadow_errors(late))
+        late = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-06", "metric": "omi_new_path_agree_total"}, **base)
+        self.assertIn("0 to 7 days after created", self._shadow_errors(late))
         unnamed = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-01", "metric": "the agree rate"}, **base)
         self.assertIn("shadow.metric", self._shadow_errors(unnamed))
         extra = flag("NEW_PATH_MODE", shadow={"readout_by": "2026-12-01", "metric": "m", "forever": True}, **base)
@@ -860,11 +901,11 @@ class RegistryFixture(unittest.TestCase):
             created="2026-11-28",
             review_by="2026-12-20",
             ramp=ramp_plan(done_by="2026-12-20"),
-            shadow={"readout_by": "2026-12-10", "metric": "omi_new_path_agree_total"},
+            shadow={"readout_by": "2026-12-01", "metric": "omi_new_path_agree_total"},
         )
         registry = {"flags": [entry], "ignore": [], "retired": []}
         self.assertEqual(
-            {"NEW_PATH_LEGACY_MODE": "2026-12-17", "NEW_PATH_MODE": "2026-12-17"}, shadow_expiry(registry)
+            {"NEW_PATH_LEGACY_MODE": "2026-12-05", "NEW_PATH_MODE": "2026-12-05"}, shadow_expiry(registry)
         )
         self.write_flags([entry])
         self.write("backend/service.py", "import os\nos.getenv('NEW_PATH_MODE')\nos.getenv('NEW_PATH_LEGACY_MODE')\n")
