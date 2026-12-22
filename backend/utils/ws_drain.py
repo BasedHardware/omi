@@ -31,6 +31,7 @@ from typing import Awaitable, Callable
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from utils.async_tasks import create_named_task
 from utils.executors import start_background_task
 
 logger = logging.getLogger(__name__)
@@ -131,17 +132,19 @@ class WsDrain:
             if offset > elapsed:
                 await self._sleep(offset - elapsed)
                 elapsed = offset
-            await self._close(key)
+            await self.close_registered(key)
         # A straggler accepted after the plan was drawn closes at the window end.
         for key in list(self._sockets):
-            await self._close(key)
-        if waits := [asyncio.ensure_future(ack.wait()) for ack in self._acks.values()]:
+            await self.close_registered(key)
+        waits = [asyncio.ensure_future(ack.wait()) for ack in self._acks.values()]
+        if waits:
             # Hold SIGTERM until flag sockets have sent their close, or one heartbeat passes.
             _, late = await asyncio.wait(waits, timeout=ACK_TIMEOUT_SECONDS)
             for wait in late:
                 wait.cancel()
 
-    async def _close(self, key: object) -> None:
+    async def close_registered(self, key: object) -> None:
+        """Claim a registered socket once and bound its close handshake."""
         close = self._sockets.pop(key, None)
         if close is None:
             return  # The session already ended on its own.
@@ -204,16 +207,18 @@ class ListenDrain(WsDrain):
                     await self._sleep(self._uniform(0, min(window, TERM_JITTER_SECONDS)))
             except TimeoutError:
                 pass
-            await self._close(key)
+            await self.close_registered(key)
 
         tasks = [
-            start_background_task(at_offset(key, self._uniform(0, window)), name='listen:restart')
-            for key in self._sockets
+            create_named_task(at_offset(key, self._uniform(0, window)), name='listen:restart') for key in self._sockets
         ]
         if not tasks:
             return
         try:
-            _, late = await asyncio.wait(tasks, timeout=max(0, start + window + CLOSE_TIMEOUT_SECONDS - loop.time()))
+            done, late = await asyncio.wait(tasks, timeout=max(0, start + window + CLOSE_TIMEOUT_SECONDS - loop.time()))
+            for task in done:
+                if not task.cancelled():
+                    task.result()
             if late:
                 logger.warning('listen drain timed out sockets=%d', len(late))
         finally:
@@ -237,7 +242,7 @@ PUSHER_DRAIN = WsDrain(PUSHER_DRAIN_JITTER_ENV, 180.0)
 
 def listen_restart_started(websocket: object) -> bool:
     """The ASGI drain bypasses Starlette's application_state transition."""
-    scope = getattr(websocket, 'scope', None)
+    scope: Scope | None = getattr(websocket, 'scope', None)
     return isinstance(scope, dict) and scope.get('state', {}).get('listen_restart_started') is True
 
 
@@ -277,7 +282,7 @@ class ListenDrainMiddleware:
             if message['type'] == 'websocket.accept' and LISTEN_DRAIN.closing:
                 # An in-flight upgrade missed the snapshot. Claim its key
                 # before yielding to TERM and use the same close deadline.
-                await LISTEN_DRAIN._close(key)
+                await LISTEN_DRAIN.close_registered(key)
 
         try:
             await self.app(scope, receive, write)

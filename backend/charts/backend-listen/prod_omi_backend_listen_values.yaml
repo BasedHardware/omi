@@ -1109,7 +1109,7 @@ strategy:
 # Ready -> 503, then 20s removal + <=180s jitter + <=10s parallel closes.
 # curl has 10s slack. On failure let TERM run immediately (up to 35s for
 # removal, compressed jitter and close). 220 + 35 + 60s Uvicorn leaves
-# 45s for lifespan cleanup. Keep LB connection draining >=300s.
+# 45s for lifespan cleanup. Keep LB connectionDraining.drainingTimeoutSec >= 300.
 terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:

@@ -25,6 +25,19 @@ def create_app():
     app.include_router(other.router)
     app.add_middleware(ws_drain.ListenDrainMiddleware)
 
+    if os.environ.get('TEST_HOLD_DRAIN') == '1':
+        # Keep deregistration pending until the test has sent TERM, even on a busy runner.
+        released = asyncio.Event()
+
+        async def wait_for_release(seconds: float) -> None:
+            await released.wait()
+
+        ws_drain.LISTEN_DRAIN._sleep = wait_for_release
+
+        @app.post('/release')
+        async def release():
+            released.set()
+
     @app.websocket('/v4/listen')
     async def listen(ws: WebSocket):
         await ws.accept()
@@ -59,7 +72,12 @@ async def test_term_flushes_before_exit(tmp_path, hook):
             'warning',
             cwd=Path(__file__).resolve().parents[2],
             pass_fds=(fd,),
-            env={**os.environ, 'TEST_FLUSH': str(flush), 'LISTEN_DRAIN_JITTER_SECONDS': '0.01'},
+            env={
+                **os.environ,
+                'TEST_FLUSH': str(flush),
+                'TEST_HOLD_DRAIN': '0' if hook == 'completed' else '1',
+                'LISTEN_DRAIN_JITTER_SECONDS': '0.01',
+            },
         )
         try:
             async with asyncio.timeout(6), httpx.AsyncClient(
@@ -71,7 +89,7 @@ async def test_term_flushes_before_exit(tmp_path, hook):
                     assert (await http.get('/v1/ready')).status_code == 200
                     if hook == 'timeout':
                         with pytest.raises(httpx.ReadTimeout):
-                            await http.post('/__internal/drain?wait=true', timeout=0.05)
+                            await http.post('/__internal/drain?wait=true', timeout=httpx.Timeout(5, read=0.5))
                     elif hook == 'completed':
                         assert (await http.post('/__internal/drain?wait=true')).status_code == 200
                     if hook != 'skipped':
@@ -80,6 +98,8 @@ async def test_term_flushes_before_exit(tmp_path, hook):
                     if hook == 'skipped':
                         assert (await http.get('/v1/ready')).status_code == 503
                         proc.send_signal(signal.SIGTERM)
+                    if hook != 'completed':
+                        assert (await http.post('/release')).status_code == 200
                     await ws.wait_closed()
                     assert (ws.close_code, ws.close_reason) == (1012, 'server restart')
                 await proc.wait()

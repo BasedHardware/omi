@@ -10,6 +10,7 @@ The marker is one-way for the life of the process.
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 import signal
 import threading
 import time
@@ -60,7 +61,7 @@ def install_drain_signal_marker(listen: ListenDrain | None = None) -> None:
                 try:
                     loop = asyncio.get_running_loop()
                     scheduled = True
-                    loop.call_soon_threadsafe(listen.terminate, lambda: previous(signum, None))
+                    loop.call_soon_threadsafe(listen.terminate, partial(previous, signum, None))
                     return
                 except RuntimeError:
                     # Still deliver TERM if the server loop has stopped.

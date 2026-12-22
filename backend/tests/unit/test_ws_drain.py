@@ -182,27 +182,22 @@ async def test_listen_drain_does_not_set_the_sigterm_marker(monkeypatch):
 
 async def test_listen_slow_close_does_not_shift_healthy_deadline(monkeypatch):
     monkeypatch.setattr(ws_drain, 'DEREGISTER_SECONDS', 0)
-    monkeypatch.setattr(ws_drain, 'CLOSE_TIMEOUT_SECONDS', 0.2)
-    monkeypatch.setenv(LISTEN_DRAIN_JITTER_ENV, '0.02')
-    offsets = iter([0.0, 0.01])
-    monkeypatch.setattr(LISTEN_DRAIN, '_uniform', lambda low, high: next(offsets))
+    monkeypatch.setenv(LISTEN_DRAIN_JITTER_ENV, '1')
+    monkeypatch.setattr(LISTEN_DRAIN, '_uniform', lambda low, high: 0)
     stalled = asyncio.Event()
     healthy = asyncio.Event()
 
     async def slow():
         stalled.set()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            stalled.clear()
+        await healthy.wait()
 
     async def fast():
-        if stalled.is_set():
-            healthy.set()
+        await stalled.wait()
+        healthy.set()
 
     LISTEN_DRAIN.register(slow)
     LISTEN_DRAIN.register(fast)
-    await asyncio.wait_for(LISTEN_DRAIN.begin(), 1)
+    await asyncio.wait_for(LISTEN_DRAIN.begin(), 2)
     assert healthy.is_set()
 
 
