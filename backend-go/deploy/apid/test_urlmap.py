@@ -998,6 +998,14 @@ def test_detail_and_poll_share_a_template_and_roll_back_independently(poll_weigh
         target = urlmap.target(next(r for r in m["routeRules"] if r.get("description") == "apid wave D1"))
         assert urlmap.resolve(m, "GET", path + "?source=omi&include_discarded=1") == target
         assert urlmap.resolve(m, "GET", path, explicit) == py
+        # Only the second hop of a deferred plain read belongs to Python.
+        marker = (("x-omi-apid-fallback", "1"),)
+        assert urlmap.resolve(m, "GET", path, marker) == py
+        assert urlmap.resolve(m, "GET", path, (("X-Omi-Apid-Fallback", "0"),)) == target
+        assert urlmap.resolve(m, "GET", path + "?status_poll=1", marker) == poll
+        guard = next(r for r in m["routeRules"] if r["description"] == "apid wave D1 guards")
+        assert guard["priority"] == 195 and guard["service"] == canary.INCUMBENT
+        assert urlmap.resolve(m, "GET", path) == target
         assert urlmap.resolve(m, "GET", path, (("X-Omi-Recording-Detail", "0"),)) == target
         assert urlmap.resolve(m, "GET", path + "?status_poll=1", explicit) == poll
         for suffix in ("count", "hidden-noise-counts", "live", "abc?status_poll=0", "abc?status_poll=",

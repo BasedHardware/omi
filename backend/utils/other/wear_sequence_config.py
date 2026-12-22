@@ -470,6 +470,10 @@ def _object(payload: Optional[str], allowed: Collection[str]) -> Dict[str, Any]:
     return _fields(raw, allowed, 'payload')
 
 
+# Shared with the single-message pushes (utils/other/retention_push_config.py).
+fields, whole, line, payload_object, LANGUAGE = _fields, _whole, _line, _object, _LANGUAGE
+
+
 def read_reactivation(payload: Optional[str]) -> ReactivationPlan:
     """The reactivation sequence as ``payload`` describes it. Raises ``PayloadError``."""
     raw = _object(

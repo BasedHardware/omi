@@ -71,6 +71,78 @@ account gets the default text:
  "text": {"es": {"title": "...", "body": "..."}, "ja": {"title": "...", "body": "..."}}}
 ```
 
+## The single-message retention pushes
+
+Four more pushes of the same job read their values the same way (reader and built-in values:
+`utils/other/retention_push_config.py`; the switch: `utils/other/retention_push_rule.py`).
+
+| Push | Rule | Hard switch (env) | The rule is |
+|---|---|---|---|
+| 24 h silent-device | `silent-device-push` | `SILENT_DEVICE_PUSH_MODE` | the normal switch and the values |
+| Summary ready | `summary-ready-push` | `SUMMARY_READY_PUSH_MODE` | the normal switch and the values |
+| First-week daily silence | `first-week-daily-silence-push` | `FIRST_WEEK_SILENCE_PUSH_MODE` | the experiment's enrollment (unchanged) and the values |
+| Skip-day silence | `skip-day-silence-push` | `SKIP_DAY_SILENCE_PUSH_MODE` | the experiment's enrollment (unchanged) and the values |
+
+The switch of the first two: the env var `off` is off whatever the rule says. With the env var on,
+no rule leaves the push on with its built-in values, an inactive rule (`--inactive`) turns it off
+at the next pass, `--variant dry_run` makes it a dry run (logs who would get it, writes nothing)
+and `--active` with any other variant is on. The rollout percentage is not read. `set` refuses to
+create one of these two rules without `--active` or `--inactive`, because a new rule is inactive.
+
+```json
+{"title_one_day": "Omi hasn't heard anything for a day", "title_days": "Omi hasn't heard anything for {days} days",
+ "body": "Tap to check it.", "route": "/settings/device", "send_hour_local": 10, "daily_cap": 300,
+ "silent_after_hours": 24, "silent_until_hours": 72,
+ "text": {"es": {"title_one_day": "...", "title_days": "... {days} ...", "body": "..."}}}
+```
+
+| `silent-device-push` field | Meaning | Limits |
+|---|---|---|
+| `title_one_day`, `title_days` | the title under two whole days of silence, and from two (`{days}` once) | 50 characters |
+| `body`, `route` | the body and the tap target | 150 characters; the route list above |
+| `send_hour_local` | the local hour it goes out in | 8 to 21 |
+| `daily_cap` | pushes per UTC day | 0 to 5,000 |
+| `silent_after_hours`, `silent_until_hours` | the silence that earns it, `[after, until)` | after 24 to 168; until from after + 24 to after + 168 |
+
+```json
+{"title": "Your summary is ready", "body": "Tap to read it.", "body_from_summary": true,
+ "route": "/conversation/{id}", "send_hours_local": [8, 22], "daily_cap": 1000,
+ "text": {"es": {"title": "...", "body": "..."}}}
+```
+
+| `summary-ready-push` field | Meaning | Limits |
+|---|---|---|
+| `title`, `body` | the title, and the body when the summary says too little | 50 and 150 characters |
+| `body_from_summary` | `true` builds "3 topics and 2 tasks from <title>" (English) when the summary has them | `true` or `false` |
+| `route` | `/conversation/{id}` opens the conversation; or one of the route list | |
+| `send_hours_local` | `[from, until)` in the account's time zone | from 8 to 21, until at most 22 |
+| `daily_cap` | pushes per UTC day | 0 to 20,000 |
+
+An account that reads a `text` language gets that body as written, never the English counts.
+
+`first-week-daily-silence-push` and `skip-day-silence-push` take `title`, `body`, `route`,
+`daily_cap` (0 to 20,000; due moments per UTC day, both arms) and `text`. Their 10:00 send hour,
+their days and their split stay in code: they are the experiments' design.
+
+The three commands under "Change it" work with each of these rules. In the dry run receipt
+`next_pass` lists each value that would change (`now` and `proposed`), `same_push_as_now`, and
+with the Redis variables set the pushes taken today and the room left under the cap now and then.
+`push_switch` says what the write does to the switch (`off`, `dry_run` or `as the env var says`).
+
+Each pass logs the values it ran on:
+
+```
+silent_device_push config source=payload fingerprint=fe6e004c9835 send_hour_local=10 daily_cap=300 silent_hours=24-72
+summary_ready_push config source=payload fingerprint=5c87ffeeff89 send_hours_local=8-22 daily_cap=1000 body_from_summary=True languages=0
+first_week_silence_push config source=payload fingerprint=312408e38e8f daily_cap=2000 languages=0
+skip_day_silence_push config source=payload fingerprint=312408e38e8f daily_cap=2000 languages=0
+```
+
+A payload that does not read is refused whole: `<push> payload_refused field=...` at error level,
+`omi_fallback_total{component="feature_flags",from_mode="<push>_payload"}`, and the pass runs on
+the built-in values. One wear push a day holds whatever the payload says: the 7-day claim of the
+24 h push and the 20-hour rule between wear pushes are not the payload's to change.
+
 ## What an edit does to people already in a sequence
 
 - An `id` is a person's place. Change the words under an `id` freely; give new content a new `id`.
@@ -156,6 +228,9 @@ rule written some other way.
 ## Needs a deploy
 
 - A tap target that is not on the route list (the app must route it first), and any limit above.
+- For the single-message pushes: who gets one (plans, windows, the first three conversations), the
+  7-day gap of the 24 h push, the send hour and the split of the two silence experiments, and
+  the summary counts in a language other than English.
 - Who is in a sequence, the holdout (10% by the same hashes) and the experiment keys.
 - The rules between wear pushes, the per-day claims and the 15-minute schedule.
 - A cadence other than one lesson per trial day.

@@ -127,6 +127,10 @@ func taskItem(id string, r mcpRow, zone *time.Location) mcpRow {
 		text = string([]rune(text)[:70]) + "..."
 	}
 	item := mcpRow{"id": id, "description": text, "completed": r["completed"] == true, "source": taskSource(r), "conversation_id": nil, "source_started_at": nil}
+	item["owner"] = nil
+	if owner, ok := r["owner"].(string); ok {
+		item["owner"] = owner
+	}
 	if v := mcpString(r, "conversation_id"); mcpoauth.ValidID(v) {
 		item["conversation_id"] = v
 	}
@@ -257,6 +261,7 @@ func syncTaskItems(rows []docstore.ScanRow, zone *time.Location) ([]mcpRow, erro
 			continue
 		}
 		fields := rules.Normalize(r.Fields)
+		fields["owner"] = r.Fields["owner"]
 		item := taskItem(id, fields, zone)
 		stamp, ok := fields.Instant("updated_at")
 		if !ok {

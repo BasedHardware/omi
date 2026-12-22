@@ -164,6 +164,7 @@ class TestGetConversationsByIds:
             )
         item = result["conversations"][0]
         assert item["truncated"] is True
+        assert item["conversation"]["transcript_truncated"] is True
         assert len(item["conversation"]["transcript_segments"]) == 1
 
     def test_response_budget_omits_later_items_without_marking_not_found(self):
@@ -1107,7 +1108,8 @@ class TestGetConversationsIncludeTranscript:
             result = sse.execute_tool(UID, "get_conversations", arguments)
         return result, page_fn, fetch
 
-    def test_default_list_is_unchanged_and_reads_no_documents(self):
+    @pytest.mark.parametrize("arguments", [{}, {"include_transcript": False}])
+    def test_default_list_is_unchanged_and_reads_no_documents(self, arguments):
         rows = [_conversation("c1")]
         with (
             patch.object(
@@ -1117,7 +1119,7 @@ class TestGetConversationsIncludeTranscript:
             ),
             patch.object(conversations_handler.conversations_db, "get_mcp_conversations_by_id") as fetch,
         ):
-            result = sse.execute_tool(UID, "get_conversations", {})
+            result = sse.execute_tool(UID, "get_conversations", arguments)
         fetch.assert_not_called()
         card = result["conversations"][0]
         assert "transcript_segments" not in card and "transcript" not in card

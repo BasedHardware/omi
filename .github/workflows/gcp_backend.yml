@@ -16,7 +16,15 @@
 #   workerd-install     Check claims, apply pending additive SQL, preflight and roll.
 #                       A separate first-attempt migration-only dispatch requires the same exact
 #                       workerd_identity plus release_version=migrate-only:<rendered_sha256>.
-#                       It never installs. Both paths retain protected prod admission and deploy-backend-cloud-run-prod.
+#                       It never installs. Both paths retain protected prod admission and deploy-gke-workerd-prod.
+#                       ledger-before:<rendered_sha256> or ledger-after:<rendered_sha256> compares the
+#                       runtime ledgers with the admitted release's migration files, without migration
+#                       or install. Before lists the pending files and needs at least one; after needs
+#                       an exact match. Drift or an unexpected row fails both.
+#                       apply-approved:<rendered_sha256>:<sha256>[,<sha256>...] migrates and installs in one
+#                       first-attempt run. It runs the full migration only if every SQL file that would
+#                       execute has a listed content hash (workerd_ledger.py), then needs every ledger row
+#                       to match. A retry replays the privacy SQL, so a half-finished migration is completed.
 #                       Enabling Batch intake also requires enable-intake:<rendered_sha256>.
 #   workerd-rollback    helm rollback prod workerd to workerd_helm_revision.
 #   workerd-install-batchshadow / workerd-rollback-batchshadow
@@ -49,7 +57,8 @@ name: Deploy Backend to Cloud RUN
 # The immutable Select title records the dispatch input before jobs run. Deploy
 # and rollback use only the validated boundary outputs.
 run-name: >-
-  ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=deploy-backend-cloud-run-prod) by {1}', inputs.release_sha, inputs.requested_by) ||
+  ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'ledger-') && format('Read workerd ledgers only ({0} source={1}) by {2}', inputs.release_version, inputs.release_sha, inputs.requested_by) ||
+      inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=deploy-gke-workerd-prod) by {1}', inputs.release_sha, inputs.requested_by) ||
     inputs.mode == 'recover-split' && format('Recover split from run {0}/1 by {1}', inputs.split_recovery_run_id, inputs.requested_by) ||
     inputs.mode == 'probe-app-icon' && format('Probe Backend app icon revision={0} sha={1} by {2}',
     inputs.app_icon_candidate_revision, inputs.release_sha, inputs.requested_by) ||
@@ -67,6 +76,8 @@ run-name: >-
       inputs.cloud_run_service || 'all',
       inputs.release_sha || '',
       inputs.environment == 'prod' && (inputs.mode == 'build-only' || inputs.mode == 'listend-image-only' || inputs.mode == 'workerd-image-only' || inputs.mode == 'apid-image-only') && 'build' ||
+        inputs.environment == 'prod' && (inputs.mode == 'apid-install' || inputs.mode == 'apid-rollback') && 'deploy-gke-apid-prod' ||
+        inputs.environment == 'prod' && (inputs.mode == 'workerd-install-batchshadow' || inputs.mode == 'workerd-rollback-batchshadow' || inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback') && 'deploy-gke-workerd-prod' ||
         github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'deploy-backend-cloud-run-prod',
       inputs.service_images == '' && 'default' || 'override',
       github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
@@ -235,9 +246,10 @@ on:
         type: boolean
 
 # Production rejects deploy_targets=all. Share the Cloud Run lock with config and cutover.
+# The apid and workerd Helm releases write no Cloud Run surface, so each takes its own lock.
 # Immutable builds deduplicate per source SHA and, for Go images, per artifact.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback') && 'deploy-gke-apid-prod' || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -846,8 +858,10 @@ jobs:
 
   # Source admission is shared by deploy and image-only modes so they enforce the
   # one Release Eligibility proof (and break-glass audit) for the exact SHA.
+  # Runs beside validate-production-boundary, not after it: each extra step in the
+  # chain queues for its own GitHub machine. Both only read, and every job that
+  # changes anything needs both to succeed.
   firestore_readiness:
-    needs: validate-production-boundary
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback' || github.event.inputs.mode == 'pushd-mirror' || github.event.inputs.mode == 'pushd-mirror-stop' || github.event.inputs.mode == 'pushd-serve' || github.event.inputs.mode == 'pushd-python')
@@ -897,7 +911,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: main
+          # Ancestry needs every commit but only the admission scripts. Full contents took 134 s p50.
           fetch-depth: 0
+          sparse-checkout: .github/scripts
 
       - name: Verify exact admitted main source
         id: admitted_source
@@ -973,7 +989,7 @@ jobs:
           else
             proof_path="${RUNNER_TEMP}/release-eligibility-${DEPLOY_SHA}.json"
             gh api -H "Accept: application/vnd.github+json" \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${DEPLOY_SHA}&per_page=100" \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/release-eligibility.yml/runs?status=completed&head_sha=${DEPLOY_SHA}&per_page=100" \
               > "$proof_path"
             python3 .github/scripts/verify_backend_release_admission.py \
               --sha "$DEPLOY_SHA" \
@@ -987,6 +1003,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ steps.admitted_source.outputs.admitted_sha }}
+          sparse-checkout: .github/scripts
 
       - name: Checkout immutable Firestore gate controls
         uses: actions/checkout@v7
@@ -1018,7 +1035,7 @@ jobs:
   # keyless index check needs), so the audit side effect gets its own job
   # rather than widening it.
   record_break_glass:
-    needs: firestore_readiness
+    needs: [validate-production-boundary, firestore_readiness]
     if: ${{ needs.firestore_readiness.outputs.break_glass == 'true' }}
     permissions:
       contents: 'read'
@@ -1087,15 +1104,29 @@ jobs:
       digest: ${{ steps.image-digest.outputs.digest }}
     steps:
       - name: Delete huge unnecessary tools folder
-        run: rm -rf /opt/hostedtoolcache
+        run: |
+          # Rename, then delete in the background: the foreground delete took 36 s p50.
+          if sudo mv /opt/hostedtoolcache /opt/hostedtoolcache.old; then
+            sudo install -d -m 777 /opt/hostedtoolcache
+            sudo sh -c 'nohup rm -rf /opt/hostedtoolcache.old >/dev/null 2>&1 &'
+          else
+            rm -rf /opt/hostedtoolcache
+          fi
 
       - name: Checkout admitted runtime source
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
-          # Full history so the short tag disambiguates exactly as
-          # gcp_backend_listen_helm.yml resolves it.
-          fetch-depth: 0
+
+      - name: Fetch main's commit history
+        # Lets the short tag disambiguate exactly as gcp_backend_listen_helm.yml resolves it.
+        # History without old file contents: about 10 s after a shallow checkout, against 110 s for everything.
+        run: |
+          for wait in 5 15 30; do
+            git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main && exit 0
+            sleep "$wait"
+          done
+          exit 1
 
       - name: Checkout immutable image-contract controls
         uses: actions/checkout@v7
@@ -1471,7 +1502,7 @@ jobs:
       # The mode allowlists the release; no other release can be named.
       RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}
       CHART: ${{ endsWith(inputs.mode, '-batchshadow') && 'backend-go/deploy/batchshadowd' || 'backend-go/deploy/workerd' }}
-      ACTION: ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && 'migrate' || startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}
+      ACTION: ${{ startsWith(inputs.release_version, 'ledger-') && 'ledger' || inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && 'migrate' || startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}
       REPOSITORY: gcr.io/based-hardware/workerd
     steps:
       - name: Checkout admitted workerd source
@@ -1505,7 +1536,7 @@ jobs:
           if [[ "$RELEASE" == prod-omi-batchshadow ]]; then
             printf 'enabled: true\n' > "$RUNNER_TEMP/release-values.yaml"
             echo "RELEASE_VALUES=$RUNNER_TEMP/release-values.yaml" >> "$GITHUB_ENV"
-          elif [[ "$ACTION" == install || "$ACTION" == migrate ]]; then
+          elif [[ "$ACTION" == install || "$ACTION" == migrate || "$ACTION" == ledger ]]; then
             jq -n --arg erase "$ENABLE_WORKERD_ERASE" --arg eraseAddress "$ERASE_ADDRESS" \
               --arg eraseTLS "$ERASE_TLS_SECRET" --arg eraseAudience "$ERASE_AUDIENCE" --arg eraseSubject "$ERASE_CALLER_SUBJECT" \
               --arg intake "$ENABLE_WORKERD_INTAKE" --arg intakeAddress "$INTAKE_ADDRESS" \
@@ -1556,7 +1587,7 @@ jobs:
 
       - name: Record current release
         id: before
-        if: env.ACTION != 'migrate'
+        if: env.ACTION != 'migrate' && env.ACTION != 'ledger'
         env:
           REQUESTED_REVISION: ${{ inputs.workerd_helm_revision }}
           ERASE_ROLLBACK_DISARMED: ${{ vars.WORKERD_ERASE_ROLLBACK_DISARMED }}
@@ -1613,11 +1644,12 @@ jobs:
           fi
 
       - name: Verify release identity
-        if: env.ACTION == 'install' || env.ACTION == 'migrate'
+        if: env.ACTION == 'install' || env.ACTION == 'migrate' || env.ACTION == 'ledger'
         env:
           ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
           EXPECTED_IDENTITY: ${{ inputs.workerd_identity }}
+          MODE: ${{ inputs.mode }}
           MIGRATION_ADMISSION: ${{ inputs.release_version }}
         run: |
           set -euo pipefail
@@ -1628,14 +1660,22 @@ jobs:
             --ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \
             --verify-image "$REPOSITORY" --check-worktree)"
           { echo "### Workerd release identity"; echo '```'; echo "$identity"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$ACTION" == migrate ]]; then
+          if [[ "$ACTION" == ledger ]]; then
+            rendered="$(jq -er '.rendered_sha256 | select(test("^[0-9a-f]{64}$"))' <<< "$identity")"
+            [[ "$MODE" == workerd-install && "$RELEASE" == prod-omi-workerd &&
+               "$GITHUB_RUN_ATTEMPT" == 1 &&
+               ( "$MIGRATION_ADMISSION" == "ledger-before:$rendered" ||
+                 "$MIGRATION_ADMISSION" == "ledger-after:$rendered" ) ]] ||
+              { echo "::error::Ledger check requires this exact identity, a phase and a first attempt." >&2; exit 1; }
+          elif [[ "$ACTION" == migrate ]]; then
             rendered="$(jq -er '.rendered_sha256 | select(test("^[0-9a-f]{64}$"))' <<< "$identity")"
             [[ "$RELEASE" == prod-omi-workerd && "$MIGRATION_ADMISSION" == "migrate-only:$rendered" &&
                "$GITHUB_RUN_ATTEMPT" == 1 ]] ||
               { echo "::error::Migration requires separate approval of this exact identity." >&2; exit 1; }
           elif [[ "$RELEASE" == prod-omi-workerd && -n "$MIGRATION_ADMISSION" ]]; then
             rendered="$(jq -er '.rendered_sha256 | select(test("^[0-9a-f]{64}$"))' <<< "$identity")"
-            [[ "$MIGRATION_ADMISSION" == "enable-intake:$rendered" ]] ||
+            [[ "$MIGRATION_ADMISSION" == "enable-intake:$rendered" ||
+               ( "$MIGRATION_ADMISSION" =~ ^apply-approved:$rendered:[0-9a-f]{64}(,[0-9a-f]{64})*$ && "$GITHUB_RUN_ATTEMPT" == 1 ) ]] ||
               { echo "::error::Unexpected workerd release_version. Leave empty for an ordinary roll." >&2; exit 1; }
           fi
           if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then
@@ -1643,6 +1683,28 @@ jobs:
             printf 'computed: %s\nexpected: %s\n' "$identity" "$EXPECTED_IDENTITY" >&2
             exit 1
           fi
+
+      # The admitted release predates this reader. Only workflow control supplies the code.
+      - name: Checkout ledger reader
+        if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'apply-approved:')
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: ledger-control
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Compare workerd ledgers
+        if: env.ACTION == 'ledger'
+        env:
+          ADMISSION: ${{ inputs.release_version }}
+        run: python3 ledger-control/.github/scripts/workerd_ledger.py "${ADMISSION%%:*}"
+
+      - name: Admit approved migrations
+        if: inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'apply-approved:')
+        env:
+          ADMISSION: ${{ inputs.release_version }}
+        run: python3 ledger-control/.github/scripts/workerd_ledger.py apply-approved "${ADMISSION##*:}"
 
       - name: Admit isolated claims
         id: preflight
@@ -1697,12 +1759,13 @@ jobs:
                    "GO_BATCH_COMPUTE_AUDIENCE", "GO_BATCH_COMPUTE_SUBJECT", "GO_BATCH_PRIVACY_SUBJECT",
                    "GO_BATCH_SESSION_SUMMARY_QUEUE", "GO_BATCH_SESSION_SUMMARY_HANDLER", "GO_BATCH_SESSION_SUMMARY_INVOKER",
                    "MODULATE_API_KEY", "SONIOX_API_KEY", "GO_BATCH_SESSION_NATIVE_RECORD",
-                   "GO_BATCH_ROUTE_METRICS_ENABLED"] | length) != 0
+                   "GO_BATCH_ROUTE_METRICS_ENABLED", "GO_BATCH_VENDOR_CONCURRENCY", "GO_BATCH_GPU_SECOND_TRANSCRIBER"] | length) != 0
               then error("unexpected queue consumer configuration") else
                 {replicas: .spec.replicas, account: $pod.serviceAccountName,
-                 # Admission and metrics toggles, not claim inputs (SCA-9678): they may change on a running worker.
+                 # Admission, metrics and vendor slot settings, not claim inputs (SCA-9678, SCA-10220): they may change on a running worker.
                  env: [$worker.env[] | select(
-                   (.name == "GO_BATCH_SESSION_NATIVE_RECORD" or .name == "GO_BATCH_ROUTE_METRICS_ENABLED") or
+                   (.name == "GO_BATCH_SESSION_NATIVE_RECORD" or .name == "GO_BATCH_ROUTE_METRICS_ENABLED" or
+                    .name == "GO_BATCH_VENDOR_CONCURRENCY" or .name == "GO_BATCH_GPU_SECOND_TRANSCRIBER") or
                    ($enable_erase and (.name | startswith("ERASE_"))) or
                    ($enable_intake and (.name | test("^(INTAKE_|GO_BATCH_|MODULATE_API_KEY$|SONIOX_API_KEY$)")))
                    | not)]}
@@ -1744,6 +1807,7 @@ jobs:
         if: env.ACTION == 'migrate' || env.ACTION == 'install'
         env:
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
+          APPROVED: ${{ startsWith(inputs.release_version, 'apply-approved:') }}
         run: |
           set -euo pipefail
           values=(-f "$CHART/values-prod.yaml")
@@ -1758,7 +1822,8 @@ jobs:
           fi
           render templates/migration.yaml > "$RUNNER_TEMP/migration.yaml"
           # Only the runtime account reads the plan. A failed probe is never permission to migrate.
-          if [[ "$ACTION" == install && "$RELEASE" == prod-omi-workerd ]]; then
+          # Approved SQL was admitted above, byte for byte, and takes the full migration.
+          if [[ "$ACTION" == install && "$RELEASE" == prod-omi-workerd && "$APPROVED" != true ]]; then
             probe="workerd-plan-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
             kubectl create --dry-run=client -f "$RUNNER_TEMP/migration.yaml" -o json |
               jq -e --arg image "$REPOSITORY@$WORKERD_DIGEST" '
@@ -1795,6 +1860,10 @@ jobs:
             exit 1
           fi
           echo "- Migration: \`job/$job\` complete" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare ledgers after approved migrations
+        if: inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'apply-approved:')
+        run: python3 ledger-control/.github/scripts/workerd_ledger.py ledger-after
 
       - name: Verify runtime schema
         if: inputs.mode == 'workerd-install' && env.ACTION == 'install'
@@ -1871,7 +1940,7 @@ jobs:
 
       - name: Verify rollout and readiness
         id: verify
-        if: env.ACTION != 'migrate' && steps.rollback.outputs.uninstalled != 'true'
+        if: env.ACTION != 'migrate' && env.ACTION != 'ledger' && steps.rollback.outputs.uninstalled != 'true'
         env:
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
         run: |
@@ -2529,7 +2598,14 @@ jobs:
       MANIFEST: role-images.json
     steps:
       - name: Delete huge unnecessary tools folder
-        run: rm -rf /opt/hostedtoolcache
+        run: |
+          # Rename, then delete in the background: the foreground delete took 36 s p50.
+          if sudo mv /opt/hostedtoolcache /opt/hostedtoolcache.old; then
+            sudo install -d -m 777 /opt/hostedtoolcache
+            sudo sh -c 'nohup rm -rf /opt/hostedtoolcache.old >/dev/null 2>&1 &'
+          else
+            rm -rf /opt/hostedtoolcache
+          fi
 
       - name: Checkout admitted runtime source
         uses: actions/checkout@v7

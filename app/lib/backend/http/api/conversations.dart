@@ -1528,6 +1528,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   bool claimLiveCapture = false,
   Geolocation? geolocation,
   Future<void>? abortTrigger,
+  bool Function()? canResume,
 }) async {
   final work = lagWork.begin(LagWork.upload);
   try {
@@ -1597,6 +1598,10 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (SharedPreferencesUtil().uid != owner) {
               throw const SyncUploadHttpException(401, 'Upload account changed');
             }
+            if (canResume?.call() == false) {
+              throw const SyncUploadHttpException(503, 'Recording is held locally',
+                  reasonCode: recordCapturePending, localWait: true);
+            }
             final holdEnabled = MobileBatchUploadHoldGate.enabled();
             return {
               ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: holdEnabled),
@@ -1612,11 +1617,18 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (sparse.wireBytes.isNotEmpty &&
         (response.statusCode == 404 ||
             response.statusCode == 405 ||
-            (response.statusCode == 409 && response.headers['x-omi-shared-receipt'] == 'miss'))) {
+            (response.statusCode == 409 &&
+                response.headers['x-omi-shared-receipt'] == 'miss' &&
+                SyncUploadHttpException.refused(response).reasonCode != 'retain_local_audio'))) {
       response = await send(null);
     }
 
     if (SharedPreferencesUtil().uid != owner) {
+      // A late refusal still belongs to the owner who dispatched the files.
+      if (response.statusCode == 409) {
+        final refusal = SyncUploadHttpException.refused(response);
+        if (refusal.reasonCode == 'retain_local_audio' && !refusal.allowDailyRetry) throw refusal;
+      }
       throw const SyncUploadHttpException(401, 'Upload account changed');
     }
     if (_definitelyNotAdmitted(response)) await attempt?.forget();
@@ -1718,12 +1730,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     } else if (response.statusCode >= 500) {
       throw SyncUploadHttpException.server(response);
     }
-    throw SyncUploadHttpException(
-      response.statusCode,
-      'Upload failed unexpectedly',
-      reasonCode: syncUploadRetainsLocalAudio(response) ? 'retain_local_audio' : null,
-      serverCode: syncUploadRefusalServerCode(response),
-    );
+    throw SyncUploadHttpException.refused(response);
   } finally {
     lagWork.end(work);
   }

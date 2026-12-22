@@ -7,6 +7,7 @@ retries it. Switching admission off does not stop existing obligations.
 from config.llm_spend import (
     background_outline_flex_enabled,
     outline_cache_prefix_enabled,
+    outline_replay_enabled,
     v3_outline_compact_reuse_enabled,
     v3_summary_first_open_gating_enabled,
     v3_unopened_delay_enabled,
@@ -71,6 +72,7 @@ from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.v3 import adoption, silent_finish
+from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 from utils.conversations.v3 import (
     card_trace,
     wake_attribution,
@@ -89,7 +91,7 @@ from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, reder
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
-from utils.conversations.v3 import outline_reuse
+from utils.conversations.v3 import outline_replay, outline_reuse, size_park
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -346,6 +348,7 @@ async def _derive_outline(
     tz: tzinfo = timezone.utc,
     call_labels=None,
     save_extra=None,
+    replay=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
     source_ids = tuple(dict.fromkeys(line['conversation_id'] for line in group.get('lines', ())))
@@ -375,6 +378,7 @@ async def _derive_outline(
         record_attempt('flex')
         return budget_ms
 
+    paid_digest = None
     try:
         if outline_cache_prefix_enabled():
             # Keep the existing result-cache key across prompt and transport experiments.
@@ -382,6 +386,14 @@ async def _derive_outline(
                 outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap, cache_prefix=True)
                 + messages[2:]
             )
+        if replay is not None:
+            rows, policy_key, recordings = replay
+            paid_digest = outline_replay.digest(uid, group, messages, policy_key, recordings)
+            if paid_digest:
+                repeated = outline_replay.lookup(rows, paid_digest, messages)
+                if repeated is not None:
+                    report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
+                    return repeated, {'replay_only': True}
         content = None
         route = 'flex'
         if _outline_flex_budget(group, flex_owner_deadline) < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
@@ -422,6 +434,9 @@ async def _derive_outline(
         if preview_key and not group['locked']:
             preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
             saved = {**saved, 'key': key, 'preview': preview_fields}
+        if paid_digest:
+            saved['extra'] = {**saved.get('extra', {}), 'paid_digest': paid_digest}
+            preview_fields = {**preview_fields, 'paid_digest': paid_digest}
         await run_blocking(db_executor, store.save_outline, uid, token, fingerprint, entries, **saved)
         return entries, preview_fields
     except (ValueError, KeyError, TypeError):
@@ -637,7 +652,7 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized):
     if pending_limit != 1 or page is None or len(page.pending_ids) != 1:
         return ()
     (seed,) = page.pending_ids
-    reached = _reached(page.independent, recordings, existing, planned, page.neighbours)
+    reached = size_park.reached(page.independent, recordings, existing, planned, page.neighbours)
     if seed not in recordings or oversized in reached:
         return ()
     rows = {c.get('conversation_id') for c in recordings[seed].get('claims') or [] if isinstance(c, dict)}
@@ -655,15 +670,23 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized):
     return (seed, *sorted(rid for rid in members - {seed} if recordings[rid].get('v3_pending')))
 
 
-def _quarantine_park(error, pending_limit, page):
+def _quarantine_park(error, pending_limit, page, *, uid=None):
     """record_blocked's quarantine argument for a blocked pass: empty unless its rejection is attributable."""
     commit = error.size_commit if isinstance(error, Conflict) else None
-    found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__))
+    oversized = size_error_document(error.__cause__)
+    filtering = isinstance(error, Conflict) and head_set_aside_filters()
+    size = filtering and str(error) == 'document_too_large' and page is not None
+    found = _size_quarantine(str(error), pending_limit, page, commit, oversized)
     if found:
         return {'quarantine': found}
-    # A park pinned on one pending recording (a closure budget: _load_live_batch; a deleted target: the commit's
-    # _deleted_head): record_blocked counts its run.
-    filtering = isinstance(error, Conflict) and head_set_aside_filters()
+    if size and commit and page.fenced:
+        return {'pulled': tuple(sorted(page.fenced))}
+    if size and uid and pending_limit == 1 and commit and oversized:
+        if f"/documents/users/{uid}/conversations/{oversized}'" not in str(error.__cause__):
+            return {}
+        head = size_park.indirect_head(page, commit, oversized)
+        if head:
+            return {'size_head': head}
     back = sorted(set(error.feeders) & page.fenced) if filtering and page is not None else ()
     if back:
         # Set-aside heads the load pulled back in fed the deleted id again: their hold ends, as below.
@@ -673,24 +696,6 @@ def _quarantine_park(error, pending_limit, page):
     # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.
     pulled = error.pulled if filtering else ()
     return {'pulled': pulled} if pulled else {}
-
-
-def _reached(starts, recordings, existing, planned, neighbours=None):
-    """Every loaded document ``starts`` reach through claims and time neighbours (recording -> row) and sources (row -> recording)."""
-    rows = {**existing, **{row['id']: row for row in planned}}
-    seen, frontier = set(), set(starts)
-    while frontier:
-        doc = frontier.pop()
-        if doc in seen:
-            continue
-        seen.add(doc)
-        claims = (recordings.get(doc) or {}).get('claims') or ()
-        frontier.update(c.get('conversation_id') for c in claims if isinstance(c, dict) and c.get('conversation_id'))
-        frontier.update((neighbours or {}).get(doc, ()))
-        row = rows.get(doc) or {}
-        frontier.update(row.get('v3_recording_ids') or ())
-        frontier.update(p['recording_id'] for p in row.get('recording_pieces') or () if p.get('recording_id'))
-    return seen
 
 
 def _lane_without_seed(options, page):
@@ -821,6 +826,16 @@ async def _outlines_by_lines(
     """
     if retry_failed_outlines:
         cached = [row for row in cached if not any(entry.get('_outline_failed') for entry in row['entries'])]
+    prior_rows = cached
+    replay = None
+    if not derive and recordings is not None and outline_replay_enabled():
+        rows = {row['paid_digest']: row for row in cached if row.get('replay_only')}
+        replay = (
+            rows,
+            (policy_name, cohesion, silence_seconds, custom_timing, v3_outline_compact_reuse_enabled()),
+            recordings,
+        )
+    cached = [row for row in cached if not row.get('replay_only')]
     stored = {row.get('lines_key') or row['fingerprint']: row for row in cached}
     preview_prefix = f'{silence_seconds}:'
     scoped_preview_keys = {f"{preview_prefix}{group['key']}" for group in groups} if custom_timing else set()
@@ -902,11 +917,17 @@ async def _outlines_by_lines(
                     end_watch=end_watch,
                     tz=tz,
                     call_labels=evidence.labels(group, lines_key, lines_key, said, on_open),
+                    replay=replay,
                     save_extra=outline_reuse.saved_fields(group, lines_key, prompt_key, reuse),
                 )
         else:
             # First speech is visible before either the title preview or the outline is ready.
             entries = [dict(PLACEHOLDER_OUTLINE)]
+        if preview_fields.get('replay_only'):
+            # Never promote a replay into a broader lines-key, growth or preview hit.
+            outlines.append(entries)
+            evidence.visited(False)
+            continue
         evidence.visited(not hit and preview is None and asked)
         outlines.append(entries)
         if hit and hit.get('settled'):
@@ -917,7 +938,13 @@ async def _outlines_by_lines(
         outline_failed = any(entry.get('_outline_failed') for entry in entries)
         if (hit or asked or preview is not None) and (not retry_failed_outlines or not outline_failed):
             if preview_key and not group['locked'] and not outline_failed:
-                preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
+                preview_fields = {
+                    **preview_fields,
+                    'preview_key': preview_key,
+                    'anchors': outline.preview_anchors(group, entries),
+                }
+            if replay and hit and hit.get('paid_digest'):
+                preview_fields['paid_digest'] = hit['paid_digest']
             if reuse and (hit or asked) and not outline_failed:
                 preview_fields = {**preview_fields, **outline_reuse.row_fields(group, entries, prompt_key, hit)}
             cache.append({'fingerprint': lines_key, 'entries': entries, 'lines_key': lines_key, **preview_fields})
@@ -925,7 +952,7 @@ async def _outlines_by_lines(
     partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or not derive:
         cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
-    return outlines, cache
+    return outlines, outline_replay.retain(prior_rows, cache) if replay else cache
 
 
 async def _reconcile_outlines(
@@ -954,8 +981,11 @@ async def _reconcile_outlines(
     recordings=None,
     quarantine_anchor=None,
 ):
-    evidence = outline_calls.Evidence(cached, retry_failed_outlines, existing)
     by_lines = outline_policy()
+    ordinary = [row for row in cached if not row.get('replay_only')]
+    evidence = outline_calls.Evidence(ordinary, retry_failed_outlines, existing)
+    if by_lines == 'off':
+        cached = ordinary
     if by_lines != 'off':
         return await _outlines_by_lines(
             uid,
@@ -1710,7 +1740,8 @@ async def _plan_projection(
         if not (derive or on_open):
             rows.extend(silent_finish.rows_for_sources(uid, recordings, existing, rows))
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
-        return visibility.keep_settled(visibility.with_short_beside_hidden(rows, existing), existing, now)
+        rows = visibility.keep_settled(visibility.with_short_beside_hidden(rows, existing), existing, now)
+        return retitle.mark_repeats(rows, existing)
 
     if not size_cap and not multipart:
         return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
@@ -2113,11 +2144,8 @@ async def reconcile(
             derive=derive,
             existing=existing,
             **({'clock': clock} if lean else {}),
-            **(
-                {'recordings': recordings, 'quarantine_anchor': quarantine_anchor}
-                if quarantine_anchor is not None
-                else {}
-            ),
+            recordings=recordings,
+            quarantine_anchor=quarantine_anchor,
         )
         pass_timing.mark('outline')
         refine_locked = (
@@ -2367,7 +2395,7 @@ async def reconcile(
                     token,
                     reason,
                     on_open=on_open,
-                    **_quarantine_park(error, bounded_pending_limit, unlocked_page),
+                    **_quarantine_park(error, bounded_pending_limit, unlocked_page, uid=uid),
                 )
             blocked = reason
             primary_failed = False
@@ -2860,9 +2888,9 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         # The custom-STT budget stop stores the transcript only: no notes, and coverage stays open for on-open notes.
         notes = not (transcript_only := bool(row.get('uses_custom_stt')) and not present(result.structured))
         if not transcript_only:
-            metrics.safe_metric(
-                lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
-            )
+            summary_write = 'rewrite' if row.get('v3_rewrites') else 'first'
+            metrics.safe_metric(lambda: metrics.SUMMARY_WRITES.labels(summary_write).inc())
+            record_custody_cohort_signal(uid, f'summary_{summary_write}')
     metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
     # Every account, no experiment: the End request that ended this conversation, for the End request
     # series, stamped on the row by the settle below (end_requests.py). Empty for any other row.

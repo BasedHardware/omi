@@ -67,6 +67,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -802,6 +803,8 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'v3_process_pending',
         'v3_recording_ids',
         'v3_rewrites',
+        # Server-computed v3 planner metadata. NOT projection-family.
+        'v3_title_repeats',
     }
 )
 
@@ -1080,6 +1083,17 @@ def test_conversation_field_set_is_pinned(render_mod: ModuleType) -> None:
         + '; '.join(sink.name for sink in PROJECTION_SINKS)
         + '. Then add the field to PINNED_CONVERSATION_FIELDS.'
     )
+
+    # SkipJsonSchema fields still serialize in GET responses. OpenAPI cannot detect their drift.
+    wire = _BACKEND.parent / 'backend-go/internal/adapters/conversationviews/readmodel/convwire'
+    schema = (wire / 'schema_gen.go').read_text(encoding='utf-8')
+    served = [name for name, field in Conversation.model_fields.items() if not field.exclude]
+    go_fields = [
+        match[1]
+        for line in schema.splitlines()
+        if (match := re.match(r'\s*\{name: "([^"]+)", t:', line)) and 'exclude: true' not in line
+    ]
+    assert go_fields == served, 'Regenerate convwire with testdata/oracle.py and refresh served response fixtures.'
 
 
 def test_conversation_tools_has_no_full_conversation_dump() -> None:

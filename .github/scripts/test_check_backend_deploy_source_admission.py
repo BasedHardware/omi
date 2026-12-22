@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -102,6 +103,36 @@ class ReleaseAdmissionVerifierTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(VERIFIER.ReleaseAdmissionError, "no successful main"):
                 VERIFIER.validate_admission(self.payload(**overrides), sha=SHA, repository=REPOSITORY)
 
+    def test_accepts_the_merge_queue_run_of_the_same_commit(self) -> None:
+        queue = admitted_run(event="merge_group", head_branch=f"gh-readonly-queue/main/pr-29553-{'c' * 40}")
+        unfinished = admitted_run(status="in_progress", conclusion=None)
+        cancelled = admitted_run(conclusion="cancelled")
+        for runs in ([queue], [unfinished, queue], [cancelled, queue], [queue, admitted_run()]):
+            VERIFIER.validate_admission(
+                {"workflow_runs": runs}, sha=SHA, repository=REPOSITORY, require_first_attempt=True
+            )
+
+    def test_rejects_a_merge_queue_run_that_does_not_prove_main(self) -> None:
+        branch = f"gh-readonly-queue/main/pr-29553-{'c' * 40}"
+        for name, overrides in (
+            ("other base", {"head_branch": f"gh-readonly-queue/release/pr-1-{'c' * 40}"}),
+            ("ordinary branch", {"head_branch": "main"}),
+            ("suffix", {"head_branch": branch + "/x"}),
+            ("sha", {"head_sha": "b" * 40}),
+            ("conclusion", {"conclusion": "failure"}),
+            ("fork", {"head_repository": {"full_name": "fork/omi"}}),
+        ):
+            run = admitted_run(**{"event": "merge_group", "head_branch": branch, **overrides})
+            with self.subTest(name=name), self.assertRaisesRegex(VERIFIER.ReleaseAdmissionError, "no successful main"):
+                VERIFIER.validate_admission({"workflow_runs": [run]}, sha=SHA, repository=REPOSITORY)
+
+    def test_a_later_failed_push_run_keeps_a_serving_commit_installable(self) -> None:
+        queue = admitted_run(event="merge_group", head_branch=f"gh-readonly-queue/main/pr-29553-{'c' * 40}")
+        failed = admitted_run(conclusion="failure")
+        VERIFIER.validate_admission({"workflow_runs": [failed, queue]}, sha=SHA, repository=REPOSITORY)
+        with self.assertRaisesRegex(VERIFIER.ReleaseAdmissionError, "no successful main"):
+            VERIFIER.validate_admission({"workflow_runs": [failed]}, sha=SHA, repository=REPOSITORY)
+
     def test_rejects_missing_or_malformed_workflow_runs(self) -> None:
         for payload in ({}, {"workflow_runs": {}}, {"workflow_runs": ["not-a-run"]}):
             with self.subTest(payload=payload), self.assertRaises(VERIFIER.ReleaseAdmissionError):
@@ -189,7 +220,7 @@ class ReleaseBranchWorkflowTests(unittest.TestCase):
   if [[ -n "$RELEASE_BRANCH" ]]; then
     [[ "$*" == *"event=workflow_dispatch -f branch=$RELEASE_BRANCH -f status=completed -f head_sha=$DEPLOY_SHA"* ]] || return 1
   else
-    [[ "$*" == *"event=push&branch=main&status=completed&head_sha=$DEPLOY_SHA"* ]] || return 1
+    [[ "$*" == *"runs?status=completed&head_sha=$DEPLOY_SHA"* ]] || return 1
   fi
   printf '%s' "$PROOF"
 }
@@ -668,6 +699,184 @@ class WorkflowContractTests(unittest.TestCase):
                 self.mutate(root, CHECKER.MANUAL_WORKFLOW_PATH, old, new)
                 self.assertIn(error, CHECKER.validate(root))
 
+    def test_workerd_ledger_boundary(self) -> None:
+        job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]
+        steps = {step["name"]: step for step in job["steps"]}
+        self.assertEqual(job["environment"], "prod")
+        self.assertIn("startsWith(inputs.release_version, 'ledger-') && 'ledger'", job["env"]["ACTION"])
+        self.assertEqual(steps["Checkout ledger reader"]["with"]["ref"], "${{ github.workflow_sha }}")
+        self.assertEqual(steps["Compare workerd ledgers"]["if"], "env.ACTION == 'ledger'")
+        for name in ("Record current release", "Verify rollout and readiness"):
+            self.assertIn("env.ACTION != 'ledger'", steps[name]["if"])
+        for name in ("Admit approved migrations", "Compare ledgers after approved migrations"):
+            self.assertNotIn("ledger", steps[name]["if"])
+        for name in ("Run migration Job", "Install chart", "Admit isolated claims", "Verify runtime schema",
+                     "Roll back to requested revision", "Restore prior revision after a failed install"):
+            self.assertNotIn("ledger", steps[name]["if"])
+            self.assertRegex(steps[name]["if"], r"env.ACTION == '(install|migrate|rollback)'")
+
+        rendered = "b" * 64
+        identity = json.dumps({"rendered_sha256": rendered})
+        env = dict(os.environ, ACTION="ledger", MODE="workerd-install", RELEASE="prod-omi-workerd",
+                   ADMITTED_SHA=SHA, GITHUB_RUN_ATTEMPT="1",
+                   IDENTITY=identity, EXPECTED_IDENTITY=identity, WORKERD_DIGEST="sha256:" + "a" * 64,
+                   RELEASE_VALUES="", CHART="chart", REPOSITORY="repo", GITHUB_STEP_SUMMARY=os.devnull,
+                   MIGRATION_ADMISSION="ledger-before:" + rendered)
+        for changes, ok in (
+            ({}, True), ({"MIGRATION_ADMISSION": "ledger-after:" + rendered}, True),
+            ({"MIGRATION_ADMISSION": "ledger-other:" + rendered}, False),
+            ({"MIGRATION_ADMISSION": "ledger-before:" + "f" * 64}, False),
+            ({"MODE": "workerd-rollback"}, False), ({"RELEASE": "prod-omi-batchshadow"}, False),
+            ({"GITHUB_RUN_ATTEMPT": "2"}, False), ({"EXPECTED_IDENTITY": "different"}, False),
+            ({"IDENTITY": "{}", "EXPECTED_IDENTITY": "{}"}, False),
+        ):
+            with self.subTest(changes=changes):
+                result = subprocess.run(
+                    ["bash", "-c", 'bash() { echo "$IDENTITY"; }\n' + steps["Verify release identity"]["run"]],
+                    capture_output=True, text=True, env=env | changes,
+                )
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+    def test_workerd_ledger_evidence(self) -> None:
+        reader = load_module("workerd_ledger", SCRIPT_DIR / "workerd_ledger.py")
+        utc = "2026-12-22T06:30:00Z"
+        names = {"queue": [f"{i:03}.sql" for i in range(1, 7)],
+                 "session": [f"{i:03}.sql" for i in (*range(1, 19), 20)]}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for ledger, path in (("queue", "queue"), ("session", "adapters/sessionstore")):
+                (root / path / "migrations").mkdir(parents=True)
+                with self.assertRaises(ValueError):
+                    reader.inventory(root)
+                for name in names[ledger]:
+                    (root / path / "migrations" / name).write_text(f"-- {ledger} {name}\n")
+            expected = reader.inventory(root)
+        self.assertEqual(sorted(expected), sorted((ledger, name) for ledger in names for name in names[ledger]))
+
+        after = [(ledger, name, sha) for (ledger, name), sha in expected.items()]
+        before = [row for row in after if row[:2] != ("session", "018.sql")]
+        sha = expected["session", "018.sql"]
+        drifted = [("session", "018.sql", "d" * 64)]
+        extra = [("session", "019.sql", "a" * 64)]
+        for phase, rows, ok, evidence in (
+            ("ledger-before", before, True, "missing files: session/018.sql\nmatches queue=6/6 session=18/19"),
+            ("ledger-after", after, True, "missing files: none\nmatches queue=6/6 session=19/19"),
+            ("ledger-after", after, True, f'"018.sql" match recorded={sha} pinned={sha}'),
+            ("ledger-after", before, False, "missing files: session/018.sql"),
+            ("ledger-before", after, False, "missing files: none"),
+            ("ledger-before", before + extra, False, '"019.sql" unexpected'),
+            ("ledger-after", after + extra, False, '"019.sql" unexpected'),
+            ("ledger-before", before[1:] + [(*before[0][:2], "d" * 64)], False, "drift recorded=" + "d" * 64),
+            ("ledger-after", before + drifted, False, "drift recorded=" + "d" * 64),
+            ("ledger-after", before + [("session", "018.sql", "bad")], False, "drift recorded=invalid"),
+        ):
+            with self.subTest(phase=phase, evidence=evidence):
+                passed, report, _ = reader.compare(phase, expected, [utc, rows])
+                self.assertEqual(passed, ok)
+                self.assertIn(utc, report)
+                self.assertIn(evidence, report)
+        # A second pending file passes before, so the report has to name it.
+        passed, report, _ = reader.compare("ledger-before", expected, [utc, before[1:]])
+        self.assertTrue(passed)
+        self.assertIn(f"missing files: {before[0][0]}/{before[0][1]}, session/018.sql", report)
+        for rows in (None, after + drifted):
+            with self.assertRaises(ValueError):
+                reader.compare("ledger-after", expected, [utc, rows])
+
+    def test_workerd_applies_only_the_approved_sql(self) -> None:
+        from unittest.mock import patch
+
+        reader = load_module("workerd_ledger", SCRIPT_DIR / "workerd_ledger.py")
+        utc = "2026-12-22T06:30:00Z"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            internal = root / "backend-go/internal"
+            for path in ("queue", "adapters/sessionstore", "adapters/sessionprivacy"):
+                (internal / path / "migrations").mkdir(parents=True)
+                for name in ("001.sql", "002.sql"):
+                    (internal / path / "migrations" / name).write_text(f"-- {path} {name}\n")
+            sha = {
+                (path, name): hashlib.sha256((internal / path / "migrations" / name).read_bytes()).hexdigest()
+                for path in ("queue", "adapters/sessionstore", "adapters/sessionprivacy")
+                for name in ("001.sql", "002.sql")
+            }
+            privacy = [sha["adapters/sessionprivacy", name] for name in ("001.sql", "002.sql")]
+            both = ",".join([sha["queue", "002.sql"], sha["adapters/sessionstore", "002.sql"], *privacy])
+            full = [(ledger, name, digest) for (ledger, name), digest in reader.inventory(internal).items()]
+            one = [row for row in full if row[:2] != ("session", "002.sql")]
+            two = [row for row in one if row[:2] != ("queue", "002.sql")]
+            drift = [row for row in one if row[:2] != ("queue", "001.sql")] + [("queue", "001.sql", "d" * 64)]
+            for label, rows, approved, ok in (
+                ("both pending", two, both, True),
+                ("one already applied by hand", one, both, True),
+                ("a retry after the ledgers committed", full, both, True),
+                ("pending file not approved", two, ",".join([sha["queue", "002.sql"], *privacy]), False),
+                ("privacy file not approved", full, privacy[0], False),
+                ("drift", drift, both, False),
+                ("unexpected row", [*one, ("session", "009.sql", "a" * 64)], both, False),
+            ):
+                with self.subTest(label), patch.object(reader, "Path", lambda path: root / path), patch.dict(
+                    os.environ, {"GITHUB_STEP_SUMMARY": os.devnull}
+                ), patch.object(reader, "observe", return_value=[utc, rows]):
+                    if ok:
+                        reader.main("apply-approved", approved)
+                    else:
+                        with self.assertRaisesRegex(SystemExit, "Hold migration"):
+                            reader.main("apply-approved", approved)
+        for arguments in (("apply-approved",), ("apply-approved", "short"), ("ledger-after", "e" * 64)):
+            with self.assertRaisesRegex(SystemExit, "Invalid"):
+                reader.main(*arguments)
+
+    def test_workerd_approved_install_is_bound_and_first_attempt(self) -> None:
+        job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]
+        script = next(step["run"] for step in job["steps"] if step["name"] == "Verify release identity")
+        rendered, approved = "a" * 64, "c" * 64
+        identity = json.dumps({"rendered_sha256": rendered})
+        for admission, attempt, release, ok in (
+            (f"apply-approved:{rendered}:{approved}", "1", "prod-omi-workerd", True),
+            (f"apply-approved:{rendered}:{approved},{approved}", "1", "prod-omi-workerd", True),
+            (f"apply-approved:{rendered}:{approved},", "1", "prod-omi-workerd", False),
+            (f"apply-approved:{rendered}:{approved}", "2", "prod-omi-workerd", False),
+            (f"apply-approved:{'b' * 64}:{approved}", "1", "prod-omi-workerd", False),
+            (f"apply-approved:{rendered}:", "1", "prod-omi-workerd", False),
+            (f"apply-approved:{rendered}:{approved}0", "1", "prod-omi-workerd", False),
+            ("", "2", "prod-omi-workerd", True),
+        ):
+            with self.subTest(admission=admission, attempt=attempt):
+                result = subprocess.run(
+                    ["bash", "-c", 'bash() { echo "$IDENTITY"; }\n' + script], capture_output=True, text=True,
+                    env=dict(os.environ, ACTION="install", IDENTITY=identity, EXPECTED_IDENTITY=identity,
+                             MIGRATION_ADMISSION=admission, WORKERD_DIGEST="sha256:" + "1" * 64, MODE="workerd-install",
+                             GITHUB_RUN_ATTEMPT=attempt, RELEASE=release, RELEASE_VALUES="", CHART="chart",
+                             ADMITTED_SHA=SHA, REPOSITORY="repo", GITHUB_STEP_SUMMARY=os.devnull),
+                )
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+    def test_workerd_ledger_reader(self) -> None:
+        from unittest.mock import patch
+
+        reader = load_module("workerd_ledger", SCRIPT_DIR / "workerd_ledger.py")
+        spec = reader.job("fixture")["spec"]
+        self.assertEqual(spec["backoffLimit"], 0)
+        self.assertEqual(spec["ttlSecondsAfterFinished"], 600)
+        pod = spec["template"]["spec"]
+        self.assertFalse(pod["automountServiceAccountToken"])
+        client, = pod["containers"]
+        self.assertEqual(client["env"], [{"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {
+            "name": "prod-omi-workerd-runtime", "key": "DATABASE_URL"}}}])
+        self.assertIn("ON_ERROR_STOP=1", client["args"][0])
+        self.assertIn("REPEATABLE READ READ ONLY", reader.SQL)
+        self.assertEqual(re.findall(r"FROM public\.(\w+)", reader.SQL), ["queue_schema", "schema_sessionstore"])
+        with patch.object(reader, "inventory", return_value={}), patch.object(
+            reader, "observe", side_effect=subprocess.CalledProcessError(1, "private")
+        ), self.assertRaisesRegex(SystemExit, "unreadable"):
+            reader.main("ledger-before")
+        with tempfile.TemporaryDirectory() as empty, patch.object(reader, "Path", lambda _: Path(empty)), patch.object(
+            reader, "observe"
+        ) as observe, self.assertRaisesRegex(SystemExit, "unreadable"):
+            reader.main("ledger-after")
+        observe.assert_not_called()
+
     def test_workerd_migration_is_a_separate_admission(self) -> None:
         job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]
         steps = {step["name"]: step for step in job["steps"]}
@@ -720,27 +929,33 @@ class WorkflowContractTests(unittest.TestCase):
             {"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "prod-omi-workerd-migrator", "key": "DATABASE_URL"}}}]}
         template = {"metadata": {"name": "prod-omi-workerd-migrate"}, "spec": {
             "activeDeadlineSeconds": 120, "template": {"spec": {"containers": [container]}}}}
-        for action, plan, probe, wait, applied, ok in (
+        for action, plan, probe, wait, applied, ok, *approved in (
             ("install", "current", 0, 0, False, True),
             ("install", "pending", 0, 0, True, True),
             ("install", "pending", 0, 1, True, False),
             ("install", "pending", 1, 0, False, False),
             ("install", "unknown", 0, 0, False, False),
             ("migrate", "", 1, 0, True, True),
+            # Admitted pending SQL takes the full migration; nothing pending keeps the ordinary additive plan.
+            ("install", "", 1, 0, True, True, "true"),
+            ("install", "", 1, 1, True, False, "true"),
+            ("install", "current", 0, 0, False, True, "false"),
         ):
-            with self.subTest(action=action, plan=plan, probe=probe, wait=wait), tempfile.TemporaryDirectory() as tmp:
+            full = action == "migrate" or approved == ["true"]
+            with self.subTest(action=action, plan=plan, probe=probe, wait=wait, approved=approved), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / "template").write_text(json.dumps(template))
                 result = subprocess.run(["bash", "-c", stubs + script], capture_output=True, text=True,
                     env=dict(os.environ, ACTION=action, CHART="chart", RELEASE="prod-omi-workerd", RELEASE_VALUES="",
                              WORKERD_DIGEST=digest, NAMESPACE="test", REPOSITORY="repo", RUNNER_TEMP=tmp,
                              GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", GITHUB_STEP_SUMMARY=os.devnull,
-                             PLAN=plan, PROBE=str(probe), WAIT=str(wait)))
+                             PLAN=plan, PROBE=str(probe), WAIT=str(wait),
+                             APPROVED="".join(approved)))
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
                 self.assertEqual((root / "applied").exists(), applied)
-                self.assertEqual((root / "probe").exists(), action == "install")
+                self.assertEqual((root / "probe").exists(), not full)
                 for path, arg, account in (("probe", "migration-plan", "runtime"),
-                                           ("applied", "migrate" if action == "migrate" else "migrate-additive", "migrator")):
+                                           ("applied", "migrate" if full else "migrate-additive", "migrator")):
                     if (root / path).exists():
                         spec = json.loads((root / path).read_text())["spec"]
                         self.assertEqual(spec["activeDeadlineSeconds"], 120)
@@ -1313,11 +1528,11 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "    needs: validate-production-boundary\n",
-            "",
+            "    name: Build and publish apid production image\n    needs: [validate-production-boundary, firestore_readiness]\n",
+            "    name: Build and publish apid production image\n    needs:\n      - firestore_readiness\n",
         )
         self.assertIn(
-            "manual source admission must wait for production-boundary validation",
+            "publish-apid must wait for production-boundary validation as well as source admission",
             CHECKER.validate(root),
         )
 

@@ -1,11 +1,13 @@
 // Schedules one eligible discovery prompt in Home's existing slot for every account whose rule is on.
 // Higher-priority Home prompts choose first, and every card keeps its own eligibility and cadence.
-// A rule's payload can change its card's text, days, show limit, quiet time and share of accounts.
+// A rule's payload can change its card's text, days, show limit, quiet time and share of accounts,
+// and one more rule lists cards the server defines itself.
 import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -13,6 +15,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/home/widgets/home_agent_card.dart';
+import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -22,6 +25,7 @@ import 'package:omi/services/experiments/home_discovery_prompt_gate.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/share_omi_for_mac.dart';
 
 enum HomeDiscoveryPrompt { agent, mac, tasks }
@@ -41,7 +45,7 @@ List<HomeDiscoveryPrompt> homeDiscoveryPrompts(DateTime now, int firstDay, [Home
                 HomeDiscoveryPrompt.tasks => flags?.tasksTuning,
               } ??
               HomeCardTuning.none)
-          .scheduled(day, slot: prompt.index))
+          .scheduled(day, first: prompt.index + 2, every: 3))
         prompt,
   ];
 }
@@ -54,13 +58,16 @@ bool homeTasksPromptDue(int count, DateTime now, int answeredAt, {int minOpen = 
     count >= minOpen && (answeredAt == 0 || homeQuietOver(answeredAt, quietDays, now));
 
 class HomeDiscoveryPrompts extends StatefulWidget {
-  const HomeDiscoveryPrompts({super.key, required this.fallback, this.readFlags, this.recordExposure});
+  const HomeDiscoveryPrompts({super.key, required this.fallback, this.readFlags, this.recordExposure, this.openLink});
 
   final Widget fallback;
   final Future<HomeDiscoveryFlags?> Function()? readFlags;
 
   /// Test seam; defaults to the analytics exposure for a rule that holds some accounts out.
   final void Function(String key, String arm)? recordExposure;
+
+  /// Test seam; defaults to opening a server-defined card's link outside the app.
+  final Future<void> Function(Uri link)? openLink;
 
   @override
   State<HomeDiscoveryPrompts> createState() => _HomeDiscoveryPromptsState();
@@ -160,7 +167,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
           if (snapshot.connectionState != ConnectionState.done) return widget.fallback;
           final flags = snapshot.data;
           if (flags == null) return widget.fallback;
-          if (!flags.agent && !flags.mac && !flags.tasks) return agent ?? widget.fallback;
+          if (!flags.agent && !flags.mac && !flags.tasks && flags.remote.isEmpty) return agent ?? widget.fallback;
           return _choose(context, uid, flags, agent);
         },
       ),
@@ -180,6 +187,32 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
     if (prefs.getInt(firstDayKey) == 0) prefs.saveInt(firstDayKey, today);
     final locale = Localizations.localeOf(context).toString();
     final fallback = (flags.agent ? null : agent) ?? widget.fallback;
+    // One eligible card a day: the three built-in cards in their order, then the server's own list.
+    Widget? offer(String name, String exposureKey, HomeCardTuning tuning, Widget? Function() build) {
+      final max = tuning.maxShows;
+      if (max != null &&
+          prefs.getInt('homeDiscovery/$name/shows/$uid') >= max &&
+          prefs.getInt('homeDiscovery/$name/shownDay/$uid') != today) {
+        return null;
+      }
+      final card = build();
+      if (card == null || tuning.percent >= 100) return card;
+      // The rule holds some accounts out: decide, and count the account, once the slot is on screen.
+      return _VisibleOpportunity(
+        key: ValueKey((uid, today, name, tuning.percent)),
+        choose: () {
+          if (!mounted || !_foreground || !_onHome || prefs.uid != uid || homeDiscoveryLocalDay(clock.now()) != today) {
+            return null;
+          }
+          final test = tuning.includes(exposureKey, uid);
+          (widget.recordExposure ?? HomeDiscoveryPromptGate.recordExposure)(exposureKey, test ? 'test' : 'control');
+          return test;
+        },
+        control: widget.fallback,
+        treatment: card,
+      );
+    }
+
     for (final prompt in homeDiscoveryPrompts(now, firstDay, flags)) {
       final (on, tuning, flag) = switch (prompt) {
         HomeDiscoveryPrompt.agent => (flags.agent, flags.agentTuning, HomeDiscoveryPromptGate.agentFlag),
@@ -187,36 +220,82 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         HomeDiscoveryPrompt.tasks => (flags.tasks, flags.tasksTuning, HomeDiscoveryPromptGate.tasksFlag),
       };
       if (!on) continue;
-      final max = tuning.maxShows;
-      if (max != null &&
-          prefs.getInt('homeDiscovery/${prompt.name}/shows/$uid') >= max &&
-          prefs.getInt('homeDiscovery/${prompt.name}/shownDay/$uid') != today) {
-        continue;
-      }
-      final card = switch (prompt) {
-        HomeDiscoveryPrompt.agent => agent == null ? null : _observed(uid, prompt, now, null, agent),
-        HomeDiscoveryPrompt.mac => _mac(context, uid, now, tuning, locale),
-        HomeDiscoveryPrompt.tasks => _tasks(context, uid, now, tuning, locale),
-      };
-      if (card == null) continue;
-      if (tuning.percent >= 100) return card;
-      // The rule holds some accounts out: decide, and count the account, once the slot is on screen.
-      return _VisibleOpportunity(
-        key: ValueKey((uid, today, prompt, tuning.percent)),
-        choose: () {
-          if (!mounted || !_foreground || !_onHome || prefs.uid != uid || homeDiscoveryLocalDay(clock.now()) != today) {
-            return null;
-          }
-          final test = tuning.includes(flag, uid);
-          (widget.recordExposure ?? HomeDiscoveryPromptGate.recordExposure)(flag, test ? 'test' : 'control');
-          return test;
+      final card = offer(
+        prompt.name,
+        flag,
+        tuning,
+        () => switch (prompt) {
+          HomeDiscoveryPrompt.agent => agent == null ? null : _observed(uid, prompt.name, now, null, agent),
+          HomeDiscoveryPrompt.mac => _mac(context, uid, now, tuning, locale),
+          HomeDiscoveryPrompt.tasks => _tasks(context, uid, now, tuning, locale),
         },
-        control: widget.fallback,
-        treatment: card,
       );
+      if (card != null) return card;
+    }
+    final day = today - firstDay + 1;
+    for (final remote in flags.remote) {
+      if (!remote.liveOn(now) || !remote.tuning.scheduled(day, first: 1, every: 1)) continue;
+      final card = offer(
+        'remote/${remote.id}',
+        remote.exposureKey,
+        remote.tuning,
+        () => _remote(context, uid, now, remote, locale),
+      );
+      if (card != null) return card;
     }
     return fallback;
   }
+
+  /// A card the server defines. A tap or a dismissal answers it; it returns after its quiet days, if any.
+  Widget? _remote(BuildContext context, String uid, DateTime now, HomeRemoteCard card, String locale) {
+    final prefs = SharedPreferencesUtil();
+    final tuning = card.tuning;
+    final title = tuning.titleFor(locale) ?? tuning.titleFor('en');
+    if (title == null) return null;
+    final name = 'remote/${card.id}';
+    final answeredKey = 'homeDiscovery/$name/answeredAt/$uid';
+    final answeredAt = prefs.getInt(answeredKey);
+    if (answeredAt != 0 && !homeQuietOver(answeredAt, tuning.quietDaysAfterDismiss, now)) return null;
+    void answer() {
+      unawaited(prefs.saveInt(answeredKey, clock.now().millisecondsSinceEpoch));
+      setState(() {});
+    }
+
+    return _observed(
+      uid,
+      name,
+      now,
+      HomeRemoteCardShown(cardId: card.id),
+      HomePromptCardRow(
+        key: ValueKey('home_remote_card_${card.id}'),
+        icon: switch (card.action) {
+          HomeRemoteCardAction.tasks => Icons.task_alt,
+          HomeRemoteCardAction.connectAgent => Icons.link,
+          HomeRemoteCardAction.url => Icons.open_in_new,
+        },
+        label: title,
+        subtitle: tuning.subtitleFor(locale) ?? tuning.subtitleFor('en'),
+        onTap: () {
+          const TypedEvents().emit(HomeRemoteCardTapped(cardId: card.id));
+          answer();
+          switch (card.action) {
+            case HomeRemoteCardAction.tasks:
+              context.read<HomeProvider>().setIndex(HomeProvider.tasksTab);
+            case HomeRemoteCardAction.connectAgent:
+              routeToPage(context, const ConnectAgentPage(surface: AgentConnectOptionTappedSurface.homeCard));
+            case HomeRemoteCardAction.url:
+              unawaited((widget.openLink ?? _openLink)(card.link!));
+          }
+        },
+        onDismiss: () {
+          const TypedEvents().emit(HomeRemoteCardDismissed(cardId: card.id));
+          answer();
+        },
+      ),
+    );
+  }
+
+  static Future<void> _openLink(Uri link) => launchUrl(link, mode: LaunchMode.externalApplication);
 
   Widget? _mac(BuildContext context, String uid, DateTime now, HomeCardTuning tuning, String locale) {
     final prefs = SharedPreferencesUtil();
@@ -233,7 +312,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
     }
     return _observed(
       uid,
-      HomeDiscoveryPrompt.mac,
+      HomeDiscoveryPrompt.mac.name,
       now,
       const HomeMacCardShown(),
       HomePromptCardRow(
@@ -279,7 +358,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
     }
     return _observed(
       uid,
-      HomeDiscoveryPrompt.tasks,
+      HomeDiscoveryPrompt.tasks.name,
       now,
       HomeTasksCardShown(count: count),
       HomePromptCardRow(
@@ -304,10 +383,10 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
   }
 
   /// Counts one show per local day once the card is on screen. The agent card emits its own Shown.
-  Widget _observed(String uid, HomeDiscoveryPrompt prompt, DateTime now, RegisteredEvent? shown, Widget child) {
+  Widget _observed(String uid, String name, DateTime now, RegisteredEvent? shown, Widget child) {
     final prefs = SharedPreferencesUtil();
-    final key = 'homeDiscovery/${prompt.name}/shownDay/$uid';
-    final showsKey = 'homeDiscovery/${prompt.name}/shows/$uid';
+    final key = 'homeDiscovery/$name/shownDay/$uid';
+    final showsKey = 'homeDiscovery/$name/shows/$uid';
     final day = homeDiscoveryLocalDay(now);
     return HomeRowRenderObserver(
       shouldObserve: () => prefs.uid == uid && prefs.getInt(key) != day,

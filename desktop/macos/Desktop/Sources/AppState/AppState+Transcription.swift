@@ -948,50 +948,47 @@ extension AppState {
     let meetingCaptureEnd = audioRecordingMode == .onlyMeetings ? meetingDetector?.resumeOffAt : nil
     // A short take can stop while its DB row is still being written; the stop
     // adopts that row rather than abandoning the segments buffered for it.
-    let sessionCreation = sessionCreationTask
-    sessionCreationTask = nil
     // On-device path: await both Parakeet tail flushes before clearing state so the last words persist to the current conversation.
     if sttSession.useLocalSTT {
-      let mic = localMicService
-      let sys = localSystemService
-      localMicService = nil
-      localSystemService = nil
+      // Leave ownership intact until teardown runs. Sleep may take over
+      // before this task gets a turn on the main actor.
+      let attempt = captureAttempt?.attemptId
       return Task { @MainActor in
-        settleUnsent(self.stopAudioCapture())
-        await mic?.finish()
-        await sys?.finish()
-        let sessionId = await self.adoptStoppedRecordingSession(
-          sessionAtStop: self.currentSessionId,
-          bufferedSegments: self.takeSegmentsBufferedBeforeSession(),
-          creation: sessionCreation)
-        await self.flushTranscriptPersistence()
-        // Same stop contract as cloud: hold the Live card's slot with the
-        // Saving card until the finalized conversation is loaded as a row.
-        self.isFinalizingCapture = sessionId != nil
-        self.clearTranscriptionState(
-          finalizationReason: finalizationReason,
-          runFinalizer: false,
-          allowCloudForceProcess: false,
-          finishSession: false,
-          finishedAt: meetingCaptureEnd)
-        self.silentMicFallbackInProgress = false
-        // Teardown ends here; callers (settings restart, Siri) await only that.
-        // Finalization and the list reload follow without holding them up.
-        Task { @MainActor in
-          if let sessionId,
-            await Self.finishStoppedSession(id: sessionId, reason: finalizationReason, finishedAt: meetingCaptureEnd)
-          {
-            await ConversationFinalizationService.shared.finalizeSession(
-              id: sessionId,
-              reason: finalizationReason,
-              allowCloudForceProcess: false
-            )
+        guard self.isTranscribing, self.captureAttempt?.attemptId == attempt else { return }
+        let drain = self.drainLocalCapture(reason: finalizationReason, stoppedAt: meetingCaptureEnd ?? Date()) {
+          sessionId in
+          // Same stop contract as cloud: hold the Live card's slot with the
+          // Saving card until the finalized conversation is loaded as a row.
+          self.isFinalizingCapture = sessionId != nil
+          self.clearTranscriptionState(
+            finalizationReason: finalizationReason,
+            runFinalizer: false,
+            allowCloudForceProcess: false,
+            finishSession: false,
+            finishedAt: meetingCaptureEnd)
+          self.silentMicFallbackInProgress = false
+          // Teardown ends here; callers (settings restart, Siri) await only that.
+          // Finalization and the list reload follow without holding them up.
+          Task { @MainActor in
+            if let sessionId,
+              await Self.finishStoppedSession(id: sessionId, reason: finalizationReason, finishedAt: meetingCaptureEnd)
+            {
+              await ConversationFinalizationService.shared.finalizeSession(
+                id: sessionId,
+                reason: finalizationReason,
+                allowCloudForceProcess: false
+              )
+            }
+            await self.loadConversations()
           }
-          await self.loadConversations()
         }
+        settleUnsent(self.stopAudioCapture())
+        await drain.value
       }
     }
     // Capture session metadata BEFORE clearing state (clearTranscriptionState sets sessionId to nil).
+    let sessionCreation = sessionCreationTask
+    sessionCreationTask = nil
     let capturedSessionId = currentSessionId
     let capturedBackendId = currentBackendConversationId ?? pendingBackendConversationId
     let bufferedSegments = takeSegmentsBufferedBeforeSession()
@@ -1198,7 +1195,10 @@ extension AppState {
       return .discarded
     }
     conversationRotationInFlight = true
-    defer { conversationRotationInFlight = false }
+    let rotationAttempt = captureAttempt?.attemptId
+    defer {
+      if captureAttempt?.attemptId == rotationAttempt { conversationRotationInFlight = false }
+    }
     log("Transcription: Finishing conversation — reason=\(finalizationReason.rawValue)")
     recordingGeneration &+= 1
     let rotationGeneration = recordingGeneration
@@ -1219,8 +1219,13 @@ extension AppState {
     // than racing into the next one. `finish()` delivers its segments on the main actor and
     // returns only once they're persisted. Fresh instances are armed in the reconnect block below.
     if sttSession.useLocalSTT {
-      await localMicService?.finish()
-      await localSystemService?.finish()
+      let mic = localMicService
+      let system = localSystemService
+      await mic?.finish()
+      guard isTranscribing, recordingGeneration == rotationGeneration else {
+        return .error("transcription session changed during rotation")
+      }
+      await system?.finish()
       await flushTranscriptPersistence()
     } else {
       // Close the cloud stream before marking the old local session finished, so no late
@@ -1378,6 +1383,8 @@ extension AppState {
     let lang = AssistantSettings.shared.effectiveTranscriptionLanguage
     let sessionConversationRole = nextConversationRole ?? currentConversationRole
     let sessionGeneration = recordingGeneration
+    let sessionUsesLocalSTT = sttSession.useLocalSTT
+    let sessionCaptureAttemptId = captureAttempt?.attemptId
     sessionCreationTask = Task { () -> Int64? in
       var createdSessionId: Int64?
       do {
@@ -1388,8 +1395,8 @@ extension AppState {
           inputDeviceName: recordingInputDeviceName,
           clientConversationId: nextClientConversationId,
           conversationRole: sessionConversationRole,
-          finalizationStrategy: sttSession.useLocalSTT ? .localSegments : .cloudReconcile,
-          captureAttemptId: await MainActor.run(body: { self.captureAttempt?.attemptId })
+          finalizationStrategy: sessionUsesLocalSTT ? .localSegments : .cloudReconcile,
+          captureAttemptId: sessionCaptureAttemptId
         )
         createdSessionId = sessionId
         guard self.isTranscribing,

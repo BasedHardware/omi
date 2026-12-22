@@ -5,6 +5,7 @@
 // renders a retry surface rather than exiting -- and background entry points
 // (Firebase messaging, on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
+import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/app_update/patch_updates.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
@@ -448,6 +449,7 @@ Future _init() async {
   if (PhysicalQualification.enabled) {
     await PhysicalQualification.startupStage('crash_reporter', CrashlyticsManager.init);
   }
+  ServerExperiments.instance.refreshIfDue();
   if (isAuth) {
     PlatformManager.instance.crashReporter.identifyUser(
       FirebaseAuth.instance.currentUser?.email ?? '',
@@ -736,6 +738,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     ListenClientState.instance.onLifecycle(state);
 
     if (state == AppLifecycleState.resumed) {
+      ServerExperiments.instance.refreshIfDue();
       _patchUpdates?.resume();
       if (!PhysicalQualification.enabled) _startDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(true);

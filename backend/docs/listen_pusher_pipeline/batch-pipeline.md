@@ -71,7 +71,7 @@ public provenance uses `speaker_label_provenance.project_source`.
 
 A sufficiently covered AHC result containing exactly one evidenced voice skips
 pyannote and uses the same assignment/naming stage. Missing/partial evidence never
-qualifies for this shortcut. V1 comparisons remain in `transcription_shadow_results/v1`;
+qualifies for this shortcut. Old shadow V1 comparisons remain in `transcription_shadow_results/v1`;
 v2 scalar outcomes/comparisons are separate. No private text or vectors enter metrics.
 
 `TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED=false` independently gates sync/WAL cutover.
@@ -150,6 +150,9 @@ With `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their f
 The pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding.
 Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
 Presence of `retained_without_transcription_at`, including null or false, stops Python Record admission and fallback. Pushd checks existing token transactions. Native publication and summary recheck the conversation. Finish, GPU grants and summary dispatch share the Postgres retention fence. Storage may still accept audio between checks.
+
+Late uploads keep receipts. Python rechecks retention through dispatch and projection.
+[Drain before tagging](../runbooks/retain-closed-captures.md#python-dispatch-drain).
 
 ### Batch projection summary custody
 

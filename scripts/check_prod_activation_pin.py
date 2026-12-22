@@ -1,15 +1,35 @@
 """Keep explicit Cloud Run disables and independent capacity witnesses."""
 
 import ast
+import subprocess
 from collections import Counter
 import re
 import sys
 
 import yaml
 
-from prod_guard_diff import CHARTS, RUNTIME, changes, revisions
+from prod_guard_diff import CHARTS, RUNTIME, changes, git, revisions
 
 WITNESSES = (':(glob)**/test_*hpa*replay*.py', ':(glob)**/test_*chart*.py')
+REGISTRY = 'config/feature-flags.yaml'
+# A retired name may still appear in the registry, docs, changelogs and tests; any other mention is a reader.
+NOT_READERS = (
+    f':(exclude){REGISTRY}',
+    ':(exclude,glob)**/*.md',
+    ':(exclude,glob)**/docs/**',
+    ':(exclude,glob)**/CHANGELOG*',
+    ':(exclude,glob)**/test_*',
+    ':(exclude,glob)**/*_test.*',
+    ':(exclude,glob)**/*.test.*',
+    ':(exclude,glob)**/*Tests.swift',
+    ':(exclude,glob)**/test/**',
+    ':(exclude,glob)**/tests/**',
+    ':(exclude,glob)**/__tests__/**',
+)
+RETIRE_HINT = (
+    f'To retire a key properly, list it under retired: in {REGISTRY} and delete every read and '
+    'every declaration of it in the same change; the guard then accepts the removal.'
+)
 
 
 def environments(text):
@@ -22,8 +42,39 @@ def environments(text):
     }
 
 
-def deletions(before, after):
+def retired_keys(text):
+    return {entry['key'] for entry in (yaml.safe_load(text) or {}).get('retired') or []}
+
+
+def head_file(head, path):
+    try:
+        return git('show', f'{head}:{path}')
+    except Exception:  # absent at this revision
+        return ''
+
+
+def readers_at(head):
+    def readers(key):
+        # A whole-repo search for the exact name, so the answer never depends on what the flag registry parses.
+        found = subprocess.run(
+            ['git', 'grep', '-l', '-w', '-F', '-e', key, head, '--', *NOT_READERS], capture_output=True, text=True
+        )
+        return found.stdout.split()
+
+    return readers
+
+
+def deletions(before, after, *, retired=frozenset(), declared=None, readers=lambda key: ()):
+    """Yield one failure per removed kill-switch key.
+
+    Cloud Run keeps a deleted variable, so a removal is accepted only for a key that is listed as retired, is declared
+    nowhere in the resulting tree and has no reader any more: its leftover value then does nothing, and an older
+    image still reads the value it reads today. `retired`, `declared` (every key still declared in the resulting
+    runtime manifests, default: those of `after`) and `readers` (key -> paths that mention it) come from the head tree.
+    """
     current = environments(after)
+    if declared is None:
+        declared = {key for env in current.values() for key in env}
     for (kind, service), env in environments(before).items():
         for key in env.keys() - current.get((kind, service), {}).keys():
             value = env[key]
@@ -32,10 +83,17 @@ def deletions(before, after):
                 or isinstance(value, dict)
                 and value.get('category') == 'ops_kill'
             ):
-                yield (
+                message = (
                     f'kill-switch-key-deleted: {key} removed from {service}. '
-                    'Set the explicit disable literal; Cloud Run merges env and preserves the previous served value.'
+                    'Set the explicit disable literal; Cloud Run merges env and preserves the previous served value. '
+                    + RETIRE_HINT
                 )
+                if key not in retired:
+                    yield message
+                elif key in declared:
+                    yield f'{message} {key} is retired but another service still declares it.'
+                elif paths := list(readers(key)):
+                    yield f'{message} {key} is retired but still mentioned in: {", ".join(paths[:5])}.'
 
 
 def capacities(node, path=()):
@@ -80,10 +138,10 @@ def rewritten(before, after, field, old):
     return not (new_checks - old_checks) and (name, old) in left - right
 
 
-def errors(configs, witnesses):
+def errors(configs, witnesses, *, retired=frozenset(), declared=None, readers=lambda key: ()):
     for path, before, after in configs:
         if path in RUNTIME:
-            yield from deletions(before, after)
+            yield from deletions(before, after, retired=retired, declared=declared, readers=readers)
             continue
         left, right = (dict(capacities(yaml.safe_load(text))) for text in (before, after))
         for keys in left:
@@ -98,7 +156,17 @@ def errors(configs, witnesses):
 
 if __name__ == '__main__':
     refs = revisions()
-    failures = list(errors(changes(*refs, *RUNTIME, CHARTS), list(changes(*refs, *WITNESSES))))
+    head = refs[1]
+    declared = {key for path in RUNTIME for env in environments(head_file(head, path)).values() for key in env}
+    failures = list(
+        errors(
+            changes(*refs, *RUNTIME, CHARTS),
+            list(changes(*refs, *WITNESSES)),
+            retired=retired_keys(head_file(head, REGISTRY)),
+            declared=declared,
+            readers=readers_at(head),
+        )
+    )
     for failure in failures:
         print(failure)
     sys.exit(bool(failures))

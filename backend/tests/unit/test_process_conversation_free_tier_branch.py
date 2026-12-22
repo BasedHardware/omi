@@ -1205,7 +1205,6 @@ async def test_silent_job_retry_and_completed_replay_never_fan_out(
     complete = MagicMock(return_value=True)
     monkeypatch.setattr(finalizer.lifecycle_service, 'complete_finalization_fanout', complete)
     for name in [
-        '_maybe_start_shadow',
         'link_duplicate_captures',
         'extract_memories',
         'record_finalized_meeting_receipt',

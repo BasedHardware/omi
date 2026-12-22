@@ -4549,6 +4549,36 @@
    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
   },
+  "Home Remote Card Shown": {
+   "est_events_per_day": 700,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Server-defined Home card (mobile-home-cards rule), off until a card is listed. Pre-launch upper estimate from the Home Mac and tasks cards; replace with a 7-day count once a card has run.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Remote Card Tapped": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Server-defined Home card (mobile-home-cards rule), off until a card is listed. Pre-launch upper estimate from the Home Mac and tasks cards; replace with a 7-day count once a card has run.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Remote Card Dismissed": {
+   "est_events_per_day": 120,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Server-defined Home card (mobile-home-cards rule), off until a card is listed. Pre-launch upper estimate from the Home Mac and tasks cards; replace with a 7-day count once a card has run.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
   "Home Sample Conversation Shown": {
    "est_events_per_day": 800,
    "identified": true,

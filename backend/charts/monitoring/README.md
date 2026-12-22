@@ -937,7 +937,7 @@ UIDs listed in `live-alert-gate.json`. The monitoring workflow uses `--mode
 import` to upsert, by stable UID (POST when absent, PUT when present), the
 committed live-STT allowlist, the two Redis cache connection rules
 (`omi-redis-cache-conn-warn`/`page` from `resilience.json`), and every UID in
-`live-alert-gate.json`, including the finalization rules in `alerts/resilience.json`.
+`live-alert-gate.json`, including the finalization rules in `alerts/pusher-finalization.json`.
 Production upserts the datasource canaries and reads them back before any
 KeepLast business rule is written. Development writes the same gated UIDs with
 `execErrState` Error and does not install canaries. Grafana-assigned query

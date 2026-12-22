@@ -29,7 +29,7 @@ from config.sync_bridge_containment import (
     contained_donor_merge_enabled,
     contained_donor_merge_mode,
 )
-from config.sync_finalize import sync_bridge_custody_keeps_source, sync_finalize_target_recovery_enabled
+from config.sync_finalize import custody_keep_admission, sync_finalize_target_recovery_enabled
 from models.finalization_owner import python_owns_finalization
 from prometheus_client import Counter
 from utils.conversations.recorded_time import segment_span, segment_span_is_exact
@@ -46,6 +46,7 @@ from database.sync_bridges import mark_sync_bridge_cleaned
 from utils.conversations.action_item_refresh import transfer_donor
 from utils.conversations.merge_conversations import copy_sync_bridge_audio, retract_sync_bridge_source
 from utils.metrics import OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL, OMI_SYNC_BRIDGE_RETRACTION_TOTAL
+from utils.sync.custody_keep_metrics import record_custody_keep
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import (
     ContainedDonorShadowOutcome,
@@ -61,7 +62,7 @@ from utils.sync.assignment_errors import (
 )
 from utils.sync.telemetry import bounded_exception_reason, bounded_exception_type
 from utils.sync.fsr_metadata import read_bridge_target, read_metadata
-from utils.sync import bridge_pending, processing_hold
+from utils.sync import bridge_pending, capture_deadline, processing_hold
 from utils.sync.live_overlap import choose_live_overlap, span_contained
 from utils.conversations.fragment_visibility import is_user_curated
 
@@ -280,12 +281,15 @@ def _finish_pending_live_bridge(uid: str, conversation_id: str, *, require_pytho
         logger.debug('event=sync_bridge outcome=superseded reason=pending_live_anchor')
         return conversation_id
     except SyncAssignmentConflict as error:
-        if error.subtype == SyncAssignmentConflictReason.V3_CUSTODY and sync_bridge_custody_keeps_source(uid):
+        admission = custody_keep_admission(uid) if error.subtype == SyncAssignmentConflictReason.V3_CUSTODY else None
+        if admission is not None:
             # Custody refuses to fold this source into the target (any CustodyBlocked
             # reason; most repeat on every retry). Keep the source as its own record, as
             # assignment already does without an explicit target (#28140). The pending
             # marker stays, so a later bridge can still fold it while custody allows.
-            logger.info('event=sync_bridge outcome=kept_source reason=v3_custody')
+            # Counted before the sampled log line: one increment per keep, by admitting entry.
+            record_custody_keep(admission)
+            logger.info('event=sync_bridge outcome=kept_source reason=v3_custody admission=%s', admission)
             return conversation_id
         if error.subtype != SyncAssignmentConflictReason.CONTAINED_DONOR_NOT_CONTAINED:
             raise
@@ -473,10 +477,11 @@ def finish_sync_bridges(
 
 
 def resume_pending(uid: str, conversation_id: str, row: dict, context: dict | None) -> tuple[str, dict | None]:
-    """Retain enrichment custody until the pending live identity can be settled.
+    """Wait once for the live target, then let the donor have its own summary.
 
-    None means this callback yielded (or transferred) its obligation. Visibility
-    expiry does not release merge custody while the capture remains active.
+    None means this callback yielded (or transferred) its obligation. Inside the
+    hide window the target's completion wakes it. Past the deadline it keeps
+    waiting only while something can still finish the target.
     """
     if not row.get(bridge_pending.FIELD) or is_user_curated(row):
         return conversation_id, row
@@ -494,27 +499,23 @@ def resume_pending(uid: str, conversation_id: str, row: dict, context: dict | No
         if not current or current.get('deleted'):
             return canonical, None
         row = current
-    target = (
-        read_bridge_target(conversations_db, uid, row[bridge_pending.FIELD]['target_id'], wait_only=True)
-        if row.get(bridge_pending.FIELD)
-        else None
-    )
-    if target is not None and not python_owns_finalization(target):
-        raise processing_hold.finalization_owner_deferral()
-    target_active = bool(target and not target.get('deleted') and target.get('status') in ('in_progress', 'processing'))
-    if bridge_pending.hidden(row) or target_active:
-        if context is not None:
-            now = bridge_pending.current_time()
-            context.update(
-                defer_reason='pending_live_bridge',
-                defer_until=(
-                    min(now + 30, row[bridge_pending.FIELD]['expires_at'])
-                    if bridge_pending.hidden(row, now=now)
-                    else now + 30
-                ),
-            )
-        return conversation_id, None
-    return conversation_id, row
+    if not row.get(bridge_pending.FIELD):
+        return conversation_id, row
+    now = bridge_pending.current_time()
+    until = row[bridge_pending.FIELD]['expires_at']
+    if not bridge_pending.hidden(row, now=now):
+        target_id = row[bridge_pending.FIELD]['target_id']
+        target = read_bridge_target(conversations_db, uid, target_id, wait_only=True)
+        if target is not None and not python_owns_finalization(target):
+            raise processing_hold.finalization_owner_deferral()
+        if not target or target.get('deleted') or target.get('status') not in ('in_progress', 'processing'):
+            return conversation_id, row
+        if not capture_deadline.finishing(uid, target_id):
+            return conversation_id, row
+        until = now + bridge_pending.MAX_WAIT_SECONDS
+    if context is not None:
+        context.update(defer_reason='pending_live_bridge', defer_until=until)
+    return conversation_id, None
 
 
 def finish_sync_segment(

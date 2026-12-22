@@ -3,6 +3,7 @@ package batchfollow
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/option"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -320,5 +322,36 @@ func TestSummaryReplayDeniedOnPromotedQueue(t *testing.T) {
 	snap, err := ref.Get(ctx)
 	if err != nil || !snap.UpdateTime.Equal(written.UpdateTime) || calls.Load() != 4 {
 		t.Fatalf("outbox changed or unexpected attempts: %d %v", calls.Load(), err)
+	}
+}
+
+func TestSummaryDeletionFence(t *testing.T) {
+	db := docstoretest.Open(t)
+	row := session.Session{UID: "owner", ID: "session", ConversationID: "conversation"}
+	out := SessionOutbox{Docs: db.Store}
+	a := queuetest.Admitting(t, row.UID)
+	db.Mark(t, row.UID, map[string]any{"wipe_status": "pending"})
+	for _, tc := range []struct {
+		kind session.Kind
+		want error
+	}{
+		{"", docstore.ErrOwnerDeleting},
+		{session.ExternalUpload, docstore.ErrOwnerDeleting},
+		{session.WAL, session.ErrDeleted},
+		{session.NativeRecord, session.ErrDeleted},
+	} {
+		row.Kind = tc.kind
+		got, err := out.EnqueueSession(t.Context(), a, row, time.Unix(900, 0))
+		if got != session.SummaryDeferred || !errors.Is(err, tc.want) {
+			t.Fatalf("kind %q: %v, %v", tc.kind, got, err)
+		}
+	}
+	if db.Exists(t, outboxCollection+"/"+digest(row.UID+"\x00"+row.ConversationID)) {
+		t.Fatal("owner fence allowed an outbox write")
+	}
+	db.Mark(t, row.UID, map[string]any{"wipe_status": "cancelled"})
+	row.Kind = session.ExternalUpload
+	if _, err := out.EnqueueSession(t.Context(), a, row, time.Unix(960, 0)); !errors.Is(err, session.ErrDeleted) {
+		t.Fatalf("missing conversation must still retire the session: %v", err)
 	}
 }

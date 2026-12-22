@@ -448,11 +448,41 @@ The upload gate applies the response body's `retry_after_seconds` to that record
 using the WAL upload group (conversation, session, batch family, location).
 Each refused file uses the larger of Retry-After and the body hint, doubling
 on repeated refusals up to 24 hours. The signed-in account's waits survive
-restart. A fresh 503 at least 72 hours after the first refusal parks only the
-submitted file. A typed privacy, BYOK or record custody conflict (409) parks it
-immediately. Parking blocks automatic and manual posts while leaving the audio
-pending on disk. The account limiter still takes precedence for manual retries.
-Daily coverage recovery can bypass transient waits but never a park. A compatible server can include an exact-bundle
+restart. A typed 409 privacy or BYOK refusal parks the file immediately. A new
+409 `record_capture_conflict` instead allows one retry of the submitted file
+after 24 hours. The server checks ownership and coverage again on every attempt.
+A fresh 503 at least 72 hours after the first refusal parks only the submitted
+file, except for `record_capture_pending` with `X-Omi-Record-Retry: missing-jobs-v1`,
+which also allows one retry after 24 hours. Any subsequent 503 keeps that
+daily delay. A request consisting entirely of daily probes does not extend
+the recording-wide wait for unsent files. Earlier parks have no stored
+reason and remain parked. The phone keeps the audio on disk.
+No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
+all respect the daily deadline, permanent parks and account limits.
+On either upload route, only a 409 with a top-level `record_capture_privacy_blocked`
+or `sync_batch_privacy_blocked` and `X-Omi-Sync-Disabled: account` can mark an account
+opt-out. The phone retains the park plus a separate fingerprint of the owner, file
+name and contents, conversation and session. Missing identities stay parked.
+After the server confirms cloud sync is on, the normal transfer gate can check
+`POST /v2/sync-local-files/privacy-check` with just `conversation_id` and
+`recording_session_id`. Only a 200 with `{"allowed":true}` for the same account,
+target and files permits the ordinary upload. The check never acknowledges audio.
+Failed probes defer another metadata check for at least 15 minutes. A later
+recording conflict sets a daily deadline for the check. It never grants permission
+to send a file. A kept-on-device answer also leaves the park intact.
+The first refusal binds the hold to the digest of the completed upload stream.
+An incomplete read grants no retry. After the account check, the phone verifies
+a snapshot of the whole batch and uses it for receipt fallback and authentication
+replays. A batch over 16 MiB stays parked. If the path has changed when the
+response arrives, that response cannot retire the replacement file.
+
+Sign-out saves only hashed keys, fingerprints and integer wait values for parked
+files. A new login must reconfirm the cloud setting. Returning to the same account
+does not revalidate work queued by the old login. A clock correction cannot erase
+a park. Older clients can read the original signed-in V2 rows but cannot restore
+the anonymized rows retained at sign-out.
+
+Daily coverage recovery can bypass ordinary transient waits. A compatible server can include an exact-bundle
 coverage ticket. The phone checkpoints the first wait and next due time per
 account and sealed filename and digest. On the next due pass it sends a
 metadata-only PUT when the bundle still matches, and defers the multipart
