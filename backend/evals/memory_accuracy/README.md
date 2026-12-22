@@ -199,6 +199,3 @@ rewrite `manifest.json`. Results from different dataset digests are never compar
 4. Gold was drafted with Claude and checked by a blind second pass from a separate Claude instance (`labels/`).
    Three of the ten days are hand checked. It is not real data, and a few hundred labels cannot rank close prompts:
    use it to catch regressions, not to pick winners.
-
-`python -m evals.memory_accuracy.gate` replays owner attribution (labelled, unlabelled, wrongly labelled, merged
-speakers) through production intake; run it once per value of `MEMORY_L1_OWNER_INFERENCE_ENABLED`.
