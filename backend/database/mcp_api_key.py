@@ -483,7 +483,7 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         "app_id": app_id,
         "scopes": scopes,
     }
-    if set(scopes) == LEGACY_READ_SCOPES:
+    if frozenset(scopes) == LEGACY_READ_SCOPES:
         # Never repair malformed scopes into the eligible four-scope preset.
         update_payload.pop("scopes")
     if explicit_scopes:

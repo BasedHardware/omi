@@ -935,7 +935,7 @@ def get_conversations_by_ids(
                     'message': 'A paid plan is required to access this conversation.',
                 },
             }
-        item = {
+        item: Dict[str, Any] = {
             'id': cid,
             **_conversation_detail_page(
                 uid,
@@ -946,7 +946,9 @@ def get_conversations_by_ids(
             ),
             'truncated_fields': [],
         }
-        item["conversation"]["transcript_truncated"] = item["truncated"]
+        conv_card = item.get('conversation')
+        if isinstance(conv_card, dict):
+            conv_card['transcript_truncated'] = item['truncated']
         return localize_timestamps(item, zone) if zone is not None else item
 
     def envelope(items: List[Dict[str, Any]]) -> Dict[str, Any]:

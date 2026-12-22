@@ -28,8 +28,9 @@ def effective_mcp_key_scopes(data: dict) -> list[str]:
         and isinstance(created, datetime)
         and created.tzinfo is not None
         and created < datetime(2026, 12, 14, tzinfo=timezone.utc)
+        and isinstance(raw, list)
         and validate_mcp_scopes(raw)
-        and set(raw) == LEGACY_READ_SCOPES
+        and frozenset(raw) == LEGACY_READ_SCOPES
     ):
         return sorted(MCP_READ_ONLY_API_KEY_SCOPES)
     return normalize_mcp_scopes(raw, explicit_scopes=explicit)
