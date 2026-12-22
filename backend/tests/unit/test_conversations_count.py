@@ -659,14 +659,17 @@ def _visible_list_ids(monkeypatch, docs, *, include_discarded):
         )
 
 
-@pytest.mark.parametrize('aggregate', [None, 'off', 'invalid', 'on'])
+@pytest.mark.parametrize(
+    'aggregate,indexed',
+    [(None, True), ('on', True), ('invalid', True), ('off', False), (' FALSE ', False), ('0', False), ('no', False)],
+)
 @pytest.mark.parametrize(
     'visible,donors,deleted,duplicates',
     # Use one-tenth scale for the fast unit suite. Snapshot counts are exact.
     [(400, 600, 4, 50), (800, 2000, 96, 400)],
 )
 def test_donor_heavy_count_excludes_redirects_before_streaming(
-    monkeypatch, visible, donors, deleted, duplicates, aggregate
+    monkeypatch, visible, donors, deleted, duplicates, aggregate, indexed
 ):
     from utils.sync import bridge_pending
 
@@ -703,7 +706,7 @@ def test_donor_heavy_count_excludes_redirects_before_streaming(
     count, record = _real_count(monkeypatch, docs=docs, statuses=_INCIDENT_STATUSES)
 
     assert count == len(listed) == visible - 1
-    if aggregate == 'on':
+    if indexed:
         assert len(record) == 16
         assert streamed == {'sync_bridge_pending.expires_at': 3}
     else:
@@ -1215,13 +1218,14 @@ def test_home_aggregate_deadline_is_shared_across_intersections(monkeypatch):
     assert error.value.status_code == 503
 
 
-def test_long_status_lists_keep_the_bounded_query_shape(monkeypatch):
-    monkeypatch.setenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', 'on')
-    statuses = ['completed'] + [f'status-{i}' for i in range(19)]
+@pytest.mark.parametrize('size,expected_calls', [(10, 16), (11, 1), (20, 1)])
+def test_home_count_uses_bounded_scans_above_ten_statuses(monkeypatch, size, expected_calls):
+    monkeypatch.delenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', raising=False)
+    statuses = ['completed'] + [f'status-{i}' for i in range(size - 1)]
     docs = [
         {'id': 'hidden', 'discarded': False, 'deleted': True, 'status': 'completed'},
         {'id': 'visible', 'discarded': False, 'status': 'completed'},
     ]
     count, record = _real_count(monkeypatch, docs=docs, statuses=statuses)
     assert count == 1
-    assert len(record) == 1
+    assert len(record) == expected_calls
