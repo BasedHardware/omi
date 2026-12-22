@@ -45,7 +45,8 @@ func (f *handoverFixture) reopen(limit int) {
 }
 
 func TestVendorRecoverySendsOnceMore(t *testing.T) {
-	for first, second := range map[session.Route]session.Route{session.Modulate: session.Soniox, session.Soniox: session.Modulate} {
+	for _, order := range [][2]session.Route{{session.Modulate, session.Soniox}, {session.Soniox, session.Modulate}} {
+		first, second := order[0], order[1]
 		t.Run(string(first), func(t *testing.T) {
 			f := newHandoverFixture(t)
 			f.failAsOldWorker(first)
