@@ -101,6 +101,8 @@ def seams(monkeypatch):
     monkeypatch.setattr(go_paid_release.time, 'time', lambda: NOW)
     monkeypatch.setattr(go_paid_release, 'session_log_configured', lambda: fake.configured)
     monkeypatch.setattr(go_paid_release, 'submit_with_context', fake.submit)
+    fake.parked_settles = []
+    monkeypatch.setattr(go_paid_release, '_queue_parked_settle', fake.parked_settles.append)
     monkeypatch.setattr(go_paid_release, 'record_fallback', lambda **kwargs: fake.fallbacks.append(kwargs))
     monkeypatch.setattr(go_paid_release.go_session, 'release_paid_held', fake.release)
     return fake
@@ -111,6 +113,7 @@ def test_after_paid_save_arms_then_queues_only_a_new_payment_and_never_raises(se
     assert go_paid_release.after_paid_save('owner', 'subscription:evt_2', PAID, PAID) is None
     assert seams.calls == [('arm', 'owner', 'paid-release:checkout:cs_1', go_paid_release.RETRY_AFTER_SECONDS)]
     assert seams.queued == [('owner', 'paid-release:checkout:cs_1', True)]
+    assert seams.parked_settles == ['owner']  # Python's parked uploads, for the new payment only (SCA-6641).
 
     seams.configured = False
     go_paid_release.after_paid_save('owner', 'checkout:cs_3', FREE, PAID)
