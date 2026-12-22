@@ -178,7 +178,7 @@ jobs:
 
       - name: Prepare Firebase and production app configuration
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.MOBILE_APP_OPENAI_API_KEY }}
           INSTABUG_API_KEY: ${{ secrets.INSTABUG_API_KEY }}
           ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
           GROWTHBOOK_API_KEY: ${{ secrets.GROWTHBOOK_API_KEY }}

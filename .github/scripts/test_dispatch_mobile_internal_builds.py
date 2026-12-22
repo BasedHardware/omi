@@ -484,6 +484,11 @@ class TestGithubAndroidDistribution(unittest.TestCase):
         ):
             self.assertEqual(mod.last_github_android_build("token"), (ANDROID_SHA, "normal"))
 
+    def test_android_workflow_uses_a_dedicated_mobile_openai_secret(self):
+        workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
+        self.assertIn("OPENAI_API_KEY: ${{ secrets.MOBILE_APP_OPENAI_API_KEY }}", workflow)
+        self.assertNotIn("secrets.OPENAI_API_KEY", workflow)
+
     def test_workflow_declares_the_receipt_names_consumed_by_the_dispatcher(self):
         workflow = (REPO_ROOT / ".github/workflows" / mod.GITHUB_ANDROID_WORKFLOW).read_text(encoding="utf-8")
         self.assertIn(f"run-name: {mod.ANDROID_RUN_TITLE_PREFIX}" + "${{ inputs.source_sha }}", workflow)
