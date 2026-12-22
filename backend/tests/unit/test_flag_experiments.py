@@ -5,7 +5,6 @@ import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -644,9 +643,11 @@ def test_preview_scales_a_pendant_audience_from_a_sample_and_prints_no_account()
     assert 'account-' not in json.dumps(found)
 
 
-def test_the_runbook_names_an_emulator_check_that_compiles():
-    """The store-shape check needs the Firestore emulator, so no unit run executes it: the runbook is how it runs."""
-    backend = Path(__file__).resolve().parents[2]
-    script = backend / 'scripts' / 'flag_experiments_emulator_test.py'
-    compile(script.read_text(), str(script), 'exec')
-    assert 'backend/scripts/flag_experiments_emulator_test.py' in (backend / 'docs/runbooks/omi-flags.md').read_text()
+def test_the_emulator_check_seeds_rules_the_resolver_reads_as_experiments():
+    """The store-shape check needs the Firestore emulator, so no unit run executes it. Its seed rule is checked
+    here: a rule the resolver read as an ordinary flag would make that check pass on nothing."""
+    from scripts import flag_experiments_emulator_test as emulator_check
+
+    config = experiments.parse_payload(emulator_check._rule({})['payload'])
+    assert config is not None and [name for name, _ in config.arms] == ['control', 'test']
+    assert len(set(emulator_check.KEYS)) == 2
