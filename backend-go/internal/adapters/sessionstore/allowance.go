@@ -90,13 +90,33 @@ func available(ctx context.Context, tx database, uid string, plan AudioPlan, aut
 	}
 	var reserved float64
 	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
- WHERE uid=$1 AND ($2 OR period=$3)`, uid, automatic, plan.period()).Scan(&reserved)
+ WHERE uid=$1 AND ($2 OR period=$3) AND request_key NOT LIKE $4`, uid, automatic, plan.period(), speechKey+"%").Scan(&reserved)
 	return max(0, userstail.FreeSeconds-reserved), err
 }
 
 // The monthly claim keeps one receipt in the reservation table, so no schema
 // changes: the audio it admitted this month.
 const grantKey = "monthly:"
+
+// speechKey receipts hold the platform speech seconds this engine settled for
+// ordinary sync uploads in a month (not the audio Python already debits: journals,
+// cap holds and Records). They are what the usage publisher reads, and no
+// reservation sum counts them.
+const speechKey = "speech:"
+
+// settleReservedSQL gives back what a settled chunk reserved above what it used:
+// a complete chunk keeps its speech seconds, a failed one nothing. It runs once
+// per chunk under the tenant lock, whichever path settled it.
+const settleReservedSQL = `WITH done AS (
+ SELECT chunk_key, (metadata->>'free_reserved')::float8 AS reserved,
+  CASE WHEN state='complete' THEN LEAST((metadata->>'free_reserved')::float8, speech_seconds) ELSE 0 END AS kept
+ FROM session_chunks WHERE uid=$1 AND metadata->>'free_period'=$2 AND state IN ('complete','failed')
+ AND NOT COALESCE(metadata ? 'free_settled',false) FOR UPDATE
+ ), marked AS (
+ UPDATE session_chunks c SET metadata=c.metadata||'{"free_settled":true}'::jsonb
+ FROM done d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key RETURNING d.reserved-d.kept AS refund)
+ UPDATE session_audio_reservations SET seconds=GREATEST(0,seconds-(SELECT COALESCE(sum(refund),0) FROM marked))
+ WHERE uid=$1 AND request_key=$3 AND EXISTS (SELECT FROM marked)`
 
 // bindClaim attaches the edge's decision when it is for the observation's own
 // month. A claim of another month, or an empty one, leaves the plan as observed.
@@ -120,6 +140,9 @@ func (p AudioPlan) metered() bool { return p.Claim != nil && !p.Claim.Funded }
 // charged one after another against it.
 func claimLeft(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (float64, error) {
 	var spent float64
+	if _, err := tx.Exec(ctx, settleReservedSQL, uid, plan.period(), grantKey+plan.period()); err != nil {
+		return 0, err
+	}
 	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
  WHERE uid=$1 AND request_key=$2`, uid, grantKey+plan.period()).Scan(&spent)
 	return max(0, float64(plan.Claim.Seconds)-spent), err
@@ -147,6 +170,8 @@ const parkSQL = `WITH inputs AS (
  UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
  allowance_deadline=CASE WHEN d.held THEN ` + parkDeadline + ` ELSE c.allowance_deadline END,
  metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
+ WHEN $6::text<>'' AND NOT d.held THEN COALESCE(c.metadata,'{}'::jsonb)||
+ jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s)
  ELSE c.metadata END
  FROM decisions d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key
  RETURNING CASE WHEN NOT d.held THEN c.capture_end_s-c.capture_start_s ELSE 0 END AS duration)
@@ -176,7 +201,11 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 		}
 	}
 	var seconds float64
-	err := tx.QueryRow(ctx, parkSQL, uid, keys, plan != nil && !plan.funded(), paidUntil, remaining).Scan(&seconds)
+	reservedPeriod := ""
+	if plan != nil && plan.metered() {
+		reservedPeriod = plan.period()
+	}
+	err := tx.QueryRow(ctx, parkSQL, uid, keys, plan != nil && !plan.funded(), paidUntil, remaining, reservedPeriod).Scan(&seconds)
 	if err != nil {
 		return err
 	}

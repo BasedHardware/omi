@@ -243,6 +243,7 @@ def _submit_failure(status, phase, error, detail=None):
 
 
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
+USAGE_PATH = '/internal/batch/session-usage'
 PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
 
 
@@ -366,6 +367,13 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     ):
         raise GoAdmissionUnavailable('paid release receipt mismatch')
     return reply
+
+
+def usage(uid):
+    """``{period: seconds}`` of ordinary speech workerd settled for the owner, or None when it has no route."""
+    reply = _call('GET', USAGE_PATH, uid, timeout=5, token_timeout=2)
+    periods = reply.get('periods') if isinstance(reply, dict) and reply.get('version') == 1 else None
+    return periods if isinstance(periods, dict) else None
 
 
 def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:

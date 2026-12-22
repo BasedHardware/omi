@@ -369,7 +369,9 @@ def allowance_claim(allowance, period):
         return 'funded', period
     if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
         return None
-    return remaining, period
+    # What was left before any Go work: Go takes off its own spend, so what the ledger already
+    # holds of it must not come off twice.
+    return remaining + max(0, allowance.go_published_seconds), period
 
 
 def _refuse_denied_recording_policy(user):

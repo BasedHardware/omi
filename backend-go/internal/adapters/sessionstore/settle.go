@@ -113,7 +113,8 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
         lease_until=NULL,settled_at=clock_timestamp()
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
-		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk
+		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
+		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false))`
 
 func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route) (bool, error) {
 	state := session.Complete
@@ -121,8 +122,8 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 		state = session.Failed
 	}
 	var sid string
-	var byok bool
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(route, &sid, handles, &byok)
+	var byok, ordinary bool
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(route, &sid, handles, &byok, &ordinary)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks
@@ -140,6 +141,11 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	if !byok {
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
+		}
+		if ordinary && !result.Failed && result.SpeechSeconds > 0 {
+			if writeErr := recordSpeech(ctx, tx, uid, result.SpeechSeconds); writeErr != nil {
+				return false, writeErr
+			}
 		}
 	}
 	if result.Payload != nil && !result.Failed {
@@ -161,6 +167,38 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 // byokChunk is true for a chunk the edge admitted with BYOK funding. Funding
 // is stamped into metadata from the signed owner proof, never the body.
 const byokChunk = "COALESCE(c.metadata->>'funding'='byok',false)"
+
+// recordSpeech adds the settled speech seconds of an ordinary sync chunk to the
+// month's receipt. It only grows: the usage publisher takes the difference from
+// its own cursor, so a repeated or concurrent publish never charges twice.
+func recordSpeech(ctx context.Context, tx pgx.Tx, uid string, seconds float64) error {
+	_, err := tx.Exec(ctx, `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ SELECT $1,$3||p,p,'none',$2 FROM (SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM') AS p) m
+ ON CONFLICT(uid,request_key) DO UPDATE SET seconds=session_audio_reservations.seconds+excluded.seconds`,
+		uid, seconds, speechKey)
+	return err
+}
+
+// OwnerSpeech is every month's ordinary platform speech seconds this engine
+// settled for the owner. Erasing the owner removes it, so it can fall.
+func (s *Store) OwnerSpeech(ctx context.Context, uid string) (map[string]float64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT period,seconds FROM session_audio_reservations
+ WHERE uid=$1 AND request_key LIKE $2`, uid, speechKey+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]float64{}
+	for rows.Next() {
+		var period string
+		var seconds float64
+		if err := rows.Scan(&period, &seconds); err != nil {
+			return nil, err
+		}
+		out[period] = seconds
+	}
+	return out, rows.Err()
+}
 
 func meterOwner(ctx context.Context, tx pgx.Tx, uid string, result session.Result) error {
 	var calls int64

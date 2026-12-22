@@ -26,6 +26,7 @@ const (
 	sessionAdmissionPath = "/internal/batch/session-admissions"
 	sessionStatusPath    = "/internal/batch/session-status/"
 	sessionPaidRelease   = "/internal/batch/session-paid-release"
+	sessionUsagePath     = "/internal/batch/session-usage"
 	sessionUploadLimit   = 160 << 20
 )
 
@@ -140,6 +141,7 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
 	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{
@@ -480,6 +482,19 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	writeBatchCompute(w, http.StatusOK, map[string]any{
 		"version": 1, "epoch": request.Epoch, "drained": drained, "receipts": receipts,
 	})
+}
+
+// usage reports the owner's ordinary speech seconds settled per month, for the
+// Python publisher that debits them once against the usage ledger.
+func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	periods, err := s.store.OwnerSpeech(ctx, uid)
+	if err != nil {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "periods": periods})
 }
 
 // paidRelease unparks the proved owner's held chunks once Python has saved a
