@@ -137,6 +137,9 @@ PINNED: dict[str, dict[str, str]] = {
         # SCA-10324 adds internal `Evidence.source_usable` (`exclude=True`) in models/memories.py for AI user-profile
         # read gating; L1 prompt inputs and output schema are unchanged, so existing l1-2 checkpoints remain reusable.
         'l1-2': '19633fc8713c7a0ff2e24d1fc6926219668b738c19c9f0f59fe4df31a053f339',
+        # l1-3 adds the opt-in unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default off); the default
+        # prompt is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
+        'l1-3': '1b90965f123152547784079ca1797ac3fe5820fdf6aeb987227a7e011f5291f3',
     },
 }
 
