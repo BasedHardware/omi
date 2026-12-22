@@ -40123,8 +40123,8 @@
       "impact": "infrastructure",
       "severity": "warning",
       "instatus_component": "speech-processing",
-      "tier": "page",
-      "audience": "human",
+      "tier": "agent",
+      "audience": "agent",
       "owner": "omi-pipeline"
     },
     "isPaused": false,
@@ -40136,7 +40136,9 @@
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   },
@@ -40240,11 +40242,11 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
       "summary": "The measured weekday floor has been at its approved cap of 14 L4s for two hours.",
       "user_impact": "None yet. If demand keeps growing, weekday batch transcripts may slow down within days.",
-      "scope": "The self-adjusting weekday floor (7-day p95 demand plus 15%, clamped to 4-14). It cannot rise past 14 by itself.",
+      "scope": "The self-adjusting weekday floor (7-day p95 demand, clamped to 4-14). It cannot rise past 14 by itself.",
       "verification": "Read omi:batch_gpu_demand_replicas_peak:5m for the last week, and check the live HPA maximum and node pool maximum. Workers above either never start.",
       "safe_next_action": "Decide between a higher cap (cost) and GPU efficiency work. A higher cap needs the node pool maximum raised first, then the HPA maximum, then the clamp.",
-      "evaluated_bad": "Synthetic: a 7-day peak p95 demand of 11.4 L4s, which was Thu 2026-12-17 alone, gives 14.",
-      "evaluated_good": "ro-prod replay ending 2026-12-22 05:05Z: peak p95 demand of 10.82 L4s gives 13.",
+      "evaluated_bad": "Synthetic: a 7-day peak p95 demand above 13 L4s gives 14.",
+      "evaluated_good": "ro-prod replay ending 2026-12-22 05:05Z: peak p95 demand of 10.82 L4s gives 11.",
       "threshold": "$A >= 14 for 2h",
       "runbook": "backend/docs/runbooks/batch-vendor-routing-capacity.md"
     },

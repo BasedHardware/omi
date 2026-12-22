@@ -81,17 +81,18 @@ spec:
               (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
               + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
             ) == 0
-        # p95 of the retained window plus 15%, inside the approved clamp. Under 288 samples
+        # p95 of the retained window, inside the approved clamp. No extra headroom: the 0.56
+        # target already leaves each worker 44% idle at this demand. Under 288 samples
         # (24 h of that schedule half) the static floor holds. 288 off-peak samples cannot come
         # from weeknights alone (20 h a week), so a floor for the weekend has always seen one.
         - record: omi:batch_gpu_auto_floor_peak
           expr: |-
-            clamp(ceil(1.15 * quantile_over_time(0.95, omi:batch_gpu_demand_replicas_peak:5m[7d])), 4, 14)
+            clamp(ceil(quantile_over_time(0.95, omi:batch_gpu_demand_replicas_peak:5m[7d])), 4, 14)
             and count_over_time(omi:batch_gpu_demand_replicas_peak:5m[7d]) >= 288
             or vector(10)
         - record: omi:batch_gpu_auto_floor_offpeak
           expr: |-
-            clamp(ceil(1.15 * quantile_over_time(0.95, omi:batch_gpu_demand_replicas_offpeak:5m[7d])), 3, 8)
+            clamp(ceil(quantile_over_time(0.95, omi:batch_gpu_demand_replicas_offpeak:5m[7d])), 3, 8)
             and count_over_time(omi:batch_gpu_demand_replicas_offpeak:5m[7d]) >= 288
             or vector(6)
         # The one series the adapter reads.

@@ -139,34 +139,38 @@ def test_floor_warms_up_then_follows_demand_inside_the_clamp(tmp_path):
         _rules(without=[DEMAND]),
         [
             case(
-                f'8x{2 * WEEK}',
+                f'8.2x{2 * WEEK}',
                 (peak, '27h', 10),  # 23 h of peak samples: static
-                (peak, '29h', 10),  # 8 * 1.15 = 9.2, up to 10
+                (peak, '29h', 9),  # 8.2, up to 9
                 (offpeak, '60h', 6),  # 4 + 4 + 8 h off-peak: static
-                (offpeak, '72h', 8),  # 10 clamped to 8
+                (offpeak, '72h', 8),  # 9 clamped to 8
                 (FLOOR, '7d4h', 8),  # Thu 04:00Z, off-peak
-                (FLOOR, '7d8h', 10),  # Thu 08:00Z, peak
-                (FLOOR, '9d3h55m', 10),  # Sat 03:55Z
+                (FLOOR, '7d8h', 9),  # Thu 08:00Z, peak
+                (FLOOR, '9d3h55m', 9),  # Sat 03:55Z
                 (FLOOR, '9d4h', 8),  # Sat 04:00Z
             ),
-            case('5x864', (peak, '72h', 6), (offpeak, '72h', 6)),
+            case('5x864', (peak, '72h', 5), (offpeak, '72h', 5)),
             case('0x864', (peak, '72h', 4), (offpeak, '72h', 3)),
             case('40x864', (peak, '72h', 14), (offpeak, '72h', 8)),
             # A day without telemetry keeps the floor the earlier days measured.
-            case('5x864 _x288', (peak, '95h', 6)),
+            case('5x864 _x288', (peak, '95h', 5)),
         ],
     )
 
 
-def test_capacity_alerts_read_recorded_series_and_reach_a_person():
+def test_capacity_alerts_page_only_for_a_stockout_or_a_spend_decision():
     rules = {rule['uid']: rule for rule in json.loads((MONITORING / 'alerts/batch-gpu-capacity.json').read_text())}
     assert {uid: rule['for'] for uid, rule in rules.items()} == {
         'omi-batch-gpu-ramp-pending': '30m',
         'omi-batch-gpu-fresh-wait-rising': '15m',
         'omi-batch-gpu-floor-at-cap': '2h',
     }
-    for rule in rules.values():
-        assert rule['labels']['tier'] == 'page' and rule['notification_settings']['mute_time_intervals'] == []
+    for uid, rule in rules.items():
+        # The fresh-wait slope fired 8 times in a 5-day replay, so agents read it, muted.
+        slope = uid == 'omi-batch-gpu-fresh-wait-rising'
+        labels = rule['labels']
+        assert (labels['tier'], labels['audience']) == (('agent', 'agent') if slope else ('page', 'human')), uid
+        assert rule['notification_settings']['mute_time_intervals'] == (['omi-tier-silent'] if slope else []), uid
     cap = rules['omi-batch-gpu-floor-at-cap']
     recorded = 'omi:batch_gpu_auto_floor_peak'
     assert recorded in cap['data'][0]['model']['expr']
