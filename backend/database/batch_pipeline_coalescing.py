@@ -196,12 +196,48 @@ def release_quota(tx, row):
     tx.put('coalesce_quota', 'global', quota)
 
 
+def _go_receipt(tx, member):
+    """The Go handle now stored at this member's content id, or None."""
+    content = tx.get('content', f"{member['owner_id']}/{member['content_id']}")
+    handle = content.get('job_id')
+    if (
+        content.get('engine') == 'go'
+        and content.get('status') in ('go_session_receipt', 'owner_cancelled')
+        and isinstance(handle, str)
+        and handle.startswith('bp_go_')
+    ):
+        return handle
+    return None
+
+
+def go_receipts(store, group):
+    """Members that Go holds. Only an individual drain keeps each member's own content id."""
+    if group['mode'] != 'individual':
+        return {}
+    receipts = store.run(lambda tx: {m['content_id']: _go_receipt(tx, m) for m in group['members']})
+    return {content_id: handle for content_id, handle in receipts.items() if handle}
+
+
+def _release_go_member(tx, member, group_id, handle):
+    """Point the original handle at Go. The stored original and its source row stay exactly as they are.
+
+    The source row is what keeps the audio from the orphan reaper, so it must not get an expiry here.
+    """
+    intake = tx.get('intakes', member['job_id'])
+    if intake.get('coalesce_group') != group_id:
+        raise ValueError('coalescing member receipt lost')
+    tx.put('intakes', member['job_id'], {**intake, 'coalesce_target': handle})
+
+
 def finish(store, group, targets, now):
     def commit(tx):
         guard(tx, group, now)
         row = tx.get('coalesce_groups', group['id'])
         # Targets must be real committed intakes; never fan out an HTTP guess.
         for member, target in zip(row['members'], targets):
+            if row['mode'] == 'individual' and target == _go_receipt(tx, member):
+                _release_go_member(tx, member, row['id'], target)
+                continue
             intake = tx.get('intakes', target)
             if not intake or not intake.get('segment_ids') or intake['owner_id'] != row['owner_id']:
                 raise ValueError('coalescing target intake missing')

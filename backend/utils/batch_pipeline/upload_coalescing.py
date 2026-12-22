@@ -23,6 +23,7 @@ from config.policy import BatchUnitPolicy
 from database import batch_pipeline_coalescing as rows
 from database.batch_pipeline_coalescing_identity import compatibility_key, digest
 from database.batch_pipeline_leader import LeaseLost
+from utils.batch_pipeline import go_session
 from utils.batch_pipeline.contracts import WorkItem
 from config.request_clock import context_fields
 from utils.batch_pipeline.capture_decode import decode_units
@@ -76,6 +77,12 @@ def member_status(store, uid, intake, read_status):
         }
     if not intake.get('coalesce_target'):
         return queued(intake)
+    if go_session.is_handle(intake['coalesce_target']):
+        try:
+            status = go_session.status(uid, intake['coalesce_target'])
+        except go_session.GoAdmissionUnavailable:
+            status = None
+        return queued(intake) if status is None else {**status, 'job_id': intake['job_id']}
     status = read_status(store, uid, intake['coalesce_target'])
     if status is None:
         return queued(intake)
@@ -308,15 +315,20 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
     # pinned originals. A crash leaves sources and the sealed membership intact.
     directory = tempfile.TemporaryDirectory(prefix='batch-coalesce-')
     try:
+        # A handback can put Go's receipt at a held upload's content id. Go transcribes that upload.
+        held_by_go = await run_blocking(db_executor, rows.go_receipts, store, group)
+        targets = [held_by_go.get(member['content_id']) for member in group['members']]
         uploads = []
         for index, member in enumerate(group['members']):
+            if targets[index]:
+                continue
             item = WorkItem.from_dict(member['item'])
             body = await run_blocking(storage_executor, artifacts.fetch_audio, item)
             destination = Path(directory.name) / str(index)
             await run_blocking(storage_executor, destination.mkdir)
             arguments, paths = await run_blocking(sync_executor, _unpack, body, destination)
             uploads.append((arguments, paths))
-        targets = []
+        admitted = []
         batches = [uploads] if group['mode'] == 'merged' else [[upload] for upload in uploads]
         for batch in batches:
             args = dict(batch[0][0])
@@ -346,7 +358,9 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
             if response is None or response.status_code != 202:
                 raise ValueError('held upload admission remains uncommitted')
             target = json.loads(bytes(response.body))['job_id']
-            targets.extend([target] * len(batch))
+            admitted.extend([target] * len(batch))
+        remaining = iter(admitted)
+        targets = [target or next(remaining) for target in targets]
         await run_blocking(db_executor, rows.finish, store, group, targets, clock())
         EVENTS.labels(outcome='drained_merged' if group['mode'] == 'merged' else 'drained_individual').inc()
         return True

@@ -39,10 +39,9 @@ that call changes before #29702 merges.
 If the conflict continues with `row_after` `absent`, another row is blocking.
 Use `--undo` and stop. Undo is refused once the handback has moved on.
 
-## What stays open
+## The coalescing group
 
-When Go has the receipt, the coalescing group cannot close: `finish` needs a
-Python intake and Go's handle has none. The drain retries about every two
-minutes and creates no work. The group keeps one of the owner's quota slots, and
-`begin_go_handoff` refuses a new move to Go while it is held. No change closes
-such a group yet. The original audio stays stored until one does.
+The next individual drain closes the group on Go's receipt and releases the owner's
+quota slot. The held copy of the audio stays stored with no expiry. This needs
+the change in `docs/listen_pusher_pipeline/changes/2026-12-22-go-held-coalescing-group.md`
+to be serving on `backend-integration`. Never close a group by hand.
