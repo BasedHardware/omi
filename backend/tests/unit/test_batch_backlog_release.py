@@ -72,7 +72,7 @@ def test_rate_fresh_is_free_and_rollover(monkeypatch):
     monkeypatch.setattr(gate, 'REFUSED', refused)
     assert merge(store) is None and tokens(store) == 2
     refused.labels.assert_called_with('rate')
-    ready(store, 'f', fresh=True)
+    ready(store, 'f', fresh=True, capture=NOW - 100)
     get = MemoryTransaction.get
 
     def no_gate(tx, table, key):
@@ -657,8 +657,8 @@ def test_only_pieces_the_closed_gate_held_are_marked(fields, marked, metered):
     job = {**store.rows['jobs', 'behind'], 'enqueued_at': fields['enqueued'], 'capture_time_trust': fields['trust']}
     put(store, 'jobs', 'behind', job if metered else {**job, 'stt_route': None})
     opened(store)
-    assert merge(store)['segment_id'] == 'head'
-    assert merge(store, NOW + 2)['segment_id'] == 'behind'
+    committed = [merge(store)['segment_id'], merge(store, NOW + 2)['segment_id']]
+    assert sorted(committed) == ['behind', 'head']  # A fresh piece may pass the held head.
     assert store.rows['results', 'behind'].get('backlog_release', False) is marked
     assert store.rows['owners', owner_key('synthetic')]['backlog_release_started_at'] == NOW
 

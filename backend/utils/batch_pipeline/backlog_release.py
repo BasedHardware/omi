@@ -181,7 +181,9 @@ def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tupl
         reason = gate.refusal(job, now())
         if reason:
             return None, reason
-    if not paid_owner(job['owner_id']):  # Free owners wait for the plan without cloud minutes; delete to release.
+    if not paid_owner(
+        job.get('owner_id', '')
+    ):  # Free owners wait for the plan without cloud minutes; delete to release.
         return None, 'unpaid'
     return gate, None
 
