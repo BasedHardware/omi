@@ -454,7 +454,9 @@ struct ShellStatusIcons: View {
 
   static let captureStateChanges = Publishers.MergeMany(
     captureStateChangeNotifications.map { NotificationCenter.default.publisher(for: $0) }
-  ).eraseToAnyPublisher()
+  )
+  .receive(on: DispatchQueue.main)
+  .eraseToAnyPublisher()
 
   // MARK: Derived state
 

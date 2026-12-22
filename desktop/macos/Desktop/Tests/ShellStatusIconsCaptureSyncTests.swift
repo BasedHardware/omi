@@ -1,4 +1,5 @@
 import Combine
+import Dispatch
 import XCTest
 
 @testable import Omi_Computer
@@ -33,6 +34,26 @@ final class ShellStatusIconsCaptureSyncTests: XCTestCase {
 
     NotificationCenter.default.post(
       name: .assistantMonitoringStateDidChange, object: nil, userInfo: ["isMonitoring": true])
+
+    wait(for: [received], timeout: 1)
+  }
+
+  /// `syncCaptureState()` writes `@State`, so a notification posted off the main thread still has to
+  /// arrive on the main thread.
+  func testBackgroundPostedMonitoringChangeDeliversOnMainThread() {
+    let received = expectation(description: "monitoring change delivered on main thread")
+    let subscription = ShellStatusIcons.captureStateChanges
+      .filter { $0.name == .assistantMonitoringStateDidChange }
+      .sink { _ in
+        XCTAssertTrue(Thread.isMainThread)
+        received.fulfill()
+      }
+    defer { subscription.cancel() }
+
+    DispatchQueue.global(qos: .userInitiated).async {
+      NotificationCenter.default.post(
+        name: .assistantMonitoringStateDidChange, object: nil, userInfo: ["isMonitoring": true])
+    }
 
     wait(for: [received], timeout: 1)
   }
