@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/widgets.dart';
 
-import 'package:omi/providers/account_scope.dart';
 import 'package:omi/backend/http/api/payments.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
@@ -24,10 +23,7 @@ PaymentConnectionState getPaymentConnectionState(String state) {
   }
 }
 
-class PaymentMethodProvider extends ChangeNotifier with AccountScoped {
-  @override
-  void onRetire() => _isStripePolling = false;
-
+class PaymentMethodProvider extends ChangeNotifier {
   PaymentMethodType? _activeMethod;
   bool _isStripePolling = false;
   bool _isLoading = false;
@@ -39,6 +35,7 @@ class PaymentMethodProvider extends ChangeNotifier with AccountScoped {
   String _searchQuery = '';
 
   PayPalDetails? paypalDetails;
+  int _sessionGeneration = 0;
 
   List<Map<String, dynamic>> get supportedCountries => _supportedCountries;
   List<Map<String, dynamic>> get filteredCountries => _filteredCountries;
@@ -52,9 +49,10 @@ class PaymentMethodProvider extends ChangeNotifier with AccountScoped {
   bool get isLoading => _isLoading;
 
   Future getSupportedCountries() async {
+    final generation = _sessionGeneration;
     _isLoading = true;
     var res = await getStripeSupportedCountries();
-    if (retired) return;
+    if (generation != _sessionGeneration) return;
     _isLoading = false;
     if (res != null) {
       _supportedCountries = res.cast<Map<String, dynamic>>();
@@ -78,9 +76,10 @@ class PaymentMethodProvider extends ChangeNotifier with AccountScoped {
   }
 
   void setActiveMethod(PaymentMethodType method) async {
+    final generation = _sessionGeneration;
     _isLoading = true;
     var res = await setDefaultPaymentMethod(method.name);
-    if (retired) return;
+    if (generation != _sessionGeneration) return;
     _isLoading = false;
     if (res) {
       _activeMethod = method;
@@ -91,10 +90,11 @@ class PaymentMethodProvider extends ChangeNotifier with AccountScoped {
   }
 
   Future getPaymentMethodsStatus() async {
+    final generation = _sessionGeneration;
     _isLoading = true;
     notifyListeners();
     var res = await fetchPaymentMethodsStatus();
-    if (retired) return;
+    if (generation != _sessionGeneration) return;
     _isLoading = false;
     if (res != null) {
       _payPalConnectionState = getPaymentConnectionState(res['paypal']);
@@ -113,8 +113,9 @@ class PaymentMethodProvider extends ChangeNotifier with AccountScoped {
   }
 
   Future getPayPalDetails() async {
+    final generation = _sessionGeneration;
     var res = await fetchPayPalDetails();
-    if (retired) return;
+    if (generation != _sessionGeneration) return;
     if (res != null) {
       paypalDetails = res;
       notifyListeners();
@@ -130,8 +131,9 @@ class PaymentMethodProvider extends ChangeNotifier with AccountScoped {
   }
 
   Future<String?> connectStripe() async {
+    final generation = _sessionGeneration;
     var res = await getStripeAccountLink(_selectedCountryId);
-    if (retired) return null;
+    if (generation != _sessionGeneration) return null;
     if (res != null) {
       return res['url'];
     }
@@ -139,8 +141,9 @@ class PaymentMethodProvider extends ChangeNotifier with AccountScoped {
   }
 
   Future<bool> checkStripeConnectionStatus() async {
+    final generation = _sessionGeneration;
     var res = await isStripeOnboardingComplete();
-    if (retired) return false;
+    if (generation != _sessionGeneration) return false;
     _stripeConnectionState = res ? PaymentConnectionState.connected : PaymentConnectionState.inComplete;
     notifyListeners();
     return res;
@@ -167,8 +170,9 @@ class PaymentMethodProvider extends ChangeNotifier with AccountScoped {
   }
 
   Future<void> connectPayPal(String email, String link) async {
+    final generation = _sessionGeneration;
     var res = await savePayPalDetails(email, link);
-    if (retired) return;
+    if (generation != _sessionGeneration) return;
     if (!res) {
       AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.paymentFailedToSavePaypal);
       return;
@@ -177,6 +181,20 @@ class PaymentMethodProvider extends ChangeNotifier with AccountScoped {
     if (!isStripeConnected) {
       _activeMethod = PaymentMethodType.paypal;
     }
+    notifyListeners();
+  }
+
+  void clearUserData() {
+    _sessionGeneration++;
+    _activeMethod = null;
+    _isStripePolling = false;
+    _isLoading = false;
+    _stripeConnectionState = PaymentConnectionState.notConnected;
+    _payPalConnectionState = PaymentConnectionState.notConnected;
+    _filteredCountries = _supportedCountries;
+    _searchQuery = '';
+    _selectedCountryId = null;
+    paypalDetails = null;
     notifyListeners();
   }
 }

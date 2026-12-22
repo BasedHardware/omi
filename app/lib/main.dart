@@ -75,6 +75,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/backend/http/action_items_api_contract.dart';
+import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/providers/account_scope.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/announcement_provider.dart';
@@ -696,6 +697,7 @@ List<SingleChildWidget> appProviders() => [
       ChangeNotifierProvider(lazy: true, create: (context) => GoalsProvider()..init()),
       ChangeNotifierProvider(create: (context) => SyncProvider()),
       ChangeNotifierProvider(lazy: true, create: (context) => IntegrationProvider()),
+      ChangeNotifierProvider(lazy: true, create: (context) => PaymentMethodProvider()),
       ChangeNotifierProvider(create: (context) => VoiceRecorderProvider()..checkPendingRecording()),
       ChangeNotifierProvider(create: (context) => LocaleProvider()),
       ChangeNotifierProvider(create: (context) => AppearanceProvider()),

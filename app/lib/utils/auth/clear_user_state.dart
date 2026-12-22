@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/providers/account_scope.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
@@ -50,6 +51,7 @@ Future<void> clearAllUserState(BuildContext context, {Future<bool>? captureRetir
   context.read<LocalRecordingsProvider>().clearUserData();
   context.read<DeviceProvider>().clearUserData();
   context.read<IntegrationProvider>().clearUserData();
+  context.read<PaymentMethodProvider>().clearUserData();
   unawaited(context.read<ReviewProvider>().clearUserData());
   // A pending or in-flight voice note must not be retried or transcribed into the next account.
   unawaited(context.read<VoiceRecorderProvider>().clearUserData());

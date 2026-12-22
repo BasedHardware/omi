@@ -3,7 +3,6 @@ import 'package:flutter/foundation.dart';
 import 'package:provider/single_child_widget.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/mcp_provider.dart';
 import 'package:omi/providers/messaging_channels_provider.dart';
@@ -78,5 +77,4 @@ List<SingleChildWidget> accountScopedProviders() => [
       AccountScopedProvider(MessagingChannelsProvider.new),
       AccountScopedProvider(FolderProvider.new),
       AccountScopedProvider(McpProvider.new),
-      AccountScopedProvider(PaymentMethodProvider.new),
     ];
