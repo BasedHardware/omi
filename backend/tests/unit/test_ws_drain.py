@@ -8,11 +8,17 @@ from __future__ import annotations
 
 import asyncio
 import random
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from starlette.websockets import WebSocket, WebSocketState
 
 import routers.other as other
 import utils.ws_drain as ws_drain
+from utils.stt.live_failure import send_live_stt_audio
+from utils.stt.live_outcome import LiveLegOutcome
+from utils.stt.recovery_state import LiveRecoveryController, RecoveryState
 from utils.ws_drain import (
     DEREGISTER_SECONDS,
     LISTEN_DRAIN,
@@ -198,6 +204,59 @@ async def test_listen_slow_close_does_not_shift_healthy_deadline(monkeypatch):
     LISTEN_DRAIN.register(fast)
     await asyncio.wait_for(LISTEN_DRAIN.begin(), 1)
     assert healthy.is_set()
+
+
+@pytest.mark.parametrize('path', ['/v4/listen', '/v4/web/listen'])
+async def test_provider_death_during_restart_echo_skips_recovery(monkeypatch, path):
+    monkeypatch.setattr(ws_drain, 'DEREGISTER_SECONDS', 0)
+    monkeypatch.setenv(LISTEN_DRAIN_JITTER_ENV, '1')
+    monkeypatch.setattr(LISTEN_DRAIN, '_uniform', lambda low, high: 0)
+    closing, echo = asyncio.Event(), asyncio.Event()
+
+    async def send(message):
+        if message['type'] == 'websocket.close' and message['code'] == 1012:
+            closing.set()
+            await echo.wait()
+
+    async def app(scope, receive, write):
+        client = WebSocket(scope, receive, write)
+        await client.accept()
+        session = SimpleNamespace(active=True, shutdown_event=asyncio.Event(), stt_terminal_failure=False)
+        host = SimpleNamespace(state=session, request=SimpleNamespace(websocket=client))
+        recovery = LiveRecoveryController(host)
+        session.receiver = SimpleNamespace(recovery_enabled=True, recovery=recovery)
+        outcome = LiveLegOutcome(
+            'soniox', 'en', None, None, lambda **kwargs: None, client_has_left=recovery.client_has_left
+        )
+        leg = SimpleNamespace(is_connection_dead=True, leg_outcome=outcome)
+        failover = AsyncMock(return_value=True)
+
+        drain = LISTEN_DRAIN.begin()
+        try:
+            assert not recovery.client_has_left()
+            await closing.wait()
+            assert client.application_state == WebSocketState.CONNECTED
+            outcome.observe_death()
+            assert outcome.claim('connection_lost') == 'normal_close'
+            assert recovery.state == RecoveryState.client_leaving
+            await send_live_stt_audio(
+                client,
+                session,
+                stt_socket=leg,
+                audio=b'ab',
+                provider='soniox',
+                platform=None,
+                attempt_failover=failover,
+            )
+            failover.assert_not_awaited()
+            assert session.active
+        finally:
+            echo.set()
+            await drain
+
+    async with asyncio.timeout(2):
+        receive = AsyncMock(return_value={'type': 'websocket.connect'})
+        await ws_drain.ListenDrainMiddleware(app)({'type': 'websocket', 'path': path}, receive, send)
 
 
 async def test_listen_term_reuses_pending_plan_and_serializes_writes(monkeypatch):

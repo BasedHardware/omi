@@ -235,6 +235,12 @@ LISTEN_DRAIN = ListenDrain()
 PUSHER_DRAIN = WsDrain(PUSHER_DRAIN_JITTER_ENV, 180.0)
 
 
+def listen_restart_started(websocket: object) -> bool:
+    """The ASGI drain bypasses Starlette's application_state transition."""
+    scope = getattr(websocket, 'scope', None)
+    return isinstance(scope, dict) and scope.get('state', {}).get('listen_restart_started') is True
+
+
 class ListenDrainMiddleware:
     """Serialize the restart with session writes, from accept through teardown."""
 
@@ -262,6 +268,9 @@ class ListenDrainMiddleware:
                     raise OSError('listen socket closed')
                 if message['type'] == 'websocket.close':
                     closed = True
+                    if message.get('code') == DRAIN_CLOSE_CODE:
+                        # Only this socket has stopped serving. The peer echo can take seconds.
+                        scope.setdefault('state', {})['listen_restart_started'] = True
                 await send(message)
                 if message['type'] == 'websocket.accept':
                     key = LISTEN_DRAIN.register(restart)
