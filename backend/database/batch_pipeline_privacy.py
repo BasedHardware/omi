@@ -81,6 +81,8 @@ STRUCTURAL_REASONS = frozenset(
 class BatchPrivacyBlocked(RuntimeError):
     """A deleted, migrating or E2EE owner/source cannot accept server results."""
 
+    account_sync_disabled = False
+
     def __init__(self, *args, conversation_id: str | None = None):
         super().__init__(*args)
         # Internal re-planning hint only; never include identifiers in the message.
@@ -717,6 +719,9 @@ def _owner_decision(
             evidence.certification = 'mismatch'
         return None
     new_ids = ids - certified
+    # The memo folds false and null together. Only a live read can mark a reversible opt-out.
+    if new_ids and not user_sync_enabled:
+        return None
     if new_ids:
         negative_on = lever_enabled('privacy_negative_lookup_cache', uid) and snapshots is None
         negative_shadow = negative_on and lever_enabled('privacy_checks_shadow', uid)
@@ -932,6 +937,7 @@ def live_walk(
         walk_out=walk_out,
         verified_out=verified_out,
         live_conversations_out=live_conversations_out,
+        account_opt_out=data.get('private_cloud_sync_enabled') is False,
     )
     if walk_out is not None and lookup and lookup.used:
         # A hint must not become a memo that can outlive a guard trip.
@@ -954,6 +960,7 @@ def _verify_conversation_ids(
     walk_out: dict | None = None,
     verified_out: set | None = None,
     live_conversations_out: dict[str, DocumentSnapshot] | None = None,
+    account_opt_out: bool = False,
 ) -> None:
     """Check every source id (and its redirect chain) inside this transaction.
 
@@ -1002,7 +1009,14 @@ def _verify_conversation_ids(
             if live_conversations_out is not None:
                 live_conversations_out[conversation_id] = conversation
             if recording_policy_denies(row, user_sync_enabled):
-                raise BatchPrivacyBlocked('recording_privacy_changed', conversation_id=conversation_id)
+                error = BatchPrivacyBlocked('recording_privacy_changed', conversation_id=conversation_id)
+                error.account_sync_disabled = (
+                    account_opt_out
+                    and not redirected
+                    and row.get('private_cloud_sync_enabled') is True
+                    and not any(row.get(k) for k in ('deleted', 'discarded', 'uses_custom_stt', 'sync_merged_into'))
+                )
+                raise error
             if redirected and not conversation.exists:
                 raise BatchPrivacyBlocked('conversation_redirect_missing')
             if not row.get('deleted'):
