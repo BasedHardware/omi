@@ -16,6 +16,7 @@ from utils.speakers.person_pool import (
     remove_sample,
     PersonVoiceQualityError,
     shadow_profile,
+    voiceprint_fields,
 )
 from config.firestore_read_levers import lever_enabled
 import uuid
@@ -1480,7 +1481,7 @@ def replace_person_speech_profile(
         'speech_samples': [sample_path],
         'speech_sample_transcripts': [transcript],
         'speech_samples_version': 3,
-        'speaker_embedding': embedding,
+        **voiceprint_fields(embedding),
         'speech_sample_source': speech_sample_source(conversation_id, segment_ids, expected_receipt_generation),
         **voice_learning_fields('learned', 'stored', speech_seconds),
     }
@@ -1573,12 +1574,7 @@ def remove_person_speech_sample(uid: str, person_id: str, sample_path: str) -> b
 def set_user_speaker_embedding(uid: str, embedding: list) -> bool:
     """Store speaker embedding for the user's own voice on their user document."""
     user_ref = db.collection('users').document(uid)
-    user_ref.update(
-        {
-            'speaker_embedding': embedding,
-            'speaker_embedding_updated_at': datetime.now(timezone.utc),
-        }
-    )
+    user_ref.update({**voiceprint_fields(embedding), 'speaker_embedding_updated_at': datetime.now(timezone.utc)})
     return True
 
 
@@ -1598,7 +1594,7 @@ def set_person_speaker_embedding(uid: str, person_id: str, embedding: list, *, e
     ref = user_ref.collection('people').document(person_id)
     return (
         _replace_speech_profile_transaction(
-            db.transaction(), ref, expected_updated_at, {'speaker_embedding': embedding}, user_ref=user_ref
+            db.transaction(), ref, expected_updated_at, voiceprint_fields(embedding), user_ref=user_ref
         )
         is not None
     )
@@ -1663,7 +1659,7 @@ def update_person_speech_samples_after_migration(
 
     # Set or clear speaker embedding
     if speaker_embedding is not None:
-        update_data['speaker_embedding'] = speaker_embedding
+        update_data.update(voiceprint_fields(speaker_embedding))
     else:
         update_data['speaker_embedding'] = firestore.DELETE_FIELD
 
