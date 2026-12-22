@@ -312,17 +312,23 @@ def cmd_set(args: argparse.Namespace) -> None:
         rule['payload'] = None
     rule['allow_uids'] = sorted((set(rule['allow_uids']) | set(args.allow or ())) - set(args.unallow or ()))
     rule['deny_uids'] = sorted((set(rule['deny_uids']) | set(args.deny or ())) - set(args.undeny or ()))
-    try:
-        # A wear sequence reads its payload whole or runs on its built-in values: one it would
-        # refuse is not written (backend/docs/runbooks/wear-sequences.md).
-        payload_reading = sequence_config.reading(args.key, rule.get('payload'))
-    except sequence_config.PayloadError as problem:
-        raise FlagCliError(f'{args.key}: its sequence would refuse this payload; nothing written ({problem})') from None
+    payload_reading = _sequence_reading(args.key, rule)
     if args.mirror_posthog and rule['platforms']:
         raise FlagCliError('platform targeting cannot be mirrored to PostHog')
     if args.mirror_posthog and (entry.get('posthog') or {}).get('role') == 'readout':
         raise FlagCliError(f'{args.key}: its PostHog row is a results view that stays at 0%; nothing to mirror')
-    _apply_set(args, client, current, rule, args.reason, mirror_posthog=args.mirror_posthog)
+    _apply_set(
+        args, client, current, rule, args.reason, mirror_posthog=args.mirror_posthog, payload_reading=payload_reading
+    )
+
+
+def _sequence_reading(key: str, rule: dict[str, Any]) -> dict[str, Any] | None:
+    """A wear sequence reads its payload whole or runs on its built-in values: one it would
+    refuse is not written (backend/docs/runbooks/wear-sequences.md)."""
+    try:
+        return sequence_config.reading(key, rule.get('payload'))
+    except sequence_config.PayloadError as problem:
+        raise FlagCliError(f'{key}: its sequence would refuse this payload; nothing written ({problem})') from None
 
 
 def _apply_set(
@@ -333,6 +339,7 @@ def _apply_set(
     reason: str,
     *,
     mirror_posthog: bool = False,
+    payload_reading: dict[str, Any] | None = None,
 ) -> None:
     """The write boundary of ``set`` and ``experiment-start``: live preflight on a raise, then the receipt or the write."""
     widening = live_preflight.widens_exposure(current, rule)
@@ -523,7 +530,7 @@ def cmd_experiment_start(args: argparse.Namespace) -> None:
                 f'{flag_experiment_preview.MIN_PER_DAY}; widen the audience, or pass '
                 '--accept-low-enrolment "<why this size is enough>"'
             )
-    _apply_set(args, client, current, rule, reason)
+    _apply_set(args, client, current, rule, reason, payload_reading=_sequence_reading(args.key, rule))
 
 
 def cmd_delete(args: argparse.Namespace) -> None:
