@@ -113,8 +113,9 @@ void main() {
     expect(analytics.events.last.properties['failure_class'], 'upload_error');
   });
 
-  for (final legacy in [false, true]) {
-    testWidgets('a wedged disconnect fails before firmware acquisition (legacy: $legacy)', (tester) async {
+  for (final (legacy, wedged) in [(false, true), (true, true), (false, false), (true, false)]) {
+    testWidgets('${wedged ? 'wedged' : 'failed'} disconnect stops DFU before acquisition (legacy: $legacy)',
+        (tester) async {
       final factory = _Factory(_Manager(errorCode: null), _Manager(errorCode: null));
       final provider = _DeviceProvider()..disconnect = Completer<void>();
       final analytics = _Analytics();
@@ -124,13 +125,15 @@ void main() {
         child: _FirmwareHarness(key: key, factory: factory, analytics: analytics),
       ));
       final state = key.currentState!..isLegacySecureDFU = legacy;
-      final attempt = state.startDfu(BtDevice.empty(), zipFilePath: 'unused');
+      final attempt = state.startDfu(BtDevice.empty().copyWith(id: 'selected'), zipFilePath: 'unused');
+      if (!wedged) provider.disconnect!.completeError(StateError('Native BLE release was not acknowledged'));
       await tester.pump(const Duration(seconds: 3));
       await attempt;
+      expect(provider.preparedId, 'selected');
       expect(provider.resets, 1);
       expect(state.updateFailure, FirmwareUpdateFailure.install);
       expect(analytics.events.last.properties['failure_class'], 'disconnected');
-      provider.disconnect!.complete();
+      if (wedged) provider.disconnect!.complete();
       await tester.pump(const Duration(seconds: 3));
       expect(provider.resets, 1);
       expect(factory.acquisitions, 0);
@@ -255,13 +258,15 @@ class _FirmwareState extends State<_FirmwareHarness> with FirmwareMixin<_Firmwar
 
 class _DeviceProvider extends Fake implements DeviceProvider {
   int preparations = 0;
+  String? preparedId;
   int resets = 0;
 
   @override
   BtDevice? get pairedDevice => null;
 
   @override
-  Future<void> prepareDFU() async {
+  Future<void> prepareDFU(String targetId) async {
+    preparedId = targetId;
     preparations++;
     await disconnect?.future;
   }

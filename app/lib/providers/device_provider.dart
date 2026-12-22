@@ -2143,13 +2143,13 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   @override
   void onStatusChanged(DeviceServiceStatus status) {}
 
-  Future<void> prepareDFU() async {
-    final device = connectedDevice;
-    if (!FirmwareUpdateBuildPolicy.current.allowsOmiFirmwareUpdate || device == null) {
-      return;
+  Future<void> prepareDFU(String targetId) async {
+    if (!FirmwareUpdateBuildPolicy.current.allowsOmiFirmwareUpdate) return;
+    if (targetId.isEmpty || !isConnected || connectedDevice?.id != targetId) {
+      throw StateError('Firmware target is no longer connected');
     }
     setFirmwareUpdateInProgress(true);
-    await ServiceManager.instance().device.disconnectDevice(device.id);
+    await ServiceManager.instance().device.disconnectDevice(targetId, requireNativeRelease: true);
   }
 
   // Reset firmware update state when update completes or fails
