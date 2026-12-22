@@ -145,6 +145,46 @@ def test_owner_orphan_sweep_stays_inside_owner_namespace_and_checks_versions(mon
     blob.delete.assert_called_once_with(if_generation_match=42)
 
 
+@pytest.mark.parametrize('reason', ['deleted', 'data_protection'])
+def test_only_an_account_wipe_sweeps_the_go_staging_prefix(monkeypatch, reason):
+    # Erasing the owner's Go queue drops the rows that name these objects, so the wipe lists the prefix itself.
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic-batch')
+    key = privacy_owner_key('synthetic-owner')
+    stored = {
+        f'batch-pipeline/{namespace}/{root}/{owner}/chunk/audio'
+        for namespace in purge.NAMESPACES
+        for root in ('owners', 'session-staging/owners')
+        for owner in (key, privacy_owner_key('other-owner'))
+    }
+
+    def list_blobs(prefix, versions, max_results=None):
+        assert versions is True
+        return [
+            SimpleNamespace(generation='7', delete=lambda if_generation_match, name=name: stored.remove(name))
+            for name in sorted(stored)
+            if name.startswith(prefix)
+        ]
+
+    client = MagicMock()
+    client.bucket.return_value.list_blobs.side_effect = list_blobs
+    monkeypatch.setattr('utils.other.local_storage.create_storage_client', lambda: client)
+    monkeypatch.setattr('database.pendant_journal_erasure.erase_owner', lambda *a, **k: None)
+    monkeypatch.setattr(purge, 'purge_record_wal_owner', lambda *a: None)
+    monkeypatch.setattr(purge.queries, 'owner_documents', lambda *a, **k: [])
+    monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
+    monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, None))
+    monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
+    monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
+    monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)
+
+    purge.purge_batch_owner('synthetic-owner', firestore_client=MagicMock(), reason=reason)
+
+    left = {name for name in stored if key in name}
+    assert all('/session-staging/' in name for name in left)
+    assert bool(left) is (reason != 'deleted')
+    assert sum(key not in name for name in stored) == 2 * len(purge.NAMESPACES)
+
+
 def test_completion_ttl_targets_the_production_database(monkeypatch):
     monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
     assert all('/databases/omi-uc1/' in resource for resource in ttl_resources('based-hardware'))

@@ -84,8 +84,9 @@ func TestSyncSilentPurge(t *testing.T) {
 		delete(f.objects.staged, session.IdempotencyKey(key))
 		return nil
 	}
+	erase := sessionprivacy.Eraser{Remove: remove, Held: func(context.Context, string) (bool, error) { return false, nil }}
 	for range 2 {
-		if ok, err := privacy.Purge(t.Context(), remove, nil); !ok || err != nil {
+		if ok, err := privacy.Purge(t.Context(), erase); !ok || err != nil {
 			t.Fatal(ok, err)
 		}
 	}

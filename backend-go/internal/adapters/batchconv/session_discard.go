@@ -49,10 +49,7 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 		}
 		return tx.Delete(ref)
 	}
-	if provisional {
-		return s.tx(ctx, a, path, discard)
-	}
-	return s.publicationTx(ctx, a, row.Kind, path, discard)
+	return s.tx(ctx, a, path, discard)
 }
 
 // ProvisionalCleanup retires a fenced session's device witness or named

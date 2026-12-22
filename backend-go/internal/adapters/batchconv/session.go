@@ -43,20 +43,10 @@ type sessionUpdater interface {
 	SessionUpdateExisting(context.Context, docstore.Live, string, string, time.Time, map[string]any) error
 }
 
+// Account deletion can be cancelled, so the owner fence is not a deleted
+// conversation for any kind. Keep the work retryable until a conversation
+// deletion or the account purge settles it.
 func (s SessionWriter) tx(ctx context.Context, a queue.Admitting, path string, fn func(*docstore.Tx) error) error {
-	_, err := s.txVersion(ctx, a, path, fn)
-	if errors.Is(err, docstore.ErrOwnerDeleting) {
-		return session.ErrDeleted
-	}
-	return err
-}
-
-// Account deletion can be cancelled. Keep external publication retryable
-// until a conversation deletion or the account purge settles it.
-func (s SessionWriter) publicationTx(ctx context.Context, a queue.Admitting, kind session.Kind, path string, fn func(*docstore.Tx) error) error {
-	if normalized, _ := kind.Normalize(); normalized != session.ExternalUpload {
-		return s.tx(ctx, a, path, fn)
-	}
 	_, err := s.txVersion(ctx, a, path, fn)
 	return err
 }
@@ -130,20 +120,15 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		return s.createSessionPlaceholder(tx, path, user, row, fields, &target)
 	})
 	target.Version = version
-	return target, initializationError(row.Kind, attempts, err)
+	return target, initializationError(attempts, err)
 }
 
 // A later callback refusing the write says nothing about an earlier
 // commit attempt. Leave the SQL marker set for binding recovery.
-func initializationError(kind session.Kind, attempts int, err error) error {
-	if errors.Is(err, docstore.ErrOwnerDeleting) {
-		if normalized, _ := kind.Normalize(); normalized != session.ExternalUpload {
-			return session.ErrDeleted
-		}
-		// The fence runs before the callback. A prior callback may have committed.
-		if attempts == 0 {
-			return errors.Join(err, session.ErrInitializeRefused)
-		}
+func initializationError(attempts int, err error) error {
+	// The fence runs before the callback. A prior callback may have committed.
+	if attempts == 0 && errors.Is(err, docstore.ErrOwnerDeleting) {
+		return errors.Join(err, session.ErrInitializeRefused)
 	}
 	if attempts != 1 && errors.Is(err, session.ErrInitializeRefused) {
 		return session.ErrMissingBinding
@@ -308,7 +293,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans, added); handled {
 		return s.observeFlush(chunks, added, updateErr)
 	}
-	err = s.publicationTx(ctx, a, row.Kind, "flush", func(tx *docstore.Tx) error {
+	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
 		if fenceErr := s.journal(tx, row, "flush"); fenceErr != nil {
 			return fenceErr
 		}

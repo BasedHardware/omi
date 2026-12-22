@@ -34,10 +34,6 @@ func TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay(t *testing.T) {
 	}); !errors.Is(err, queue.ErrErased) {
 		t.Fatalf("admission before purge = %v", err)
 	}
-	verify := func(context.Context, string, string) (bool, error) {
-		t.Fatal("trusted post-commit deletion must not need rediscovery")
-		return false, nil
-	}
 	var removed []string
 	storageDown := errors.New("synthetic storage failure")
 	remove := func(_ context.Context, uid, key string) error {
@@ -47,20 +43,25 @@ func TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay(t *testing.T) {
 		}
 		return nil
 	}
-	if worked, err := s.Purge(ctx, remove, verify); !worked || err != nil {
+	erase := noHold(remove)
+	erase.Verify = func(context.Context, string, string) (Verdict, error) {
+		t.Fatal("trusted post-commit deletion must not need rediscovery")
+		return VerdictUnknown, nil
+	}
+	if worked, err := s.Purge(ctx, erase); !worked || err != nil {
 		t.Fatalf("fence: %t %v", worked, err)
 	}
 	if err := s.Admit(ctx, "owner", []Capture{{Start: 100, End: 101}}, 0, func() error { return nil }); err != nil {
 		t.Fatalf("admission outside the fenced range = %v", err)
 	}
-	if worked, err := s.Purge(ctx, remove, verify); !worked || !errors.Is(err, storageDown) {
+	if worked, err := s.Purge(ctx, erase); !worked || !errors.Is(err, storageDown) {
 		t.Fatalf("failed deletion: %t %v", worked, err)
 	}
 	assertPurgeRows(t, s, 3)
 	if _, err := s.pool.Exec(ctx, "UPDATE session_privacy_purges SET retry_at=clock_timestamp()"); err != nil {
 		t.Fatal(err)
 	}
-	if worked, err := s.Purge(ctx, remove, verify); !worked || err != nil {
+	if worked, err := s.Purge(ctx, erase); !worked || err != nil {
 		t.Fatalf("retried deletion: %t %v", worked, err)
 	}
 	assertPurgeRows(t, s, 2)
@@ -96,11 +97,11 @@ func TestDeletingNoticeQueuesOwnerWithoutSessionRows(t *testing.T) {
 		return nil
 	}
 	for range 2 {
-		if worked, err := s.Purge(ctx, remove, nil); !worked || err != nil {
+		if worked, err := s.Purge(ctx, noHold(remove)); !worked || err != nil {
 			t.Fatalf("account purge: %t %v", worked, err)
 		}
 	}
-	if worked, err := s.Purge(ctx, remove, nil); worked || err != nil || !slices.Equal(removed, []string{"owner/"}) {
+	if worked, err := s.Purge(ctx, noHold(remove)); worked || err != nil || !slices.Equal(removed, []string{"owner/"}) {
 		t.Fatalf("purge repeated: %t %v %v", worked, err, removed)
 	}
 }
@@ -135,7 +136,7 @@ func TestPurgePreservesOnlyFlushedBackfillUsage(t *testing.T) {
 	}
 	remove := func(context.Context, string, string) error { return nil }
 	for range 2 {
-		if worked, err := s.Purge(ctx, remove, nil); !worked || err != nil {
+		if worked, err := s.Purge(ctx, noHold(remove)); !worked || err != nil {
 			t.Fatalf("purge %t %v", worked, err)
 		}
 	}
@@ -161,11 +162,50 @@ func TestOldestPendingAges(t *testing.T) {
  ('owner','conv',now()-interval '2 hours',NULL),
  ('owner','done',now()-interval '1 day',now());
  INSERT INTO session_chunks(uid,chunk_key,capture_start_s,capture_end_s,state,settled_at,staging_purge_at)
- VALUES ('owner','chunk',1,2,'silent',now()-interval '3 hours',now()+interval '30 seconds');`); err != nil {
+ VALUES ('owner','chunk',1,2,'silent',now()-interval '9 hours',now()-interval '3 hours');`); err != nil {
 		t.Fatal(err)
 	}
 	a, err := s.OldestPendingAges(ctx)
 	if err != nil || a.Account.Truncate(time.Hour) != time.Hour || a.Conversation.Truncate(time.Hour) != 2*time.Hour || a.Staging.Truncate(time.Hour) != 3*time.Hour || a.Oldest() != a.Staging {
 		t.Fatalf("ages: %+v %v", a, err)
+	}
+}
+
+// A worker that still holds a lease can write its result until the lease ends.
+func TestAccountPurgeWaitsForLeasedWork(t *testing.T) {
+	for name, refusedFirst := range map[string]bool{"deletion": false, "refusal before the deletion": true} {
+		t.Run(name, func(t *testing.T) {
+			s := openTestStore(t)
+			ctx := t.Context()
+			if _, err := s.pool.Exec(ctx, `
+				INSERT INTO queue_tenants(uid) VALUES ('owner');
+				INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','conv',1,20);
+				INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,
+					object_generation,reservation,reserved_at,authorized_at,lease_until)
+				VALUES ('owner','c','s',1,2,'reserved','gpu','gs://fixture/c',1,'1',now(),now(),now()+interval '5 minutes')`); err != nil {
+				t.Fatal(err)
+			}
+			notice := Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true}
+			if refusedFirst {
+				if err := s.Apply(ctx, notice); err != nil {
+					t.Fatal(err)
+				}
+			}
+			notice.Revision, notice.Deleting = time.Unix(1235, 0), true
+			if err := s.Apply(ctx, notice); err != nil {
+				t.Fatal(err)
+			}
+			erase := noHold(func(context.Context, string, string) error {
+				t.Error("erased while the leased work could still write")
+				return nil
+			})
+			if worked, err := s.Purge(ctx, erase); worked || err != nil {
+				t.Fatalf("purge before the lease ended: %t %v", worked, err)
+			}
+			var early bool
+			if err := s.pool.QueryRow(ctx, "SELECT retry_at<now()+interval '4 minutes' FROM session_privacy_purges").Scan(&early); err != nil || early {
+				t.Fatalf("purge due before the lease ends: %v", err)
+			}
+		})
 	}
 }

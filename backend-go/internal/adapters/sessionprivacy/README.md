@@ -6,22 +6,35 @@
 | The backstop visits owners with unpublished work or deferred staging cleanup, including a paid chunk fenced by a legacy notice on a published session | `TestRefreshSelectsOnlyInflightOwners` |
 | A conversation purge keeps retryable SQL references until storage is gone, preserves other owners, and fences replayed captures | `TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay` |
 | Account deletion queues an owner prefix purge even if no session was committed | `TestDeletingNoticeQueuesOwnerWithoutSessionRows` |
+| Account deletion waits until work already leased can no longer write | `TestAccountPurgeWaitsForLeasedWork` |
+| Every cleanup reads the owner's legal hold right before it erases. An active hold or an unreadable one keeps the data; a released hold lets the cleanup finish | `TestPurgeWaitsForLegalHoldAndFinishesAfterRelease` and `TestPurgeWaitsWhenHoldAuthorityIsUnreadable` in workerd |
+| A purge that publication inferred erases only after the conversation itself is confirmed deleted or the owner's queue is erased. An account deletion that can be cancelled is neither | `TestGracePurgeThenCancelKeepsEverything`, `TestGracePurgeThenWipeErases` and `TestErasedQueueFinishesTheRemainingPurge` in workerd |
+| A row that waits or fails is backed off with its reason and does not stop later rows or later kinds of cleanup | `TestStuckPurgeDoesNotStopLaterCleanup` in workerd |
+| A refusal also erases source audio kept by a transcribed or silent chunk | `TestCompletedChunkAudioIsErasedAfterARefusal` in workerd |
 | E2EE and sync-off retire outstanding chunks, retain upload receipts, and retry chunk-scoped staging cleanup after a restore | `TestWorkerPurgesRefusedStaging` in workerd |
 | A deletion grace period fences compute and permits unpaid work to resume on restore | `TestDeletionGraceStopsAdmissionAndComputeAndRevokesReservations` in workerd |
 | Staging cleanup checks the exact chunk prefix and object generation | `TestStagingRemovesOnlyExactVersionInChunkPrefix` in batchobjects |
 | A refusal fence keeps a revoked BYOK grant's paid mark but meters only platform grants in `owner_usage` | `TestRefusalFenceMetersOnlyPlatformGrants` |
-| Every refusal (E2EE, sync-off, deletion grace) erases transcript text from the owner's fenced and failed chunks; E2EE and sync-off also erase settled text the session never flushed; published chunks and other owners keep theirs | `TestRefusalErasesUnpublishedVendorText` |
+| Every refusal (E2EE, sync-off, deletion grace) takes transcript text out of publication at once, and the next cleanup pass erases it. This covers the owner's fenced and failed chunks; E2EE and sync-off also cover settled text the session never flushed; published chunks and other owners keep theirs | `TestRefusalErasesUnpublishedVendorText` |
+| Withheld text under a legal hold, or an unreadable one, is kept and never published. It does not delay another owner's erase | `TestWithheldTextWaitsForLegalHold` |
 | Retired empty sessions leave the batch while drained zero-revision placeholders remain eligible for cleanup | `TestPublicationTargetsSkipRetiredAndRecoverFailedPlaceholder` |
 | Privacy fences and GPU entitlement checks apply before the batch limit, with BYOK still eligible | `TestPublicationTargetsFilterBeforeLimit` |
 | Bounded worker discovery matches replay eligibility and walks beyond refused rows | `TestPublicationPageMatchesReplayEligibility` |
 | A parked (free-plan or unfunded) chunk opens no placeholder until released, and never lets drain retire an existing one | `TestPublicationSkipsParkedCompute` |
-| A pending Firestore account deletion defers external publication. Cancellation permits publication and a later recording purge still drains. | `TestCancelledOwnerDeletion` in workerd |
+| A pending Firestore account deletion defers publication for every session kind. Cancellation permits publication and a later recording purge still drains. | `TestCancelledOwnerDeletion` in workerd |
 | A conversation purge pages its chunks by owner, never joining or sorting the whole chunk table | `TestPurgeChunksPlan` |
 | Each discovery window uses its existing Postgres index | `TestPublicationPageBoundsDiscovery` |
 | Purging a named recording after an unacknowledged initialization retires all untouched placeholders and preserves edits across cleanup retries | `TestNamedPurgeAfterLostInitialize` in workerd |
 | A notice or Firestore tombstone for an unacknowledged standalone retires its transcript and keeps the original recording. | `TestStandaloneDeletedBeforeInitializeAcknowledgement` in workerd |
 | An ambiguous request with no binding keeps its speech and attempt marker. Only a proven pre-commit refusal allows initialization to start over. | `TestExternalInitializeUnavailable` and `TestExternalInitializePolicyRefusal` in workerd |
 | A standalone purge blocks replay of every admitted chunk before, during and after removal. The existing time window applies to targetless captures. | `TestNamedStandaloneReplayAfterLostReply` in workerd |
+
+Cleanup waits have a reason, saved on the row for the backlog
+metric: `held`, `owner_deleting` and `restore` are correct waits and retry hourly.
+`storage_error` and `unknown` are failures and retry after a tenth of their age,
+from 30 seconds to 15 minutes. `restore` is an inferred purge whose conversation
+turned out to be live. It erases nothing and keeps its row until the session is
+returned to work. Every unfinished purge keeps the owner's epoch from draining.
 
 A device match commits only the native conversation ID under
 `users/{uid}/sync_device_bindings/{session_id}` alongside its live binding.

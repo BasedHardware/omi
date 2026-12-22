@@ -1428,8 +1428,14 @@ def batch_artifact_register(
         return ProtectionContext(protection['user'].get('data_protection_level', 'enhanced'), item.privacy_generation)
 
 
-def purge_batch_storage_owner(uid: str, namespace: str, *, wal_originals: bool = False) -> None:
-    """Sweep deterministic owner prefixes; privacy callers include WAL orphans."""
+def purge_batch_storage_owner(
+    uid: str, namespace: str, *, wal_originals: bool = False, go_staging: bool = False, storage_client: Any = None
+) -> None:
+    """Sweep deterministic owner prefixes; privacy callers include WAL orphans.
+
+    ``go_staging`` adds workerd's audio staging. Only an account wipe passes it: erasing the owner's Go
+    queue drops the rows that name those objects.
+    """
     if wal_originals:
         purge_record_wal_owner(uid)
     bucket_name = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
@@ -1437,16 +1443,17 @@ def purge_batch_storage_owner(uid: str, namespace: str, *, wal_originals: bool =
         return  # No artifact store can be constructed without an explicit bucket.
     from utils.other.local_storage import create_storage_client
 
-    client: Any = create_storage_client()
+    client: Any = storage_client if storage_client is not None else create_storage_client()
     bucket = client.bucket(bucket_name)
-    prefix = f'batch-pipeline/{namespace}/owners/{privacy_owner_key(uid)}/'
-    for blob in bucket.list_blobs(prefix=prefix, versions=True):
-        try:
-            blob.delete(if_generation_match=int(blob.generation))
-        except NotFound:
-            pass
-    if list(bucket.list_blobs(prefix=prefix, versions=True, max_results=1)):
-        raise RuntimeError('batch owner storage purge did not converge')
+    for root in ('owners', 'session-staging/owners') if go_staging else ('owners',):
+        prefix = f'batch-pipeline/{namespace}/{root}/{privacy_owner_key(uid)}/'
+        for blob in bucket.list_blobs(prefix=prefix, versions=True):
+            try:
+                blob.delete(if_generation_match=int(blob.generation))
+            except NotFound:
+                pass
+        if list(bucket.list_blobs(prefix=prefix, versions=True, max_results=1)):
+            raise RuntimeError('batch owner storage purge did not converge')
 
 
 def register_batch_artifact(
