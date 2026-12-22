@@ -217,8 +217,15 @@ and do not repair it. What is stuck is a seal blocked by something that never cl
 publish that fails every pass). Read those by their counters, not by owner:
 `omi_session_privacy_oldest_pending_purge_age_seconds` (should not grow for days),
 `omi_session_privacy_purge_failures_total` and `omi_go_batch_publication_failures_total` by `cause`.
-Owners that hold chunks, an unflushed publish or an open purge are counted with the aggregate query
-for the workerd database (counts only), run by an operator with the SELECT-only login.
+Reading at 2026-12-22 21:33Z (SELECT-only login, so session_engine_seals and
+session_privacy_purges were not readable and unfinished purges are not counted): of 3,706 owners with
+an external receipt, 883 hold audio and 14 have a chunk still moving, 12 have an unflushed session (the
+only 12 such sessions, one per owner; two pods retrying each every 30 seconds is about 2,900 tries an
+hour, which accounts for the publication failures), and 2,759 have none of these and should seal on
+their next retry (50 are blocked only by an unflushed or unsummarized session, an over-count that
+includes native records). Held audio is the main blocker. A hold parked at that time clears by
+2026-12-28 at the latest. A steady `handback_error` or `custody_conflict` among the 2,759 clear owners
+is a real bug, not a wait. Counts only, no ids: run the aggregate query with the SELECT-only login.
 
 `backend-listen` likely serves no upload route. Evidence: at 2026-12-22 21:20Z
 `omi_sync_upload_responses_total` existed only for Cloud Run `backend` and `backend-sync`, none from
