@@ -91,6 +91,7 @@ def make_database_client_stub() -> ModuleType:
             return operation(client.transaction(), *args, **kwargs)
 
     client_mod.run_transactional = run_transactional
+    client_mod.run_in_transaction = run_transactional
     client_mod.transaction_body = transaction_body
     client_mod.in_transaction_body = in_body.get
 
