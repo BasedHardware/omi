@@ -267,6 +267,9 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(oauth),
     Mount(auth),
     Mount(payment),
+    Mount(
+        payment, attr='worker_router', roles=API_WORKERS
+    ),  # Cloud Tasks /v2/internal/payments/trial-ending-reminder/run
     Mount(retention_offer),
     Mount(new_owner_offer),
     Mount(new_owner_offer, attr='sweep_router', roles=API_WORKERS),  # Scheduler: new-owner last call

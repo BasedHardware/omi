@@ -7,20 +7,23 @@ only to the account that owns the trial, and Checkout states the charge above it
 """
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, FastAPI
+from fastapi.testclient import TestClient
 
 from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
 from models.users import PlanType, Subscription
 from routers import payment
 from utils import trial_reminder
+from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus
 import utils.stripe as stripe_utils
 
 NOW = 1_794_000_000
 DAY = 86_400
-PAID_PRICE = next(k for k, v in RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items() if v == PlanType.unlimited)
+PAID_PRICE = next(k for k, v in RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items() if v == PlanType.unlimited_v2)
 
 
 def _trial(**changes):
@@ -210,10 +213,12 @@ def test_trial_checkout_session_carries_the_terms(monkeypatch):
 
 @pytest.fixture
 def lane(monkeypatch):
+    monkeypatch.setenv('STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID', PAID_PRICE)
     state = SimpleNamespace(
         stored=Subscription(plan=PlanType.unlimited, stripe_subscription_id='sub-trial'),
         claims=set(),
         notifications=[],
+        scheduled=[],
         claim_error=None,
     )
 
@@ -233,6 +238,13 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: state.stored)
     monkeypatch.setattr(payment, 'claim_trial_ending_notification', claim)
     monkeypatch.setattr(payment.time, 'time', lambda: NOW)
+    monkeypatch.setattr(payment.trial_reminder_tasks, 'enabled', lambda: True)
+    monkeypatch.setattr(
+        payment.trial_reminder_tasks,
+        'schedule',
+        lambda uid, subscription, now=None: state.scheduled.append((uid, subscription['id'], subscription['trial_end']))
+        or 'scheduled',
+    )
     monkeypatch.setattr(
         payment,
         'dispatch_notification',
@@ -259,48 +271,114 @@ def _deliver(event):
     return asyncio.run(run())
 
 
-def test_trial_will_end_sends_one_reminder_across_redeliveries(lane):
+def test_trial_will_end_schedules_instead_of_sending_immediately(lane):
     assert _deliver(_event())['status'] == 'success'
     _deliver(_event())
-    assert lane.notifications == [
-        (
-            'user-trial',
-            'Your Omi Pro free trial ends soon',
-            'It ends in 3 days, then your card is charged US$269.91 a year. '
-            'To pay nothing, cancel before then in Settings.',
-            {'type': 'trial_ending', 'navigate_to': '/settings'},
-        )
-    ]
+    assert lane.scheduled == [('user-trial', 'sub-trial', NOW + 3 * DAY)] * 2
+    assert lane.notifications == []
 
 
-def test_stale_subscription_or_missing_owner_sends_nothing(lane):
+def test_stale_subscription_or_missing_owner_is_not_scheduled(lane):
     lane.stored = Subscription(plan=PlanType.unlimited, stripe_subscription_id='sub-newer')
     _deliver(_event())
     _deliver(_event(_trial(metadata={})))
-    assert lane.notifications == []
+    assert lane.scheduled == []
 
 
-def test_claim_failure_stays_retryable(lane):
+def test_claim_failure_stays_retryable(lane, monkeypatch):
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', lambda _subscription_id: _trial())
     lane.claim_error = ConnectionError('redis down')
     with pytest.raises(ConnectionError):
-        _deliver(_event())
+        asyncio.run(payment._deliver_trial_ending_notification('user-trial', 'sub-trial', NOW + 3 * DAY))
     assert lane.notifications == []
+
+
+def test_worker_returns_shared_retry_response_for_dependency_failures(lane, monkeypatch):
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', lambda _subscription_id: _trial())
+    lane.claim_error = ConnectionError('redis down')
+    response = asyncio.run(
+        payment.run_trial_ending_reminder_task(
+            payment.TrialEndingReminderTask(uid='user-trial', subscription_id='sub-trial', trial_end=NOW + 3 * DAY),
+            _retry_count=0,
+        )
+    )
+    assert response.status_code == 409
+    assert json.loads(response.body) == {'status': 'retry', 'reason': 'dependency_warming'}
 
 
 def test_a_discounted_trial_gets_its_first_charge_and_a_coupon_id_is_read_off_the_event_loop(lane, monkeypatch):
     monkeypatch.setattr(payment.stripe.Coupon, 'retrieve', lambda coupon_id: ONCE_199)
-    _deliver(_event(_discounted(coupon='omi-yearly-switch-first-year-199')))
+    monkeypatch.setattr(
+        payment.stripe.Subscription,
+        'retrieve',
+        lambda _subscription_id: _discounted(coupon='omi-yearly-switch-first-year-199'),
+    )
+
+    async def dispatch(intent):
+        lane.notifications.append((intent.user_id, intent.title, intent.body, intent.data))
+        return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED)
+
+    monkeypatch.setattr(payment, 'dispatch_notification_async', dispatch)
+    assert (
+        asyncio.run(payment._deliver_trial_ending_notification('user-trial', 'sub-trial', NOW + 3 * DAY))
+        == 'dispatched'
+    )
     assert [n[2] for n in lane.notifications] == [
         'It ends in 3 days, then your card is charged US$199 for the first year and US$269.91 a year after that. '
         'To pay nothing, cancel before then in Settings.'
     ]
 
 
-def test_a_trial_extended_after_its_reminder_is_reminded_again_for_the_new_end(lane, monkeypatch):
-    # Stripe fires trial_will_end again three days before the new end (sandbox test clock, Dec 10 2026).
+def test_a_trial_extended_gets_a_new_durable_task_key(lane, monkeypatch):
     _deliver(_event())
     monkeypatch.setattr(payment.time, 'time', lambda: NOW + 14 * DAY)
     _deliver(_event(_trial(trial_end=NOW + 17 * DAY)))
-    assert [n[2] for n in lane.notifications] == [
-        'It ends in 3 days, then your card is charged US$269.91 a year. To pay nothing, cancel before then in Settings.'
-    ] * 2
+    assert lane.scheduled == [
+        ('user-trial', 'sub-trial', NOW + 3 * DAY),
+        ('user-trial', 'sub-trial', NOW + 17 * DAY),
+    ]
+    assert lane.notifications == []
+
+
+def test_worker_rechecks_live_subscription_and_claims_once(lane, monkeypatch):
+    live = _trial(trial_end=NOW + 2 * DAY)
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', lambda _subscription_id: live)
+
+    async def dispatch(intent):
+        lane.notifications.append((intent.user_id, intent.title, intent.body, intent.data))
+        return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED)
+
+    monkeypatch.setattr(payment, 'dispatch_notification_async', dispatch)
+    assert (
+        asyncio.run(payment._deliver_trial_ending_notification('user-trial', 'sub-trial', NOW + 2 * DAY))
+        == 'dispatched'
+    )
+    assert (
+        asyncio.run(payment._deliver_trial_ending_notification('user-trial', 'sub-trial', NOW + 2 * DAY)) == 'duplicate'
+    )
+    assert len(lane.notifications) == 1
+
+
+@pytest.mark.parametrize(
+    'uid, subscription_id, trial_end, live',
+    [
+        ('user-trial', 'sub-trial', NOW + 3 * DAY, _trial(metadata={'uid': 'someone-else'})),
+        ('user-trial', 'sub-trial', NOW + 4 * DAY, _trial()),
+        ('user-trial', 'sub-trial', NOW + 3 * DAY, _trial(cancel_at_period_end=True)),
+        ('user-trial', 'sub-trial', NOW + 3 * DAY, _trial(status='active')),
+    ],
+    ids=['wrong-owner', 'stale-trial-end', 'cancelled', 'already-converted'],
+)
+def test_worker_suppresses_wrong_or_stale_live_state(lane, monkeypatch, uid, subscription_id, trial_end, live):
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', lambda _subscription_id: live)
+    result = asyncio.run(payment._deliver_trial_ending_notification(uid, subscription_id, trial_end))
+    assert result in {'wrong_owner', 'stale_trial_end', 'ineligible'}
+    assert lane.notifications == []
+
+
+def test_link_preview_gets_cannot_mutate_plan_actions():
+    app = FastAPI()
+    app.include_router(payment.router)
+    client = TestClient(app)
+    assert client.get('/v1/payments/upgrade-subscription').status_code == 405
+    assert client.get('/v1/payments/subscription').status_code == 405

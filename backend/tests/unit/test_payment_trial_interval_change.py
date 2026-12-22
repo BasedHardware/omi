@@ -126,6 +126,7 @@ def case(subscription_locks, monkeypatch):
         now=now,
         arms=arms,
         monkeypatch=monkeypatch,
+        state=state,
     )
 
 
@@ -164,6 +165,47 @@ def test_trial_interval_change_keeps_trial_and_bills_nothing_now(case, current, 
     body = response.json()
     assert body['schedule_id'] is None
     assert body['days_remaining'] == 6
+
+
+def test_reminder_switch_binds_to_the_current_annual_trial_and_uses_monthly_price(case):
+    trial_end = case['now'] + 6 * 86400 + 60
+    case['set_sub'](YEAR, trial_end=trial_end)
+
+    response = change(case, MONTH, expected_trial_end=trial_end)
+
+    assert response.status_code == 200, response.text
+    kwargs = case['modify'].call_args.kwargs
+    assert kwargs['items'] == [{'id': 'si_fixture', 'price': MONTH}]
+    assert kwargs['proration_behavior'] == 'none'
+    assert kwargs['trial_end'] == trial_end
+    case['schedule_create'].assert_not_called()
+    case['schedule_modify'].assert_not_called()
+
+
+def test_reminder_switch_rejects_stale_or_foreign_trial_before_mutation(case):
+    trial_end = case['now'] + 6 * 86400 + 60
+    case['set_sub'](YEAR, trial_end=trial_end)
+    response = change(case, MONTH, expected_trial_end=trial_end - 1)
+    assert response.status_code == 409
+    case['modify'].assert_not_called()
+
+    case['set_sub'](YEAR, trial_end=trial_end)
+    case['state']['obj']['metadata'] = {'uid': 'someone-else'}
+    response = change(case, MONTH, expected_trial_end=trial_end)
+    assert response.status_code == 409
+    case['modify'].assert_not_called()
+
+
+def test_reminder_switch_retry_is_successful_without_a_second_stripe_mutation(case):
+    trial_end = case['now'] + 6 * 86400 + 60
+    case['set_sub'](MONTH, trial_end=trial_end)
+
+    response = change(case, MONTH, expected_trial_end=trial_end)
+
+    assert response.status_code == 200, response.text
+    assert response.json()['status'] == 'success'
+    case['modify'].assert_not_called()
+    case['schedule_create'].assert_not_called()
 
 
 def test_trial_interval_change_with_promotion_code_passes_discount(case):

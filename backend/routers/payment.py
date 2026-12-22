@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 
 from fastapi import BackgroundTasks, Request, Response, Header, HTTPException, APIRouter, Depends, Query
 from google.api_core.exceptions import NotFound as FirestoreNotFound
+import redis
 import stripe
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Callable, List, Mapping, Optional
@@ -80,6 +81,8 @@ from utils.notification_dispatch import (
     dispatch_notification,
     dispatch_notification_async,
 )
+from utils.observability.reasons import RetryReason
+from utils.workers.retry import firestore_retry_reason, retry_response
 from utils import billing_recovery
 from utils import cancel_grace, cancel_grace_reads
 from utils import stripe_dunning_grace
@@ -87,6 +90,7 @@ from utils import payment_recovery_push
 from utils import local_currency
 from utils import subscription_schedule_discounts as schedule_discounts
 from utils import trial_reminder
+from utils import trial_reminder_tasks
 from models.users import PlanType, Subscription, SubscriptionStatus, PlanLimits
 from utils.subscription import (
     get_basic_plan_limits,
@@ -142,6 +146,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+worker_router = APIRouter()
 
 
 async def _deletion_webhook_blocks_entitlement(uid: str, subscription_id: str | None) -> bool:
@@ -193,6 +198,9 @@ class CreateCheckoutRequest(BaseModel):
 
 class UpgradeSubscriptionRequest(BaseModel):
     price_id: str = Field(..., min_length=1, max_length=255)
+    # Present only for the authenticated annual-trial reminder action. Binds the tap to the
+    # exact live trial shown to the user so a stale screen cannot schedule a later annual change.
+    expected_trial_end: Optional[int] = Field(None, gt=0)
     promotion_code: Optional[str] = None
     # Omi Pro monthly to yearly, charged now: only the previewed amount at its proration_date (utils/yearly_switch.py).
     switch_now: bool = False
@@ -1373,6 +1381,11 @@ def _change_plan(
             )
         current_price_id = stripe_sub['items']['data'][0]['price']['id']
         current_item_id = stripe_sub['items']['data'][0]['id']
+        reminder_action_interval = None
+        if request.expected_trial_end is not None:
+            if request.switch_now or request.first_year_offer or request.promotion_code:
+                raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL)
+            reminder_action_interval = _validate_trial_reminder_action(uid, stripe_sub, request.expected_trial_end)
 
         # Same price as the stored plan. A previous attempt may have stored
         # this paid price and then failed the unlock fence. Replay the
@@ -1380,6 +1393,20 @@ def _change_plan(
         # fair use before the 400. The response body stays the installed-client
         # contract. A fence or data-plane error stays a 500 so the client retries.
         if current_price_id == request.price_id:
+            if request.expected_trial_end is not None and reminder_action_interval == 'month':
+                new_subscription = _build_subscription_from_stripe_object(stripe_sub)
+                if new_subscription:
+                    users_db.update_user_subscription(uid, _subscription_write_data(new_subscription, stripe_sub))
+                remaining_days = max(0, (request.expected_trial_end - int(time.time())) // 86400)
+                return {
+                    'status': 'success',
+                    'message': f'Your free trial continues for {remaining_days} more days, then your monthly plan starts.',
+                    'subscription': (
+                        new_subscription.model_dump() if new_subscription else current_subscription.model_dump()
+                    ),
+                    'days_remaining': remaining_days,
+                    'schedule_id': None,
+                }
             if has_recoverable_locked_content(uid):
                 _unlock_paid_content(uid)
             clear_fair_use_on_upgrade(uid)
@@ -1394,6 +1421,13 @@ def _change_plan(
         if target_recurring is None:
             raise HTTPException(status_code=409, detail="This plan price is not a recurring subscription.")
         target_interval = target_recurring.interval  # "month" or "year"
+        if request.expected_trial_end is not None and (
+            reminder_action_interval != 'year'
+            or get_plan_type_from_price_id(current_price_id) != PlanType.unlimited_v2
+            or target_plan != PlanType.unlimited_v2
+            or target_interval != 'month'
+        ):
+            raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL)
         option_currency = None
         try:
             currency = subscription_currency(stripe_sub)
@@ -1649,6 +1683,39 @@ def _change_plan(
 class CancelSubscriptionRequest(BaseModel):
     reason: Optional[str] = None
     reason_details: Optional[str] = None
+    # Present only for the authenticated annual-trial reminder action; ordinary cancellation
+    # keeps its existing behavior when this is absent.
+    expected_trial_end: Optional[int] = Field(None, gt=0)
+
+
+TRIAL_REMINDER_ACTION_STALE_DETAIL = 'This trial has changed or ended. Refresh Plans & Billing and try again.'
+
+
+def _validate_trial_reminder_action(uid: str, stripe_sub: Mapping, expected_trial_end: int) -> str:
+    """Bind a reminder action to the same owned, live annual Omi Pro trial shown in the app."""
+    metadata = stripe_sub.get('metadata') or {}
+    trial_end = stripe_sub.get('trial_end')
+    items = (stripe_sub.get('items') or {}).get('data') or []
+    price = (items[0].get('price') or {}) if len(items) == 1 else {}
+    price_id = price.get('id')
+    try:
+        plan = get_plan_type_from_price_id(price_id) if isinstance(price_id, str) else None
+    except ValueError:
+        plan = None
+    interval = (price.get('recurring') or {}).get('interval')
+    if (
+        metadata.get('uid') != uid
+        or metadata.get('app_id')
+        or stripe_sub.get('status') != 'trialing'
+        or trial_end != expected_trial_end
+        or not isinstance(trial_end, int)
+        or isinstance(trial_end, bool)
+        or trial_end <= int(time.time())
+        or plan != PlanType.unlimited_v2
+        or interval not in {'year', 'month'}
+    ):
+        raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL)
+    return interval
 
 
 def _stop_plan_renewal(subscription_id: str, stripe_sub, *, before_write: Callable[[], None] | None = None):
@@ -1715,6 +1782,10 @@ def cancel_subscription_endpoint(
                 raise HTTPException(
                     status_code=409, detail="Your subscription changed. Refresh your plan and try again."
                 )
+
+            if request.expected_trial_end is not None:
+                if _validate_trial_reminder_action(uid, stripe_sub, request.expected_trial_end) != 'year':
+                    raise HTTPException(status_code=409, detail=TRIAL_REMINDER_ACTION_STALE_DETAIL)
 
             stripe_status = stripe_sub.get('status') or 'unknown'
             if not stripe_sub.get('customer') and not stripe_utils.cancellation_confirmed(stripe_sub):
@@ -1939,14 +2010,10 @@ async def _record_trial_decline_owner_state(uid: str, subscription_obj: Mapping,
         )
 
 
-async def _schedule_trial_ending_notification(
-    background_tasks: BackgroundTasks | None, subscription_obj: Mapping
-) -> None:
-    """Remind a trialing reader before the first charge (`customer.subscription.trial_will_end`).
-
-    Only the account whose stored subscription is this one is reminded; a stale or foreign
-    subscription sends nothing. Pre-claim failures propagate so Stripe retries the event.
-    """
+async def _schedule_trial_ending_notification(subscription_obj: Mapping) -> None:
+    """Queue the T−48h reminder; the worker rechecks Stripe before dispatch."""
+    if not trial_reminder_tasks.enabled():
+        return
     subscription_id = subscription_obj.get('id')
     uid = (subscription_obj.get('metadata') or {}).get('uid')
     if not uid or not isinstance(subscription_id, str):
@@ -1954,43 +2021,109 @@ async def _schedule_trial_ending_notification(
     stored = await run_blocking(db_executor, users_db.get_user_subscription, uid)
     if stored is None or stored.stripe_subscription_id != subscription_id:
         return
-    items = (subscription_obj.get('items') or {}).get('data') or []
+    outcome = await run_blocking(stripe_executor, trial_reminder_tasks.schedule, uid, subscription_obj)
+    logger.info('trial ending reminder schedule outcome=%s', outcome)
+
+
+async def _deliver_trial_ending_notification(uid: str, subscription_id: str, expected_trial_end: int) -> str:
+    """Recheck the owner, trial end and billing terms before claiming and sending one reminder."""
+    if not trial_reminder_tasks.enabled():
+        return 'disabled'
+    if not uid or not subscription_id or expected_trial_end <= 0:
+        return 'malformed'
+    stored = await run_blocking(db_executor, users_db.get_user_subscription, uid)
+    if stored is None or stored.stripe_subscription_id != subscription_id:
+        return 'stale_subscription'
+
+    try:
+        live_obj = await run_blocking(stripe_executor, stripe.Subscription.retrieve, subscription_id)
+    except stripe.error.InvalidRequestError as error:
+        if error.code == 'resource_missing' or error.http_status == 404:
+            return 'subscription_missing'
+        raise
+    subscription = live_obj.to_dict() if hasattr(live_obj, 'to_dict') else dict(live_obj)
+    metadata = subscription.get('metadata') or {}
+    if metadata.get('uid') != uid:
+        return 'wrong_owner'
+    if subscription.get('trial_end') != expected_trial_end:
+        return 'stale_trial_end'
+    if prepaid_code_config.is_prepaid_subscription(subscription):
+        return 'prepaid'
+    if subscription.get('schedule') or subscription.get('pending_update'):
+        return 'scheduled_change'
+    if not trial_reminder_tasks.is_annual_trial(subscription):
+        return 'ineligible'
+
+    items = (subscription.get('items') or {}).get('data') or []
     first_price = (items[0].get('price') or {}) if items else {}
-    local_currency_trial = subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get(
-        'currency'
-    )
-    discount = subscription_obj.get('discount') or {}
+    local_currency_trial = subscription.get('currency') and subscription.get('currency') != first_price.get('currency')
+    discount = subscription.get('discount') or {}
     coupon_by_id = isinstance(discount, Mapping) and isinstance(discount.get('coupon'), str)
     if local_currency_trial or coupon_by_id:
-        # The charged amount needs a Stripe read: the Price's currency option, or a coupon sent as an id.
         body = await run_blocking(
             stripe_executor,
-            functools.partial(trial_reminder.trial_ending_reminder_body, retrieve_coupon=stripe.Coupon.retrieve),
+            functools.partial(
+                trial_reminder.trial_ending_reminder_body,
+                retrieve_price=stripe.Price.retrieve,
+                retrieve_coupon=stripe.Coupon.retrieve,
+            ),
             uid,
-            subscription_obj,
+            subscription,
             int(time.time()),
         )
     else:
-        body = trial_reminder.trial_ending_reminder_body(uid, subscription_obj, int(time.time()))
+        body = trial_reminder.trial_ending_reminder_body(uid, subscription, int(time.time()))
     if body is None:
-        return
-    claimed = await run_blocking(
-        db_executor, claim_trial_ending_notification, uid, subscription_id, int(subscription_obj['trial_end'])
-    )
+        return 'ineligible'
+
+    claimed = await run_blocking(db_executor, claim_trial_ending_notification, uid, subscription_id, expected_trial_end)
     if not claimed:
-        return
-    intent = NotificationIntent(
-        user_id=uid,
-        title=trial_reminder.TRIAL_ENDING_NOTIFICATION_TITLE,
-        body=body,
-        source='stripe_trial_will_end',
-        kind=NotificationKind.TRIAL_ENDING,
-        data={'type': 'trial_ending', 'navigate_to': '/settings'},
+        return 'duplicate'
+    outcome = await dispatch_notification_async(
+        NotificationIntent(
+            user_id=uid,
+            title=trial_reminder.TRIAL_ENDING_NOTIFICATION_TITLE,
+            body=body,
+            source='stripe_trial_end_minus_48h',
+            kind=NotificationKind.TRIAL_ENDING,
+            data={'type': 'trial_ending', 'navigate_to': '/settings'},
+        )
     )
-    if background_tasks is not None:
-        background_tasks.add_task(dispatch_notification, intent)
-    else:
-        await dispatch_notification_async(intent)
+    return outcome.status.value
+
+
+class TrialEndingReminderTask(BaseModel):
+    uid: str = Field(..., min_length=1, max_length=255)
+    subscription_id: str = Field(..., min_length=1, max_length=255)
+    trial_end: int = Field(..., gt=0)
+
+
+@worker_router.post('/v2/internal/payments/trial-ending-reminder/run', include_in_schema=False)
+async def run_trial_ending_reminder_task(
+    body: TrialEndingReminderTask,
+    _retry_count: int = Depends(trial_reminder_tasks.verify_task),
+):
+    """Cloud Tasks worker. Transient Stripe/database failures use the shared retry response."""
+    try:
+        outcome = await _deliver_trial_ending_notification(body.uid, body.subscription_id, body.trial_end)
+    except Exception as error:
+        logger.warning('trial ending reminder task retry error_type=%s', type(error).__name__)
+        reason = firestore_retry_reason(error)
+        if reason is None and isinstance(
+            error,
+            (
+                stripe.error.StripeError,
+                redis.exceptions.RedisError,
+                TimeoutError,
+                ConnectionError,
+            ),
+        ):
+            reason = RetryReason.DEPENDENCY_WARMING
+        if reason is None:
+            raise
+        return retry_response(reason)
+    logger.info('trial ending reminder delivery outcome=%s', outcome)
+    return {'status': outcome}
 
 
 def _update_checkout_subscription_metadata(uid: str, session: dict) -> None:
@@ -2292,7 +2425,7 @@ async def _write_cancel_grace_end(
 @fresh_reader
 async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | None = None):
     if event['type'] == 'customer.subscription.trial_will_end':
-        await _schedule_trial_ending_notification(background_tasks, event['data']['object'])
+        await _schedule_trial_ending_notification(event['data']['object'])
         return {"status": "success", "message": "Trial ending reminder handled."}
 
     if event['type'] == 'checkout.session.completed':
@@ -2511,6 +2644,8 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, subscription_obj.get('id')):
                 return {"status": "success", "message": "Account deletion is in progress."}
+            if event['type'] in {'customer.subscription.created', 'customer.subscription.updated'}:
+                await _schedule_trial_ending_notification(subscription_obj)
             # A portal or Support cancellation can cut short a prepaid year or discard a future discount.
             if event['type'] == 'customer.subscription.updated' and (
                 prepaid_year.scheduled_cancel(subscription_obj)

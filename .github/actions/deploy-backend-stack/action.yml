@@ -1338,6 +1338,32 @@ runs:
           --max-attempts=5 \
           --min-backoff=5s --max-backoff=300s
 
+    - name: Configure production trial-ending reminder Cloud Tasks queue
+      if: ${{ inputs.cloud_run_service == 'all' && (inputs.integration_only != 'true' && (inputs.runtime_env == 'prod')) }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        queue=trial-ending-reminders
+        name="projects/${{ inputs.project_id }}/locations/${{ inputs.region }}/queues/$queue"
+        existing=$(gcloud tasks queues list \
+          --location="${{ inputs.region }}" \
+          --project="${{ inputs.project_id }}" \
+          --filter="name=$name" --format='value(name)')
+        operation=create
+        if [[ "$existing" == "$name" || "$existing" == "$queue" ]]; then
+          operation=update
+        elif [[ -n "$existing" ]]; then
+          echo 'Unexpected trial-ending reminder queue inventory' >&2
+          exit 1
+        fi
+        gcloud tasks queues "$operation" "$queue" \
+          --location="${{ inputs.region }}" \
+          --project="${{ inputs.project_id }}" \
+          --max-concurrent-dispatches=10 \
+          --max-dispatches-per-second=5 \
+          --max-attempts=5 \
+          --min-backoff=5s --max-backoff=300s
+
     - name: Resolve live integration maxScale
       if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend-integration') && (inputs.integration_only != 'true' && (inputs.integration_canary != 'true')) }}
       id: live-integration-max-scale
