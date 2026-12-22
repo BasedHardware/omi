@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from prometheus_client import CollectorRegistry
 import pytest
@@ -399,46 +400,80 @@ def test_autonomous_stop_orders_real_rollback_commands_without_surge(monkeypatch
     assert events == ['deactivate', 'off_and_drain', 'restart', 'probe', 'probe', 'off_and_drain', 'restore']
 
 
-def test_cleanup_requires_full_pool_for_two_hours(monkeypatch):
-    main = render(False)[PRIMARY]
+@pytest.fixture
+def cluster(monkeypatch):
+    """Serve Kubernetes reads from one snapshot and record writes without reconciling them."""
+    state = SimpleNamespace(
+        deployments={ops.PB: {'replicas': 0}},
+        pods={ops.PB: []},
+        rule=Mock(return_value=json.dumps({'active': False})),
+        writes=[],
+    )
+
+    def command(verb, resource, *args):
+        if verb != 'get':
+            state.writes.append((verb, resource, *args))
+            return ''
+        if resource == 'deployment':
+            return json.dumps({'spec': state.deployments[args[0]]})
+        if resource == 'pods':
+            assert args[0] == '-l' and args[1].startswith(ops.INSTANCE + '=')
+            return json.dumps({'items': state.pods[args[1].split('=', 1)[1]]})
+        assert resource == 'hpa' and args[0] == ops.MAIN
+        return json.dumps(
+            {
+                'spec': state.hpa,
+                'metadata': {'resourceVersion': '17'},
+                'status': {'currentMetrics': state.hpa['metrics']},
+            }
+        )
+
+    def scrape(pod, boosted):
+        enabled = env({'template': pod})[ops.FLAG] == 'true'
+        return gate.worker(page(int(enabled)), 1, boosted)
+
+    monkeypatch.setattr(ops, 'time', SimpleNamespace(time=lambda: START + 7200, monotonic=lambda: 0))
+    monkeypatch.setattr(ops, 'rule', state.rule)
+    monkeypatch.setattr(ops, 'kubectl', command)
+    monkeypatch.setattr(ops, 'scrape', scrape)
+    return state
+
+
+def test_cleanup_requires_full_pool_for_two_hours(cluster):
+    off = render(False)
+    main = off[PRIMARY]
     control = {
         'spec': main['template']['spec'],
         'metadata': {},
         'status': {'conditions': [{'type': 'Ready', 'status': 'True'}]},
     }
-    deleted = []
-    monkeypatch.setattr(ops, 'time', SimpleNamespace(time=lambda: START + 7200))
-    monkeypatch.setattr(ops, 'active_rule', lambda: dict(active=True, rollout_percentage=100))
-    monkeypatch.setattr(ops, 'pods', lambda name: [] if name == ops.PB else [control] * 3)
-    monkeypatch.setattr(ops, 'deployment', lambda name: dict(replicas=0) if name == ops.PB else main)
-    monkeypatch.setattr(ops, 'scrape', lambda pod, boosted: gate.worker(page(1), 1, boosted))
-    monkeypatch.setattr(ops, 'hpa', lambda: dict(spec=render(False)[HPA]))
-    monkeypatch.setattr(ops, 'kubectl', lambda *args: deleted.append(args))
+    cluster.rule.return_value = json.dumps(owner_rule(0))
+    cluster.pods[ops.MAIN] = [control] * 3
+    cluster.deployments[ops.MAIN] = main
+    cluster.hpa = off[HPA]
     with pytest.raises(Refused, match='hold_two_hours'):
         ops.execute('cleanup', START + 1, 0)
-    assert not deleted
+    assert not cluster.writes
     ops.execute('cleanup', START, 0)
-    assert deleted == [('delete', 'deployment/' + ops.PB, 'podmonitoring/' + ops.PB, '--ignore-not-found')]
+    assert cluster.writes == [('delete', 'deployment/' + ops.PB, 'podmonitoring/' + ops.PB, '--ignore-not-found')]
 
 
-def test_rollback_parks_worker_even_when_rule_writer_fails(monkeypatch):
-    stopped = []
-    monkeypatch.setattr(ops, 'active_rule', lambda: dict(active=True))
-
-    def failed(*args):
-        raise TimeoutError
-
-    monkeypatch.setattr(ops, 'rule', failed)
-    monkeypatch.setattr(ops, 'park', lambda: stopped.append(True))
+def test_rollback_parks_worker_even_when_rule_writer_fails(cluster):
+    cluster.rule.side_effect = [json.dumps(owner_rule(0)), TimeoutError]
     with pytest.raises(TimeoutError):
         ops.rollback()
-    assert stopped == [True]
+    assert cluster.rule.call_args.args[:3] == ('set', ops.RULE, '--inactive')
+    (stop,) = cluster.writes
+    assert stop[:3] == ('patch', 'deployment', ops.PB)
+    spec = json.loads(stop[-1])['spec']
+    assert spec['replicas'] == 0 and env(spec)[ops.FLAG] == 'false'
 
 
-def test_slot_exchange_refuses_even_one_terminating_canary(monkeypatch):
-    monkeypatch.setattr(ops, 'pods', lambda name: [{'metadata': {'deletionTimestamp': 'now'}}])
+def test_slot_exchange_refuses_even_one_terminating_canary(cluster):
+    cluster.pods[ops.PB] = [{'metadata': {'deletionTimestamp': 'now'}}]
     with pytest.raises(Refused, match='slot_still_occupied'):
         ops.exchange(False)
+    assert not cluster.writes
 
 
 def test_live_scrape_counts_only_comparable_primary_rows():
@@ -459,22 +494,19 @@ omi_batch_asr_phrase_boost_lookups_total{outcome="hit"} 1
     assert values['hit'] + values['miss'] + values['failed'] == 300
 
 
-def test_reservation_transfers_exactly_one_existing_slot(monkeypatch):
-    calls = []
-    monkeypatch.setattr(ops, 'active_rule', lambda: dict(active=False))
-    monkeypatch.setattr(ops, 'pods', lambda name: [object()] * (10 if name == ops.MAIN else 0))
-    monkeypatch.setattr(ops, 'deployment', lambda name: dict(replicas=10 if name == ops.MAIN else 0))
-    monkeypatch.setattr(ops, 'hpa', lambda: dict(spec=render(False)[HPA], metadata={'resourceVersion': '17'}))
-    monkeypatch.setattr(ops, 'kubectl', lambda *args: calls.append(args))
+def test_reservation_transfers_exactly_one_existing_slot(cluster):
+    cluster.pods[ops.MAIN] = [{}] * 10
+    cluster.deployments[ops.MAIN] = {'replicas': 10}
+    cluster.hpa = render(False)[HPA]
     ops.execute('reserve', 0, 10)
-    assert json.loads(calls[0][-1])['spec'] == render(True)[HPA]
-    assert calls[1] == ('scale', 'deployment', ops.MAIN, '--current-replicas=10', '--replicas=9')
+    assert json.loads(cluster.writes[0][-1]) == {'metadata': {'resourceVersion': '17'}, 'spec': render(True)[HPA]}
+    assert cluster.writes[1] == ('scale', 'deployment', ops.MAIN, '--current-replicas=10', '--replicas=9')
     with pytest.raises(Refused, match='slot_not_drained'):
         ops.execute('watch', int(ops.time.time()), 10)
-    assert len(calls) == 2
+    assert len(cluster.writes) == 2
 
 
-def test_snapshot_detects_runtime_drift_before_admission(monkeypatch):
+def test_snapshot_detects_runtime_drift_before_admission(cluster):
     on = render(True)
     main, trial = on[PRIMARY], on[TRIAL]
     controls = [deepcopy(main['template']) for _ in range(2)]
@@ -482,12 +514,9 @@ def test_snapshot_detects_runtime_drift_before_admission(monkeypatch):
     for i, pod in enumerate(controls + [canary]):
         pod['metadata']['uid'] = str(i)
         pod['status'] = {'conditions': [{'type': 'Ready', 'status': 'True'}]}
-    monkeypatch.setattr(ops, 'pods', lambda name: controls if name == ops.MAIN else [canary])
-    monkeypatch.setattr(ops, 'deployment', lambda name: main if name == ops.MAIN else trial)
-    monkeypatch.setattr(
-        ops, 'hpa', lambda: dict(spec=deepcopy(on[HPA]), status=dict(currentMetrics=on[HPA]['metrics']))
-    )
-    monkeypatch.setattr(ops, 'scrape', lambda pod, boosted: gate.worker(page(int(boosted)), 1, boosted))
+    cluster.pods = {ops.MAIN: controls, ops.PB: [canary]}
+    cluster.deployments = {ops.MAIN: main, ops.PB: trial}
+    cluster.hpa = on[HPA]
     assert len(ops.snapshot(START)) == 3
     canary['spec']['containers'][0]['image'] = 'test@sha256:' + 'a' * 64
     with pytest.raises(Refused, match='pod_drift'):
