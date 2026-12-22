@@ -37,17 +37,18 @@ def rollover_identity_enabled() -> bool:
     return os.getenv('RECORD_WAL_ROLLOVER_IDENTITY_ENABLED', 'true').strip().lower() not in _OFF
 
 
+def closed_settle_on() -> bool:
+    """Kill switch for closed-record settlement and for its read-only shadow (SCA-9435). ``ops_kill``."""
+    return os.getenv('RECORD_WAL_CLOSED_SETTLE_ENABLED', 'true').strip().lower() not in _OFF and settle_enabled()
+
+
 def closed_settle_enabled(uid: str) -> bool:
-    """Settle a covered late upload to a closed record without a signed grant (SCA-9435). ``ops_kill``.
+    """Settle a covered late upload to a closed record without a signed grant (SCA-9435).
 
     Needs phase 2 settlement and the recovery cohort. ``CLOSED_SETTLE_PERCENT`` compares that
     cohort's own uid bucket, so its 1% is always inside the 5% and can never reach past it.
     """
-    return (
-        cohort_bucket(uid, 'sync-record-coverage-recovery') < CLOSED_SETTLE_PERCENT
-        and os.getenv('RECORD_WAL_CLOSED_SETTLE_ENABLED', 'true').strip().lower() not in _OFF
-        and settle_enabled()
-    )
+    return closed_settle_on() and cohort_bucket(uid, 'sync-record-coverage-recovery') < CLOSED_SETTLE_PERCENT
 
 
 def live_receipt_overlap_enabled() -> bool:

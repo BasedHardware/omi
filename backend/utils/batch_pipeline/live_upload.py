@@ -35,7 +35,11 @@ from config.go_batch import record_wal_route_enabled
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
-from config.batch_pipeline_record_wal_handoff import closed_settle_enabled, rollover_identity_enabled
+from config.batch_pipeline_record_wal_handoff import (
+    closed_settle_enabled,
+    closed_settle_on,
+    rollover_identity_enabled,
+)
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
 from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner, selected_unsigned_owner
@@ -713,16 +717,6 @@ class _ConflictBranch(StrEnum):
     REPLAY_NOT_READY = 'replay_not_ready'
 
 
-# Lifecycle states a recording-origin match never overrides.
-_UNACCEPTABLE_TARGET = (
-    'deleted',
-    'discarded',
-    'is_locked',
-    'sync_merged_into',
-    'uses_custom_stt',
-    'merge_job_id',
-    MERGE_TARGET_FIELD,
-)
 # One closed-record proof per process: each may decode an upload and fetch up to 256 MiB of record audio.
 _closed_settle_slot = threading.BoundedSemaphore(1)
 
@@ -741,7 +735,7 @@ def _same_recording(row, session_id, source, device) -> bool:
         and row.get('source') == source
         and row.get('record_lane_owner') == OWNER
         and row.get('private_cloud_sync_enabled') is True
-        and not any(row.get(key) for key in _UNACCEPTABLE_TARGET)
+        and not record_wal_rollover.lifecycle_blocked(row)
     )
 
 
@@ -1226,7 +1220,7 @@ async def _registered_record_response(
         and closed_settle_enabled(uid)
         and coverage_recovery_enabled(uid)
     )
-    shadow_settle = expired and not closed_settle and record_wal_settle_shadow.selected(uid)
+    shadow_settle = expired and not closed_settle and closed_settle_on() and record_wal_settle_shadow.selected(uid)
     if recovery_settle_ready or closed_settle or shadow_settle:
         try:
             recovery_tmpdir, recovery_paths = await run_blocking(sync_executor, _preserve_recovery_paths, paths)
@@ -1395,7 +1389,7 @@ async def _registered_record_response(
         if recovery_tmpdir is not None:
             await run_blocking(sync_executor, recovery_tmpdir.cleanup)
     if response.status_code == 503 and not prior and not handoff_held:
-        if not expired:
+        if not (closed_settle or shadow_settle):
             await record_wal_settle_shadow.observe(uid=uid, row=row, paths=paths, jobs=jobs, store=store)
         if duplicate_mode == 'shadow' and client_device_id:
             await record_wal_duplicate.evaluate(*proof_args, paths, claims, 'shadow', shadow_slot)
@@ -1458,7 +1452,7 @@ async def _settle_closed_record(store, uid, cid, content, content_id, originals,
             or current.get('record_audio_closed') is not True
             or current.get('record_audio_partial')
             or current.get('record_upload_failed')
-            or any(current.get(key) for key in _UNACCEPTABLE_TARGET)
+            or record_wal_rollover.lifecycle_blocked(current)
             # Custody advances the upload revision, which would unbind notes made at a manual stop.
             or NATIVE_MANUAL_READY in current
         ):

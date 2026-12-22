@@ -1456,6 +1456,16 @@
       "review_by": "2026-12-17",
       "registry": "config/feature-flags.yaml"
     },
+    "RECORD_WAL_ROLLOVER_IDENTITY_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "SCA-9435 ship-on kill switch for accepting a rolled-over recording by its stored origin"
+    },
+    "RECORD_WAL_CLOSED_SETTLE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "SCA-9435 ship-on kill switch for settling covered late uploads to closed records, and their shadow"
+    },
     "RECORD_WAL_HANDOFF_SETTLE_ENABLED": {
       "owner": "quality WAL custody",
       "review_by": "2026-12-15"

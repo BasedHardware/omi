@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 
 from config import batch_pipeline_record_wal_handoff as handoff_config
+from config.capture_retention import RETAINED_AT
+from config.record_wal_duplicate import MERGE_PLAN_FIELD, MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 from database import record_wal_capacity as capacity
 from tests.unit.test_record_wal_handoff import NS, ROW_PATH, UID, world  # noqa: F401
 from tests.unit.test_record_wal_rollover import (
@@ -31,6 +33,26 @@ from tests.unit.test_record_wal_settle import Artifacts, RATE, voice, wav
 from utils.batch_pipeline import artifact_policy, capture_decode, live_upload as live, record_lease_append
 from utils.batch_pipeline import record_wal_metrics as metrics, record_wal_settle_shadow as shadow
 from utils.sync.capture_manifest import issue_capture_manifest
+
+# Every lifecycle state that keeps an upload on the phone, at the target check and again before custody.
+BLOCKED = [
+    dict(deleted=True),
+    dict(discarded=True),
+    dict(is_locked=True),
+    dict(deferred=True),
+    dict(uses_custom_stt=True),
+    dict(sync_merged_into='elsewhere'),
+    dict(sync_merged_from=['donor']),
+    dict(smart_merge=dict(source_ids=['donor'])),
+    dict(merge_job_id='merging'),
+    dict(v3_claims_transferred_to='elsewhere'),
+    dict(record_audio_removal_pending=True),
+    {SETTLED_FIELD: True},
+    {RETAINED_DONORS_FIELD: ['donor']},
+    {MERGE_TARGET_FIELD: 'elsewhere'},
+    {MERGE_PLAN_FIELD: dict(target='elsewhere')},
+    {RETAINED_AT: 'malformed'},
+]
 
 RECORD = voice(4.0, seed=1)
 HEARD = RECORD * 0.7  # the same sound through another decoder: not byte-identical
@@ -185,13 +207,8 @@ def test_resumed_session_keeps_the_binding_rule(late, append, monkeypatch, ident
         dict(external_data=None),
         dict(client_device_id='android_other'),
         dict(source='phone'),
-        dict(deleted=True),
-        dict(discarded=True),
-        dict(is_locked=True),
-        dict(sync_merged_into='elsewhere'),
-        dict(merge_job_id='merging'),
-        dict(uses_custom_stt=True),
         dict(private_cloud_sync_enabled=False),
+        *BLOCKED,
     ],
 )
 @pytest.mark.parametrize('signed', [True, False])
@@ -277,7 +294,7 @@ def test_covered_audio_waits_for_a_finished_record(late, path, change):
     assert len(late.audio.fetches) == fetched  # a retry does not pay for the proof again
 
 
-@pytest.mark.parametrize('change', [dict(deleted=True), dict(discarded=True), dict(is_locked=True)])
+@pytest.mark.parametrize('change', BLOCKED)
 def test_target_changed_during_the_proof_takes_no_custody(late, monkeypatch, change):
     fetch = late.audio.fetch_audio
 
@@ -348,7 +365,8 @@ def test_recent_upload_is_unchanged(late, append):
 
 
 def test_shadow_proves_preserved_originals_without_custody(late, monkeypatch):
-    monkeypatch.setenv('RECORD_WAL_CLOSED_SETTLE_ENABLED', 'false')
+    monkeypatch.setattr(handoff_config, 'CLOSED_SETTLE_PERCENT', 0)
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.setenv('RECORD_WAL_SETTLE_SHADOW_PERCENT', '100')
     seen = []
     observe = shadow.observe
@@ -360,6 +378,11 @@ def test_shadow_proves_preserved_originals_without_custody(late, monkeypatch):
     before = deepcopy(late.rows)
     refused(late, late.send(), before)
     assert seen == ['covered']
+    # The settlement switch also stops the shadow's proof of preserved originals.
+    monkeypatch.setenv('RECORD_WAL_CLOSED_SETTLE_ENABLED', 'false')
+    fetched = len(late.audio.fetches)
+    refused(late, late.send(), before)
+    assert 'covered' not in seen[1:] and len(late.audio.fetches) == fetched
 
 
 def test_receipt_route_accepts_the_same_identity(late, monkeypatch):

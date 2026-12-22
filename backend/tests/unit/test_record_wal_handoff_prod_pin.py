@@ -21,6 +21,8 @@ from pathlib import Path
 
 import yaml
 
+from config.batch_pipeline_record_wal_handoff import CLOSED_SETTLE_PERCENT
+
 _YAML_LOADER = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
 
 RUNTIME_ENV = Path(__file__).resolve().parents[2] / 'deploy' / 'runtime_env.yaml'
@@ -63,8 +65,8 @@ def test_prod_settle_follows_the_recovery_cohort_on_the_same_host():
             assert settle == 'false', (host, settle)
 
 
-def test_late_upload_identity_and_settlement_deploy_off():
-    """SCA-9435: both release audio that is refused today, so a deploy alone must not start them."""
+def test_late_upload_identity_and_settlement_ship_on_inside_their_shares():
+    """SCA-9435: both are live on deploy, bounded by the 5% recovery cohort and the 1% settlement share."""
     pins = {name: row.get('value') for name, row in _services()['backend-sync']['env'].items()}
-    assert pins['RECORD_WAL_ROLLOVER_IDENTITY_ENABLED'] == 'false'
-    assert pins['RECORD_WAL_CLOSED_SETTLE_ENABLED'] == 'false'
+    assert 'RECORD_WAL_ROLLOVER_IDENTITY_ENABLED' not in pins and 'RECORD_WAL_CLOSED_SETTLE_ENABLED' not in pins
+    assert pins['SYNC_RECORD_COVERAGE_RECOVERY_PERCENT'] == '5' and CLOSED_SETTLE_PERCENT == 1
