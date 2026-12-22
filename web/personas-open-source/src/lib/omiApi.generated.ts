@@ -2851,6 +2851,20 @@ export interface ExecuteToolResponse {
   result?: string | null;
 }
 
+export interface ExperimentAssignment {
+  arm: string;
+  key: string;
+  payload_json?: string | null;
+}
+
+export interface ExperimentAssignmentsRequest {
+  keys: Array<string>;
+}
+
+export interface ExperimentAssignmentsResponse {
+  assignments: Array<ExperimentAssignment>;
+}
+
 export interface ExternalIntegration {
   actions?: Array<Action> | null;
   app_home_url?: string | null;
@@ -7506,6 +7520,9 @@ export interface OmiApiSchemas {
   "EvidenceScope": EvidenceScope;
   "ExecuteToolRequest": ExecuteToolRequest;
   "ExecuteToolResponse": ExecuteToolResponse;
+  "ExperimentAssignment": ExperimentAssignment;
+  "ExperimentAssignmentsRequest": ExperimentAssignmentsRequest;
+  "ExperimentAssignmentsResponse": ExperimentAssignmentsResponse;
   "ExternalIntegration": ExternalIntegration;
   "ExternalIntegrationConversationSource": ExternalIntegrationConversationSource;
   "ExtractKnowledgeGraphRequest": ExtractKnowledgeGraphRequest;
@@ -10237,6 +10254,16 @@ export interface OmiApiPaths {
       operationId: "wrap_up_episode_v1_episodes__episode_id__wrap_up_post";
       responses: {
         "200": Episode;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/experiments/assignments": {
+    post: {
+      operationId: "experiment_assignments_v1_experiments_assignments_post";
+      responses: {
+        "200": ExperimentAssignmentsResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -18040,6 +18067,27 @@ export async function wrap_up_episode_v1_episodes__episode_id__wrap_up_post(path
       ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
       ...init?.headers,
       ...(header.X_Omi_App_Channel !== undefined ? { "X-Omi-App-Channel": String(header.X_Omi_App_Channel) } : {}),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function experiment_assignments_v1_experiments_assignments_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ExperimentAssignmentsRequest, init?: OmiApiClientInit): Promise<ExperimentAssignmentsResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/experiments/assignments`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),

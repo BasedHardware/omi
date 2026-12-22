@@ -15,6 +15,58 @@ this table enrolls nobody.
 - A copy test carried by the `mobile-remote-copy` payload is a test like any other: its `test` name is the
   Key in this table ([runbook](../../app/docs/remote-copy.md)).
 
+## Start a server-assigned experiment
+
+New experiments are assigned by the server, not in the app. The split, the audience and each arm's
+text live in the experiment's rule in the Omi flag store, so they change without an app build.
+
+1. Add the key to `config/feature-flags.yaml` (`kind: posthog`, `lifecycle: experiment`,
+   `surfaces: ["backend"]`, `posthog: {"row": "expected", "role": "readout"}`), a row in the table
+   below and its pre-registration file. Nik approves prices, paywall terms and splits first.
+2. In the app, add the key to `ServerExperiments.shown` and read the arm with a built-in default
+   (`app/lib/services/experiments/server_experiments.dart`). Dart only, so it can ship as a Shorebird
+   patch. A build without the key never joins the experiment.
+3. Count, then start, from `backend/`:
+
+```bash
+python scripts/omi_flags.py --project based-hardware --database omi-flags experiment-preview <key> \
+  --audience wearers --data-project based-hardware --data-database omi-uc1
+python scripts/omi_flags.py --project based-hardware --database omi-flags experiment-start <key> \
+  --arms control=50 test=50 --audience wearers --arm-payload 'test={"title":"..."}' \
+  --data-project based-hardware --data-database omi-uc1 \
+  --accept-not-live "the app reads this key through ServerExperiments" --reason "<who approved, why>"
+```
+
+- `--audience`: `all` (every app user), `owners` (proven pendant owners), `wearers` (a pendant
+  recording in the last `--days`, default 7) or `new-owners` (first `--days` since the first
+  connection, default 7). Narrow further with `--plans free trial paying`, `--platforms ios android`
+  and `--min-build ios=1900 android=1900`.
+- The start refuses an audience under 150 people a day (first-week average) unless
+  `--accept-low-enrolment "<why>"` is given. The reason is kept in the rule's audit row.
+- Changing `--arms` later moves only people who are not assigned yet. `--rollout 0` stops new
+  enrolment and keeps every assigned arm. `--inactive` serves nobody.
+- `experiment-preview` prints counts only. It does not know which share of phones run a build that
+  shows the experiment or pass `--min-build`.
+
+How it works (`backend/utils/flag_experiments.py`): the app posts the keys it can show to
+`POST /v1/experiments/assignments` when it loads its flags. The first answer for an account draws
+the arm (independent per key), stores it on the account and sends `$feature_flag_called` with
+`$feature_flag = <key>` and `$feature_flag_response = <arm>` once, with platform and build. An arm
+is served only after PostHog accepted that exposure. The app never records the exposure for these
+keys.
+
+People per day, first-week average, Dec 21 2026 (`experiment-preview`, production):
+
+| Audience | First day | First week | Per day |
+|---|---|---|---|
+| all app users | 7,301 | 12,868 | 1,838 |
+| owners | 5,937 | 9,198 (8,897 to 9,485) | 1,314 |
+| wearers, last 7 days | 3,963 | 5,096 (4,781 to 5,417) | 728 |
+| new owners, first 7 days | 884 | 1,090 (922 to 1,285) | 156 |
+
+After the first week only people new to the audience enrol, so plan sample sizes on the first-week
+total. Experiments that started before Dec 21 2026 stay where the table says.
+
 ## Tests
 
 | Test | Key | Surface | Audience | Arms | Assigned in | Exclusions | Owner | Primary; guardrails | n per arm; flow | Start; read | PostHog | Status |
