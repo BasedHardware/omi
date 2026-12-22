@@ -376,6 +376,8 @@ def empty_rollout_cohorts(monkeypatch):
     monkeypatch.setattr(cohorts, '_members_resolver', members)
     monkeypatch.setattr(cohorts, '_load_resolver', lambda _uid: None)
     monkeypatch.setattr(cohorts, '_warm_resolver', warm)
+    # An earlier composition-root test would otherwise leave a real ceiling read bound (unreadable = private).
+    monkeypatch.setattr(cohorts, '_ceiling_resolver', None)
 
 
 @pytest.fixture

@@ -1,6 +1,12 @@
 # LIFECYCLE: permanent
 """Runtime cohort percents and the legacy_sync mode from `rollout_cohorts/_ramp` (contract (f)).
 
+The same cache also serves `rollout_cohorts/_ramp_ceiling` (SCA-6559), a lower-only ceiling on an
+env percent: absent means env applies, a read error holds the last value only while the last
+successful read is at most CEILING_HOLD_SECONDS old (then 0), and a process that never read the
+document serves 0. A decision never uses a value older than CEILING_MAX_AGE_SECONDS while reads
+succeed, so an idle process cannot route on a value from before a trip.
+
 One process-wide cache entry with a 30s TTL. Reads run on the rollout executor, never on the
 event loop, with a 1s timeout and SDK retries off. On a read error or a malformed document the
 last-known-good value is served indefinitely (source="lkg"). A cold start serves zero while
@@ -35,7 +41,7 @@ from prometheus_client import CollectorRegistry, Gauge, REGISTRY
 from prometheus_client.metrics_core import Metric
 from prometheus_client.registry import Collector
 
-from config import rollout_cohorts as policy
+from config import record_wal_storage, rollout_cohorts as policy
 from config.policy.batch import COHORT_SALTS, cohort_bucket
 from config.rollout_cohorts import rollout_environment
 from database import rollout_cohorts as store
@@ -48,6 +54,9 @@ LEGACY_SYNC_MODES = store.LEGACY_SYNC_MODES
 TTL_SECONDS = 30.0
 COLD_READ_WAIT_SECONDS = 1.25
 LKG_ALERT_SECONDS = 300.0
+CEILING_MAX_AGE_SECONDS = 2 * TTL_SECONDS
+CEILING_HOLD_SECONDS = 300.0  # since the last successful read, not the first error
+NO_CEILING = 100.0
 SOURCES = ('firestore', 'lkg', 'env_default', 'pending')
 
 LegacySyncMode = Literal['on', 'draining', 'dark']
@@ -70,6 +79,13 @@ RUNTIME_PERCENT_ERROR_SECONDS = Gauge(
 RUNTIME_PERCENT_VALUE = Gauge(
     'omi_runtime_percent',
     'Runtime rollout control after nesting clamp. Go Batch reports the cached control, not admission eligibility.',
+    ['name', 'revision', 'revision_name'],
+    registry=None,
+    multiprocess_mode='liveall',
+)
+RAMP_CEILING = Gauge(
+    'omi_ramp_ceiling',
+    'Lower-only ceiling in effect on an env percent (100 = none).',
     ['name', 'revision', 'revision_name'],
     registry=None,
     multiprocess_mode='liveall',
@@ -122,6 +138,7 @@ class _Loaded:
     env: str
     revision: int
     env_doc: dict[str, Any] | None  # None: no document or no entry for this env (nothing configured)
+    read_at: float = 0.0  # monotonic start of the read that produced it
 
 
 def _submit_read(fn: Callable[[], None]) -> Future:
@@ -132,6 +149,8 @@ _background_submitter: Callable[[Callable[[], None]], Any] | None = _submit_read
 
 
 class _RampCache:
+    served_on_error = 'lkg_or_env_default'
+
     def __init__(self, reader: Callable[[], dict[str, Any] | None]):
         self.reader = reader
         self.lock = RLock()
@@ -148,16 +167,16 @@ class _RampCache:
             env = deployment_env()
             document = self.reader()
             entry = document['envs'].get(env) if document is not None else None
-            loaded = _Loaded(env, document['revision'] if document is not None else 0, entry)
+            loaded = _Loaded(env, document['revision'] if document is not None else 0, entry, started)
         except Exception:
             # SDK errors can carry paths and payloads; keep the line content-free.
-            logger.warning('event=runtime_percent_read outcome=error served=lkg_or_env_default')
+            logger.warning('event=runtime_percent_read outcome=error served=%s', self.served_on_error)
             with self.lock:
                 if self.error_since is None:
                     self.error_since = time.monotonic()
                 self.expires = started + TTL_SECONDS
                 self.inflight = None
-            _export(self.snapshot_now())
+            self._publish()
             done.set_result(None)
             return
         with self.lock:
@@ -165,8 +184,14 @@ class _RampCache:
             self.error_since = None
             self.expires = started + TTL_SECONDS
             self.inflight = None
-        _export(self.snapshot_now())
+        self._publish()
         done.set_result(None)
+
+    def _publish(self) -> None:
+        _export(self.snapshot_now())
+
+    def _must_wait(self) -> bool:
+        return self.loaded is None
 
     def start_refresh(self) -> Future | None:
         """Start at most one read; returns the in-flight future."""
@@ -182,7 +207,7 @@ class _RampCache:
                 raise RuntimeError('rollout executor not configured')
             _background_submitter(lambda: self._refresh(done))
         except Exception:
-            logger.warning('event=runtime_percent_read outcome=not_scheduled served=lkg_or_env_default')
+            logger.warning('event=runtime_percent_read outcome=not_scheduled served=%s', self.served_on_error)
             with self.lock:
                 now = time.monotonic()
                 if self.error_since is None:
@@ -192,15 +217,18 @@ class _RampCache:
             done.set_result(None)
         return done
 
-    def snapshot(self) -> RampSnapshot:
+    def refresh_for_read(self) -> None:
         pending = self.start_refresh()
-        if pending is not None and self.loaded is None and not _on_event_loop():
+        if pending is not None and self._must_wait() and not _on_event_loop():
             # Cold start off the loop: give the first read a bounded chance so the first
             # requests do not run on env defaults. Never waits on the event loop.
             try:
                 pending.result(timeout=COLD_READ_WAIT_SECONDS)
             except Exception:
                 pass
+
+    def snapshot(self) -> RampSnapshot:
+        self.refresh_for_read()
         return self.snapshot_now()
 
     def snapshot_now(self) -> RampSnapshot:
@@ -243,6 +271,51 @@ class _RampCache:
     def invalidate(self) -> None:
         with self.lock:
             self.expires = float('-inf')
+
+
+class _CeilingCache(_RampCache):
+    """The `_ramp_ceiling` document through the `_ramp` cache: same TTL, executor, timeout and LKG."""
+
+    served_on_error = 'lkg_or_zero'
+
+    def _publish(self) -> None:
+        _export_ceiling(self)
+
+    def _must_wait(self) -> bool:
+        loaded = self.loaded
+        return loaded is None or time.monotonic() - loaded.read_at > CEILING_MAX_AGE_SECONDS
+
+    def ceiling(self, name: str) -> float | None:
+        """The cached ceiling, or 0 when never read or last read over CEILING_HOLD_SECONDS ago.
+
+        None while a read is pending with nothing usable: no value yet, or one past
+        CEILING_MAX_AGE_SECONDS (its refresh is queued behind other work). Routing
+        treats None as private and the gauge reports nothing. A failed read is not
+        pending: it keeps the last value, up to the hold limit.
+        """
+        with self.lock:
+            unresolved = self.inflight is not None and self.error_since is None and self._must_wait()
+            if unresolved:
+                return None
+            if self.loaded is None or time.monotonic() - self.loaded.read_at > CEILING_HOLD_SECONDS:
+                return 0.0
+            return (self.loaded.env_doc or {}).get('ceilings', {}).get(name, NO_CEILING)
+
+
+def _export_ceiling(cache: _CeilingCache) -> bool:
+    """False when there is nothing to report yet. Telemetry never changes routing."""
+    try:
+        identity = {'revision': runtime_revision(), 'revision_name': os.getenv('K_REVISION', '')}
+        exported = False
+        for name in store.CEILING_NAMES:
+            value = cache.ceiling(name)
+            if value is not None:
+                RAMP_CEILING.labels(name=name, **identity).set(value)
+                exported = True
+        return exported
+    except Exception:
+        logger.warning('event=runtime_percent_export outcome=error')
+        return False
 
 
 def _on_event_loop() -> bool:
@@ -343,10 +416,16 @@ class RuntimePercentCollector(Collector):
     """
 
     def describe(self) -> Iterable[Metric]:
-        for gauge in (RUNTIME_PERCENT_VALUE, RUNTIME_PERCENT_SOURCE, RUNTIME_PERCENT_ERROR_SECONDS):
+        for gauge in (RUNTIME_PERCENT_VALUE, RUNTIME_PERCENT_SOURCE, RUNTIME_PERCENT_ERROR_SECONDS, RAMP_CEILING):
             yield from gauge.describe()
 
     def collect(self) -> Iterable[Metric]:
+        # The ceiling is read only while the env percent it limits is above 0.
+        if record_wal_storage.raw_live_env_percent() > 0:
+            # Unlike the percents below, wait for a stale value: this gauge is the rollback readback.
+            _ceiling_cache.refresh_for_read()
+            if _export_ceiling(_ceiling_cache):
+                yield from RAMP_CEILING.collect()
         # Scrapes are synchronous: schedule IO, but never use the serving
         # reader's bounded cold-start wait or publish a pending zero as adoption.
         _cache.start_refresh()
@@ -375,6 +454,26 @@ def _read_ramp_document() -> dict[str, Any] | None:
 
 
 _cache = _RampCache(_read_ramp_document)
+
+
+def _read_ceiling_document() -> dict[str, Any] | None:
+    return store.read_ramp_ceiling()
+
+
+_ceiling_cache = _CeilingCache(_read_ceiling_document)
+
+
+def runtime_ceiling(name: str) -> float:
+    """The `_ramp_ceiling` value for this environment. Never raises; unresolved serves 0."""
+    try:
+        _ceiling_cache.refresh_for_read()
+        if os.getenv('PROMETHEUS_MULTIPROC_DIR'):
+            _export_ceiling(_ceiling_cache)
+        value = _ceiling_cache.ceiling(name)
+        return 0.0 if value is None else value
+    except Exception:
+        logger.warning('event=runtime_percent_read outcome=snapshot_failed served=ceiling_zero')
+        return 0.0
 
 
 def ramp_snapshot() -> RampSnapshot:
@@ -509,9 +608,46 @@ def write_ramp(
     return revision
 
 
+def write_ramp_ceiling(
+    env: str,
+    name: str,
+    value: float | None,
+    *,
+    expected_revision: int,
+    actor: str,
+    reason: str,
+    release_go: str | None = None,
+    firestore_client: Any | None = None,
+) -> int:
+    """CAS set or clear of one environment's ceiling plus its history row; used by ramp_set."""
+    revision, before, after = store.write_ramp_ceiling(
+        env,
+        name,
+        value,
+        expected_revision=expected_revision,
+        actor=actor,
+        reason=reason,
+        release_go=release_go,
+        at=_utc_now_iso(),
+        firestore_client=firestore_client,
+    )
+    logger.info(
+        'event=ramp_ceiling_write env=%s name=%s before=%s after=%s revision=%d actor=%s reason=%s',
+        env,
+        name,
+        before['ceilings'].get(name),
+        after['ceilings'].get(name),
+        revision,
+        actor,
+        reason,
+    )
+    _ceiling_cache.invalidate()
+    return revision
+
+
 def configure_runtime_percent() -> None:
     """Bind the config-layer percent and legacy_sync seams to this runtime reader."""
     policy.configure_runtime_percent(
-        lambda name, env_default: runtime_percent(name, env_default=env_default), legacy_sync_mode
+        lambda name, env_default: runtime_percent(name, env_default=env_default), legacy_sync_mode, runtime_ceiling
     )
     register_runtime_percent()
