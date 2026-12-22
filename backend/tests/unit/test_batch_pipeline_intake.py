@@ -1114,7 +1114,18 @@ async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'result',
-    ['complete', 'empty', 'draining', 'pages', 'replay', 'deleted_target', 'cancelled', 'repinned', 'unavailable'],
+    [
+        'complete',
+        'empty',
+        'draining',
+        'pages',
+        'replay',
+        'expired',
+        'deleted_target',
+        'cancelled',
+        'repinned',
+        'unavailable',
+    ],
 )
 async def test_external_rollback_retries_only_fenced_admission(vad_intake, monkeypatch, result):
     store, artifacts, classify, _ = vad_intake
@@ -1144,7 +1155,7 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
         if result == 'unavailable':
             raise go_session.GoAdmissionUnavailable('lost response')
         if result == 'pages' or (result != 'empty' and len(calls) == 1):
-            if result in ('replay', 'deleted_target', 'cancelled'):
+            if result in ('replay', 'expired', 'deleted_target', 'cancelled'):
                 status = 'owner_cancelled' if result == 'cancelled' else 'go_session_receipt'
                 store.rows[ledger] = {'engine': 'go', 'status': status, 'job_id': handle}
             return EnginePin('to_python', epoch)
@@ -1160,6 +1171,8 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
             job_id=handle, status='completed', total_files=1, total_segments=1, poll_after_ms=0, lane='backfill'
         )
     )
+    if result == 'expired':
+        status.return_value = _go_status(handle)
     monkeypatch.setattr(go_session, 'status', status)
     decode = Mock(side_effect=one_unit)
     stage = Mock(wraps=artifacts.stage_audio)
@@ -1172,16 +1185,16 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
     stage.assert_called_once()
     classify.assert_called_once()
     assert len(calls) == (1 if result in ('draining', 'unavailable', 'empty') else 2)
-    assert sum(table == 'jobs' for table, _ in store.rows) == int(result in ('complete', 'empty'))
+    assert sum(table == 'jobs' for table, _ in store.rows) == int(result in ('complete', 'empty', 'expired'))
     if result == 'deleted_target':
         assert response.status_code == 409
         check.assert_called_once_with(store, args['uid'], 'target', store.rows[ledger])
         status.assert_not_called()
         return
-    if result in ('complete', 'empty', 'replay', 'cancelled'):
+    if result in ('complete', 'empty', 'expired', 'replay', 'cancelled'):
         assert response.status_code == 202
         body = json.loads(bytes(response.body))
-        assert body['job_id'] == ('bp_retry' if result in ('complete', 'empty') else handle)
+        assert body['job_id'] == ('bp_retry' if result in ('complete', 'empty', 'expired') else handle)
         if result == 'cancelled':
             assert body['reason_code'] == 'owner_cancelled'
         replay = await intake.accept_upload(**args, decode=decode)
@@ -1203,7 +1216,7 @@ async def test_external_rollback_retries_only_fenced_admission(vad_intake, monke
             }[result],
             '-',
         )
-    assert status.call_count == (2 if result == 'replay' else 0)
+    assert status.call_count == {'replay': 2, 'expired': 1}.get(result, 0)
 
 
 def _go_status(handle, status='failed', reason='allowance_expired', **extra):

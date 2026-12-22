@@ -1698,7 +1698,13 @@ async def accept_upload(
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                 if restored.get('status') == 'owner_cancelled':
                     return owner_cancelled_response(restored.get('job_id'), total_files=len(paths), lane=lane)
-                return await go_session_intake.prior_go_response(uid, restored, conversation_id, store=store)
+                # An expired receipt (None) is admitted as a new attempt below.
+                response = await go_session_intake.prior_go_response(
+                    uid, restored, conversation_id, store=store, readmit_expired=True
+                )
+                if response is not None:
+                    return response
+                adopt = stranded_adopter(restored)
             wakes.clear()
             phase = 'admission_retry'
             outcome = await admit_prepared()
