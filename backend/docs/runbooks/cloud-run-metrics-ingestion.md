@@ -73,7 +73,7 @@ reducing the total instance CPU denominator can increase autoscaling and absorb
 some savings. Book only the net service bill after instance growth is measured.
 
 The lead owns rollout. Qualify a zero-traffic candidate in dev first, verifying
-collector readiness and fresh metric timestamps at the same 30s cadence. Then
+collector readiness and fresh metric timestamps at the 120s scrape cadence. Then
 route production **5% -> 25% -> 100%**, holding each step for **one hour**, through
 one peak-load window. Before expanding, compare the candidate with the old
 revision for application request p95, live first-text p95, 5xx, collector probe
