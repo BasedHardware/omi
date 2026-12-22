@@ -443,7 +443,6 @@ test_tts_deploy_contract.py
 test_tts_ratelimit_async.py
 test_universal_memory_route_surfaces.py
 test_universal_memory_task_authority.py
-test_users_missing_doc_guards.py
 test_utils_import_boundary.py
 test_v3_audio_purge_metric_is_scraped.py
 test_v3_f5_real_service_evidence_readiness.py
