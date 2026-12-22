@@ -933,7 +933,7 @@ class AppState: ObservableObject {
     let assignments = liveManualSpeakerPersonMap
     let playback = FloatingBarVoicePlaybackService.shared.recentlySpokenWords
     let mic = localMicService?.retireForStop(waitForModel: reason == .systemSleep)
-    let system = localSystemService?.retireForStop(waitForModel: reason == .systemSleep)
+    let system = localSystemService?.retireForStop(waitForModel: reason == .systemSleep, recheckAfter: mic)
     localMicService = nil
     localSystemService = nil
     return Task {

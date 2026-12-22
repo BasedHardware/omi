@@ -131,6 +131,12 @@ final class LocalTranscriptionService: @unchecked Sendable {
     self.onSegments = onSegments
   }
 
+  #if DEBUG
+    func installTranscriberForTesting(_ transcriber: @escaping WindowTranscriber) {
+      lock.withLock { transcribeWindow = transcriber }
+    }
+  #endif
+
   /// Begin loading the model (async) and start the periodic flush loop.
   /// `onModelLoadFailed` fires once if the model can't load, so the caller can fall back
   /// to cloud transcription instead of recording into a void.
@@ -233,7 +239,9 @@ final class LocalTranscriptionService: @unchecked Sendable {
   /// Switch the destination synchronously, including for an already decoding window.
   /// Let the pump exit without cancelling its decoder at a capture boundary.
   @MainActor
-  func retireForStop(waitForModel: Bool) -> Task<[TranscriptionService.BackendSegment], Never> {
+  func retireForStop(
+    waitForModel: Bool, recheckAfter mic: Task<[TranscriptionService.BackendSegment], Never>? = nil
+  ) -> Task<[TranscriptionService.BackendSegment], Never> {
     retiredSegments = []
     let draining = beginFinalDrain()
     return Task {
@@ -241,6 +249,11 @@ final class LocalTranscriptionService: @unchecked Sendable {
       // Sleep alone waits for a model that was still loading at stop.
       if waitForModel {
         await modelLoadTask?.value
+        await drainAll()
+      } else if let mic {
+        // On ordinary Stop the system model may become ready while the mic drains.
+        // Only unconsumed samples remain. Never wait for a model download here.
+        _ = await mic.value
         await drainAll()
       }
       return retiredSegments ?? []

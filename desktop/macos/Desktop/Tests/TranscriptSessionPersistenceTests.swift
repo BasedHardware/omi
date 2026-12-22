@@ -558,6 +558,65 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(restarted?.status, .recording)
   }
 
+  #if DEBUG
+    func testStopSystemModelReadyDuringMicDrain() async throws {
+      try await verifySystemModelAtStop(restart: false, readyAtStop: false)
+    }
+
+    func testFastRestartSystemModelReadyDuringMicDrain() async throws {
+      try await verifySystemModelAtStop(restart: true, readyAtStop: false)
+    }
+
+    func testStopSystemModelReadyAtStopEmitsOnce() async throws {
+      try await verifySystemModelAtStop(restart: false, readyAtStop: true)
+    }
+
+    private func verifySystemModelAtStop(restart: Bool, readyAtStop: Bool) async throws {
+      let state = AppState()
+      state.servicesCoordinator.removeLifecycleObservers()
+      state.notificationHealthTimer?.invalidate()
+      let storage = TranscriptionStorage.shared
+      let old = try await sleepRecording(state)
+      let started = expectation(description: "mic drain started")
+      let release = holdSleepDecoder(state, started: started)
+      defer { release.finish() }
+      let decode: LocalTranscriptionService.WindowTranscriber = { _ in
+        .init(text: "system sound", confidence: 1, rtfx: 1)
+      }
+      let system = LocalTranscriptionService(
+        isUser: false, transcribeWindow: readyAtStop ? decode : nil,
+        onSegments: { _ in XCTFail("retired system decoder reached the live transcript") })
+      state.localSystemService = system
+      system.appendAudio([Int16](repeating: 1600, count: 16000).withUnsafeBufferPointer { Data(buffer: $0) })
+      let reloaded = restart ? nil : expectation(forNotification: .conversationsPageDidLoad, object: nil)
+      let stopped = try XCTUnwrap(state.stopTranscription())
+      await fulfillment(of: [started], timeout: 4)
+      // Join the initial system drain before allowing its model to become ready.
+      await system.finish()
+      var next: Int64?
+      if restart {
+        next = try await sleepRecording(state)
+        state.handleBackendSegments([segment("restart", text: "new opening")])
+      }
+      if !readyAtStop { system.installTranscriberForTesting(decode) }
+      release.finish()
+      await stopped.value
+      await state.flushTranscriptPersistence()
+      let saved = try await storage.getSegments(sessionId: old)
+      XCTAssertEqual(saved.map(\.text), ["last words", "system sound"])
+      XCTAssertEqual(saved.map(\.speaker), [0, 1])
+      if let next {
+        let after = try await storage.getSegments(sessionId: next)
+        XCTAssertEqual(after.map(\.text), ["new opening"])
+        XCTAssertEqual(state.currentSessionId, next)
+        XCTAssertTrue(state.isTranscribing)
+      } else if let reloaded {
+        await fulfillment(of: [reloaded], timeout: 30)
+        XCTAssertFalse(state.isTranscribing)
+      }
+    }
+  #endif
+
   // MARK: - Failed finish on stop
 
   func testFinishStoppedSessionRetriesTransientFailures() async {
