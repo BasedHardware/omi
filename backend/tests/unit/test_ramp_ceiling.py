@@ -186,14 +186,47 @@ def test_read_error_before_first_success_is_private(world):
 
 
 @pytest.mark.parametrize('held', [None, 0])
-def test_read_error_after_success_holds_the_last_value(world, held):
+def test_read_error_after_success_holds_the_last_value_for_five_minutes(world, held):
     if held is not None:
         world.db.rows[DOC] = ceiling_doc(held)
     before = regional_uids()
     world.broken = True
     world.db.rows.pop(DOC, None)
+    for elapsed in (31, 200, 69):  # 300 s after the last successful read
+        world.now[0] += elapsed
+        assert regional_uids() == before == (set(UIDS) if held is None else set())
+
+
+def test_read_errors_past_five_minutes_are_private_until_a_read_succeeds(world, monkeypatch):
+    monkeypatch.setattr(rp, '_cache', rp._RampCache(lambda: None))
+    world.db.rows[DOC] = ceiling_doc(100)
+    assert gauge() == [(NAME, 100.0)]
+    world.broken = True
+    world.now[0] += 290  # the first error is late: the limit runs from the successful read
+    assert regional_uids() == set(UIDS)
+    world.now[0] += 11
+    assert regional_uids() == set()
+    assert gauge() == [(NAME, 0.0)]
+    world.broken = False
+    world.now[0] += 31
+    assert regional_uids() == set(UIDS)
+    assert gauge() == [(NAME, 100.0)]
+
+
+def test_first_read_after_a_long_gap_failing_is_private(world):
+    assert regional_uids() == set(UIDS)
+    world.broken = True
     world.now[0] += 3600
-    assert regional_uids() == before == (set(UIDS) if held is None else set())
+    assert regional_uids() == set()
+
+
+def test_ramp_percents_keep_the_last_value_past_the_ceiling_limit(world, monkeypatch):
+    documents = [{'revision': 1, 'envs': {'prod': {**store.empty_ramp_env(), 'percents': {'batch-pipeline': 25.0}}}}]
+    monkeypatch.setattr(rp, '_cache', rp._RampCache(lambda: documents.pop()))
+    assert rp.runtime_percent('batch-pipeline', env_default=7.0) == 25.0
+    world.now[0] += 3600  # every later read raises
+    assert rp.runtime_percent('batch-pipeline', env_default=7.0) == 25.0
+    assert rp.ramp_snapshot().source == 'lkg'
 
 
 MALFORMED = [

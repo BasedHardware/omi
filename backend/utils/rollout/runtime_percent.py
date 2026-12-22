@@ -2,9 +2,10 @@
 """Runtime cohort percents and the legacy_sync mode from `rollout_cohorts/_ramp` (contract (f)).
 
 The same cache also serves `rollout_cohorts/_ramp_ceiling` (SCA-6559), a lower-only ceiling on an
-env percent: absent means env applies, a read error holds the last value, and a process that never
-read the document serves 0. A decision never uses a value older than CEILING_MAX_AGE_SECONDS while
-reads succeed, so an idle process cannot route on a value from before a trip.
+env percent: absent means env applies, a read error holds the last value only while the last
+successful read is at most CEILING_HOLD_SECONDS old (then 0), and a process that never read the
+document serves 0. A decision never uses a value older than CEILING_MAX_AGE_SECONDS while reads
+succeed, so an idle process cannot route on a value from before a trip.
 
 One process-wide cache entry with a 30s TTL. Reads run on the rollout executor, never on the
 event loop, with a 1s timeout and SDK retries off. On a read error or a malformed document the
@@ -54,6 +55,7 @@ TTL_SECONDS = 30.0
 COLD_READ_WAIT_SECONDS = 1.25
 LKG_ALERT_SECONDS = 300.0
 CEILING_MAX_AGE_SECONDS = 2 * TTL_SECONDS
+CEILING_HOLD_SECONDS = 300.0  # since the last successful read, not the first error
 NO_CEILING = 100.0
 SOURCES = ('firestore', 'lkg', 'env_default', 'pending')
 
@@ -284,18 +286,18 @@ class _CeilingCache(_RampCache):
         return loaded is None or time.monotonic() - loaded.read_at > CEILING_MAX_AGE_SECONDS
 
     def ceiling(self, name: str) -> float | None:
-        """The cached ceiling, or 0 when never read.
+        """The cached ceiling, or 0 when never read or last read over CEILING_HOLD_SECONDS ago.
 
         None while a read is pending with nothing usable: no value yet, or one past
         CEILING_MAX_AGE_SECONDS (its refresh is queued behind other work). Routing
         treats None as private and the gauge reports nothing. A failed read is not
-        pending: it keeps the last value.
+        pending: it keeps the last value, up to the hold limit.
         """
         with self.lock:
             unresolved = self.inflight is not None and self.error_since is None and self._must_wait()
             if unresolved:
                 return None
-            if self.loaded is None:
+            if self.loaded is None or time.monotonic() - self.loaded.read_at > CEILING_HOLD_SECONDS:
                 return 0.0
             return (self.loaded.env_doc or {}).get('ceilings', {}).get(name, NO_CEILING)
 
