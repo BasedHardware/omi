@@ -19,6 +19,7 @@ from config.soniox_idle import (
     VAD_HANGOVER_SECONDS,
     idle_no_frames_seconds,
     idle_close_seconds,
+    idle_close_refused_enabled,
     idle_rearm_seconds,
     idle_max_closes_per_hour,
 )
@@ -52,6 +53,8 @@ ONSET_BUFFER_SECONDS = 30
 # speaker scope to split, so a silent session start closes at the threshold
 # floor instead of paying the full VAD wait. The first onset reopens it.
 PRE_SPEECH_CLOSE_SECONDS = MIN_IDLE_CLOSE_SECONDS
+# One additional Soniox keepalive interval filters brief threshold crossings.
+REFUSED_IDLE_GRACE_SECONDS = 10.0
 _sleep = asyncio.sleep  # Seam for deterministic watchdog tests.
 
 
@@ -67,6 +70,7 @@ class SonioxIdleBudget:
     def __init__(self):
         self._settings: IdleSettings | None = None
         self.rearm_at = 0.0
+        self.close_refused = idle_close_refused_enabled()
         self.close_times: deque[float] = deque()
 
     def _resolve(self) -> IdleSettings:
@@ -86,17 +90,25 @@ class SonioxIdleBudget:
     def max_closes_per_hour(self) -> int:
         return self._resolve().max_closes_per_hour
 
-    def reserve_close(self, now: float) -> bool:
-        """Spend one rolling-hour slot shared by every planned-close trigger.
-
-        Each reopen starts a new provider speaker scope, so the cap bounds that
-        churn for the whole session whatever caused the close."""
+    def reserve_close(self, now: float, refused_at: float | None) -> float:
+        """Return seconds to retry, or reserve a close synchronously and return zero."""
         while self.close_times and now - self.close_times[0] >= 3600.0:
             self.close_times.popleft()
-        if now < self.rearm_at or len(self.close_times) >= self.max_closes_per_hour:
-            return False
+        capped = len(self.close_times) >= self.max_closes_per_hour
+        due = self.rearm_at
+        if capped:
+            due = max(due, self.close_times[0] + 3600.0)
+        if due > now and self.close_refused:
+            # A sustained gap can outlast the ordinary budget. Once capped,
+            # still space new speaker scopes by at least one reopen cooldown.
+            sustained = (now if refused_at is None else refused_at) + REFUSED_IDLE_GRACE_SECONDS
+            due = min(due, max(sustained, self.rearm_at) if capped else sustained)
+        if due > now:
+            return due - now
+        if capped:
+            self.close_times.popleft()  # Only the most recent N slots matter.
         self.close_times.append(now)
-        return True
+        return 0.0
 
 
 class IdleSonioxSocket(STTSocket):
@@ -150,7 +162,7 @@ class IdleSonioxSocket(STTSocket):
         self._last_frame_at = time.monotonic()
         self._last_speech_at = float('-inf')  # No speech seen yet on this leg.
         self._close_trigger = 'vad'
-        self._refusal_counted = False
+        self._refused_at: float | None = None
         self._watchdog: asyncio.Task[None] | None = None
         transport._stream_transcript = self._socket_callback(0.0, 0)
         self._start_watchdog()
@@ -192,7 +204,7 @@ class IdleSonioxSocket(STTSocket):
         if output.is_speech or output.audio_to_send:
             # Speech or its hangover tail: the word boundary is not settled yet.
             self._last_speech_at = now
-            self._refusal_counted = False  # any VAD mode: the next refused episode counts
+            self._refused_at = None  # any VAD mode: the next refused episode counts
         if mode != 'active' or self._finishing or self.is_connection_dead:
             return
         if output.is_speech:
@@ -206,8 +218,7 @@ class IdleSonioxSocket(STTSocket):
         elif not output.audio_to_send and self._idle_since is None and now - self._silent_since >= self._threshold():
             # ``audio_to_send`` is non-empty through the VAD hangover, so a
             # close can only start after the gate released the word boundary.
-            if not self._idle_budget.reserve_close(now):
-                self._count_refusal(now)
+            if self._close_delay(now):
                 return
             # Reserve before scheduling so repeated VAD callbacks cannot spend
             # the same rolling-hour slot. These limits belong to the logical
@@ -220,19 +231,18 @@ class IdleSonioxSocket(STTSocket):
     def _threshold(self) -> float:
         return self._seconds if self._heard_speech() else min(self._seconds, PRE_SPEECH_CLOSE_SECONDS)
 
-    def _count_refusal(self, now: float) -> None:
-        # Once per idle episode: VAD calls this per frame and the watchdog per
-        # retry, but a refused episode keeps one paid socket open on keepalives.
-        if self._refusal_counted:
-            return
-        self._refusal_counted = True
-        self._metrics.close_refusals.labels(reason='rearm' if now < self._idle_budget.rearm_at else 'cap').inc()
+    def _close_delay(self, now: float) -> float:
+        delay = self._idle_budget.reserve_close(now, self._refused_at)
+        if delay and self._refused_at is None:
+            self._refused_at = now
+            self._metrics.close_refusals.labels(reason='rearm' if now < self._idle_budget.rearm_at else 'cap').inc()
+        return delay
 
     def _begin_idle_close(self, now: float, trigger: str) -> None:
         # Fence death publication before any await. The logical leg stays
         # alive while the paid transport finishes its last committed text.
         self._close_trigger = trigger
-        self._refusal_counted = False
+        self._refused_at = None
         self._transport._planned_close = True
         note_stream_close_intent(self._transport, US_TIMEOUT)
         self._idle_since = now
@@ -263,14 +273,8 @@ class IdleSonioxSocket(STTSocket):
         )
         if now < due:
             return due - now
-        if not self._idle_budget.reserve_close(now):
-            # Re-arm floor or the shared hourly cap: retry when a slot can open.
-            self._count_refusal(now)
-            budget = self._idle_budget
-            retry = budget.rearm_at - now
-            if budget.close_times and len(budget.close_times) >= budget.max_closes_per_hour:
-                retry = max(retry, budget.close_times[0] + 3600.0 - now)
-            return max(0.5, retry)
+        if delay := self._close_delay(now):
+            return max(0.5, delay)
         self._begin_idle_close(now, 'no_frames')
         return None
 
@@ -319,7 +323,7 @@ class IdleSonioxSocket(STTSocket):
             # Gated sends carry only speech, hangover or pre-roll; ungated sends
             # cannot be classified, so both count as unsettled audio.
             self._last_speech_at = self._last_frame_at
-            self._refusal_counted = False
+            self._refused_at = None
         if self._finishing or self.is_connection_dead:
             return False
         if self._idle_since is not None:

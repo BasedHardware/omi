@@ -590,6 +590,8 @@ FLAGS: Final[Mapping[str, tuple[str, str]]] = {
     'BATCH_VENDOR_ROUTING_ENABLED': ('B', 'ops_kill, on unless false; false serves BUILTIN_TABLE to everyone'),
     'BATCH_VENDOR_ROUTING_PERCENT': ('B', 'cohort percent of VENDOR_ROUTING_COHORT; default 0'),
     'BATCH_VENDOR_ROUTE_TABLE': ('B', 'runtime RouteTable payload; unset serves BUILTIN_TABLE'),
+    'BATCH_VENDOR_ROUTE_TABLE_PREVIOUS': ('B', 'the RouteTable payload BATCH_VENDOR_ROUTE_TABLE replaced'),
+    'BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED': ('B', 'ops_kill, on unless false; false serves ..._ROUTE_TABLE_PREVIOUS'),
     'BATCH_VENDOR_OVERFLOW_ENABLED': ('B', 'ops_kill, on unless false; false never moves a capable unit off GPU'),
     'BATCH_VENDOR_OVERFLOW_PRIORITIES': (
         'B',
@@ -627,6 +629,9 @@ METRIC_GPU_BACKLOG_AGE: Final = 'omi_batch_pipeline_vendor_gpu_backlog_age_secon
 METRIC_ATTEMPTS: Final = 'omi_batch_pipeline_vendor_attempts_total'  # {provider, outcome}  D
 METRIC_ATTEMPT_AUDIO: Final = 'omi_batch_pipeline_vendor_attempt_audio_seconds_total'  # {provider, outcome}  D
 METRIC_ATTEMPT_AUDIO_BY_BUCKET: Final = 'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total'
+METRIC_VAD_AUDIO: Final = 'omi_batch_pipeline_vendor_vad_audio_seconds_total'
+METRIC_VAD_SPEECH: Final = 'omi_batch_pipeline_vendor_vad_speech_seconds_total'
+METRIC_VAD_RETAINED: Final = 'omi_batch_pipeline_vendor_vad_candidate_retained_seconds_total'
 METRIC_FAILOVERS: Final = 'omi_batch_pipeline_vendor_failovers_total'  # {from_route, to_route}  D
 METRIC_LATE_RESULTS: Final = 'omi_batch_pipeline_vendor_late_results_total'  # {provider, outcome}  D
 METRIC_PAID_INTENT_VIOLATIONS: Final = 'omi_batch_pipeline_vendor_paid_intent_violations_total'  # {provider}  D

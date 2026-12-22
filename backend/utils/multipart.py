@@ -132,9 +132,16 @@ class MultipartMaxPartSizeRoute(APIRoute):
                 # reconciled against Cloud Run request logs. Wrapping here sees
                 # dependency exits (the coverage limiter, auth, the stage gate)
                 # as well as the handler's own answer. Other paths pass through.
+                if self.path in attribution.ROUTES and error.status_code == 503:
+                    error.headers = dict(error.headers or {})
+                    if not any(key.lower() == 'retry-after' for key in error.headers):
+                        error.headers['Retry-After'] = '30'
                 if self.path == receipt_telemetry.ROUTE and error.status_code == 503:
                     receipt_telemetry.record_final_503(error)
                 raise
+            # Includes dependency and wrapper exits even with attribution off.
+            if self.path in attribution.ROUTES and response.status_code == 503:
+                response.headers.setdefault('Retry-After', '30')
             if self.path == receipt_telemetry.ROUTE and getattr(response, 'status_code', None) == 503:
                 receipt_telemetry.record_final_503(response)
             return response

@@ -37,6 +37,8 @@ from utils.mcp_scopes import (
     MCP_SUPPORTED_SCOPES,
     MCP_MEMORY_CONTROL_COLLECTION,
     MCP_MEMORY_GRANT_SCOPES,
+    LEGACY_READ_SCOPES,
+    effective_mcp_key_scopes,
     normalize_mcp_scopes,
     validate_mcp_scopes,
 )
@@ -168,13 +170,20 @@ def _delete_mcp_memory_grant(
         .collection(MCP_MEMORY_CONTROL_COLLECTION)
         .document(MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
     )
+    # Keep local import so test suites that stub google.cloud.firestore_v1 don't break on import.
+    from google.cloud.firestore_v1.field_path import FieldPath
+
+    # Escape hyphenated segments like default app_id ("mcp-api") and UUID key_ids.
+    field_path = FieldPath("grants", "mcp", "apps", app_id, "keys", key_id).to_api_repr()
     try:
         grant_ref.update(
             {
-                f"grants.mcp.apps.{app_id}.keys.{key_id}": firestore.DELETE_FIELD,
+                field_path: firestore.DELETE_FIELD,
                 "updated_at": datetime.now(timezone.utc),
             }
         )
+    except NotFound:
+        return
     except Exception as e:
         logger.warning("Failed to delete MCP memory grant for uid=%s key_id=%s: %s", user_id, key_id, e)
 
@@ -283,11 +292,10 @@ def get_mcp_keys_for_user_with_repair_info(
         projected["app_id"] = normalize_api_key_app_id(data.get("app_id"), default=MCP_DEFAULT_APP_ID)
         if data.get("app_id") != projected["app_id"]:
             repairs.add(ApiKeyMetadataRepair.APP_ID)
-        explicit_scopes = _has_explicit_mcp_scopes(data)
-        projected["scopes"] = normalize_mcp_scopes(data.get("scopes"), explicit_scopes=explicit_scopes)
+        projected["scopes"] = effective_mcp_key_scopes(data)
         if api_key_scopes_need_repair(
             data.get("scopes"),
-            projected["scopes"],
+            normalize_mcp_scopes(data.get("scopes"), explicit_scopes=_has_explicit_mcp_scopes(data)),
             allowed_scopes=MCP_SUPPORTED_SCOPES,
             missing_is_valid=False,
         ):
@@ -445,7 +453,9 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         if app_id is None:
             return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
     explicit_scopes = _has_explicit_mcp_scopes(key_data)
+    # Keep the original preset in storage so rollback restores its exact grants.
     scopes = normalize_mcp_scopes(key_data.get("scopes"), explicit_scopes=explicit_scopes)
+    effective_scopes = effective_mcp_key_scopes(key_data)
     if api_key_scopes_need_repair(
         key_data.get("scopes"),
         scopes,
@@ -473,6 +483,9 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         "app_id": app_id,
         "scopes": scopes,
     }
+    if frozenset(scopes) == LEGACY_READ_SCOPES:
+        # Never repair malformed scopes into the eligible four-scope preset.
+        update_payload.pop("scopes")
     if explicit_scopes:
         update_payload[MCP_EXPLICIT_SCOPES_FIELD] = True
     batch.update(key_ref, update_payload)
@@ -486,7 +499,7 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         cache_written = redis_db.cache_mcp_api_key_auth_context(
             hashed_key,
             user_id,
-            scopes,
+            effective_scopes,
             key_id=key_id,
             app_id=app_id,
             auth_context_version=MCP_API_KEY_AUTH_CONTEXT_VERSION,
@@ -505,7 +518,7 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     return ApiKeyAuthLookupResult(
         context={
             "user_id": user_id,
-            "scopes": scopes,
+            "scopes": effective_scopes,
             "key_id": key_id,
             "app_id": app_id,
             "agent": agent,

@@ -4,11 +4,11 @@ import asyncio
 import secrets
 import time
 from collections import defaultdict
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal, TypedDict
+from typing import Literal, TypedDict, cast
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request
@@ -58,6 +58,7 @@ class SourceReport(TypedDict):
 
 
 class ShadowReport(TypedDict):
+    complete: bool
     uid_days: int
     sources: list[SourceReport]
 
@@ -70,6 +71,7 @@ class SyntheticShadow:
         manifest: Mapping[UUID, ExpectedMarker],
         redis: Redis,
         *,
+        expected_sources: frozenset[tuple[str, str]],
         enabled: bool = False,
         empty_sources: frozenset[tuple[str, str]] = frozenset(),
     ):
@@ -85,6 +87,9 @@ class SyntheticShadow:
         self.key = f"act:shadow:v1:{uuid4().hex}:{day.isoformat()}"
         self.tokens = dict(tokens)
         self.manifest = dict(manifest)
+        if not expected_sources or len(expected_sources | empty_sources) > MAX_FIXTURES:
+            raise ValueError("pilot requires a bounded, independent source roster")
+        self.expected_sources = expected_sources
         self.empty_sources = empty_sources
         self.redis = redis
         self.enabled = enabled
@@ -172,32 +177,63 @@ class SyntheticShadow:
         else:
             self.applied.add(observation_id)
 
-    def report(self, persisted_ids: set[UUID], *, audit_available: bool, now: datetime) -> ShadowReport:
-        """Compare an independent manifest and a Redis readback after stopping the pilot."""
-        groups: dict[tuple[str, str], set[UUID]] = defaultdict(set, {group: set() for group in self.empty_sources})
+    async def report(self, *, now: datetime) -> ShadowReport:
+        """Audit the stopped pilot against the day's roster, explicit zeros and authenticated manifest."""
+        groups: dict[tuple[str, str], set[UUID]] = defaultdict(set)
         for observation_id, marker in self.manifest.items():
             groups[marker.platform, marker.source].add(observation_id)
-        observed = self.applied & persisted_ids
-        return {
-            "uid_days": len({self.manifest[key].uid for key in observed}),
-            "sources": [
+
+        # One isolated hash holds at most two fields per admitted fixture.
+        audit_faults: set[str] = set()
+        try:
+            # redis-py shares the hgetall signature between sync and async clients.
+            read = cast(Awaitable[dict[str, str]], self.redis.hgetall(self.key))
+            rows = await asyncio.wait_for(read, timeout=REDIS_TIMEOUT)
+        except (TimeoutError, RedisError, UnicodeDecodeError):
+            rows = {}
+            audit_faults.add("audit_unavailable")
+        persisted = {field: uid for field, uid in rows.items() if field.startswith("obs:")}
+        if persisted.keys() - {f"obs:{key}" for key in self.manifest}:
+            # An unknown observation cannot be attributed to any one source.
+            audit_faults.add("unexpected_observation")
+
+        users: set[str] = set()
+        sources: list[SourceReport] = []
+        for group in sorted(self.expected_sources | self.empty_sources | groups.keys()):
+            expected = groups.get(group, set())
+            faults = audit_faults.union(self.faults.get(group, ()))
+            if group not in self.expected_sources:
+                faults.add("unexpected_source")
+            if group in self.empty_sources:
+                if expected:
+                    faults.add("inconsistent_zero")
+            elif not expected:
+                faults.add("missing_source")
+
+            applied = 0
+            for key in expected:
+                uid = persisted.get(f"obs:{key}")
+                if uid is None:
+                    if key in self.applied and "audit_unavailable" not in faults:
+                        faults.add("missing_observation")
+                elif uid != self.manifest[key].uid:
+                    faults.add("uid_mismatch")
+                elif key in self.applied:
+                    users.add(uid)
+                    applied += 1
+
+            sources.append(
                 {
-                    "platform": platform,
-                    "source": source,
+                    "platform": group[0],
+                    "source": group[1],
                     "expected": len(expected),
-                    "applied": len(observed & expected),
-                    "max_lag_seconds": self.max_lag.get((platform, source)),
-                    "faults": sorted(self.faults.get((platform, source), ())),
-                    "complete": (
-                        audit_available
-                        and now >= self.cutoff
-                        and expected <= observed
-                        and not self.faults.get((platform, source))
-                    ),
+                    "applied": applied,
+                    "max_lag_seconds": self.max_lag.get(group),
+                    "faults": sorted(faults),
+                    "complete": now >= self.cutoff and applied == len(expected) and not faults,
                 }
-                for (platform, source), expected in sorted(groups.items())
-            ],
-        }
+            )
+        return {"complete": all(row["complete"] for row in sources), "uid_days": len(users), "sources": sources}
 
 
 def pilot_redis(url: str) -> Redis:

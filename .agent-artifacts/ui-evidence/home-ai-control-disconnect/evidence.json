@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-before-control-02-forgotten.png",
+      "platform": "mobile-ios",
+      "description": "Before the fix, forgetting the pendant reveals Connect an Agent in control.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-after-control-02-forgotten.png",
+      "platform": "mobile-ios",
+      "description": "Control keeps the fallback after the pendant is forgotten.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-after-control-03-reconnected.png",
+      "platform": "mobile-ios",
+      "description": "The card stays hidden in control after reconnect.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-after-treatment-02-forgotten.png",
+      "platform": "mobile-ios",
+      "description": "The test arm keeps the existing card after disconnect.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-after-treatment-03-reconnected.png",
+      "platform": "mobile-ios",
+      "description": "The test arm keeps the card after reconnect.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-after-never-enrolled-no-pendant.png",
+      "platform": "mobile-ios",
+      "description": "An unpaired account with no assignment keeps the ordinary card.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

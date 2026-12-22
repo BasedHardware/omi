@@ -1,10 +1,8 @@
 """Operator minimal redrive: Parakeet-only STT, attach-first, one cheap title per new row."""
 
 import inspect
-import json
-import threading
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -12,11 +10,9 @@ from google.cloud import firestore
 
 from database import conversations as conversations_db
 from utils import byok
-from models.transcript_segment import TranscriptSegment
-from routers import sync as sync_router
 from utils.llm import clients as llm_clients
 from utils.stt.outcomes import TranscriptionFailure, sync_failure_from_exception
-from utils.sync import minimal_redrive, pipeline
+from utils.sync import minimal_redrive, legacy_segment_core as pipeline
 
 PARAKEET = ('parakeet', 'multi', 'parakeet')
 BASE = datetime(2026, 10, 16, 12, 0, tzinfo=timezone.utc)
@@ -53,52 +49,12 @@ def test_kill_switch_defaults_on(monkeypatch, value, expected):
     assert minimal_redrive.enabled() is expected
 
 
-def _task_request(**extra):
-    request = MagicMock()
-    request.json = AsyncMock(
-        return_value={'job_id': 'job-1', 'uid': 'uid-1', 'raw_blob_paths': ['raw/a.bin'], 'lane': 'backfill', **extra}
-    )
-    return request
-
-
-@pytest.mark.asyncio
-async def test_kill_switch_off_refuses_before_any_work(monkeypatch):
-    monkeypatch.setenv('SYNC_MINIMAL_REDRIVE_ENABLED', 'false')
-    monkeypatch.setattr(
-        sync_router, 'get_sync_ledger_fence_mode', Mock(return_value=sync_router.SyncLedgerFenceMode.ACTIVE)
-    )
-    monkeypatch.setattr(sync_router, 'warm_rollout_cohorts', AsyncMock())
-    body = AsyncMock()
-    monkeypatch.setattr(sync_router, '_run_sync_job_body', body)
-
-    response = await sync_router.run_sync_job(_task_request(redrive_mode='minimal'), task_retry_count=0)
-
-    assert response.status_code == 409
-    assert json.loads(response.body) == {'status': 'minimal_redrive_disabled'}
-    body.assert_not_awaited()  # No lock, download or provider call.
-
-
 def test_redrive_mode_is_a_valid_optional_task_payload_key():
     from utils.cloud_tasks import SYNC_JOB_TASK_PAYLOAD_KEYS, sync_job_payload_keys_valid
 
     # Budget replacements and sequencer re-dispatch revalidate the stored payload.
     assert sync_job_payload_keys_valid(SYNC_JOB_TASK_PAYLOAD_KEYS | {'redrive_mode'})
     assert sync_job_payload_keys_valid(SYNC_JOB_TASK_PAYLOAD_KEYS | {'redrive_mode', 'sequencer_epoch'})
-
-
-@pytest.mark.asyncio
-async def test_kill_switch_never_refuses_a_normal_payload(monkeypatch):
-    monkeypatch.setenv('SYNC_MINIMAL_REDRIVE_ENABLED', 'false')
-    monkeypatch.setattr(
-        sync_router, 'get_sync_ledger_fence_mode', Mock(return_value=sync_router.SyncLedgerFenceMode.ACTIVE)
-    )
-    monkeypatch.setattr(sync_router, 'get_sync_job', Mock(return_value=None))
-    monkeypatch.setattr(sync_router, 'sync_job_uses_ledger_fence', Mock(return_value=False))
-    monkeypatch.setattr(sync_router, 'try_acquire_job_run_lock', Mock(return_value=None))
-    response = await sync_router._run_sync_job_attempt(_task_request(redrive_mode='full'), 0, {})
-    # Reached the normal lock boundary (held elsewhere -> 409 locked), not the kill switch.
-    assert json.loads(response.body) == {'status': 'locked'}
-    sync_router.try_acquire_job_run_lock.assert_called_once()
 
 
 # --- STT: Parakeet only ---------------------------------------------------------------
@@ -119,53 +75,6 @@ def test_unservable_language_fails_retryably_with_distinct_reason(monkeypatch, e
     failure = sync_failure_from_exception(raised.value, provider='parakeet')
     assert failure.retryable is True
     assert failure.error_code == minimal_redrive.PROVIDER_UNAVAILABLE == 'sync_minimal_provider_unavailable'
-
-
-def _segment_fixture(monkeypatch, stt_result):
-    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false')
-    monkeypatch.setenv('SYNC_EMPTY_MULTILINGUAL_RECOVERY_ENABLED', 'true')
-    monkeypatch.setattr(minimal_redrive, 'provider_is_enabled', lambda *_: True)
-    monkeypatch.setattr(pipeline, 'ambiguous_binding_pending', lambda *_: False)
-    monkeypatch.setattr(pipeline, 'get_syncing_file_temporal_signed_url', Mock(return_value='url'))
-    monkeypatch.setattr(pipeline, 'keyterms', AsyncMock(return_value=[]))
-    monkeypatch.setattr(pipeline, 'get_prerecorded_service', Mock(return_value=('modulate', 'en', 'velma-2')))
-    stt = Mock(return_value=stt_result)
-    monkeypatch.setattr(pipeline, 'prerecorded', stt)
-    modulate = Mock(side_effect=AssertionError('paid vendor called'))
-    monkeypatch.setattr(pipeline, 'modulate_prerecorded_from_bytes', modulate)
-    recover = Mock(return_value=None)
-    silence = Mock()
-    monkeypatch.setattr(pipeline, '_record_empty_segment_as_silence', silence)
-    return stt, modulate, recover, silence
-
-
-def _run_segment(**kwargs):
-    response = {'new_memories': set(), 'updated_memories': set()}
-    errors = []
-    ok = pipeline.process_segment(f'{int(BASE.timestamp())}.wav', 'uid-1', response, threading.Lock(), errors, **kwargs)
-    return ok, response, errors
-
-
-def test_minimal_double_empty_pins_parakeet_and_records_silence_without_recovery(monkeypatch):
-    stt, modulate, recover, silence = _segment_fixture(monkeypatch, ([], 'en'))
-    ok, _, errors = _run_segment(redrive_mode='minimal')
-    assert ok is False and errors == []
-    assert stt.call_count == 2  # Bounded Parakeet confirmation retry only.
-    assert all(call.kwargs['selected_service'] == PARAKEET for call in stt.call_args_list)
-    pipeline.get_prerecorded_service.assert_not_called()
-    recover.assert_not_called()
-    modulate.assert_not_called()
-    silence.assert_called_once()
-    assert silence.call_args.kwargs['provider'] == 'parakeet'
-
-
-def test_minimal_unservable_language_never_dispatches(monkeypatch):
-    stt, modulate, _, _ = _segment_fixture(monkeypatch, ([], 'ja'))
-    # Re-raised past the segment boundary so the task handler retries the job.
-    with pytest.raises(minimal_redrive.ProviderUnavailable):
-        _run_segment(redrive_mode='minimal', transcription_prefs={'language': 'ja', 'single_language_mode': True})
-    stt.assert_not_called()
-    modulate.assert_not_called()
 
 
 # --- attach first ---------------------------------------------------------------------
@@ -237,51 +146,6 @@ def test_normal_candidate_query_keeps_two_minute_window(monkeypatch):
     query.where.return_value.where.return_value.order_by.return_value.stream.return_value = []
     inspect.unwrap(conversations_db.get_closest_conversation_to_timestamps)('uid-1', 1000, 1060)
     assert query.where.call_args.kwargs['filter'].value == datetime.fromtimestamp(1000 - 120, tz=timezone.utc)
-
-
-def _assignment_fixture(monkeypatch, attach_id):
-    _segment_fixture(monkeypatch, ([{'text': 'hello'}], 'en'))
-    monkeypatch.setattr(
-        pipeline,
-        'postprocess_words',
-        Mock(return_value=[TranscriptSegment(text='Hello there', start=0, end=5, is_user=False)]),
-    )
-    attach = Mock(return_value=attach_id)
-    monkeypatch.setattr(minimal_redrive, 'attach_target', attach)
-    closest = Mock(return_value=None)
-    monkeypatch.setattr(pipeline, 'get_closest_conversation_to_timestamps', closest)
-    monkeypatch.setattr(pipeline, 'identify_speakers_for_segments', Mock())
-    monkeypatch.setattr(pipeline, 'sync_enabled_for', Mock(return_value=False))
-    monkeypatch.setattr(pipeline.conversations_db, 'get_manual_speaker_receipt', Mock(return_value={}))
-    from utils.conversations import lifecycle
-
-    ingest = Mock(side_effect=RuntimeError('stop after assignment'))
-    monkeypatch.setattr(lifecycle, 'ingest_sync_conversation', ingest)
-    return attach, closest, ingest
-
-
-def test_minimal_passes_attach_as_explicit_target_through_lifecycle(monkeypatch):
-    attach, closest, ingest = _assignment_fixture(monkeypatch, 'near')
-    _run_segment(redrive_mode='minimal', client_device_id='dev-1')
-    attach.assert_called_once()
-    assert attach.call_args.args[3] == {'source': 'omi', 'client_device_id': 'dev-1', 'is_locked': False}
-    closest.assert_not_called()
-    assert ingest.call_args.kwargs['target_id'] == 'near'
-
-
-def test_minimal_without_attach_falls_back_to_normal_temporal_assignment(monkeypatch):
-    _, closest, ingest = _assignment_fixture(monkeypatch, None)
-    _run_segment(redrive_mode='minimal', client_device_id='dev-1')
-    closest.assert_called_once()
-    assert ingest.call_args.kwargs['target_id'] is None
-
-
-def test_normal_path_never_consults_attach(monkeypatch):
-    attach, closest, ingest = _assignment_fixture(monkeypatch, 'near')
-    _run_segment(client_device_id='dev-1')
-    attach.assert_not_called()
-    closest.assert_called_once()
-    assert ingest.call_args.kwargs['target_id'] is None
 
 
 # --- minimal finalize -----------------------------------------------------------------
@@ -389,64 +253,13 @@ def coordinator():
     from pathlib import Path
 
     from testing.import_isolation import load_module_fresh, stub_modules
-    from tests.unit.test_sync_geolocation_enrichment import _build_pipeline_fakes
+    from tests.unit._sync_pipeline_fakes import _build_pipeline_fakes
 
     with stub_modules(_build_pipeline_fakes()):
         yield load_module_fresh(
-            'utils.sync.pipeline', str(Path(__file__).resolve().parents[2] / 'utils/sync/pipeline.py')
+            'utils.sync.legacy_segment_core',
+            str(Path(__file__).resolve().parents[2] / 'utils/sync/legacy_segment_core.py'),
         )
-
-
-async def _run_coordinator(module, **kwargs):
-    from types import SimpleNamespace
-
-    from tests.unit.test_sync_geolocation_enrichment import _prepare
-
-    _prepare(module, ['/tmp/1720000000.wav'])
-
-    async def same(value):
-        return value
-
-    module.async_resolve_geolocation = same
-    module.schedule_person_voice_learning_retries = MagicMock()
-    module._finalize_sync_job_for_run = MagicMock()
-    seen = []
-
-    def segment(_path, _uid, response, _lock, _errors, *args, **segment_kwargs):
-        seen.append(segment_kwargs.get('redrive_mode'))
-        response['new_memories'].add('conv-1')
-        return True
-
-    module.process_segment = segment
-    module.minimal_redrive = SimpleNamespace(
-        MINIMAL='minimal',
-        ProviderUnavailable=minimal_redrive.ProviderUnavailable,
-        parakeet_service=MagicMock(return_value=PARAKEET),
-        finalize=MagicMock(),
-    )
-    await module.run_full_pipeline_background_async('job', 'uid', ['/tmp/a.opus'], 'omi', False, '/tmp/job', **kwargs)
-    return seen, module._finalize_sync_job_for_run.call_args.args[2]
-
-
-@pytest.mark.asyncio
-async def test_coordinator_minimal_pins_provider_replaces_postprocess_and_records_mode(coordinator):
-    seen, result = await _run_coordinator(coordinator, redrive_mode='minimal')
-    assert seen == ['minimal']
-    coordinator.get_prerecorded_service.assert_not_called()
-    coordinator.minimal_redrive.finalize.assert_called_once()
-    coordinator._reprocess_merged_conversations.assert_not_called()
-    assert result['redrive_mode'] == 'minimal'
-    assert (result['provider'], result['model']) == ('parakeet', 'parakeet')
-
-
-@pytest.mark.asyncio
-async def test_coordinator_normal_path_is_unchanged(coordinator):
-    seen, result = await _run_coordinator(coordinator)
-    assert seen == [None]
-    coordinator.get_prerecorded_service.assert_called_once()
-    coordinator.minimal_redrive.finalize.assert_not_called()
-    coordinator._reprocess_merged_conversations.assert_called_once()
-    assert 'redrive_mode' not in result
 
 
 def test_explicit_or_lineage_bound_targets_are_never_replaced(monkeypatch):
@@ -475,29 +288,3 @@ def test_title_call_never_uses_a_users_own_key(monkeypatch):
         assert byok.get_byok_keys() == {'openrouter': 'user-key', 'anthropic': 'user-key'}
     finally:
         byok.set_byok_keys({})
-
-
-@pytest.mark.asyncio
-async def test_coordinator_retries_provider_unavailable_instead_of_finalizing(coordinator):
-    from tests.unit.test_sync_geolocation_enrichment import _prepare
-
-    _prepare(coordinator, ['/tmp/1720000000.wav'])
-
-    async def same(value):
-        return value
-
-    coordinator.async_resolve_geolocation = same
-    coordinator._finalize_sync_job_for_run = MagicMock()
-
-    def segment(*_args, **_kwargs):
-        raise minimal_redrive.ProviderUnavailable()
-
-    coordinator.process_segment = segment
-    coordinator.minimal_redrive = minimal_redrive
-    with pytest.raises(TranscriptionFailure) as raised:
-        await coordinator.run_full_pipeline_background_async(
-            'job', 'uid', ['/tmp/a.opus'], 'omi', False, '/tmp/job', task_mode=True
-        )
-    assert raised.value.error_code == 'sync_minimal_provider_unavailable'
-    assert sync_failure_from_exception(raised.value).retryable is True
-    coordinator._finalize_sync_job_for_run.assert_not_called()

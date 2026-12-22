@@ -79,9 +79,7 @@ class _Scenario {
       transcriptionSecondsUsed: 3600,
       transcriptionSecondsLimit: 3600,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: TranscriptionAllowanceSnapshot(mode: mode, reason: reason),
     ));
   }

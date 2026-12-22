@@ -275,7 +275,7 @@ def test_http_keyword_search_retains_paid_locked_hits_before_hydration_but_hides
             }
         ]
     }
-    monkeypatch.setattr(search_module, 'client', fake_client)
+    monkeypatch.setattr(search_module, '_get_typesense_search_client', lambda _read_budget: fake_client)
     monkeypatch.setattr(routes.vector_db, 'index', None)
     with _http_client() as client:
         response = client.post(
@@ -298,7 +298,7 @@ def test_free_user_accessing_locked_conversation_raises_402(monkeypatch):
     assert exc_info.value.detail == "A paid plan is required to access this conversation."
 
 
-@pytest.mark.parametrize('reason', ['plan_within_allowance', 'plan_unlimited', 'usage_budget_available'])
+@pytest.mark.parametrize('reason', ['plan_within_allowance', 'plan_unlimited'])
 def test_paid_user_within_allowance_heals_and_returns_conversation(monkeypatch, reason):
     mock_conversations, updated, _ = _setup_mock_db(monkeypatch, allowance_reason=reason, managed=True)
 

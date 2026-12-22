@@ -1,0 +1,70 @@
+replicaCount: 0
+envStage: dev
+# Python's RATE_LIMIT_BOOST on the incumbent backend; apid multiplies its non-exempt limits by it.
+rateLimitBoost: 1
+trafficEnabled: false
+# SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
+# zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
+trafficDistribution: ""
+# A Managed Prometheus PodMonitoring for /metrics on the ops port; it binds the ops listener
+# (/healthz, /readyz, /metrics) to the pod address instead of loopback.
+podMonitoring:
+  enabled: false
+image:
+  repository: apid
+  tag: local
+  digest: ""
+resources:
+  requests:
+    cpu: "1"
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+# Redis for the desktop readiness check. The dark default is a placeholder; an
+# enabled canary refuses it. Prod uses the backend's existing Redis, as the
+# other prod-omi-backend pods do:
+#   redisHostConfigMap: {name: prod-omi-backend-config, key: REDIS_DB_HOST}
+#   redisPasswordSecret: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}
+#   redisPort: "13151"
+redisHost: redis-dark
+redisPort: "6379"
+# When name is set, REDIS_DB_HOST comes from this ConfigMap key instead of redisHost.
+redisHostConfigMap:
+  name: ""
+  key: REDIS_DB_HOST
+# When name is set, REDIS_DB_PASSWORD comes from this Secret key; otherwise it is unset.
+redisPasswordSecret:
+  name: ""
+  key: REDIS_DB_PASSWORD
+# The first Go API canary: GET /v2/desktop/update-policy only. Off and at weight 0
+# by default. canary.json and canary.py own the URL-map stages and the SLO gate;
+# weight here records the stage the deployer applied. Setting weight to 0 is the
+# instant inverse; enabled=false also removes the NEG endpoints.
+canary:
+  enabled: false
+  weight: 0
+  method: GET
+  path: /v2/desktop/update-policy
+  # Standalone NEG the api.omi.me apid backend service attaches.
+  negName: ""
+  # Existing Kubernetes service account with read access to the policy document
+  # and the flag store.
+  serviceAccountName: ""
+  # Primary store (prod: based-hardware / omi-uc1; apid refuses another prod database).
+  firestoreProject: ""
+  firestoreDatabase: ""
+  # Flag store for the maintenance_notice overlay Python applies on this route
+  # (prod: based-hardware / omi-flags). Without it the Go body drops the banner.
+  flagsFirestoreProject: ""
+  flagsFirestoreDatabase: ""
+  # Units served with --mode=read-only when enabled. desktop (the load balancer health check)
+  # and updates (the update-policy route) always stay. A domain-unit wave (waves.json,
+  # wave_plan.py values --wave NAME) widens this list; loading a unit routes nothing to it.
+  allowlist: [desktop, updates]
+  # Extra env for the loaded units when enabled, only from fixed name sets:
+  # secretEnv references an existing Secret key ({name, secret, key}); env is literal ({name, value}).
+  secretEnv: []
+  env: []
+# Pod affinity, rendered as given (SCA-5987: values-prod.yaml excludes us-central1-f).
+affinity: {}

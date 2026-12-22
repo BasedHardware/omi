@@ -250,7 +250,6 @@ backend-main:http:GET:/v2/integrations/{app_id}/tasks
 backend-main:http:GET:/v2/integrations/{app_key}/callback
 backend-main:http:GET:/v2/messages
 backend-main:http:GET:/v2/messages/shared/{token}
-backend-main:http:GET:/v2/sync-local-files/{job_id}
 backend-main:http:GET:/v3/memories
 backend-main:http:GET:/v3/memories/review-queue
 backend-main:http:GET:/v3/memories/review-queue/{review_id}

@@ -83,8 +83,10 @@ import {
   usableLedger,
   ledgerAllInByDay,
   ledgerFixedCloudByDay,
+  ledgerSoftwareProfitByDay,
   ledgerCostFrame,
   ledgerVariableMargin,
+  memoProdSaasUsd,
   tvCostSource,
 } from "./wall-ledger";
 import { settledLedgerPlans, planRevenue } from "./wall-ledger-plans";
@@ -162,7 +164,8 @@ const MAX_STALE = 24 * 60 * 60_000;
 /** The warm route answers within this; Scheduler's attempt deadline is 30 min. */
 export const WARM_BUDGET_MS = 20 * 60_000;
 const DAYS_PER_MONTH = 365.25 / 12;
-/** 60% blended margin goal: cost may be at most 40% of revenue per MAU. */
+/** Unit-economics diagnostic, not Margin 50 (David Zhang 2026-12-19: Margin 50 is the trial-adjusted gross
+ * margin on profit basis 2026-12-18.1): a 60% blended margin, cost at most 40% of revenue per MAU. */
 export const MARGIN_GOAL = 0.6;
 export const PLAN_KEYS = [
   "unlimited",
@@ -904,7 +907,8 @@ function mrrTotal(day: Record<string, number> | undefined) {
   return day ? Object.values(day).reduce((s, v) => s + v, 0) : null;
 }
 /** FinOps book snapshotted on a day (by `snapshot_date`, as the MRR chart and
- * margin read it). A day without a snapshot is a gap, never a neighbour's book. */
+ * margin read it). A day without a snapshot is a gap, except a short failed-run
+ * gap the history bridged with the book before it (`carryBookGaps`). */
 function finopsMrr(f: FinopsHistory | undefined, day: Date) {
   return mrrTotal(f?.mrr[isoDay(day)]);
 }
@@ -925,6 +929,9 @@ export function revenueFrames(
     const row: Row = { source: "FinOps book" };
     for (const k of PLAN_KEYS) row[k] = round(plans[k] ?? 0, 0);
     row.total = round(mrrTotal(plans), 0);
+    // A carried day names the snapshot it repeats (tooltip "Carried from").
+    const from = legs.finops?.carriedFrom?.[day];
+    if (from) row.carriedFrom = Date.parse(ts(from));
     mrrPoints.set(day, row);
   }
   if (liveFallback) {
@@ -1407,8 +1414,8 @@ function ledgerHealthFrames(
 }
 
 /** Plans on the margin chart, as FinOps plan ids: Neo (legacy), Unlimited,
- * Pro, Plus, Architect, Free. Every other FinOps segment (`unattributed`,
- * `none`, a retired id) is the unattributed row. */
+ * Pro, Plus, Architect, Free. System has its own cost row. Other FinOps
+ * segments (`unattributed`, `none`, a retired id) go to the unattributed row. */
 export const MARGIN_PLANS = [
   "unlimited",
   "unlimited_v2",
@@ -1441,7 +1448,7 @@ function marginFramesFromTotals(
   allIn: Map<string, number>,
   now: Date
 ) {
-  const known = new Set<string>(MARGIN_PLANS);
+  const known = new Set<string>([...MARGIN_PLANS, "system"]);
   const rows: Row[] = [];
   // The panel window is now − MARGIN_DAYS (`timeFrom` 35d), so the day
   // MARGIN_DAYS back starts at 00:00Z before it and can never render. When
@@ -1475,6 +1482,7 @@ function marginFramesFromTotals(
       row[`${plan}Pct`] =
         revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
     }
+    if (plans.system) row.systemCost = round(allocated(plans.system));
     row.unattributedCost = round(
       segments
         .filter(([plan]) => !known.has(plan))
@@ -1495,13 +1503,28 @@ function ledgerMarginFrames(
   ledger: LedgerHistory | undefined,
   allInByDay: ReadonlyMap<string, number>
 ): Row[] {
-  const known = new Set<string>(MARGIN_PLANS);
+  const known = new Set<string>([...MARGIN_PLANS, "system"]);
   const settled = settledLedgerPlans(ledger, allInByDay);
+  const dayLines = new Map<string, LedgerHistory["lines"]>();
+  for (const l of ledger?.lines ?? [])
+    dayLines.set(l.day, [...(dayLines.get(l.day) ?? []), l]);
   return Array.from(settled.entries()).map(([day, plans]) => {
-    const row: Row = { date: ts(day), allInTotal: round(allInByDay.get(day)!) };
+    // Real Prod COGS adds memo Product SaaS and PostHog on top of all-in, spread by
+    // each segment's share of all-in. Dollars already inside all-in stay put.
+    const extra = memoProdSaasUsd(dayLines.get(day) ?? []);
+    const allInCents = Array.from(plans.values()).reduce(
+      (sum, p) => sum + p.allIn,
+      0
+    );
+    const withCogs = (cents: number) =>
+      cents / 100 + (allInCents > 0 ? (extra * cents) / allInCents : 0);
+    const row: Row = {
+      date: ts(day),
+      allInTotal: round((allInByDay.get(day) ?? 0) + extra),
+    };
     for (const plan of MARGIN_PLANS) {
       const allocation = plans.get(plan);
-      const cost = (allocation?.allIn ?? 0) / 100;
+      const cost = withCogs(allocation?.allIn ?? 0);
       const revenue = planRevenue(allocation?.mrr ?? 0);
       row[`${plan}Revenue`] = round(revenue);
       row[`${plan}Cost`] = cost;
@@ -1510,8 +1533,15 @@ function ledgerMarginFrames(
       row[`${plan}Pct`] =
         revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
     }
+    const system = plans.get("system");
+    if (system) {
+      row.systemCost = withCogs(system.allIn);
+      row.systemVariableCost = system.variable / 100;
+    }
     const other = Array.from(plans).filter(([plan]) => !known.has(plan));
-    row.unattributedCost = other.reduce((sum, [, p]) => sum + p.allIn, 0) / 100;
+    row.unattributedCost = withCogs(
+      other.reduce((sum, [, p]) => sum + p.allIn, 0)
+    );
     row.unattributedVariableCost =
       other.reduce((sum, [, p]) => sum + p.variable, 0) / 100;
     row.unattributedRevenue = round(
@@ -1599,7 +1629,7 @@ export const DELTA_STRIPS: Record<string, string[]> = {
   activation: ["activation", "capture"],
   retention: ["retained", "established"],
   revenue: ["mrr", "arpmau", "hardware"],
-  health: ["fixedCloud", "costPerMau"],
+  health: ["softwareProfit", "costPerMau"],
 };
 const RATE_KEYS = new Set(["activation", "capture", "retained", "established"]);
 const UP_IS_BAD = new Set(["netCost", "fixedCloud", "costPerMau"]);
@@ -1620,10 +1650,14 @@ export function headlineDelta(key: string, rows: Row[]) {
       ? null
       : (100 * (current - prior)) / Math.abs(prior);
   const shown = delta == null ? null : Math.round(delta * 10) / 10;
+  // Software profit up is good. Legacy mode reuses the field for all-in/day, where up is bad.
+  const upIsBad =
+    UP_IS_BAD.has(key) ||
+    (key === "softwareProfit" && tvCostSource() === "legacy");
   const tone =
     shown == null || shown === 0
       ? null
-      : shown > 0 !== UP_IS_BAD.has(key)
+      : shown > 0 !== upIsBad
       ? "good"
       : "bad";
   const missing = rows.length === 0 || rows.at(-1)?.value == null;
@@ -1696,10 +1730,26 @@ export function headlineFrames(
           { date: lastFc, value: fixedCloud.get(lastFc)! }
         )
       : [];
+    const softwareProfit = ledgerSoftwareProfitByDay(legs.ledger);
+    const lastProfit = Array.from(softwareProfit.keys()).sort().at(-1);
+    const priorProfitDay =
+      lastProfit && isoDay(shiftDay(new Date(ts(lastProfit)), -1));
+    frames.softwareProfit = lastProfit
+      ? pair(
+          priorProfitDay && softwareProfit.has(priorProfitDay)
+            ? {
+                date: priorProfitDay,
+                value: softwareProfit.get(priorProfitDay)!,
+              }
+            : undefined,
+          { date: lastProfit, value: softwareProfit.get(lastProfit)! }
+        )
+      : [];
   } else {
     // Legacy rollback mode (OMI_TV_COST_SOURCE=legacy): feed Health's cost stat
     // and delta strip from netCost so rollback retains the legacy All-in/day figure.
     frames.fixedCloud = frames.netCost ?? [];
+    frames.softwareProfit = frames.netCost ?? [];
   }
   // Money: the live book is the stat; the delta is the same-source FinOps
   // 7-day change, so the known FinOps gaps do not show up as growth.
@@ -1856,8 +1906,9 @@ interface LegEntry {
 type Doc = LegDoc<LegEntry>;
 /** Bump a leg's version when its rows change shape, so a deploy refills it
  * that day instead of serving the old rows until the next UTC day.
- * growth 2: FG_DAYS_ROW_PREFIX rows for Power users. */
-const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2 };
+ * growth 2: FG_DAYS_ROW_PREFIX rows for Power users.
+ * finops 2: carried book days and `carriedFrom` (carryBookGaps). */
+const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2, finops: 2 };
 interface LocalLeg {
   doc: Doc | null;
   readAt: number;
@@ -2216,6 +2267,10 @@ async function startLeg(
         // Not mine any more: drop the local flight and re-read the shared doc.
         local.set(name, { doc: state.doc, readAt: 0 });
       }
+      const dark =
+        name === "vendorBalance"
+          ? (result.value as VendorBalanceHistory | undefined)?.dark
+          : undefined;
       log("wall_series_leg", holder, {
         leg: name,
         outcome:
@@ -2224,11 +2279,13 @@ async function startLeg(
               ? "store_unavailable"
               : "lease_lost"
             : result.complete
-            ? "ok"
+            ? dark
+              ? "dark"
+              : "ok"
             : result.value !== undefined && rowCount(result.value) > 0
             ? `partial:${legOutcome(result.reason, false)}`
             : legOutcome(result.reason, false),
-        error_class: result.reason ?? null,
+        error_class: result.reason ?? dark ?? null,
         duration_ms: Date.now() - started,
         rows: rowCount(result.value),
         served_stale: next.value !== undefined && next.day !== day,

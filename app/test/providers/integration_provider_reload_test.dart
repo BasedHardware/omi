@@ -102,7 +102,12 @@ void main() {
   });
 
   test('a failed reload keeps connected integrations and does not save them as disconnected', () async {
-    final backend = <String, bool>{'google_calendar': true, 'gmail': true, 'apple_health': true};
+    final backend = <String, bool>{
+      'google_calendar': true,
+      'gmail': true,
+      'apple_health': true,
+      'device_calendar': true,
+    };
     final prefs = <String, bool>{};
     final provider = providerWith(backend, prefs: prefs);
     addTearDown(provider.dispose);

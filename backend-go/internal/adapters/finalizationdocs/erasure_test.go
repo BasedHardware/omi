@@ -7,7 +7,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestPL786FinalizationWritersRespectSharedErasureMarker(t *testing.T) {
@@ -18,7 +18,7 @@ func TestPL786FinalizationWritersRespectSharedErasureMarker(t *testing.T) {
 			store, bench, req := setup(t)
 			ctx := t.Context()
 			owner := req.Ref.Owner
-			a := queue.AdmittingForTest(t, owner)
+			a := queuetest.Admitting(t, owner)
 			base := "users/" + owner + "/conversations/"
 			quietRef := finalization.Ref{Owner: owner, ID: "quiet"}
 			put(t, bench, base+quietRef.ID, document{

@@ -13,6 +13,41 @@ void main() {
   setUp(() => Env.overrideApiBaseUrl('http://127.0.0.1/'));
   tearDown(Env.clearApiBaseUrlOverrideForTesting);
 
+  test('claim sends only the trimmed token and requires a confirmed grant', () async {
+    final result = await claimShopifyGrant(' raw+token ', send: (request) async {
+      expect(request.method, 'POST');
+      expect(request.url, 'http://127.0.0.1/v1/payments/shopify-grant/claim');
+      expect(jsonDecode(request.body), {'token': 'raw+token'});
+      return http.Response('{"status":"claimed","plan":"Omi Pro","ends_at":2000000000,"months":1}', 200);
+    });
+    final receipt = (result as ApiSuccess<PrepaidCodeRedemption>).data;
+    expect(receipt.plan, 'Omi Pro');
+    expect(receipt.endsAt.millisecondsSinceEpoch, 2000000000000);
+    expect(receipt.months, 1);
+    final invalid = await claimShopifyGrant(' ', send: (_) async => fail('empty token sent'));
+    expect((invalid as ApiFailure).problem.detail, 'invalid_token');
+    final malformed = await claimShopifyGrant('x',
+        send: (_) async =>
+            http.Response('{"status":"redeemed","plan":"Omi Pro","ends_at":2000000000,"months":1}', 200));
+    expect((malformed as ApiFailure).problem.kind, ApiProblemKind.decode);
+  });
+
+  test('claim preserves known refusal codes and handles a disabled pilot', () async {
+    for (final (status, code) in [
+      (400, 'invalid_token'),
+      (409, 'already_claimed'),
+      (409, 'grant_revoked'),
+      (409, 'has_plan'),
+      (404, 'Not Found')
+    ]) {
+      final result =
+          await claimShopifyGrant('x', send: (_) async => http.Response(jsonEncode({'detail': code}), status));
+      final problem = (result as ApiFailure).problem;
+      expect(problem.statusCode, status);
+      expect(problem.detail, status == 404 ? null : code);
+    }
+  });
+
   test('prepaid redemption sends only the trimmed code and decodes its confirmed term', () async {
     var calls = 0;
     final result = await redeemPrepaidCode('  OMI-SYNTHETIC  ', send: (request) async {

@@ -54,7 +54,7 @@ const Map<String, int> _ceiling = {
   'lib/pages/settings/daily_summary_detail_page.dart': 3,
   'lib/pages/settings/integrations_page.dart': 3,
   'lib/pages/settings/task_integrations_page.dart': 7,
-  'lib/pages/settings/usage_page.dart': 9,
+  'lib/pages/settings/usage_page.dart': 7,
   'lib/pages/settings/widgets/plans/plans_hero.dart': 3,
   'lib/pages/settings/widgets/usage/usage_chart.dart': 4,
   'lib/pages/settings/wrapped_2025_page.dart': 37,

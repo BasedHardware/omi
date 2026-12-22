@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-web-fair-use-navigation.png",
+      "platform": "web",
+      "description": "Synthetic Fair Use record after switching users during a pending reset.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "002-web-feedback-navigation.png",
+      "platform": "web",
+      "description": "Selected report after a different day finished regenerating. All entries are synthetic.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "003-web-subscriptions-navigation.png",
+      "platform": "web",
+      "description": "Synthetic subscriptions at the last page after a failed request and successful retry.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "004-web-admin-navigation.png",
+      "platform": "web",
+      "description": "Dashboard navigation in dark mode with synthetic subscription and chart data.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "005-web-mobile-navigation.png",
+      "platform": "web",
+      "description": "Opening the phone menu and filtering pages by Finance. Synthetic data.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}

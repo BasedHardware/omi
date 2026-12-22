@@ -1,6 +1,6 @@
 """Hermetic conversation create/process/finalize lifecycle coverage."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -106,10 +106,12 @@ def test_processing_boundaries_do_not_require_retired_trial_gate(monkeypatch):
 def test_conversation_create_process_finalize_lifecycle(client, auth_headers, monkeypatch):
     kg_calls = _patch_process_conversation_boundaries(monkeypatch)
 
-    started_at = datetime(2025, 1, 15, 12, 0, tzinfo=timezone.utc)
+    # Recent on purpose: automatic processing creates no tasks for a conversation
+    # that ended more than 3 days ago (ACTION_ITEM_CREATION_AGE_GUARD_ENABLED).
+    started_at = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=10)
     create_conversation = CreateConversation(
         started_at=started_at,
-        finished_at=started_at.replace(minute=5),
+        finished_at=started_at + timedelta(minutes=5),
         source="omi",
         language="en",
         transcript_segments=[

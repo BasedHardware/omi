@@ -73,6 +73,13 @@
     {
       "path": "utils/batch_pipeline/compute_client.py",
       "function": "from_env",
+      "name": "BATCH_PIPELINE_ADMISSION_API_URL",
+      "count": 1,
+      "why": "SCA-5987 Track 1A: the GPU spend-admission host is per-worker transport, like BATCH_PIPELINE_API_URL, not batch policy"
+    },
+    {
+      "path": "utils/batch_pipeline/compute_client.py",
+      "function": "from_env",
       "name": "BATCH_PIPELINE_API_URL",
       "count": 1,
       "why": "pre-existing; unreviewed"
@@ -188,6 +195,13 @@
       "name": "BATCH_PIPELINE_SERVING_ENABLED",
       "count": 1,
       "why": "pre-existing; unreviewed"
+    },
+    {
+      "path": "utils/batch_pipeline/serving.py",
+      "function": "start_serving_from_env",
+      "name": "BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF",
+      "count": 1,
+      "why": "SCA-7495: process-role ops_kill beside BATCH_PIPELINE_SERVING_ENABLED (which loops this process starts), not stage policy; set only on backend-integration"
     },
     {
       "path": "utils/batch_pipeline/shadow_worker.py",

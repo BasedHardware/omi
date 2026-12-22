@@ -1,0 +1,184 @@
+{
+  "source": "eac3c43b5b1de4b8f2b3f047804f960d047016b7",
+  "vectors": [
+    {
+      "contract": "intervention",
+      "input": {
+        "surface": "suggested",
+        "subject_kind": "task",
+        "subject_id": "task-1",
+        "dedupe_key": "dedupe-1",
+        "expires_at": "2026-12-11T13:00:00.100Z",
+        "evidence_refs": [
+          {
+            "kind": "external",
+            "id": "ref-1",
+            "scope": "canonical",
+            "version": "À & 🧪  \u0001 < > / \n",
+            "start_seconds": -0.0,
+            "end_seconds": 1e-05
+          },
+          {
+            "kind": "external",
+            "id": "ref-2",
+            "scope": "canonical",
+            "start_seconds": 1.0,
+            "end_seconds": 1e+16
+          },
+          {
+            "kind": "conversation",
+            "id": "ref-3",
+            "scope": "device_local",
+            "device_id": "macos_abcdef12",
+            "start_seconds": 0.0001,
+            "end_seconds": 1.234567890123456
+          }
+        ]
+      },
+      "normalized": {
+        "surface": "suggested",
+        "subject_kind": "task",
+        "subject_id": "task-1",
+        "dedupe_key": "dedupe-1",
+        "evidence_refs": [
+          {
+            "kind": "external",
+            "id": "ref-1",
+            "version": "À & 🧪  \u0001 < > / \n",
+            "scope": "canonical",
+            "device_id": null,
+            "excerpt_hash": null,
+            "transcript_segment_ids": null,
+            "start_seconds": -0.0,
+            "end_seconds": 1e-05
+          },
+          {
+            "kind": "external",
+            "id": "ref-2",
+            "version": null,
+            "scope": "canonical",
+            "device_id": null,
+            "excerpt_hash": null,
+            "transcript_segment_ids": null,
+            "start_seconds": 1.0,
+            "end_seconds": 1e+16
+          },
+          {
+            "kind": "conversation",
+            "id": "ref-3",
+            "version": null,
+            "scope": "device_local",
+            "device_id": "macos_abcdef12",
+            "excerpt_hash": null,
+            "transcript_segment_ids": null,
+            "start_seconds": 0.0001,
+            "end_seconds": 1.234567890123456
+          }
+        ],
+        "expires_at": "2026-12-11T13:00:00.100000Z"
+      },
+      "sha256": "dfcb046a8faa0ae8bffc99409276218ed8310636b3bfa71cdb397e597b28cbf6"
+    },
+    {
+      "contract": "feedback",
+      "input": {
+        "subject_kind": "task",
+        "subject_id": "task-1",
+        "intervention_id": "i-1",
+        "action": "later",
+        "later_until": "2026-12-11T17:45:00.020+05:30"
+      },
+      "normalized": {
+        "subject_kind": "task",
+        "subject_id": "task-1",
+        "intervention_id": "i-1",
+        "action": "later",
+        "reason": null,
+        "context_snapshot_hash": null,
+        "later_until": "2026-12-11T17:45:00.020000+05:30"
+      },
+      "sha256": "08625d4133c87239d504013f831a0b05da7ac71b2e5fef1206dfc38388fd16d5"
+    },
+    {
+      "contract": "outcome",
+      "input": {
+        "attribution_chain_id": "attr-1",
+        "subject_kind": "artifact",
+        "subject_id": "artifact-1",
+        "outcome_code": "artifact_delivered"
+      },
+      "normalized": {
+        "attribution_chain_id": "attr-1",
+        "subject_kind": "artifact",
+        "subject_id": "artifact-1",
+        "outcome_code": "artifact_delivered"
+      },
+      "sha256": "e3bceea41bb8ed81bb9a9293780664131716c81b9d593ac2ea031e7136990b33"
+    },
+    {
+      "contract": "context",
+      "input": {
+        "device_id": "macos_abcdef12",
+        "snapshot_id": "snapshot-1",
+        "generated_at": "2026-12-11T11:30:00Z",
+        "expires_at": "2026-12-11T12:30:00Z"
+      },
+      "normalized": {
+        "schema_version": 1,
+        "device_id": "macos_abcdef12",
+        "snapshot_id": "snapshot-1",
+        "matches": [],
+        "generated_at": "2026-12-11T11:30:00Z",
+        "expires_at": "2026-12-11T12:30:00Z"
+      },
+      "sha256": "1f1e81f6fded0b648a3c5ee87fe06d95f2d6b0fedf369a10cb009c66eff9b934"
+    },
+    {
+      "contract": "open-loop",
+      "input": {
+        "device_id": "macos_abcdef12",
+        "owner": "uid-test-1",
+        "runtime_id": "runtime-1",
+        "workstream_id": "stream-1",
+        "conversation_id": "conversation-1",
+        "context_packet_version": "packet-1",
+        "generated_at": "2026-12-11T11:45:00Z",
+        "expires_at": "2026-12-11T12:10:00Z",
+        "open_loop_snapshot": [
+          {
+            "loop_id": "loop-1",
+            "kind": "approval",
+            "subject_id": "artifact-1",
+            "status": "awaiting_user",
+            "next_action_code": "approve",
+            "updated_at": "2026-12-11T11:30:00.000001Z"
+          }
+        ]
+      },
+      "normalized": {
+        "schema_version": 1,
+        "device_id": "macos_abcdef12",
+        "owner": "uid-test-1",
+        "runtime_id": "runtime-1",
+        "workstream_id": "stream-1",
+        "conversation_id": "conversation-1",
+        "context_packet_version": "packet-1",
+        "checkpoint_ref": null,
+        "open_loop_snapshot": [
+          {
+            "loop_id": "loop-1",
+            "kind": "approval",
+            "subject_id": "artifact-1",
+            "status": "awaiting_user",
+            "next_action_code": "approve",
+            "blocking_on_id": null,
+            "updated_at": "2026-12-11T11:30:00.000001Z"
+          }
+        ],
+        "generated_at": "2026-12-11T11:45:00Z",
+        "expires_at": "2026-12-11T12:10:00Z"
+      },
+      "sha256": "1d6df4f43348cf2c6d93fa417e17c3fa3fbb8c0ce58b578bac21884bc1d2c494"
+    }
+  ]
+}

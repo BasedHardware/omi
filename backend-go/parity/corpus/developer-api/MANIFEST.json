@@ -1,0 +1,228 @@
+{
+  "cases": [
+    {
+      "id": "developer-api-action-items-invalid-limit",
+      "sha256": "ffb7e4251b916454cb82c707ac10818aab5a332cf7d28ff8ac6d98166bc28ba8"
+    },
+    {
+      "id": "developer-api-action-items",
+      "sha256": "8910b25670bf034dd59a3e8f4bfcf80d592226edeb8418189e26a2e2884db930"
+    },
+    {
+      "id": "developer-api-aggregate-rate-limit",
+      "sha256": "35c5de0822ee2a1c46b166868cf2c4716485f282e5b70d26582c4eb7ecaf3ac4"
+    },
+    {
+      "id": "developer-api-conversation-list-search-query",
+      "sha256": "774fabb02fad6f1c367e1fe4ddbd099890fba6068676d09e5a35cb3f47bb3f59"
+    },
+    {
+      "id": "developer-api-conversation-reversed-window",
+      "sha256": "c68a25959b3004020bea7097c89f72d0fb5a54a623c0622c8661be4745ff9649"
+    },
+    {
+      "id": "developer-api-conversations",
+      "sha256": "40e4202fae809033dd4156f14ae1fcf454f9a030441c5deda6a0470870bac434"
+    },
+    {
+      "id": "developer-api-deletion-before-rate-limit",
+      "sha256": "c03a2cb321fc0081fb513e8e5a1cba8eb231ab3a0d80895745908a457e4bd56d"
+    },
+    {
+      "id": "developer-api-developer-keys-authenticated",
+      "sha256": "89862c84264763b89322eed53bbba56572c6e78eb5e2a97b1630dd2e641f0110"
+    },
+    {
+      "id": "developer-api-developer-keys",
+      "sha256": "da7f3a1ba6d75efe486797a993c834ce8276acbecef7915be7f8db4a94cbfdd4"
+    },
+    {
+      "id": "developer-api-firebase-missing-auth",
+      "sha256": "34dd641e3702a4eb83a86ffa2047a52caf9a936b68a9891d30880f4add70b7be"
+    },
+    {
+      "id": "developer-api-firebase-rejected-bearer",
+      "sha256": "b37bae8a989ef78444ed4e915e43ca69dcfb2519dcf7adb7f37f4453b7d00b74"
+    },
+    {
+      "id": "developer-api-folders",
+      "sha256": "fcfa781ec311f994dd574baf48da0e7c3afce8862e99f41d1bccb3379722d9e3"
+    },
+    {
+      "id": "developer-api-goal-history",
+      "sha256": "0d095a1100e08e9c16df12416a25a30b5016e052133389203a8c4198ff0bf113"
+    },
+    {
+      "id": "developer-api-goals",
+      "sha256": "4cab56325a2167523ad303450e78d2b620babff65967c8a807c970e055f30bcb"
+    },
+    {
+      "id": "developer-api-list-rate-limit",
+      "sha256": "62386da09c6e9fb06bd21d344b0a99fb9396278dd9b74c85e0363a60133cfcf6"
+    },
+    {
+      "id": "developer-api-malformed-key",
+      "sha256": "22353218ef1f666f96bd64476780bf862e0ec041592df1081dc745ea5824d1d6"
+    },
+    {
+      "id": "developer-api-mcp-keys-authenticated",
+      "sha256": "527336a3cefcb4a8d92f092dd11f3763709506bf2dc1cfe227101c538046a873"
+    },
+    {
+      "id": "developer-api-mcp-keys",
+      "sha256": "10bd525f31f72d9c114724bf22bb3cb98831193636c366d7b89169bff579aa45"
+    },
+    {
+      "id": "developer-api-mcp-scopes-authenticated",
+      "sha256": "acfcd7274ebe0bb2123876fb12153c3d272a76a94dc8d8095bf823d416702518"
+    },
+    {
+      "id": "developer-api-mcp-scopes",
+      "sha256": "d392904bab995590a63bd969b224f29b5453a266240e390370b97f3a2746a3c0"
+    },
+    {
+      "id": "developer-api-memories",
+      "sha256": "1e5871d434d61d9ba2d0e2e1021f3e290e87d7c4ca3cfcd65ebed8c12c4a74ff"
+    },
+    {
+      "id": "developer-api-memory-grant-missing",
+      "sha256": "6b915ce658c387b08c2c9365cea9a9fb5c91e6f8fa2d69763fb46b40f449fc78"
+    },
+    {
+      "id": "developer-api-memory-invalid-category",
+      "sha256": "bfd5ced29e26dad8730cc70bf8a0376143a971e9e6e63ddbb94c32b692fb96e4"
+    },
+    {
+      "id": "developer-api-missing-auth",
+      "sha256": "8584add1cac22fd988eda4b19139c6932334c60379f1fdfc96f5939c279c0f0e"
+    },
+    {
+      "id": "developer-api-missing-conversation",
+      "sha256": "16a774828d93d46a2bbd007537b3e9eda82ac40158408d9d8dd15f0d89f04448"
+    },
+    {
+      "id": "developer-api-missing-goal",
+      "sha256": "ee1bb7ca9d734ebdb66ce26d227510295c32335a20d861a3789369eaf38ffeae"
+    },
+    {
+      "id": "developer-api-missing-recap",
+      "sha256": "305ecbecb39a12d2ed643f3a3d3a00c691c0377026155c7215e259802b4f32f3"
+    },
+    {
+      "id": "developer-api-people",
+      "sha256": "2a6db4a8fac7c42893b755480a6df0550b7c065cfc2704ca30f52e4f808fbc30"
+    },
+    {
+      "id": "developer-api-profile-populated",
+      "sha256": "c81a19b570895088ff286e1ebd993994434778d1346e953ef3ebe8be75e1114b"
+    },
+    {
+      "id": "developer-api-profile-unknown-parameter",
+      "sha256": "2a562c29126d2ba54a81a4f7e0924c9875ee4f1cf9ae8a7f0b980327790dea35"
+    },
+    {
+      "id": "developer-api-profile",
+      "sha256": "6af31a57abf827e68f482ca4d8432e49b77ffd0c92acefc9dcb9ec47130d846a"
+    },
+    {
+      "id": "developer-api-recaps",
+      "sha256": "dd564d47820c4321f37e0fe4807ef5b1d4054df2840a966893c8934981da32c1"
+    },
+    {
+      "id": "developer-api-revoked-cache",
+      "sha256": "42a3bc0c91761e97867d2467e5cb05fc5e897d5209f72df6137afb74aae3f07f"
+    },
+    {
+      "id": "developer-api-scope-before-bucket",
+      "sha256": "e6c6d4e74540c8e92c3950d4cb6fe198be8d3b0862cc68ad37f0028038bf28c7"
+    },
+    {
+      "id": "developer-api-scope-before-exhausted-bucket",
+      "sha256": "ffdbfbcccc347a3baf01fb18a532751439992e2b4ef3d39a0b5a3832a4c8019d"
+    },
+    {
+      "id": "developer-api-scopes-cache-empty",
+      "sha256": "d17c478203658906ad33c7aaba16e4bd9623b86f1cda905b2d37a5226f7756c8"
+    },
+    {
+      "id": "developer-api-scopes-cache-missing",
+      "sha256": "2fd0e8ce50466a055e9e9ac9f21cb3c75c732c3326267c52338995bda7ff354a"
+    },
+    {
+      "id": "developer-api-scopes-cache-non-list",
+      "sha256": "0d7acf24a567e56fbc7ad03098b714f42af0a0f2baa022fa9a551952c43b56e9"
+    },
+    {
+      "id": "developer-api-scopes-cache-null",
+      "sha256": "c9366bcacf0be76a23a6172cc1f7da93b5156fff58386cd36018de4da130b28a"
+    },
+    {
+      "id": "developer-api-scopes-cache-unknown-duplicate",
+      "sha256": "6ba5a21e356f1ff0b2adf441d8e21984553d9adee245a634bcde2b096692940f"
+    },
+    {
+      "id": "developer-api-scopes-firestore-empty",
+      "sha256": "463ccf589c4db32e3cf30ebdaa45dc601aa8a68e4778765b8575ea63c36c76e4"
+    },
+    {
+      "id": "developer-api-scopes-firestore-missing",
+      "sha256": "e38e3fbe4489ba8cb03b4a771c04d8df0754c38e7707178e204f925f5995d77f"
+    },
+    {
+      "id": "developer-api-scopes-firestore-non-list",
+      "sha256": "6cf7b1b8654c2dc368083711163cb5045f92529488ba8826cd122169f3e089f1"
+    },
+    {
+      "id": "developer-api-scopes-firestore-null",
+      "sha256": "0c6a94d903660d354917735b7633f2be3cfd4d2170706414dfd2cf08d5a43aff"
+    },
+    {
+      "id": "developer-api-scopes-firestore-unknown-duplicate",
+      "sha256": "a2691837e2895028515618e8c639e6edcd7038329291b4c53be9b3a9d850e731"
+    },
+    {
+      "id": "developer-api-screen-activity",
+      "sha256": "6db92ce5de1ac25cb7c811b5c829028c7d5ce9c44307f1ee96082c80ac94ee97"
+    },
+    {
+      "id": "developer-api-screen-invalid-date",
+      "sha256": "a949e3fd947b5c766a8fb5a06b33c2ca2ccff14244f725b06e29699da9bf5238"
+    },
+    {
+      "id": "developer-api-screen-page-cursor",
+      "sha256": "03536a658d14c6dcf4dbc866b115a12fc9ea2ec81fc18977025fa3dd9dd9d77e"
+    },
+    {
+      "id": "developer-api-screen-populated",
+      "sha256": "90a2d260bc62a3f1f169aed680202934f1ff348dcb90be65d544492465556e1e"
+    },
+    {
+      "id": "developer-api-transcript-rate-limit",
+      "sha256": "1753251006158ef967859a73ce4e9a3eede09d1cd805e904f4e99be28a1ff01a"
+    },
+    {
+      "id": "developer-api-unknown-key",
+      "sha256": "09bbd6e98e38c69d507e54e4e0d8499d701176af566a79441720c3e7e155e5f3"
+    }
+  ],
+  "python": {
+    "commit": "428ff7a588aaa7ec03f9255dfdb43cd52c6ed636",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/api_key_cache.py": "80a90f76aa7b1a64d76d203d12daf96d89098d7ac9aca305e09f6d2a76de9d91",
+    "backend/database/api_key_metadata.py": "1a0d5193d803773b2824f1b0b5ddb045d5533de62f45f53196ae32943cb5d654",
+    "backend/database/dev_api_key.py": "e86b0b268bd06a76bfa59c1ef1b7dd63f0973e1cc02477f46189b832e2603d6c",
+    "backend/database/mcp_api_key.py": "1bda936fd7483a1f7d45bafb13a94828274bf9b047011270e52f3ad0d2431e25",
+    "backend/routers/developer.py": "9bdf77d8136d0b1f37863d09a86d96cf07f097ea60393f0de1a33b47e32df337",
+    "backend/routers/developer_key.py": "0195d58d5134645ca35aa030f2d13d02a12e0aa210696e16bb6ae357e59b8ca9",
+    "backend/routers/developer_read.py": "e217b347b3337b3273d93998ef8d04409fb6f2d0a3dc26f03f2227aaee380036",
+    "backend/routers/developer_segments.py": "7d464650c34d8181414072123423d2300dda54ff732c6ff1f27e0c3934853e42",
+    "backend/routers/developer_segments_models.py": "fa8ffbe37bb04bf957a77c2eb8770e59d69d47cd8cd543ad6eab7cd9911d56f6",
+    "backend/utils/api_key_families.py": "6bb28753386dbe8352cbb4a21af59b86a0b5b2ccee26e965b25180eeae85dc56",
+    "backend/utils/dev_api_keys.py": "934ec81c567ae9b5263b196ab12879eeba221ccedb2b86fc965523f0fa8be373",
+    "backend/utils/scopes.py": "cb7c6b78e34c5dedc55af7d44818dbc4fd4e27d66b640596d6be10289f17a6b9"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "developer-api"
+}

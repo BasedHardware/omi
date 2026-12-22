@@ -1,6 +1,6 @@
 # Exact native-record WAL custody, phase 1
 
-The [native record WAL custody contract](../../listen_pusher_pipeline.mdx#native-record-wal-custody-handoff-phase-1)
+The [native record WAL custody contract](../record-seal-and-scheduling.md#native-record-wal-custody-handoff-phase-1)
 replaces repeated strict PCM coverage refusals with an exact original-byte
 handoff under the existing owner. Independently decoded Opus files and native
 PCM cannot generally compare byte-for-byte, and phone WALs can include frames

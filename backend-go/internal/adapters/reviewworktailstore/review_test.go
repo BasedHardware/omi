@@ -1,0 +1,156 @@
+package reviewworktailstore
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestReviewAnswers(t *testing.T) {
+	f := live(t)
+	for _, kind := range []string{"agent_proposal", "spelling"} {
+		id := kind + ":q"
+		item := doc{"item_id": id, "kind": kind, "title": "question", "created_at": f.store.clock.Now(), kind: doc{"options": []string{"A"}}}
+		f.seed(t, "review_proposals/"+hash(id), doc{"item": item, "source": doc{"edit_key": "k"}, "status": "pending", "evidence_version": "v1"})
+	}
+	one := f.call(t, "GET /v1/review/items", "", "", 200)
+	two := f.call(t, "GET /v2/review/items", "", "", 200)
+	if len(array(one["items"])) != 1 || len(array(two["items"])) != 2 {
+		t.Fatal(one, two)
+	}
+	f.call(t, "POST /v1/review/items/agent_proposal:q/answer", `{"not_sure":true}`, "", 409)
+	const answer = "POST /v1/review/items/spelling:q/answer"
+	f.call(t, answer, `{"spelling":{"value":"B"}}`, "", 409)
+	for range 2 {
+		d := f.call(t, answer, `{"spelling":{"value":"A"}}`, "", 200)
+		if d["applied"] != true || num(d["remaining_today"]) != 2 {
+			t.Fatal(d)
+		}
+	}
+	f.call(t, answer, `{"not_sure":true}`, "", 409)
+	f.call(t, "POST /v2/review/items/agent_proposal:q/answer", `{"agent_proposal":{"decision":"dismiss"}}`, "", 200)
+	if f.effects.resolved.Load() != 2 {
+		t.Fatal("wrong number of decisions")
+	}
+	task := f.call(t, "POST /v1/candidates", proposal, "review", 200)
+	f.call(t, "GET /v1/review/items", "", "", 200)
+	d := f.call(t, "POST /v1/review/items/task:"+str(task["candidate_id"])+"/answer", `{"task":{"decision":"accept","edited_description":"edited"}}`, "", 200)
+	if num(d["remaining_today"]) != 0 || len(array(f.call(t, "GET /v1/review/items", "", "", 200)["items"])) != 0 {
+		t.Fatal(d)
+	}
+}
+
+func TestOpenLoopRace(t *testing.T) {
+	f := live(t)
+	const route = "POST /v1/review/open-loops/2026-01-02/task-x/answer"
+	f.seed(t, "open_loop_cards/2026-01-02", doc{"data": []any{doc{"id": "task-x", "state": "pending", "loop_id": "x", "question": "Send proposal?"}}})
+	f.seed(t, "open_loops/x", doc{"data": doc{"id": "x", "task_link": "model", "linked_task_title": "Send proposal", "linked_task_id": "t"}})
+	f.call(t, strings.Replace(route, "2026-01-02", "2026-02-29", 1), `{"action":"done"}`, "", 422)
+	codes := make(chan int, 2)
+	for range 2 {
+		go func() { codes <- f.send(t.Context(), f.uid, route, `{"action":"done"}`, "").Code }()
+	}
+	a, b := <-codes, <-codes
+	if min(a, b) != 200 || max(a, b) != 409 || f.effects.completed.Load() != 1 {
+		t.Fatal(a, b)
+	}
+	if f.read(t, "open_loops/x")["status"] != "resolved" {
+		t.Fatal("loop state")
+	}
+}
+
+func TestJournalAndEntities(t *testing.T) {
+	f := live(t)
+	f.seed(t, "people/p", doc{"name": "New"})
+	f.seed(t, "conversations/c", doc{"transcript_segments": []any{doc{"person_id": "p"}}})
+	state := func(name string) doc { return doc{"name": doc{"present": true, "value": name}} }
+	edit := doc{"collection": "people", "document_id": "p", "before": state("Old"), "after": state("New")}
+	f.seed(t, "review_changes/"+hash("ch"), doc{"change": doc{"change_id": "ch", "undone": false}, "created_at": f.store.clock.Now(), "edits": []any{edit}, "edit_key": "k"})
+	const base = "POST /v1/review/changes/ch/"
+	for range 2 {
+		f.call(t, base+"undo", "", "", 200)
+	}
+	if f.read(t, "people/p")["name"] != "Old" {
+		t.Fatal("undo")
+	}
+	f.call(t, base+"redo", "", "", 200)
+	if f.call(t, "GET /v1/entities/person:p/page", "", "", 200)["name"] != "New" {
+		t.Fatal("redo")
+	}
+	f.call(t, "POST /v1/entities/person:p/corrections", `{"text":"  "}`, "", 422)
+	f.call(t, "POST /v1/entities/person:p/corrections", `{"text":"corrected"}`, "", 204)
+	if len(array(f.call(t, "GET /v1/conversations/c/entities", "", "", 200)["entities"])) != 1 || f.effects.corrected.Load() != 1 {
+		t.Fatal("entities")
+	}
+	f.seed(t, "people/p", doc{"name": "Changed"})
+	f.call(t, base+"undo", "", "", 409)
+}
+
+func (f *fixture) attention(t *testing.T, id string) {
+	t.Helper()
+	f.seed(t, "conversations/"+id, doc{"status": "processing", "created_at": f.store.clock.Now()})
+	f.seed(t, attention+"/"+id, doc{"active": true, "retryable": true, "generation": "0:0:", "conversation_id": id, "seen": false, "created_at": f.store.clock.Now()})
+}
+
+func TestPendingAndRetry(t *testing.T) {
+	f := live(t)
+	f.attention(t, "a")
+	job := "job-" + f.uid
+	for _, args := range [][]string{{"ZADD", "pending_sync_jobs:" + f.uid, "1", job, "2", "foreign-" + job}, {"SET", "sync_job:" + job, `{"uid":"` + f.uid + `","status":"queued","created_at":1,"updated_at":2}`}, {"SET", "sync_job:foreign-" + job, `{"uid":"other","status":"queued"}`}} {
+		if _, err := f.store.cache.Do(t.Context(), args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := f.call(t, "GET /v1/pending-work", "", "", 200)
+	if num(d["attention_unseen_count"]) != 1 || len(array(d["items"])) != 2 {
+		t.Fatal(d)
+	}
+	const retry = "POST /v1/attention-items/a/retry"
+	for range 2 {
+		if f.call(t, retry, "", "key", 200)["state"] != "succeeded" {
+			t.Fatal("unexpected state")
+		}
+	}
+	f.attention(t, "b")
+	f.attention(t, "stale")
+	f.seed(t, "conversations/stale", doc{"finalization_revision": 1})
+	if f.call(t, "POST /v1/attention-items/stale/retry", "", "", 409)["state"] != "not_retryable" {
+		t.Fatal("stale generation")
+	}
+	for range 2 {
+		result := f.call(t, "POST /v1/attention-items/retry-all", `{"idempotency_key":"batch"}`, "", 200)
+		if len(array(result["operations"])) != 1 {
+			t.Fatal(result)
+		}
+	}
+	if f.effects.retried.Load() != 2 {
+		t.Fatal("reprocessed replay")
+	}
+}
+
+func TestLeaseTakeover(t *testing.T) {
+	f := live(t)
+	f.attention(t, "a")
+	id := hash("a:0:0:")
+	path := "conversations/a/processing_retry_claims/" + id
+	f.seed(t, path, doc{"attempt": 1, "state": "in_progress", "operation_id": id + ":1", "lease_expires_at": f.store.clock.Now().Add(-time.Minute)})
+	d := f.call(t, "POST /v1/attention-items/a/retry", "", "new", 200)
+	if d["operation_id"] != id+":2" || f.read(t, path+"/attempts/"+id+":1")["state"] != "failed" {
+		t.Fatal(d)
+	}
+}
+
+func TestCacheOutageAfterCommit(t *testing.T) {
+	f := live(t)
+	failures := 0
+	f.store.CacheFailure = func() { failures++ }
+	if err := f.store.cache.Close(); err != nil {
+		t.Fatal(err)
+	}
+	task := f.call(t, "POST /v1/candidates", proposal, "review", 200)
+	f.call(t, "GET /v1/review/items", "", "", 200)
+	d := f.call(t, "POST /v1/review/items/task:"+str(task["candidate_id"])+"/answer", `{"task":{"decision":"accept"}}`, "", 200)
+	if failures != 4 || d["applied"] != true {
+		t.Fatal(failures, d)
+	}
+}

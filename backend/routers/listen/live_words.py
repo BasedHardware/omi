@@ -18,7 +18,7 @@ that sends nothing while it is quiet would otherwise make the phone reconnect af
 production counts new connections per signed-in user on the listen service (20 in 5 minutes, shared
 with the capture connection).
 
-Limits: one connection per account and app install (a new one replaces the old), the connection
+Limits: up to three app installs per account. Reconnecting replaces that install after cleanup. A connection
 closes when no audio arrives for ``IDLE_SECONDS``, and audio held while Soniox is dialled is bounded.
 
 Off, the endpoint refuses every connection.
@@ -33,6 +33,7 @@ leaves it on the incumbent through a stage instead of failing the listener prefl
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -45,6 +46,7 @@ from fastapi.websockets import WebSocket, WebSocketDisconnect
 from prometheus_client import Counter
 
 from config import reliability_experiments
+from database.redis_db import get_async_redis_client
 from utils.async_tasks import create_named_task
 from utils.stt.live_failure import live_stt_socket_is_dead
 from utils.stt.provider_stream_end import begin_stream_close
@@ -77,6 +79,46 @@ PROVIDER_IDLE_SECONDS = 20.0
 # this long without audio is closed here, so a phone that vanished cannot hold a place on the server.
 IDLE_SECONDS = 600.0
 RECEIVE_POLL_SECONDS = 1.0
+MAX_ACCOUNT_SESSIONS = 3
+SLOT_HANDOFF_SECONDS = 8
+# An abandoned slot must expire within one reconnect, leaving time for the next poll.
+SLOT_TTL_SECONDS = SLOT_HANDOFF_SECONDS - 1
+SLOT_RENEW_SECONDS = 2
+SLOT_CLOSE_MARGIN_SECONDS = 3  # Allow the two-second provider abort to finish before expiry.
+# Each active slot has a companion reservation. A reconnect reserves its own
+# install's slot and waits for provider cleanup before claiming it.
+_SLOT_ADMIT = """
+local slots = #KEYS / 2
+local function claim(i)
+    redis.call('SET', KEYS[i], ARGV[2], 'EX', ARGV[3])
+    return i
+end
+local free = 0
+for i = 1, slots do
+    local owner = redis.call('GET', KEYS[i])
+    local pending = redis.call('GET', KEYS[i + slots])
+    if pending and string.sub(pending, 1, #ARGV[1]) == ARGV[1] then
+        if pending ~= ARGV[2] then return 0 end
+        if owner then return -i end
+        redis.call('DEL', KEYS[i + slots])
+        return claim(i)
+    end
+    if owner and string.sub(owner, 1, #ARGV[1]) == ARGV[1] then
+        if pending then return 0 end
+        redis.call('SET', KEYS[i + slots], ARGV[2], 'EX', ARGV[4])
+        return -i
+    end
+    if not owner and not pending and free == 0 then free = i end
+end
+if free == 0 then return 0 end
+return claim(free)
+"""
+_SLOT_UPDATE = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+if ARGV[2] == '0' then return redis.call('DEL', KEYS[1]) end
+if redis.call('EXISTS', KEYS[2]) == 1 then return -1 end
+return redis.call('EXPIRE', KEYS[1], ARGV[2])
+"""
 # A stream that was asked to finish is given this long to deliver its last words before it is cut.
 RETIRE_GRACE_SECONDS = 3.0
 # Dials are spaced at least this far apart, and this many in a row without a word end the connection.
@@ -116,8 +158,7 @@ OMI_LISTEN_LIVE_WORDS_AUDIO_SECONDS_TOTAL = Counter(
     'Seconds of audio received on display-only live-words connections',
 )
 
-# (uid, app install) -> the one open session. Process-local: a second listen pod cannot see it, and
-# the idle close bounds a connection this map could not replace.
+# Wake a local incumbent immediately. Redis reservations also reach incumbents on other replicas.
 _sessions: dict[tuple[str, str], 'LiveWordsSession'] = {}
 
 
@@ -203,7 +244,7 @@ class LiveWordsSession:
         self.joiner = LineJoiner()
         self.pending: deque[bytes] = deque()
         self.pending_bytes = 0
-        # Streams that were asked to finish, with the time they were: cut after RETIRE_GRACE_SECONDS.
+        # Streams that were asked to finish, with their close deadline.
         self.retired: list[tuple[Any, float]] = []
         self.failures = 0
         self.next_dial_at = 0.0
@@ -226,15 +267,12 @@ class LiveWordsSession:
 
     async def run(self) -> None:
         key = (self.uid, self.device)
-        previous = _sessions.get(key)
         _sessions[key] = self
-        if previous is not None:
-            previous.stop('replaced')
-        if self.codec == 'opus':
-            self.decoder = _opus_decoder()
-        self._dial()  # At once: the lead-in the phone sends first should not wait for a dial.
-        logger.info('event=live_words action=connect uid=%s codec=%s', self.uid, self.codec)
         try:
+            if self.codec == 'opus':
+                self.decoder = _opus_decoder()
+            self._dial()  # The phone's lead-in is buffered during the dial.
+            logger.info('event=live_words action=connect uid=%s codec=%s', self.uid, self.codec)
             await self._receive()
         finally:
             if _sessions.get(key) is self:
@@ -253,6 +291,8 @@ class LiveWordsSession:
                 # Quiet: give the provider stream back and keep the phone's connection.
                 self._retire_provider('provider_idle')
             await self._cut_retired(now)
+            if self.pending:
+                self._dial()
             if self.stop_reason is not None:
                 break
             try:
@@ -273,7 +313,7 @@ class LiveWordsSession:
                 if len(data) > MAX_FRAME_BYTES:
                     self.stop('bad_frame')
                     break
-                self._audio(data)
+                await self._audio(data)
             if self.frames and time.monotonic() - self.last_ack_at >= ACK_SECONDS:
                 self.last_ack_at = time.monotonic()
                 await self._send({'type': 'ack', 'frames': self.frames, 'audio_ms': self.samples * 1000 // SAMPLE_RATE})
@@ -317,7 +357,7 @@ class LiveWordsSession:
 
     def _dial(self) -> None:
         """Start a dial unless one is running, a stream is open, or the last dial was a moment ago."""
-        if self.stop_reason is not None or self.socket is not None:
+        if self.stop_reason is not None or self.socket is not None or self.retired:
             return
         if self.opening is not None and not self.opening.done():
             return
@@ -351,7 +391,7 @@ class LiveWordsSession:
             self.provider_streams += 1
             OMI_LISTEN_LIVE_WORDS_TOTAL.labels(outcome='opened').inc()
             logger.info('event=live_words action=open uid=%s stream=%d', self.uid, self.provider_streams)
-            self._drain_pending()
+            await self._drain_pending()
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -381,14 +421,15 @@ class LiveWordsSession:
             pass  # An optional stream; it is cut below either way.
         finally:
             release_live_stt_socket(socket)
-        self.retired.append((socket, time.monotonic()))
+        grace = RETIRE_GRACE_SECONDS if outcome == 'provider_idle' else 0
+        self.retired.append((socket, time.monotonic() + grace))
 
     async def _cut_retired(self, now: float | None) -> None:
         """Close retired streams for good once they had their grace; all of them when [now] is None."""
         keep: list[tuple[Any, float]] = []
-        for socket, retired_at in self.retired:
-            if now is not None and now - retired_at < RETIRE_GRACE_SECONDS:
-                keep.append((socket, retired_at))
+        for socket, close_at in self.retired:
+            if now is not None and now < close_at:
+                keep.append((socket, close_at))
             else:
                 await abort_replay_socket(socket, timeout=2)
         self.retired = keep
@@ -403,14 +444,37 @@ class LiveWordsSession:
         if self.failures >= MAX_PROVIDER_FAILURES:
             self.stop(reason)
 
-    def _drain_pending(self) -> bool:
+    async def _drain_pending(self) -> bool:
         while self.pending:
             held = self.pending.popleft()
             self.pending_bytes -= len(held)
-            if self.socket.send(held) is False:
+            if not await self._deliver(held):
                 self._provider_lost()
                 return False
         return True
+
+    async def _deliver(self, pcm: bytes) -> bool:
+        """Send one chunk. An idle-closed stream only holds it: wait for the reopen before calling it sent."""
+        socket = self.socket
+        accepted = socket.send(pcm) is not False
+        if accepted and getattr(socket, 'idle_close_enabled', False) is True:
+            try:
+                accepted = await socket.complete_send()
+            except Exception:
+                accepted = False
+            accepted = accepted and not live_stt_socket_is_dead(socket)
+            if accepted:
+                socket.commit_send()
+        if not accepted:
+            # Audio the stream held but never delivered goes back first in line for the next stream,
+            # before the caller retires (finishes) this one.
+            take = getattr(socket, 'take_unsent_audio', None)
+            unsent = take() if callable(take) else b''
+            if isinstance(unsent, (bytes, bytearray)) and unsent:
+                unsent_bytes = bytes(unsent)
+                self.pending.appendleft(unsent_bytes)
+                self.pending_bytes += len(unsent_bytes)
+        return accepted
 
     # --- the End -------------------------------------------------------------------------------
 
@@ -433,7 +497,7 @@ class LiveWordsSession:
 
     # --- audio ---------------------------------------------------------------------------------
 
-    def _audio(self, data: bytes) -> None:
+    async def _audio(self, data: bytes) -> None:
         if self.codec == 'opus':
             try:
                 pcm = self.decoder.decode(bytes(data), frame_size=OPUS_DECODE_CAPACITY)
@@ -447,16 +511,17 @@ class LiveWordsSession:
         self.frames += 1
         self.samples += len(pcm) // 2
         self.last_audio_at = time.monotonic()
-        if self.socket is None:
-            self.pending.append(pcm)
-            self.pending_bytes += len(pcm)
-            limit = int(DIAL_BUFFER_SECONDS * SAMPLE_RATE) * 2
-            while self.pending_bytes > limit and len(self.pending) > 1:
-                self.pending_bytes -= len(self.pending.popleft())  # Display audio only; the line clock moves on.
-            self._dial()  # After silence, or after a lost stream: the audio itself asks for a new one.
+        # A stream lost while draining held audio leaves this frame for the next stream too.
+        if self.socket is not None and await self._drain_pending() and self.socket is not None:
+            if not await self._deliver(pcm):
+                self._provider_lost()
             return
-        if self._drain_pending() and self.socket is not None and self.socket.send(pcm) is False:
-            self._provider_lost()
+        self.pending.append(pcm)
+        self.pending_bytes += len(pcm)
+        limit = int(DIAL_BUFFER_SECONDS * SAMPLE_RATE) * 2
+        while self.pending_bytes > limit and len(self.pending) > 1:
+            self.pending_bytes -= len(self.pending.popleft())  # Display audio only; the line clock moves on.
+        self._dial()  # After silence, or after a lost stream: the audio itself asks for a new one.
 
     # --- lines to the phone --------------------------------------------------------------------
 
@@ -495,6 +560,36 @@ def device_key(websocket: WebSocket) -> str:
     return f'{platform}_{install}'
 
 
+async def _watch_account_slot(
+    redis: Any, key: str, pending: str, token: str, deadline: asyncio.Timeout, session: LiveWordsSession
+) -> None:
+    loop = asyncio.get_running_loop()
+    while True:
+        await asyncio.sleep(SLOT_RENEW_SECONDS)
+        started = loop.time()
+        try:
+            async with asyncio.timeout(3):
+                result = await redis.eval(_SLOT_UPDATE, 2, key, pending, token, SLOT_TTL_SECONDS)
+        except Exception as error:
+            logger.warning('live words slot check failed type=%s', type(error).__name__)
+            return  # The existing deadline closes the stream before the slot expires.
+        if result == -1:
+            session.stop('replaced')
+            return
+        if result == 0:
+            deadline.reschedule(loop.time())
+            return
+        deadline.reschedule(started + SLOT_TTL_SECONDS - SLOT_CLOSE_MARGIN_SECONDS)
+
+
+async def _release_account_slot(redis: Any, key: str, token: str) -> None:
+    try:
+        async with asyncio.timeout(3):
+            await redis.eval(_SLOT_UPDATE, 1, key, token, 0)
+    except Exception as error:
+        logger.warning('live words slot release failed type=%s', type(error).__name__)
+
+
 async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sample_rate: int, codec: str) -> None:
     """The accepted-socket body of ``/v4/live-words``. Refuses before accepting when it cannot serve."""
     await reliability_experiments.warm(uid)
@@ -502,9 +597,67 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
         raise WebSocketException(code=1008, reason='Live words are off')
     if codec not in CODECS or sample_rate != SAMPLE_RATE or (codec == 'opus' and opuslib is None):
         raise WebSocketException(code=1008, reason='Unsupported audio format')
+    device = device_key(websocket)
+    device_prefix = hashlib.sha256(device.encode()).hexdigest() + ':'
+    token = device_prefix + uuid.uuid4().hex
+    keys = [f'live_words:account_slot:{{{uid}}}:{i}' for i in range(MAX_ACCOUNT_SESSIONS)]
+    pending_keys = [f'{key}:next' for key in keys]
+    loop = asyncio.get_running_loop()
+    redis: Any = None
+    reservation = None
     try:
-        await websocket.accept()
-    except RuntimeError as error:
-        logger.error('live words accept failed uid=%s error_type=%s', uid, type(error).__name__)
-        return
-    await LiveWordsSession(websocket, uid, device_key(websocket), codec, language).run()
+        async with asyncio.timeout(SLOT_HANDOFF_SECONDS):
+            redis = await get_async_redis_client()
+            while True:
+                started = loop.time()
+                async with asyncio.timeout(3):
+                    slot = await redis.eval(
+                        _SLOT_ADMIT,
+                        len(keys) + len(pending_keys),
+                        *keys,
+                        *pending_keys,
+                        device_prefix,
+                        token,
+                        SLOT_TTL_SECONDS,
+                        SLOT_HANDOFF_SECONDS + 1,
+                    )
+                if slot == 0:
+                    raise WebSocketException(code=1008, reason='Session limit')
+                if slot > 0:
+                    key, pending = keys[slot - 1], pending_keys[slot - 1]
+                    reservation = None  # The admission script already consumed it.
+                    break
+                reservation = pending_keys[-slot - 1]
+                previous = _sessions.get((uid, device))
+                if previous is not None:
+                    previous.stop('replaced')
+                await asyncio.sleep(0.1)
+    except WebSocketException:
+        raise
+    except Exception as error:
+        logger.warning('live words slot admission failed type=%s', type(error).__name__)
+        raise WebSocketException(code=1013, reason='Live words unavailable') from error
+    finally:
+        if reservation is not None:
+            await _release_account_slot(redis, reservation, token)
+
+    try:
+        async with asyncio.timeout_at(started + SLOT_TTL_SECONDS - SLOT_CLOSE_MARGIN_SECONDS) as deadline:
+            try:
+                await websocket.accept()
+            except RuntimeError as error:
+                logger.error('live words accept failed uid=%s error_type=%s', uid, type(error).__name__)
+                return
+            session = LiveWordsSession(websocket, uid, device, codec, language)
+            watcher = create_named_task(
+                _watch_account_slot(redis, key, pending, token, deadline, session), name='live_words_slot_watch'
+            )
+            try:
+                await session.run()
+            finally:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+    except TimeoutError:
+        logger.info('event=live_words action=slot_expired uid=%s', uid)
+    finally:
+        await _release_account_slot(redis, key, token)

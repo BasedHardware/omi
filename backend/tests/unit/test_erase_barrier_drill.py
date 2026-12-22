@@ -224,7 +224,7 @@ def test_billing_evidence_never_carries_the_value(monkeypatch):
     monkeypatch.setattr(drill.stripe_utils, 'stripe', SimpleNamespace(api_key='sk_test'))
     monkeypatch.setattr(drill.users_db, 'get_stripe_customer_id', lambda uid: 'cus_present')
     monkeypatch.setattr(drill.users_db, 'get_existing_user_subscription', lambda uid: None)
-    monkeypatch.setattr(drill.stripe_utils, 'find_billable_app_subscription_ids', lambda uid: ['sub_1'])
+    monkeypatch.setattr(drill.stripe_utils, 'find_billable_subscription_ids', lambda uid: ['sub_1'])
     monkeypatch.setattr(
         drill.users_db,
         'get_paypal_payment_details',
@@ -236,14 +236,14 @@ def test_billing_evidence_never_carries_the_value(monkeypatch):
     assert 'secret@example.com' not in blob
     assert 'paypal.example' not in blob
     assert checks['paypal']['detail'] == 'present'
-    assert checks['app_subscriptions']['detail'] == '1 present'
+    assert checks['billable_subscriptions']['detail'] == '1 present'
 
 
 def test_missing_stripe_credentials_fail_closed(monkeypatch):
     monkeypatch.setattr(drill.stripe_utils, 'stripe', SimpleNamespace(api_key=''))
     monkeypatch.setattr(drill.users_db, 'get_stripe_customer_id', lambda uid: None)
     monkeypatch.setattr(drill.users_db, 'get_existing_user_subscription', lambda uid: None)
-    monkeypatch.setattr(drill.stripe_utils, 'find_billable_app_subscription_ids', lambda uid: [])
+    monkeypatch.setattr(drill.stripe_utils, 'find_billable_subscription_ids', lambda uid: [])
     monkeypatch.setattr(drill.users_db, 'get_paypal_payment_details', lambda uid: None)
     monkeypatch.setattr(drill.play_publisher, 'recoverable_play_purchase', lambda uid: None)
     checks = drill._billing_checks('erase-drill-a')

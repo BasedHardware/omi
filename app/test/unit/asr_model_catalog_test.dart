@@ -3,10 +3,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/on_device/asr_model_catalog.dart';
 
 void main() {
-  const big = AsrDevice(arm64: true, ramMiB: 7600);
-  const small = AsrDevice(arm64: true, ramMiB: 3700);
+  const big = AsrDevice(androidSdk: 36, arm64: true, ramMiB: 7600);
+  const small = AsrDevice(androidSdk: 36, arm64: true, ramMiB: 3700);
   AsrChoice choose(String language, {String picked = asrModelAuto, AsrDevice device = big}) =>
       chooseAsrModel(language: normalizeAsrLanguage(language), picked: picked, device: device);
+
+  test('Android 17 and unknown SDK cannot select Sherpa, including an explicit model pick', () {
+    for (final sdk in [37, null]) {
+      final device = AsrDevice(androidSdk: sdk, arm64: true, ramMiB: 7600);
+      expect(pickableAsrModels(device), isEmpty);
+      for (final pick in [asrModelAuto, ...AsrModelId.values.map((id) => id.name)]) {
+        expect(choose('en', device: device, picked: pick).spec, isNull);
+      }
+    }
+  });
 
   group('automatic choice by transcription language', () {
     test('the 25 Parakeet v3 languages use Parakeet', () {
@@ -62,19 +72,20 @@ void main() {
     });
 
     test('unknown memory is treated as small', () {
-      expect(choose('en', device: const AsrDevice(arm64: true, ramMiB: null)).spec!.id, AsrModelId.whisperBase);
+      expect(choose('en', device: const AsrDevice(androidSdk: 36, arm64: true, ramMiB: null)).spec!.id,
+          AsrModelId.whisperBase);
     });
 
     test('threshold sits between 4 GB and 6 GB phones', () {
-      expect(const AsrDevice(arm64: true, ramMiB: 3900).runsLargeModels, isFalse);
-      expect(const AsrDevice(arm64: true, ramMiB: 5300).runsLargeModels, isTrue);
+      expect(const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 3900).runsLargeModels, isFalse);
+      expect(const AsrDevice(androidSdk: 36, arm64: true, ramMiB: 5300).runsLargeModels, isTrue);
     });
 
     test('non-arm64 has no model', () {
-      final choice = choose('en', device: const AsrDevice(arm64: false, ramMiB: 8000));
+      final choice = choose('en', device: const AsrDevice(androidSdk: 36, arm64: false, ramMiB: 8000));
       expect(choice.spec, isNull);
-      expect(choice.reason, AsrChoiceReason.unsupportedAbi);
-      expect(pickableAsrModels(const AsrDevice(arm64: false, ramMiB: 8000)), isEmpty);
+      expect(choice.reason, AsrChoiceReason.unsupportedDevice);
+      expect(pickableAsrModels(const AsrDevice(androidSdk: 36, arm64: false, ramMiB: 8000)), isEmpty);
     });
   });
 

@@ -8,8 +8,7 @@ from fastapi.responses import JSONResponse
 from google.cloud.firestore_v1 import Client, DocumentReference, Transaction
 
 from config.reliability_experiments import enabled as experiment
-from utils.batch_pipeline.intake import privacy_blocked_response
-from utils.sync.admission_responses import sync_finalization_retrying
+from utils.sync.admission_responses import privacy_blocked_response, sync_finalization_retrying
 from utils.sync.poll_limit import with_custody_hold_poll_hint
 from utils.sync.stage import collection_name
 

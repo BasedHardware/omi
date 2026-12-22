@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -50,6 +51,25 @@ void main() {
     expect(await other.getAllWals(), isEmpty);
     expect(other.testForeignWals.single.ownerUid, 'owner');
     expect(await File('${dir.path}/$name').exists(), isTrue);
+  });
+
+  test('a row naming the file by an old container path keeps it from the next account (R12 #5)', () async {
+    await audio(name);
+    SharedPreferencesUtil().uid = 'other';
+    final ledger = await custodyLedger();
+    final old = Wal(
+        timerStart: 1720000000,
+        codec: BleAudioCodec.opus,
+        seconds: 1,
+        storage: WalStorage.disk,
+        status: WalStatus.synced,
+        filePath: '/old/Documents/$name',
+        ownerUid: 'owner');
+    ledger.testForeignWals.add(old);
+    await NativeRecordingIntake(ledger).scan();
+    expect(await ledger.getAllWals(), isEmpty, reason: 'no fresh uploadable row for the next account');
+    expect(ledger.nativeWalForFileName(name), same(old));
+    expect(old.ownerUid, 'owner');
   });
 
   test('a new native recording with an accepted legacy job counts as fresh pending work', () async {

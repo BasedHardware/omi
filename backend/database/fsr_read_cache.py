@@ -6,6 +6,7 @@ entitlement or usage race. TTL caps bound staleness even when both invalidations
 """
 
 import copy
+import hashlib
 import json
 import inspect
 import logging
@@ -20,7 +21,10 @@ from datetime import datetime
 from functools import lru_cache, wraps
 from typing import Any
 
+import redis
+
 from config.firestore_read_levers import lever_enabled
+from config.subscription_promo import PROMO_FIELD
 from database import redis_db
 from database.firestore_cache_metrics import record_request
 from database.fsr_cache_telemetry import record_fallback
@@ -114,7 +118,23 @@ def memo(uid, key, fetch):
         return copy.deepcopy(holder.values[scoped_key])
 
 
+# Only during an allowance lookup. Never put grants in Redis or on the subscription wire.
+_funding_snapshot: ContextVar[tuple[str, list[Any]] | None] = ContextVar('funding_snapshot', default=None)
+
+
+@contextmanager
+def observe_funding_snapshot(uid):
+    snapshots = []
+    token = _funding_snapshot.set((uid, snapshots))
+    try:
+        yield snapshots
+    finally:
+        _funding_snapshot.reset(token)
+
+
 def user_snapshot(uid, client, fields=None):
+    observation = _funding_snapshot.get()
+    observe = observation is not None and observation[0] == uid and fields is None
     # Only opted-in requests use a shared entitlement projection so subscription,
     # BYOK and the Stripe customer id share one user-document read without
     # retaining unrelated fields.
@@ -126,17 +146,20 @@ def user_snapshot(uid, client, fields=None):
             key = (uid, ('user_snapshot', plane_id(client)))
             if key not in holder.values:
                 _event('request_read_dedupe', 'snapshot_miss')
-                from config.referral_campaign import GRANT_FIELD, campaign_enabled
-
-                projection = ['subscription', 'byok', 'stripe_customer_id', 'stripe_renewal_state']
-                if campaign_enabled():
-                    projection.append(GRANT_FIELD)
+                projection = ['subscription', 'byok', 'stripe_customer_id', 'stripe_renewal_state', PROMO_FIELD]
+                if observe:
+                    projection.extend(['cloud_admission_grace', 'support_transcription_credit'])
                 holder.values[key] = client.collection('users').document(uid).get(projection)
+                if observe and observation is not None:
+                    observation[1].append(holder.values[key])
             else:
                 _event('request_read_dedupe', 'snapshot_hit')
             return holder.values[key]
     ref = client.collection('users').document(uid)
-    return ref.get(fields) if fields is not None else ref.get()
+    snapshot = ref.get(fields) if fields is not None else ref.get()
+    if observe and observation is not None:
+        observation[1].append(snapshot)
+    return snapshot
 
 
 def plane_id(client):
@@ -224,11 +247,22 @@ def _root(family, uid):
     return 'fsr:s4:v2:' + json.dumps([family, uid], separators=(',', ':'))
 
 
+# Returns {} while a writer is active, else {generation, data or '', Redis now in ms or ''}.
+# A hit (data present) costs SCARD + GET + GET: the generation already exists, so no SET, and only a
+# miss publishes, so no TIME. A miss creates the generation if absent and anchors the publication
+# deadline to Redis time before the durable read.
 _READ = """
 if redis.call('SCARD', KEYS[2]) > 0 then return {} end
-redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2])
+local generation = redis.call('GET', KEYS[1])
+if generation then
+    local raw = redis.call('GET', KEYS[3])
+    if raw then return {generation, raw, ''} end
+else
+    generation = ARGV[1]
+    redis.call('SET', KEYS[1], generation, 'NX', 'EX', ARGV[2])
+end
 local now = redis.call('TIME')
-return {redis.call('GET', KEYS[1]), redis.call('GET', KEYS[3]) or '', now[1] * 1000 + math.floor(now[2] / 1000)}
+return {generation, '', now[1] * 1000 + math.floor(now[2] / 1000)}
 """
 _PUBLISH = """
 if redis.call('SCARD', KEYS[2]) == 0 and redis.call('GET', KEYS[1]) == ARGV[1] then
@@ -250,6 +284,24 @@ redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
 redis.call('SREM', KEYS[2], ARGV[1])
 return 1
 """
+
+
+# `_READ` runs ~5,200/s in prod (2026-12-10); sending each script by SHA keeps its source off the wire.
+_SHAS = {script: hashlib.sha1(script.encode('utf-8')).hexdigest() for script in (_READ, _PUBLISH, _BEGIN, _END)}
+
+
+def _eval(script, numkeys, *args):
+    client = _redis()
+    try:
+        return client.evalsha(_SHAS[script], numkeys, *args)
+    except redis.exceptions.NoScriptError:  # type: ignore[attr-defined]
+        # First use on this server, or after a restart or failover: EVAL runs it and caches it there.
+        return client.eval(script, numkeys, *args)
+
+
+def _redis_now_ms():
+    seconds, micros = _redis().time()
+    return int(seconds) * 1000 + int(micros) // 1000
 
 
 def _decode(value):
@@ -290,7 +342,7 @@ def cached_read(
     root = _root(family, uid)
     keys = (root + ':generation', root + ':writers', root + ':data:' + variant)
     try:
-        state = _redis().eval(_READ, 3, *keys, uuid.uuid4().hex, _generation_ttl(family))
+        state = _eval(_READ, 3, *keys, uuid.uuid4().hex, _generation_ttl(family))
         generation, raw, observed_ms = map(_decode, state) if state else (None, None, None)
         if generation is not None and raw:
             envelope = json.loads(raw, object_hook=_json_hook)
@@ -315,11 +367,19 @@ def cached_read(
         _event(family, 'writer_fenced')
         return fetch()
     _event(family, 'miss')
+    if not observed_ms:
+        # `_READ` skips TIME when it returns cached data; that data was rejected above (older
+        # generation, or failed validation), so anchor this miss's deadline before the durable read.
+        try:
+            observed_ms = _redis_now_ms()
+        except Exception:
+            _failure(family, 'read')
+            observed_ms = None
     started = time.monotonic()
     value = fetch()
     # A slow durable read must not extend the accepted age from observation.
     remaining_ms = int((seconds - (time.monotonic() - started)) * 1000)
-    if remaining_ms > 0 and cacheable(value):
+    if remaining_ms > 0 and observed_ms and cacheable(value):
         try:
             envelope = {'generation': generation, 'payload': value}
             if metadata:
@@ -327,8 +387,8 @@ def cached_read(
             encoded = json.dumps(envelope, default=_json_default)
             # Redis time anchors expiry before the durable read: neither client clock
             # skew nor delayed serialization/network publication can extend the bound.
-            deadline_ms = int(observed_ms or 0) + int(seconds * 1000)
-            result = _redis().eval(_PUBLISH, 3, *keys, generation, encoded, deadline_ms)
+            deadline_ms = int(observed_ms) + int(seconds * 1000)
+            result = _eval(_PUBLISH, 3, *keys, generation, encoded, deadline_ms)
             _event(family, 'publish' if result else 'publish_fenced')
         except Exception:
             _failure(family, 'publish')
@@ -347,7 +407,7 @@ def writing(family, uid):
     token = uuid.uuid4().hex
     begun = False
     try:
-        _redis().eval(_BEGIN, 2, root + ':generation', root + ':writers', token, _generation_ttl(family))
+        _eval(_BEGIN, 2, root + ':generation', root + ':writers', token, _generation_ttl(family))
         begun = True
     except Exception:
         _failure(family, 'invalidate')
@@ -357,9 +417,7 @@ def writing(family, uid):
         _forget(uid)
         try:
             # Even when begin failed, advance the generation after the write.
-            _redis().eval(
-                _END, 2, root + ':generation', root + ':writers', token, uuid.uuid4().hex, _generation_ttl(family)
-            )
+            _eval(_END, 2, root + ':generation', root + ':writers', token, uuid.uuid4().hex, _generation_ttl(family))
             _event(family, 'invalidate')
         except Exception:
             _failure(family, 'invalidate')

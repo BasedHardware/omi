@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The cancel flow offer is behind cancel-flow-offer, which has no rule and enrolls nobody. The cancel screen is unchanged until the flag is turned on."
+}

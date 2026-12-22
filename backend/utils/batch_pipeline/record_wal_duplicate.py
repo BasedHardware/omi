@@ -97,6 +97,24 @@ def _qualify(matches, wal, claim, data, source_counts):
     return identity([root, epoch, first, len(wal), versions])
 
 
+def rollover_qualifier(claims, runs, covered, versions, budget):
+    """Validate the packet diff's own anchors against the same generation-pinned inventory."""
+    sessions = tuple((obj.metadata or {}).get('capture_session_id') for obj, _, _ in versions)
+    data = Inventory(runs, covered, versions, sessions)
+    counts = Counter()
+    for run in runs:
+        for i, packet in enumerate(run):
+            if i % 128 == 0:
+                budget.timeout(2)
+            if packet.source is not None:
+                counts[packet.source] += 1
+
+    def qualify(name, wal, matches):
+        return _qualify(matches, wal, claims[name], data, counts) is not None
+
+    return qualify
+
+
 def _oracle(wal, claim, data, full_positions, source_counts, budget):
     # Independent of anchored indexing: enumerate exact contiguous packet
     # sequences from every possible occurrence of the first packet.
@@ -295,6 +313,9 @@ async def evaluate(
             if not complete or disagree or any(value is None for value in placements):
                 return None
             if positioned and current != 'settle':
+                from utils.batch_pipeline import pendant_journal_shadow
+
+                pendant_journal_shadow.legacy('upload', sum(entry['size'] for entry in entries), 'matched_positions')
                 return None
             await run_blocking(storage_executor, _recheck, data, budget)
             if (position_mode(uid) if positioned else select(uid, content_id)[0]) != current:
@@ -313,6 +334,13 @@ async def evaluate(
             )
             if settled is None:
                 return None
+            from utils.batch_pipeline import pendant_journal_shadow
+
+            pendant_journal_shadow.legacy(
+                'upload',
+                sum(entry['size'] for entry in entries),
+                'verified_replay' if settled.prior else 'verified_overlap',
+            )
             if settled.prior:
                 outcome = 'replay'
             else:

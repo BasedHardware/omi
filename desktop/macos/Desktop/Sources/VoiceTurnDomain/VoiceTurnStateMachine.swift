@@ -2201,8 +2201,11 @@ struct VoiceTurnReducer {
       return turn.phase == .awaitingResponse
     case .pendingTools, .screenEvidenceProtocol:
       return turn.phase == .awaitingTools
-    case .deferredCommit, .bargeInReplacement:
+    case .deferredCommit:
       return turn.phase == .awaitingResponse && turn.hubCommitPending
+    case .bargeInReplacement:
+      return (turn.phase == .awaitingResponse && turn.hubCommitPending)
+        || replacementOwnsCapturedInput(turn)
     case .playbackDrain:
       if case .playing = turn.phase { return true }
       return false
@@ -2216,6 +2219,16 @@ struct VoiceTurnReducer {
     case .hintVisibility:
       return true
     }
+  }
+
+  /// A replacement started while the user still holds (or has just released)
+  /// PTT owns the captured input until it is ready or its bounded window
+  /// expires. `.hubWarm` defers to it during recording, so its deadline must
+  /// stay admissible here; otherwise the fence is dropped as stale and a later
+  /// release waits on a replacement that never arrives.
+  private func replacementOwnsCapturedInput(_ turn: VoiceTurn) -> Bool {
+    guard case .replacing = turn.providerConnection else { return false }
+    return turn.phase.isRecording || turn.phase == .finalizing
   }
 
   /// A physical PTT release remains `.finalizing` until the reducer has

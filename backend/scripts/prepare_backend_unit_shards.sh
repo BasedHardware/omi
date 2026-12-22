@@ -61,16 +61,15 @@ case "$mode" in
 
     shard_count="$max_shards"
     history_required=false
-    if [[ "${FULL_CI:-false}" != true ]]; then
-      selected_tests="$selection_dir/selected-tests.txt"
-      reason_file="$selection_dir/selection-reason.txt"
-      BACKEND_UNIT_GRAPH_SELECTION="${BACKEND_UNIT_GRAPH_SELECTION:-}" \
-        python3 backend/scripts/select_backend_unit_tests.py \
-          --changed-files "$changed_files" \
-          --output "$selected_tests" \
-          --reason-output "$reason_file"
-      echo "Changed-path test selection: $(wc -l < "$selected_tests" | tr -d ' ') files ($(cat "$reason_file"))."
-      if python3 - "$selected_tests" <<'PY'
+    selected_tests="$selection_dir/selected-tests.txt"
+    reason_file="$selection_dir/selection-reason.txt"
+    BACKEND_UNIT_GRAPH_SELECTION="${BACKEND_UNIT_GRAPH_SELECTION:-}" \
+      python3 backend/scripts/select_backend_unit_tests.py \
+        --changed-files "$changed_files" \
+        --output "$selected_tests" \
+        --reason-output "$reason_file"
+    echo "Changed-path test selection: $(wc -l < "$selected_tests" | tr -d ' ') files ($(cat "$reason_file"))."
+    if python3 - "$selected_tests" <<'PY'
 from pathlib import Path
 import sys
 
@@ -84,43 +83,39 @@ for relative in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         raise SystemExit(0)
 raise SystemExit(1)
 PY
-      then
-        history_required=true
-      fi
-
-      will_typecheck=false
-      if bash backend/scripts/needs-typecheck.sh "$changed_files"; then
-        will_typecheck=true
-      fi
-      plan="$(python3 backend/scripts/backend_unit_sharding.py \
-        --selection "$selected_tests" \
-        --weights backend/scripts/backend_unit_shard_weights.tsv \
-        --will-typecheck "$will_typecheck" \
-        --step-budget-seconds "$step_budget_seconds" \
-        --target-fraction "$target_fraction" \
-        --worker-lanes "$worker_lanes" \
-        --max-shards "$max_shards" \
-        --plan)"
-      shard_count="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["shard_count"])' <<<"$plan")"
-      echo "Changed-path shard plan: $plan"
-      target_met="$(python3 -c 'import json, sys; print(str(json.load(sys.stdin)["target_met"]).lower())' <<<"$plan")"
-      if [[ "$target_met" != true ]]; then
-        # Name the numbers that actually drove the plan: the target is
-        # budget x fraction, and both are env-tunable, so a hard-coded
-        # sentence would lie the moment either moves.
-        target_seconds="$(python3 -c 'import sys; print(f"{float(sys.argv[1]) * float(sys.argv[2]):.0f}")' "$step_budget_seconds" "$target_fraction")"
-        warning="Estimated backend unit shard wall still exceeds the ${target_seconds}s sizing target at ${max_shards} shards; the existing ${step_budget_seconds}s gate remains authoritative."
-        echo "::warning title=Backend unit shard estimate::$warning"
-        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-          printf '> **Warning:** %s\n\n' "$warning" >> "$GITHUB_STEP_SUMMARY"
-        fi
-      fi
-      if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-        printf 'Backend unit changed-path plan: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
-      fi
-    else
-      echo "Full CI tier retains all $max_shards backend unit shards."
+    then
       history_required=true
+    fi
+
+    will_typecheck=false
+    if bash backend/scripts/needs-typecheck.sh "$changed_files"; then
+      will_typecheck=true
+    fi
+    plan="$(python3 backend/scripts/backend_unit_sharding.py \
+      --selection "$selected_tests" \
+      --weights backend/scripts/backend_unit_shard_weights.tsv \
+      --will-typecheck "$will_typecheck" \
+      --step-budget-seconds "$step_budget_seconds" \
+      --target-fraction "$target_fraction" \
+      --worker-lanes "$worker_lanes" \
+      --max-shards "$max_shards" \
+      --plan)"
+    shard_count="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["shard_count"])' <<<"$plan")"
+    echo "Changed-path shard plan: $plan"
+    target_met="$(python3 -c 'import json, sys; print(str(json.load(sys.stdin)["target_met"]).lower())' <<<"$plan")"
+    if [[ "$target_met" != true ]]; then
+      # Name the numbers that actually drove the plan: the target is
+      # budget x fraction, and both are env-tunable, so a hard-coded
+      # sentence would lie the moment either moves.
+      target_seconds="$(python3 -c 'import sys; print(f"{float(sys.argv[1]) * float(sys.argv[2]):.0f}")' "$step_budget_seconds" "$target_fraction")"
+      warning="Estimated backend unit shard wall still exceeds the ${target_seconds}s sizing target at ${max_shards} shards; the existing ${step_budget_seconds}s gate remains authoritative."
+      echo "::warning title=Backend unit shard estimate::$warning"
+      if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        printf '> **Warning:** %s\n\n' "$warning" >> "$GITHUB_STEP_SUMMARY"
+      fi
+    fi
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+      printf 'Backend unit changed-path plan: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
     fi
     emit "$mode" true "$shard_count" "$(shards_json "$shard_count")" "$history_required"
     ;;

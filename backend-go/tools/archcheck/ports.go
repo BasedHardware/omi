@@ -34,12 +34,15 @@ func checkPorts(t *tree) []string {
 			})...)
 		case roleStream:
 			problems = append(problems, streamPorts(t.module, s)...)
+		case roleAPI:
+			problems = append(problems, apiPorts(t.module, s)...)
 		case roleNone, roleRoot, roleTool, rolePlatform, roleQueue, roleRules, roleAdapter, roleConformance:
 		}
 		if roleOf(s.dir) != roleQueue && alias != "" {
 			problems = append(problems, capabilityMisuse(s, alias)...)
 		}
 		problems = append(problems, sessionMisuse(t.module, s)...)
+		problems = append(problems, callMisuse(t.module, s)...)
 	}
 	return problems
 }

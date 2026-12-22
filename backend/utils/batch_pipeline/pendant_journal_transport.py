@@ -89,7 +89,7 @@ def parse(body: object) -> Request:
     return Request(op, src, generation, tuple(extents), tuple(packets), None)
 
 
-def handle(intake, bucket, uid, body):
+def handle(intake, bucket, uid, body, *, observe=None, opus320=False):
     from database.batch_pipeline_privacy import privacy_owner_key
 
     try:
@@ -104,11 +104,31 @@ def handle(intake, bucket, uid, body):
         states = intake.offer(key, req.extents)
     else:
         leaves = tuple(zip(req.extents, req.packets, strict=True))
-        body_size = len(pack(req.source, leaves))
+        try:
+            body_size = len(pack(req.source, leaves))
+            if opus320:
+                from utils.other.audio_opus import opus_packet_samples
+                from utils.batch_pipeline.pendant_journal_wire import verify
+
+                if any(
+                    opus_packet_samples(packet, 16000) != 320
+                    for extent, raw in leaves
+                    for packet in verify(req.source, extent, raw)
+                ):
+                    raise ValueError('unexpected packet duration')
+        except (TypeError, ValueError) as error:
+            raise ProtocolInvalid('invalid original') from error
+        if observe:
+            observe('received', sum(e.count for e in req.extents))
         states, intent = intake.prepare(key, req.extents, body_size, bucket)
+        if observe:
+            observe('replayed', sum(e.count for e, state in zip(req.extents, states) if state == 'stored'))
+            observe('conflict', sum(e.count for e, state in zip(req.extents, states) if state == 'conflict'))
         if intent is not None:
             original = store_pack(bucket, uid, intent, req.source, leaves)
             states = intake.stored(key, req.extents, original)
+        if observe:
+            observe('would_store', sum(e.count for e, state in zip(req.extents, states) if state == 'stored'))
     return {
         **binding,
         'manifest': manifest(req.source, req.extents),

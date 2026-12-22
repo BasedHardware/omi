@@ -28,10 +28,8 @@ type recorder struct {
 	settingsErr error
 	transcripts map[string][]pushd.TranscriptItem
 	audio       []pushd.AudioItem
-	finalized   []pushd.Process
 	learned     []pushd.SpeakerItem
-	block       chan struct{} // when non-nil, audio and finalization wait for it to close
-	reply       []byte
+	block       chan struct{} // when non-nil, audio waits for it to close
 }
 
 func newRecorder(settings pushd.Settings) *recorder {
@@ -68,24 +66,6 @@ func (r *recorder) Audio(ctx context.Context, _ string, item pushd.AudioItem) er
 	return nil
 }
 
-func (r *recorder) Finalize(ctx context.Context, _, _ string, p pushd.Process, reply func([]byte)) error {
-	if r.block != nil {
-		select {
-		case <-r.block:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	r.mu.Lock()
-	r.finalized = append(r.finalized, p)
-	out := r.reply
-	r.mu.Unlock()
-	if out != nil {
-		reply(out)
-	}
-	return nil
-}
-
 func (r *recorder) Learn(_ context.Context, _ string, _ int, item pushd.SpeakerItem) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -99,20 +79,19 @@ func (r *recorder) sinks() sinks {
 		transcripts: map[string]transcriptSink{
 			sinkIntegrations: named{r, sinkIntegrations}, sinkTranscriptWebhook: named{r, sinkTranscriptWebhook},
 		},
-		audio:     map[pushd.AudioKind]audioSink{pushd.AudioApp: r, pushd.AudioWebhook: r},
-		finalizer: r,
-		speaker:   r,
+		audio:   map[pushd.AudioKind]audioSink{pushd.AudioApp: r, pushd.AudioWebhook: r},
+		speaker: r,
 	}
 }
 
-func (r *recorder) snapshot() (map[string]int, int, int, int) {
+func (r *recorder) snapshot() (map[string]int, int, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	counts := map[string]int{}
 	for name, items := range r.transcripts {
 		counts[name] = len(items)
 	}
-	return counts, len(r.audio), len(r.finalized), len(r.learned)
+	return counts, len(r.audio), len(r.learned)
 }
 
 // ioTimeout bounds one client step. It only catches hangs, so it is generous: CI and shared
@@ -122,7 +101,7 @@ const ioTimeout = 30 * time.Second
 func testConfig() config {
 	return config{
 		mode: modeShadow, maxSessions: 1000, maxFrameBytes: 4 << 20, receiveTimeout: time.Minute,
-		drainTimeout: 2 * time.Second, finalizeTimeout: 2 * time.Second,
+		drainTimeout: 2 * time.Second,
 	}
 }
 

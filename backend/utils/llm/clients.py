@@ -239,7 +239,9 @@ class _LLMErrorCallback(BaseCallbackHandler):
 
     def on_llm_error(self, error: BaseException, **kwargs) -> None:
         if isinstance(error, Exception):
-            handle_llm_error(error, self.provider, feature=self.feature, model=self.model)
+            handle_llm_error(
+                error, self.provider, feature=self.feature, model=self.model, tags=kwargs.get('tags') or ()
+            )
 
 
 _llm_error_callbacks = {}

@@ -73,15 +73,14 @@ def _without_gsa_binding(repo: contract.Sources) -> str:
 
 def test_tonights_gaps_are_detected_and_tracked(repo):
     violations = contract.evaluate(repo)
-    assert ERASE_URL in violations
-    assert SONIOX_OPTIONAL not in violations and MODULATE_OPTIONAL not in violations  # resolved: keys are required
+    assert not violations
+    assert SONIOX_OPTIONAL not in violations and MODULATE_OPTIONAL not in violations  # resolved by PR #27925
     assert COMPUTE_URL not in violations  # resolved by PR #27841
     assert GSA_KEY not in violations  # resolved by PR #27811
+    assert ERASE_URL not in violations  # resolved by SCA-3883 Arm overlay
     gaps, errors = contract.load_gaps(_read(repo, contract.KNOWN_GAPS))
     assert not errors
-    issues = {gap.key: gap.issue for gap in gaps}
-    assert GSA_KEY not in issues and SONIOX_OPTIONAL not in issues and MODULATE_OPTIONAL not in issues
-    assert issues[ERASE_URL] == 'SCA-4373'
+    assert not gaps
 
 
 # Invariant 1: workerd Workload Identity.
@@ -165,15 +164,16 @@ def test_unmounted_vendor_key_is_a_violation(repo):
 
 
 def test_new_vendor_route_key_must_be_mounted(repo):
-    runtime = _read(repo, contract.SESSION_RUNTIME).replace(
-        '\treturn vendors\n}',
-        '\tif k, _ := lookup("ACME_API_KEY"); k != "" { vendors[session.Acme] = speech.NewReservedAcme(k) }\n'
-        '\treturn vendors\n}',
-        1,
-    )
-    sources = _with(repo, **{contract.SESSION_RUNTIME: runtime})
+    config = _read(repo, contract.SESSION_CONFIG) + '\ns.acmeKey, _ = lookup("ACME_API_KEY")\n'
+    runtime = _read(repo, contract.SESSION_RUNTIME) + '\nvendors[session.Acme] = speech.NewReservedAcme(s.acmeKey)\n'
+    sources = _with(repo, **{contract.SESSION_CONFIG: config, contract.SESSION_RUNTIME: runtime})
     assert contract.vendor_route_keys(sources)['ACME_API_KEY'] == 'acme'
     assert 'workerd-vendor-key-unmounted|prod|ACME_API_KEY' in contract.check(sources).unexpected
+
+
+def test_vendor_scan_rejects_one_unresolved_key(repo):
+    sources = _replace(repo, contract.SESSION_CONFIG, 's.sonioxKey, _', 's.otherKey, _')
+    assert 'workerd-vendor-scan|prod|sessionVendors' in contract.check(sources).unexpected
 
 
 def test_vendor_scan_cannot_pass_vacuously(repo):
@@ -198,8 +198,12 @@ def test_mounted_env_reads_literal_and_range_items():
 
 
 def test_removing_an_env_gap_fails(repo):
-    report = contract.check(_without_gap(repo, ERASE_URL))
-    assert ERASE_URL in report.unexpected
+    new_env = 'GO_QUEUE_ERASE_TEST_UNDECLARED'
+    new_gap_key = f'go-env-undeclared|cloud_run|{new_env}'
+    py_path = 'backend/services/users/go_queue_erase.py'
+    py_with_read = _read(repo, py_path) + f"\n_ = os.getenv('{new_env}')\n"
+    report = contract.check(_with(repo, **{py_path: py_with_read}))
+    assert new_gap_key in report.unexpected
 
 
 def test_new_go_env_read_must_be_declared(repo):
@@ -211,10 +215,9 @@ def test_new_go_env_read_must_be_declared(repo):
 
 
 def test_declaring_cloud_run_env_makes_the_gap_entry_stale(repo):
-    live_only = _read(repo, contract.CLOUD_RUN_LIVE_ONLY).replace(
-        '  manifest:\n', '  manifest:\n    GO_QUEUE_ERASE_URL: [backend-sync]\n', 1
-    )
-    report = contract.check(_with(repo, **{contract.CLOUD_RUN_LIVE_ONLY: live_only}))
+    gaps_data = json.loads(_read(repo, contract.KNOWN_GAPS))
+    gaps_data['gaps'].append({'key': ERASE_URL, 'issue': 'SCA-4373', 'why': 'synthetic stale check'})
+    report = contract.check(_with(repo, **{contract.KNOWN_GAPS: json.dumps(gaps_data)}))
     assert ERASE_URL in _stale_keys(report)
 
 

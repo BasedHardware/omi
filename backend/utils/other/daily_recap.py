@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from config.refactor_modes import cohort_configured, serving_for, shadow_or_serve
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.calls_metrics import observe
 from utils.daily_summary_validation import require_daily_summary
 from utils.llm.daily_recap_fingerprint import input_fingerprint, FINGERPRINT_FIELD
@@ -116,19 +117,23 @@ def generate(
         looked_up = True
         if not compute_allowed:
             if existing and existing.get('status') == 'generated':
-                return existing, False, 'usage_budget_exhausted'
+                return existing, False, 'cloud_admission_refused'
             _state(n, uid, date_str, existing, 'not_generated')
-            return None, False, 'usage_budget_exhausted'
+            return None, False, 'cloud_admission_refused'
         now = datetime.now(timezone.utc)
         if not user_initiated and now < end_date_utc + GRACE:
             _state(n, uid, date_str, existing, 'pending')
             return None, False, n.DAILY_SUMMARY_DECLINE_NOTHING_TO_SUMMARIZE
-        rows = (
-            conversations_db.get_conversations(
-                uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+        rows = [
+            row
+            for row in (
+                conversations_db.get_conversations(
+                    uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+                )
+                or []
             )
-            or []
-        )
+            if not is_pre_pairing_quarantined(row)
+        ]
         fingerprint = input_fingerprint(rows, extra_revision_fields=('content_kind', 'status'))
         if (
             existing

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -470,7 +471,7 @@ void main() {
         null,
         30);
     final recordingWaits = RecordingWaitDeferrals(() => now);
-    await recordingWaits.defer({'group:shared'}, 90);
+    await recordingWaits.defer({'group:shared', 'wal:due.bin'}, 16 * 3600);
     final gate = SyncUploadGate(
       limiter: limiter,
       fairUseStatusLoader: () async => null,
@@ -488,10 +489,45 @@ void main() {
     );
 
     expect((await gate.upload([file], recordingGroup: 'shared')).jobId, 'recovery-receipt');
+    await recordingWaits.defer({'wal:due.bin'}, null, park: true, allowDailyRetry: true);
+    await expectLater(gate.upload([file], recordingGroup: 'shared'), throwsA(isA<SyncRecordingWaitException>()));
+    await recordingWaits.defer({'wal:due.bin'}, null, park: true);
+    await expectLater(gate.upload([file], recordingGroup: 'shared'), throwsA(isA<SyncRecordingWaitException>()));
     await expectLater(
       gate.upload([File('sibling.bin')], recordingGroup: 'shared'),
       throwsA(isA<SyncRecordingWaitException>()),
     );
+  });
+
+  test('only a typed retain-local 409 parks the refused WAL across account changes', () async {
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveString('uid', 'first');
+    var now = DateTime.utc(2026, 12, 1);
+    final waits = RecordingWaitDeferrals(() => now, persist: true);
+    final gate = SyncUploadGate(
+      limiter: limiter,
+      recordingWaits: waits,
+      fairUseStatusLoader: () async => null,
+      uploader: (files,
+          {onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation}) async {
+        throw const SyncUploadHttpException(409, 'Conflict', reasonCode: 'retain_local_audio');
+      },
+    );
+    await expectLater(gate.upload([File('park.bin')]), throwsA(isA<SyncUploadHttpException>()));
+    now = now.add(const Duration(days: 10));
+    await prefs.saveString('uid', 'second');
+    expect(waits.isWaiting('wal:park.bin'), isFalse);
+    await waits.defer({'wal:other.bin'}, 30);
+    await prefs.saveString('uid', 'first');
+    await expectLater(gate.upload([File('park.bin')]), throwsA(isA<SyncRecordingWaitException>()));
+    expect(waits.isWaiting('wal:other.bin'), isFalse);
   });
 
   test('an unscoped 503 with Retry-After still pauses the account', () async {
@@ -507,14 +543,35 @@ void main() {
     expect(limiter.reason, RateLimitReason.backendBusy);
   });
 
-  test('only the closed record_capture_pending body code is read from a 5xx', () {
+  test('only exact record_capture_pending scopes a wait, malformed diagnostics are discarded', () {
     expect(
       syncUploadServerWaitReasonCode(http.Response('{"code":"record_capture_pending","detail":"x"}', 503)),
       'record_capture_pending',
     );
-    expect(syncUploadServerWaitReasonCode(http.Response('{"code":"sync_dispatch_unavailable"}', 503)), isNull);
+    for (final code in ['bad text', 'record_capture_pending ', 'UID@example.com', 'x\\ny', 'a' * 65, 123, null]) {
+      expect(syncUploadServerWaitReasonCode(http.Response(jsonEncode({'code': code}), 503)), isNull);
+    }
+    expect(syncUploadServerWaitReasonCode(http.Response('{"detail":{"code":"record_capture_pending"}}', 503)), isNull);
     expect(syncUploadServerWaitReasonCode(http.Response('Service Unavailable', 503)), isNull);
   });
+
+  for (final code in ['sync_batch_unavailable', 'capture_clock_identity_required', 'sync_dispatch_unavailable']) {
+    test('$code survives diagnostics and still pauses the whole account', () async {
+      final response = http.Response('{"code":"$code","retry_after_seconds":90,"detail":"private"}', 503,
+          headers: {'retry-after': '30'});
+      final reason = syncUploadServerWaitReasonCode(response);
+      expect(reason, code);
+      expect(isRecordingScopedSyncWaitReasonCode(reason), isFalse);
+      expect(syncUploadServerWaitSeconds(response), isNull);
+      final error = SyncUploadHttpException.server(response);
+      expect(error.reasonCode, code);
+      expect(error.retryAfterSeconds, 30);
+      expect(error.recordingWaitSeconds, isNull);
+      expect(error.toString(), isNot(contains('private')));
+      await expectLater(failingGate(error).upload([]), throwsA(same(error)));
+      expect(limiter.reason, RateLimitReason.backendBusy);
+    });
+  }
 
   test('one generic 429 closes admission and caps capacity backoff at 24 hours', () async {
     var uploads = 0;
@@ -730,7 +787,7 @@ void main() {
     expect(
         RecordingUploadTelemetry.failureClass(http.ClientException("Can't assign requested address", uri)), 'network');
     expect(RecordingUploadTelemetry.failureClass(http.ClientException('Broken pipe', uri)), 'network');
-    expect(RecordingUploadTelemetry.failureClass(const SyncUploadHttpException(400, 'refused')), 'unknown');
+    expect(RecordingUploadTelemetry.failureClass(const SyncUploadHttpException(400, 'refused')), 'refused');
   });
 
   test('telemetry failure never changes an accepted upload', () async {

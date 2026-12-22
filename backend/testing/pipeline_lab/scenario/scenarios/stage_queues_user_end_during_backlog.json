@@ -164,7 +164,7 @@
     }
   ],
   "budget": {
-    "reads": 371,
+    "reads": 410,
     "writes": 104,
     "deletes": 2,
     "noop_writes": 7,
@@ -172,6 +172,6 @@
       "stt": 1,
       "llm": 13
     },
-    "note": "Measured 2026-11-30 at the head that added it (337 reads, 94 writes, 2 delete(s), 7 no-op, 1 STT, 12 LLM; reads and writes capped about +10%). noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event)."
+    "note": "Measured 2026-11-30 at the head that added it (337 reads, 94 writes, 2 delete(s), 7 no-op, 1 STT, 12 LLM; reads and writes capped about +10%). noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event). On 2026-12-10 at base 58def153c040 both owner/memory switch settings measured 373 reads because owner-coalesced memory drains added four reads from pending_memory queries on users/conversations."
   }
 }

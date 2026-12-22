@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from collections.abc import Mapping
@@ -28,7 +29,9 @@ from utils.http_client import close_all_clients
 from utils.sync.cap_hold_lifecycle import flush_active
 from utils.executors import drain_background_tasks, log_executor_health, start_background_task
 from utils.readiness import ReadinessGate
+from utils.ws_drain import PUSHER_DRAIN
 from utils.env_loader import firebase_admin_options
+from utils.observability.pusher_http import PusherHTTPMetricsMiddleware
 from utils.stt.streaming import validate_streaming_stt_env
 
 if os.environ.get('SERVICE_ACCOUNT_JSON'):
@@ -102,6 +105,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 configure_rollout_runtime()
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(FirestoreTierMiddleware)
+app.add_middleware(PusherHTTPMetricsMiddleware)
 app.include_router(pusher.router)
 app.include_router(metrics.router)
 
@@ -126,7 +130,7 @@ async def ready() -> Response:
 
 
 @app.post('/__internal/drain')
-async def drain(request: Request) -> Response:
+async def drain(request: Request, wait: bool = False) -> Response:
     # Trust boundary: accept ONLY loopback peers (the preStop hook curls this from
     # within the pod). The barrier is request.client.host being 127.0.0.1/::1, NOT
     # network isolation: the Ingress path:/ Prefix does route this path, but an
@@ -138,4 +142,9 @@ async def drain(request: Request) -> Response:
         return Response(status_code=403)
     # Idempotent: safe to call from both preStop and the lifespan shutdown path.
     ReadinessGate.begin_drain()
-    return JSONResponse(content={"status": "draining"}, status_code=200)
+    # Then trickle-close Listen->Pusher sockets across PUSHER_DRAIN_JITTER_SECONDS
+    # (utils/ws_drain.py); preStop passes wait=true and holds SIGTERM until done.
+    task = PUSHER_DRAIN.begin()
+    if wait:
+        await asyncio.shield(task)
+    return JSONResponse(content={"status": "draining", "open_sockets": PUSHER_DRAIN.open_sockets}, status_code=200)

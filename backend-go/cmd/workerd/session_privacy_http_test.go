@@ -260,12 +260,12 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 		t.Fatal(clientErr)
 	}
 	objects := batchobjects.SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
-	purger := sessionPurger{store: privacy, objects: objects, age: prometheus.NewGauge(prometheus.GaugeOpts{Name: "test_age"})}
+	purger := sessionPurger{store: privacy, objects: objects, purgeMetrics: newPurgeMetrics(prometheus.NewRegistry())}
 	worker := sessionGPU{queue: q, store: s, objects: objects, lease: time.Minute}
 	vendor := &refusedVendor{}
 	checkDispatch := func() {
 		t.Helper()
-		leases, err := worker.pull(ctx, batch.PullRequest{Limit: 2, BackfillSlots: 2, MaxItemSeconds: 10})
+		leases, err := worker.Pull(ctx, batch.PullRequest{Limit: 2, BackfillSlots: 2, MaxItemSeconds: 10})
 		if err != nil || len(leases) != 0 {
 			t.Fatalf("GPU dispatch = %+v, %v", leases, err)
 		}
@@ -279,6 +279,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 	if err := purger.pass(ctx); err == nil {
 		t.Fatal("storage failure was lost")
 	}
+	checkSessionFailures(t, purger.failures.WithLabelValues("cleanup", "staging_list"), 1)
 	for _, uid := range []string{"e2ee-owner", "sync-off-owner"} {
 		notice(uid, allowed, "allowed", false)
 		notice(uid, refused, "refused", true)

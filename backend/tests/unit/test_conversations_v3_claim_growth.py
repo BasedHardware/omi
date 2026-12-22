@@ -328,6 +328,47 @@ async def test_blocked_pass_skips_drain_for_deletion_and_open(monkeypatch, reaso
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('status', ['completed', 'pending_deletion'])
+async def test_deletion_conflict_only_schedules_backoff_for_pending_wipe(monkeypatch, caplog, status):
+    parked, wakes, released = [], [], []
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if fn is store.backoff_state:
+            return None, None
+        if fn is leases.acquire:
+            return 'token'
+        if fn is service.get_user_deletion_wipe_status:
+            assert args == (UID,) and kwargs == {'fresh': True}
+            return status
+        if fn is store.record_blocked:
+            parked.append(args[2])
+            return True
+        if fn is service.enqueue:
+            wakes.append(kwargs['source'])
+        if fn is leases.release:
+            released.append(args)
+
+    async def load(*args, **kwargs):
+        raise service.Conflict('account_deletion')
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    monkeypatch.setattr(service, 'bounded_pending_enabled', lambda: True)
+    monkeypatch.setattr(service, '_load_live_batch', load)
+    report = {}
+
+    assert await service.reconcile(UID, background=True, report=report) == 'blocked'
+    assert report['blocked_reason'] == 'account_deletion'
+    assert released == [(UID, 'builder', 'token')]
+    if status == 'completed':
+        assert parked == wakes == []
+        assert 'reconcile blocked reason=account_deletion' not in caplog.text
+    else:
+        assert parked == ['account_deletion']
+        assert wakes == ['self_backoff']
+        assert 'reconcile blocked reason=account_deletion' in caplog.text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('parked,drains', [('document_too_large', True), ('account_deletion', False)])
 async def test_backoff_pass_drains_committed_notes_except_for_deletion(monkeypatch, parked, drains):
     drained = []

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import OrderedDict
+from enum import Enum
 from hashlib import sha256
 import logging
 import os
@@ -28,6 +29,7 @@ from utils.metrics import (
     OMI_LISTEN_AUDIO_OUTCOME_TOTAL,
     OMI_LISTEN_NO_AUDIO_TEARDOWN_TOTAL,
     OMI_LISTEN_REALTIME_DEMAND_SECONDS_TOTAL,
+    OMI_LISTEN_RECEIVE_FAILURES_TOTAL,
     OMI_LISTEN_UNKNOWN_CHANNEL_PREFIX_TOTAL,
     OMI_LISTEN_ZERO_BYTE_SESSION_TOTAL,
     OMI_SYNC_INTAKE_TOTAL,
@@ -439,6 +441,45 @@ class ListenNoAudioObservation:
         if self.counted:
             OMI_LISTEN_LIVE_NO_AUDIO_SESSIONS.dec()
             self.counted = False
+
+
+class ReceiveOperation(Enum):
+    RECEIVE = 'receive'
+    EDGE_CONTROL = 'edge_control'
+    FRAME = 'frame'
+    CHECKPOINT = 'checkpoint'
+    RESERVE = 'reserve'
+    DECODE = 'decode'
+    MULTI_CHANNEL = 'multi_channel'
+    VAD = 'vad'
+    TIMELINE = 'timeline'
+    ARCHIVE = 'archive'
+    RING = 'ring'
+    STT = 'stt'
+    PUSHER = 'pusher'
+    TEXT = 'text'
+
+
+def record_listen_receive_failure(operation: ReceiveOperation | object, error: Exception, host: Any) -> None:
+    """Classify failures without inspecting the exception message, frames or request identifiers."""
+    try:
+        category = 'other'
+        for kind, name in ((RuntimeError, 'runtime'), (OSError, 'io'), (ValueError, 'value'), (TypeError, 'type')):
+            if isinstance(error, kind):
+                category = name
+                break
+        provider = getattr(host, 'stt_service', None)
+        OMI_LISTEN_RECEIVE_FAILURES_TOTAL.labels(
+            operation=operation.value if isinstance(operation, ReceiveOperation) else 'unknown',
+            category=category,
+            client_platform=_bounded_platform(getattr(getattr(host, 'client_device_context', None), 'platform', None)),
+            transcription_source=_bounded_source(getattr(host.request, 'source', None)),
+            first_audio='false' if getattr(host.state, 'first_audio_byte_timestamp', None) is None else 'true',
+            provider=bounded_provider(getattr(provider, 'value', provider)),
+        ).inc()
+    except Exception:
+        # A failed observation cannot interfere with teardown or audio custody.
+        pass
 
 
 def record_listen_session_accepted(*, source: str | None, platform: str | None, app_build: str | None = None) -> None:

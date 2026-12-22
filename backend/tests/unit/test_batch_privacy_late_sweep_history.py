@@ -186,7 +186,7 @@ def test_proof_stage_drains_past_the_destructive_cap(monkeypatch):
     ready = [_Intent({'execute_at': COMMIT}) for _ in range(4)]
     ran = []
 
-    def due_jobs(*, now, limit, execution=False, firestore_client=None):
+    def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
         return (ready if execution else proofs)[:limit]
 
     monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
@@ -299,7 +299,7 @@ def test_execution_can_be_restricted_to_account_deletions(monkeypatch):
     rows = [_Intent({'reason': reason, 'execute_at': COMMIT}) for reason in ('recording_policy', 'account_deleted')]
     ran, limits = [], []
 
-    def due_jobs(*, now, limit, execution=False, firestore_client=None):
+    def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
         limits.append((execution, limit))
         return rows if execution else []
 
@@ -344,6 +344,55 @@ def test_partial_share_executes_only_its_owners(monkeypatch):
     assert run(_Client(), paused, COMMIT + timedelta(days=1)) == 'paused'
 
 
+def test_filtered_execution_pages_past_a_skipped_head(monkeypatch):
+    # 500 recording rows at the head no longer hide the deleted-account row behind them.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
+    size = late_sweeps.RESTRICTED_EXECUTE_SCAN
+    head = [_Intent({'uid': 'u', 'reason': 'recording_policy', 'execute_at': COMMIT}) for _ in range(size)]
+    wanted = _Intent({'uid': 'u', 'reason': 'account_deleted', 'execute_at': COMMIT})
+    for index, event in enumerate(head):
+        event.id = f'a-skipped-{index:04d}'
+    wanted.id = 'z-admitted'
+    rows = head + [wanted]
+    ran = []
+
+    def cursor_key(event):
+        return event.to_dict()['execute_at'], event.id
+
+    def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
+        if not execution:
+            return []
+        assert limit == size
+        remaining = sorted(rows, key=cursor_key)
+        if after is not None:
+            cursor = cursor_key(after)
+            remaining = [event for event in remaining if cursor_key(event) > cursor]
+        return remaining[:limit]
+
+    monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
+    monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now: ran.append(event) or 'completed')
+    late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
+    assert ran == [wanted]
+
+
+def test_filtered_execution_scan_is_bounded(monkeypatch):
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
+    calls = []
+
+    def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
+        if not execution:
+            return []
+        calls.append(after)
+        return [_Intent({'uid': 'u', 'reason': 'recording_policy', 'execute_at': COMMIT}) for _ in range(limit)]
+
+    monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
+    monkeypatch.setattr(late_sweeps, '_run', lambda *_args: pytest.fail('nothing is admitted'))
+    late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
+    assert len(calls) == late_sweeps.RESTRICTED_EXECUTE_PAGES
+
+
 @pytest.mark.parametrize(
     'levers,reasons,scan',
     [
@@ -360,7 +409,7 @@ def test_execution_scan_widens_only_when_filtered(monkeypatch, levers, reasons, 
         monkeypatch.delenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', raising=False)
     limits = []
 
-    def due_jobs(*, now, limit, execution=False, firestore_client=None):
+    def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
         if execution:
             limits.append(limit)
         return []

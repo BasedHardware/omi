@@ -64,7 +64,7 @@ func TestScheduledResumeHandsBackClaimWhenStopWinsLaunch(t *testing.T) {
 	defer cancel()
 	// Leave the supervisor's unbuffered channel without a receiver. This
 	// holds launch at the actual handoff, after commit and before any handler.
-	w := &Workers{store: s, slots: make(chan struct{}, 1), spawn: make(chan func(context.Context)),
+	w := &Workers{store: s, can: everything(s), slots: make(chan struct{}, 1), spawn: make(chan func(context.Context)),
 		done: workerCtx.Done(), stop: cancel, report: func(err error) { t.Error(err) }}
 	w.wg.Go(func() { w.resumeNow(workerCtx, "job", "live-secret") })
 	defer w.Stop()
@@ -161,5 +161,46 @@ func TestLostLeaseCannotPauseTenant(t *testing.T) {
 	next, err := tryClaim(ctx, peer)
 	if err != nil || next.job.Key != "sibling" {
 		t.Fatalf("sibling hidden by stale hold: %+v %v", next, err)
+	}
+}
+
+// Commit on the real connection, then cancel before pgx can acknowledge it.
+type lostCommitReply struct {
+	cancel context.CancelFunc
+	err    error
+}
+
+func (l *lostCommitReply) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if data.SQL == "commit" {
+		l.err = conn.PgConn().Exec(ctx, "commit").Close()
+		l.cancel()
+	}
+	return ctx
+}
+
+func (*lostCommitReply) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestClaimLostCommitReplyRefundsAttempt(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	enqueue(t, ctx, s, gated(demo("job", "tenant")))
+	claimCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	trace := &lostCommitReply{cancel: cancel}
+	cfg := s.pool.Config()
+	cfg.ConnConfig.Tracer = trace
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	local := &Store{pool: pool, kinds: s.kinds, cfg: s.cfg, clock: s.clock}
+	_, err = local.claim(claimCtx, claimRequest{key: "job", secret: "live-secret", can: everything(s)})
+	if !errors.Is(err, context.Canceled) || trace.err != nil {
+		t.Fatalf("claim error = %v, server commit = %v", err, trace.err)
+	}
+	j, err := s.Get(ctx, "job")
+	if err != nil || j.State != StateBlocked || j.Attempts != 0 {
+		t.Fatalf("unlaunched claim was not refunded: %+v %v", j, err)
 	}
 }

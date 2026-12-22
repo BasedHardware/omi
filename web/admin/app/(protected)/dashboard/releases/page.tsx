@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import useSWR from "swr";
 import { Loader2, AlertTriangle, ExternalLink } from "lucide-react";
 import { useAuthToken, authenticatedFetcher } from "@/hooks/useAuthToken";
@@ -66,16 +67,16 @@ function CrashRateCell({ row }: { row: ReleaseRow }) {
   const pct = row.crash_rate * 100;
   const color =
     pct >= 2
-      ? "text-red-500"
+      ? "text-red-800 dark:text-red-300"
       : pct >= 0.5
-        ? "text-amber-500"
-        : "text-emerald-500";
+      ? "text-amber-800 dark:text-amber-300"
+      : "text-emerald-800 dark:text-emerald-300";
   return (
     <div className="flex flex-col">
       <span className={cn("font-mono font-semibold", color)}>
         {pct.toFixed(2)}%
       </span>
-      <span className="text-[11px] text-muted-foreground font-mono">
+      <span className="font-mono text-[11px] text-muted-foreground">
         {row.crash_count?.toLocaleString()} /{" "}
         {row.session_count?.toLocaleString()} sessions
       </span>
@@ -87,15 +88,15 @@ function RatingBadge({ rating }: { rating: number | null }) {
   if (rating === null) return <span className="text-muted-foreground">—</span>;
   const color =
     rating >= 4
-      ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
+      ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30"
       : rating >= 2.5
-        ? "bg-amber-500/15 text-amber-500 border-amber-500/30"
-        : "bg-red-500/15 text-red-500 border-red-500/30";
+      ? "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30"
+      : "bg-red-500/15 text-red-800 dark:text-red-300 border-red-500/30";
   return (
     <span
       className={cn(
-        "inline-flex items-center justify-center rounded-md border px-2.5 py-1 font-mono font-bold text-base",
-        color,
+        "inline-flex items-center justify-center rounded-md border px-2.5 py-1 font-mono text-base font-bold",
+        color
       )}
     >
       {rating.toFixed(1)}
@@ -107,7 +108,7 @@ function FeedbackCell({ row }: { row: ReleaseRow }) {
   const fb = row.feedback_count ?? 0;
   const broken = row.broken_count ?? 0;
   if (fb === 0 && broken === 0) {
-    return <span className="text-muted-foreground text-xs">none</span>;
+    return <span className="text-xs text-muted-foreground">none</span>;
   }
   return (
     <div className="flex flex-col gap-0.5">
@@ -142,7 +143,7 @@ function LifecycleCell({ row }: { row: ReleaseRow }) {
       : "recently";
     return (
       <span
-        className="text-xs font-medium text-amber-500"
+        className="text-xs font-medium text-amber-800 dark:text-amber-300"
         title={row.stable_candidate_by ?? undefined}
       >
         {lifecycleLabel} {label}
@@ -155,7 +156,7 @@ function LifecycleCell({ row }: { row: ReleaseRow }) {
     );
   }
   return (
-    <span className="text-xs font-medium text-emerald-500">
+    <span className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
       {lifecycleLabel}
     </span>
   );
@@ -166,12 +167,16 @@ export default function ReleasesPage() {
   const { data, error, isLoading } = useSWR<ReleasesResponse>(
     token ? ["/api/omi/releases", token] : null,
     authenticatedFetcher,
-    { revalidateOnFocus: false, refreshInterval: 5 * 60 * 1000 },
+    { revalidateOnFocus: false, refreshInterval: 5 * 60 * 1000 }
   );
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-24">
+      <div
+        role="status"
+        aria-label="Loading releases"
+        className="flex items-center justify-center py-24"
+      >
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
       </div>
     );
@@ -179,8 +184,11 @@ export default function ReleasesPage() {
 
   if (error) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 gap-2">
-        <AlertTriangle className="h-8 w-8 text-red-500" />
+      <div
+        role="alert"
+        className="flex flex-col items-center justify-center gap-2 py-24"
+      >
+        <AlertTriangle className="h-8 w-8 text-red-800 dark:text-red-300" />
         <p className="text-sm text-muted-foreground">
           Failed to load releases: {String(error?.message || error)}
         </p>
@@ -190,43 +198,48 @@ export default function ReleasesPage() {
 
   const releases = data?.releases ?? [];
   const newestStableIndex = releases.findIndex(
-    (row) => row.channel === "stable",
+    (row) => row.channel === "stable"
   );
   const deployableCandidates =
     newestStableIndex >= 0 ? releases.slice(0, newestStableIndex) : releases;
   const newestStableCandidate = deployableCandidates.find(
-    (row) => row.stable_candidate && row.lifecycle_state === "stable_candidate",
+    (row) => row.stable_candidate && row.lifecycle_state === "stable_candidate"
   );
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-bold tracking-tight">Desktop Releases</h1>
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="Desktop Releases"
+        description="Track crash rates, feedback and promotion status across desktop versions."
+      />
 
       {newestStableCandidate && (
-        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-600">
+        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-300">
           Stable candidate ready for explicit promotion: v
           {newestStableCandidate.version}
           {newestStableCandidate.stable_candidate_at
-            ? `, nominated ${formatDate(newestStableCandidate.stable_candidate_at)}`
+            ? `, nominated ${formatDate(
+                newestStableCandidate.stable_candidate_at
+              )}`
             : ""}
         </div>
       )}
 
       {data?.partial && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500">
-          <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+        <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <span>
             {data.posthog_error
               ? `PostHog unavailable: ${data.posthog_error}`
               : data.appcast_error
-                ? `Beta appcast unavailable: ${data.appcast_error}`
-                : "Some metrics may be incomplete."}
+              ? `Beta appcast unavailable: ${data.appcast_error}`
+              : "Some metrics may be incomplete."}
           </span>
         </div>
       )}
 
-      <div className="rounded-md border">
-        <Table>
+      <div className="overflow-hidden rounded-xl border bg-card text-card-foreground">
+        <Table className="min-w-[55rem] tabular-nums">
           <TableHeader>
             <TableRow>
               <TableHead className="w-[100px]">Version</TableHead>
@@ -243,7 +256,7 @@ export default function ReleasesPage() {
               <TableRow>
                 <TableCell
                   colSpan={7}
-                  className="text-center py-8 text-muted-foreground"
+                  className="py-8 text-center text-muted-foreground"
                 >
                   No releases found.
                 </TableCell>
@@ -262,7 +275,7 @@ export default function ReleasesPage() {
                     <ExternalLink className="h-3 w-3 opacity-40" />
                   </a>
                 </TableCell>
-                <TableCell className="text-muted-foreground text-xs">
+                <TableCell className="text-xs text-muted-foreground">
                   {formatDate(r.published_at)}
                 </TableCell>
                 <TableCell>
@@ -277,7 +290,7 @@ export default function ReleasesPage() {
                 <TableCell>
                   <LifecycleCell row={r} />
                 </TableCell>
-                <TableCell className="text-sm max-w-sm">
+                <TableCell className="max-w-sm text-sm">
                   {r.summary || (
                     <span className="text-muted-foreground">—</span>
                   )}

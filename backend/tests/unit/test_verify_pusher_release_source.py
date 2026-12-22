@@ -14,10 +14,18 @@ import pytest
 import yaml
 
 from scripts.select_backend_unit_tests import discover_all_tests, tests_for_changed_paths as _tests_for_changed_paths
+from scripts.verify_pusher_live_alert_route import RULES as PUSHER_ALERT_RULES
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = "backend/scripts/verify_pusher_promotion_evidence.py"
 PROOF_PATH = ".github/scripts/verify_backend_release_admission.py"
+MONITORING = Path("backend/charts/monitoring")
+UNRELATED_ALERTS = (
+    "alerts/batch-record-dead-letter.json",
+    "alerts/resilience.json",
+    "live-alert-gate.json",
+    "mute-timings.json",
+)
 
 
 def test_source_helper_and_workflows_select_admission_regressions():
@@ -60,7 +68,7 @@ def history(tmp_path_factory):
         path = repository / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes((ROOT / relative).read_bytes())
-    control = repository / "backend/scripts/shared_helper.py"
+    control = repository / "backend/scripts/pusher_prod_canary.py"
     control.parent.mkdir(parents=True, exist_ok=True)
     control.write_text("# control v1\n")
     manifest = repository / "backend/deploy/runtime_env.yaml"
@@ -82,15 +90,39 @@ def history(tmp_path_factory):
         _git(repository, "commit", "-qm", message)
         return _git(repository, "rev-parse", "HEAD")
 
+    alerts = {"alert": PUSHER_ALERT_RULES.relative_to(ROOT), **{name: MONITORING / name for name in UNRELATED_ALERTS}}
+    for relative in (
+        *alerts.values(),
+        "backend/charts/pusher/prod_omi_pusher_values.yaml",
+        ".github/workflows/gcp_backend_pusher.yml",
+    ):
+        path = repository / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / relative).read_bytes())
+    unrelated = repository / "backend/scripts/run-emulator-proofs.sh"
+    unrelated.write_text("# emulator v1\n")
     source = commit("qualified source")
-    (repository / "unrelated-runtime.py").write_text("# next runtime\n")
+    unrelated.write_text("# emulator v2\n")
     policy["environments"]["prod"]["cloud_run"]["backend"]["env"]["OTHER_FLAG"] = "true"
     manifest.write_text(yaml.safe_dump(policy))
     workflow = commit("unrelated main movement")
+    unrelated.write_text("# emulator v3\n")
+    unrelated_main = commit("another unrelated script change")
+    _git(repository, "checkout", "-q", "--detach", workflow)
     control.write_text("# control v2\n")
     changed_controls = commit("new deployment control")
     policy_commits = {}
-    for kind in ("pusher", "config_map", "chart", "alert", "missing", "inverse_helper", "inverse_dependency"):
+    for kind in (
+        "pusher",
+        "config_map",
+        "chart",
+        "alert",
+        *UNRELATED_ALERTS,
+        "missing",
+        "inverse_helper",
+        "inverse_dependency",
+        "workflow",
+    ):
         _git(repository, "checkout", "-q", "--detach", workflow)
         if kind in {"pusher", "config_map"}:
             changed = yaml.safe_load(manifest.read_text())
@@ -104,11 +136,22 @@ def history(tmp_path_factory):
             path = repository / ".github/scripts" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# changed canary inverse producer\n")
-        else:
-            relative = "pusher/values.yaml" if kind == "chart" else "monitoring/alerts/policy.yaml"
-            path = repository / "backend/charts" / relative
+        elif kind == "workflow":
+            path = repository / ".github/workflows/gcp_backend_pusher.yml"
             path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("name: changed Pusher workflow\n")
+        elif kind == "chart":
+            path = repository / "backend/charts/pusher/prod_omi_pusher_values.yaml"
             path.write_text("policy: changed\n")
+        elif kind == "alerts/resilience.json":
+            path = repository / alerts[kind]
+            rules = json.loads(path.read_text())
+            chat = next(rule for rule in rules if rule["uid"] == "omi-journey-chat-fail")
+            chat["annotations"]["summary"] = "Updated chat alert summary"
+            path.write_text(json.dumps(rules, indent=2, ensure_ascii=False) + "\n")
+        else:
+            path = repository / alerts[kind]
+            path.write_bytes(path.read_bytes() + b"\n")
         policy_commits[kind] = commit(f"changed {kind} policy")
     foreign = _git(repository, "commit-tree", f"{source}^{{tree}}", input="foreign unmerged commit\n")
     _git(repository, "remote", "add", "origin", str(repository))
@@ -117,6 +160,7 @@ def history(tmp_path_factory):
         repository=repository,
         source=source,
         workflow=workflow,
+        unrelated_main=unrelated_main,
         changed_controls=changed_controls,
         policy_commits=policy_commits,
         foreign=foreign,
@@ -135,8 +179,19 @@ def admitted_history(history, isolated_git_env):
 
 def test_unrelated_main_advance_preserves_exact_pin_and_blank_defaults(admitted_history):
     h = admitted_history
+    _git(h.repository, "update-ref", "refs/remotes/origin/main", h.unrelated_main)
     assert h.verifier.admit_source(h.repository, release_sha=h.source, workflow_sha=h.workflow) == h.source
     assert h.verifier.admit_source(h.repository, release_sha="", workflow_sha=h.workflow) == h.workflow
+
+
+@pytest.mark.parametrize("alert", UNRELATED_ALERTS)
+def test_unrelated_alert_change_preserves_rollback_pin(admitted_history, alert):
+    h = admitted_history
+    changed = h.policy_commits[alert]
+    _git(h.repository, "update-ref", "refs/remotes/origin/main", changed)
+    for workflow in (h.workflow, changed):
+        _git(h.repository, "checkout", "-q", "--detach", workflow)
+        assert h.verifier.admit_source(h.repository, release_sha=h.workflow, workflow_sha=workflow) == h.workflow
 
 
 @pytest.mark.parametrize("release_sha", ["short", "A" * 40, "0" * 40, "f" * 40, " "])
@@ -167,9 +222,9 @@ def test_changed_or_stale_deployment_controls_refuse(admitted_history):
 
 
 @pytest.mark.parametrize(
-    "kind", ["pusher", "config_map", "chart", "alert", "missing", "inverse_helper", "inverse_dependency"]
+    "kind", ["pusher", "config_map", "chart", "alert", "missing", "inverse_helper", "inverse_dependency", "workflow"]
 )
-def test_runtime_and_monitoring_policy_cannot_be_downgraded_by_a_pin(admitted_history, kind):
+def test_policy_and_workflow_cannot_be_downgraded_by_a_pin(admitted_history, kind):
     h = admitted_history
     changed = h.policy_commits[kind]
     _git(h.repository, "update-ref", "refs/remotes/origin/main", changed)
@@ -187,7 +242,8 @@ def _run_admission(h, tmp_path, *, branch, proof_status="success", github_sha=No
         for s in workflow["jobs"]["deploy"]["steps"]
         if s.get("name") == "Admit checked-out production source and image identity"
     )
-    script = step["run"].replace("${{ github.event.inputs.environment }}", environment)
+    script = step["run"]
+    assert "${{" not in script
     # The test venv already has PyYAML; avoid network/package-manager side effects.
     script = script.replace("python3 -m pip install -q pyyaml", ": # dependency already installed")
     stub = tmp_path / "bin"
@@ -221,6 +277,7 @@ def _run_admission(h, tmp_path, *, branch, proof_status="success", github_sha=No
         GH_CALLS=str(tmp_path / "gh-calls"),
         PROOF_RESPONSE=json.dumps({"workflow_runs": [run]}),
         BRANCH_INPUT=branch,
+        DISPATCH_ENVIRONMENT=environment,
         WORKFLOW_CONTROL_SHA=h.workflow,
         GITHUB_SHA=github_sha or h.workflow,
         GITHUB_REF="refs/heads/main",

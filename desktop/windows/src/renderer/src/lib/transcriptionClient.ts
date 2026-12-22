@@ -1,5 +1,6 @@
 import { auth } from './firebase'
 import { startOmiListen, type OmiListenHandle } from './omiListenClient'
+export { LISTEN_TRANSPORT_ERROR } from './omiListenClient'
 import type {
   BackendSegment,
   ListenMode,
@@ -40,6 +41,10 @@ export type TranscriptionHandle = {
   stop: () => void
   /** Flush the trailing segment of a 'transcribe' session now (no-op otherwise). */
   finalize: () => void
+  /** Reopen the backend socket in place after a retryable drop; capture keeps
+   *  running and its PCM is buffered across the gap. `onBackend` fires again on
+   *  success; a failure arrives through `onError`. */
+  reconnect: () => void
 }
 
 function segmentToLine(seg: BackendSegment): TranscriptLine {
@@ -67,22 +72,25 @@ function isQuotaExhaustedEvent(ev: { type: string; raw: Record<string, unknown> 
   return typeof remaining !== 'number' || remaining <= 0
 }
 /** Whether a message indicates the account's cloud STT entitlement is exhausted
- *  (quota used up / trial expired / policy-violation 1008). Exported so callers
+ *  (quota used up / trial expired / freemium). A bare 1008 is not one: the
+ *  transcribe stream closes 1008 on 60s of silence. Exported so callers
  *  outside this module (e.g. capture/liveRescue.ts's reconnect-worthiness check)
  *  don't re-derive this classification with their own regex. */
 export function isQuotaExhaustedMessage(message: string): boolean {
-  return /quota|1008|trial_expired/i.test(message)
+  return /quota|trial_expired|freemium/i.test(message)
 }
 function isTrialExpiredError(err: Error): boolean {
   return /\(1008\)/.test(err.message) || /trial_expired/i.test(err.message)
 }
 // A connected-then-closed event that means the account isn't entitled to cloud
-// STT (free trial/quota used up): WS policy-violation 1008, or a backend reason
-// naming the quota. Distinguishes this from a generic network drop so the user
-// gets an actionable message instead of a bare "closed (1008)".
-function isQuotaClose(code: number, reason: string): boolean {
-  return code === 1008 || /trial_expired|freemium|quota/i.test(reason)
+// STT (free trial/quota used up): a close reason naming the quota. The code alone
+// is not enough — policy-violation 1008 also carries the transcribe stream's
+// `Idle timeout: no audio for 60s`, which is retryable, not entitlement loss.
+function isQuotaClose(_code: number, reason: string): boolean {
+  return /trial_expired|freemium|quota/i.test(reason)
 }
+/** `Error.name` of a connected-then-closed backend socket (onError). */
+export const LISTEN_CLOSED_ERROR = 'ListenClosedError'
 const QUOTA_MESSAGE =
   'free Omi transcription quota is used up (1008) — add an Omi subscription or sign in with an entitled account to keep transcribing'
 
@@ -161,6 +169,11 @@ async function startWithOmi(
       source,
       {
         onConnected: () => {
+          // A reconnect of the live session reports the backend again.
+          if (outcome === 'omi') {
+            cb.onBackend('omi')
+            return
+          }
           readySignaled = true
           maybeSucceed()
         },
@@ -266,7 +279,11 @@ export async function startTranscription(
     source,
     cb,
     (reason) => {
-      cb.onError(new Error(`Omi transcription stopped: ${reason}`))
+      const error = new Error(`Omi transcription stopped: ${reason}`)
+      // The backend socket closed after connecting; capture is still running, so
+      // a caller may reopen this same session with `reconnect()`.
+      error.name = LISTEN_CLOSED_ERROR
+      cb.onError(error)
     },
     mode,
     clientConversationId,
@@ -296,6 +313,9 @@ export async function startTranscription(
       } catch {
         /* ignore */
       }
+    },
+    reconnect: (): void => {
+      void active?.reconnect()
     }
   }
 }

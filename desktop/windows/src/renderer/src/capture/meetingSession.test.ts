@@ -5,16 +5,26 @@ const stops: Record<'mic' | 'system', ReturnType<typeof vi.fn>> = {
   mic: vi.fn(),
   system: vi.fn()
 }
-type LaneCb = { onLine: (l: { id: string; text: string; speaker?: string }) => void }
+type LaneCb = {
+  onLine: (l: { id: string; text: string; speaker?: string }) => void
+  onError: (e: Error) => void
+}
 const laneCbs: Partial<Record<'mic' | 'system', LaneCb>> = {}
 const laneModes: Partial<Record<'mic' | 'system', string>> = {}
 let systemShouldFail = false
+// One stop spy per system-lane start (each also counts on stops.system).
+const systemStops: Array<ReturnType<typeof vi.fn>> = []
 
 vi.mock('../lib/transcriptionClient', () => ({
   startTranscription: vi.fn(async (source: 'mic' | 'system', cb: LaneCb, mode?: string) => {
     laneCbs[source] = cb
     laneModes[source] = mode
     if (source === 'system' && systemShouldFail) throw new Error('loopback unavailable')
+    if (source === 'system') {
+      const stop = vi.fn(() => stops.system())
+      systemStops.push(stop)
+      return { stop, finalize: vi.fn() }
+    }
     return { stop: stops[source], finalize: vi.fn() }
   })
 }))
@@ -52,6 +62,7 @@ beforeEach(() => {
   laneModes.mic = undefined
   laneModes.system = undefined
   systemShouldFail = false
+  systemStops.length = 0
   live.health = 'inactive'
   live.waitForReady.mockReset()
   live.waitForReady.mockImplementation(async () => {
@@ -177,5 +188,69 @@ describe('startMeetingSession', () => {
     expect(stops.mic).toHaveBeenCalledOnce()
     expect(stops.system).toHaveBeenCalledOnce()
     expect(insertLocalConversation).toHaveBeenCalledOnce()
+  })
+})
+
+// WIN-MEET-001: a quiet system lane closes 1008 `Idle timeout`; restart it in place
+// up to three times before reporting. Quota and source errors still report at once.
+describe('meeting system lane idle restart', () => {
+  const IDLE =
+    'Omi transcription stopped: Omi /v4/listen closed (1008) Idle timeout: no audio for 60s'
+  const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
+  async function startMeeting(onError = vi.fn()) {
+    live.health = 'ready' // delegate the mic, so only the system lane is ours
+    const session = await startMeetingSession({ appName: 'Zoom', onError })
+    return { session, onError }
+  }
+
+  it('restarts the system lane on an idle close without reporting', async () => {
+    const { session, onError } = await startMeeting()
+    laneCbs.system!.onError(new Error(IDLE))
+    await flush()
+    expect(systemStops).toHaveLength(2)
+    expect(laneModes.system).toBe('transcribe')
+    expect(systemStops[0]).toHaveBeenCalledOnce()
+    expect(onError).not.toHaveBeenCalled()
+    await session.stop()
+  })
+
+  it('reports the fourth idle close', async () => {
+    const { session, onError } = await startMeeting()
+    for (let i = 0; i < 3; i++) {
+      laneCbs.system!.onError(new Error(IDLE))
+      await flush()
+    }
+    expect(systemStops).toHaveLength(4)
+    expect(onError).not.toHaveBeenCalled()
+    laneCbs.system!.onError(new Error(IDLE))
+    await flush()
+    expect(onError).toHaveBeenCalledOnce()
+    expect(onError.mock.calls[0][0]).toContain('Idle timeout: no audio for 60s')
+    expect(onError.mock.calls[0][0]).not.toContain('free Omi transcription quota')
+    expect(systemStops).toHaveLength(4)
+    await session.stop()
+  })
+
+  it('a quota close reports at once', async () => {
+    const { session, onError } = await startMeeting()
+    laneCbs.system!.onError(
+      new Error('Omi transcription stopped: free Omi transcription quota is used up (1008)')
+    )
+    await flush()
+    expect(onError).toHaveBeenCalledOnce()
+    expect(systemStops).toHaveLength(1)
+    await session.stop()
+  })
+
+  it('a source error reports at once', async () => {
+    const { session, onError } = await startMeeting()
+    laneCbs.system!.onError(
+      Object.assign(new Error('Requested device not found'), { name: 'NotFoundError' })
+    )
+    await flush()
+    expect(onError).toHaveBeenCalledOnce()
+    expect(systemStops).toHaveLength(1)
+    await session.stop()
   })
 })

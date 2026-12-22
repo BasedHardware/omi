@@ -151,9 +151,34 @@ For hosted MCP clients syncing newly ingested cards, call
 Keep that timestamp on every continuation using `next_cursor`. Only the
 last page returns `next_ingested_since`. Persist it for the next poll and
 deduplicate overlapping results by `id`. The feed covers new cards, while
-deletions use the deletion feed and edits require re-reading held IDs.
-Reconcile against a date-window list for cards that take over 24 hours to
-complete and for historical cards with no stored server arrival.
+deletions use the deletion feed and edits require re-reading held IDs; every
+card carries `revision`, a digest of its visible content, so a held copy whose
+revision differs was rewritten. An unfinished card holds `next_ingested_since`
+back only while it is being written (a write or arrival in the last 30 minutes,
+and arrival in the last 24 hours). A stalled one no longer pins the watermark:
+the page lists it in `pending_ids` and the feed will not redeliver it, so
+re-check those ids with `get_conversations_by_ids`. Reconcile against a
+date-window list for those and for historical cards with no stored server
+arrival.
+
+The hosted `get_conversations` tool lists cards as Home shows them: cards Home
+hides (`home_hidden`: junk, fragments, media and background talk) are left out
+unless `include_hidden=true`. Every card carries `shown_on_home` and `kind`
+(`conversation` when no kind is stored). `kind` keeps one kind; `media` and
+`background` include hidden cards by default because Home hides every one of
+them. `kind` pages with `cursor`, not `offset`, and list cursors are bound to
+both filters. The REST `GET /v1/mcp/conversations` list is unchanged.
+
+`get_conversations` and `search_conversations` accept `start_date`/`end_date`
+as `YYYY-MM-DD` (a whole local day in `timezone`) or as an ISO-8601 datetime
+(an exact instant; a naive one is read in `timezone`). Hosted list and search
+pages stop at the 120000-character response budget: `get_conversations` then
+reports the admitted count as `effective_limit` with
+`truncated_by: "response_budget"`, `search_conversations` lists the ranked ids
+it left out in `omitted_ids`, and `get_action_items` resumes at the first item
+left out through `next_cursor`. Action items carry `source_started_at`, the
+capture time of their source conversation, because `created_at` is extraction
+time and can trail late-synced audio by days.
 
 ## Conversation card timestamps
 

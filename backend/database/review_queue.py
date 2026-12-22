@@ -487,9 +487,9 @@ def _repair_scanned_review_documents(
             raise RuntimeError('review queue snapshot is missing its document reference')
         update_time = getattr(document, 'update_time', None)
         if update_time is None:
-            reference.update(update)
-        else:
-            reference.update(update, option=LastUpdateOption(update_time))
+            # Without a snapshot version this repair cannot protect a concurrent resolution.
+            continue
+        reference.update(update, option=LastUpdateOption(update_time))
 
 
 def _legacy_scan_cursor_ref(uid: str, status: str) -> Any:

@@ -31,8 +31,10 @@ typedef TaskConversationFetcher = Future<ApiResult<TaskConversationPage>> Functi
 /// Search/browse destination, kept above Home so leaving it restores the Home
 /// scroll position. Every page and filter is resolved by the server.
 class ConversationsWithTasksPage extends StatefulWidget {
-  const ConversationsWithTasksPage({super.key, this.fetch, this.auth});
+  const ConversationsWithTasksPage({super.key, this.fetch, this.auth, this.filter});
 
+  /// When embedded, global search owns the query, dates and navigation.
+  final ({String query, DateTime? start, DateTime? end})? filter;
   final TaskConversationFetcher? fetch;
   final AuthService? auth;
 
@@ -61,6 +63,7 @@ class _ConversationsWithTasksPageState extends State<ConversationsWithTasksPage>
   @override
   void initState() {
     super.initState();
+    _readFilter();
     _session = _auth.sessionGenerationEvents.listen((_) {
       if (!mounted) return;
       _generation++;
@@ -83,6 +86,23 @@ class _ConversationsWithTasksPageState extends State<ConversationsWithTasksPage>
       _presence = presence;
       _taskRevision = presence?.taskRevision ?? 0;
       presence?.addListener(_tasksChanged);
+    }
+  }
+
+  void _readFilter() {
+    final filter = widget.filter;
+    if (filter == null) return;
+    _query.text = filter.query;
+    _start = filter.start;
+    _end = filter.end;
+  }
+
+  @override
+  void didUpdateWidget(covariant ConversationsWithTasksPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.filter != oldWidget.filter) {
+      _readFilter();
+      _filtersChanged();
     }
   }
 
@@ -119,16 +139,28 @@ class _ConversationsWithTasksPageState extends State<ConversationsWithTasksPage>
     try {
       if (owner == null) throw StateError('No authenticated task-filter owner');
       final fetch = widget.fetch ?? getConversationsWithTasks;
-      final result = await fetch(
-        query: _query.text.trim(),
-        includeDiscarded: SharedPreferencesUtil().showDiscardedMemories,
-        folderId: _folder,
-        starred: _starred ? true : null,
-        startDate: _start,
-        endDate: _end,
-        cursor: cursor,
-        canSend: current,
-      ).timeout(const Duration(seconds: 25));
+      Future<ApiResult<TaskConversationPage>> request() => fetch(
+            query: _query.text.trim(),
+            includeDiscarded: SharedPreferencesUtil().showDiscardedMemories,
+            folderId: _folder,
+            starred: _starred ? true : null,
+            startDate: _start,
+            endDate: _end,
+            cursor: cursor,
+            canSend: current,
+          ).timeout(const Duration(seconds: 12));
+      var result = await request();
+      // Only retry a transient initial read once. Pagination keeps its explicit
+      // retry control and the exact cursor. Never replay an expired session.
+      if (reset &&
+          current() &&
+          result is ApiFailure<TaskConversationPage> &&
+          (result.problem.kind == ApiProblemKind.transport || result.problem.kind == ApiProblemKind.server) &&
+          result.problem.retryAfter == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        if (!current()) return;
+        result = await request();
+      }
       if (!current()) {
         if (mounted && generation == _generation) {
           setState(() {
@@ -226,6 +258,7 @@ class _ConversationsWithTasksPageState extends State<ConversationsWithTasksPage>
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final folders = context.watch<FolderProvider?>()?.folders ?? const [];
+    if (widget.filter != null) return _results(context);
     return Scaffold(
       key: const ValueKey('conversations_with_tasks_page'),
       appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.hasTasksFilter), actions: [
@@ -293,43 +326,46 @@ class _ConversationsWithTasksPageState extends State<ConversationsWithTasksPage>
                           }),
                   ]),
             ])),
-        Expanded(
-            child: ListView.builder(
-          key: const PageStorageKey('task_conversation_results'),
-          itemCount: _rows.length + 1,
-          itemBuilder: (context, index) {
-            if (index < _rows.length) {
-              final row = _rows[index];
-              return ConversationListItem(
-                key: ValueKey('task_conversation_${row.id}'),
-                conversation: row,
-                date: row.createdAt,
-                conversationIdx: index,
-                allowSelection: false,
-                hasLinkedTasks: true,
-              );
-            }
-            return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (_loading) const Padding(padding: EdgeInsets.all(OmiSpacing.lg), child: Center(child: OmiSpinner())),
-              if (_failed)
-                Padding(
-                    padding: const EdgeInsets.all(OmiSpacing.md),
-                    child: Column(children: [
-                      Text(l10n.tryAgain),
-                      TextButton(
-                          key: const ValueKey('tasks_filter_retry'),
-                          onPressed: () => _load(reset: _retryReset),
-                          child: Text(l10n.retry)),
-                    ])),
-              if (!_loading && !_failed && _rows.isEmpty && _cursor == null)
-                OmiEmptyState(icon: Icons.checklist_rounded, title: l10n.noResultsFound),
-              if (!_loading && !_failed && _cursor != null)
-                TextButton(
-                    key: const ValueKey('tasks_filter_more'), onPressed: () => _load(), child: Text(l10n.showMore)),
-            ]);
-          },
-        )),
+        Expanded(child: _results(context)),
       ]),
+    );
+  }
+
+  Widget _results(BuildContext context) {
+    final l10n = context.l10n;
+    return ListView.builder(
+      key: const PageStorageKey('task_conversation_results'),
+      itemCount: _rows.length + 1,
+      itemBuilder: (context, index) {
+        if (index < _rows.length) {
+          final row = _rows[index];
+          return ConversationListItem(
+            key: ValueKey('task_conversation_${row.id}'),
+            conversation: row,
+            date: row.createdAt,
+            conversationIdx: index,
+            allowSelection: false,
+            hasLinkedTasks: true,
+          );
+        }
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_loading) const Padding(padding: EdgeInsets.all(OmiSpacing.lg), child: Center(child: OmiSpinner())),
+          if (_failed)
+            Padding(
+                padding: const EdgeInsets.all(OmiSpacing.md),
+                child: Column(children: [
+                  Text(l10n.searchPartialFailure),
+                  TextButton(
+                      key: const ValueKey('tasks_filter_retry'),
+                      onPressed: () => _load(reset: _retryReset),
+                      child: Text(l10n.retry)),
+                ])),
+          if (!_loading && !_failed && _rows.isEmpty && _cursor == null)
+            OmiEmptyState(icon: Icons.checklist_rounded, title: l10n.noResultsFound),
+          if (!_loading && !_failed && _cursor != null)
+            TextButton(key: const ValueKey('tasks_filter_more'), onPressed: () => _load(), child: Text(l10n.showMore)),
+        ]);
+      },
     );
   }
 }

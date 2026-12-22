@@ -2,6 +2,7 @@
 
 from config.batch_pipeline import scheduler_control_key
 from database.batch_pipeline_store import Transaction
+from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from utils.batch_pipeline.control import field, read_control
 
 
@@ -42,6 +43,16 @@ def unlink_ready_in_transaction(tx: Transaction, job: dict) -> bool:
     return True
 
 
+def probe_queue_head(tx, job: dict) -> None:
+    """The pre-policy privacy and journal fences shared by pulls and their read-only shadow."""
+    tx.probe_write_privacy(
+        job['owner_id'],
+        job_privacy_conversation_ids(job),
+        job.get('privacy_generation'),
+    )
+    tx.check_journal(job['owner_id'], job.get('journal_generation'))
+
+
 class PullTransaction:
     """A pull transaction whose index queries see the jobs it already wrote.
 
@@ -58,6 +69,12 @@ class PullTransaction:
 
     def get(self, table: str, key: str) -> dict:
         return self._tx.get(table, key)
+
+    def check_journal(self, uid: str, generation: int | None) -> None:
+        """Probe a journal job's generation before staging it; stores without the flush fence skip it."""
+        check = getattr(self._tx, '_check_journal_generation', None)
+        if generation is not None and check is not None:
+            check(uid, generation)
 
     def get_existing(self, table: str, key: str) -> dict | None:
         return self._tx.get_existing(table, key)

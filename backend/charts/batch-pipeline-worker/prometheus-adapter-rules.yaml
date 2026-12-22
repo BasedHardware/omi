@@ -45,7 +45,7 @@ external:
         max by (namespace, worker_release, priority) (
           omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
           and on (namespace, worker_release, pod)
-          (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+          (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 120)
         )
       )
       and on (namespace, worker_release) (
@@ -53,9 +53,96 @@ external:
           max by (namespace, worker_release, priority) (
             omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
             and on (namespace, worker_release, pod)
-            (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+            (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 120)
           )
         ) == 3
+      )
+  # Discover on admissible even when the census exceeds its row budget.
+  # A fresh claimable zero wins over admissible demand.
+  - seriesQuery: 'omi_batch_pipeline_admissible_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}'
+    resources:
+      overrides:
+        namespace: {resource: namespace}
+    name:
+      matches: '^omi_batch_pipeline_admissible_ready_units$'
+      as: omi_batch_pipeline_claimable_ready_units
+    metricsQuery: |-
+      max by (namespace, worker_release) (
+        sum without (priority) (
+          omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+        )
+        and
+        (count without (priority) (
+          omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+        ) == 3)
+        and
+        (0 <= time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 180)
+        and
+        (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
+        and
+        (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
+      )
+      or
+      sum by (namespace, worker_release) (
+        max by (namespace, worker_release, priority) (
+          omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+          and ignoring (priority)
+          (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
+        )
+      )
+      and on (namespace, worker_release) (
+        count by (namespace, worker_release) (
+          max by (namespace, worker_release, priority) (
+            omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+            and ignoring (priority)
+            (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
+          )
+        ) == 3
+      )
+  # Foreground claimable (SCA-5987): the same two-clock rule over FRESH and RECENT
+  # only. DEEP is idle-only work (late or backfill audio, released holds): the
+  # scheduler leases it only when foreground work is idle and the pump times
+  # deep-only flights as worker_flight_deep, so it never buys a GPU. The HPA reads
+  # this rule when autoscaling.claimableExcludesDeep is true.
+  - seriesQuery: 'omi_batch_pipeline_admissible_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}'
+    resources:
+      overrides:
+        namespace: {resource: namespace}
+    name:
+      matches: '^omi_batch_pipeline_admissible_ready_units$'
+      as: omi_batch_pipeline_foreground_claimable_ready_units
+    metricsQuery: |-
+      max by (namespace, worker_release) (
+        sum without (priority) (
+          omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent",<<.LabelMatchers>>}
+        )
+        and
+        (count without (priority) (
+          omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent",<<.LabelMatchers>>}
+        ) == 2)
+        and
+        (0 <= time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 180)
+        and
+        (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
+        and
+        (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
+      )
+      or
+      sum by (namespace, worker_release) (
+        max by (namespace, worker_release, priority) (
+          omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent",<<.LabelMatchers>>}
+          and ignoring (priority)
+          (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
+        )
+      )
+      and on (namespace, worker_release) (
+        count by (namespace, worker_release) (
+          max by (namespace, worker_release, priority) (
+            omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent",<<.LabelMatchers>>}
+            and ignoring (priority)
+            (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)
+          )
+        ) == 2
       )
   # Demand for the exclusive GPU chain: fleet worker_flight busy seconds per
   # second. The HPA sizes on workers being productively busy, so a claim-chain
@@ -85,5 +172,95 @@ external:
           (time() - omi_batch_pipeline_sampler_observed_at_seconds{<<.LabelMatchers>>} < 60)
           or
           (time() - omi_batch_pipeline_metrics_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+        )
+      )
+  # GPU work demand (SCA-5987, David 2026-12-17): GPU leaf stage time
+  # (vad+asr+diarize) instead of worker_flight lock-held wall time, which
+  # also counts host work under the chain lock. Per process, leaf time is
+  # split by the non-deep share of flight time, so idle-only deep release
+  # still buys no GPU (worker_flight_deep excluded exactly as above). Lock
+  # backstop: never below 0.66 x worker_flight, so a pod whose lock is
+  # 85% held (queueing, HOT_CHAIN_PER_WORKER) still reads the 0.56 target.
+  # Fail to max: if the fleet's GPU timers vanish or read under 5% of
+  # flight time (7d min 0.17, 24h min 0.61), every fresh pod reports a
+  # saturated chain (1.0 s/s), which drives the HPA to maxReplicas.
+  - seriesQuery: 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}'
+    resources:
+      overrides:
+        namespace: {resource: namespace}
+    name:
+      matches: '^omi_batch_pipeline_stage_seconds_sum$'
+      as: omi_batch_pipeline_gpu_stage_busy_seconds
+    metricsQuery: |-
+      (
+        sum by (namespace) (
+          max by (namespace, pod) (
+            (
+              sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}) < 60)))
+              * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+              / clamp_min(sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}) < 60))), 1e-9)
+              >= 0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+            )
+            or
+            0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+          )
+          and on (namespace, pod)
+          (
+            (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+            and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+          )
+        )
+        and on (namespace)
+        (
+          sum by (namespace) (
+            (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"vad|asr|diarize"}) < 60))
+            and on (namespace, pod) (
+              (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+              and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+            )
+          )
+          >= 0.05 * sum by (namespace) (
+            (rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage=~"worker_flight|worker_flight_deep"}) < 60))
+            and on (namespace, pod) (
+              (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+              and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+            )
+          )
+        )
+      )
+      or
+      count by (namespace) (
+        max by (namespace, pod) ((rate(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{<<.LabelMatchers>>,stage="worker_flight"}) < 60)))
+        and on (namespace, pod)
+        (
+          (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
+          and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
+        )
+      )
+  # Scheduled floor (SCA-5987, David 2026-12-19): 10 workers in the weekday US
+  # day (Mon-Fri 08:00Z to Tue-Sat 04:00Z = 03:00-23:00 EST), 6 otherwise. A zonal
+  # L4 stockout can last all day and a node lands about once an hour while short, so
+  # the weekday fleet is held before the peak instead of bought on demand. The batch
+  # HPA reads it with target 1 when autoscaling.scheduledFloor is true.
+  # Since 2026-12-22 the floor is the measured one, omi:batch_gpu_auto_floor_replicas
+  # (monitoring/batch-cost/auto-floor-recording-rules.yaml); 10 / 6 answers while that
+  # series is absent or 15 m old.
+  - seriesQuery: 'omi_batch_pipeline_claimable_refreshed_at_seconds{namespace!="",worker_release!=""}'
+    resources:
+      overrides:
+        namespace: {resource: namespace}
+    name:
+      matches: '^omi_batch_pipeline_claimable_refreshed_at_seconds$'
+      as: omi_batch_pipeline_scheduled_floor_replicas
+    metricsQuery: |-
+      max by (namespace, worker_release) (
+        0 * omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>}
+      )
+      + scalar(
+        max(last_over_time(omi:batch_gpu_auto_floor_replicas[15m]))
+        or
+        6 + 4 * (
+          (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+          + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
         )
       )

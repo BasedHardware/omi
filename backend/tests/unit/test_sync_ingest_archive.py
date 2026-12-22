@@ -534,6 +534,8 @@ def test_raw_coverage_reads_back_and_never_replaces_the_pcm_write(monkeypatch, b
 
 def test_sync_rendition_in_the_regional_bucket_remains_readable(monkeypatch, buckets):
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'regional')
+    # Legacy regional chunk route: rollback mode since SCA-6215 (prod held no derived chunks).
+    monkeypatch.setenv('AUDIO_DERIVED_CHUNKS_SKIP_ENABLED', 'false')
     monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda data: b'derived-opus')
     monkeypatch.setattr(storage, 'decode_opus_to_pcm', lambda data, **kwargs: b'\x01\x00' * 160)
     path = storage.upload_audio_chunk(b'\x01\x00' * 160, 'owner', 'conversation', 1000, 'standard')
@@ -567,7 +569,7 @@ def test_purge_enumerates_noncurrent_generations(monkeypatch):
         assert kwargs['versions'] is True
         return [Generation(value) for value in generations]
 
-    monkeypatch.setattr(storage, '_uses_real_gcs_bucket', lambda bucket: True)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: True)
     assert storage._delete_owner_bucket_prefix(SimpleNamespace(list_blobs=list_blobs), 'raw-live/owner/') == 2
     assert not generations
     assert len(listing) == 2

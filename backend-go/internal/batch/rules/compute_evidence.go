@@ -12,10 +12,10 @@ const (
 	vadDurationRounding = 0.1
 )
 
-// validFailureEvidence validates the two closed worker diagnostics and the
+// ValidFailureEvidence validates the two closed worker diagnostics and the
 // padded retry evidence before a mutation (errors.py:24–32, scheduler.py:1060–1069,
 // utils/observability/reasons.py:859–883,1041–1043).
-func validFailureEvidence(ev ComputeEvidence) bool {
+func ValidFailureEvidence(ev ComputeEvidence) bool {
 	switch ev.PaddedRetry {
 	case "", "empty", "skipped_oversize", "skipped_long_speech":
 	default:

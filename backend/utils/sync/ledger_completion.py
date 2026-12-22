@@ -1,11 +1,9 @@
-"""Fenced run-lease helpers shared by the pipeline and the uid sequencer.
+"""Fenced run-lease helpers shared by the legacy segment core and the sync job status read.
 
-This module is the lightweight top-level seam for ledger completion: importing
-``utils.sync.pipeline`` here would drag its heavy dependency graph (pydub,
-numpy, providers) into every ``uid_sequencer`` importer, so the fenced
-completion boundary — which only needs the database layer — lives on its own.
-The pipeline re-exports these names, so catch sites and test seams keep
-working unchanged.
+This module is the lightweight top-level seam for ledger completion: the fenced
+completion boundary only needs the database layer, so it lives on its own and
+keeps the heavy segment-core dependency graph (pydub, numpy, providers) out of
+its importers.
 """
 
 from __future__ import annotations

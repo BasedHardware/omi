@@ -25,6 +25,21 @@ from utils import twilio_service
 from database import phone_calls as phone_calls_db  # noqa: E402  (stub above)
 
 
+def test_delete_caller_id_logs_only_failure_metadata(caplog):
+    for error, expected in (
+        (
+            twilio_service.TwilioRestException(status=500, uri='', msg='private detail', code=50001),
+            'status=500 code=50001',
+        ),
+        (RuntimeError('private detail'), 'type=RuntimeError'),
+    ):
+        caplog.clear()
+        with patch.object(twilio_service, '_get_client', side_effect=error):
+            assert twilio_service._delete_caller_id_status('PNprivate') == 'failed'
+        assert expected in caplog.text
+        assert 'private' not in caplog.text
+
+
 def test_delete_user_caller_ids_calls_twilio_for_each_sid():
     numbers = [
         {'id': 'a', 'twilio_sid': 'PNaaaa'},

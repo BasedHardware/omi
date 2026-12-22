@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/models/paywall_decline_offer.dart';
@@ -10,14 +11,54 @@ abstract final class PaywallDeclineExperiment {
   /// The Omi flag store rule and the exposure's flag name.
   static const flagKey = 'paywall-decline-offer';
 
-  /// `$feature_flag_called` once per identity and arm, and `$feature/paywall-decline-offer` on every
-  /// later event. True when an exposure was sent.
-  static bool recordExposure(PaywallDeclineArm arm) =>
-      (debugRecordExposure ?? AnalyticsManager().recordFeatureFlagExposure)(flagKey, arm.wireName);
+  static (String, PaywallDeclineArm)? _lastExposure;
+  static VoidCallback? _stopWaiting;
 
-  /// Test seam: replaces the analytics exposure.
+  /// Preserves the time the sheet was shown while analytics settles on the reader's account.
+  static void recordExposure(String uid, PaywallDeclineArm arm) {
+    final consent = AnalyticsManager.trackingConsent;
+    if (uid.isEmpty || !consent.value || _lastExposure == (uid, arm)) return;
+    _stopWaiting?.call();
+    final identity = debugIdentity ?? AnalyticsManager.settledIdentity;
+    final occurredAt = clock.now();
+    void deliver() {
+      final settled = identity.value;
+      if (settled == null) return;
+      _stopWaiting?.call();
+      if (settled != uid) return;
+      final sent = debugRecordExposure?.call(flagKey, arm.wireName) ??
+          AnalyticsManager().recordFeatureFlagExposure(flagKey, arm.wireName, occurredAt: occurredAt);
+      if (sent) _lastExposure = (uid, arm);
+    }
+
+    void cancelIfOptedOut() {
+      if (!consent.value) _stopWaiting?.call();
+    }
+
+    _stopWaiting = () {
+      consent.removeListener(cancelIfOptedOut);
+      identity.removeListener(deliver);
+      _stopWaiting = null;
+    };
+    consent.addListener(cancelIfOptedOut);
+    identity.addListener(deliver);
+    deliver();
+  }
+
+  @visibleForTesting
+  static ValueListenable<String?>? debugIdentity;
+
   @visibleForTesting
   static bool Function(String key, String variant)? debugRecordExposure;
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _stopWaiting?.call();
+    _lastExposure = null;
+    _armOfferShown = false;
+    debugIdentity = null;
+    debugRecordExposure = null;
+  }
 
   static bool _armOfferShown = false;
 

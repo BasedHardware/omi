@@ -392,6 +392,28 @@ def test_release_without_live_fallback_uses_the_steady_upgrade_directly():
     assert not any(call[:2] == ["kubectl", "wait"] for call in runtime.calls)
 
 
+@pytest.mark.parametrize("hpa_left", [False, True])
+def test_scaled_to_zero_steady_release_requires_no_hpa_instead_of_an_active_one(hpa_left):
+    # SCA-8387: the steady values render replicas 0 and no HPA.
+    runtime = FakeRuntime(fallback_replicas=0)
+    runtime.deployments[PRIMARY]["spec"]["replicas"] = 0
+    fake_run = runtime.run
+
+    def run(argv, **kwargs):
+        if argv[:3] == ["kubectl", "get", "hpa"] and not hpa_left:
+            runtime.calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        return fake_run(argv, **kwargs)
+
+    runtime.run = run
+    if hpa_left:
+        with pytest.raises(RuntimeError, match="scaled to zero but still has an HPA"):
+            deploy(runtime)
+    else:
+        deploy(runtime)
+    assert not any(call[:3] == ["kubectl", "get", "--raw"] for call in runtime.calls)
+
+
 def test_interrupted_detach_restores_shared_routing_before_restarting_drain():
     runtime = FakeRuntime(neg_detach_after=3, policy_apply_after=3)
     runtime.routing_detached = True

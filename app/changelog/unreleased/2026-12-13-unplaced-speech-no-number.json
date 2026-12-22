@@ -1,0 +1,3 @@
+{
+  "change": "Transcripts no longer count short bits of unclear speech as extra speakers, so speaker numbers stay low and the number of people is shown more often"
+}

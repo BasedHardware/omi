@@ -150,7 +150,8 @@ void main() {
   });
 
   Future<ActionItemsProvider> pumpBar(
-      WidgetTester tester, TaskIntegrationProvider connections, List<TaskIntegrationApp> writes) async {
+      WidgetTester tester, TaskIntegrationProvider connections, List<TaskIntegrationApp> writes,
+      {Future<void>? writeGate}) async {
     const row = ActionItemWithMetadata(id: 'task', description: 'Synthetic task', completed: false);
     final tasks = ActionItemsProvider(
         getActionItems: (
@@ -165,6 +166,7 @@ void main() {
             const ActionItemsResponse(actionItems: [row]),
         exportActionItem: (item, app) async {
           writes.add(app);
+          if (writeGate != null) await writeGate;
           return ExportResult.success;
         });
     addTearDown(tasks.dispose);
@@ -225,6 +227,38 @@ void main() {
     pending.complete(status('todoist'));
     await tester.pumpAndSettle();
     expect(writes, isEmpty);
+    expect(tasks.isSelectionMode, isFalse);
+  });
+
+  testWidgets('cancelling and selecting the same task again cannot revive a pending export', (tester) async {
+    final pending = Completer<TaskIntegrationsResponse?>();
+    final writes = <TaskIntegrationApp>[];
+    final tasks = await pumpBar(tester, integrations(() => pending.future), writes);
+    await tester.tap(find.text('Export · 1'));
+    await tester.pump();
+    await tester.tap(find.text('Cancel'));
+    tasks.startSelection();
+    tasks.toggleItemSelection('task');
+    await tester.pump();
+    pending.complete(status('todoist'));
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    expect(tasks.selectedItems, {'task'});
+    expect(find.text('Export · 1'), findsOneWidget);
+  });
+
+  testWidgets('Cancel stays disabled once an export has started writing', (tester) async {
+    final gate = Completer<void>();
+    final writes = <TaskIntegrationApp>[];
+    final tasks = await pumpBar(tester, integrations(() async => status('todoist')), writes, writeGate: gate.future);
+    await tester.tap(find.text('Export · 1'));
+    await tester.pump();
+    expect(writes, [TaskIntegrationApp.todoist]);
+    final cancel = find.ancestor(of: find.text('Cancel'), matching: find.byType(OmiButton));
+    expect(tester.widget<OmiButton>(cancel).onPressed, isNull);
+    expect(tasks.isSelectionMode, isTrue);
+    gate.complete();
+    await tester.pumpAndSettle();
     expect(tasks.isSelectionMode, isFalse);
   });
 

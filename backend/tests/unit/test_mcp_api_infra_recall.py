@@ -144,7 +144,7 @@ def test_offset_page_emits_keyset_cursor_and_does_not_skip_lookahead(core):
         result['next_cursor'],
         kind='get_conversations',
         uid='owner',
-        filters={'categories': [], 'start': None, 'end': None},
+        filters={'categories': [], 'start': None, 'end': None, 'shown_only': True},
     )
     assert position['id'] == 'a'
     assert result['conversations'][0]['id'] == 'a'

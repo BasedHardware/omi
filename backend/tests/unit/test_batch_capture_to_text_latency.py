@@ -133,7 +133,7 @@ def test_it_is_observed_once_after_a_committed_speech_write_only():
     assert source[:hook_at].rstrip().endswith('receipt = receipt_box[0]')
 
 
-@pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_projection_pump.yaml'])
+@pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml'])
 def test_the_series_leave_the_services_that_project(profile):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
     rules = config['spec']['endpoints'][0]['metricRelabeling']

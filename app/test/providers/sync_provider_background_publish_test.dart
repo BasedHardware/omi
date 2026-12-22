@@ -8,6 +8,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/wals/backlog_pacing.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
@@ -66,6 +67,21 @@ class _FakeWalService implements IWalService {
   dynamic getSyncs() => syncs;
 }
 
+class _CountingWedgeMonitor extends CaptureWedgeMonitor {
+  _CountingWedgeMonitor()
+      : super(
+            featureGate: () async => true,
+            track: (_, __) {},
+            bleRetry: (_) async {},
+            appBuild: () => 'test',
+            platform: () => 'test');
+  int backlogObservations = 0;
+  @override
+  void observeWalBacklog({required int pendingCount, required DateTime? oldestPendingAt, int pendingSeconds = 0}) {
+    backlogObservations++;
+  }
+}
+
 Wal _diskWal(int timerStart) => Wal(
       timerStart: timerStart,
       codec: BleAudioCodec.pcm16,
@@ -83,6 +99,7 @@ void main() {
   late BacklogPacing pacing;
   Map<String, Object?>? battery;
   late int notifications;
+  late _CountingWedgeMonitor wedge;
 
   Future<SyncProvider> start({List<Wal>? wals}) async {
     SharedPreferences.setMockInitialValues({});
@@ -94,6 +111,7 @@ void main() {
       startBackgroundSync: false,
       foregroundState: foreground,
       backlogPacing: pacing,
+      captureWedgeMonitor: wedge = _CountingWedgeMonitor(),
       uploadGate: SyncUploadGate(
         limiter: SyncRateLimiter.instance,
         uploader: (files,
@@ -119,6 +137,32 @@ void main() {
     foreground = ValueNotifier(true);
     battery = null;
     pacing = BacklogPacing(readBattery: () async => battery);
+  });
+
+  // SCA-9445 (M7 trace): coordinator passes refreshed the inventory every ~10 s through the whole locked
+  // window, parked too, and each refresh rebuilt the display and stall views nobody could see (4 % of CPU).
+  test('a locked refresh keeps the inventory current but builds no display views; resume rebuilds once', () async {
+    final provider = await start(wals: [_diskWal(1000)]);
+    addTearDown(provider.dispose);
+    foreground.value = false;
+    final observedBeforeLock = wedge.backlogObservations;
+    syncs.wals.add(_diskWal(2000));
+    for (var i = 0; i < 30; i++) {
+      await provider.refreshWals(); // 5 minutes of 10 s coordinator passes
+    }
+    expect(wedge.backlogObservations, observedBeforeLock, reason: 'no display or stall views while locked');
+    expect(provider.missingWals.map((w) => w.timerStart), containsAll([1000, 2000]),
+        reason: 'the drain still sees the current inventory');
+
+    final readsBeforeResume = syncs.getAllWalsCalls;
+    foreground.value = true;
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(wedge.backlogObservations, observedBeforeLock + 1, reason: 'one rebuild on resume');
+    expect(syncs.getAllWalsCalls, readsBeforeResume + 1);
+    foreground.value = false;
+    foreground.value = true;
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(syncs.getAllWalsCalls, readsBeforeResume + 1, reason: 'nothing deferred, nothing to rebuild');
   });
 
   group('background publication', () {

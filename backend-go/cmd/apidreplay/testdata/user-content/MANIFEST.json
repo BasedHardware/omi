@@ -1,0 +1,56 @@
+{
+  "cases": [
+    {
+      "id": "user-content-w1-usage-max-merge",
+      "sha256": "2d644a43dfa7a96a3f3839c1d15e621f1335d9e2e37ecb4fd37789f814dd9142"
+    },
+    {
+      "id": "user-content-w1-usage-model-failure",
+      "sha256": "2f8ac463c202e75f5b1a955c5fb2c9383457a98237fd030bc8e6dc43857e2b3d"
+    },
+    {
+      "id": "user-content-w1-usage-owner-deleting",
+      "sha256": "29499f8c6f671ad90ccdef7bbf00b30254d857811a2cf4a3843be4919560eb37"
+    },
+    {
+      "id": "user-content-w1-usage-rate-limited",
+      "sha256": "dc840866b345e2f41c1221cf1e7f67d25e260efb45f5ecc2b136837cee0c2c6a"
+    },
+    {
+      "id": "user-content-w1-usage-throttle-held",
+      "sha256": "ffcf530d372b468a8015c709f6250a62d18c1d37692bd1e3a4d2a47b90a5c11e"
+    },
+    {
+      "id": "user-content-w1-usage-time-zone-hint-present",
+      "sha256": "fedd69917ee36b4ff6707d1171ab8ccf09b11e705fe8103f2a8ec334e6057ab0"
+    },
+    {
+      "id": "user-content-w1-usage-time-zone-missing",
+      "sha256": "c73d78028de703aaa4452f8128a6b09e59498c37a2256dac976c3f96705bbd52"
+    },
+    {
+      "id": "user-content-w1-usage-time-zone-no-user-document",
+      "sha256": "7937254bd55b1d9cae21c1cbbd3cbf2814dd1469e967eb6eac41d73ae8eaad72"
+    },
+    {
+      "id": "user-content-w1-usage-time-zone-present",
+      "sha256": "b78e5eb66603ddf29f472941616f15e5af0f38d26137a382a32c425a84342bf7"
+    }
+  ],
+  "python": {
+    "commit": "6bd5fd2e81d8089784cc555230f814b9bef27ca0",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chat.py": "3d5b9f2b28704b50b19553b8980e27d0292c5bb3d4f6acecc1e1cbc8afc764cf",
+    "backend/database/daily_summaries.py": "acbb3151e32a73fff76eee7ead7880f5ff8cbc6e7e5ef403e2ee24064b68645e",
+    "backend/database/people.py": "3219850ae2d9cd1ef008a619c4f9cd8ecbbfb010d744ca60ba7bfb912c9f5522",
+    "backend/database/person_aliases.py": "360fb7dd738d1464bc4c89c3d4ab472c9882c6fea0e548f9b37590e03150db6d",
+    "backend/database/users.py": "7afaf613cb446e0227f4b3e22cb6d8124c11f47bf98a7bebb38fd9bf372de220",
+    "backend/routers/users.py": "c95ec34b8cc95e072c9f8caa606321558f143bccbb9cb044aeb0b29168eeaf46",
+    "backend/utils/daily_summary_search.py": "0d129f728e5d6f33ee1b6aa8d380e95f5b3771e52c1d5cc1d8815dfb14f2ad81",
+    "backend/utils/feedback.py": "972186719989c897dd3214592572e3b5c4d881ec06c69e13dbb451db17f17530"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "user-content"
+}

@@ -1,0 +1,227 @@
+package docstore
+
+import (
+	"context"
+	"strings"
+
+	"cloud.google.com/go/firestore"
+)
+
+// TenantReadTx is valid only inside ReadTenant. Paths are collection/id
+// pairs below users/{tenant}. An empty path selects the tenant root.
+type TenantReadTx struct {
+	tx            *Tx
+	countChildren func(Ref, string, []ScanOrder, []Filter) (int64, error)
+}
+
+// tenantLive pins the owner while forwarding both liveness checks to Live.
+type tenantLive struct {
+	Live
+	owner string
+}
+
+func (l tenantLive) Tenant() string { return l.owner }
+
+// AdmissionFenced forwards the shell's admission-only check (FencedRead).
+func (l tenantLive) AdmissionFenced() bool { return admittedAtGate(l.Live) }
+
+// ReadTenant runs fn in the snapshot that allowed this tenant's fenced read.
+func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx) error) error {
+	owner := live.Tenant()
+	return s.FencedRead(ctx, tenantLive{Live: live, owner: owner}, owner, func(tx *Tx) error {
+		// Bind the aggregation to this read so callers cannot detach it from cancellation.
+		count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
+			return tx.countOrdered(ctx, parent, collection, orders, filters)
+		}
+		return fn(TenantReadTx{tx: tx, countChildren: count})
+	})
+}
+
+// Get reads a tenant document into dst, reporting false for an absent document.
+func (t TenantReadTx) Get(path []string, dst any) (bool, error) {
+	ref, err := Doc("users", t.tx.owner, path...)
+	if err != nil {
+		return false, err
+	}
+	return t.tx.Get(ref, dst)
+}
+
+// RolloutCohorts reads rollout_cohorts/{tenant}, the fenced owner's rollout membership (owner
+// data: account erasure deletes it), in the snapshot that passed the fence.
+func (t TenantReadTx) RolloutCohorts(dst any) (bool, error) {
+	ref, err := Doc("rollout_cohorts", t.tx.owner)
+	if err != nil {
+		return false, err
+	}
+	return t.tx.Get(ref, dst)
+}
+
+// ScanChildren reads one page under a tenant-relative parent. Row paths
+// retain their database-relative form for use with GroupScan.AfterRow.
+func (t TenantReadTx) ScanChildren(parent []string, scan GroupScan) ([]ScanRow, error) {
+	ref, err := Doc("users", t.tx.owner, parent...)
+	if err != nil {
+		return nil, err
+	}
+	return t.tx.ScanChildren(ref, scan)
+}
+
+// ScanChildrenEach streams one page under a tenant-relative parent, as Tx.ScanChildrenEach.
+func (t TenantReadTx) ScanChildrenEach(parent []string, scan GroupScan, fn func(ScanRow) (bool, error)) error {
+	ref, err := Doc("users", t.tx.owner, parent...)
+	if err != nil {
+		return err
+	}
+	return t.tx.ScanChildrenEach(ref, scan, fn)
+}
+
+// CountChildren counts documents matching every filter in a single direct
+// subcollection of users/{tenant}, in the snapshot that passed the fence.
+func (t TenantReadTx) CountChildren(subcollection string, filters ...Filter) (int64, error) {
+	parent, err := Doc("users", t.tx.owner)
+	if err != nil {
+		return 0, err
+	}
+	return t.countChildren(parent, subcollection, nil, filters)
+}
+
+// CountChildrenOrdered is CountChildren with the orders a caller's index needs: Firestore
+// serves an ordered count from the index of the same query unordered would not use.
+func (t TenantReadTx) CountChildrenOrdered(subcollection string, orders []ScanOrder, filters ...Filter) (int64, error) {
+	parent, err := Doc("users", t.tx.owner)
+	if err != nil {
+		return 0, err
+	}
+	return t.countChildren(parent, subcollection, orders, filters)
+}
+
+// Stream is one query over a direct subcollection of users/{tenant}, built as Python builds
+// it: a projection, filters, explicit orders only (Firestore adds its own tie break) and a
+// limit when Limit is positive.
+type Stream struct {
+	Collection string
+	Fields     []string
+	Filters    []Filter
+	Orders     []ScanOrder
+	Limit      int
+}
+
+// StreamChildren streams the rows of one Stream query in the fenced snapshot, as Python's
+// query.stream() reads them, and stops the query at the first row fn stops at or fails on.
+func (t TenantReadTx) StreamChildren(q Stream, fn func(ScanRow) (bool, error)) error {
+	parent, err := Doc("users", t.tx.owner)
+	if err != nil {
+		return err
+	}
+	doc := t.tx.store.client.Doc(parent.path)
+	if doc == nil || len(q.Fields) == 0 || q.Limit < 0 || q.Collection == "" || strings.Contains(q.Collection, "/") ||
+		q.Collection == "." || q.Collection == ".." {
+		return ErrPath
+	}
+	query := doc.Collection(q.Collection).Select(q.Fields...)
+	for _, filter := range q.Filters {
+		query = query.Where(filter.Field, filter.Operator, filter.Value)
+	}
+	for _, order := range q.Orders {
+		direction := firestore.Asc
+		if order.Descending {
+			direction = firestore.Desc
+		}
+		query = query.OrderBy(order.Field, direction)
+	}
+	if q.Limit > 0 {
+		query = query.Limit(q.Limit)
+	}
+	return t.tx.each(query, fn)
+}
+
+// GetMany reads a direct subcollection in the fenced snapshot. Accounting
+// meters one read per distinct ID (including misses) in the single batch.
+// Results follow ids, including duplicates. Missing documents are zero Snapshots.
+func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, error) {
+	if !validSegment(collection) {
+		return nil, ErrPath
+	}
+	if len(ids) == 0 {
+		return []Snapshot{}, nil
+	}
+	positions := make(map[string]int, len(ids))
+	docs := make([]*firestore.DocumentRef, 0, len(ids))
+	for _, id := range ids {
+		if _, seen := positions[id]; seen {
+			continue
+		}
+		ref, err := Doc("users", t.tx.owner, collection, id)
+		if err != nil {
+			return nil, err
+		}
+		positions[id] = len(docs)
+		docs = append(docs, t.tx.store.client.Doc(ref.path))
+	}
+	batch, err := t.tx.tx.GetAll(docs)
+	if err != nil {
+		return nil, classifyMarkerRead(err)
+	}
+	if len(batch) != len(docs) {
+		return nil, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
+	}
+	// Decode duplicate positions independently so callers can edit their maps.
+	ordered := make([]*firestore.DocumentSnapshot, len(ids))
+	for i, id := range ids {
+		ordered[i] = batch[positions[id]]
+	}
+	return decodeSnapshots(ordered, len(ids))
+}
+
+// BatchAdmission is the projection used to distinguish a plan hold from active work.
+type BatchAdmission struct {
+	Conversation string  `firestore:"conversation_id"`
+	State        string  `firestore:"state"`
+	Recovery     string  `firestore:"recovery_state"`
+	Available    float64 `firestore:"available_at"`
+	LeaseUntil   float64 `firestore:"lease_until"`
+	Ready        float64 `firestore:"ready_at"`
+	Decision     struct {
+		Outcome string `firestore:"outcome"`
+		Reason  string `firestore:"reason"`
+	} `firestore:"compute_decision"`
+}
+
+// BatchAdmissionJobs reads only the fenced owner's current transcription evidence.
+func (t TenantReadTx) BatchAdmissionJobs(stage string, ids []string, limit int) ([]BatchAdmission, error) {
+	if (stage != "dev" && stage != "prod") || len(ids) == 0 || len(ids) > 30 || limit < 1 || limit > 256 {
+		return nil, ErrPath
+	}
+	q := t.tx.store.client.Collection("batch_pipeline_"+stage+"_jobs").
+		Where("owner_id", "==", t.tx.owner).Where("conversation_id", "in", ids).
+		Select("conversation_id", "state", "compute_decision", "recovery_state", "available_at", "lease_until", "ready_at").Limit(limit)
+	docs, err := t.tx.tx.Documents(q).GetAll()
+	if err != nil {
+		return nil, classify(err)
+	}
+	rows := make([]BatchAdmission, len(docs))
+	for i, d := range docs {
+		if err := d.DataTo(&rows[i]); err != nil {
+			return nil, &CallError{Kind: KindRejected, Code: "Undecodable"}
+		}
+	}
+	return rows, nil
+}
+
+// RecentPendingAudio projects one page of the fenced owner's pending queue. The
+// owner_key is scheduler.owner_key, derived here rather than supplied by the caller.
+func (t TenantReadTx) RecentPendingAudio(stage string, since float64, limit int) ([]map[string]any, error) {
+	if (stage != "dev" && stage != "prod") || limit < 1 || limit > 160 {
+		return nil, ErrPath
+	}
+	q := t.tx.store.client.Collection("batch_pipeline_"+stage+"_jobs").
+		Where("owner_key", "==", digest(t.tx.owner)).Where("merge_pending", "==", true).
+		Where("capture_at", ">=", since).OrderBy("capture_at", firestore.Asc).OrderBy("segment_id", firestore.Asc).
+		Select("capture_at", "duration_seconds", "enqueued_at", "state", "compute_decision", "recovery_state").Limit(limit)
+	var rows []map[string]any
+	err := t.tx.each(q, func(r ScanRow) (bool, error) {
+		rows = append(rows, r.Fields)
+		return false, nil
+	})
+	return rows, err
+}

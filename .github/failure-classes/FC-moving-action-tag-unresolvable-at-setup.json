@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "FC-moving-action-tag-unresolvable-at-setup",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A workflow that names a third-party action by a moving major version ref treats that ref as always resolvable. subosito/flutter-action deletes and re-creates its `v2` tag on every release, so a job that resolves actions while the tag is absent dies in 'Prepare all required actions' before its first step runs: on 2026-12-13 Repo Checks/Formatting (run 49169047347 attempt 1, job 151255620999, 21:57:56Z) and Mobile PR Checks/Priority / Dart Analyze & Tests (run 49169047549 attempt 1, job 151256229721, 21:58:17Z) both failed with 'Unable to resolve action `subosito/flutter-action@v2`, unable to find version `v2`' on PR 28462's commit d023d3a3, and both passed on attempt 2 of the same commit. The re-created annotated `v2` tag object is dated 21:59:57Z, two minutes after those failures, and it points at the v2.24.0 release commit (published 20:03:30Z); runs on adjacent commits resolved `v2` normally before and after the window. Nothing in the repository changed, and no step ever ran, so the ref lookup itself was the failure.",
+  "canonical_prevention": "Name a full 40-character commit SHA for every use of an action whose upstream publishes by re-pointing or re-creating a moving major tag, so action setup resolves a commit instead of a version ref, and keep the release it came from in a trailing comment (`# v2.24.0`) so upgrades stay deliberate. A static contract test must fail when a workflow reintroduces a version or branch ref for that action, because the failure happens in job setup where no step-level retry, timeout or `continue-on-error` can reach it.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/test_mobile_ci_infra_guards.py",
+    ".github/workflows/mobile-app-checks.yml",
+    ".github/workflows/repo-checks.yml",
+    ".github/workflows/sdk-dart.yml",
+    ".github/workflows/android_internal_build.yml"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/test_mobile_ci_infra_guards.py",
+    ".github/workflows/mobile-app-checks.yml",
+    ".github/workflows/repo-checks.yml",
+    ".github/workflows/sdk-dart.yml",
+    ".github/workflows/android_internal_build.yml"
+  ],
+  "status": "open"
+}

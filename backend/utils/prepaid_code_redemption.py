@@ -23,7 +23,7 @@ from database import promotion_redemptions as redemptions_db
 from database import play_subscriptions as play_subscriptions_db
 from database import users as users_db
 from models.users import PlanType, SubscriptionStatus
-from utils import play_stripe_guard
+from utils import monthly_coupon, play_stripe_guard
 from utils import stripe as stripe_utils
 from utils.log_sanitizer import sanitize
 from utils.subscription import (
@@ -80,6 +80,8 @@ def _pro_prices() -> tuple[str, Optional[str]]:
 def prepaid_months(coupon: dict, monthly: dict, annual_amount: Optional[int]) -> Optional[int]:
     """Months the coupon makes Omi Pro monthly exactly zero, or None when it is not fully prepaid."""
     if not coupon.get('valid'):
+        return None
+    if coupon.get('id') in monthly_coupon.MONTHLY_ONLY and not monthly_coupon.is_monthly(monthly):
         return None
     applies_to = (coupon.get('applies_to') or {}).get('products')
     product = monthly['product'] if isinstance(monthly['product'], str) else monthly['product']['id']
@@ -251,6 +253,10 @@ def _resume(uid: str, promo: dict, claim: dict) -> dict:
         raise PrepaidCodeError(409, HAS_PLAN)
     try:
         monthly_price_id, _ = _pro_prices()
+        if monthly_coupon.requires_monthly_pro(promo) and not monthly_coupon.is_monthly(
+            stripe.Price.retrieve(monthly_price_id)
+        ):
+            raise PrepaidCodeError(400, NOT_PREPAID)
         _create_subscription(uid, promo, monthly_price_id, ends_at)
     except stripe.StripeError:
         current = users_db.get_existing_user_subscription(uid)

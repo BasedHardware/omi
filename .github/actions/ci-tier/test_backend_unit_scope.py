@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
 
+import yaml
+
 HERE = Path(__file__).resolve().parent
 WORKFLOW = HERE.parents[1] / "workflows" / "backend-unit-tests.yml"
 SHARD_PLANNER = HERE.parents[2] / "backend" / "scripts" / "prepare_backend_unit_shards.sh"
@@ -46,11 +48,31 @@ class Scope(unittest.TestCase):
             self.assertIn(name, reason)
 
     def test_changes_the_suite_does_not_cover_do_not_apply(self):
-        applies, reason = self.decide(["app/lib/pages/home/page.dart", "desktop/macos/Desktop/Sources/A.swift",
+        applies, reason = self.decide(["app/lib/pages/home/page.dart", "desktop/macos/Desktop/Tests/A.swift",
                                        "web/app/src/x.tsx", "docs/readme.md", ".github/scripts/ui-author-approval.cjs",
                                        "backendish/file.py", "scripts/pre-push.bak", "x/package.json"])
         self.assertFalse(applies)
         self.assertIn("none of 8", reason)
+
+    def test_first_party_client_rest_call_sites_apply(self):
+        # #27946: an app-only REST call-site edit skipped the suite on its pull
+        # request and first ran the Flutter inventory in the merge queue.
+        for name in ("app/lib/backend/http/api/payment.dart", "desktop/macos/Desktop/Sources/APIClient.swift",
+                     "desktop/windows/src/api/client.ts", "docs/api-reference/app-client-openapi.json"):
+            applies, reason = self.decide(["README.md", name])
+            self.assertTrue(applies, name)
+            self.assertIn(name, reason)
+
+    def test_flutter_backend_client_scope_on_prs_and_merge_groups(self):
+        for path, expected in (
+            ("app/lib/backend/http/api/x.dart", True),
+            ("app/lib/backend/schema/x.dart", True),
+            ("app/lib/pages/home/page.dart", False),
+            ("app/lib/backendish/x.dart", False),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.decide([path])[0], expected)
+                self.assertEqual(self.decide([], event="merge_group", group_files=[path])[0], expected)
 
     def test_a_rename_out_of_the_suite_still_applies(self):
         # The files query prints previous_filename too, so the old path arrives as its own line.
@@ -124,7 +146,7 @@ class Scope(unittest.TestCase):
             self.assertEqual(len(output.read_text().splitlines()), 2)
             self.assertIn("applies=true\n", output.read_text())
 
-    def test_changed_files_null_mode_preserves_special_names(self):
+    def test_merge_group_diff_includes_earlier_queue_entries_and_preserves_special_names(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp) / "repo"
             repo.mkdir()
@@ -135,17 +157,22 @@ class Scope(unittest.TestCase):
             (repo / "README.md").write_text("base\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True, env=env)
             subprocess.run(["git", "-C", str(repo), "commit", "-qm", "base"], check=True, env=env)
+            base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=env, text=True).strip()
             special_name = "backend/tests/unit/caf\u00e9\ncontract.py"
             special_path = repo / special_name
             special_path.parent.mkdir(parents=True)
             special_path.write_text("test\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(repo), "add", "--", special_name], check=True, env=env)
             subprocess.run(["git", "-C", str(repo), "commit", "-qm", "special path"], check=True, env=env)
+            (repo / "README.md").write_text("later queue entry\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "commit", "-qam", "later queue entry"], check=True, env=env)
+            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=env, text=True).strip()
             done = subprocess.run(
-                ["bash", str(WORKFLOW.parents[2] / "scripts" / "changed-files"), "--null", "HEAD^", "HEAD"],
+                ["bash", str(WORKFLOW.parents[2] / "scripts" / "changed-files"), "--null", base, head],
                 cwd=repo, env=env, capture_output=True, check=True,
             )
-            self.assertEqual(done.stdout.split(b"\0"), [special_name.encode(), b""])
+            self.assertEqual(done.stdout.split(b"\0"), [b"README.md", special_name.encode(), b""])
+            self.assertTrue(self.decide([], event="merge_group", group_files=done.stdout.decode().split("\0")[:-1])[0])
 
     def test_any_doubt_applies(self):
         self.assertTrue(self.decide(["README.md"], code=1)[0])                      # gh failed
@@ -196,11 +223,13 @@ class Workflow(unittest.TestCase):
         block = TEXT[TEXT.index("\n  merge_group:"):TEXT.index("\n  workflow_dispatch:")]
         self.assertIn("types: [checks_requested]", block)
         self.assertIn("github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci", TEXT)
-        self.assertIn('scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA"', TEXT)
+        self.assertIn("MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}", TEXT)
+        self.assertIn("MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}", TEXT)
+        self.assertIn('merge_group_changed_files.sh "$RUNNER_TEMP/backend-unit-merge-group-files.nul"', TEXT)
         self.assertIn("UNIT_GROUP_BASE:", TEXT)
         self.assertIn("UNIT_GROUP_HEAD:", TEXT)
-        self.assertIn("github.event_name == 'merge_group' && 'false' || steps.resolve.outputs.full_ci", TEXT)
         planner = SHARD_PLANNER.read_text(encoding="utf-8")
+        self.assertNotIn("FULL_CI", planner)
         self.assertIn('scripts/changed-files "$base" "$head"', planner)
         self.assertIn('git rev-parse HEAD', planner)
 
@@ -233,12 +262,95 @@ class Workflow(unittest.TestCase):
 
 
 
+class MergeGroupDiff(unittest.TestCase):
+    """A queue commit is scoped by everything it adds to the base branch."""
+
+    SCRIPT = HERE / "merge_group_changed_files.sh"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1")
+        self.origin, self.repo = root / "origin.git", root / "repo"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True, env=self.env)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True, env=self.env)
+        self.git("config", "user.name", "Workflow test")
+        self.git("config", "user.email", "workflow-test@example.invalid")
+        self.git("remote", "add", "origin", str(self.origin))
+        (self.repo / "scripts").mkdir()
+        changed_files = self.repo / "scripts" / "changed-files"
+        changed_files.write_bytes((HERE.parents[2] / "scripts" / "changed-files").read_bytes())
+        changed_files.chmod(0o755)
+        self.main = self.commit("scripts/changed-files")
+        self.git("push", "-q", "origin", "main")
+        # The queue builds each entry on the one ahead of it.
+        (self.repo / "backend").mkdir()
+        self.backend_entry = self.commit("backend/main.py")
+        self.docs_entry = self.commit("README.md")
+
+    def git(self, *argv):
+        done = subprocess.run(["git", "-C", str(self.repo), *argv], check=True, env=self.env,
+                              capture_output=True, text=True)
+        return done.stdout.strip()
+
+    def commit(self, path):
+        if not (self.repo / path).exists():
+            (self.repo / path).write_text("x\n", encoding="utf-8")
+        self.git("add", "--", path)
+        self.git("commit", "-qm", path)
+        return self.git("rev-parse", "HEAD")
+
+    def group_paths(self, head, base_ref="refs/heads/main"):
+        out = Path(self.tmp.name) / "paths.nul"
+        done = subprocess.run(["bash", str(self.SCRIPT), str(out)], cwd=self.repo, capture_output=True, text=True,
+                              env=dict(self.env, MERGE_GROUP_BASE_REF=base_ref, MERGE_GROUP_HEAD_SHA=head))
+        if done.returncode:
+            return None
+        return [os.fsdecode(path) for path in out.read_bytes().split(b"\0") if path]
+
+    def test_a_docs_entry_behind_an_unmerged_backend_entry_is_scoped_by_both(self):
+        # merge_group.base_sha is backend_entry here, so base_sha..head_sha lists README.md only.
+        self.assertEqual(self.git("diff", "--name-only", self.backend_entry, self.docs_entry), "README.md")
+        paths = self.group_paths(self.docs_entry)
+        self.assertEqual(sorted(paths), ["README.md", "backend/main.py"])
+        self.assertTrue(scope.decide("merge_group", TEXT, "", "", merge_group_files=paths)[0])
+
+    def test_entries_already_on_the_base_branch_are_not_counted_again(self):
+        self.git("push", "-q", "origin", f"{self.backend_entry}:refs/heads/main")
+        paths = self.group_paths(self.docs_entry)
+        self.assertEqual(paths, ["README.md"])
+        self.assertFalse(scope.decide("merge_group", TEXT, "", "", merge_group_files=paths)[0])
+
+    def test_an_unreadable_group_fails_instead_of_skipping(self):
+        self.assertIsNone(self.group_paths("not-a-sha"))
+        self.assertIsNone(self.group_paths(self.backend_entry))               # checkout is not the group head
+        self.assertIsNone(self.group_paths(self.docs_entry, base_ref=""))
+        self.assertIsNone(self.group_paths(self.docs_entry, base_ref="refs/heads/missing"))
+
+    def test_both_required_checks_and_go_checks_read_the_group_diff(self):
+        go = WORKFLOW.with_name("backend-go-checks.yml").read_text(encoding="utf-8")
+        for text in (TEXT, EMULATOR, go):
+            self.assertIn("merge_group_changed_files.sh", text)
+            self.assertNotIn('changed-files --null "$MERGE_GROUP_BASE_SHA"', text)
+        self.assertIn("\n  merge_group:\n    types: [checks_requested]\n", go)
+        self.assertIn("(github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1'", EMULATOR)
+
+    def test_the_group_diff_reads_the_checkout_base_ref_without_a_network_fetch(self):
+        # Same root cause as the emulator pull-request diff: a full-history
+        # checkout already has every branch head, so the redundant live fetch
+        # is only a network failure surface during a github.com outage.
+        self.assertNotIn("git fetch", self.SCRIPT.read_text(encoding="utf-8"))
+
+
 class EmulatorWorkflow(unittest.TestCase):
     """The proof check reports on every pull request instead of going absent."""
 
     def test_the_scope_step_gates_the_proofs_and_keeps_the_check_reporting(self):
         self.assertIn("\n      - id: scope\n", EMULATOR)
-        self.assertIn("if: steps.scope.outputs.applies != 'false'", EMULATOR)
+        # The scope job decides once; proof shards start only where it applies.
+        self.assertIn("applies: ${{ steps.scope.outputs.applies }}", EMULATOR)
+        self.assertIn("needs.scope.outputs.applies != 'false'", EMULATOR)
         self.assertIn("steps.pr-diff.outputs.changed_files_file", EMULATOR)
         self.assertIn("--paths-preset emulator-proofs", EMULATOR)
         self.assertNotIn("steps.merge-group-scope", EMULATOR)      # one decision for both events
@@ -250,6 +362,75 @@ class EmulatorWorkflow(unittest.TestCase):
     def test_no_pull_request_target_and_no_manual_dispatch(self):
         self.assertNotIn("pull_request_target", EMULATOR)
         self.assertNotIn("workflow_dispatch", EMULATOR[EMULATOR.index("\non:"):EMULATOR.index("\nconcurrency:")])
+
+    def test_pull_request_diff_reads_the_checkout_base_ref_without_a_network_fetch(self):
+        """Run 50423874951 attempt 1: a redundant base fetch timed out the scope job.
+
+        The pull_request checkout already fetched every branch head at
+        fetch-depth 0, so re-fetching origin/$BASE_REF in the diff step added
+        a network call that a transient github.com egress outage turned into
+        a five-minute step timeout on a clean commit; attempt 2 of the same
+        commit passed. Run the real step with an unreachable origin and require
+        it to read the changed paths from the checkout's local base ref.
+        """
+        document = yaml.safe_load(EMULATOR)
+        steps = document["jobs"]["scope"]["steps"]
+        checkout = next(step for step in steps if step.get("id") == "checkout")
+        self.assertIn("'0'", str(checkout["with"]["fetch-depth"]))
+        pr_diff = next(step for step in steps if step.get("id") == "pr-diff")
+        script = pr_diff["run"]
+        self.assertNotIn("git fetch", script)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            repo.mkdir()
+            local_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).split()
+            env = {key: value for key, value in os.environ.items() if key not in [*local_vars, "GIT_NAMESPACE"]}
+            env["GIT_CONFIG_NOSYSTEM"] = "1"
+
+            def git(*argv):
+                done = subprocess.run(["git", "-C", str(repo), *argv], env=env,
+                                      capture_output=True, text=True, check=True)
+                return done.stdout.strip()
+
+            subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True, env=env)
+            git("config", "user.name", "Workflow test")
+            git("config", "user.email", "workflow-test@example.invalid")
+            git("config", "core.hooksPath", "/nonexistent-omi-test-hooks")
+            git("config", "commit.gpgsign", "false")
+            (repo / "scripts").mkdir()
+            changed_files_helper = repo / "scripts/changed-files"
+            changed_files_helper.write_bytes((HERE.parents[2] / "scripts/changed-files").read_bytes())
+            changed_files_helper.chmod(0o755)
+            (repo / "backend/database").mkdir(parents=True)
+            (repo / "backend/database/seed.py").write_text("seed\n", encoding="utf-8")
+            (repo / "README.md").write_text("base\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", base)
+            # Same shape as a full-history checkout: the base branch ref is
+            # present locally, while a network fetch would fail immediately.
+            git("remote", "add", "origin", "https://127.0.0.1:9/omi.git")
+            git("switch", "-qc", "feature")
+            (repo / "backend/database/users.py").write_text("changed\n", encoding="utf-8")
+            git("add", "--", "backend/database/users.py")
+            git("commit", "-qm", "feature")
+            head = git("rev-parse", "HEAD")
+
+            output = root / "github-output"
+            done = subprocess.run(
+                ["bash", "-e", "-c", script],
+                cwd=repo,
+                env={**env, "BASE_REF": "main", "HEAD_SHA": head,
+                     "RUNNER_TEMP": str(root), "GITHUB_OUTPUT": str(output)},
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            declared = next(line.split("=", 1)[1] for line in output.read_text().splitlines()
+                            if line.startswith("changed_files_file="))
+            self.assertEqual(Path(declared).read_bytes(), b"backend/database/users.py\0")
 
     def test_the_scope_step_argv_runs_the_cli(self):
         # Run the step's exact argument list: argparse must accept it on every

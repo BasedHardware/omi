@@ -14,6 +14,8 @@ import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/custom_stt_config.dart';
+import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/models/transcription_allowance.dart';
@@ -98,9 +100,7 @@ UserSubscriptionResponse _subscription({int? remaining = 1800, CloudHeldAudio? h
       transcriptionSecondsUsed: 18000 - (remaining ?? 0),
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: TranscriptionAllowanceSnapshot(
         mode: remaining == 0 ? 'on_device' : 'managed',
         reason: remaining == 0 ? 'plan_allowance_exhausted' : 'plan_allowance',
@@ -262,6 +262,28 @@ void main() {
     });
   });
 
+  testWidgets('cancelling the custom provider warning keeps phone-held audio local', (tester) async {
+    await SharedPreferencesUtil().saveCustomSttConfig(const CustomSttConfig(
+        provider: SttProvider.deepgramLive, apiKey: 'test', url: 'wss://api.deepgram.com/v1/listen'));
+    final sync = _FakeSync([_kept(_now, 60)]);
+    final controller = _controller();
+    final usage = _usage(_subscription());
+    addTearDown(controller.dispose);
+    addTearDown(usage.dispose);
+    await _pump(tester, PhoneKeptAudioCard(controller: controller), sync: sync, usage: usage);
+    await tester.tap(find.text("Use This Month's Minutes"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(sync.uploads, 0);
+    expect(find.text('Cancel'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(sync.uploads, 0);
+    expect(find.text('Cancel'), findsNothing);
+    expect(sync.wals.single.onDeviceOnly, isTrue);
+  });
+
   testWidgets('on your phone: transcribing now', (tester) async {
     final controller = _controller(transcribing: true);
     addTearDown(controller.dispose);
@@ -385,7 +407,7 @@ void main() {
       final sync = _FakeSync([
         _kept(DateTime(2026, 12, 2, 8), 50 * 60),
         _heldUpload(DateTime(2026, 12, 1, 15, 10), 2 * 3600),
-        // Captured in a month that has closed: it already waits in the free idle lane (contract v5).
+        // Captured in a month that has closed: it still waits, like this month's upload.
         _heldUpload(DateTime(2026, 11, 28, 9, 30), 3600),
       ]);
       final usage = _usage(_subscription(held: _held));
@@ -401,8 +423,8 @@ void main() {
       expect(find.text('3h 5m waiting'), findsOneWidget);
       // The cloud card describes the held uploads; no second row repeats them.
       expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
-      expect(find.text('Waiting to process'), findsOneWidget);
-      expect(find.text('Processing'), findsOneWidget);
+      expect(find.text('Waiting to process'), findsNWidgets(2));
+      expect(find.text('Processing'), findsNothing);
       expect(find.textContaining('Processes free'), findsNothing);
       await _shot(tester, '09-on-the-way-held-and-kept');
     });

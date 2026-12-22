@@ -32,6 +32,9 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "nllb-translation.serviceAccountName" . }}
+      {{- with .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ . }}
+      {{- end }}
       {{- with .Values.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -52,6 +55,12 @@ spec:
           env:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          # Keep serving while the Service, NEG and Gateway stop routing here;
+          # terminationGracePeriodSeconds covers this plus in-flight requests.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "15"]
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}

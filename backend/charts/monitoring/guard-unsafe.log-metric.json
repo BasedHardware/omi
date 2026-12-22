@@ -1,7 +1,7 @@
 {
   "name": "omi_incluster_guard_unsafe",
-  "description": "Unsafe production guard verdicts (TRIP, BLIND or read errors), emitted even when the batch observer does not fail the Job. Alert on the counter, never scan raw logs from Grafana.",
-  "filter": "resource.type=\"k8s_container\" AND resource.labels.namespace_name=\"prod-omi-backend\" AND resource.labels.container_name=(\"guard\" OR \"batch-guard\") AND jsonPayload.message=~\"\\\"page_signal\\\": true\"",
+  "description": "Unsafe production guard verdicts (TRIP, BLIND or read errors), emitted even when the batch observer does not fail the Job. Alert on the counter, never scan raw logs from Grafana. A line whose only trip is uncommitted_job_age_over_30m does not count (SCA-7910): that proxy is pinned by rows over 35 days old and tripped every 5 minutes since 2026-11-20; BLIND, read errors and every other trip still count.",
+  "filter": "resource.type=\"k8s_container\" AND resource.labels.namespace_name=\"prod-omi-backend\" AND resource.labels.container_name=(\"guard\" OR \"batch-guard\") AND jsonPayload.message=~\"\\\"page_signal\\\": true\" AND NOT jsonPayload.message:\"\\\"trips\\\": [\\\"uncommitted_job_age_over_30m\\\"]\"",
   "metricDescriptor": {
     "metricKind": "DELTA",
     "valueType": "INT64",

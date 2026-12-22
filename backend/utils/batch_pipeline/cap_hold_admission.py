@@ -11,7 +11,7 @@ erased (``cap_hold_recovery.finish_handoff``, driven by the same sweep).
 Paid exactly once: a hold that legacy recovery already started spending on (any piece receipt or
 processed path) is not eligible; it finishes on the legacy path during ``draining``.
 
-This module imports nothing from ``utils.sync.pipeline`` (C11 keeps the neutral helpers elsewhere).
+This module imports nothing from ``utils.sync.legacy_segment_core`` (C11 keeps the neutral helpers elsewhere).
 """
 
 from dataclasses import dataclass
@@ -22,21 +22,36 @@ from typing import Any, Literal, Mapping
 
 from utils.batch_pipeline.audio import RATE, audio_unit
 from utils.batch_pipeline.capture_decode import UNIT_FRAMES, canonical_pcm
+from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.legacy_dark import LegacySyncMode
 
 logger = logging.getLogger(__name__)
 
-HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'retry']
+HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'deferred', 'retry']
 # Sealing/staging live sources are not immutable yet; the recovery worker returns early for them too.
 _UNSEALED = frozenset({'staging', 'sealing'})
 # Terminal or legacy-owned states: never (re-)admitted.
 _DONE = frozenset({'batch_admitted', 'completed', 'retained', 'purged'})
+# Account-level or transient privacy fences apply to every hold for the owner; keep the owner parked
+# rather than skipping through their entire backlog choice.
+_OWNER_OR_TRANSIENT_PRIVACY_BRANCHES = frozenset(
+    {
+        'account_deleted',
+        'account_missing',
+        'data_protection_changed',
+        'privacy_generation_changed',
+        'recording_policy_changed',
+        'privacy_epoch_frozen',
+        'privacy_epoch_unavailable',
+    }
+)
 
 
 @dataclass(frozen=True)
 class HeldAdmission:
     outcome: HeldOutcome
     batch_job_id: str | None = None
+    retry_owner: bool = False
 
 
 def held_content_id(uid: str, hold_id: str) -> str:
@@ -106,6 +121,8 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     from utils.sync import cap_hold
     from utils import backlog_release, funded_processing
     from utils.batch_pipeline.held_coverage import HeldDecoder
+    from utils.batch_pipeline.go_backfill import Backfill
+    from utils.batch_pipeline import go_session
 
     if not eligible(row):
         raise ValueError('hold already has legacy spend or an unsealed source')
@@ -118,7 +135,9 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         await run_blocking(storage_executor, cap_hold.read_audio, uid, dict(row), path)
         capture_at = float(meta['timestamp'])
         decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
+        period = funded_processing.period_id()
         response = await intake.accept_upload(
+            backfill=Backfill(content_id, period, backlog_release.source.get() or ''),
             uid=uid,
             job_id=content_id[:32],
             content_id=content_id,
@@ -137,7 +156,7 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
             client_platform=meta.get('client_platform'),
             intake_context={'origin': 'cap_hold', 'recording_session_id': meta.get('recording_session_id')},
             decode=decoder,
-            usage_period=funded_processing.period_id(),
+            usage_period=period,
         )
     finally:
         await run_blocking(storage_executor, directory.cleanup)
@@ -146,17 +165,46 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     job_id = intake.JOB_PREFIX + content_id[:32]
     code = _code(response)
     if response is not None and response.status_code == 202:
+        actual = _body(response).get('job_id', job_id)
+        if isinstance(actual, str) and go_session.is_handle(actual):
+            return HeldAdmission('admitted', actual)
+        if actual != job_id:
+            return HeldAdmission('retry')
         return HeldAdmission('admitted', job_id)
     if code == 'sync_content_in_progress' and _body(response).get('job_id') == job_id:
         # Our own derived content, admitted by an earlier sweep whose status read was ambiguous.
         return HeldAdmission('already_admitted', job_id)
     if code == 'sync_batch_privacy_blocked':
-        return HeldAdmission('privacy_blocked')
+        branch = _branch(response)
+        retry_owner = branch in _OWNER_OR_TRANSIENT_PRIVACY_BRANCHES
+        try:
+            logger.warning(
+                'event=cap_hold_admission outcome=privacy_blocked branch=%s retry_owner=%s',
+                branch or 'none',
+                retry_owner,
+            )
+        except Exception:
+            pass
+        return HeldAdmission('privacy_blocked', retry_owner=retry_owner)
+    if code == 'sync_batch_unavailable' and (branch := _branch(response)) in (
+        'go_missing_target',
+        'python_intake_refused',
+    ):
+        try:
+            logger.warning('event=cap_hold_admission outcome=deferred code=%s', branch)
+        except Exception:
+            pass
+        return HeldAdmission('deferred')
     try:
         logger.warning('event=cap_hold_admission outcome=retry code=%s', code or 'none')
     except Exception:
         pass
     return HeldAdmission('retry')
+
+
+def _branch(response: Any) -> str | None:
+    marker = getattr(response, MARKER_ATTR, None)
+    return marker[1] if isinstance(marker, tuple) and len(marker) > 1 and isinstance(marker[1], str) else None
 
 
 def _body(response: Any) -> dict:

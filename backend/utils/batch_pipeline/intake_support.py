@@ -13,6 +13,7 @@ from utils.batch_pipeline.capture_decode import decode_units
 from utils.batch_pipeline.future_capture_decode import decode_future_units
 from utils.batch_pipeline.provider_stt_admission import SttRoute, resolve_route
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
+from utils.sync import capture_receipt_telemetry
 from utils.sync.clock_run import ESTIMATED_POLICY
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.sync.receipt_clock import POLICY as FUTURE_CLOCK_POLICY
@@ -44,13 +45,15 @@ def upload_capture_trust(context):
     )
 
 
-def sync_unavailable_response() -> JSONResponse:
+def sync_unavailable_response(branch: str = 'intake_error') -> JSONResponse:
     """The single retryable intake answer for every failure except a proven decode refusal."""
-    return JSONResponse(
+    response = JSONResponse(
         status_code=503,
         headers={'Retry-After': '30'},
         content={'code': 'sync_batch_unavailable', 'detail': 'Sync is temporarily unavailable; retain local audio'},
     )
+    capture_receipt_telemetry.mark(response, reason='sync_batch_unavailable', branch=branch)
+    return response
 
 
 def next_unit(iterator):

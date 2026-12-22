@@ -1,0 +1,268 @@
+{
+  "expect_go": {
+    "body": {
+      "status": "Ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 4,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "conversation_search_index_jobs/5d71a93a5ae092bffc4ccb5afdb76b56287fb060": {
+        "fields": {
+          "conversation_id": {
+            "stringValue": "note"
+          },
+          "due_at": {
+            "timestampValue": "2026-12-07T21:38:49Z"
+          },
+          "requested_at": {
+            "timestampValue": "<server-timestamp>"
+          },
+          "requested_revision": {
+            "stringValue": "611a0be36b3d4e5db3fd51f2e367ac76"
+          },
+          "uid": {
+            "stringValue": "uid-test-conversation-write"
+          }
+        }
+      },
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "home_source_version": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {}
+                },
+                "overview": {
+                  "stringValue": " "
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          },
+          "summary_covers_through": {
+            "nullValue": null
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-07T21:38:49Z"
+          },
+          "v3_native_manual_notes_visibility": {
+            "nullValue": null
+          },
+          "v3_notes_written": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-conversation-write/episode_links/home_feed_control": {
+        "fields": {
+          "generation": {
+            "stringValue": "88b90c41be2e488b9131b2c8abe0d499"
+          },
+          "ready": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-conversation-write/episode_links/note": {
+        "fields": {
+          "home_dirty": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "firestore": {
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          },
+          "summary_covers_through": {
+            "integerValue": "42"
+          },
+          "v3_native_manual_notes_visibility": {
+            "stringValue": "visible"
+          },
+          "v3_notes_written": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "conversations-write-cw-summary-clear-native",
+  "normalize": [
+    "generated-id",
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "R4"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "Ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "home_source_version": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {}
+                },
+                "overview": {
+                  "stringValue": " "
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          },
+          "summary_covers_through": {
+            "nullValue": null
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-07T21:38:49Z"
+          },
+          "v3_native_manual_notes_visibility": {
+            "nullValue": null
+          },
+          "v3_notes_written": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-conversation-write/episode_links/home_feed_control": {
+        "fields": {
+          "generation": {
+            "stringValue": "88b90c41be2e488b9131b2c8abe0d499"
+          },
+          "ready": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-conversation-write/episode_links/note": {
+        "fields": {
+          "home_dirty": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "conversations-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversation-write"
+      ]
+    ],
+    "json": {
+      "content": " "
+    },
+    "method": "PATCH",
+    "path": "/v1/conversations/note/summary",
+    "query": []
+  }
+}

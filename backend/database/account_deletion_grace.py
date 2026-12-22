@@ -14,7 +14,11 @@ from database.account_deletion_marker import (
 )
 from database.batch_account_authority import write_account_authority
 from database.batch_go_privacy import push_owner_privacy
-from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS, ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
+from database.account_deletion_policy import (
+    ACCOUNT_DELETION_GRACE_STATUS,
+    ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
+    deletion_wipe_retry_delay,
+)
 from database.fsr_read_cache import cache_writer
 
 
@@ -236,8 +240,29 @@ def grace_wipe_is_due(data: dict, now: datetime) -> bool:
     return data.get('grace_actions_complete') is True and due_at is not None and due_at <= now
 
 
+def grace_actions_retry_due(data: dict, now: datetime) -> bool:
+    """An admission whose immediate actions failed waits the wipe retry backoff before the next try (SCA-7909).
+
+    Without it a flood of admissions that keep failing is re-selected every reconciler pass and takes the
+    pass's budget. The backoff saturates and never gives up; a marker without a recorded failure (or one
+    reset by a new intent or a restore) stays immediately actionable.
+    """
+    attempts = data.get('grace_actions_failed_attempts')
+    failed_at = aware_utc_datetime(data.get('grace_actions_last_failed_at'))
+    if not isinstance(attempts, int) or failed_at is None:
+        return True
+    return failed_at + deletion_wipe_retry_delay(attempts) <= now
+
+
+def grace_reconcile_lane(data: dict, now: datetime) -> Literal['due', 'actions'] | None:
+    """Which reconciler lane a grace marker needs: its due wipe, its immediate-action retry, or neither yet."""
+    if data.get('grace_actions_complete') is not True:
+        return 'actions' if grace_actions_retry_due(data, now) else None
+    return 'due' if grace_wipe_is_due(data, now) else None
+
+
 def pending_grace_wipes(docs, limit: int, now: datetime) -> list[dict]:
-    """Select incomplete admission receipts and deadline-expired grace wipes."""
+    """Select incomplete admission receipts and deadline-expired grace wipes (the legacy, unfair scan order)."""
     results: list[dict] = []
     if limit <= 0:
         return results

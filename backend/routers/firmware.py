@@ -372,6 +372,12 @@ def _find_candidate_releases(
     return candidates
 
 
+def _newest_release_key(release: Dict) -> Tuple[Tuple[int, ...], str]:
+    """Highest firmware version wins; publish time only breaks ties, so a later backport never beats it."""
+    kv = extract_key_value_pairs(release.get("body"))
+    return _parse_firmware_version(kv.get("release_firmware_version")) or (), release.get("published_at", "")
+
+
 def _find_release_by_version(
     releases: List[Dict],
     release_prefix: str,
@@ -475,20 +481,20 @@ async def _request_audience(
     channel = app_channel(request.headers.get(APP_CHANNEL_HEADER))
     uid_sha256 = None
     if _needs_uid(releases, release_prefix, device_id):
-        uid = await run_in_threadpool(_verified_uid, request.headers.get("authorization"))
+        uid = await run_in_threadpool(_verified_uid, request.headers.get("authorization"), request)
         if uid:
             uid_sha256 = hashlib.sha256(uid.encode("utf-8")).hexdigest()
     return ReleaseAudience(uid_sha256=uid_sha256, channel=channel)
 
 
-def _verified_uid(authorization: Optional[str]) -> Optional[str]:
+def _verified_uid(authorization: Optional[str], request: Optional[Request] = None) -> Optional[str]:
     parts = (authorization or "").split(" ")
     if len(parts) != 2 or not parts[1]:
         return None
     from utils.other.endpoints import verify_token
 
     try:
-        return verify_token(parts[1])
+        return verify_token(parts[1], request=request)
     except Exception:  # an unverifiable token only drops the uid allowlist match
         logger.info("firmware audience: token not verified")
         return None
@@ -545,8 +551,7 @@ async def get_latest_version(
     if not candidates:
         raise HTTPException(status_code=404, detail="No suitable firmware update found for your device version.")
 
-    candidates.sort(key=lambda r: r.get("published_at", ""), reverse=True)
-    return _extract_firmware_response(device, candidates[0])
+    return _extract_firmware_response(device, max(candidates, key=_newest_release_key))
 
 
 @router.get("/v2/firmware/stable", response_model=FirmwareVersionResponse)
@@ -569,8 +574,7 @@ async def get_stable_version(device_model: str, bootloader_sha256: Optional[str]
     if not candidates:
         raise HTTPException(status_code=404, detail="No stable firmware found for your device.")
 
-    candidates.sort(key=lambda r: r.get("published_at", ""), reverse=True)
-    return _extract_firmware_response(device, candidates[0])
+    return _extract_firmware_response(device, max(candidates, key=_newest_release_key))
 
 
 @router.get("/v2/firmware/version", response_model=FirmwareVersionResponse)

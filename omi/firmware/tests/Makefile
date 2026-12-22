@@ -9,6 +9,15 @@ test:
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CFLAGS) test_end_checkpoint.c -o $(BUILD_DIR)/test_end_checkpoint
 	$(BUILD_DIR)/test_end_checkpoint
+	$(CC) $(CFLAGS) -fsanitize=undefined -fno-sanitize-recover=all test_state_machines.c \
+		../omi/src/lib/core/link_tx_fsm.c ../omi/src/lib/core/sd_power_fsm.c \
+		../omi/src/lib/core/mic_aad_fsm.c ../omi/src/lib/core/button_fsm.c \
+		../omi/src/lib/core/watchdog_supervisor.c -o $(BUILD_DIR)/test_state_machines
+	$(BUILD_DIR)/test_state_machines
+	$(CC) $(CFLAGS) -fsanitize=undefined -fno-sanitize-recover=all -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable \
+		-Ibutton_stubs -I../omi/tests/stubs -iquote ../omi/src -iquote ../omi/src/lib/core \
+		test_button_boot_held.c ../omi/src/lib/core/button_fsm.c -o $(BUILD_DIR)/test_button_boot_held
+	$(BUILD_DIR)/test_button_boot_held
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_safe_mode.c -o $(BUILD_DIR)/test_safe_mode
 	$(BUILD_DIR)/test_safe_mode
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_watchdog.c -o $(BUILD_DIR)/test_watchdog
@@ -27,6 +36,8 @@ test:
 	python3 ../omi/sim/test_power_model.py
 	$(CC) $(CFLAGS) -iquote ../omi/src/lib/core ../omi/src/lib/core/audio_packet_logic.c ../omi/tests/host/audio_packet_logic_test.c -o $(BUILD_DIR)/test_audio_packet_logic
 	$(BUILD_DIR)/test_audio_packet_logic
+	$(CC) $(CFLAGS) -fsanitize=undefined -fno-sanitize-recover=all -I../omi/tests/settings_stubs -iquote ../omi/src -iquote ../omi/src/lib/core -Wno-unused-parameter -Wno-unused-variable ../omi/tests/host/ever_synced_time_test.c -o $(BUILD_DIR)/test_ever_synced_time
+	$(BUILD_DIR)/test_ever_synced_time
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_boot_telemetry.c ../omi/src/boot_telemetry_logic.c ../omi/src/diagnostics_packet.c -o $(BUILD_DIR)/test_boot_telemetry
 	$(BUILD_DIR)/test_boot_telemetry
 	$(CC) $(CFLAGS) -I../omi/src ../omi/tests/diagnostics_packet_test.c ../omi/src/diagnostics_packet.c -o $(BUILD_DIR)/test_diagnostics_packet

@@ -17,6 +17,21 @@ const RATE_LIMIT_FLOOR_MS = 5_000
 // account-wide 429 storm so the lanes don't all wake at the same instant.
 const RECONNECT_JITTER_MS = 1_000
 
+// How long a socket must have stayed open before its drop counts as a fresh
+// failure rather than the next step of the same one. A bare open is not proof of
+// health: a session that opens, never delivers a transcript, and drops a few
+// seconds later must keep climbing the backoff, or the client reconnects every
+// ~2s forever (SCA-7923, 2026-11/12: a no-transcript drop every 25-50s, ~130
+// sessions/h from one install, for weeks). Well above that 25-50s cycle.
+export const STABLE_CONNECTION_MS = 120_000
+
+/** Whether a drop should reset the reconnect budget: only when the socket that
+ *  dropped had been open for at least STABLE_CONNECTION_MS. `connectedAt` is the
+ *  epoch ms the socket reached OPEN, or null if it never did. */
+export function connectionWasStable(connectedAt: number | null, now: number): boolean {
+  return connectedAt !== null && now - connectedAt >= STABLE_CONNECTION_MS
+}
+
 /** Capped exponential backoff for the Nth reconnect attempt (1-based): 2s, 4s, 8s,
  *  16s, 32s, then 32s — matching the macOS reference (min(2^n, 32s), no jitter).
  *  The base curve; the live loop uses reconnectDelayJitteredMs. */

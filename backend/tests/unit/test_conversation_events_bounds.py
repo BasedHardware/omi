@@ -59,6 +59,10 @@ _request_deadline_spec = _importlib_util.spec_from_file_location(
 )
 request_deadline_real = _importlib_util.module_from_spec(_request_deadline_spec)
 _request_deadline_spec.loader.exec_module(request_deadline_real)
+_raise_site_path = _BACKEND / "utils" / "other" / "raise_site.py"
+_raise_site_spec = _importlib_util.spec_from_file_location("_omi_real_raise_site_events", str(_raise_site_path))
+raise_site_real = _importlib_util.module_from_spec(_raise_site_spec)
+_raise_site_spec.loader.exec_module(raise_site_real)
 
 
 def _pkg(name):
@@ -152,6 +156,8 @@ def router():
     v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
 
     gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
+    gateway_error_contract.BYOK_INVALID_KEY_ERROR_DETAIL = {"code": "byok_invalid_key"}
+    gateway_error_contract.BYOK_QUOTA_ERROR_DETAIL = {"code": "byok_quota"}
     gateway_error_contract.reprocess_not_completed_http_exception = lambda _error: HTTPException(status_code=503)
     gateway_error_contract.reprocess_request_budget_http_exception = lambda **kwargs: HTTPException(status_code=503)
 
@@ -222,6 +228,7 @@ def router():
         "utils.other.account_gate_http": _pkg("utils.other.account_gate_http"),
         "utils.other.list_budget": list_budget_real,
         "utils.other.request_deadline": request_deadline_real,
+        "utils.other.raise_site": raise_site_real,
         # These tests exercise event/speaker handlers, not list serving. Keep
         # the new router collaborator inside this fixture's existing isolation.
         "utils.cloud_tasks": cloud_tasks,
@@ -250,7 +257,15 @@ def router():
         "utils.request_validation": request_validation,
     }
 
+    fakes["utils.conversations.v3.manual_cuts"].ENDED_AT_HEADER = "X-Omi-Ended-At"
+    fakes["utils.conversations.v3.end_requests"].TAPPED_AT_HEADER = "X-Omi-End-Tapped-At"
+
     with stub_modules(fakes):
+        # Teaching binds conversations_db at import. It must use this fixture's database too.
+        load_module_fresh(
+            "utils.speaker_assignment_teaching",
+            str(_BACKEND / "utils" / "speaker_assignment_teaching.py"),
+        )
         conv = load_module_fresh(
             "routers.conversations",
             os.path.join(str(_BACKEND), "routers", "conversations.py"),

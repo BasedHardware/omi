@@ -26,6 +26,7 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
@@ -319,6 +320,59 @@ void main() {
   }
 
   const pages = {'multi-file card': AutoSyncPage(), 'classic card': SyncPage()};
+
+  testWidgets('repeated server pacing names the wait and retry policy until a success', (tester) async {
+    final wal = _phoneWal('audio_repeat_1790730000.bin');
+    final sync = _Sync([wal]);
+    addTearDown(sync.dispose);
+    await uploadThroughServer(tester, wal);
+    now = now.add(const Duration(seconds: 1801));
+    final (local, file) = await uploadThroughServer(tester, wal);
+    expect(file.existsSync(), isTrue);
+    for (final page in pages.values) {
+      await pumpCard(tester, page, sync, textScale: _largestText);
+      expectReadable(tester, l.deviceUploadsWaitingOnServer);
+      expectReadable(tester, l.syncWaitingAutoRetry);
+      expect(find.text(l.syncCardBackendBusy), findsNothing);
+    }
+    SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+    await pumpCard(tester, const SyncPage(), sync);
+    expect(find.text(l.syncWaitingAutoRetry), findsNothing);
+    expectReadable(tester, l.syncCardPausedOnPhone);
+    now = now.add(const Duration(seconds: 1801));
+    status = 200;
+    await tester.runAsync(() => local.syncWal(wal: wal));
+    _limiter.markLimited(retryAfterSeconds: 30, reason: RateLimitReason.backendBusy);
+    expect(_limiter.repeatedlyPaused, isFalse);
+    _limiter.clear();
+  });
+
+  testWidgets('unpaced 5xx streak clears on acceptance and never asserts mixed audio is on the phone', (tester) async {
+    final previous = UploadHealth.instance;
+    final health = UploadHealth.instance = UploadHealth(clock: () => now);
+    addTearDown(() => UploadHealth.instance = previous);
+    final wal = _phoneWal('audio_server_1790730000.bin');
+    final sync = _Sync([wal]);
+    addTearDown(sync.dispose);
+    for (var i = 0; i < 3; i++) {
+      health.recordFailure(UploadFailureKind.server);
+      now = now.add(const Duration(minutes: 5));
+    }
+    await pumpCard(tester, const SyncPage(), sync);
+    expectReadable(tester, l.deviceUploadsWaitingOnServer);
+    expectReadable(tester, l.syncWaitingAutoRetry);
+    sync.wals.add(_phoneWal('other.bin')
+      ..timerStart -= 3600
+      ..storage = WalStorage.sdcard);
+    sync.notifyListeners();
+    await tester.pump();
+    expect(find.text(l.syncWaitingAutoRetry), findsNothing);
+    expect(find.text(l.syncCardPausedOnPhone), findsNothing);
+    health.recordAccepted();
+    sync.notifyListeners();
+    await tester.pump();
+    expect(find.text(l.deviceUploadsWaitingOnServer), findsNothing);
+  });
 
   for (final entry in pages.entries) {
     testWidgets('${entry.key}: a paced 503 reads as a pause with the phone copy named, and Sync returns after it',

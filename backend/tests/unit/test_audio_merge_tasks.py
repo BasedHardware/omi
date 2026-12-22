@@ -468,5 +468,47 @@ class TestConversationMergeStartedAtCoercion:
         assert captured['started_at_ts'] == 150.0
 
 
+class TestConversationMergeStampFailure:
+    """The Firestore stamp runs after the MP3 upload. A stamp failure on the final
+    Cloud Tasks attempt must write the merge_failed marker (so /urls can retry after
+    the cooldown) instead of 500-ing behind the hourly task name's tombstone."""
+
+    @staticmethod
+    async def _run(task_retry_count):
+        conversation = {
+            'started_at': '2026-01-01T00:00:00+00:00',
+            'audio_files': [{'id': 'af1', 'chunk_timestamps': [100.0, 101.0]}],
+        }
+        payload = {'uid': 'u1', 'conversation_id': 'c1', 'fingerprint': 'fp1'}
+
+        def fake_build(uid, conversation_id, audio_files, started_at_ts, *, strict_sources=False):
+            return b'mp3', [{'len': 1.0, 'wall_offset': 0.0}]
+
+        patches = TestConversationMergeStartedAtCoercion._patched(conversation, fake_build)[:-1] + (
+            patch.object(
+                routers_sync.conversations_db, 'update_conversation', side_effect=RuntimeError('firestore 503')
+            ),
+            patch.object(routers_sync, 'get_sync_tasks_max_attempts', return_value=3),
+        )
+        marker = MagicMock()
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            stack.enter_context(patch.object(routers_sync, 'mark_conversation_playback_unavailable', marker))
+            result = await routers_sync._run_conversation_merge_job(payload, task_retry_count=task_retry_count)
+        return result, marker
+
+    async def test_final_attempt_stamp_failure_marks_merge_failed(self):
+        result, marker = await self._run(task_retry_count=2)
+        assert result.status_code == 200
+        assert b'failed_final' in result.body
+        marker.assert_called_once_with('u1', 'c1', 'fp1', 'merge_failed')
+
+    async def test_early_attempt_stamp_failure_retries_without_marker(self):
+        result, marker = await self._run(task_retry_count=0)
+        assert result.status_code == 500
+        marker.assert_not_called()
+
+
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-v']))

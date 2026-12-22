@@ -2234,8 +2234,14 @@ def test_every_outcome_is_pre_initialised_at_import():
     assert {'long_cap', 'retry_cap', 'deadline', 'provider_error', 'written'} <= outcomes
 
 
-def test_cloud_run_sync_scrapes_the_chunk_metrics():
-    profile = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
+@pytest.mark.parametrize('filename', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_integration.yaml'])
+def test_cloud_run_scrapes_the_chunk_metrics(monkeypatch, filename):
+    from utils.stt import long_finish_metrics
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    monkeypatch.setenv('K_REVISION', 'backend-integration-test')
+    fast_finish.register_metrics()
+    profile = Path(__file__).resolve().parents[2] / 'deploy' / filename
     rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
     (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
     for metric in (
@@ -2245,6 +2251,60 @@ def test_cloud_run_sync_scrapes_the_chunk_metrics():
         fast_finish.CHUNK_QUEUE_SECONDS,
         fast_finish.WALL_SECONDS,
         fast_finish.AUDIO_SECONDS,
+        long_finish_metrics.READY,
+        long_finish_metrics.AUDIO,
     ):
-        samples = [s for family in metric.collect() for s in family.samples]
+        # The application disables Prometheus client-created timestamp samples.
+        samples = [s for family in metric.collect() for s in family.samples if not s.name.endswith('_created')]
         assert samples and all(re.fullmatch(rule['regex'], s.name) for s in samples)
+
+
+def test_idle_integration_revisions_expose_long_finish_telemetry(monkeypatch):
+    from prometheus_client import generate_latest
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    for revision in ('backend-integration-old', 'backend-integration-new'):
+        monkeypatch.setenv('K_REVISION', revision)
+        fast_finish.register_metrics()
+        scrape = generate_latest().decode()
+        assert f'omi_conversations_v3_fast_finish_scrape_ready{{app_revision="{revision}"}} 1.0' in scrape
+        assert 'provider_audio_seconds_total{attempt="fallback",billing="billable",provider="soniox"}' in scrape
+        assert 'fast_finish_seconds_count{stage="provider"}' in scrape
+
+
+def test_long_chunk_attempt_and_soniox_fallback_scopes(monkeypatch):
+    from utils.stt import long_finish_metrics, soniox_batch
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    initial = long_finish_metrics.AUDIO.labels('soniox', 'initial', 'unknown')
+    retry = long_finish_metrics.AUDIO.labels('modulate', 'retry', 'billable')
+    fallback = long_finish_metrics.AUDIO.labels('modulate', 'fallback', 'billable')
+    before = initial._value.get(), retry._value.get(), fallback._value.get()
+    sent, stop = fast_finish._Sent(None), threading.Event()
+
+    def soniox(*args, **kwargs):
+        long_finish_metrics.observe('soniox', 1, 'unknown')
+        raise soniox_batch.SonioxBatchError('timeout', submitted=True)
+
+    def default(*args):
+        long_finish_metrics.observe('modulate', 1, 'billable')
+        return []
+
+    def run(call):
+        now = time.monotonic()
+        return fast_finish._chunk_job(call, [b'\0\0' * RATE], 'en', lambda: True, now + 30, now, 'long', sent, stop)
+
+    monkeypatch.setattr(soniox_batch, 'transcribe', soniox)
+    assert run(fast_finish_soniox.first_then(default, MODULATE_ROUTE, time.monotonic() + 30, 16000)) == []
+
+    calls = []
+
+    def same_provider(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError('retry')
+        return default(*args)
+
+    assert run(same_provider) == []
+    deltas = tuple(counter._value.get() - start for counter, start in zip((initial, retry, fallback), before))
+    assert deltas == (1, 1, 1)

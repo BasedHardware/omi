@@ -183,6 +183,19 @@ TASK_EDGES: tuple[TaskEdge, ...] = (
         deadline_seconds=1500,
         append_route=True,  # create_wake() joins ROUTE onto the handler origin, so the URL carries no path
     ),
+    TaskEdge(
+        id='import-jobs',
+        route='/v2/internal/imports/limitless/run',
+        # utils/cloud_tasks.py dispatches Limitless import chunks whenever IMPORT_JOBS_HANDLER_URL is set.
+        dispatch_when={},
+        target_env='IMPORT_JOBS_HANDLER_URL',
+        dispatch_audience_env='IMPORT_JOBS_TASKS_OIDC_AUDIENCE',
+        verify_audience_env='IMPORT_JOBS_TASKS_OIDC_AUDIENCE',
+        verify_audience_fallback_env='IMPORT_JOBS_HANDLER_URL',
+        audience_fallback=True,  # _import_jobs_oidc_audience(): audience or handler URL
+        empty_target_ok=True,  # unset handler = falls back to in-process background task
+        deadline_seconds=1500,
+    ),
 )
 
 # Flags whose effective value must agree on every listed deployment that exists in the environment. Use for
@@ -199,10 +212,8 @@ READER_SPLIT_SCOPES: dict[str, tuple[str, ...]] = {
     'helm/batch-pipeline-worker': ('BATCH_PIPELINE_', 'STT_CAP_', 'PARAKEET_'),
 }
 # Backend hosts whose overrides are role-local by design, so they never define the fleet value a
-# reader-split compares against. SCA-3120: the projection pump derives integration's env and then
-# pins its own tick cadence and keeps recovery and serving off; the worker must still match the
-# serving fleet, not the pump.
-READER_SPLIT_ROLE_LOCAL: frozenset[str] = frozenset({'cloud_run/backend-projection-pump'})
+# reader-split compares against.
+READER_SPLIT_ROLE_LOCAL: frozenset[str] = frozenset()
 
 # Charts rendered with ``helm template`` exactly like their deploy workflow does. Values files are
 # ``{env}_omi_{name}_values.yaml``; ``image_set`` is the workflow's --set-string image argument.
@@ -1011,6 +1022,8 @@ def _check_edge_audience(
     if not edge.audience_fallback and not edge.dispatch_audience_env and not edge.verify_audience_env:
         return
     sent = (deployment.env.get(edge.dispatch_audience_env, '') if edge.dispatch_audience_env else '').strip()
+    if edge.audience_fallback and not sent:
+        sent = (deployment.env.get(edge.target_env, '')).strip()
     verify_key = edge.verify_audience_env or ''
     verified = (target.env.get(verify_key, '') if verify_key else '').strip()
     fallback_key = edge.verify_audience_fallback_env or edge.target_env

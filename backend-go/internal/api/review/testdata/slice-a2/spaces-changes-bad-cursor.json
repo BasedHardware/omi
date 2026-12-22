@@ -1,0 +1,65 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "review",
+  "id": "spaces-changes-bad-cursor",
+  "rules": [
+    "spaces.changes.validation_order"
+  ],
+  "given": {
+    "clock": "2026-12-11T08:00:00Z",
+    "id_seed": 32,
+    "firestore": {},
+    "redis": {},
+    "providers": [],
+    "postgres": {
+      "directory": {
+        "spaces": [
+          {
+            "space_id": "uid-test-review-a2",
+            "cell": "cell1"
+          }
+        ],
+        "memberships": [
+          {
+            "space_id": "uid-test-review-a2",
+            "uid": "uid-test-review-a2",
+            "role": "owner",
+            "state": "active"
+          }
+        ]
+      },
+      "cell": {
+        "space_heads": [
+          {
+            "space_id": "uid-test-review-a2",
+            "next_seq": 0,
+            "epoch": 2,
+            "tombstoned": false
+          }
+        ],
+        "change_log": [],
+        "cell_docs": [],
+        "sync_cursors": []
+      }
+    }
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/spaces/uid-test-other/changes",
+    "query": [
+      [
+        "cursor",
+        "bad"
+      ]
+    ],
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review-a2"
+      ]
+    ],
+    "json": null
+  },
+  "normalize": [],
+  "then": null
+}

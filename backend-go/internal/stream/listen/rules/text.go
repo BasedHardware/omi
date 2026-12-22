@@ -26,16 +26,24 @@ func ClientTexts() []ClientText { return []ClientText{ClientBarrier, ClientClaim
 // LEP1 field is a barrier instead, and Python pairs it as it does today. So is text that
 // Go's JSON parser refuses but Python's accepts (NaN, Infinity): Python then sees it as text.
 func ClassifyClientText(text []byte) ClientText {
-	if len(text) > MaxFrameBytes || !bytes.Contains(text, []byte(claimType)) {
-		return ClientBarrier
+	if len(text) <= MaxFrameBytes && bytes.Contains(text, []byte(claimType)) && IsCaptureClaim(text) {
+		return ClientClaim
+	}
+	return ClientBarrier
+}
+
+// IsCaptureClaim also recognizes long claims Python has to receive as text.
+func IsCaptureClaim(text []byte) bool {
+	if !bytes.Contains(text, []byte(claimType)) && !bytes.ContainsRune(text, '\\') {
+		return false
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(text, &fields) != nil {
-		return ClientBarrier
+		return false
 	}
 	var kind string
 	if raw, ok := fields["type"]; !ok || json.Unmarshal(raw, &kind) != nil || kind != claimType {
-		return ClientBarrier
+		return false
 	}
-	return ClientClaim
+	return true
 }

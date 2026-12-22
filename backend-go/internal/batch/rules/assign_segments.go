@@ -67,14 +67,23 @@ func BuildAssignmentSegments(in AssignmentBuildInput) ([]AssignmentRow, error) {
 	result := make([]AssignmentRow, len(groups))
 	offset := words[0].Start
 	for i, group := range groups {
-		result[i] = assignBuildSegment(in, group, i, offset, authoritative, vendor)
+		group.Start = (group.Start - offset) + offset
+		group.End = (group.End - offset) + offset
+		if group.End-group.Start > maxVADAudioSeconds {
+			return nil, errors.New("segment_over_cap")
+		}
+		// Undoing the grouper offset can leave sub-sample roundoff at EOF.
+		if !(group.Start >= 0 && group.Start <= group.End && group.End <= in.Media.AudioSeconds+1e-9) {
+			return nil, errors.New("transcript_clock")
+		}
+		result[i] = assignBuildSegment(in, group, i, authoritative, vendor)
 	}
 	return result, nil
 }
 
 func assignBoundedWords(media AssignmentMedia) ([]AssignmentWord, error) {
 	duration := media.AudioSeconds
-	if !(duration > 0 && duration <= 7200) || math.Abs(duration-media.Duration) > 0.1+1.0/16000+1e-9 {
+	if !(duration > 0 && duration <= maxVADAudioSeconds) || math.Abs(duration-media.Duration) > 0.1+1.0/16000+1e-9 {
 		return nil, errors.New("result duration differs from capture")
 	}
 	if len(media.Words) == 0 || len(media.Words) > 50000 {
@@ -233,7 +242,7 @@ func assignSplitWord(word AssignmentWord) []AssignmentWord {
 	return chunks
 }
 
-func assignBuildSegment(in AssignmentBuildInput, g AssignmentWord, index int, offset float64, authoritative, vendor bool) AssignmentRow {
+func assignBuildSegment(in AssignmentBuildInput, g AssignmentWord, index int, authoritative, vendor bool) AssignmentRow {
 	scope := "sync:" + in.Media.SegmentID
 	status, match := any("unknown"), any(nil)
 	if authoritative {
@@ -260,7 +269,7 @@ func assignBuildSegment(in AssignmentBuildInput, g AssignmentWord, index int, of
 	}
 	row := AssignmentRow{
 		"id":   in.UUIDv5URL("batch:" + in.Media.SegmentID + ":" + strconv.Itoa(index)),
-		"text": assignBrand(assignCapitalize(strings.TrimSpace(g.Text))), "start": (g.Start - offset) + offset, "end": (g.End - offset) + offset,
+		"text": assignBrand(assignCapitalize(strings.TrimSpace(g.Text))), "start": g.Start, "end": g.End,
 		"speaker": g.Speaker, "speaker_id": speakerID, "speaker_id_scope": scope, "stt_provider": provider,
 		"is_user": false, "person_id": nil, "translations": []AssignmentRow{},
 		"speaker_identity_status": status, "speaker_match_source": match, "speaker_label_source": nil,

@@ -114,6 +114,9 @@ class LegacyRingModel implements DeviceConnection {
   /// Drop the link after this many records of the next read (then clears).
   int? dropAfterRecords;
 
+  /// Send READ_BEGIN, then nothing: a pendant that stalls without a link loss.
+  bool silentAfterBegin = false;
+
   void Function(List<int>)? _onBytes;
   StreamController<List<int>> _controller = StreamController<List<int>>.broadcast();
 
@@ -148,6 +151,7 @@ class LegacyRingModel implements DeviceConnection {
     dropAfterRecords = null;
     scheduleMicrotask(() async {
       _onBytes?.call(legacyTestReadBegin(startSeq, count));
+      if (silentAfterBegin) return;
       for (var i = 0; i < count; i++) {
         if (dropAt != null && i == dropAt) {
           epoch++;

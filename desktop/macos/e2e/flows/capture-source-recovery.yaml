@@ -10,6 +10,7 @@ covers:
   - desktop/macos/Desktop/Sources/AppState/SharedCaptureSilentMicRecoveryPolicy.swift
   - desktop/macos/Desktop/Sources/SystemAudioCaptureService.swift
   - desktop/macos/Desktop/Sources/AudioCaptureService.swift
+  - desktop/macos/Desktop/Sources/AppState/AppState+CaptureLivenessRecovery.swift
 preconditions:
   - auth_ready
 

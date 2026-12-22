@@ -69,6 +69,9 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   @override
   String? get activeRecordingId => null;
   @override
+  DateTime? get liveWindowStartedAt => _startedAt;
+  late final DateTime _startedAt = DateTime.now().subtract(const Duration(minutes: 8));
+  @override
   bool get pendantCaptureVerified => true;
 
   /// The no-audio variant: the pendant is connected but its audio stopped arriving and recovery

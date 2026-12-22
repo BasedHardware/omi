@@ -52,16 +52,16 @@ EXCEPTIONS = {
     ('backend/scripts/finops/vendor/openai_admin.py', 'api_get', 'OpenAI URL BASE_URL'): 1,
     ('backend/scripts/rag/_shared.py', '<module>', 'langchain_openai.OpenAIEmbeddings'): 1,
     (
+        'backend/scripts/replay-conversation-flex.py',
+        'LocalProvider.complete',
+        'llm_gateway.gateway.providers.OpenAICompatibleChatCompletionProvider',
+    ): 1,
+    (
         'backend/scripts/smoke-llm-gateway-openai-schemas.py',
         'main',
         'llm_gateway.gateway.providers.OpenAICompatibleChatCompletionProvider',
     ): 1,
     ('backend/scripts/stt/h_brainstorming.py', 'execute', 'openai.OpenAI'): 1,
-    (
-        'backend/testing/finalization_replay/gateway_bridge.py',
-        'gateway_bridge.serve',
-        'llm_gateway.gateway.providers.OpenAICompatibleChatCompletionProvider',
-    ): 1,
     (
         'backend/testing/replay_harness_llm_gateway_fake_upstream/oracle.py',
         '_run_gateway_oracle',

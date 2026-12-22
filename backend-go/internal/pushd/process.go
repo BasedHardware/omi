@@ -25,7 +25,8 @@ const (
 type Process struct {
 	ConversationID     string
 	Language           string
-	BYOKKeys           map[string]string
+	HasBYOK            bool
+	External           bool
 	FinalizationJobID  string
 	DispatchGeneration *int64
 	ResultProtocol     int64
@@ -50,11 +51,10 @@ func parseProcess(body []byte) (Process, error) {
 			return Process{}, protocolError("language must be a string")
 		}
 	}
-	if raw := fields["byok_keys"]; !falsy(raw) {
-		if p.BYOKKeys, err = parseBYOK(raw); err != nil {
-			return Process{}, err
-		}
-	}
+	// The sender may hold credentials. Only their presence is relevant to pushd.
+	p.HasBYOK = !falsy(fields["byok_keys"])
+	route, _ := optionalString(fields["finalization_route"])
+	p.External = route == "external"
 	if err := parseFinalizationFields(&p, fields); err != nil {
 		return Process{}, err
 	}
@@ -115,28 +115,6 @@ func parseCloseControl(p Process, fields map[string]json.RawMessage) (Process, e
 	return p, nil
 }
 
-// parseBYOK mirrors `res.get('byok_keys') or None` for a truthy value: it must be an object
-// of strings. The caller treats every falsy JSON value as no keys.
-func parseBYOK(raw json.RawMessage) (map[string]string, error) {
-	invalid := protocolError("byok_keys must be an object")
-	if !isObject(raw) {
-		return nil, invalid
-	}
-	var values map[string]json.RawMessage
-	if json.Unmarshal(raw, &values) != nil {
-		return nil, invalid
-	}
-	keys := make(map[string]string, len(values))
-	for name, value := range values {
-		var s string
-		if firstByte(value) != '"' || json.Unmarshal(value, &s) != nil {
-			return nil, invalid
-		}
-		keys[name] = s
-	}
-	return keys, nil
-}
-
 func falsy(raw json.RawMessage) bool {
 	switch string(bytes.TrimSpace(raw)) {
 	case "", "null", "false", `""`, "[]", "{}":
@@ -148,10 +126,7 @@ func falsy(raw json.RawMessage) bool {
 		return err == nil && f == 0
 	}
 	if c := firstByte(trimmed); c == '[' || c == '{' {
-		var items []json.RawMessage
-		var object map[string]json.RawMessage
-		return (json.Unmarshal(trimmed, &items) == nil && len(items) == 0) ||
-			(json.Unmarshal(trimmed, &object) == nil && len(object) == 0)
+		return len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) == 0
 	}
 	return false
 }

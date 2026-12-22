@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import hashlib
 import re
 import struct
+import time
+from typing import Protocol
 
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
@@ -140,7 +142,26 @@ def close_abandoned_upload(bucket, intent: Intent):
     return {'bucket': bucket.name, 'generation': generation, 'kind': kind}
 
 
-def fence_late_creation(bucket, intent: Intent):
+class ObjectLocator(Protocol):
+    @property
+    def path(self) -> str: ...
+
+
+class ErasureDeadlineReached(TimeoutError):
+    """The caller's deadline passed before the next call was sent. Nothing is left in flight."""
+
+
+def call_timeout(timeout, deadline):
+    """One call's timeout within ``deadline`` (time.monotonic()); refuse to send once it has passed."""
+    if deadline is None:
+        return timeout
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise ErasureDeadlineReached('erasure deadline reached before the next call')
+    return min(timeout, left)
+
+
+def fence_late_creation(bucket, intent: ObjectLocator, *, timeout=10, deadline=None):
     """Fence the exact locator before version enumeration. Never delete the live marker.
 
     A race returns PreconditionFailed to the durable erase owner. It retries this
@@ -148,51 +169,84 @@ def fence_late_creation(bucket, intent: Intent):
     """
     blob = bucket.blob(intent.path)
     try:
-        blob.reload(retry=None, timeout=10)
+        blob.reload(retry=None, timeout=call_timeout(timeout, deadline))
         observed = int(blob.generation or 0)
         if observed <= 0:
             raise ValueError('missing erase generation')
         if blob.size == len(_MARKER):
-            raw = blob.download_as_bytes(if_generation_match=observed, timeout=10, retry=None)
+            raw = blob.download_as_bytes(
+                if_generation_match=observed, timeout=call_timeout(timeout, deadline), retry=None
+            )
             if raw == _MARKER:
                 return observed
     except NotFound:
         observed = 0
-    blob.upload_from_string(_MARKER, if_generation_match=observed, retry=None, timeout=10)
+    blob.upload_from_string(_MARKER, if_generation_match=observed, retry=None, timeout=call_timeout(timeout, deadline))
     generation = int(blob.generation or 0)
     if generation <= 0:
         raise ValueError('missing marker generation')
     return generation
 
 
-def erase_versions(bucket, intent: Intent, *, limit=16):
+def _list_versions(bucket, path, *, limit, timeout, deadline):
+    """Up to ``limit`` versions of ``path``, one page request at a time, each capped by ``deadline``.
+
+    The SDK iterator fixes one timeout for every page it fetches; paging by token re-checks the
+    deadline before each request instead.
+    """
+    found, token = [], None
+    while len(found) < limit:
+        page_kwargs = {'page_token': token} if token else {}
+        listing = bucket.list_blobs(
+            prefix=path,
+            versions=True,
+            max_results=limit - len(found),
+            timeout=call_timeout(timeout, deadline),
+            retry=None,
+            **page_kwargs,
+        )
+        pages = getattr(listing, 'pages', None)
+        if pages is None:  # local and fake buckets return the whole listing
+            found.extend(listing)
+            break
+        found.extend(next(iter(pages), ()))
+        token = getattr(listing, 'next_page_token', None)
+        if not isinstance(token, str) or not token:
+            break
+    return found[:limit]
+
+
+def erase_versions(bucket, intent: ObjectLocator, *, limit=16, timeout=10, deadline=None):
     """Erase obsolete versions after fencing late creation. Return False if another page is needed.
 
     Bucket soft-delete/versioning settings require separate operator qualification.
     Never infer a successful physical purge from this adapter on a soft-delete bucket.
+    ``deadline`` (time.monotonic()) caps every call's timeout by the time left, stops before
+    the next delete (returning False) and raises ErasureDeadlineReached before any other call
+    once it has passed, so a caller bounds one remote unit's wall time. No call retries.
     """
     if type(limit) is not int or not 1 <= limit <= 64:
         raise ValueError('invalid erase page size')
-    marker = fence_late_creation(bucket, intent)
+    marker = fence_late_creation(bucket, intent, timeout=timeout, deadline=deadline)
     seen = 0
-    for item in bucket.list_blobs(prefix=intent.path, versions=True, max_results=limit + 1, timeout=10, retry=None):
+    for item in _list_versions(bucket, intent.path, limit=limit + 1, timeout=timeout, deadline=deadline):
         if item.name != intent.path:
             raise ValueError('unexpected object sharing the intent prefix')
         generation = int(item.generation or 0)
         if generation <= 0:
             raise ValueError('unversioned journal object')
         if generation != marker:
-            if seen == limit:
+            if seen == limit or (deadline is not None and time.monotonic() >= deadline):
                 return False
             seen += 1
             try:
                 bucket.blob(intent.path, generation=generation).delete(
-                    if_generation_match=generation, retry=None, timeout=10
+                    if_generation_match=generation, retry=None, timeout=call_timeout(timeout, deadline)
                 )
             except NotFound:
                 pass
     if seen:
         return False  # fresh bounded listing verifies the last page on retry
     live = bucket.blob(intent.path)
-    live.reload(if_generation_match=marker, retry=None, timeout=10)
+    live.reload(if_generation_match=marker, retry=None, timeout=call_timeout(timeout, deadline))
     return True

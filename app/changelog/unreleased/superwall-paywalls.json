@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Superwall paywalls are behind the Omi flag superwall-paywalls, which has no rule (nobody enrolled, the SDK is never configured). Nothing changes for any account until the rule is ramped."
+}

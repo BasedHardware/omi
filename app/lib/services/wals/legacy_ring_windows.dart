@@ -69,6 +69,7 @@ class LegacyRingPassFix {
   final DateTime Function() _clock;
 
   DateTime? firstReadAt;
+  DateTime? lastDataAt; // Set by the reader on each transfer DATA.
   DateTime? _startedAt;
   int reads = 0;
   int reachedSeq = 0;
@@ -159,6 +160,7 @@ class LegacyRingPassFix {
       await backoff?.settlePass(
           deviceId: deviceId,
           firstReadAt: firstReadAt,
+          lastDataAt: lastDataAt,
           now: now,
           complete: complete,
           linkLost: linkLost,

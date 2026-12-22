@@ -1,0 +1,3 @@
+{
+  "change": "Naming a speaker now applies to every unnamed line of that voice by default, and never renames lines already named to someone else"
+}

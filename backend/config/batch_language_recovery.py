@@ -80,6 +80,29 @@ def independent_attempted(job):
     return receipt.get('outcome') in {'started', 'words', 'empty', 'error'}
 
 
+PARKED_RECOVERY_ENABLED_ENV = 'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED'
+PARKED_RECOVERY_OWNERS_ENV = 'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS'
+PARKED_RECOVERY_UNITS_ENV = 'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_UNITS'
+ALL_OWNERS = '*'
+
+
+def _listed(raw):
+    return tuple(dict.fromkeys(value.strip() for value in raw.split(',') if value.strip()))
+
+
+def parked_recovery_scope():
+    """(owner uids, unit ids) the parked language pass may return to recovery, or None while it is off.
+
+    Default off. Needs the switch and at least one explicit owner uid or unit id; ``*`` as an
+    owner takes every owner. Read per pass (#28410).
+    """
+    if os.getenv(PARKED_RECOVERY_ENABLED_ENV, 'false').strip().lower() != 'true':
+        return None
+    owners = _listed(os.getenv(PARKED_RECOVERY_OWNERS_ENV, ''))
+    units = _listed(os.getenv(PARKED_RECOVERY_UNITS_ENV, ''))
+    return (owners, units) if owners or units else None
+
+
 REPAIR_EPOCH = 4
 REPAIR_PROVIDER = 'modulate'
 

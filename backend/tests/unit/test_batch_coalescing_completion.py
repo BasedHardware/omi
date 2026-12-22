@@ -32,6 +32,7 @@ from utils.sync import legacy_dark
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['merged', 'individual'])
 async def test_mobile_hold_headers_survive_coalescing_and_publication(client, tmp_path, monkeypatch, mode):
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     start = int(router.time.time())
     counts = []
     for with_seal_age in (False, True):
@@ -111,6 +112,7 @@ async def exercise_publication(client, tmp_path, monkeypatch, mode, start, with_
     monkeypatch.setattr(intake, 'with_context', lambda wav, _: wav)
 
     states = ['fg60', 'bg300', 'fg_preview300', 'none']
+    arms = ['treatment', 'control', 'control', 'treatment'] if with_seal_age else ['control'] * len(states)
     seal_ages = [60_500, 300_000, 325_000, 50]
 
     def phone_age_count(state):
@@ -135,6 +137,7 @@ async def exercise_publication(client, tmp_path, monkeypatch, mode, start, with_
                 'X-App-Platform': platform,
                 'X-Device-Id-Hash': 'abcd1234',
                 'X-Omi-Upload-Hold': state,
+                'X-Omi-Batch-Silence-Arm': arms[index],
                 'X-Omi-Upload-Hold-Age-Ms': '000086400',
                 'X-Omi-Upload-Trace': f'sealed={now - 100};gate=none',
                 'X-Omi-Upload-Journal-Recovery': 'fresh',
@@ -202,8 +205,10 @@ async def exercise_publication(client, tmp_path, monkeypatch, mode, start, with_
     delivered = Mock()
     monkeypatch.setattr(metrics, 'DELIVERED', delivered)
     monkeypatch.setattr(projection, 'time', lambda: now + 22)
-    for target in targets:
+    for index, target in enumerate(targets):
         segment_ids = db.rows['intakes', target]['segment_ids']
+        expected = 'unknown' if mode == 'merged' and len(set(arms)) > 1 else arms[index]
+        assert {db.rows['jobs', sid]['silence_arm'] for sid in segment_ids} == {expected}
         binding = ProjectionBinding(**db.rows['jobs', segment_ids[0]]['projection_binding'])
         publish, _, _ = native_finish_completion(
             monkeypatch,
@@ -265,11 +270,19 @@ def test_completion_reads_before_writes_and_replay_does_not_extend_expiry(receip
     client, binding, ledger, intake_ref, content_ref = receipts
     transaction = client.transaction()
     prepared = completion.prepare(client, 'synthetic', transaction, binding, ledger)
-    result = {'new_memories': [], 'updated_memories': [], 'failed_segments': 0, 'total_segments': 2, 'errors': []}
+    result = {
+        'new_memories': [],
+        'updated_memories': [],
+        'failed_segments': 0,
+        'total_segments': 2,
+        'errors': [],
+        'speech_detected_no_text': True,
+    }
     completion.write(transaction, prepared, result, 100)
     saved = deepcopy(client.rows)
     assert saved[content_ref.path]['status'] == 'completed'
     assert saved[content_ref.path]['result']['total_segments'] == 1
+    assert saved[content_ref.path]['result']['speech_detected_no_text'] is True
     assert saved[intake_ref.path]['coalesce_target'] == binding.job_id
     ledger['status'] = 'completed'
     prepared = completion.prepare(client, 'synthetic', client.transaction(), binding, ledger)

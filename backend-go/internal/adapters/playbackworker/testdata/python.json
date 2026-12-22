@@ -1,0 +1,53 @@
+{
+  "owner": {
+    "id": "c",
+    "started_at": "2026-01-01T00:00:00Z",
+    "recording_pieces": [
+      {
+        "recording_id": "r",
+        "audio_file_id": "f",
+        "start": 0.25,
+        "end": 1.75
+      }
+    ],
+    "audio_files": [
+      {
+        "id": "alias",
+        "recording_id": "r",
+        "recording_file_id": "f"
+      }
+    ]
+  },
+  "recording": {
+    "id": "r",
+    "recording": true,
+    "claims": [
+      {
+        "conversation_id": "c"
+      }
+    ],
+    "audio_files": [
+      {
+        "id": "f",
+        "started_at": "2026-01-01T00:00:03Z",
+        "duration": 2.0,
+        "chunk_timestamps": [
+          101.0
+        ]
+      }
+    ],
+    "deleted_spans": [
+      {
+        "start": "2026-01-01T00:00:03.500Z",
+        "end": "2026-01-01T00:00:04Z"
+      }
+    ]
+  },
+  "fingerprint": "d03121d217084bcad6702bd668bbcdaf80525c3c2ba25cf18cbdaa3e987386f5",
+  "scope": "630fc2d62c9a5c2e9621918773afe59c82110f395ac5737ac40c17acefaba80e",
+  "artifact": "2b0e6afc5fbaf7d2387a08b669895a4a1ec0190ef3a538e215f410225007d4c7",
+  "eager": "08b5659f7012",
+  "source": "53912f072d57828a52c33a8696ae57f025e686a25ff635e9fd1299675a2d7e2d",
+  "absent": "f6dc66264c8c712065e1de3ebca2620ca96e1455428a77056d394a62e6d66ddf",
+  "pending": "b87a8b1242661c7f26eb677a5a939d5494da804cd34b952a5a2fc225e8412199"
+}

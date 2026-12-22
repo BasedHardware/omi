@@ -122,17 +122,19 @@ def test_kill_switch_and_redis_failure_fail_open(redis, monkeypatch):
     assert degraded.call_args.kwargs['from_mode'] == 'redis_record'
 
 
-def test_success_path_queues_rollup_without_blocking_raw_event(monkeypatch):
+def test_success_path_queues_rollup_and_sends_no_raw_event(monkeypatch):
     capture = Mock(return_value=True)
     queued = []
     monkeypatch.setattr(analytics, 'emit_product_event', capture)
     monkeypatch.setattr(analytics, 'submit_with_context', lambda executor, fn, **kw: queued.append((fn, kw)))
     monkeypatch.delenv(rollup.ENABLED_ENV, raising=False)
+    before = datetime.now(timezone.utc)
     analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', initiator='user')
-    assert capture.call_args.kwargs['event'] == 'MCP Tool Use Succeeded'
+    after = datetime.now(timezone.utc)
+    # MCP-RAW-100: the daily rollup is the PostHog record; the raw event is not sent.
+    assert capture.call_count == 0
     assert len(queued) == 1
     fn, kwargs = queued[0]
-    occurred_at = capture.call_args.kwargs['timestamp']
     assert fn is rollup.record_success
     assert kwargs == {
         'uid': 'u',
@@ -141,13 +143,16 @@ def test_success_path_queues_rollup_without_blocking_raw_event(monkeypatch):
         'initiator': 'user',
         'now': kwargs['now'],
         'agent': 'unknown',
+        'plan_tier': 'unknown',
     }
     # The UTC day comes from the success time, not from when the queued task runs.
-    assert kwargs['now'].tzinfo is not None and kwargs['now'] == occurred_at
+    assert kwargs['now'].tzinfo is not None and before <= kwargs['now'] <= after
     monkeypatch.setenv(rollup.ENABLED_ENV, 'false')
     queued.clear()
     analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', initiator='user')
-    assert queued == [] and capture.call_count == 2
+    # Rollup off: the raw event is the fallback source, so MCP activity never goes blind.
+    assert queued == [] and capture.call_count == 1
+    assert capture.call_args.kwargs['event'] == 'MCP Tool Use Succeeded'
 
 
 def test_day_bucket_follows_the_success_time_not_the_worker_clock(redis):
@@ -234,6 +239,7 @@ async def test_sweeper_offloads_work_and_cancels(monkeypatch):
         swept.set()
 
     monkeypatch.setattr(rollup, 'run_blocking', blocking)
+    monkeypatch.setattr(rollup, 'get_server_posthog_client', lambda event: object())
     task = asyncio.create_task(rollup.sweep_forever())
     try:
         await asyncio.wait_for(swept.wait(), timeout=1)
@@ -279,6 +285,56 @@ def test_success_path_passes_a_bounded_agent_to_the_rollup(monkeypatch):
     assert [kw['agent'] for kw in queued] == ['muse', 'unknown']
 
 
+def test_snapshot_carries_bounded_plan_tier(redis):
+    def record_plan(at, plan_tier):
+        return rollup.record_success(
+            uid='u1',
+            client='codex',
+            tool='get_memories',
+            initiator='user',
+            now=DAY + timedelta(seconds=at),
+            redis=redis,
+            clock_s=T0 + at,
+            plan_tier=plan_tier,
+        )
+
+    assert record_plan(0, 'plus')
+    # An unresolved later call (cap off, legacy account) keeps the known tier.
+    assert record_plan(10, 'unknown')
+    _, emitted = flush(redis, DAY + timedelta(days=1))
+    assert emitted[0]['properties']['plan_tier'] == 'plus'
+
+
+def test_snapshot_without_plan_reads_unknown_and_unbounded_values_are_dropped(redis):
+    assert record(redis, 0)
+    _, emitted = flush(redis, DAY + timedelta(days=1))
+    assert emitted[0]['properties']['plan_tier'] == 'unknown'
+    assert rollup.snapshot_properties('20261123', 'codex', {b'plan': b'enterprise'})['plan_tier'] == 'unknown'
+    assert [rollup.plan_tier_enum(v) for v in ('basic', 'architect', 'unlimited', None, 7)] == [
+        'basic',
+        'architect',
+        'unlimited',
+        'unknown',
+        'unknown',
+    ]
+
+
+def test_success_path_passes_plan_tier_without_reading_a_subscription(monkeypatch):
+    from database import users as users_db
+
+    queued = []
+    monkeypatch.setattr(analytics, 'emit_product_event', Mock(return_value=True))
+    monkeypatch.setattr(analytics, 'submit_with_context', lambda executor, fn, **kw: queued.append(kw))
+    monkeypatch.delenv(rollup.ENABLED_ENV, raising=False)
+    # Any subscription read on this path is a regression: 0 extra Firestore reads per call.
+    for name in ('get_user_valid_subscription', 'get_existing_user_subscription', 'get_user_subscription'):
+        monkeypatch.setattr(users_db, name, Mock(side_effect=AssertionError(f'{name} read on the MCP success path')))
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', plan_tier='plus')
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', plan_tier='vip')
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex')
+    assert [kw['plan_tier'] for kw in queued] == ['plus', 'unknown', 'unknown']
+
+
 def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):
     class FixedDatetime(datetime):
         @classmethod
@@ -311,3 +367,11 @@ def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):
     assert rows['2026-12-09']['status'] == 'pending_next_recap'
     assert rows['2026-12-01']['status'] == 'not_generated'
     ahead.assert_called_once_with('synthetic-owner', limit=8, start_date='2026-12-10', end_date='2026-12-17')
+
+
+@pytest.mark.asyncio
+async def test_sweeper_stands_down_without_a_capture_client(monkeypatch, caplog):
+    monkeypatch.setattr(rollup, 'get_server_posthog_client', lambda event: None)
+    monkeypatch.setattr(rollup, 'run_blocking', Mock(side_effect=AssertionError('swept')))
+    await rollup.sweep_forever()
+    assert 'outcome=sweep_off reason=config_incomplete' in caplog.text

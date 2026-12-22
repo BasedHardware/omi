@@ -24,11 +24,14 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
 
     init(
         defaults: UserDefaults = .standard,
-        decodeJSON: @escaping (Data) throws -> Any = { try JSONSerialization.jsonObject(with: $0) }
+        decodeJSON: @escaping (Data) throws -> Any = { try JSONSerialization.jsonObject(with: $0) },
+        gapMs: Int64 = 30_000,
+        writeData: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
     ) {
         self.defaults = defaults
         self.decodeJSON = decodeJSON
-        super.init(tag: "BatchWriter", queueLabel: "com.omi.batchAudioWriter", recoveryPrefix: "audio_omibatch_")
+        self.gapMs = gapMs
+        super.init(tag: "BatchWriter", queueLabel: "com.omi.batchAudioWriter", recoveryPrefix: "audio_omibatch_", writeData: writeData)
     }
 
     // Policy state. `lastFrameMs` is queue-confined; the two flags below are only
@@ -44,7 +47,11 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
 
     private let maxFileBytes: Int64 = 32 * 1024 * 1024 // ~32 MB per file
     private let maxFileSeconds: Int64 = 900 // 15 min per file
-    private let gapMs: Int64 = 30_000 // start a new file after this silence gap
+    // A file ends this long after the device's last packet. The gap used to be noticed only when
+    // the next packet arrived, so a finished recording stayed an unfinalized .part (never synced)
+    // until the next sound; a timer on `queue` now closes it on time.
+    private let gapMs: Int64
+    private var gapCheckArmed = false
 
     private struct Config {
         let deviceId: String
@@ -56,10 +63,87 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         let dir: String
     }
 
+    // BLE and method-channel calls arrive on main. Park writes must finish
+    // before returning true: the caller still owns the original packet on error.
+    private let parkAdmission = CaptureAdmissionPolicyDecoder()
+    private var park: Config?
+    private var upload: [String: Any]?
+    private var parkedFiles: [URL] = []
+    private var sttSnapshot: String?
+
+    func enterLockedPark(_ args: [String: Any]) -> Bool {
+        guard park == nil, let uid = args["uid"] as? String, !uid.isEmpty,
+              let recording = args["recordingSessionId"] as? String, !recording.isEmpty,
+              let dir = args["dir"] as? String, !dir.isEmpty,
+              let config = parseConfig(args, dir: dir), config.deviceType == "omi",
+              ["opus", "opus_fs320"].contains(config.codec), config.sampleRate == 16000 else { return false }
+        sttSnapshot = defaults.string(forKey: "flutter.customSttConfig")
+        if let raw = sttSnapshot, !raw.isEmpty {
+            guard let stt = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+                  stt["provider"] as? String == "omi" else { return false }
+        }
+        guard permitsPark(uid) else { return false }
+        queue.sync {
+            closeCurrentLocked("park_enter")
+            upload = args
+            upload?["sttSnapshot"] = sttSnapshot
+            park = config
+        }
+        wasEnabled = false
+        return true
+    }
+
+    private func permitsPark(_ uid: String) -> Bool {
+        defaults.string(forKey: "flutter.uid") == uid &&
+            !defaults.bool(forKey: "flutter.batchModeEnabled") &&
+            !defaults.bool(forKey: "flutter.onDeviceOverflowActive") &&
+            defaults.object(forKey: "flutter.autoSyncOfflineRecordings") as? Bool != false &&
+            defaults.string(forKey: "flutter.customSttConfig") == sttSnapshot
+    }
+
+    func exitLockedPark() -> [URL] {
+        queue.sync {
+            if park != nil { closeCurrentLocked("park_exit") }
+            park = nil
+            upload = nil
+            defer { parkedFiles.removeAll() }
+            return parkedFiles
+        }
+    }
+
+    var lockedParkActive: Bool { park != nil }
+
+    override func onFinalizedLocked(_ file: URL, reason: String) {
+        guard let upload else { return super.onFinalizedLocked(file, reason: reason) }
+        parkedFiles.append(file)
+        // On exit Dart takes the tail directly, including an End checkpoint.
+        if reason != "park_exit", reason != "write_error",
+           let uid = upload["uid"] as? String, permitsPark(uid) {
+            OmiLockedParkUploader.shared.enqueue(file, config: upload)
+        }
+    }
+
     /// Returns true if the packet was consumed for batch capture (caller must then
     /// skip forwarding it to Dart). Returns false to let realtime forwarding proceed.
     @discardableResult
     func handle(peripheralUuid: String, serviceUuid: String, characteristicUuid: String, value: Data) -> Bool {
+        if let config = park, config.deviceId == peripheralUuid.lowercased(),
+           config.serviceUuid == serviceUuid.lowercased(), config.characteristicUuid == characteristicUuid.lowercased() {
+            let consumed = queue.sync {
+                guard let uid = upload?["uid"] as? String, permitsPark(uid) else { return false }
+                let admission = CaptureAdmissionPolicy.load(from: defaults, decoder: parkAdmission)
+                if admission.muted { touchKeepAlive(); return true }
+                let frames = transformFrames(deviceType: config.deviceType, value: value)
+                return frames.isEmpty || writeFrames(frames, config: config, admittedRevision: admission.revision)
+            }
+            if consumed { return true }
+            NSLog("[LockedPark] native admission or write failed, resuming normal route")
+            queue.sync {
+                closeCurrentLocked("park_exit")
+                park = nil
+                upload = nil
+            }
+        }
         guard let config = loadConfig() else {
             // Offline mode is off (the common case). Finalize an in-progress file only on the
             // enabled->disabled edge — never schedule per-packet work on the BLE hot path.
@@ -114,23 +198,46 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         }
     }
 
-    private func writeFrames(_ frames: [Data], config: Config, admittedRevision: Int64) {
+    /// One pending check at a time, so a stream of packets schedules nothing per packet.
+    private func armGapCheck(afterMs: Int64) {
+        guard !gapCheckArmed else { return }
+        gapCheckArmed = true
+        queue.asyncAfter(deadline: .now() + .milliseconds(Int(afterMs))) { [weak self] in
+            guard let self else { return }
+            self.gapCheckArmed = false
+            guard self.isOpen, self.lastFrameMs > 0 else { return }
+            let now = CheckedIntegerConversion.epochMs()
+            let idle = now - self.lastFrameMs
+            let untilCut = self.park == nil ? Int64.max : (self.currentStartSec + 150) * 1000 - now
+            if untilCut <= 0 {
+                self.closeCurrentLocked("rotate")
+            } else if idle >= self.gapMs {
+                self.closeCurrentLocked("gap")
+            } else {
+                self.armGapCheck(afterMs: min(untilCut, self.gapMs - idle))
+            }
+        }
+    }
+
+    @discardableResult
+    private func writeFrames(_ frames: [Data], config: Config, admittedRevision: Int64) -> Bool {
         // The callback may have queued work before a mute, unmute, or mode
         // transition. Retire that work before it can rotate/open a file.
-        let admission = CaptureAdmissionPolicy.load(from: defaults)
+        let admission = CaptureAdmissionPolicy.load(from: defaults, decoder: parkAdmission)
         guard admission.permits(admittedRevision: admittedRevision) else {
             if admission.muted { touchKeepAlive() }
-            return
+            return true
         }
         let nowMs = CheckedIntegerConversion.epochMs()
 
         // Gap finalize: a pause longer than gapMs starts a new file (so the
-        // backend places resumed audio as a separate conversation).
+        // backend places resumed audio as a separate conversation). The timer
+        // normally closes it first; this catches a check that has not run yet.
         if isOpen, lastFrameMs > 0, nowMs - lastFrameMs > gapMs {
             closeCurrentLocked("gap")
         }
         // Rotation: bound file size/duration (between packets, never mid-packet).
-        if isOpen, currentBytes >= maxFileBytes || (nowMs / 1000 - currentStartSec) >= maxFileSeconds {
+        if isOpen, currentBytes >= maxFileBytes || (nowMs / 1000 - currentStartSec) >= (park == nil ? maxFileSeconds : 150) {
             closeCurrentLocked("rotate")
         }
 
@@ -141,24 +248,34 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
             // recordings apart from offline-sync WAL flushes, which share this directory
             // and the same audio_*.bin naming. The backend ignores this segment; keep it
             // in sync with Dart's `batchRecordingDevice`.
-            let marker = defaults.bool(forKey: "flutter.onDeviceOverflowActive") ? "omibatchoverflow" : "omibatch"
+            var marker = defaults.bool(forKey: "flutter.onDeviceOverflowActive") ? "omibatchoverflow" : "omibatch"
+            if park != nil { marker = "omibatchpark" + UUID().uuidString.replacingOccurrences(of: "-", with: "") }
             let name = "audio_\(marker)_\(config.codec)_\(config.sampleRate)_1_fs\(frameSize)_\(startSec).bin.\(partSuffix)"
+            if let upload {
+                let owner = ["uid": upload["uid"], "recordingSessionId": upload["recordingSessionId"]]
+                let file = URL(fileURLWithPath: config.dir).appendingPathComponent(name).deletingPathExtension()
+                do {
+                    try SafeJSON.data(withJSONObject: owner).write(to: file.appendingPathExtension("park.json"), options: .atomic)
+                } catch { return false }
+            }
             guard openLocked(dirPath: config.dir, fileName: name, startSec: startSec, nowMs: nowMs) else {
-                return // storage full or open failed — drop packet
+                return false
             }
         }
 
         // Re-read at the actual write boundary. A policy revision change while
         // the queue was opening/rotating a file retires the queued packet too.
-        let writeAdmission = CaptureAdmissionPolicy.load(from: defaults)
+        let writeAdmission = CaptureAdmissionPolicy.load(from: defaults, decoder: parkAdmission)
         guard writeAdmission.permits(admittedRevision: admittedRevision) else {
             if writeAdmission.muted { touchKeepAlive() }
-            return
+            return true
         }
-        guard writeFramesLocked(frames) else { return }
+        guard writeFramesLocked(frames) else { return false }
 
         lastFrameMs = nowMs
+        armGapCheck(afterMs: gapMs)
         maybeFsyncLocked(nowMs: nowMs)
+        return true
     }
 
     override func onClosedLocked() {
@@ -166,6 +283,13 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
     }
 
     override func onOpenedLocked(_ partURL: URL) {
+        if let upload {
+            if let location = upload["geolocation"], let data = try? SafeJSON.data(withJSONObject: location) {
+                persistRecordingGeolocationSidecar(rawGeolocation: String(data: data, encoding: .utf8),
+                                                   audioURL: partURL.deletingPathExtension())
+            }
+            return
+        }
         guard let geolocationJSON = recordingGeolocationJSON(fromDefaultsKey: "flutter.nativeBleStreamConfig") else { return }
         persistRecordingGeolocationSidecar(
             rawGeolocation: geolocationJSON,
@@ -207,6 +331,11 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         cachedConfig = nil // Invalid replacements must never reuse a previous route.
         guard let data = raw.data(using: .utf8),
             let json = try? decodeJSON(data) as? [String: Any] else { return nil }
+        cachedConfig = parseConfig(json, dir: dir)
+        return cachedConfig
+    }
+
+    private func parseConfig(_ json: [String: Any], dir: String) -> Config? {
         guard let deviceId = json["deviceId"] as? String, !deviceId.isEmpty,
             let serviceUuid = json["serviceUuid"] as? String, !serviceUuid.isEmpty,
             let charUuid = json["characteristicUuid"] as? String, !charUuid.isEmpty else { return nil }
@@ -219,7 +348,6 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
             deviceType: (json["deviceType"] as? String) ?? "omi",
             dir: dir
         )
-        cachedConfig = config
         return config
     }
 }

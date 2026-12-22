@@ -406,3 +406,15 @@ ln -s -f ../../scripts/pre-commit .git/hooks/pre-commit
     How to contribute to Omi
   </Card>
 </CardGroup>
+
+
+### Developer webhook saves
+
+Webhook switches apply immediately. Saving Developer Settings writes only edited URL fields;
+unchanged or disabled webhooks are not enabled as a side effect. The app uses
+`PUT /v1/users/developer/webhook/{wtype}` to update the URL while preserving its enabled state.
+A first URL save initializes delivery off; reading status cannot enable it. Existing explicit
+switch choices survive URL edits, and legacy status migration cannot overwrite a concurrent choice.
+Clearing the URL still disables delivery. The legacy `POST` keeps its auto-enable behavior for
+released clients. Deploy the backend PUT route before releasing a client that uses it; an older
+backend refuses the save and the app leaves it unsaved, without falling back to POST.

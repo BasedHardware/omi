@@ -289,3 +289,38 @@ async def test_retired_go_job_refusal_is_terminal(monkeypatch, inline_run_blocki
     assert len(websocket.sent) == 1
     assert b'job_finalization_owned_elsewhere' in websocket.sent[0]
     assert b'"terminal":true' in websocket.sent[0].replace(b' ', b'')
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    'wrapped,owned,delivered', [(False, True, False), (True, True, False), (False, False, False), (True, True, True)]
+)
+@pytest.mark.parametrize('reason', ['privacy_generation_changed', 'account_deleted'])
+async def test_pusher_privacy_refusal(monkeypatch, inline_run_blocking, caplog, wrapped, owned, delivered, reason):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    refusal = BatchPrivacyBlocked(reason)
+    error = ConversationFinalizationError('processing_failed')
+    error.__cause__ = refusal
+    claim = _claim(attempt_count=1)
+    claim.return_value['fanout_completed'] = delivered
+    monkeypatch.setattr(jobs_db, 'claim_finalization_job', claim)
+    monkeypatch.setattr(
+        pusher_finalization, 'finalize_persisted_conversation', AsyncMock(side_effect=error if wrapped else refusal)
+    )
+    close = MagicMock(return_value=owned)
+    retry, dead = MagicMock(), MagicMock()
+    monkeypatch.setattr(jobs_db, 'mark_finalization_fenced', close)
+    monkeypatch.setattr(jobs_db, 'mark_finalization_retryable', retry)
+    monkeypatch.setattr(pusher_finalization, 'final_attempt_failed', dead)
+    result = AsyncMock()
+    await pusher_finalization.process_conversation_task(
+        'uid-1', 'conversation-1', 'en', finalization_job_id='job-1', dispatch_generation=1, on_result=result
+    )
+    close.assert_called_once_with('job-1', 1, 7, privacy_reason=refusal.reason)
+    retry.assert_not_called()
+    dead.assert_not_called()
+    expected = {'success' if delivered else 'fenced': True} if owned else {'error': 'job_completion_conflict'}
+    result.assert_awaited_once_with({'conversation_id': 'conversation-1', **expected})
+    assert caplog.text.count('pusher finalization dropped job_hash=') == int(owned)
+    assert all(raw not in caplog.text for raw in ('uid-1', 'conversation-1', 'job-1'))

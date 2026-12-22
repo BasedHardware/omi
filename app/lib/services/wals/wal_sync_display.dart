@@ -2,6 +2,19 @@
 // in the local-recordings view. The public types remain part of the WAL library.
 part of 'wal.dart';
 
+/// Uploaded pieces past their display-only confirmation window ([Wal.countsAsPendingWork]) and
+/// not held by the server: Offline Sync names them as waiting on the server, not transcribing.
+/// One fresh upload in the same recording keeps the transcribing label. Display only.
+bool walsAwaitServerConfirmation(Iterable<Wal> wals, {int? nowSeconds}) {
+  var stalled = false;
+  for (final w in wals) {
+    if (w.status != WalStatus.uploaded || w.serverHeld) continue;
+    if (w.countsAsPendingWork(nowSeconds: nowSeconds)) return false;
+    stalled = true;
+  }
+  return stalled;
+}
+
 /// User-facing sync state for a single recording, derived from [Wal.status],
 /// [Wal.isSyncing] and [Wal.retryCount]. This is what the sync UI renders so a
 /// recording is never shown as an indistinct row — every state is explicit.

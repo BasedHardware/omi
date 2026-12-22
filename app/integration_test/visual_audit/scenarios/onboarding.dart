@@ -104,7 +104,7 @@ final onboardingScenarios = <AuditScenario>[
     title: 'Find devices: nothing found',
     page: 'lib/pages/onboarding/find_device/page.dart (FindDevicesPage)',
     state:
-        'OnboardingProvider with no discovered devices and pairing instructions enabled; BLE scan and speaker-profile check are no-ops',
+        'OnboardingProvider with Nearby devices allowed, no discovered devices and pairing instructions enabled; BLE scan and speaker-profile check are no-ops',
     run: (a) async {
       await a.pump(
         FindDevicesPage(goNext: () {}, includeSkip: true, isFromOnboarding: true),
@@ -303,6 +303,7 @@ class _FixedPermissionsSource implements OnboardingPermissionsSource {
 /// deviceList and enableInstructions are plain fields; only the BLE scan needs replacing.
 class _NoDevicesOnboardingProvider extends OnboardingProvider {
   _NoDevicesOnboardingProvider() {
+    hasBluetoothPermission = true;
     deviceList = [];
     enableInstructions = true;
   }

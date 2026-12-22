@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -67,6 +68,7 @@ func checkDocs(t *tree) []string {
 				"%s: migration files are named NNN_description.sql so they apply in one order everywhere", path))
 		}
 	}
+	problems = append(problems, designRule(t)...)
 	return append(problems, agentsRule(t.root)...)
 }
 
@@ -110,14 +112,14 @@ func needsTests(dir string) bool {
 	return r != roleNone && r != roleRoot && r != roleConformance && !strings.HasSuffix(dir, "test")
 }
 
-// needsReadme is true for the queue, each family, each stream family and each adapter: the
-// packages that own rules an agent must find before changing them.
+// needsReadme is true for the queue, each family, each stream family, each API unit and each
+// adapter: the packages that own rules an agent must find before changing them.
 func needsReadme(dir string) bool {
 	parts := strings.Split(dir, "/")
 	switch roleOf(dir) {
 	case roleQueue, roleFamily:
 		return len(parts) == 2
-	case roleAdapter, roleStream:
+	case roleAdapter, roleStream, roleAPI:
 		return len(parts) == 3
 	case roleNone, roleRoot, roleTool, rolePlatform, roleRules, roleConformance:
 		return false
@@ -137,4 +139,73 @@ func agentsRule(root string) []string {
 			lines, maxAgentsLines)}
 	}
 	return nil
+}
+
+const (
+	// portDocs holds one directory of documents per ported unit.
+	portDocs = "docs/ports"
+	// designNote is the note a unit writes before its code.
+	designNote = "DESIGN.md"
+)
+
+// designHeadings are the sections a unit's DESIGN note must have. They are the two an agent
+// skips when it ports the happy path: the state Python keeps without saying so, and what is
+// durable at each point where the process can die or two actors can interleave.
+var designHeadings = []string{"Implicit state", "Crash and race table"}
+
+var heading = regexp.MustCompile(`(?m)^#{1,6}[ \t]+(.+)$`)
+
+// designRule requires docs/ports/<unit>/DESIGN.md, with the headings above, for every
+// directory under internal/api that holds Go code. Registry ownership takes precedence
+// over the hyphen-normalized package name used for units without a registry entry.
+func designRule(t *tree) []string {
+	units := map[string]bool{}
+	for _, s := range t.sources {
+		if unit := apiUnit(s.dir); unit != "" {
+			units[strings.TrimPrefix(unit, "internal/api/")] = true
+		}
+	}
+	var problems []string
+	for unit := range units {
+		notes := t.designUnits[unit]
+		if len(notes) == 0 {
+			for name := range t.designs {
+				if strings.ReplaceAll(name, "-", "") == unit {
+					notes = append(notes, name)
+				}
+			}
+		}
+		if len(notes) == 0 {
+			notes = []string{unit}
+		}
+		for _, name := range notes {
+			note, ok := t.designs[name]
+			if !ok {
+				problems = append(problems, fmt.Sprintf(
+					"internal/%s/%s: no %s/%s/%s: an HTTP unit ships its DESIGN note before its code, so the reads, "+
+						"writes, implicit state and crash points are stated where the next agent will look",
+					apiDir, unit, portDocs, name, designNote))
+				continue
+			}
+			problems = append(problems, missingHeadings(name, note)...)
+		}
+	}
+	return problems
+}
+
+func missingHeadings(unit, text string) []string {
+	var titles []string
+	for _, match := range heading.FindAllStringSubmatch(text, -1) {
+		titles = append(titles, strings.ToLower(match[1]))
+	}
+	var problems []string
+	for _, want := range designHeadings {
+		if !slices.ContainsFunc(titles, func(title string) bool { return strings.Contains(title, strings.ToLower(want)) }) {
+			problems = append(problems, fmt.Sprintf(
+				"%s/%s/%s: no heading %q: say what state the Python keeps implicitly, and what is durable at "+
+					"each step where the process can die or two actors can interleave",
+				portDocs, unit, designNote, want))
+		}
+	}
+	return problems
 }

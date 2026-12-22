@@ -28,6 +28,7 @@ from datetime import date, datetime, timezone
 from typing import Literal
 from collections.abc import Mapping
 
+from config.flag_evaluations import record as record_evaluation
 from config.policy.batch import cohort_bucket
 from config.shadow_expiry import SHADOW_EXPIRES
 
@@ -135,6 +136,13 @@ def _shadow_expired(name: str, today: date | None = None) -> bool:
 
 
 def mode(name: str, default: Mode | None = None, *, environ: Mapping[str, str] | None = None) -> Mode:
+    resolved = _mode(name, default, environ)
+    record_evaluation(name, resolved == 'serve')
+    return resolved
+
+
+def _mode(name: str, default: Mode | None, environ: Mapping[str, str] | None) -> Mode:
+    """mode() without counting, for helpers that record their own single evaluation."""
     resolved = _parse_mode(name, default, environ)
     if resolved == 'shadow' and _shadow_expired(name):
         return 'off'
@@ -160,21 +168,21 @@ def _parse_mode(name: str, default: Mode | None, environ: Mapping[str, str] | No
 def default_on(name: str, *, environ: Mapping[str, str] | None = None) -> bool:
     """A kill switch: on unless explicitly set to a false word. Unknown values stay on."""
     raw = (os.environ if environ is None else environ).get(name, '').strip().lower()
-    if raw in _FALSE:
-        return False
-    if raw and raw not in _TRUE:
+    enabled = raw not in _FALSE
+    if raw and enabled and raw not in _TRUE:
         _warn_once(name, raw)
-    return True
+    record_evaluation(name, enabled)
+    return enabled
 
 
 def default_off(name: str, *, environ: Mapping[str, str] | None = None) -> bool:
     """An opt-in switch: off unless explicitly set to a true word. Unknown values stay off."""
     raw = (os.environ if environ is None else environ).get(name, '').strip().lower()
-    if raw in _TRUE:
-        return True
-    if raw and raw not in _FALSE:
+    enabled = raw in _TRUE
+    if raw and not enabled and raw not in _FALSE:
         _warn_once(name, raw)
-    return False
+    record_evaluation(name, enabled)
+    return enabled
 
 
 def quiet_empty_exit_enabled() -> bool:
@@ -232,7 +240,13 @@ def serving_for(
     name: str, uid: str | None, default: Mode | None = None, *, environ: Mapping[str, str] | None = None
 ) -> bool:
     """Whether the new path serves this uid. ``off`` and ``shadow`` serve only the cohort."""
-    env = os.environ if environ is None else environ
+    serving = _serving(name, uid, default, os.environ if environ is None else environ)
+    record_evaluation(name, serving)
+    return serving
+
+
+def _serving(name: str, uid: str | None, default: Mode | None, env: Mapping[str, str]) -> bool:
+    """serving_for() without counting, so a composite helper records one evaluation per call."""
     # Not mode(): shadow expiry stops the shadow run, never a configured serve cohort.
     current = _parse_mode(name, default, env)
     if current == 'off':
@@ -297,9 +311,20 @@ def shadow_sampled(name: str, uid: str | None, default_percent: float, default: 
     Shadow exists to measure; paying a database write for every user is not needed for that.
     ``<NAME>_SHADOW_PERCENT`` overrides ``default_percent`` (0 to 100).
     """
-    if serving_for(name, uid, default):
+    serving = _serving(name, uid, default, os.environ)
+    sampled = True if serving else _shadow_sampled(name, uid, default_percent, default, serving=False)
+    record_evaluation(name, serving)
+    return sampled
+
+
+def _shadow_sampled(
+    name: str, uid: str | None, default_percent: float, default: Mode | None, *, serving: bool | None = None
+) -> bool:
+    if serving is None:
+        serving = _serving(name, uid, default, os.environ)
+    if serving:
         return True
-    if mode(name, default) != 'shadow' or not uid:
+    if _mode(name, default, None) != 'shadow' or not uid:
         return False
     env = _SHADOW_PERCENT_ENVS.get(name, f'{name}_SHADOW_PERCENT')
     raw = os.getenv(env, '').strip()

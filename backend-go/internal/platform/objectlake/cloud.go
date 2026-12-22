@@ -55,7 +55,7 @@ func (r Reader) download(ctx context.Context, ref objectRef) (payload []byte, er
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
 			payload = nil
-			err = ErrUnavailable
+			err = unavailable(closeErr)
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, ref.size+1))
@@ -63,7 +63,7 @@ func (r Reader) download(ctx context.Context, ref objectRef) (payload []byte, er
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, ErrUnavailable
+		return nil, unavailable(err)
 	}
 	if int64(len(data)) != ref.size {
 		return nil, ErrCorrupt
@@ -84,6 +84,13 @@ func (e *statusError) Unwrap() error { return ErrUnavailable }
 func (e *statusError) Status() int { return e.status }
 
 func unavailable(err error) error {
+	// A shorter provider timeout can expire while the caller is still live.
+	// Keep the sentinel without exposing provider details.
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			return errors.Join(ErrUnavailable, cause)
+		}
+	}
 	if api, ok := errors.AsType[*googleapi.Error](err); ok {
 		return &statusError{status: api.Code}
 	}

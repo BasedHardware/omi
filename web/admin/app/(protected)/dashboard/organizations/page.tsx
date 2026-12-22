@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -227,7 +228,7 @@ export default function OrganizationsPage() {
   if (loading) {
     return (
       <div className="flex min-h-[400px] items-center justify-center">
-        <div className="text-center">
+        <div role="status" className="text-center text-sm">
           <div className="mx-auto h-8 w-8 animate-spin rounded-full border-b-2 border-primary"></div>
           <p className="mt-2 text-muted-foreground">Loading organizations...</p>
         </div>
@@ -238,7 +239,10 @@ export default function OrganizationsPage() {
   if (error) {
     return (
       <div className="flex min-h-[400px] items-center justify-center">
-        <div className="text-center">
+        <div
+          role="alert"
+          className="rounded-lg border bg-card p-5 text-center text-sm [overflow-wrap:anywhere]"
+        >
           <p className="text-destructive">Error: {error}</p>
           <Button onClick={() => window.location.reload()} className="mt-2">
             Retry
@@ -250,273 +254,277 @@ export default function OrganizationsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Organizations</h1>
-          <p className="text-muted-foreground">
-            Manage organizations and their members
-          </p>
-        </div>
-        <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
-          <DialogTrigger asChild>
-            <Button>
-              <Plus className="mr-2 h-4 w-4" />
-              Add Organization
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="sm:max-w-[600px]">
-            <form onSubmit={handleCreateOrganization}>
-              <DialogHeader>
-                <DialogTitle>Create New Organization</DialogTitle>
-                <DialogDescription>
-                  Add a new organization with an admin user. The admin user must
-                  already exist in the system.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-6 py-4">
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="grid gap-2">
-                    <Label htmlFor="org-name">Organization Name *</Label>
-                    <Input
-                      id="org-name"
-                      value={formData.organisation_name}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          organisation_name: e.target.value,
-                        })
-                      }
-                      placeholder="Enter organization name"
-                      required
-                    />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="website">Website</Label>
-                    <Input
-                      id="website"
-                      type="url"
-                      value={formData.website}
-                      onChange={(e) =>
-                        setFormData({ ...formData, website: e.target.value })
-                      }
-                      placeholder="https://example.com"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="grid gap-2">
-                    <Label htmlFor="admin-name">Admin Name *</Label>
-                    <Input
-                      id="admin-name"
-                      value={formData.admin_name}
-                      onChange={(e) =>
-                        setFormData({ ...formData, admin_name: e.target.value })
-                      }
-                      placeholder="Enter admin full name"
-                      required
-                    />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="admin-email">Admin Email *</Label>
-                    <Input
-                      id="admin-email"
-                      type="email"
-                      value={formData.admin_email}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          admin_email: e.target.value,
-                        })
-                      }
-                      placeholder="admin@example.com"
-                      required
-                    />
-                  </div>
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  The admin user must already exist in the OMI app
-                </p>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="grid gap-2">
-                    <Label htmlFor="max-seats">Max Seats</Label>
-                    <Input
-                      id="max-seats"
-                      type="number"
-                      min="0"
-                      value={formData.max_seats || ""}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          max_seats: e.target.value
-                            ? parseInt(e.target.value)
-                            : undefined,
-                        })
-                      }
-                      placeholder="Leave empty for unlimited"
-                    />
-                    <p className="text-sm text-muted-foreground">
-                      Maximum number of employees allowed
-                    </p>
-                  </div>
-                  {canBill && (
+      <AdminPageHeader
+        title="Organizations"
+        description="Review members, seats and subscription details."
+        actions={
+          <Dialog
+            open={isCreateDialogOpen}
+            onOpenChange={setIsCreateDialogOpen}
+          >
+            <DialogTrigger asChild>
+              <Button>
+                <Plus className="mr-2 h-4 w-4" />
+                Add Organization
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[600px]">
+              <form onSubmit={handleCreateOrganization}>
+                <DialogHeader>
+                  <DialogTitle>Create New Organization</DialogTitle>
+                  <DialogDescription>
+                    Add a new organization with an admin user. The admin user
+                    must already exist in the system.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-6 py-4">
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <div className="grid gap-2">
-                      <Label htmlFor="stripe-payment-id">
-                        Stripe Payment ID
-                      </Label>
+                      <Label htmlFor="org-name">Organization Name *</Label>
                       <Input
-                        id="stripe-payment-id"
-                        value={formData.stripe_payment_id}
+                        id="org-name"
+                        value={formData.organisation_name}
                         onChange={(e) =>
                           setFormData({
                             ...formData,
-                            stripe_payment_id: e.target.value,
+                            organisation_name: e.target.value,
                           })
                         }
-                        placeholder="pi_xxxxxxxxxxxxxxxx"
+                        placeholder="Enter organization name"
+                        required
+                      />
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="website">Website</Label>
+                      <Input
+                        id="website"
+                        type="url"
+                        value={formData.website}
+                        onChange={(e) =>
+                          setFormData({ ...formData, website: e.target.value })
+                        }
+                        placeholder="https://example.com"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="grid gap-2">
+                      <Label htmlFor="admin-name">Admin Name *</Label>
+                      <Input
+                        id="admin-name"
+                        value={formData.admin_name}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            admin_name: e.target.value,
+                          })
+                        }
+                        placeholder="Enter admin full name"
+                        required
+                      />
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="admin-email">Admin Email *</Label>
+                      <Input
+                        id="admin-email"
+                        type="email"
+                        value={formData.admin_email}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            admin_email: e.target.value,
+                          })
+                        }
+                        placeholder="admin@example.com"
+                        required
+                      />
+                    </div>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    The admin user must already exist in the OMI app
+                  </p>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="grid gap-2">
+                      <Label htmlFor="max-seats">Max Seats</Label>
+                      <Input
+                        id="max-seats"
+                        type="number"
+                        min="0"
+                        value={formData.max_seats || ""}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            max_seats: e.target.value
+                              ? parseInt(e.target.value)
+                              : undefined,
+                          })
+                        }
+                        placeholder="Leave empty for unlimited"
                       />
                       <p className="text-sm text-muted-foreground">
-                        Automatically fetch payment details and calculate 1-year
-                        access
+                        Maximum number of employees allowed
                       </p>
                     </div>
-                  )}
+                    {canBill && (
+                      <div className="grid gap-2">
+                        <Label htmlFor="stripe-payment-id">
+                          Stripe Payment ID
+                        </Label>
+                        <Input
+                          id="stripe-payment-id"
+                          value={formData.stripe_payment_id}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              stripe_payment_id: e.target.value,
+                            })
+                          }
+                          placeholder="pi_xxxxxxxxxxxxxxxx"
+                        />
+                        <p className="text-sm text-muted-foreground">
+                          Automatically fetch payment details and calculate
+                          1-year access
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <DialogFooter className="gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setIsCreateDialogOpen(false)}
+                    disabled={isCreating}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={isCreating}>
+                    {isCreating ? "Creating..." : "Create Organization"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+        }
+      />
+
+      {/* Edit Organization Dialog */}
+      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[600px]">
+          <form onSubmit={handleEditOrganization}>
+            <DialogHeader>
+              <DialogTitle>Edit Organization</DialogTitle>
+              <DialogDescription>
+                Update organization details. Employee information cannot be
+                edited here.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-6 py-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="grid gap-2">
+                  <Label htmlFor="edit-org-name">Organization Name *</Label>
+                  <Input
+                    id="edit-org-name"
+                    value={editFormData.organisation_name}
+                    onChange={(e) =>
+                      setEditFormData({
+                        ...editFormData,
+                        organisation_name: e.target.value,
+                      })
+                    }
+                    placeholder="Enter organization name"
+                    required
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="edit-website">Website</Label>
+                  <Input
+                    id="edit-website"
+                    type="url"
+                    value={editFormData.website}
+                    onChange={(e) =>
+                      setEditFormData({
+                        ...editFormData,
+                        website: e.target.value,
+                      })
+                    }
+                    placeholder="https://example.com"
+                  />
                 </div>
               </div>
-              <DialogFooter className="gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setIsCreateDialogOpen(false)}
-                  disabled={isCreating}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={isCreating}>
-                  {isCreating ? "Creating..." : "Create Organization"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-
-        {/* Edit Organization Dialog */}
-        <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-          <DialogContent className="sm:max-w-[600px]">
-            <form onSubmit={handleEditOrganization}>
-              <DialogHeader>
-                <DialogTitle>Edit Organization</DialogTitle>
-                <DialogDescription>
-                  Update organization details. Employee information cannot be
-                  edited here.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-6 py-4">
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="grid gap-2">
-                    <Label htmlFor="edit-org-name">Organization Name *</Label>
-                    <Input
-                      id="edit-org-name"
-                      value={editFormData.organisation_name}
-                      onChange={(e) =>
-                        setEditFormData({
-                          ...editFormData,
-                          organisation_name: e.target.value,
-                        })
-                      }
-                      placeholder="Enter organization name"
-                      required
-                    />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="edit-website">Website</Label>
-                    <Input
-                      id="edit-website"
-                      type="url"
-                      value={editFormData.website}
-                      onChange={(e) =>
-                        setEditFormData({
-                          ...editFormData,
-                          website: e.target.value,
-                        })
-                      }
-                      placeholder="https://example.com"
-                    />
-                  </div>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="grid gap-2">
+                  <Label htmlFor="edit-max-seats">Max Seats</Label>
+                  <Input
+                    id="edit-max-seats"
+                    type="number"
+                    min="0"
+                    value={editFormData.max_seats || ""}
+                    onChange={(e) =>
+                      setEditFormData({
+                        ...editFormData,
+                        max_seats: e.target.value
+                          ? parseInt(e.target.value)
+                          : undefined,
+                      })
+                    }
+                    placeholder="Leave empty for unlimited"
+                  />
+                  <p className="text-sm text-muted-foreground">
+                    Maximum number of employees allowed
+                  </p>
                 </div>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {canBill && (
                   <div className="grid gap-2">
-                    <Label htmlFor="edit-max-seats">Max Seats</Label>
+                    <Label htmlFor="edit-stripe-payment-id">
+                      Stripe Payment ID
+                    </Label>
                     <Input
-                      id="edit-max-seats"
-                      type="number"
-                      min="0"
-                      value={editFormData.max_seats || ""}
+                      id="edit-stripe-payment-id"
+                      value={editFormData.stripe_payment_id}
                       onChange={(e) =>
                         setEditFormData({
                           ...editFormData,
-                          max_seats: e.target.value
-                            ? parseInt(e.target.value)
-                            : undefined,
+                          stripe_payment_id: e.target.value,
                         })
                       }
-                      placeholder="Leave empty for unlimited"
+                      placeholder="pi_xxxxxxxxxxxxxxxx"
                     />
                     <p className="text-sm text-muted-foreground">
-                      Maximum number of employees allowed
+                      1-year access from when the payment was made
                     </p>
                   </div>
-                  {canBill && (
-                    <div className="grid gap-2">
-                      <Label htmlFor="edit-stripe-payment-id">
-                        Stripe Payment ID
-                      </Label>
-                      <Input
-                        id="edit-stripe-payment-id"
-                        value={editFormData.stripe_payment_id}
-                        onChange={(e) =>
-                          setEditFormData({
-                            ...editFormData,
-                            stripe_payment_id: e.target.value,
-                          })
-                        }
-                        placeholder="pi_xxxxxxxxxxxxxxxx"
-                      />
-                      <p className="text-sm text-muted-foreground">
-                        1-year access from when the payment was made
-                      </p>
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Switch
-                    id="edit-is-active"
-                    checked={editFormData.is_active}
-                    onCheckedChange={(checked) =>
-                      setEditFormData({ ...editFormData, is_active: checked })
-                    }
-                  />
-                  <Label htmlFor="edit-is-active">Active Organization</Label>
-                </div>
+                )}
               </div>
-              <DialogFooter className="gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setIsEditDialogOpen(false)}
-                  disabled={isUpdating}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={isUpdating}>
-                  {isUpdating ? "Updating..." : "Update Organization"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-      </div>
+              <div className="flex items-center space-x-2">
+                <Switch
+                  id="edit-is-active"
+                  checked={editFormData.is_active}
+                  onCheckedChange={(checked) =>
+                    setEditFormData({ ...editFormData, is_active: checked })
+                  }
+                />
+                <Label htmlFor="edit-is-active">Active Organization</Label>
+              </div>
+            </div>
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsEditDialogOpen(false)}
+                disabled={isUpdating}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isUpdating}>
+                {isUpdating ? "Updating..." : "Update Organization"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
-      <div className="grid gap-6">
+      <div className="grid grid-cols-1 gap-6">
         {organizations.length === 0 ? (
           <Card>
             <CardContent className="flex flex-col items-center justify-center py-12">
@@ -542,14 +550,14 @@ export default function OrganizationsPage() {
           organizations.map((org) => (
             <Card key={org.id}>
               <CardHeader>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-3">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
                     <Building2 className="h-6 w-6 text-primary" />
                     <div>
                       <CardTitle className="text-xl">
                         {org.organisation_name}
                       </CardTitle>
-                      <CardDescription className="mt-1 flex items-center space-x-4">
+                      <CardDescription className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
                         {org.website && (
                           <span className="flex items-center">
                             <Globe className="mr-1 h-4 w-4" />
@@ -570,7 +578,7 @@ export default function OrganizationsPage() {
                       </CardDescription>
                     </div>
                   </div>
-                  <div className="flex items-center space-x-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       variant="outline"
                       size="sm"
@@ -588,6 +596,7 @@ export default function OrganizationsPage() {
                     </Badge>
                     <Switch
                       checked={org.is_active !== false}
+                      aria-label={`Active for ${org.organisation_name}`}
                       onCheckedChange={(checked) =>
                         handleToggleStatus(org.id, !checked)
                       }
@@ -597,7 +606,7 @@ export default function OrganizationsPage() {
               </CardHeader>
               <CardContent>
                 <div className="space-y-4">
-                  <div className="flex items-center space-x-4">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                     <div className="flex items-center space-x-2">
                       <Users className="h-4 w-4 text-muted-foreground" />
                       <span className="text-sm font-medium">

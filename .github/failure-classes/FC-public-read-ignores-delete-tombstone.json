@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "FC-public-read-ignores-delete-tombstone",
+  "family": "security-privacy-boundary",
+  "violated_contract": "An unauthenticated read of a user's shared conversation must honor the owner's delete intent, not only the row's own deleted flag. A delete records its tombstone in users/{uid}/deleted_conversations first and removes or marks the row afterwards; when that later step failed (a 409 under the account gate, a 5xx), the row stayed with visibility=shared and no deleted flag, and GET /v1/conversations/{id}/shared, the shared screenshots route and the public chat resolver kept serving it to anyone holding the link.",
+  "canonical_prevention": "Every public share read checks conversation_tombstones.is_deleted(owner, id) after the owner and visibility gates and answers exactly like a private link (404 'Conversation is private', an empty frame set, or SharedConversationUnavailable). A failed tombstone read fails closed. Tests pin a tombstoned row that is still shared to the private-link answer on each route.",
+  "canonical_prevention_artifact": [
+    "backend/routers/conversations.py",
+    "backend/routers/screen_frames.py",
+    "backend/utils/conversations/shared_chat.py",
+    "backend/tests/unit/test_shared_conversation_field_exposure.py",
+    "backend/tests/unit/test_public_shared_conversation_chat.py",
+    "backend/tests/routers/test_screen_frames.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/conversations.py",
+    "backend/routers/screen_frames.py",
+    "backend/utils/conversations/shared_chat.py",
+    "backend/routers/public_shared_conversation_chat.py",
+    "backend/database/conversation_tombstones.py"
+  ],
+  "status": "open"
+}

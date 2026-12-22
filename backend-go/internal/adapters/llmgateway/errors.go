@@ -63,7 +63,9 @@ type errorEnvelope struct {
 
 func readCause(resp *http.Response) (queue.Cause, string) {
 	var payload errorEnvelope
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxErrorEnvelopeBytes)).Decode(&payload); err != nil || payload.Error == nil {
+	// Only a complete envelope can establish that a notes operation is absent.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorEnvelopeBytes+1))
+	if err != nil || len(body) > maxErrorEnvelopeBytes || json.Unmarshal(body, &payload) != nil || payload.Error == nil {
 		if resp.StatusCode == http.StatusNotFound {
 			// An older replica returns a bare 404 for the keyed route.
 			return CauseTransient, ""

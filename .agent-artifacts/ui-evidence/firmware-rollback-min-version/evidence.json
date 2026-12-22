@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-rollback-firmware-too-old.png",
+      "platform": "mobile-ios",
+      "description": "Rollback page, pendant 3.0.21, stable 3.0.26 needs 3.0.22: no install offer, too-old message",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

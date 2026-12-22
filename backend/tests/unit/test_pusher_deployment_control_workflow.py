@@ -460,6 +460,24 @@ def test_prod_rechecks_live_finalization_alerts_after_rollout_before_final_pass(
         assert f"::error::{error}" in result.stdout
 
 
+def test_prod_http_guard_uses_managed_prometheus_after_rollout() -> None:
+    steps = {step["name"]: step for step in yaml.safe_load(MANUAL)["jobs"]["deploy"]["steps"] if "name" in step}
+    step = steps["Verify production Pusher HTTP rollout guard"]
+    command = step["run"]
+
+    assert "success()" in step["if"]
+    assert "pusher_helm_attempted" in step["if"]
+    assert "verify_pusher_http_guard.py" in command
+    deploy = steps["Deploy Pusher to GKE cluster using Helm"]["run"]
+    assert deploy.index("rollout status") < deploy.index("pusher_rollout_completed_at=")
+    assert step["env"]["PUSHER_ROLLOUT_COMPLETED_AT"] == "${{ steps.deploy-gke.outputs.pusher_rollout_completed_at }}"
+    assert '--rollout-completed-at "$PUSHER_ROLLOUT_COMPLETED_AT"' in command
+    assert "--deployment-receipt pusher-prod-deployment-receipt.json" in command
+    assert '--project "${{ vars.GCP_PROJECT_ID }}"' in command
+    assert "--max-5xx-rate 0.01" in command
+    assert MANUAL.count("verify_pusher_http_guard.py") == 1
+
+
 def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_identical() -> None:
     proposed = MANUAL.index("Create isolated proposed production Pusher ConfigMap")
     canary = MANUAL.index("Create isolated production Pusher and listener canary")
@@ -565,14 +583,23 @@ def test_prod_canary_reuses_the_workload_identity_bound_shared_ksa() -> None:
     assert '--live-deployment prod-omi-pusher' in install
 
 
+def test_development_qualification_does_not_start_a_second_production_writer():
+    production = yaml.load(MANUAL, Loader=yaml.BaseLoader)
+    development = yaml.load(AUTO, Loader=yaml.BaseLoader)
+    assert set(production['on']) == {'workflow_dispatch'}
+    assert 'push' in development['on']
+    inputs = production['on']['workflow_dispatch']['inputs']
+    assert {'pusher_image_digest', 'pusher_dev_qualification_run_id'} <= inputs.keys()
+
+
 def test_verify_only_selects_read_only_job_and_shares_dispatch_config():
     jobs = yaml.safe_load(MANUAL)['jobs']
     verify = jobs['pusher-verify-only']
-    assert verify['if'] == "inputs.pusher_verify_helm_revision != ''"
-    assert all(
-        jobs[job]['if'].startswith("inputs.pusher_verify_helm_revision == '' &&")
-        for job in ('deploy', 'pusher-image-only')
-    )
+    dispatch = "github.event_name == 'workflow_dispatch' && "
+    assert verify['if'] == dispatch + "inputs.pusher_verify_helm_revision != ''"
+    assert jobs['deploy']['if'].startswith(dispatch + "inputs.pusher_verify_helm_revision == '' &&")
+    assert dispatch + "inputs.pusher_verify_helm_revision == '' &&" in jobs['pusher-image-only']['if']
+    assert "github.event.workflow_run.conclusion == 'success'" in jobs['pusher-image-only']['if']
     assert all(jobs['deploy']['permissions'][name] == access for name, access in verify['permissions'].items())
     assert verify['environment'] == 'prod'
     deploy_steps = {step.get('name'): step for step in jobs['deploy']['steps']}

@@ -54,10 +54,42 @@ def segment_artifacts(client: Any, namespace: str, segment_id: str, transaction:
     )
 
 
-def due_artifacts(client: Any, namespace: str, now: Any, limit: int = 100) -> list:
-    return list(
-        client.collection(f'{namespace}_artifacts')
-        .where(filter=FieldFilter('cleanup_after', '<=', now))
-        .limit(max(1, min(100, limit)))
-        .stream()
-    )
+DUE_ARTIFACTS_PAGE_MAX = 500
+
+
+def late_sweep_owners(client: Any, limit: int) -> list:
+    """Owner ids on every late privacy sweep still queued or dead-lettered, at most ``limit`` rows (SCA-8001).
+
+    Completed sweeps are deleted, so the queue is small (1,081 rows on ro-prod 2026-12-11T14:33Z); the projection
+    reads only ``uid``."""
+    # batch_privacy_late_intents.COLLECTION, named here so the collection read budget sees it.
+    rows = client.collection('batch_privacy_late_sweeps').select(['uid']).limit(max(1, limit)).stream()
+    return [(row.to_dict() or {}).get('uid') for row in rows]
+
+
+def artifacts_by_id(client: Any, namespace: str, ids: list) -> list:
+    """Artifact receipts by document id in one batched get (the cleanup retry list, SCA-8001)."""
+    collection = client.collection(f'{namespace}_artifacts')
+    return list(client.get_all([collection.document(key) for key in ids]))
+
+
+def due_artifacts(
+    client: Any, namespace: str, now: Any, limit: int = 100, after: Any = None, floor: Any = None
+) -> list:
+    """Receipts whose cleanup is due, oldest first, at most ``DUE_ARTIFACTS_PAGE_MAX`` a page.
+
+    ``after`` is the last row's ``(cleanup_after, id)``. ``floor`` instead starts the page at that
+    ``cleanup_after`` (SCA-8001): cleanup deletes the rows it reads, and Firestore keeps their index entries
+    for the version retention window, so a scan from the head would step over every row it deleted."""
+    query = client.collection(f'{namespace}_artifacts').where(filter=FieldFilter('cleanup_after', '<=', now))
+    if floor is not None and after is None:
+        # A range on the same field as the due bound: the same single-field index.
+        query = query.where(filter=FieldFilter('cleanup_after', '>=', floor))
+    if after is not None:
+        # The implicit order of a single inequality, made explicit for the cursor: no new index.
+        query = (
+            query.order_by('cleanup_after')
+            .order_by('__name__')
+            .start_after({'cleanup_after': after[0], '__name__': after[1]})
+        )
+    return list(query.limit(max(1, min(DUE_ARTIFACTS_PAGE_MAX, limit))).stream())

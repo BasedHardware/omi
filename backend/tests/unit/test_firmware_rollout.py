@@ -205,7 +205,7 @@ def test_latest_endpoint_reads_token_for_allowlisted_release():
     response, verifier = _client_get(releases, {'Authorization': 'Bearer t'}, verified_uid=TESTER_UID)
     assert response.status_code == 200
     assert response.json()['version'] == '3.0.23'
-    verifier.assert_called_once_with('Bearer t')
+    assert verifier.call_args.args[0] == 'Bearer t' and verifier.call_count == 1
 
     response, _ = _client_get(releases, {'Authorization': 'Bearer t'}, verified_uid=None)
     assert response.status_code == 404
@@ -321,7 +321,7 @@ def test_latest_endpoint_buckets_serial_less_pendant_by_account():
     releases = [release('3.0.25', 'rollout_percent:10'), release('3.0.22', published='2026-11-02T00:00:00Z')]
     member, verifier = _latest_get(releases, {'Authorization': 'Bearer t'}, verified_uid=_uid_in_cohort(10))
     assert member.json()['version'] == '3.0.25'
-    verifier.assert_called_once_with('Bearer t')
+    assert verifier.call_args.args[0] == 'Bearer t' and verifier.call_count == 1
 
     outsider, _ = _latest_get(releases, {'Authorization': 'Bearer t'}, verified_uid=_uid_in_cohort(10, inside=False))
     assert outsider.json()['version'] == '3.0.22'

@@ -4,6 +4,7 @@ import copy
 import os
 import threading
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +15,7 @@ os.environ.setdefault(
 )
 
 import routers.retention_offer as router  # noqa: E402
+from utils import cancel_flow_offer, offer_redemption, omi_flags  # noqa: E402
 import utils.retention_offer as ro  # noqa: E402
 
 
@@ -36,7 +38,7 @@ def _sub(**over):
 
 
 def _customer(used=False):
-    return {'id': 'cus_1', 'metadata': {ro.USED_METADATA_KEY: 'sub_old'} if used else {}}
+    return {'id': 'cus_1', 'metadata': {offer_redemption.STAY_CLAIM: 'sub_old'} if used else {}}
 
 
 def test_monthly_paid_subscription_is_eligible_with_half_price():
@@ -92,7 +94,13 @@ class _FakeStripe:
 
     def __init__(self, monkeypatch, subs, used_by=None):
         self.subs = {s['id']: s for s in subs}
-        self.customers = {'cus_1': {'id': 'cus_1', 'metadata': {ro.USED_METADATA_KEY: used_by} if used_by else {}}}
+        self.customers = {
+            'cus_1': {
+                'object': 'customer',
+                'id': 'cus_1',
+                'metadata': {offer_redemption.STAY_CLAIM: used_by} if used_by else {},
+            }
+        }
         self.coupons = {}
         self.locks = {}
         self.idempotency = {}
@@ -108,9 +116,9 @@ class _FakeStripe:
         monkeypatch.setattr(ro.stripe.Customer, 'modify', self.cus_modify)
         monkeypatch.setattr(ro.stripe.Coupon, 'retrieve', self.coupon_retrieve)
         monkeypatch.setattr(ro.stripe.Coupon, 'create', lambda **kw: self.coupons.setdefault(kw['id'], kw))
-        monkeypatch.setattr(ro, '_acquire_lock', self.acquire)
-        monkeypatch.setattr(ro, '_release_lock', self.release)
-        monkeypatch.setattr(ro, '_hold_lock', self.hold)
+        monkeypatch.setattr(offer_redemption, 'acquire_lock', self.acquire)
+        monkeypatch.setattr(offer_redemption, 'release_lock', self.release)
+        monkeypatch.setattr(offer_redemption, 'hold_lock', self.hold)
         self.before_write = None
         self.before_sub_modify = None  # runs once at the start of the next subscription write
 
@@ -219,7 +227,7 @@ def test_accept_claims_customer_then_discounts_and_clears_cancel(monkeypatch):
 
     assert offer.eligible
     assert [c[0] for c in fake.calls] == ['cus', 'sub']  # claim before discount
-    assert fake.customers['cus_1']['metadata'][ro.USED_METADATA_KEY] == 'sub_1'
+    assert fake.customers['cus_1']['metadata'][offer_redemption.STAY_CLAIM] == 'sub_1'
     assert fake.subs['sub_1']['cancel_at_period_end'] is False and fake.discounted() == ['sub_1']
     assert fake.calls[1][2]['idempotency_key'] == 'retention-apply-sub_1'  # fixed per subscription
     assert fake.coupons[ro.COUPON_ID]['percent_off'] == 50 and fake.locks == {}
@@ -280,7 +288,7 @@ def test_retry_after_discount_failure_finishes_the_same_claim(monkeypatch):
     monkeypatch.setattr(ro.stripe.Subscription, 'modify', discount_fails)
     with pytest.raises(RuntimeError):
         ro.accept('sub_1')
-    assert fake.customers['cus_1']['metadata'][ro.USED_METADATA_KEY] == 'sub_1' and fake.discounted() == []
+    assert fake.customers['cus_1']['metadata'][offer_redemption.STAY_CLAIM] == 'sub_1' and fake.discounted() == []
     assert fake.locks == {}
 
     monkeypatch.setattr(ro.stripe.Subscription, 'modify', real_modify)
@@ -311,9 +319,9 @@ def test_discounted_without_claim_reconciles_the_claim(monkeypatch):
     applied = _sub(discounts=[{'id': 'di_1', 'source': {'coupon': {'id': ro.COUPON_ID}}}], cancel_at_period_end=True)
     fake = _FakeStripe(monkeypatch, [applied])
     assert ro.accept('sub_1').reason == 'already_applied'
-    assert fake.customers['cus_1']['metadata'][ro.USED_METADATA_KEY] == 'sub_1'
+    assert fake.customers['cus_1']['metadata'][offer_redemption.STAY_CLAIM] == 'sub_1'
     assert fake.subs['sub_1']['cancel_at_period_end'] is True  # reconciling never undoes a cancellation
-    assert fake.subs['sub_1']['metadata'][ro.APPLIED_METADATA_KEY] == '1'
+    assert fake.subs['sub_1']['metadata'][offer_redemption.STAY_APPLIED] == '1'
 
     # The coupon expires later: no second redemption.
     fake.subs['sub_1']['discounts'] = []
@@ -362,7 +370,7 @@ def test_worker_that_outlives_its_lease_cannot_claim_a_second_subscription(monke
 
     assert slow['b'] == 'eligible'
     assert fake.discounted() == ['sub_2']
-    assert fake.customers['cus_1']['metadata'][ro.USED_METADATA_KEY] == 'sub_2'
+    assert fake.customers['cus_1']['metadata'][offer_redemption.STAY_CLAIM] == 'sub_2'
 
 
 def test_release_only_deletes_the_owners_lease(monkeypatch):
@@ -388,9 +396,9 @@ def test_real_lease_helpers_use_owner_token(monkeypatch):
     import database.redis_db as redis_db
 
     monkeypatch.setattr(redis_db, 'r', FakeRedis())
-    token = ro._acquire_lock('cus_1')
-    ro._release_lock('cus_1', token)
-    assert calls[0][1:] == ('retention_offer:cus_1', token, ro.LOCK_TTL_SECONDS, True)
+    token = offer_redemption.acquire_lock('cus_1')
+    offer_redemption.release_lock('cus_1', token)
+    assert calls[0][1:] == ('retention_offer:cus_1', token, offer_redemption.LOCK_TTL_SECONDS, True)
     assert calls[1] == ('eval', 'retention_offer:cus_1', token, True)
 
 
@@ -399,7 +407,7 @@ def test_apply_cached_500_keeps_the_claim_and_never_retries_blind(monkeypatch):
     fake.fail_once['sub'] = 'before'
     with pytest.raises(ValueError, match='unavailable'):
         ro.accept('sub_1')
-    assert fake.customers['cus_1']['metadata'][ro.USED_METADATA_KEY] == 'sub_1' and fake.discounted() == []
+    assert fake.customers['cus_1']['metadata'][offer_redemption.STAY_CLAIM] == 'sub_1' and fake.discounted() == []
     # The fixed per-subscription key replays the cached 500: nothing is applied blind.
     with pytest.raises(ValueError, match='unavailable'):
         ro.accept('sub_1')
@@ -437,7 +445,7 @@ def test_claim_cached_500_leaves_nothing_redeemed_and_never_retries_blind(monkey
     # Another subscription cannot slip through on the same key.
     with pytest.raises(ValueError, match='already_used|unavailable'):
         ro.accept('sub_2')
-    assert fake.discounted() == [] and not fake.customers['cus_1']['metadata'].get(ro.USED_METADATA_KEY)
+    assert fake.discounted() == [] and not fake.customers['cus_1']['metadata'].get(offer_redemption.STAY_CLAIM)
     assert fake.locks == {}
 
 
@@ -450,11 +458,11 @@ def test_request_paused_after_its_first_read_sees_the_other_redemption(monkeypat
         # A has done its unlocked subscription read; B redeems end to end and releases.
         if 'b' not in state:
             state['b'] = 'running'
-            monkeypatch.setattr(ro, '_acquire_lock', real_acquire)
+            monkeypatch.setattr(offer_redemption, 'acquire_lock', real_acquire)
             state['b'] = ro.accept('sub_1').reason
         return real_acquire(cid)
 
-    monkeypatch.setattr(ro, '_acquire_lock', acquire_after_b_finishes)
+    monkeypatch.setattr(offer_redemption, 'acquire_lock', acquire_after_b_finishes)
     assert ro.accept('sub_1').reason == 'already_applied'  # request A
     assert state['b'] == 'eligible'
     assert sum(1 for c in fake.calls if c[0] == 'sub' and 'discounts' in c[2]) == 1
@@ -495,10 +503,10 @@ def test_real_hold_renews_only_for_the_owner(monkeypatch):
     import database.redis_db as redis_db
 
     monkeypatch.setattr(redis_db, 'r', FakeRedis('tok'))
-    ro._hold_lock('cus_1', 'tok')
+    offer_redemption.hold_lock('cus_1', 'tok')
     with pytest.raises(ValueError, match='lease_lost'):
-        ro._hold_lock('cus_1', 'stale')
-    assert calls[0] == ('retention_offer:cus_1', 'tok', ro.LOCK_TTL_SECONDS, True)
+        offer_redemption.hold_lock('cus_1', 'stale')
+    assert calls[0] == ('retention_offer:cus_1', 'tok', offer_redemption.LOCK_TTL_SECONDS, True)
 
 
 def test_worker_resuming_after_its_lease_mid_write_replays_instead_of_reapplying(monkeypatch):
@@ -628,3 +636,67 @@ def test_accepting_the_stay_offer_on_a_prepaid_subscription_changes_nothing(monk
         ro.accept('sub_1')
     assert fake.calls == []  # no claim, no discount, cancel_at untouched
     assert fake.subs['sub_1']['cancel_at'] == 1_900_000_000
+
+
+@pytest.mark.parametrize(
+    'customer_metadata,sub_metadata',
+    [
+        ({offer_redemption.CANCEL_CLAIM: 'sub_1'}, {}),
+        ({offer_redemption.CANCEL_CLAIM: 'sub_old'}, {}),
+        ({}, {offer_redemption.CANCEL_APPLIED: 'trial_extension'}),
+    ],
+)
+def test_cancel_offer_blocks_display_and_accept_of_stay_offer(monkeypatch, customer_metadata, sub_metadata):
+    fake = _FakeStripe(monkeypatch, [_sub(metadata=sub_metadata, cancel_at_period_end=True)])
+    fake.customers['cus_1']['metadata'] = customer_metadata
+    monkeypatch.setattr(
+        router.users_db, 'get_user_subscription', lambda uid: SimpleNamespace(stripe_subscription_id='sub_1')
+    )
+    assert router.get_retention_offer_endpoint(uid='uid').eligible is False
+    with pytest.raises(router.HTTPException) as err:
+        router.accept_retention_offer_endpoint(uid='uid')
+    assert err.value.status_code == 409 and 'already_used' in err.value.detail
+    assert fake.calls == [] and fake.coupons == {}
+    assert fake.subs['sub_1']['cancel_at_period_end']
+
+
+def test_stay_coupon_reconciliation_cannot_claim_over_pending_cancel_offer(monkeypatch):
+    sub = _sub(discounts=[{'coupon': {'id': ro.COUPON_ID}}])
+    fake = _FakeStripe(monkeypatch, [sub])
+    fake.customers['cus_1']['metadata'][offer_redemption.CANCEL_CLAIM] = 'sub_1'
+    with pytest.raises(ValueError, match='already_used'):
+        ro.accept('sub_1')
+    assert fake.calls == []
+
+
+def test_contending_offers_share_lease_and_stripe_claim_after_expiry(monkeypatch):
+    monkeypatch.setattr(cancel_flow_offer.time, 'time', lambda: 1_800_000_000)
+    trial = _sub(id='sub_trial', status='trialing', trial_end=1_800_432_000, currency='usd')
+    trial['items']['data'][0]['price']['id'] = 'price_month'
+    fake = _FakeStripe(monkeypatch, [_sub(), trial])
+    monkeypatch.setattr(cancel_flow_offer, '_plan_prices', lambda: ('price_month', 'price_year'))
+    monkeypatch.setattr(cancel_flow_offer, 'arm_for', lambda uid: cancel_flow_offer.OFFER)
+    monkeypatch.setattr(
+        ro.stripe.Charge,
+        'list',
+        lambda **kw: ro.stripe.ListObject.construct_from({'object': 'list', 'data': [], 'has_more': False}, None),
+    )
+    rule = omi_flags.Resolved(enabled=True, payload='{"exclusive_with":[]}')
+
+    def take_cancel_offer():
+        return cancel_flow_offer.accept('uid', 'sub_trial', 'other', lambda key, uid: rule, dict)
+
+    def delayed_stay_claim(cid, **params):
+        with pytest.raises(ValueError, match='in_progress'):
+            take_cancel_offer()
+        fake.expire_lease(cid)
+        monkeypatch.setattr(ro.stripe.Customer, 'modify', fake.cus_modify)
+        assert take_cancel_offer().offer == cancel_flow_offer.TRIAL_EXTENSION
+        return fake.cus_modify(cid, **params)
+
+    monkeypatch.setattr(ro.stripe.Customer, 'modify', delayed_stay_claim)
+    with pytest.raises(ValueError, match='already_used'):
+        ro.accept('sub_1')
+    assert fake.customers['cus_1']['metadata'] == {offer_redemption.CANCEL_CLAIM: 'sub_trial'}
+    assert fake.discounted() == []
+    assert [sid for kind, sid, _ in fake.calls if kind == 'sub'] == ['sub_trial']

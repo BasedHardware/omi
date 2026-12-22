@@ -11,6 +11,7 @@ import pytest
 from google.api_core.exceptions import Aborted, ServiceUnavailable
 
 from database.batch_pipeline_store import FirestoreStore
+from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_backlog_release import METER, RELEASE, NOW, merge, put, ready, tokens
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
@@ -94,8 +95,8 @@ def test_stopping_heartbeat_closes_at_exactly_180_seconds():
     assert merge(store, NOW + 179)
 
 
-@pytest.mark.parametrize('error', [ServiceUnavailable('synthetic'), Aborted('synthetic')])
-def test_any_store_error_latches_writer_off_until_restart(error):
+@pytest.mark.parametrize('error', [ServiceUnavailable('synthetic'), RuntimeError('synthetic')])
+def test_store_error_latches_writer_off_until_restart(error):
     store = MemoryStore()
     writer = authority(store)
     assert writer.tick()
@@ -106,6 +107,33 @@ def test_any_store_error_latches_writer_off_until_restart(error):
         writer.tick()
     store.run = run
     assert not writer.tick() and store.rows == before
+
+
+@pytest.mark.parametrize(
+    'error',
+    [
+        FirestoreContentionExhausted('synthetic'),
+        FirestoreContentionExhausted('synthetic', reason='deadline_exhausted'),
+        Aborted('synthetic'),
+    ],
+)
+def test_contended_tick_writes_nothing_and_holder_keeps_its_clock(error, caplog):
+    store = MemoryStore()
+    writer = authority(store)
+    assert writer.tick()
+    before = deepcopy(store.rows)
+    run = store.run
+    store.run = Mock(side_effect=error)
+    writer.clock = lambda: NOW + 20
+    assert not writer.tick() and not writer.failed
+    assert store.rows == before
+    assert 'outcome=contended' in caplog.text
+    store.run = run
+    writer.clock = lambda: NOW + 40
+    assert writer.tick()
+    assert row(store)['updated_at'] == NOW + 40
+    assert store.rows['leases', LEASE_KEY]['fence'] == 1  # Same holder, no takeover.
+    assert not authority(store, now=NOW + 60).tick()
 
 
 def test_ambiguous_commit_reply_never_retries_heartbeat():
@@ -359,6 +387,30 @@ def test_malformed_versioned_document_closes(fields):
     assert authority(store).tick()
     store.rows['backlog_release', 'gate'].update(fields)
     assert merge(store) is None and tokens(store) == 0
+
+
+async def test_supervisor_keeps_running_after_a_contended_tick(monkeypatch, caplog):
+    import asyncio
+    from types import SimpleNamespace
+
+    async def immediate(executor, fn, *args):
+        return fn(*args)
+
+    stop = asyncio.Event()
+
+    def contended(body):
+        stop.set()
+        raise FirestoreContentionExhausted('synthetic')
+
+    store = Mock(run=Mock(side_effect=contended))
+    monkeypatch.setattr(serving, 'run_blocking', immediate)
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'dev')
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda _: SimpleNamespace(store=store))
+    monkeypatch.setenv(PREFIX + 'WRITER', 'enabled')
+    await serving._supervise_backlog_heartbeat(stop)
+    store.run.assert_called_once()
+    assert 'outcome=stopped' not in caplog.text
+    assert 'outcome=contended' in caplog.text
 
 
 async def test_supervisor_exits_on_error_and_never_retries(monkeypatch):

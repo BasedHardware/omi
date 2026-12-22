@@ -63,12 +63,14 @@ but a controlled requirement could not be read), `3` invalid manifest or state.
 - Serving identity is the image: the OCI `org.opencontainers.image.revision` label of the running digest,
   else its commit tag. `OMI_BACKEND_RELEASE_SHA` is recorded as `release_env` only: env merges never remove
   a value, so it can name a release the revision does not serve.
-- GKE: the Deployment selector and the specs and image digests of its Running pods. Pods with the same
-  image and environment evidence share a serving unit. Explicit literal `env` entries take precedence
-  over `envFrom`. Required values supplied only by ConfigMaps or `envFrom` report unknown because their
-  startup values are unavailable from the pod spec. Updates to a ConfigMap leave existing container
-  environments unchanged. Required Secret bindings are recorded as references. Optional ones report
-  unknown.
+- GKE: the Deployment selector, the specs and container status of its Running pods, and referenced
+  ConfigMaps with managed fields. Pods with the same image and environment evidence share a serving
+  unit. Explicit `env` entries take precedence over `envFrom`. For each manifest key, the collector
+  uses ConfigMap `data` only if the application container started at least 300 seconds after the
+  ConfigMap's creation and every managed-field Update. Unreadable maps, missing timestamps or data
+  ownership, data owned by an Apply entry, and missing or binary-only keys leave the value unknown.
+  Units record the timestamp and pod count for the ConfigMaps that supplied evidence. Required
+  Secret bindings are recorded as references. Optional ones report unknown.
 - Gateway lanes: declared at the gateway's serving commit (`llm_gateway/config/lanes.yaml` plus the
   feature lanes of `generated_route_overrides.yaml`), read from local git.
 - Cloud Tasks queues and Cloud Scheduler jobs: one `list` per location. Absent from a successful list is
@@ -99,7 +101,7 @@ production Helm paths for pusher and backend-listen so subsequent deploys and ro
 correct version. Charts render the legacy bindings when the values layer is absent. Schedule the two
 workload rollouts in the manifest's order. Before a lever move, rerun the read-only check after the
 rollouts converge. Pods still using legacy ConfigMap references can keep the check UNKNOWN during
-the rollout. A rollback to a legacy revision also restores that UNKNOWN behavior.
+the rollout or after a rollback when the collector cannot establish their startup values.
 
 ## Adding a manifest
 

@@ -102,14 +102,18 @@ def unit_coverage(units):
 
 async def prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now):
     previous = pending.get('partial_run')
-    chunks = await run_blocking(
-        storage_executor,
-        list_audio_chunks,
-        pending['owner_id'],
-        pending['conversation_id'],
-        max_count=config.MAX_SOURCES,
-        require_archive=True,
-    )
+
+    def list_partial_chunks():
+        return list_audio_chunks(
+            pending['owner_id'],
+            pending['conversation_id'],
+            max_count=config.MAX_SOURCES,
+            require_archive=True,
+            source_metadata=True,
+            strict_raw=True,
+        )
+
+    chunks = await run_blocking(storage_executor, list_partial_chunks)
     fingerprint = inventory_digest(chunks)
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)
     if refusal:
@@ -198,6 +202,10 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
         event('byok_refused' if policy is not None else 'state_changed', late=late)
         return {'outcome': 'partial'}
     barrier = require_record_audio_barrier(current)
+    # An expired upload lease allows another verified upload, never a blind
+    # inventory scan. Even an aged repair can only rearm the poll time.
+    if run and 'retry_nonce' in run:
+        return {'outcome': 'partial'}
     if pending.get('state') == 'partial_retired' or (
         run and run.get('complete') and now < run.get('next_inventory_at', 0)
     ):

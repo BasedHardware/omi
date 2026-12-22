@@ -8,6 +8,8 @@ image:
   digest: ""
 serviceAccountName: staging-worker
 gcpServiceAccount: staging-worker@based-hardware-dev.iam.gserviceaccount.com
+# Mirrors prod: authorize-compute only goes to staging backend-integration (SCA-5987 Track 1A).
+admissionApiUrl: https://backend-integration-staging-1031333818730.us-central1.run.app
 bucket: based-hardware-dev-staging-batch
 dataPlaneProject: based-hardware-dev
 stage: prod

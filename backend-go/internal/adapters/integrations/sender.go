@@ -9,14 +9,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -41,7 +40,7 @@ func NewSender(timeout time.Duration, c clock.Clock) (*Sender, error) {
 	dialer := &net.Dialer{}
 	resolver := &net.Resolver{}
 	transport := &http.Transport{
-		DialContext:       publicDial(resolver, dialer),
+		DialContext:       safehttp.PublicDial(resolver, dialer),
 		ForceAttemptHTTP2: true,
 		MaxIdleConns:      32,
 		IdleConnTimeout:   30 * time.Second,
@@ -81,7 +80,7 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 		return result, nil
 	case ctx.Err() != nil:
 		return integrationfanout.Result{}, ctx.Err()
-	case errors.Is(err, errUnsafeAddress):
+	case errors.Is(err, safehttp.ErrUnsafeAddress):
 		return invalidDestination(developer), nil
 	default:
 		return transportFailure(err), nil
@@ -149,68 +148,9 @@ func ownerQuery(query, owner string) string {
 	return strings.Join(append(parts, "uid="+url.QueryEscape(owner)), "&")
 }
 
-// developerQuery mirrors Python's ordered parse_qsl and urlencode, including
-// repeated keys, blank values, and bare flags.
+// developerQuery mirrors Python's _append_query_params for the owner's uid.
 func developerQuery(query, owner string) string {
-	var parts []string
-	for part := range strings.SplitSeq(query, "&") {
-		if part == "" {
-			continue
-		}
-		name, value, _ := strings.Cut(part, "=")
-		name = decodeQueryField(name)
-		if name != "uid" {
-			parts = append(parts, url.QueryEscape(name)+"="+url.QueryEscape(decodeQueryField(value)))
-		}
-	}
-	return strings.Join(append(parts, "uid="+url.QueryEscape(owner)), "&")
-}
-
-func decodeQueryField(field string) string {
-	// Python keeps malformed percent escapes literal before re-encoding them.
-	var decoded strings.Builder
-	for len(field) > 0 {
-		switch {
-		case field[0] == '+':
-			decoded.WriteByte(' ')
-		case field[0] == '%' && len(field) >= 3:
-			if value, err := strconv.ParseUint(field[1:3], 16, 8); err == nil {
-				decoded.WriteByte(byte(value))
-				field = field[3:]
-				continue
-			}
-			decoded.WriteByte('%')
-		default:
-			decoded.WriteByte(field[0])
-		}
-		field = field[1:]
-	}
-	return replaceInvalidQueryUTF8(decoded.String())
-}
-
-// Python emits one replacement per invalid UTF-8 subsequence. When a valid
-// leading prefix is cut short, consume the prefix and leave the next byte.
-func replaceInvalidQueryUTF8(field string) string {
-	if utf8.ValidString(field) {
-		return field
-	}
-	var decoded strings.Builder
-	for len(field) > 0 {
-		width := 1
-		for width < len(field) && !utf8.FullRuneInString(field[:width]) {
-			width++
-		}
-		r, size := utf8.DecodeRuneInString(field[:width])
-		if r == utf8.RuneError && size == 1 {
-			size = width
-			if utf8.FullRuneInString(field[:width]) {
-				size = max(1, width-1)
-			}
-		}
-		decoded.WriteRune(r)
-		field = field[size:]
-	}
-	return decoded.String()
+	return safehttp.AppendQueryParams(query, safehttp.QueryParam{Name: "uid", Value: owner})
 }
 
 func resultForStatus(status int, retryAfter string, developer bool, now time.Time) integrationfanout.Result {

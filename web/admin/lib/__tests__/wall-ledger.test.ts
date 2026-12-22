@@ -19,6 +19,7 @@ import {
   ledgerDayGap,
   ledgerGroup,
   ledgerThrough,
+  ledgerSoftwareProfitByDay,
   ledgerVariableMargin,
   tvCostSource,
   usableLedger,
@@ -229,16 +230,20 @@ describe("ledger → TV groups", () => {
     expect(g("openrouter_run_rate", "variable")).toBe("llm");
     expect(g("stt_deepgram", "variable")).toBe("stt");
     expect(g("pinecone", "variable")).toBe("feesPinecone");
+    // saasInfra (legend "Non-GCP infra") holds infra_non_gcp only.
     expect(g("infra_non_gcp", "fixed")).toBe("saasInfra");
-    // Basis 2026-11-28.1 (the serving writer) flags these fixed and in_all_in:
-    // they are SaaS & infra and count in the totals, as the writer sums them.
-    for (const saas of [
-      "saas_product_runtime",
-      "saas_engineering_tooling",
-      "saas_unknown",
-      "saas_posthog",
-    ])
-      expect(g(saas, "fixed")).toBe("saasInfra");
+    // Option A: saas_* memo lines are not in the all-in reconcile. Product SaaS and
+    // PostHog flagged into all-in stack in their own group; other SaaS falls
+    // back to Other fixed.
+    for (const saas of ["saas_product_runtime", "saas_posthog"]) {
+      expect(g(saas, "memo")).toBeNull();
+      expect(g(saas, "fixed")).toBe("prodSaas");
+    }
+    for (const saas of ["saas_engineering_tooling", "saas_unknown"]) {
+      expect(g(saas, "memo")).toBeNull();
+      expect(g(saas, "fixed")).toBe("otherFixed");
+    }
+    expect(g("gcp_one_time", "memo")).toBeNull();
     // An unclassified SaaS class and a retired line still fall back by flags.
     expect(g("saas_new_class", "fixed")).toBe("otherFixed");
     expect(g("saas_company_overhead", "memo")).toBeNull();
@@ -276,10 +281,13 @@ describe("ledger → TV groups", () => {
     // never a fabricated 0; `gap: null` is what tells a consumer the day's
     // groups are final. The recorded Grafana run (test_fixtures/
     // cost_panel_grafana_frames.json; verify_cost_panel_local.py's
-    // ledgerCostFrame-shaped rows) consumes exactly this shape: otherFixed and
-    // otherVariable null on every complete day, and a null group stacks as no
-    // height. A gap day carries null for every cost field (see the gap test).
-    expect(last.otherFixed).toBeNull();
+    // ledgerCostFrame-shaped rows) consumes exactly this shape: a group with
+    // no line that day (here Other variable before brand_new_api) is null, and
+    // a null group stacks as no height. A gap day carries null for every cost
+    // field (see the gap test).
+    expect(rows[0].gap).toBeNull();
+    expect(rows[0].otherVariable).toBeNull();
+    expect(last.otherVariable).toBe(7);
     expect(last.gap).toBeNull();
     expect(last).toMatchObject({
       costSource: "ledger",
@@ -291,8 +299,11 @@ describe("ledger → TV groups", () => {
       feesPinecone: 35,
       otherVariable: 7,
       gcpFixed: 120,
-      saasInfra: 80,
-      otherFixed: null,
+      // infra_non_gcp only. Product SaaS + PostHog (25 + 10) stack as prod SaaS.
+      // Engineering tooling (15) stays Other fixed.
+      saasInfra: 30,
+      prodSaas: 35,
+      otherFixed: 15,
       variableTotal: 307,
       allInTotal: 507,
       total: 507,
@@ -308,6 +319,9 @@ describe("ledger → TV groups", () => {
       ptMemo: 30,
       devMemo: 10,
       modulateModelled: 33,
+      engineeringTooling: 15,
+      // No gcp_one_time line that day: the memo field is present and null.
+      gcpOneTimeMemo: null,
     });
     // The stack adds up to the all-in total; memo is in no total.
     const stacked = [
@@ -318,9 +332,48 @@ describe("ledger → TV groups", () => {
       "otherVariable",
       "gcpFixed",
       "saasInfra",
+      "prodSaas",
       "otherFixed",
     ].reduce((s, k) => s + ((last[k] as number | null) ?? 0), 0);
     expect(stacked).toBeCloseTo(last.allInTotal as number, 6);
+  });
+
+  it("itemizes excluded spend without changing the stack, API cost or profit", () => {
+    const day = "2026-12-16";
+    const l = ledger(7, day);
+    for (const margin of l.margin) {
+      margin.trialCreditUsdDay = 50;
+      margin.prepaidBasisMonthlySoftwareProfitUsd7d = 1234.5;
+      margin.prepaidBasisGrossMarginPct7d = 40;
+      margin.profitHeadlineBasisVersion = "2026-12-18.1";
+    }
+    const [before] = ledgerCostFrame(l, 1);
+    expect(before).toMatchObject({
+      replicateMemo: null,
+      xaiMemo: null,
+      anthropicSeatsMemo: null,
+      codingPlansMemo: null,
+    });
+    const profit = ledgerSoftwareProfitByDay(l);
+    expect(profit.get(day)).toBe(1234.5);
+    l.lines.push(
+      line(day, "replicate", 78.19, "memo"),
+      line(day, "xai", 0, "memo"),
+      line(day, "saas_anthropic_seats", 0, "memo"),
+      { ...line(day, "saas_coding_plans", 1.92, "memo"), status: "estimated" }
+    );
+    l.margin[6].memoUsd = 130.11;
+    expect(ledgerCostFrame(l, 1)).toEqual([
+      {
+        ...before,
+        memoTotal: 130.11,
+        replicateMemo: 78.19,
+        xaiMemo: 0,
+        anthropicSeatsMemo: 0,
+        codingPlansMemo: 1.92,
+      },
+    ]);
+    expect(ledgerSoftwareProfitByDay(l)).toEqual(profit);
   });
 
   it("names a current-version day margin_daily holds back for pre-Option A SaaS rows", () => {
@@ -473,7 +526,97 @@ describe("ledger variable margin", () => {
       marginPct: 66.7,
       allInMarginPct: 44.4,
     });
-    expect(m.source).toBe("Settled · Nov 26");
+    expect(m.source).toBe("7d settled · Nov 26");
+  });
+
+  it("never headlines a row the view does not name on profit basis 2026-12-18.1", () => {
+    const l = ledger(9);
+    const last = days(9)[8];
+    l.margin[8] = {
+      ...l.margin[8],
+      monthlySoftwareProfitUsd7d: -10459.03,
+      trialAdjustedGrossMarginPct7d: -9.5,
+      prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
+      prepaidBasisGrossMarginPct7d: 4.712,
+      profitHeadlineBasisVersion: "2026-11-28.1",
+    };
+    const m = ledgerVariableMargin(l, opts);
+    expect(m.headlineDay).toBe(last);
+    expect(m.rows.at(-1)).toMatchObject({
+      profitPerMonth: null,
+      grossMarginPct: null,
+      profitPerMonthPrepaidBasis: 5965,
+      grossMarginPctPrepaidBasis: 4.7,
+      profitHeadlineBasis: null,
+    });
+    expect(m.source).toBe("7d settled · Nov 26");
+    // A view that predates the columns leaves the new basis empty, never $0.
+    expect(m.rows.at(-2)).toMatchObject({
+      profitPerMonthPrepaidBasis: null,
+      grossMarginPctPrepaidBasis: null,
+    });
+    expect(m.status).toContain(
+      "software profit unavailable (profit basis 2026-12-18.1)"
+    );
+    expect(m.status).not.toContain("10459");
+  });
+
+  it("puts basis 2026-12-18.1 on the tile once the view names it, and nothing of the old basis", () => {
+    const l = ledger(9);
+    l.margin[8] = {
+      ...l.margin[8],
+      monthlySoftwareProfitUsd7d: -10459.03,
+      trialAdjustedGrossMarginPct7d: -9.5,
+      monthlySoftwareProfitMedianUsd7d: -10000,
+      trialAdjustedGrossMarginMedianPct7d: -9,
+      prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
+      prepaidBasisGrossMarginPct7d: 4.712,
+      profitHeadlineBasisVersion: "2026-12-18.1",
+    };
+    const m = ledgerVariableMargin(l, opts);
+    const row = m.rows.at(-1)!;
+    expect(row).toMatchObject({
+      profitPerMonth: 5965,
+      grossMarginPct: 4.7,
+      profitHeadlineBasis: "2026-12-18.1",
+    });
+    // David Zhang 2026-12-20: no surface shows the old profit basis, not even labelled.
+    expect(m.source).toBe("7d settled · Nov 26");
+    expect(m.status).toContain(
+      "Margin 50: trial-adjusted gross margin, 7-day, profit basis 2026-12-18.1, target ≥ 50%"
+    );
+    expect(m.status).toContain(
+      "software profit $5965/mo, gross margin 4.7% (profit basis 2026-12-18.1)"
+    );
+    const shown = JSON.stringify([m.source, m.status, m.rows]);
+    expect(shown).not.toMatch(/old basis|10459|-10000|-9\.5\b/);
+  });
+
+  it("shows the tile unavailable, never the old basis, when the 7-day new-basis figures are missing", () => {
+    const l = ledger(9);
+    for (const version of ["2026-12-18.1", null]) {
+      l.margin[8] = {
+        ...l.margin[8],
+        monthlySoftwareProfitUsd7d: -10459.03,
+        trialAdjustedGrossMarginPct7d: -9.5,
+        prepaidBasisMonthlySoftwareProfitUsd7d: null,
+        prepaidBasisGrossMarginPct7d: null,
+        profitHeadlineBasisVersion: version,
+      };
+      const m = ledgerVariableMargin(l, opts);
+      expect(m.rows.at(-1)).toMatchObject({
+        profitPerMonth: null,
+        grossMarginPct: null,
+        profitHeadlineBasis: null,
+      });
+      expect(m.source).toBe("7d settled · Nov 26");
+      expect(m.status).toContain(
+        "software profit unavailable (profit basis 2026-12-18.1)"
+      );
+      expect(JSON.stringify([m.source, m.status, m.rows])).not.toMatch(
+        /old basis|10459/
+      );
+    }
   });
 
   it("falls back to the previous usable day, dated, when the newest has no 7-day value", () => {
@@ -482,7 +625,7 @@ describe("ledger variable margin", () => {
     const m = ledgerVariableMargin(l, opts);
     expect(m.headlineDay).toBe("2026-11-25");
     expect(m.rows.at(-1)?.date).toBe("2026-11-25T00:00:00Z");
-    expect(m.source).toBe("Settled · Nov 25 · Nov 26 gap");
+    expect(m.source).toBe("7d settled · Nov 25 · Nov 26 gap");
     expect(m.status).toContain("2026-11-26 not usable: no 7-day margin");
     // The chart applies the same rule to the same day.
     expect(ledgerCostFrame(l, 9).at(-1)).toMatchObject({
@@ -520,7 +663,7 @@ describe("ledger variable margin", () => {
     // margin_daily's own 91.2% for that day is never shown.
     expect(m.headlineDay).toBe("2026-11-25");
     expect(m.rows.some((r) => r.marginPct === 91.2)).toBe(false);
-    expect(m.source).toBe("Settled · Nov 25 · Nov 26 gap");
+    expect(m.source).toBe("7d settled · Nov 25 · Nov 26 gap");
     expect(m.status).toContain(`2026-11-26 not usable: ${reason}`);
 
     // Unreconciled every day: no headline at all.
@@ -625,7 +768,7 @@ describe("health and headline in ledger mode", () => {
     });
     expect(health.variableMargin.some((r) => r.marginPct === 64.3)).toBe(false);
     expect(health.variableMarginSource).toEqual([
-      { text: "Settled · Nov 26", costTitle: "Cost vs revenue" },
+      { text: "7d settled · Nov 26", costTitle: "Cost vs revenue" },
     ]);
     expect(health.marginLive).toEqual([]);
     expect(health.estimates).toEqual([]);
@@ -717,7 +860,7 @@ describe("the ledger leg", () => {
     expect(live).not.toHaveBeenCalled();
     expect(on.frames.cost.at(-1)).toMatchObject({ total: 500, gap: null });
     expect(on.frames.variableMarginSource).toEqual([
-      { text: "Settled · Nov 26", costTitle: "Cost vs revenue" },
+      { text: "7d settled · Nov 26", costTitle: "Cost vs revenue" },
     ]);
     expect(on.gaps.ledger).toBeUndefined();
 
@@ -770,7 +913,7 @@ describe("the ledger leg", () => {
       s
     );
     expect(good.frames.variableMarginSource).toEqual([
-      { text: "Settled · Nov 26", costTitle: "Cost vs revenue" },
+      { text: "7d settled · Nov 26", costTitle: "Cost vs revenue" },
     ]);
     // A successful read with spend rows but no view rows: not an outage, so the
     // cached good value is not kept.
@@ -929,6 +1072,39 @@ describe("settled plan allocation", () => {
     });
 
     const plans = ledger.plans!;
+    const withSystem = {
+      ...ledger,
+      plans: [
+        ...plans.slice(0, 2),
+        ...plans.slice(2).map((row) => ({ ...row, usd: 0 })),
+        ...plans.slice(2).map((row) => ({ ...row, segment: "system" })),
+      ],
+      planSegments: [
+        ...ledger.planSegments!,
+        { day, segment: "system", mrrUsd: 0 },
+      ],
+    };
+    expect(
+      settledLedgerPlans(withSystem, settled).get(day)?.get("system")
+    ).toEqual({
+      variable: 5_000,
+      allIn: 10_000,
+      mrr: 0,
+    });
+    const frames = healthFrames(
+      { ledger: withSystem },
+      null,
+      new Date("2026-11-28T12:00:00Z")
+    );
+    expect(frames.marginByPlan).toEqual([
+      expect.objectContaining({
+        systemCost: 100,
+        systemVariableCost: 50,
+        unattributedCost: 0,
+        unattributedVariableCost: 0,
+      }),
+    ]);
+
     for (const bad of [
       plans.slice(1),
       [plans[1], ...plans.slice(1)],
@@ -982,6 +1158,49 @@ describe("Option A: fixedCloud guardrail and trial-adjusted variable margin", ()
     });
   });
 
+  it("shows the cash margin beside a null trial-adjusted one, never a borrowed value", () => {
+    const l = ledger(9);
+    // margin_daily nulls the trial-adjusted 7-day margin while any day in its
+    // window has no trial credit; the reported margin still headlines.
+    l.margin[8] = marginDay(days(9)[8], {
+      trialAdjustedVariableMarginPct7d: null,
+    });
+    l.margin[7] = marginDay(days(9)[7], {
+      trialAdjustedVariableMarginPct7d: 61.04,
+    });
+    const m = ledgerVariableMargin(l, { days: 60, targetPct: 50 });
+    expect(m.headlineDay).toBe("2026-11-26");
+    expect(m.rows.at(-1)).toMatchObject({
+      marginPct: 70,
+      trialAdjustedMarginPct: null,
+    });
+    expect(m.rows.at(-2)).toMatchObject({ trialAdjustedMarginPct: 61 });
+    expect(m.source).toBe("7d settled · Nov 26");
+    expect(m.status).toContain(
+      "headline 2026-11-26: variable 70.0%, trial-adjusted —, all-in 50.0%"
+    );
+  });
+
+  it("carries gcp_one_time as a memo tooltip field, in no group and no total", () => {
+    const l = ledger(2);
+    const [d0, d1] = days(2);
+    l.lines.push(line(d1, "gcp_one_time", 900, "memo"));
+    const rows = ledgerCostFrame(l, 2);
+    expect(rows[0].gcpOneTimeMemo).toBeNull();
+    expect(rows[1]).toMatchObject({
+      gap: null,
+      gcpOneTimeMemo: 900,
+      allInTotal: 500,
+      variableTotal: 300,
+      gcpFixed: 120,
+      prodSaas: 35,
+      otherFixed: 15,
+    });
+    expect(rows.map((r) => r.date)).toEqual(
+      [d0, d1].map((d) => `${d}T00:00:00Z`)
+    );
+  });
+
   it("excludes saas_* when falling back without margin_daily.fixed_cloud_usd", () => {
     const day = "2026-11-26";
     // dayLines has 120 gcp:app_engine + 30 infra_non_gcp (= 150) plus 50 saas_* (= 200 total fixed)
@@ -1008,8 +1227,111 @@ describe("Option A: fixedCloud guardrail and trial-adjusted variable margin", ()
     };
     const now = new Date("2026-11-28T12:00:00Z");
     const headline = headlineFrames({ ledger }, null, now);
-    expect(headline.fixedCloud).toEqual([
+    // Not a headline stat anymore, so a missing day is an empty frame, never $0.
+    expect(headline.fixedCloud).toEqual([]);
+    expect(headline.softwareProfit).toEqual([
       { date: "2026-11-27T00:00:00Z", value: null },
     ]);
+  });
+});
+
+describe("monthly software profit, trial-adjusted", () => {
+  const profitLines = (day: string) => [
+    line(day, "llm_openai", 80, "variable"),
+    line(day, "gcp:app_engine", 20, "fixed"),
+    line(day, "saas_product_runtime", 10, "memo"),
+    line(day, "saas_posthog", 5, "memo"),
+    line(day, "gcp_vertex_provisioned_throughput", 100, "memo"),
+    {
+      ...line(day, "stt_modulate_modelled", 50, "memo"),
+      basisClass: "crosscheck" as const,
+    },
+  ];
+
+  function profitLedger(n = 7, over: Partial<LedgerMarginDay> = {}) {
+    const ds = days(n, "2026-11-26");
+    return {
+      lines: ds.flatMap((d) => profitLines(d)),
+      margin: ds.map((d) =>
+        marginDay(d, {
+          variableUsd: 80,
+          allInUsd: 100,
+          revenueDayUsd: 200,
+          mrrUsd: 6088,
+          trialCreditUsdDay: 50,
+          ...over,
+        })
+      ),
+    };
+  }
+
+  it("stacks Real Prod COGS and never re-derives profit when the view has no 2026-12-18.1 figures", () => {
+    const l = profitLedger();
+    // in-all-in 100 + Product SaaS 10 + PostHog 5. PT and the cross-check stay out.
+    const rows = ledgerCostFrame(l, 7);
+    expect(rows.at(-1)).toMatchObject({
+      gap: null,
+      prodSaas: 15,
+      allInTotal: 100,
+      realProdCogs: 115,
+      revenuePerDay: 200,
+      trialAdjustedRevenuePerDay: 250,
+    });
+    // The old basis's view columns are data only: never the tile or the health stat.
+    const old = profitLedger(7, {
+      monthlySoftwareProfitUsd7d: 999,
+      trialAdjustedGrossMarginPct7d: 54,
+    });
+    for (const ledger of [l, old]) {
+      const tile = ledgerVariableMargin(ledger, { days: 60, targetPct: 50 });
+      expect(tile.rows.at(-1)).toMatchObject({
+        profitPerMonth: null,
+        grossMarginPct: null,
+      });
+      const headline = headlineFrames(
+        { ledger },
+        null,
+        new Date("2026-11-28T12:00:00Z")
+      );
+      expect(headline.softwareProfit).toEqual([
+        { date: "2026-11-27T00:00:00Z", value: null },
+      ]);
+      expect(
+        Array.from(ledgerSoftwareProfitByDay(ledger).values()).every(
+          (v) => v == null
+        )
+      ).toBe(true);
+    }
+  });
+
+  it("keeps Sw profit/mo on the tile's day: — when that day lacks 2026-12-18.1, never an older day's figure", () => {
+    const l = profitLedger(8);
+    l.margin[6] = {
+      ...l.margin[6],
+      prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
+      prepaidBasisGrossMarginPct7d: 4.712,
+      profitHeadlineBasisVersion: "2026-12-18.1",
+    };
+    const tile = ledgerVariableMargin(l, { days: 60, targetPct: 50 });
+    expect(tile.headlineDay).toBe("2026-11-26");
+    expect(tile.rows.at(-1)?.profitPerMonth).toBeNull();
+    const headline = headlineFrames(
+      { ledger: l },
+      null,
+      new Date("2026-11-28T12:00:00Z")
+    );
+    expect(headline.softwareProfit).toEqual([
+      { date: "2026-11-27T00:00:00Z", value: null },
+    ]);
+  });
+
+  it("puts the headline basis the view names on the Sw profit/mo health stat", () => {
+    const l = profitLedger(7, {
+      monthlySoftwareProfitUsd7d: 999,
+      prepaidBasisMonthlySoftwareProfitUsd7d: 5964.65,
+      prepaidBasisGrossMarginPct7d: 4.712,
+      profitHeadlineBasisVersion: "2026-12-18.1",
+    });
+    expect(ledgerSoftwareProfitByDay(l).get("2026-11-26")).toBe(5964.65);
   });
 });

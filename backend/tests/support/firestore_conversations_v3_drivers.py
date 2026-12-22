@@ -35,6 +35,20 @@ def _pending_source(client, combo, trial):
     )
 
 
+def _pending_head(client, combo, trial):
+    # The head is a point read; the pending recordings that started in the window around it are the query.
+    head = {
+        'id': 'source',
+        'v3_pending': True,
+        'v3_pending_since': FROZEN_NOW,
+        'started_at': FROZEN_NOW,
+        'finished_at': FROZEN_NOW + timedelta(seconds=120),
+        'status': 'completed',
+    }
+    client.documents[f'users/{SHAPE_UID}/conversations/source'] = head
+    client.queue_results([client.snapshot(f'users/{SHAPE_UID}/conversations/source', head)])
+
+
 def _settlement_held(client, combo, trial):
     # A source held until a future settlement deadline: has_pending then looks for owed work in pending order.
     client.queue_results(
@@ -191,6 +205,16 @@ def entries():
                 'settle_now': (None, 'the clock the held-sibling seed check reads; adds no query shape'),
             },
             setup=_pending_source,
+            patchers=(_decode,),
+        ),
+        DriverEntry(
+            'database.conversations_v3._head_check',
+            base={'uid': SHAPE_UID, 'head': 'source'},
+            domains={'strict': [False, True]},
+            neutrals={
+                'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence')
+            },
+            setup=_pending_head,
             patchers=(_decode,),
         ),
         DriverEntry(
@@ -423,6 +447,7 @@ def entries():
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.service.sweep'),
+        DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),
         CoveredByEntry(
             'utils.conversations.v3.memory.redrive_pending',
             covered_by=('utils.conversations.v3.service.sweep',),

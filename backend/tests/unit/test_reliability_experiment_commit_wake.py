@@ -946,9 +946,7 @@ def test_the_decorated_sweep_keeps_its_origin_only_while_it_runs():
     assert seen == ['sweep', 'sweep'] and commit_to_text.current_origin() == 'other'
 
 
-@pytest.mark.parametrize(
-    'profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_projection_pump.yaml', 'cloud_run_gmp_sidecar.yaml']
-)
+@pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_sidecar.yaml'])
 def test_the_new_series_pass_every_cloud_run_metrics_profile(profile):
     import re
 

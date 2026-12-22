@@ -447,14 +447,17 @@ def test_held_non_cascade_delete_is_hidden_retained_and_arms_no_erasure(plane, c
     conversations.delete_conversation_screen_frames.assert_not_called()
 
 
-def test_held_delete_kill_switch_restores_previous_non_cascade_behavior(plane, cascade, monkeypatch):
+def test_held_non_cascade_delete_with_kill_switch_off_answers_gate_busy(plane, cascade, monkeypatch):
     monkeypatch.setenv('LEGAL_HOLD_DEFER_SINGLE_DELETE', 'false')
     _hold(plane)
-    with TestClient(cascade.app) as client:
+    with TestClient(cascade.app, raise_server_exceptions=False) as client:
         response = client.delete('/v1/conversations/c1')
-    assert response.status_code == 204
-    assert response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
-    assert cascade.erased == ['c1']
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'account_gate_busy'}
+    assert cascade.erased == []
+    assert _tombstone(plane, 'c1') is None
+    assert plane.docs.get(_conversation_path('c1')) is not None
+    conversations.delete_privacy_conversation_audio.assert_not_called()
 
 
 def test_hold_released_during_a_held_non_cascade_delete_falls_through_to_normal_deletion(plane, cascade, monkeypatch):
@@ -844,3 +847,163 @@ def test_task_handler_routes_erasures_to_the_eraser(monkeypatch):
     response = asyncio.run(users_router.run_conversation_batch_purge(_Request(), 0))
     assert response.status_code == 200
     assert calls == [('j1', 3, conversations.erase_accepted_conversation)]
+
+
+def test_non_cascade_delete_purges_primary_audio_under_audio_gate_without_cascading(plane, cascade, monkeypatch):
+    objects = {
+        f'{prefix}/{UID}/c1/audio'
+        for prefix in ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal')
+    } | {f'chunks/{UID}/c2/sibling-audio'}
+    private = _Bucket(objects)
+    monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client({'private': private}))
+    monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
+
+    seen_gates = []
+    real_delete = _Blob.delete
+
+    def record_gate_and_delete(blob):
+        gate = plane.docs[GATE_PATH]
+        seen_gates.append((gate['kind'], gate['state'], gate['token']))
+        real_delete(blob)
+
+    monkeypatch.setattr(_Blob, 'delete', record_gate_and_delete)
+
+    with TestClient(cascade.app) as client:
+        response = client.delete('/v1/conversations/c1')
+
+    assert response.status_code == 204 and response.content == b''
+    assert response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+    assert private.names == {f'chunks/{UID}/c2/sibling-audio'}
+    assert len({token for _kind, _state, token in seen_gates}) == 1
+    assert all(kind == 'audio_conversation_deletion' and state == 'running' for kind, state, _t in seen_gates)
+    assert plane.docs[GATE_PATH]['state'] == 'completed'
+    assert _erasure(plane, 'c1') is None, 'non-cascade must never arm full-cascade conversation_erasure_jobs'
+    conversations.MemoryService.assert_not_called()
+    conversations.action_items_db.delete_action_items_for_conversation.assert_not_called()
+    assert cascade.erased == ['c1']
+    assert _conversation_path('c1') not in plane.docs
+    assert _conversation_path('c2') in plane.docs
+
+
+@pytest.mark.parametrize('blocked', [False, True], ids=['failed', 'blocked'])
+def test_non_cascade_audio_purge_error_returns_503_retains_parent_and_retries(plane, cascade, monkeypatch, blocked):
+    from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
+
+    err = (
+        StoragePrefixPurgeBlocked({('private', f'chunks/{UID}/c1/a', 1): 'objectUnderActiveHold'})
+        if blocked
+        else StoragePrefixPurgeError('gcs transient')
+    )
+    calls = []
+
+    def flaky_purge(uid, conversation_id, *, source_ids=None):
+        calls.append((uid, conversation_id, list(source_ids or [])))
+        if len(calls) == 1:
+            raise err
+
+    monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', flaky_purge)
+    monkeypatch.setattr(
+        conversations.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kw: plane.docs.get(_conversation_path(cid)),
+    )
+
+    with TestClient(cascade.app) as client:
+        first = client.delete('/v1/conversations/c1')
+        assert first.status_code == 503
+        assert first.json()['detail'] == 'Conversation storage deletion is busy, please retry'
+        assert _conversation_path('c1') in plane.docs
+        assert _erasure(plane, 'c1') is None
+        conversations.delete_conversation_screen_frames.assert_not_called()
+
+        second = client.delete('/v1/conversations/c1')
+        assert second.status_code == 204
+        assert second.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+        assert _conversation_path('c1') not in plane.docs
+        assert _erasure(plane, 'c1') is None
+
+    assert calls == [(UID, 'c1', []), (UID, 'c1', [])]
+
+
+@pytest.mark.parametrize('cascade_param', ['false', 'true'])
+def test_delete_skips_merged_donor_redirect_without_touching_audio_or_survivor(
+    plane, cascade, monkeypatch, cascade_param
+):
+    plane.docs[_conversation_path('donor')] = {'id': 'donor', 'deleted': True, 'sync_merged_into': 'c1'}
+    monkeypatch.setattr(
+        conversations.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kw: plane.docs.get(_conversation_path(cid)),
+    )
+
+    with TestClient(cascade.app) as client:
+        response = client.delete(f'/v1/conversations/donor?cascade={cascade_param}')
+
+    assert response.status_code == 204 and response.content == b''
+    assert response.headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+    assert _tombstone(plane, 'donor') is None
+    assert _erasure(plane, 'donor') is None
+    assert _conversation_path('donor') in plane.docs
+    assert _conversation_path('c1') in plane.docs
+    conversations.delete_privacy_conversation_audio.assert_not_called()
+    conversations.delete_conversation_screen_frames.assert_not_called()
+    assert cascade.erased == []
+
+
+def test_non_cascade_delete_under_active_account_wipe_returns_409_without_tombstone(plane, cascade):
+    plane.docs[GATE_PATH] = _gate_doc(kind='account_deletion')
+    with TestClient(cascade.app, raise_server_exceptions=False) as client:
+        response = client.delete('/v1/conversations/c1')
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'account_gate_busy'}
+    assert _tombstone(plane, 'c1') is None and _erasure(plane, 'c1') is None
+    assert _conversation_path('c1') in plane.docs
+    conversations.delete_privacy_conversation_audio.assert_not_called()
+
+
+def test_non_cascade_delete_waits_out_explicit_memory_deletion_peer_gate_and_returns_204(plane, cascade):
+    plane.docs[GATE_PATH] = _gate_doc(kind='explicit_memory_deletion')
+
+    def release_peer():
+        time.sleep(0.05)
+        plane.docs.pop(GATE_PATH, None)
+
+    releaser = threading.Thread(target=release_peer)
+    releaser.start()
+    try:
+        with TestClient(cascade.app) as client:
+            response = client.delete('/v1/conversations/c1')
+    finally:
+        releaser.join(timeout=5)
+    assert response.status_code == 204 and response.content == b''
+    assert response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+    assert cascade.erased == ['c1']
+    conversations.delete_privacy_conversation_audio.assert_called_once()
+
+
+def test_cascade_delete_accepts_behind_running_audio_conversation_deletion_gate(plane, cascade):
+    plane.docs[GATE_PATH] = _gate_doc(kind='audio_conversation_deletion')
+    response = _accept_behind_peer(cascade)
+    assert response.status_code == 204 and response.content == b''
+    assert response.headers['X-Omi-Delete-Outcome'] == 'accepted_deferred'
+    assert _erasure(plane, 'c1') is not None
+
+
+@pytest.mark.parametrize('forbidden', ['account_deletion', ''])
+def test_gate_wait_and_running_check_forbid_account_deletion_or_unreadable_as_peer(plane, forbidden):
+    with pytest.raises(ValueError, match='never a transient peer'):
+        legal_holds.same_kind_gate_running(
+            UID, kind='explicit_memory_deletion', firestore_client=plane, peer_kinds=frozenset({forbidden})
+        )
+    with pytest.raises(ValueError, match='never a transient peer'):
+        with legal_holds.destructive_operation_gate(
+            UID,
+            kind='audio_conversation_deletion',
+            firestore_client=plane,
+            wait_seconds=1.0,
+            peer_kinds=frozenset({forbidden}),
+        ):
+            pass

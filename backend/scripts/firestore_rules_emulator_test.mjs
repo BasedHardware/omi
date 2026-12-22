@@ -166,7 +166,7 @@ try {
   await assertClientDeniedForV3CanaryApprovalSource(db);
   await assertAdminCanReadV3CanaryApprovalSource(testEnv);
 
-  assert.equal(MEMORY_PROTECTED_COLLECTIONS.length, 13);
+  assert.equal(new Set(MEMORY_PROTECTED_COLLECTIONS).size, 14);
   console.log(
     `PASS: signed-in client read/write denial asserted for ${MEMORY_PROTECTED_COLLECTIONS.length} memory collections, users/{uid}/memory_control/state, users/{uid}/memory_state/head, users/{uid}/memory_state/apply_control, memory app/key memory grant self-grant path, and system/v3_canary_approvals/routes/get_v3_memories; Admin-context read fixture proved for canary approval source`,
   );

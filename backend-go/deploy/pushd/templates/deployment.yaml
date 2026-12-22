@@ -1,0 +1,145 @@
+{{- include "pushd.validate" . }}
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "pushd.labels" . | nindent 4 }}
+spec:
+  {{- if not (include "pushd.autoscaling" .) }}
+  replicas: {{ int .Values.replicas }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels:
+      {{- include "pushd.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pushd.labels" . | nindent 8 }}
+        service_name: pushd
+        {{- if eq .Values.mode "mirror" }}
+        pushd-mirror: "true"
+        {{- else if eq .Values.mode "serve" }}
+        pushd-serve: "true"
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "pushd.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      # Covers PUSHD_SHUTDOWN_GRACE + PUSHD_DRAIN_TIMEOUT, live custody drain,
+      # the binary's 15 s margin and the preStop hook.
+      terminationGracePeriodSeconds: {{ include "pushd.terminationGrace" . }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: pushd
+          command: ["/pushd"]
+          image: {{ include "pushd.image" . | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            {{- with .Values.sharedSecretName }}
+            - name: PUSHER_SHARED_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ . | quote }}, key: PUSHER_SHARED_SECRET}
+            {{- end }}
+            - {name: PUSHD_ADDR, value: ":8080"}
+            - {name: PUSHD_MODE, value: {{ .Values.mode | quote }}}
+            - {name: PUSHD_SETTINGS, value: {{ .Values.settings | quote }}}
+            - {name: PUSHD_CUSTODY, value: {{ .Values.custody | quote }}}
+            - {name: PUSHD_APP_INTEGRATIONS, value: {{ .Values.appIntegrations.mode | quote }}}
+            {{- if eq .Values.appIntegrations.mode "live" }}
+            - {name: PUSHD_APP_INTEGRATIONS_URL, value: {{ .Values.appIntegrations.url | quote }}}
+            - {name: PUSHD_APP_INTEGRATIONS_AUDIENCE, value: {{ .Values.appIntegrations.audience | quote }}}
+            - {name: PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED, value: {{ .Values.appIntegrations.authorizationApproved | toString | quote }}}
+            - {name: PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED, value: {{ .Values.appIntegrations.headroomApproved | toString | quote }}}
+            {{- end }}
+            {{- if eq .Values.mode "serve" }}
+            - {name: PUSHER_SHARED_SECRET_REQUIRED, value: "true"}
+            {{- $learning := default dict .Values.speakerLearning }}
+            - {name: PUSHD_DEV_WEBHOOKS, value: {{ .Values.devWebhooks | quote }}}
+            - {name: PUSHD_FCM, value: {{ .Values.fcm | quote }}}
+            - {name: PUSHD_SPEAKER_LEARNING, value: {{ $learning.mode | quote }}}
+            {{- if eq $learning.mode "live" }}
+            - {name: PUSHD_SPEAKER_LEARNING_READBACK, value: {{ $learning.readback | quote }}}
+            - {name: SPEAKER_LEARNING_TASKS_HANDLER_URL, value: {{ $learning.handlerUrl | quote }}}
+            - {name: SPEAKER_LEARNING_TASKS_INVOKER_SA, value: {{ $learning.invokerServiceAccount | quote }}}
+            {{- end }}
+            {{- end }}
+            {{- if eq .Values.custody "live" }}
+            - {name: OMI_ENV_STAGE, value: {{ .Values.environment | quote }}}
+            - {name: RECORD_PRODUCER_PROOF_COVERAGE, value: {{ .Values.recordProducerProofCoverage | quote }}}
+            - {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ .Values.privateCloudBucket | quote }}}
+            - name: ENCRYPTION_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.encryptionSecret | quote }}, key: ENCRYPTION_SECRET}
+            - {name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED, value: {{ .Values.regionalRawLive | toString | quote }}}
+            {{- if .Values.regionalRawLiveOptIn }}
+            - {name: PUSHD_REGIONAL_RAW_LIVE, value: "on"}
+            - {name: BUCKET_AUDIO_CANONICAL_REGIONAL, value: {{ .Values.regionalBucket | trim | quote }}}
+            - {name: BUCKET_AUDIO_DERIVED, value: {{ .Values.derivedBucket | trim | quote }}}
+            - {name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: {{ .Values.regionalRawLivePercent | quote }}}
+            {{- end }}
+            # The C2 token lease, from the ConfigMap the Python pusher reads.
+            {{- range $key := list "RECORD_TOKEN_LEASE_MODE" "RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT" "RECORD_TOKEN_LEASE_SECONDS" "RECORD_TOKEN_LEASE_DEPLOYED_AT" }}
+            - name: {{ $key }}
+              valueFrom:
+                configMapKeyRef: {name: {{ printf "%s-omi-backend-config" $.Values.environment | quote }}, key: {{ $key }}}
+            {{- end }}
+            {{- end }}
+            - {name: PUSHD_MAX_SESSIONS, value: {{ int .Values.maxSessions | quote }}}
+            - {name: PUSHD_MAX_FRAME_BYTES, value: {{ int .Values.maxFrameBytes | quote }}}
+            - {name: PUSHD_RECEIVE_TIMEOUT, value: {{ printf "%ds" (int .Values.receiveTimeoutSeconds) | quote }}}
+            - {name: PUSHD_SHUTDOWN_GRACE, value: {{ printf "%ds" (int .Values.shutdownGraceSeconds) | quote }}}
+            - {name: PUSHD_DRAIN_TIMEOUT, value: {{ printf "%ds" (int .Values.drainTimeoutSeconds) | quote }}}
+            # serve refuses PUSHD_MAX_SESSIONS the container's memory limit cannot hold.
+            - name: PUSHD_POD_MEMORY_LIMIT_BYTES
+              valueFrom:
+                resourceFieldRef: {containerName: pushd, resource: limits.memory}
+            {{- if eq .Values.settings "fixed" }}
+            - {name: PUSHD_SHADOW_AUDIO_APPS, value: {{ .Values.shadowSettings.audioApps | toString | quote }}}
+            {{- with .Values.shadowSettings.webhookSeconds | toString }}
+            - {name: PUSHD_SHADOW_WEBHOOK_SECONDS, value: {{ . | quote }}}
+            {{- end }}
+            {{- else }}
+            - {name: FIRESTORE_PROJECT, value: {{ include "pushd.project" . | quote }}}
+            {{- with .Values.firestoreDatabaseId }}
+            - {name: FIRESTORE_DATABASE_ID, value: {{ . | quote }}}
+            {{- end }}
+            # Python's pusher sources: host from the backend ConfigMap, the fixed port, the password Secret.
+            - name: REDIS_DB_HOST
+              valueFrom:
+                configMapKeyRef: {name: {{ printf "%s-omi-backend-config" .Values.environment | quote }}, key: REDIS_DB_HOST}
+            - {name: REDIS_DB_PORT, value: "13151"}
+            - name: REDIS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.redisSecret | quote }}, key: REDIS_DB_PASSWORD}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8080}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/pushd", "drain"]
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+{{- end }}

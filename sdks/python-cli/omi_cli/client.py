@@ -36,7 +36,7 @@ from tenacity import (
 
 from omi_cli import __version__
 from omi_cli.config import Profile
-from omi_cli.errors import CliError, RateLimitError, ServerError, TransportError, UsageError, from_status
+from omi_cli.errors import CliError, NotFoundError, RateLimitError, ServerError, TransportError, UsageError, from_status
 
 USER_AGENT = f"omi-cli/{__version__} (+https://github.com/BasedHardware/omi)"
 DEFAULT_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
@@ -124,6 +124,38 @@ class OmiClient:
     def get(self, path: str, *, params: Optional[Mapping[str, Any]] = None) -> Any:
         return self._request("GET", path, params=params)
 
+    def find_by_id(self, path: str, item_id: str, label: str, *, page_size: int, max_pages: int) -> dict[str, Any]:
+        """Scan developer lists without treating a budget stop as proof of absence."""
+        offset = 0
+        for _ in range(max_pages):
+            page, headers = self._request(
+                "GET", path, params={"limit": page_size, "offset": offset}, with_headers=True
+            )
+            if isinstance(page, list):
+                for item in page:
+                    if isinstance(item, dict) and item.get("id") == item_id:
+                        return item
+
+            truncated = headers.get("X-Omi-List-Truncated", "").strip().lower() == "true"
+            more = headers.get("X-Omi-Has-More", "").strip().lower()
+            resume = headers.get("X-Omi-Next-Offset")
+            if truncated or more == "true" or resume is not None:
+                # Memories can resume a partial read. Action items currently
+                # supply only truncation, so guessing a stride could skip rows.
+                if resume is None or not resume.isdecimal() or len(resume) > 5:
+                    break
+                next_offset = int(resume)
+                if not offset < next_offset <= offset + page_size:
+                    break
+                offset = next_offset
+            elif not page or not isinstance(page, list):
+                raise NotFoundError(message=f"{label} not found: {item_id}")
+            else:
+                # Filtering after paging can leave a nonempty page with Has-More: false.
+                offset += page_size
+
+        raise ServerError(message=f"{label} lookup incomplete. Retry later.")
+
     def post(self, path: str, *, json_body: Optional[Mapping[str, Any]] = None) -> Any:
         return self._request("POST", path, json_body=json_body)
 
@@ -180,8 +212,9 @@ class OmiClient:
         *,
         params: Optional[Mapping[str, Any]] = None,
         json_body: Optional[Mapping[str, Any]] = None,
+        with_headers: bool = False,
     ) -> Any:
-        """Execute an HTTP request with retry, returning the parsed JSON body (or None for 204)."""
+        """Return the parsed body and, for list scans, the matching response headers."""
         # Filter ``None`` out of params so callers can pass optional fields
         # without sentinel checks.
         cleaned_params = {k: v for k, v in (params or {}).items() if v is not None} or None
@@ -216,7 +249,8 @@ class OmiClient:
                         # Surface the structured RateLimitError so callers can show
                         # a useful message; tenacity treats this as retryable.
                         raise _RetryableHttp(response, retry_after=retry_after)
-                    return self._handle_response(response)
+                    body = self._handle_response(response)
+                    return (body, response.headers) if with_headers else body
         except _RetryableHttp as exc:
             if method in _AMBIGUOUS_WRITE_METHODS and exc.response.status_code >= 500:
                 raise _unknown_write_outcome(method, response=exc.response) from exc

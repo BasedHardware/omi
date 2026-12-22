@@ -40,6 +40,14 @@ from utils.conversations import transcribing_hold
 # soft-deleted tombstones between visible rows (an offset page counts the rows
 # past its first window).
 MCP_CARD_PAGE_SCAN_BUDGET = 500
+# An unfinished card holds the ingest watermark back only while it is alive: written (Firestore
+# update_time) or arrived within this window, and arrived within the hard 24h bound. A card stuck
+# in processing would otherwise pin every poll for a day behind cards that completed after it.
+MCP_INGEST_ACTIVE_WINDOW = timedelta(minutes=30)
+MCP_INGEST_MAX_PIN_AGE = timedelta(hours=24)
+# Stale unfinished cards are named on the page so a client can re-check them by id.
+MCP_INGEST_PENDING_IDS_MAX = 20
+_IN_FLIGHT_STATUSES = ('in_progress', 'processing', 'merging')
 logger = logging.getLogger(__name__)
 
 
@@ -62,6 +70,17 @@ def _require_cursor() -> None:
         status_code=400,
         detail='Conversation read limit exceeded. Use a smaller limit and page with cursor instead of offset.',
     )
+
+
+def is_listed_card(conversation: Dict[str, Any], *, hide_home: bool = False, kind: Optional[str] = None) -> bool:
+    """The list predicate: product visibility, plus the hosted tool's optional Home and kind filters.
+
+    ``hide_home`` drops cards Home hides (``home_hidden``). ``kind`` keeps one card kind; a card
+    with no stored kind (written before conversations v3) is a ``conversation``.
+    """
+    if not is_visible_conversation(conversation, presentation=True, hide_home=hide_home):
+        return False
+    return kind is None or (conversation.get('kind') or 'conversation') == kind
 
 
 def _card_field_paths(extra_field_paths: Optional[Sequence[str]]) -> List[str]:
@@ -90,6 +109,8 @@ def get_mcp_conversation_cards(
     firestore_client: Any = None,
     extra_field_paths: Optional[Sequence[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    hide_home: bool = False,
+    kind: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Return the transcript-free Firestore projection used by hosted MCP lists.
 
@@ -121,10 +142,15 @@ def get_mcp_conversation_cards(
     query = query.order_by('created_at', direction=firestore.Query.DESCENDING).select(
         _card_field_paths(extra_field_paths)
     )
-    window = query.limit(limit).offset(offset)
+    # Home-hidden rows are dropped in Python, so a raw Firestore offset would skip hidden and
+    # visible rows alike and repeat visible cards across offset pages: count the skip in listed rows.
+    skip = offset if hide_home else 0
+    offset -= skip
+    want = limit + skip
+    window = query.limit(want).offset(offset)
     conversations: List[Dict[str, Any]] = []
     scanned = 0
-    window_size = limit
+    window_size = want
     try:
         while True:
             fetched = 0
@@ -137,24 +163,24 @@ def get_mcp_conversation_cards(
                 conversation = document_data_with_revision(doc)
                 if conversation is None:
                     continue
-                if not is_visible_conversation(conversation, presentation=True):
+                if not is_listed_card(conversation, hide_home=hide_home, kind=kind):
                     continue
                 conversation.setdefault('id', doc.id)
                 conversations.append(conversation)
             scanned += fetched
             if (
                 read_cap is not None
-                and len(conversations) < limit
+                and len(conversations) < want
                 and fetched == window_size
                 and last_doc is not None
-                and scanned >= limit + MCP_CARD_PAGE_SCAN_BUDGET
+                and scanned >= want + MCP_CARD_PAGE_SCAN_BUDGET
             ):
                 _require_cursor()
             if (
-                len(conversations) >= limit
+                len(conversations) >= want
                 or fetched < window_size
                 or last_doc is None
-                or scanned >= limit + MCP_CARD_PAGE_SCAN_BUDGET
+                or scanned >= want + MCP_CARD_PAGE_SCAN_BUDGET
             ):
                 break
             last_created_at = (last_doc.to_dict() or {}).get('created_at')
@@ -167,7 +193,7 @@ def get_mcp_conversation_cards(
                     _require_cursor()
                 # Refill only missing slots, rather than discarding an entire
                 # second page's surplus visible cards after paying for them.
-                window_size = min(limit - len(conversations), remaining)
+                window_size = min(want - len(conversations), remaining)
             window = (
                 query.order_by('__name__', direction=firestore.Query.DESCENDING)
                 .limit(window_size)
@@ -175,7 +201,7 @@ def get_mcp_conversation_cards(
             )
     except ListReadBudgetExhausted:
         pass
-    return conversations[:limit]
+    return conversations[skip:want]
 
 
 @prepare_for_read(decrypt_func=prepare_mcp_card_for_read)
@@ -190,6 +216,8 @@ def get_mcp_conversation_cards_page(
     firestore_client: Any = None,
     extra_field_paths: Optional[Sequence[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    hide_home: bool = False,
+    kind: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[Any, str]]]:
     """Keyset page ordered ``(created_at DESC, __name__ DESC)`` for MCP lists.
 
@@ -262,7 +290,7 @@ def get_mcp_conversation_cards_page(
                 conversation = document_data_with_revision(doc)
                 if conversation is None:
                     continue
-                if not is_visible_conversation(conversation, presentation=True):
+                if not is_listed_card(conversation, hide_home=hide_home, kind=kind):
                     continue
                 conversation.setdefault('id', doc.id)
                 visible.append(conversation)
@@ -295,8 +323,16 @@ def get_mcp_conversation_ingest_page(
     pin: Optional[datetime] = None,
     budget: Optional[ListReadBudget] = None,
     firestore_client: Any = None,
-) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]], Optional[datetime], bool]:
-    """Scan one ascending raw window, keeping the position past filtered rows."""
+    hide_home: bool = False,
+    kind: Optional[str] = None,
+) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]], Optional[datetime], bool, List[str]]:
+    """Scan one ascending raw window, keeping the position past filtered rows.
+
+    Returns ``(rows, position, pin, has_more, pending_ids)``. ``pin`` is the earliest arrival of
+    an unfinished card that is still active (see ``MCP_INGEST_ACTIVE_WINDOW``); the caller keeps
+    its watermark at or before it so the card is redelivered once it completes. ``pending_ids``
+    names unfinished cards this scan passed that are stale and do not hold the watermark.
+    """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     collection = client.collection('users').document(uid).collection(conversations_collection)
     query = MCP_CONVERSATION_INGEST_QUERY.build(
@@ -312,8 +348,10 @@ def get_mcp_conversation_ingest_page(
         query = query.start_after(BookmarkDict(arrival_at=after[0], __name__=collection.document(after[1])))
 
     rows = []
+    pending: List[str] = []
     position = after
-    earliest_pin = query_started - timedelta(hours=24)
+    earliest_pin = query_started - MCP_INGEST_MAX_PIN_AGE
+    active_since = query_started - MCP_INGEST_ACTIVE_WINDOW
     scanned = 0
     try:
         for doc in projected_stream_iter(query, budget, surface='mcp_cards'):
@@ -324,14 +362,24 @@ def get_mcp_conversation_ingest_page(
                 continue
             if not row.get('deleted') and not row.get('discarded'):
                 status = row.get('status')
-                if status in ('in_progress', 'processing', 'merging') and arrival >= earliest_pin:
-                    pin = arrival if pin is None else min(pin, arrival)
-                if status == 'completed' and is_visible_conversation(row, presentation=True):
+                if status in _IN_FLIGHT_STATUSES:
+                    written = row.get('updated_at')
+                    alive = arrival >= active_since or (isinstance(written, datetime) and written >= active_since)
+                    if alive and arrival >= earliest_pin:
+                        pin = arrival if pin is None else min(pin, arrival)
+                    elif is_listed_card(row, hide_home=hide_home, kind=kind):
+                        # Only cards a product read would show; hidden rows (merge sources,
+                        # dream duplicates, bridge-pending captures) are never named.
+                        if len(pending) == MCP_INGEST_PENDING_IDS_MAX:
+                            # Never drop a stale card: end the page before it so the next page names it.
+                            return rows, position, pin, True, pending
+                        pending.append(doc.id)
+                if status == 'completed' and is_listed_card(row, hide_home=hide_home, kind=kind):
                     if len(rows) == limit:
-                        return rows, position, pin, True
+                        return rows, position, pin, True, pending
                     row['id'] = doc.id
                     rows.append(row)
             position = (arrival, doc.id)
     except ListReadBudgetExhausted:
-        return rows, position, pin, True
-    return rows, position, pin, scanned == MCP_CARD_PAGE_SCAN_BUDGET
+        return rows, position, pin, True, pending
+    return rows, position, pin, scanned == MCP_CARD_PAGE_SCAN_BUDGET, pending

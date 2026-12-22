@@ -1,4 +1,4 @@
-"""Storage for the unified feedback ledger and the daily thumbs-down report.
+"""Storage for the feedback event ledger and historical daily reports.
 
 Firestore layout:
 
@@ -11,13 +11,12 @@ Firestore layout:
 
   Collection: feedback_reports — Document ID: YYYY-MM-DD (UTC)
 
-    One materialized daily report, shape `models.feedback.FeedbackReport`.
+    One historical daily report, shape `models.feedback.FeedbackReport`.
     Entries hold event envelopes and *pointers* to the surrounding turns —
     message ids, senders, timestamps. Still no text.
 
 Both collections live outside the per-user `users/{uid}` tree on purpose: they
-are operator data, read by admin.omi.me and by anyone with Firestore access in
-the GCP project, and never served to an end user.
+are operator data and require Firestore access or an authenticated admin API.
 """
 
 import hashlib
@@ -35,7 +34,6 @@ from models.feedback import (
     FeedbackEvent,
     FeedbackReason,
     FeedbackReport,
-    FeedbackReportEntry,
     FeedbackSurface,
     FeedbackTargetKind,
     MAX_COMMENT_LENGTH,
@@ -52,30 +50,6 @@ FEEDBACK_REPORTS_COLLECTION = 'feedback_reports'
 # database/user_usage.py: tests that stub `google.cloud.firestore_v1` as a plain
 # module cannot import its `field_path` submodule.
 _DOCUMENT_ID_FIELD = '__name__'
-
-# A single day's report is one Firestore document, and Firestore caps a
-# document at 1 MiB. Each pointer entry is a few hundred bytes, so 500 entries
-# leaves generous headroom while still covering far more thumbs-down than a
-# normal day produces. When a day exceeds it the report says so (`truncated`)
-# rather than silently showing a partial picture.
-MAX_REPORT_ENTRIES = 500
-
-# How many raw ledger rows one report run reads before it declares itself
-# capped. Larger than MAX_REPORT_ENTRIES because the ledger is append-only and
-# one thumbs-down can write several rows — the tap, then the reason, then a
-# toggle — which collapse to a single report entry. 4x leaves room for that
-# without letting a runaway day read unboundedly.
-RAW_FETCH_LIMIT = MAX_REPORT_ENTRIES * 4
-
-# Firestore rejects any document over 1 MiB, so the entry cap alone is not a
-# safe bound: 500 entries each carrying a full 21-turn pointer window runs to
-# roughly 2 MiB, and the write fails outright — a heavy feedback day would
-# produce *no* report, which is exactly the day you want one. The generator
-# therefore stops adding entries at this serialized-byte budget and marks the
-# report truncated. The headroom below 1 MiB absorbs Firestore's own encoding
-# overhead, which is larger than the JSON we measure.
-MAX_REPORT_DOCUMENT_BYTES = 800 * 1024
-
 
 # The only rating values the ledger can interpret. `analytics` has always
 # accepted any int on the legacy query-param endpoint, but a row the report
@@ -352,9 +326,7 @@ def get_feedback_event(event_id: str) -> Optional[FeedbackEvent]:
     return parse_snapshot_or_none(FeedbackEvent, doc)
 
 
-def list_negative_events(
-    start_at: datetime, end_at: datetime, limit: int = MAX_REPORT_ENTRIES + 1
-) -> List[FeedbackEvent]:
+def list_negative_events(start_at: datetime, end_at: datetime, limit: int = 501) -> List[FeedbackEvent]:
     """Every thumbs-down in [start_at, end_at), oldest first.
 
     Fetches one more than the caller's cap so the caller can tell "exactly the
@@ -373,36 +345,10 @@ def list_negative_events(
     )
     query = query.order_by('created_at').limit(limit)
 
-    # Fail-open: one malformed row must not cost the whole report.
+    # Keep well-formed ledger rows when individual events fail validation.
     return parse_snapshots(FeedbackEvent, query.stream())
-
-
-def save_report(report: FeedbackReport) -> None:
-    payload = report.model_dump(mode='json')
-    get_firestore_client().collection(FEEDBACK_REPORTS_COLLECTION).document(report.date).set(payload)
 
 
 def get_report(date: str) -> Optional[FeedbackReport]:
     doc = get_firestore_client().collection(FEEDBACK_REPORTS_COLLECTION).document(date).get()
     return parse_snapshot_or_none(FeedbackReport, doc)
-
-
-def list_report_dates(limit: int = 30) -> List[str]:
-    """Most recent report dates, newest first. Document ids are ISO dates, so
-    ordering by document id is the same as ordering by date."""
-    try:
-        docs = (
-            get_firestore_client()
-            .collection(FEEDBACK_REPORTS_COLLECTION)
-            .order_by('date', direction='DESCENDING')
-            .limit(limit)
-            .stream()
-        )
-        return [doc.id for doc in docs]
-    except Exception as e:
-        logger.error(f'Failed to list feedback report dates: {e}')
-        return []
-
-
-def entry_from(event: FeedbackEvent, context: Any) -> FeedbackReportEntry:
-    return FeedbackReportEntry(event=event, context=context)

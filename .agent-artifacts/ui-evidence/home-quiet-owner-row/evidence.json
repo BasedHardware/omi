@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-quiet-owner-row.png",
+      "platform": "mobile-ios",
+      "description": "The existing quiet-Omi row in Home's prompt slot for a free owner in the test arm (Omi not connected, newest conversation 7 days old)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

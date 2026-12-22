@@ -187,7 +187,8 @@ class OmiCaptureHealthTest < Minitest::Test
       SWIFT
       stdout, stderr, status = Open3.capture3(
         'swiftc', '-parse-as-library', File.join(root, 'OmiCaptureHealth.swift'),
-        File.join(root, 'OmiBleCaptureSession.swift'), harness, '-o', binary,
+        File.join(root, 'OmiBleCaptureSession.swift'), File.join(root, '../SafeFoundationSinks.swift'), harness,
+        '-o', binary,
       )
       assert status.success?, "compile failed:\n#{stdout}\n#{stderr}"
       stdout, stderr, status = Open3.capture3(binary, directory)

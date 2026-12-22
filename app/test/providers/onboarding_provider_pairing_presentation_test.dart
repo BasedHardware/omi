@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -12,13 +13,17 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/widgets/bluetooth_guidance_listener.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
@@ -63,6 +68,18 @@ class DiscoveryDeviceProvider extends AuditDeviceProvider {
 
   @override
   void stopDiscoveryScanning() {}
+}
+
+/// Searches the way the real discovery does: the shared readiness check comes first, and it raises
+/// the global "Permissions Required" prompt while Bluetooth is not allowed.
+class SearchingDeviceProvider extends DiscoveryDeviceProvider {
+  final sources = <String>[];
+
+  @override
+  Future<void> initiateConnection(String source, {bool boundDeviceOnly = false}) async {
+    sources.add(source);
+    await BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery);
+  }
 }
 
 class RecordingAdapter implements AnalyticsAdapter {
@@ -331,6 +348,7 @@ void main() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, (call) async {
       // 0 is PermissionStatus.denied.
       if (call.method == 'requestPermissions') return {for (final p in call.arguments as List) p as int: 0};
+      if (call.method == 'shouldShowRequestPermissionRationale') return true;
       return 0;
     });
     addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, null));
@@ -342,7 +360,10 @@ void main() {
     const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
     // What both the status read and the request answer: 0 denied, 1 granted, 4 permanently denied.
     late int status;
+    // Android's rationale: true while it would still show its dialog for a denied permission.
+    late bool rationale;
     late List<String> calls;
+    late List<List<int>> requests;
     int count(String method) => calls.where((call) => call == method).length;
     Future<void> backInApp(WidgetTester tester) async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -353,10 +374,16 @@ void main() {
 
     setUp(() {
       status = 4;
+      rationale = true;
       calls = [];
+      requests = [];
       binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, (call) async {
         calls.add(call.method);
-        if (call.method == 'requestPermissions') return {for (final p in call.arguments as List) p as int: status};
+        if (call.method == 'requestPermissions') {
+          requests.add([for (final p in call.arguments as List) p as int]);
+          return {for (final p in call.arguments as List) p as int: status};
+        }
+        if (call.method == 'shouldShowRequestPermissionRationale') return rationale;
         if (call.method == 'openAppSettings') return true;
         return status;
       });
@@ -416,6 +443,149 @@ void main() {
       expect(
           tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry'))).variant, OmiButtonVariant.primary);
       await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Android: a Nearby devices denial it will not ask about again leads with Open Settings',
+        (tester) async {
+      // What Android 12+ answers once "Don't allow" has locked Nearby devices: plain denied (permission_handler
+      // reports permanently denied only after seeing the first denial itself) and no rationale.
+      status = 0;
+      rationale = false;
+      await pumpConnect(tester, platform: TargetPlatform.android);
+      BleBridge.instance.onScanBlocked('nearby_devices_denied');
+      await tester.pump();
+      expect(provider.pairingFailureReason, Reason.nearbyDevicesDenied);
+      expect(provider.pairingBlockNeedsSettings, isTrue);
+      final openSettings = find.byKey(const Key('pairing_failure_open_settings'));
+      expect(tester.widget<OmiButton>(openSettings).variant, OmiButtonVariant.primary);
+      expect(
+          tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry'))).variant, OmiButtonVariant.secondary);
+      await tester.ensureVisible(openSettings);
+      await tester.tap(openSettings);
+      await tester.pump();
+      expect(count('openAppSettings'), 1);
+      await AnalyticsManager.flushPending(force: true);
+      expect(adapter.props['Device Pairing Settings Opened'],
+          allOf(containsPair('failure_reason', 'nearby_devices_denied'), containsPair('platform', 'android')));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Android: a denial it can still ask about keeps Try Again first, and Try Again asks again',
+        (tester) async {
+      status = 0;
+      rationale = true;
+      await pumpConnect(tester, platform: TargetPlatform.android);
+      expect(provider.pairingBlockNeedsSettings, isFalse);
+      expect(find.byKey(const Key('pairing_failure_open_settings')), findsNothing);
+      // Both Nearby devices permissions in one request, so Android shows one dialog, not two in a row.
+      final both = unorderedEquals([Permission.bluetoothScan.value, Permission.bluetoothConnect.value]);
+      expect(requests, [both]);
+      final retry = find.byKey(const Key('pairing_failure_retry'));
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump();
+      expect(requests, [both, both]);
+      expect(find.byKey(const Key('pairing_failure_open_settings')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  // A search started while Android's Nearby devices dialog was up raised the shared "Permissions
+  // Required" prompt behind it: it stayed up after Allow and covered the card after "Don't allow".
+  group('Android first visit to Connect', () {
+    const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+    final l10n = AppLocalizationsEn();
+    // What a no-prompt read answers (0 denied, 1 granted) and what Android's dialog will answer.
+    late int status;
+    late Completer<int> dialog;
+    late String adapter;
+    late SearchingDeviceProvider device;
+
+    Future<void> pumpFirstVisit(WidgetTester tester) async {
+      // Made in the test's own zone, so completing it runs under the test's fake clock.
+      dialog = Completer<int>();
+      tester.view.physicalSize = const Size(1179, 2556);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(polish.host(
+          BluetoothGuidanceListener(isAndroid: true, child: polish.connect(provider, device: device)),
+          platform: TargetPlatform.android));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    // Enough frames for a published prompt to reach the screen.
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    setUp(() {
+      status = 0;
+      adapter = 'unauthorized';
+      binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(bluetoothChannel, (_) async => [adapter]);
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, (call) async {
+        if (call.method == 'requestPermissions') {
+          status = await dialog.future;
+          return {for (final p in call.arguments as List) p as int: status};
+        }
+        if (call.method == 'shouldShowRequestPermissionRationale') return true;
+        return status;
+      });
+      // A fresh launch: no prompt shown or dismissed yet.
+      BluetoothReadiness.instance.onNativeStateChangedForTesting('on');
+      device = SearchingDeviceProvider();
+      provider
+        ..hasBluetoothPermission = false
+        ..deviceProvider = device;
+    });
+    tearDown(() {
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, null);
+      BluetoothReadiness.instance.onNativeStateChangedForTesting('on');
+    });
+
+    testWidgets('Allow: no shared prompt, and the search starts once allowed', (tester) async {
+      await pumpFirstVisit(tester);
+      await settle(tester);
+      // Android's dialog is up: nothing searches yet, so nothing raises the shared prompt behind it.
+      expect(device.sources, isEmpty);
+      expect(find.text(l10n.permissionsRequired), findsNothing);
+
+      adapter = 'on';
+      dialog.complete(1);
+      await settle(tester);
+      expect(device.sources, ['Onboarding']);
+      expect(find.text(l10n.permissionsRequired), findsNothing);
+      expect(find.byType(PairingFailureCard), findsNothing);
+      expect(find.text(l10n.searchingForDevices), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets("Don't allow: the card shows with Try Again first, and no shared prompt covers it", (tester) async {
+      await pumpFirstVisit(tester);
+      dialog.complete(0);
+      await settle(tester);
+      expect(device.sources, isEmpty);
+      expect(provider.pairingBlockNeedsSettings, isFalse);
+      expect(find.byType(PairingFailureCard), findsOneWidget);
+      expect(
+          tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry'))).variant, OmiButtonVariant.primary);
+      expect(find.text(l10n.permissionsRequired), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('iOS keeps the shared prompt for a Bluetooth denial', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await pumpFirstVisit(tester);
+      dialog.complete(0);
+      await settle(tester);
+      expect(find.text(l10n.permissionsRequired), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
     });
   });
 

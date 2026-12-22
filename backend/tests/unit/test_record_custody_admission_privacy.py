@@ -15,6 +15,7 @@ from database import record_custody_append as custody
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_record_token_lease import PATH, ROW
+from utils.capture import coverage_endpoint  # noqa: F401 - bind the real executor before the sync harness stubs it
 from utils.sync import record_token_lease as request
 
 
@@ -211,7 +212,6 @@ async def test_real_sync_endpoint_refuses_before_raw_gcs_or_admission_write(
     forbidden = {}
     for name in (
         '_retrieve_file_paths_v2',
-        '_stage_files_to_gcs',
         'registered_record_response',
         'accept_batch_upload',
         'create_sync_job',

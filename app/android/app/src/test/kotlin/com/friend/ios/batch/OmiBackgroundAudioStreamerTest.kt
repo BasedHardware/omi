@@ -51,6 +51,8 @@ class OmiBackgroundAudioStreamerTest {
         fun refuse(code: Int) = listener.onFailure(this, IllegalStateException("refused"),
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("refused").build())
         fun values() = frames.map { it[0].toInt() }
+        fun ids() = frames.map { (it[0].toInt() and 0xff) or ((it[1].toInt() and 0xff) shl 8) }
+        fun closeCleanly(code: Int) = listener.onClosed(this, code, "")
     }
 
     private class Harness {
@@ -509,5 +511,109 @@ class OmiBackgroundAudioStreamerTest {
         h.sockets.single().open()
         assertEquals(listOf(1, 2, 3), h.sockets.single().values())
         assertEquals(1, h.renewals.size)
+    }
+
+    @Test fun `slow early renewal of a still valid token holds the socket for 2 seconds only`() {
+        val h = Harness()
+        val valid = jwt(h.time + 4 * 60_000)
+        h.prefs.values["nativeAuthToken"] = valid
+        h.frame(1)
+        h.time += 1_999
+        h.frame(2)
+        assertTrue(h.sockets.isEmpty())
+        h.time += 1
+        h.frame(3)
+        assertEquals("Bearer $valid", h.sockets.single().request().header("Authorization"))
+        h.sockets.single().open()
+        assertEquals(listOf(1, 2, 3), h.sockets.single().values())
+        assertEquals(1, h.renewals.size)
+    }
+
+    @Test fun `handshake refused after a slow early renewal renews once more and holds the socket`() {
+        val h = Harness()
+        h.prefs.values["nativeAuthToken"] = jwt(h.time + 4 * 60_000)
+        h.frame(1)
+        h.time += 2_000
+        h.frame(2)
+        h.sockets.single().refuse(401)
+        assertEquals(2, h.renewals.size)
+        // Held behind the refusal's renewal, not reopened with the rejected token.
+        h.time += 14_999
+        h.frame(3)
+        assertEquals(1, h.sockets.size)
+        h.renewed("token-b")
+        h.frame(4)
+        assertEquals("Bearer token-b", h.sockets.last().request().header("Authorization"))
+        h.sockets.last().open()
+        assertEquals(listOf(1, 2, 3, 4), h.sockets.last().values())
+        // A second refusal inside the interval does not renew again.
+        h.sockets.last().refuse(401)
+        assertEquals(2, h.renewals.size)
+    }
+
+    @Test fun `refused token that still looks valid waits the full renewal timeout`() {
+        val h = Harness()
+        h.prefs.values["nativeAuthToken"] = jwt(h.time + 6 * 60_000)
+        h.frame(1)
+        h.sockets.single().refuse(403)
+        assertEquals(1, h.renewals.size)
+        h.time += 14_999
+        h.frame(2)
+        assertEquals(1, h.sockets.size)
+        h.time += 1
+        h.frame(3)
+        assertEquals(2, h.sockets.size)
+    }
+
+    @Test fun `streamer restarted after stop renews an expired token at once`() {
+        val h = Harness()
+        h.prefs.values["nativeAuthToken"] = jwt(h.time - 60_000)
+        h.frame(1)
+        assertEquals(1, h.renewals.size)
+        h.streamer.stop("service_destroyed")
+        h.time += 1_000
+        h.frame(2)
+        assertEquals(2, h.renewals.size)
+        assertTrue(h.sockets.isEmpty())
+    }
+
+    // SCA-9445 review F4: this stream is the only copy of the audio it carries, so a 1013 close must not add a
+    // reconnect delay. A cooldown queued past the 200 frame bound at 100 frames/s, and handback cleared it.
+    private fun Harness.idFrame(id: Int) =
+        streamer.handleCharacteristic("device", "service", "audio", byteArrayOf(0, 0, 0, id.toByte(), (id shr 8).toByte()))
+
+    @Test fun `a 1013 close reconnects on the next frame and numbered frames survive a delayed open`() {
+        val h = Harness()
+        h.idFrame(0)
+        h.sockets.single().open()
+        h.sockets.single().closeCleanly(1013)
+        // 100 frames/s; the new socket takes 1.5 s to open.
+        for (id in 1..150) {
+            h.idFrame(id)
+            assertEquals("reconnect starts on the first frame after the close", 2, h.sockets.size)
+            h.time += 10
+        }
+        h.sockets.last().open()
+        assertEquals((1..150).toList(), h.sockets.last().ids())
+        assertEquals(listOf(0), h.sockets.first().ids())
+    }
+
+    @Test fun `unlock after a 1013 reconnect drops no numbered frame`() {
+        val h = Harness()
+        h.idFrame(0)
+        h.sockets.single().open()
+        h.sockets.single().closeCleanly(1013)
+        for (id in 1..100) {
+            h.idFrame(id)
+            if (id == 10) h.sockets.last().open()
+            h.time += 10
+        }
+        // Unlock: Flutter takes the stream back on the next frame.
+        h.foreground = true
+        h.prefs.values["nativeBleForegroundReady"] = true
+        h.idFrame(101)
+        assertEquals(2, h.sockets.size)
+        assertTrue(h.sockets.last().closed)
+        assertEquals((1..100).toList(), h.sockets.last().ids())
     }
 }

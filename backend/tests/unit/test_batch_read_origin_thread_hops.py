@@ -140,6 +140,7 @@ def test_parallel_candidate_lookup_reads_under_the_walk_origin(monkeypatch):
 def test_worker_pump_lanes_and_maintenance_read_under_constant_origins():
     seen = []
     pump = pump_module.Pump.__new__(pump_module.Pump)
+    pump._local = object()  # a local scheduler is configured, so maintenance runs
     pump.flights = 2
 
     async def lane(halt, *, maintain, borrow_when_fresh_busy):

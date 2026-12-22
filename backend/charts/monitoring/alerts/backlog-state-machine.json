@@ -99,7 +99,7 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
       "summary": "Enforced retry caps are quarantining or failing more than 50 units in 30 minutes.",
       "user_impact": "Affected recordings keep their audio but wait in a held state instead of retrying; sync uploads end failed and need a re-upload or operator redrive.",
-      "scope": "Counts committed cap decisions with outcome=quarantine across batch lease expiry and sync checks. Enforced for every uid only with CAPTURE_RETRY_CAP_ENFORCED on (default off); otherwise the CAPTURE_COVERAGE_MODE cohort. Agent tier only.",
+      "scope": "Counts committed cap decisions with outcome=quarantine across batch lease expiry and sync checks. Batch lease expiry enforces for all owners by default. CAPTURE_RETRY_CAP_ENFORCED=false restores the CAPTURE_COVERAGE_MODE cohort. Sync keeps its cohort in either case. Agent tier only.",
       "verification": "Read omi_capture_retry_cap_total by check and outcome, then batch worker failure reasons and sync dispatch errors.",
       "safe_next_action": "Find the failure that exhausts attempts (worker crash, OOM, provider outage) before requeueing; requeue only after the cause is fixed. Rollback: CAPTURE_RETRY_CAP_ENFORCED=false.",
       "runbook": "backend/docs/runbooks/backlog-state-machine.md",

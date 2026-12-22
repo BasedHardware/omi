@@ -8,6 +8,7 @@ import {
 } from './planStorefront';
 import {
   invalidateCache,
+  setCache,
   invalidationPatterns,
   fetchWithCache,
   cacheKeys,
@@ -35,6 +36,7 @@ import type {
   MergeConversationsResponse,
   CreateConversationResponse,
   ActionItemsResponse,
+  BatchDeleteActionItemsResponse,
   FairUseStatusResponse,
   StoreRecordingPermissionResponse,
   ClientFlagsResponse,
@@ -270,7 +272,19 @@ export async function getConversations(
  * Get a single conversation by ID
  * Uses centralized cache with request deduplication
  */
-export async function getConversation(id: string): Promise<Conversation> {
+export async function getConversation(
+  id: string,
+  mode: 'read' | 'open' | 'poll' = 'read',
+): Promise<Conversation> {
+  // Neither an auto-selected outline in cache nor an in-flight prefetch can satisfy a click.
+  if (mode !== 'read') {
+    const row = await fetchWithAuth<Conversation>(
+      `/v1/conversations/${encodeURIComponent(id)}${mode === 'poll' ? '?status_poll=1' : ''}`,
+      mode === 'open' ? { headers: { 'X-Omi-Recording-Detail': '1' } } : {},
+    );
+    setCache(cacheKeys.conversation(id), row, CACHE_TTL.SHORT);
+    return row;
+  }
   return fetchWithCache<Conversation>(
     cacheKeys.conversation(id),
     () => fetchWithAuth<Conversation>(`/v1/conversations/${id}`),
@@ -568,6 +582,38 @@ export async function deleteActionItem(id: string): Promise<void> {
     method: 'DELETE',
   });
   invalidateCache(invalidationPatterns.actionItems);
+}
+
+// Each vector mutation updates the same owner partition. Keep only one batch
+// in flight, bounded to 499 IDs so the server commits all deletes in one
+// Firestore write batch before vector and reminder cleanup.
+export async function deleteActionItemsBatch(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return;
+
+  const pageSize = 499;
+  try {
+    for (let start = 0; start < unique.length; start += pageSize) {
+      const batch = unique.slice(start, start + pageSize);
+      const result = await fetchWithAuth<BatchDeleteActionItemsResponse>(
+        '/v1/action-items/batch-delete',
+        { method: 'POST', body: JSON.stringify({ ids: batch }) },
+      );
+      const deleted = new Set(result.deleted_ids);
+      if (
+        result.status !== 'Ok' ||
+        result.deleted_count !== batch.length ||
+        deleted.size !== batch.length ||
+        !batch.every((id) => deleted.has(id))
+      ) {
+        throw new Error('Incomplete batch deletion');
+      }
+    }
+  } finally {
+    // The database delete can commit before vector cleanup fails. Refresh
+    // once even on an ambiguous response, without replaying the mutation.
+    invalidateCache(invalidationPatterns.actionItems);
+  }
 }
 
 // ============================================================================
@@ -2040,13 +2086,17 @@ export async function getStorefront(params: {
  */
 export async function createCheckoutSession(
   priceId: string,
+  promotionCode?: string,
 ): Promise<CheckoutSessionResponse | null> {
   try {
     const response = await fetchWithAuth<CheckoutSessionResponse>(
       '/v1/payments/checkout-session',
       {
         method: 'POST',
-        body: JSON.stringify({ price_id: priceId }),
+        body: JSON.stringify({
+          price_id: priceId,
+          promotion_code: promotionCode?.trim() || undefined,
+        }),
       },
     );
     return response;
@@ -2604,16 +2654,20 @@ const INTEGRATION_DEFINITIONS: Array<{
 /**
  * Get individual integration connection status (like mobile app)
  */
-async function getIntegrationStatus(appKey: string): Promise<{ connected: boolean }> {
-  try {
-    const response = await fetchWithAuth<{
-      connected: boolean;
-      app_key: string;
-    }>(`/v1/integrations/${appKey}`);
-    return { connected: response.connected ?? false };
-  } catch {
-    return { connected: false };
-  }
+async function getIntegrationStatus(
+  appKey: string,
+): Promise<{ connected: boolean; available: boolean }> {
+  const response = await fetchWithAuth<{
+    connected: boolean;
+    app_key: string;
+    available?: boolean | null;
+  }>(`/v1/integrations/${appKey}`);
+  // Older servers omit availability; only an explicit false prevents connection.
+  // Failed reads must reach the caller's error state, not invent an available row.
+  return {
+    connected: response.connected ?? false,
+    available: response.available !== false,
+  };
 }
 
 /**
@@ -2630,7 +2684,7 @@ export async function getIntegrations(): Promise<Integration[]> {
       description: def.description,
       icon: def.logo,
       connected: status.connected,
-      coming_soon: def.coming_soon,
+      coming_soon: Boolean(def.coming_soon) || !status.available,
     };
   });
 

@@ -202,3 +202,10 @@ Check the store against the emulator:
 firebase emulators:exec --only firestore --project demo-omi-flags \
   "backend/.venv/bin/python backend/scripts/omi_flags_emulator_test.py"
 ```
+
+Experiment arms (a fresh emulator each, the store check expects version 1):
+
+```bash
+firebase emulators:exec --only firestore --project demo-omi-flags \
+  "backend/.venv/bin/python backend/scripts/flag_experiments_emulator_test.py"
+```

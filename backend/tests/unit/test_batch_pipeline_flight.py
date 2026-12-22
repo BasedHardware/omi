@@ -149,7 +149,8 @@ def test_shared_trunk_falls_back_per_call_and_keeps_fatal_cuda_quarantine(monkey
     monkeypatch.setattr(flight, '_shared_trunk_supported', lambda model: True)
     monkeypatch.setattr(flight, 'torch', SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)))
 
-    def shared(model, files, binarized_list, *, exclude_overlap=None):
+    def shared(model, files, binarized_list, *, exclude_overlap=None, tf32=False):
+        assert tf32 is False  # Without the kernel fast path the trunk stays FP32.
         outcome = outcomes.pop(0)
         if isinstance(outcome, BaseException):
             raise outcome
@@ -714,7 +715,7 @@ def test_local_worker_wires_vad_segmentation_reuse_only_without_flight(monkeypat
     monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'dedicated_batch')
     monkeypatch.setattr(models, 'pin_parakeet_decoding', lambda model, **kw: None)
     monkeypatch.setattr(models.FlightPyannote, 'create', classmethod(lambda cls, *a, **kw: object()))
-    monkeypatch.setattr(models, 'install_shared_trunk', lambda d: False)
+    monkeypatch.setattr(models, 'install_shared_trunk', lambda d, **kw: False)
     monkeypatch.setattr(
         models.VadSegmentationReuse, 'install', classmethod(lambda cls, d, v: installed.append((d, v)) or marker)
     )

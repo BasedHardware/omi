@@ -12,8 +12,10 @@ import (
 
 	"google.golang.org/api/option"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 func TestWorkerdLeavesFinalizationUnclaimedWithoutServingPorts(t *testing.T) {
@@ -277,5 +279,28 @@ func TestObjectLakeHTTPClientPreservesGoogleTransportAndBounds(t *testing.T) {
 	}
 	if gotKey != "fixture-key" {
 		t.Fatalf("key query param = %q, want google transport wrapper to attach credentials/options", gotKey)
+	}
+}
+
+func TestSyncRegistrationRequiresAtomicFanout(t *testing.T) {
+	t.Parallel()
+	effects := syntheticEffects{}
+	family := &finalization.Service{Queue: &queue.Store{}, Meeting: effects, Effects: effects, Targets: effects, Batch: effects, Integrations: effects, Gateway: &syntheticGateway{}}
+	wireFinalizationDocuments(family, finalizationdocs.Store{SyncOnly: true}, nil, true)
+	if workerdHandlers(family)[finalization.Kind] != family {
+		t.Fatal("sync handler missing")
+	}
+	family.Documents = struct{ finalization.Documents }{family.Documents}
+	if len(workerdHandlers(family)) != 0 {
+		t.Fatal("registered sync with ordinary documents")
+	}
+	family.Documents = finalizationDocuments{}
+	if len(workerdHandlers(family)) != 0 {
+		t.Fatal("registered sync with atomic writes disabled")
+	}
+	family.Folded = nil
+	family.Documents = struct{ finalization.Documents }{family.Documents}
+	if workerdHandlers(family)[finalization.Kind] != family {
+		t.Fatal("ordinary handler missing")
 	}
 }

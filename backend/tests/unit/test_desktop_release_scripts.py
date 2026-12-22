@@ -267,12 +267,73 @@ def test_stable_workflow_reads_current_beta_and_owns_its_cas_inputs():
     assert "verify_stable_appcast.py" in workflow
     assert 'Authorization: Bearer $ACCESS_TOKEN' in workflow
     assert 'Authorization: Bearer ***' not in workflow
-    assert 'ref: ${{ inputs.release_tag }}' in workflow
+    assert 'ref: ${{ github.workflow_sha }}' in workflow
+    assert 'ref: ${{ inputs.release_tag }}' not in workflow
     assert "operation:" not in workflow
     assert "repoint" not in workflow
     assert "serving_backends" in workflow
     assert "check_desktop_backend_drift.py" in workflow
     assert "--strict" not in workflow
+
+
+def _validate_step(workflow: str) -> str:
+    start = workflow.index("      - name: Validate stable promotion request")
+    return workflow[start : workflow.index("\n      - name:", start + 1)]
+
+
+def test_stable_promotion_validates_the_tag_before_any_checked_out_script():
+    """GH-1: the prod job runs only workflow_sha's controls; the tag is validated first."""
+    workflow = PROMOTE_PROD_WORKFLOW.read_text(encoding="utf-8")
+    checkout = workflow[workflow.index("      - name: Checkout promotion controls") :]
+    checkout = checkout[: checkout.index("\n      - name:", 1)]
+
+    assert "ref: ${{ github.workflow_sha }}" in checkout
+    assert "persist-credentials: false" in checkout
+    assert "git rev-parse HEAD" not in workflow
+    assert "Checked-out promotion controls do not match" not in workflow
+    assert 'git rev-parse "refs/tags/${RELEASE_TAG}^{commit}"' in workflow
+    assert "grep -qE" not in _validate_step(workflow)
+
+    regex = workflow.index('[[ "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+(\\.[0-9]+)?\\+[0-9]+-macos$ ]]')
+    assert regex < workflow.index("git fetch --force origin")
+    assert regex < workflow.index("python3 .github/scripts/")
+    assert workflow.index("Validate stable promotion request") < workflow.index("Report backend drift")
+    assert workflow.index("Validate stable promotion request") < workflow.index("Google Auth")
+
+
+@pytest.mark.parametrize(
+    "tag, accepted",
+    [
+        ("v1.2.3+4-macos", True),
+        ("v1.2+40-macos", True),
+        ("main", False),
+        ("v1.2.3+4-macos\n$(touch pwned)", False),
+        ("$(touch pwned)\nv1.2.3+4-macos", False),
+        ("v1.2.3+4-macos-x", False),
+    ],
+)
+def test_stable_promotion_tag_check_is_a_full_string_match(tmp_path, tag, accepted):
+    import shutil
+    import subprocess
+
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash not available")
+    step = _validate_step(PROMOTE_PROD_WORKFLOW.read_text(encoding="utf-8"))
+    body = step[step.index("run: |") + len("run: |") :]
+    script = "\n".join(line[10:] for line in body.splitlines() if line.strip())
+    # Stop before the network fetch: only the input checks are under test.
+    script = script[: script.index("git fetch")] + "echo accepted\n"
+    result = subprocess.run(
+        [bash, "-c", script],
+        cwd=tmp_path,
+        env={"RELEASE_TAG": tag, "CONFIRM": "promote-stable", "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert (result.returncode == 0 and "accepted" in result.stdout) is accepted
+    assert not (tmp_path / "pwned").exists()
 
 
 def test_stable_workflow_uses_current_beta_manifest_without_qualification_lookup():

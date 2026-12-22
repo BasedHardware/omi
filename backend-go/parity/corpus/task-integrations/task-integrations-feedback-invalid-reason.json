@@ -1,0 +1,122 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-1/task_interventions/intervention_5ba10a74401d54ffc5ca1f34dd448be5": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attribution_chain_id": {
+            "stringValue": "attr_e62e9418fecb40e53491ccf4f9625fef"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T11:50:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "dedupe-1"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-01T12:20:00Z"
+          },
+          "intervention_id": {
+            "stringValue": "intervention_5ba10a74401d54ffc5ca1f34dd448be5"
+          },
+          "subject_id": {
+            "stringValue": "task-1"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "surface": {
+            "stringValue": "suggested"
+          }
+        }
+      }
+    },
+    "id_seed": 38017,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-feedback-invalid-reason",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "request-validation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "error": {}
+          },
+          "input": {
+            "action": "later",
+            "intervention_id": "intervention_5ba10a74401d54ffc5ca1f34dd448be5",
+            "reason": "not_useful",
+            "subject_id": "task-1",
+            "subject_kind": "task"
+          },
+          "loc": [
+            "body"
+          ],
+          "msg": "Value error, reason is only valid for dismiss feedback",
+          "type": "value_error"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "Idempotency-Key",
+        "new-receipt"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "action": "later",
+      "intervention_id": "intervention_5ba10a74401d54ffc5ca1f34dd448be5",
+      "reason": "not_useful",
+      "subject_id": "task-1",
+      "subject_kind": "task"
+    },
+    "method": "POST",
+    "path": "/v1/task-intelligence/feedback",
+    "query": []
+  }
+}

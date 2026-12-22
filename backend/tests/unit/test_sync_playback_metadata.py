@@ -1,11 +1,14 @@
 """Demand metadata work has bounded admission, single-flight and retry debt."""
 
 from concurrent.futures import Future, TimeoutError
+import logging
+import threading
 from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
 
+import utils.llm.gateway_error_contract  # noqa: F401 - warm the failure path's lazy worker import outside the CPU guard
 from utils.sync import playback_metadata as module
 
 
@@ -99,3 +102,67 @@ def test_history_capacity_refuses_without_evicting_unexpired_cooldown(coordinato
         coordinator.get('third', 'c')
     assert len(coordinator.cooldown) == 2
     submit.assert_not_called()
+
+
+def test_metadata_pending_reaches_caller_without_error_log(coordinator, monkeypatch, caplog):
+    worker_started = threading.Event()
+    release_worker = threading.Event()
+    callbacks_done = threading.Event()
+
+    def pending(*_args):
+        worker_started.set()
+        assert release_worker.wait(timeout=2)
+        raise module.MetadataPending('input_missing')
+
+    monkeypatch.setattr(module, '_refresh', pending)
+    original_submit = module.submit_with_context
+
+    def observe_submit(executor, fn, *args, **kwargs):
+        future = original_submit(executor, fn, *args, **kwargs)
+        future.add_done_callback(lambda _: callbacks_done.set())
+        started = worker_started.wait(timeout=2)
+        release_worker.set()
+        assert started
+        return future
+
+    monkeypatch.setattr(module, 'submit_with_context', observe_submit)
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger='utils.executors'):
+        with pytest.raises(module.MetadataPending) as error:
+            module.refresh_on_open('uid', 'conversation')
+        assert callbacks_done.wait(timeout=2)
+
+    assert error.value.reason == 'input_missing'
+    assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+def test_unexpected_refresh_failure_still_logs_at_error(coordinator, monkeypatch, caplog):
+    worker_started = threading.Event()
+    release_worker = threading.Event()
+    callbacks_done = threading.Event()
+
+    def fail(*_args):
+        worker_started.set()
+        assert release_worker.wait(timeout=2)
+        raise RuntimeError('unexpected-refresh-failure')
+
+    monkeypatch.setattr(module, '_refresh', fail)
+    original_submit = module.submit_with_context
+
+    def observe_submit(executor, fn, *args, **kwargs):
+        future = original_submit(executor, fn, *args, **kwargs)
+        future.add_done_callback(lambda _: callbacks_done.set())
+        started = worker_started.wait(timeout=2)
+        release_worker.set()
+        assert started
+        return future
+
+    monkeypatch.setattr(module, 'submit_with_context', observe_submit)
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger='utils.executors'):
+        with pytest.raises(module.MetadataPending) as error:
+            module.refresh_on_open('uid', 'conversation')
+        assert callbacks_done.wait(timeout=2)
+
+    assert error.value.reason == 'unavailable'
+    assert any(record.levelno >= logging.ERROR for record in caplog.records)

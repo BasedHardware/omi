@@ -80,9 +80,10 @@ abstract final class OmiFeedback {
       _show(context, message, kind: OmiFeedbackKind.confirm, duration: OmiFeedbackTiming.confirm);
 
   /// Tells the reader something they did not directly cause. 4 s.
-  static void info(BuildContext context, String message) {
+  static void info(BuildContext context, String message, {String? actionLabel, VoidCallback? onAction}) {
     if (_infoOwners > 0) return;
-    _show(context, message, kind: OmiFeedbackKind.info, duration: OmiFeedbackTiming.info);
+    _show(context, message,
+        kind: OmiFeedbackKind.info, duration: OmiFeedbackTiming.info, actionLabel: actionLabel, onAction: onAction);
   }
 
   /// Offers something the reader did not ask for but may want now (a new app version), with one

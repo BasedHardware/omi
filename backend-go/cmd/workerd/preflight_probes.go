@@ -20,6 +20,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 	"google.golang.org/api/transport"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -236,7 +237,7 @@ func readProbeMarker(ctx context.Context, markers deletionMarkerReader) error {
 }
 
 // probeStaging lists at most one staging object name (not returned: only the page token
-// field is requested) and asks the bucket which object permissions this identity holds.
+// field is requested), checks object permissions and verifies abandoned upload cleanup.
 func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.ClientOption) error {
 	service, err := gcs.NewService(ctx, opts...)
 	if err != nil {
@@ -249,7 +250,18 @@ func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.Cli
 	if err != nil {
 		return err
 	}
-	return requireGranted(stagingPermissions, granted.Permissions)
+	if grantErr := requireGranted(stagingPermissions, granted.Permissions); grantErr != nil {
+		return grantErr
+	}
+	client, _, err := transport.NewHTTPClient(ctx, append([]option.ClientOption{option.WithScopes(gcs.DevstorageReadOnlyScope)}, opts...)...)
+	if err != nil {
+		return errors.Join(errProbeCredentials, err)
+	}
+	err = batchobjects.CheckStagingLifecycle(ctx, client, service.BasePath, bucket, strings.TrimSuffix(prefix, "owners/"))
+	if errors.Is(err, batchobjects.ErrStagingLifecycle) {
+		return errProbeInvalid
+	}
+	return err
 }
 
 func probeSummaryQueue(ctx context.Context, name string, opts ...option.ClientOption) error {

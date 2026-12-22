@@ -11,6 +11,7 @@ os.environ.setdefault("ENCRYPTION_SECRET", "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
 
 import asyncio
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,8 +19,13 @@ from unittest.mock import patch
 import dependencies as deps
 import routers.developer as dev
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from requests.exceptions import ReadTimeout
+from utils.conversations import search as conversation_search
 from utils.conversations.search import ConversationSearchUnavailableError
+from utils.llm import chat
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, REQUEST_STARTED_MONOTONIC_STATE_KEY
 
 
 def _conv(cid="c1", title="Pricing sync", overview="We discussed pricing.", text="Raise prices 10%."):
@@ -31,20 +37,28 @@ def _conv(cid="c1", title="Pricing sync", overview="We discussed pricing.", text
     )
 
 
-def test_ask_returns_a_grounded_cited_answer():
+def test_ask_answers_from_conversations_without_reading_saved_facts():
     with patch.object(dev, "search_conversations", return_value={"items": [{"id": "c1"}]}), patch.object(
         dev.conversations_db, "get_conversations_by_id", return_value=[{"id": "c1"}]
     ), patch.object(dev, "deserialize_conversations", return_value=[_conv()]), patch.object(
-        dev, "qa_rag", return_value="You decided to raise prices 10%."
-    ) as qa:
+        chat, "get_prompt_memories"
+    ) as read_facts, patch.object(
+        chat, "track_usage"
+    ), patch.object(
+        chat, "get_llm"
+    ) as get_llm:
+        model = get_llm.return_value
+        model.invoke.return_value.content = "You decided to raise prices 10%.[1]"
         resp = dev.ask_conversations(dev.DeveloperAskRequest(question="what did I decide about pricing?"), uid="u1")
 
-    assert resp.answer == "You decided to raise prices 10%."
+    read_facts.assert_not_called()
+    model.invoke.assert_called_once()
+    prompt = model.invoke.call_args.args[0]
+    assert "Raise prices 10%." in prompt
+    assert "You MUST cite" in prompt
+    assert resp.answer == "You decided to raise prices 10%.[1]"
     assert [s.id for s in resp.sources] == ["c1"]
     assert resp.sources[0].title == "Pricing sync"
-    # Retrieval flows into qa_rag as grounded, citation-enabled context.
-    assert qa.call_args.kwargs["cited"] is True
-    assert "Raise prices 10%." in qa.call_args.args[2]  # the context string
 
 
 def test_ask_does_not_call_the_llm_when_no_conversation_matches():
@@ -107,10 +121,8 @@ def test_ask_endpoint_is_bound_to_the_dev_ask_rate_limited_dependency():
     async def fake_enforce(*, request, auth, policy_name):
         enforced["policy"] = policy_name
 
-    auth = SimpleNamespace(uid="u1", app_id="a1", key_id="k1")
-    with patch.object(deps, "_require_conversations_read_scope", lambda a: None), patch.object(
-        deps, "check_developer_api_key_rate_limit", fake_enforce
-    ):
+    auth = SimpleNamespace(uid="u1", app_id="a1", key_id="k1", scopes=["conversations:read"])
+    with patch.object(deps, "check_developer_api_key_rate_limit", fake_enforce):
         uid = asyncio.run(deps.get_uid_with_conversations_read_ask(auth=auth, request=None))
 
     assert uid == "u1"
@@ -122,12 +134,57 @@ def test_ask_rejects_invalid_timezone():
         dev.DeveloperAskRequest(question="when?", timezone="Not/A_Timezone")
 
 
-def test_ask_maps_search_outage_to_503():
-    with patch.object(dev, "search_conversations", side_effect=ConversationSearchUnavailableError("down")):
+@pytest.mark.parametrize("error", [ConversationSearchUnavailableError("down"), ListReadBudgetExhausted("deadline")])
+def test_ask_maps_search_outage_to_503(error):
+    with patch.object(dev, "search_conversations", side_effect=error):
         with pytest.raises(HTTPException) as exc_info:
             dev.ask_conversations(dev.DeveloperAskRequest(question="when?"), uid="u1")
 
     assert exc_info.value.status_code == 503
+    assert exc_info.value.detail == "Search temporarily unavailable"
+
+
+def test_ask_typesense_read_timeout_uses_request_budget_and_returns_503(monkeypatch, caplog):
+    app = FastAPI()
+    app.include_router(dev.router)
+    app.dependency_overrides[dev.get_uid_with_conversations_read_ask] = lambda: "u1"
+
+    @app.middleware("http")
+    async def stamp_request_start(request, call_next):
+        setattr(request.state, REQUEST_STARTED_MONOTONIC_STATE_KEY, time.monotonic() - 1)
+        return await call_next(request)
+
+    monkeypatch.setenv("TYPESENSE_CONNECTION_TIMEOUT_SECONDS", "5")
+    with patch.object(conversation_search.typesense, "Client") as client, patch.object(
+        dev, "search_conversations", wraps=conversation_search.search_conversations
+    ) as search:
+        typesense_read = client.return_value.collections["conversations"].documents.search
+
+        def read_timeout(_parameters):
+            config = client.call_args.args[0]
+            assert config["num_retries"] == 0
+            assert config["retry_interval_seconds"] == 0
+            assert 0 < config["connection_timeout_seconds"] <= 4.75
+            time.sleep(config["connection_timeout_seconds"])
+            raise ReadTimeout("injected Typesense read timeout")
+
+        typesense_read.side_effect = read_timeout
+        with TestClient(app) as http:
+            started = time.monotonic()
+            response = http.post("/v1/dev/user/ask", json={"question": "when?"})
+            elapsed = time.monotonic() - started
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Search temporarily unavailable"}
+    assert elapsed < 5  # One second of the six-second request target was already spent.
+    assert isinstance(search.call_args.kwargs["read_budget"], ListReadBudget)
+    typesense_read.assert_called_once()
+    records = [record for record in caplog.records if getattr(record, "event", None) == "developer_ask_search_503"]
+    assert len(records) == 1
+    assert records[0].route == "/v1/dev/user/ask"
+    assert records[0].raise_site == "developer_ask_search_unavailable"
+    assert records[0].http_status == 503
+    assert records[0].elapsed_ms <= 6000
 
 
 def test_ask_lives_on_public_developer_api_not_app_client_firebase():

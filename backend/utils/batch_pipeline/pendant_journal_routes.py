@@ -10,29 +10,34 @@ from __future__ import annotations
 import asyncio
 from typing import Awaitable, Callable
 
-from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.pendant_journal_intake import IntakeDenied
 from database.pendant_journal_page import PageConflict
 from utils.batch_pipeline.pendant_journal_transport import MAX_ENVELOPE, ProtocolInvalid
 
 
-def routes(dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_http, authenticate_socket):
+def routes(
+    dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_http, authenticate_socket, socket_dispatch=None
+):
     http, socket = APIRouter(), APIRouter()
 
-    async def answer(uid, body):
+    async def answer(uid, body, send):
         try:
-            reply = await dispatch(uid, body)
-        except IntakeDenied:
-            return 409, {'version': 1, 'status': 'held'}
+            reply = await send(uid, body)
+        except (IntakeDenied, BatchPrivacyBlocked):
+            return 409, {'version': 1, 'status': 'held'}, {}
         except PageConflict:
-            return 409, {'version': 1, 'status': 'conflict'}
+            return 409, {'version': 1, 'status': 'conflict'}, {}
         except ProtocolInvalid:
-            return 422, {'version': 1, 'status': 'invalid'}
+            return 422, {'version': 1, 'status': 'invalid'}, {}
+        except HTTPException as error:
+            return error.status_code, {'version': 1, 'status': 'retry'}, error.headers or {}
         except Exception:
-            return 503, {'version': 1, 'status': 'retry'}
-        return 200, reply
+            return 503, {'version': 1, 'status': 'retry'}, {}
+        return 200, reply, {}
 
     async def upload(request: Request, uid: str = Depends(authenticate_http)):
         body = bytearray()
@@ -44,8 +49,8 @@ def routes(dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_ht
                     body.extend(chunk)
         except TimeoutError:
             return JSONResponse({'version': 1, 'status': 'retry'}, status_code=408)
-        code, payload = await answer(uid, bytes(body))
-        return JSONResponse(payload, status_code=code, headers={'Cache-Control': 'no-store'})
+        code, payload, headers = await answer(uid, bytes(body), dispatch)
+        return JSONResponse(payload, status_code=code, headers={**headers, 'Cache-Control': 'no-store'})
 
     async def stream(websocket: WebSocket, uid: str = Depends(authenticate_socket)):
         if 'omi.pendant.journal.v1' not in websocket.scope.get('subprotocols', []):
@@ -62,7 +67,7 @@ def routes(dispatch: Callable[[str, bytes], Awaitable[dict]], *, authenticate_ht
                 if not isinstance(body, bytes) or len(body) > MAX_ENVELOPE:
                     await websocket.close(code=1009)
                     return
-                _, payload = await answer(uid, body)
+                _, payload, _ = await answer(uid, body, socket_dispatch or dispatch)
                 await websocket.send_json(payload)
         except WebSocketDisconnect:
             return

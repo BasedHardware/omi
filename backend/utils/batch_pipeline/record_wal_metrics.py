@@ -3,7 +3,7 @@
 import math
 import time
 
-from prometheus_client import Counter, Gauge
+from prometheus_client import Counter, Gauge, Histogram
 
 from database.record_wal_handoff import pending_sample
 from database.record_wal_capacity import sample as capacity_sample
@@ -74,6 +74,16 @@ packet_diff_seconds = Counter(
 )
 packet_diff_fetch_bytes = Counter(
     'omi_record_wal_handoff_packet_diff_fetch_bytes_total', 'Live manifest bytes fetched by the packet-hash diff'
+)
+packet_diff_duration_seconds = Histogram(
+    'omi_record_wal_handoff_packet_diff_duration_seconds',
+    'Wall seconds per packet-hash diff check',
+    buckets=(0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
+)
+packet_diff_fetch_bytes_hist = Histogram(
+    'omi_record_wal_handoff_packet_diff_manifest_bytes',
+    'Manifest bytes fetched per packet-hash diff check',
+    buckets=(65536, 262144, 1048576, 4194304, 16777216, 33554432, 50331648),
 )
 age = _SampleGauge('omi_record_wal_handoff_oldest_age_seconds', 'Age of oldest unsettled original')
 sampled_at = Gauge('omi_record_wal_handoff_sampled_at_seconds', 'Last successful durable backlog sample')

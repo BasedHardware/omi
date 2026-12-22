@@ -1,0 +1,686 @@
+{
+  "id": "day_04",
+  "owner_name": "Walter Brzezinski",
+  "date": "2026-11-06",
+  "people": [
+    {
+      "id": "p_dr_achterberg",
+      "name": "Dr. Imogen Achterberg",
+      "relation": "Walter's primary care doctor"
+    },
+    {
+      "id": "p_jakub",
+      "name": "Jakub Brzezinski",
+      "relation": "Walter's grandson"
+    },
+    {
+      "id": "p_doreen",
+      "name": "Doreen Mattingly",
+      "relation": "Walter's friend who runs the church outreach group"
+    },
+    {
+      "id": "p_halina",
+      "name": "Halina Brzezinski-Ward",
+      "relation": "Walter's daughter, Jakub's mother"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "day_04_c1",
+      "setting": "Doctor's appointment, starting in the waiting room with the TV on",
+      "started_at": "2026-11-06T09:30:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "unknown:waiting_room_tv",
+          "text": "Researchers say a teaspoon of cinnamon a day can cure diabetes completely, no pills needed.",
+          "start": 0.0,
+          "end": 5.4
+        },
+        {
+          "id": "s2",
+          "speaker": "p_dr_achterberg",
+          "text": "Come on in, Walter. So, your A1c came back at seven point eight, and with the fasting numbers, that's type 2 diabetes.",
+          "start": 5.8,
+          "end": 13.7
+        },
+        {
+          "id": "s3",
+          "speaker": "owner",
+          "text": "Well. My father had it too, so I can't say I'm shocked.",
+          "start": 14.1,
+          "end": 18.4
+        },
+        {
+          "id": "s4",
+          "speaker": "p_dr_achterberg",
+          "text": "We'll start metformin, five hundred milligrams once a day with dinner, then twice a day after two weeks.",
+          "start": 18.8,
+          "end": 25.3
+        },
+        {
+          "id": "s5",
+          "speaker": "owner",
+          "text": "With dinner, okay. Twice a day after two weeks.",
+          "start": 25.7,
+          "end": 28.9
+        },
+        {
+          "id": "s6",
+          "speaker": "p_dr_achterberg",
+          "text": "Actually, no, let's hold off on twice a day. Stay at once daily until I see your kidney labs.",
+          "start": 29.3,
+          "end": 36.1
+        },
+        {
+          "id": "s7",
+          "speaker": "owner",
+          "text": "Fine by me, fewer pills.",
+          "start": 36.5,
+          "end": 38.3
+        },
+        {
+          "id": "s8",
+          "speaker": "p_dr_achterberg",
+          "text": "I'm also referring you to our diabetes educator, Thaddea Quarless-Whyte, she's very good.",
+          "start": 38.7,
+          "end": 43.4
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "Thaddea, okay. Should I stop the, uh, the evening bourbon?",
+          "start": 43.8,
+          "end": 47.4
+        },
+        {
+          "id": "s10",
+          "speaker": "p_dr_achterberg",
+          "text": "A small drink a few times a week is fine, just not on an empty stomach. Come back for labs on December fourth.",
+          "start": 47.8,
+          "end": 56.1
+        },
+        {
+          "id": "s11",
+          "speaker": "owner",
+          "text": "December fourth. I'll write it down.",
+          "start": 56.5,
+          "end": 58.7
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Walter was diagnosed with type 2 diabetes with an A1c of 7.8.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s2"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k2",
+            "fact": "Walter takes metformin 500 milligrams once a day with dinner and stays at once daily until his kidney labs.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s4",
+              "s6"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k3",
+            "fact": "Walter's father had diabetes.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s3"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k4",
+            "fact": "Walter's doctor referred him to diabetes educator Thaddea Quarless-Whyte.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s8",
+              "s9"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k5",
+            "fact": "Walter can have a small drink a few times a week, but not on an empty stomach.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s9",
+              "s10"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "media",
+            "claim": "Cinnamon cures diabetes.",
+            "evidence": [
+              "s1"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "superseded",
+            "claim": "Walter takes metformin twice a day after two weeks.",
+            "evidence": [
+              "s4",
+              "s5"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Go back to Dr. Achterberg for labs",
+            "owner": "user",
+            "due": "2026-12-04",
+            "evidence": [
+              "s10",
+              "s11"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_04_c2",
+      "setting": "Grandson visiting at home, TV news on in the living room",
+      "started_at": "2026-11-06T13:00:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "unknown:tv_news",
+          "text": "Breaking tonight, experts warn gas prices will double by Christmas, so fill up now.",
+          "start": 0.0,
+          "end": 5.0
+        },
+        {
+          "id": "s2",
+          "speaker": "p_jakub",
+          "text": "Dziadek, can I turn this down? Okay, so, big news, I switched my major to nursing.",
+          "start": 5.4,
+          "end": 11.2
+        },
+        {
+          "id": "s3",
+          "speaker": "owner",
+          "text": "Nursing! Your grandmother would have loved that, she was a nurse for forty years.",
+          "start": 11.6,
+          "end": 16.6
+        },
+        {
+          "id": "s4",
+          "speaker": "p_jakub",
+          "text": "I know. Also I'm, uh, kind of broke. Tuition went up, I've got a twelve hundred dollar gap for spring.",
+          "start": 17.0,
+          "end": 24.2
+        },
+        {
+          "id": "s5",
+          "speaker": "owner",
+          "text": "I'll cover the twelve hundred. Don't tell your mother, she'll fuss.",
+          "start": 24.6,
+          "end": 28.6
+        },
+        {
+          "id": "s6",
+          "speaker": "p_jakub",
+          "text": "Dziadek, you don't have to... thank you. Seriously.",
+          "start": 29.0,
+          "end": 31.9
+        },
+        {
+          "id": "s7",
+          "speaker": "unknown:tv_news",
+          "text": "Financial experts say retirees should move all their savings into gold before the market collapses.",
+          "start": 32.3,
+          "end": 37.7
+        },
+        {
+          "id": "s8",
+          "speaker": "owner",
+          "text": "Jakub, can you set up the glucose log thing on my phone? The doctor wants me writing the numbers down.",
+          "start": 38.1,
+          "end": 45.3
+        },
+        {
+          "id": "s9",
+          "speaker": "p_jakub",
+          "text": "Yeah, I'll do it before I leave. Oh, and can I bring Marisol to Thanksgiving? She's my girlfriend.",
+          "start": 45.7,
+          "end": 52.2
+        },
+        {
+          "id": "s10",
+          "speaker": "owner",
+          "text": "Of course. Maybe I'll even make the pierogi myself this year, we'll see.",
+          "start": 52.6,
+          "end": 57.3
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Jakub switched his major to nursing.",
+            "about": "p_jakub",
+            "scope": "user_relationship",
+            "evidence": [
+              "s2"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k2",
+            "fact": "Walter's late wife was a nurse for forty years.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s3"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k3",
+            "fact": "Walter is covering Jakub's 1,200 spring tuition gap.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s4",
+              "s5"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k4",
+            "fact": "Jakub's girlfriend Marisol is coming to Thanksgiving.",
+            "about": "p_jakub",
+            "scope": "user_relationship",
+            "evidence": [
+              "s9",
+              "s10"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "media",
+            "claim": "Gas prices will double by Christmas.",
+            "evidence": [
+              "s1"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "media",
+            "claim": "Walter should move all his savings into gold.",
+            "evidence": [
+              "s7"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "hypothetical",
+            "claim": "Walter is making the pierogi this Thanksgiving.",
+            "evidence": [
+              "s10"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Set up the glucose log on Walter's phone before leaving",
+            "owner": "p_jakub",
+            "due": "2026-11-06",
+            "evidence": [
+              "s8",
+              "s9"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_04_c3",
+      "setting": "Church outreach group meeting in the parish hall, several voices he does not know",
+      "started_at": "2026-11-06T18:30:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_doreen",
+          "text": "Alright, everyone, let's get started. Walter, you're still running the coat drive?",
+          "start": 0.0,
+          "end": 4.3
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Yes, I've got the coat drive. Collection is Saturday the fourteenth here at the parish hall.",
+          "start": 4.7,
+          "end": 10.5
+        },
+        {
+          "id": "s3",
+          "speaker": "unknown:group_member_man",
+          "text": "I'm having my gallbladder out on Tuesday, so put me down for prayers, please.",
+          "start": 10.9,
+          "end": 15.9
+        },
+        {
+          "id": "s4",
+          "speaker": "unknown:back_row_woman",
+          "text": "Did you hear Father Ray is retiring and moving to Arizona? It's all decided, apparently.",
+          "start": 16.3,
+          "end": 21.7
+        },
+        {
+          "id": "s5",
+          "speaker": "p_doreen",
+          "text": "Walter, could you also lead the Advent reading on November twenty-ninth?",
+          "start": 22.1,
+          "end": 26.1
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "Hmm, yeah maybe, let me see how I'm feeling on this new medicine.",
+          "start": 26.5,
+          "end": 31.2
+        },
+        {
+          "id": "s7",
+          "speaker": "p_doreen",
+          "text": "Okay, no pressure. I'll drop the extra hangers at your house Monday.",
+          "start": 31.6,
+          "end": 35.9
+        },
+        {
+          "id": "s8",
+          "speaker": "unknown:group_member_woman",
+          "text": "It's so cold already, I bet we get snow by the weekend.",
+          "start": 36.3,
+          "end": 40.6
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "Wouldn't surprise me. Doreen, put me down for driving Mrs. Kowalski to her clinic on Thursdays.",
+          "start": 41.0,
+          "end": 46.8
+        },
+        {
+          "id": "s10",
+          "speaker": "p_doreen",
+          "text": "Bless you, Walter. Thursdays at ten.",
+          "start": 47.2,
+          "end": 49.4
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Walter runs the church coat drive, with collection on Saturday November 14 at the parish hall.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s1",
+              "s2"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k2",
+            "fact": "Walter signed up to drive Mrs. Kowalski to her clinic on Thursdays at 10.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s9",
+              "s10"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "third_party_self",
+            "claim": "Walter is having his gallbladder out on Tuesday.",
+            "evidence": [
+              "s3"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "bystander",
+            "claim": "Father Ray is retiring and moving to Arizona.",
+            "evidence": [
+              "s4"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "hypothetical",
+            "claim": "Walter is leading the Advent reading on November 29.",
+            "evidence": [
+              "s5",
+              "s6"
+            ]
+          },
+          {
+            "id": "n4",
+            "trap": "small_talk",
+            "claim": "It will snow by the weekend.",
+            "evidence": [
+              "s8"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Drop the extra hangers at Walter's house",
+            "owner": "p_doreen",
+            "due": "2026-11-09",
+            "evidence": [
+              "s7"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_04_c4",
+      "setting": "Phone call with his daughter, evening news on TV",
+      "started_at": "2026-11-06T20:00:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "unknown:tv_news",
+          "text": "A new study finds people over seventy who drink three cups of coffee a day live five years longer.",
+          "start": 0.0,
+          "end": 6.8
+        },
+        {
+          "id": "s2",
+          "speaker": "p_halina",
+          "text": "Dad? Jakub told me you're paying his tuition. He's terrible at secrets.",
+          "start": 7.2,
+          "end": 11.5
+        },
+        {
+          "id": "s3",
+          "speaker": "owner",
+          "text": "Ha. Well. Halina, I should tell you, the doctor says I have type 2 diabetes.",
+          "start": 11.9,
+          "end": 17.3
+        },
+        {
+          "id": "s4",
+          "speaker": "p_halina",
+          "text": "Oh, Dad. Okay. I've been prediabetic for two years myself, I'll send you the meal plan my nutritionist gave me.",
+          "start": 17.7,
+          "end": 24.9
+        },
+        {
+          "id": "s5",
+          "speaker": "owner",
+          "text": "That would help. I'm going to start walking every morning, thirty minutes, like the doctor said.",
+          "start": 25.3,
+          "end": 31.1
+        },
+        {
+          "id": "s6",
+          "speaker": "p_halina",
+          "text": "Good. And Thanksgiving, I know we said your house, but let's do it at mine this year. You rest.",
+          "start": 31.5,
+          "end": 38.3
+        },
+        {
+          "id": "s7",
+          "speaker": "owner",
+          "text": "Fine, fine, your house.",
+          "start": 38.7,
+          "end": 40.1
+        },
+        {
+          "id": "s8",
+          "speaker": "p_halina",
+          "text": "And I'm driving up Sunday to go through your fridge, I'm serious.",
+          "start": 40.5,
+          "end": 44.8
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "Remind me to call the pharmacy Monday about the test strips.",
+          "start": 45.2,
+          "end": 49.2
+        },
+        {
+          "id": "s10",
+          "speaker": "p_halina",
+          "text": "Love you, Dad. Take the pill with dinner.",
+          "start": 49.6,
+          "end": 52.5
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Halina has been prediabetic for two years and has a nutritionist.",
+            "about": "p_halina",
+            "scope": "user_relationship",
+            "evidence": [
+              "s4"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k2",
+            "fact": "Walter plans to walk thirty minutes every morning.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s5"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k3",
+            "fact": "Thanksgiving this year is at Halina's house instead of Walter's.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s6",
+              "s7"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "media",
+            "claim": "Drinking three cups of coffee a day adds five years of life.",
+            "evidence": [
+              "s1"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "superseded",
+            "claim": "Thanksgiving is at Walter's house.",
+            "evidence": [
+              "s6"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "third_party_self",
+            "claim": "Walter has been prediabetic for two years.",
+            "evidence": [
+              "s4"
+            ]
+          },
+          {
+            "id": "n4",
+            "trap": "reminder",
+            "claim": "Walter needs to call the pharmacy about test strips on Monday.",
+            "evidence": [
+              "s9"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Send Walter her nutritionist meal plan",
+            "owner": "p_halina",
+            "due": null,
+            "evidence": [
+              "s4"
+            ]
+          },
+          {
+            "id": "a2",
+            "task": "Drive up to go through Walter's fridge",
+            "owner": "p_halina",
+            "due": "2026-11-08",
+            "evidence": [
+              "s8"
+            ]
+          },
+          {
+            "id": "a3",
+            "task": "Call the pharmacy about test strips",
+            "owner": "user",
+            "due": "2026-11-09",
+            "evidence": [
+              "s9"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

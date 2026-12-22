@@ -70,7 +70,12 @@ operator does not edit: wait for the requests to end (check
 `bpp_cert_inflight{kind="external"}`) and rerun `freeze` after `unfreeze`, or keep
 the freeze until they do. The summary hold covers the whole `process_conversation`
 scope, not one model call, so a long summary can hold the drain past the cap; that
-also keeps the freeze.
+also keeps the freeze. Postprocess tasks that make model calls (goal progress,
+memories, action items, vectors) are tracked and stay in the count. Exports
+marked `utils.executor_marks.no_provider_call` (task-integration sync, the
+conversation-created webhook) are not: they never hold the drain, and any
+request they send under a certificate permit walks live first, scope open or not
+(fallback reason `unheld`).
 
 **L1 uploads (`LIVE_PRIVACY_LEASE`, PR #27158).** L1 answers listen and pusher
 upload checks from cached authority under the same epoch document. #27158 exports

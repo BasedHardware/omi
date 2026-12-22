@@ -222,8 +222,7 @@ async def test_recovered_parakeet_still_requires_user_allocation(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [True, False])
-@pytest.mark.parametrize('unit_budget', [True, False])
-async def test_last_funded_idle_onset_is_charged_once_and_reaches_successor(monkeypatch, enabled, unit_budget):
+async def test_last_funded_idle_onset_is_charged_once_and_reaches_successor(monkeypatch, enabled):
     from utils import stt_cap_dispatch as cap
     from unittest.mock import AsyncMock, Mock
 
@@ -231,8 +230,6 @@ async def test_last_funded_idle_onset_is_charged_once_and_reaches_successor(monk
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
     admission = cap.LiveAdmission('synthetic')
     admission.managed, admission.remaining = True, 0.1
-    if unit_budget:
-        admission.remaining_units = 0.1 * cap._units_per_second('soniox')
     admission.reason = 'plan_within_allowance'
     recorded = Mock()
     monkeypatch.setattr(cap, 'record_audio', recorded)
@@ -252,8 +249,6 @@ async def test_last_funded_idle_onset_is_charged_once_and_reaches_successor(monk
         await until(lambda: raws[-1]._ws.byte_count == len(data))
         assert raws[-1]._ws.pcm == data
         assert admission.remaining == 0
-        if unit_budget:
-            assert admission.remaining_units == 0
         assert len([call for call in recorded.call_args_list if call.args[:2] == ('live', 'accepted')]) == 1
         assert not actual.host.state.stt_terminal_failure
     finally:

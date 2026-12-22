@@ -1,4 +1,4 @@
-"""Flagged admission on the durable usage projection; legacy accounts bypass it."""
+"""Ladder usage display, feature access and daily API caps."""
 
 from datetime import datetime, timezone
 from typing import Any
@@ -47,51 +47,6 @@ def usage_snapshot(
     )
 
 
-def budget_snapshot(
-    uid: str, subscription: Any = _UNRESOLVED, *, firestore_client: Any = None, session_cache: Any = None
-):
-    return None
-
-
-def limit_detail(snapshot: dict) -> dict:
-    return {
-        'error': 'usage_budget_exhausted',
-        'trigger': 'usage_budget',
-        'reset_at': snapshot['reset_at'],
-        'period_id': snapshot['period_id'],
-        'plan_type': snapshot['plan_id'],
-        'state': 'held_pending_choice',
-        'choices': ['on_device', 'upgrade'],
-    }
-
-
-def enforce_budget(uid: str, *, firestore_client: Any = None) -> bool:
-    snapshot = budget_snapshot(uid, firestore_client=firestore_client)
-    if snapshot is None:
-        return False
-    if snapshot['budget_percent'] >= 100:
-        raise HTTPException(status_code=402, detail=limit_detail(snapshot))
-    return True
-
-
-def enforce_chat_budget(uid: str, *, firestore_client: Any = None) -> bool:
-    snapshot = budget_snapshot(uid, firestore_client=firestore_client)
-    if snapshot is None:
-        return False
-    if snapshot['budget_percent'] >= 100:
-        from utils.storefront_copy import chat_at_cap
-
-        raise HTTPException(
-            status_code=402,
-            detail={
-                'error': 'usage_budget_exhausted',
-                'trigger': 'usage_budget',
-                'chat_at_cap': chat_at_cap(snapshot['plan_id'], snapshot['reset_at']),
-            },
-        )
-    return True
-
-
 def feature_allowed(uid: str, feature: str, subscription: Any = _UNRESOLVED) -> bool | None:
     if not policy.enabled('LADDER_V1_PRO_GATES_ENABLED'):
         return None
@@ -136,19 +91,13 @@ def enforce_daily_cap(uid: str) -> dict | None:
             outcome='degraded',
         )
         raise HTTPException(status_code=503, detail='usage_unavailable', headers={'Retry-After': '30'})
+    plan_id = entitlement['plan_id']
+    upgrade_plan = 'plus' if plan_id == 'basic' else 'operator' if plan_id == 'plus' else None
     if not result['allowed']:
         raise HTTPException(
             status_code=429,
-            detail={
-                'error': 'mcp_daily_cap',
-                'trigger': 'mcp_daily_cap',
-                **result,
-                'upgrade_plan': (
-                    'plus'
-                    if entitlement['plan_id'] == 'basic'
-                    else 'operator' if entitlement['plan_id'] == 'plus' else None
-                ),
-            },
+            detail={'error': 'mcp_daily_cap', 'trigger': 'mcp_daily_cap', **result, 'upgrade_plan': upgrade_plan},
             headers={'Retry-After': str(max(1, result['reset_at'] - int(datetime.now(timezone.utc).timestamp())))},
         )
-    return result
+    # plan_id comes from the entitlement read above: callers reuse it rather than read again.
+    return dict(result, plan_id=plan_id, upgrade_plan=upgrade_plan)

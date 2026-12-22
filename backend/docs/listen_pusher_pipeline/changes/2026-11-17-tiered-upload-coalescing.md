@@ -1,6 +1,6 @@
 # Tiered upload coalescing and original-request telemetry
 
-2026-11-17. [Environment and receipt contract](../../listen_pusher_pipeline.mdx#tiered-batch-upload-coalescing-contract).
+2026-11-17. [Environment and receipt contract](../record-seal-and-scheduling.md#tiered-batch-upload-coalescing-contract).
 
 Free fresh and free non-fresh uploads can use independently configured longer
 holds. Both code defaults remain 60 seconds; paid/trial/unknown behavior, R7,

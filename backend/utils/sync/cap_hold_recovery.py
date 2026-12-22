@@ -23,6 +23,7 @@ from utils.stt_cap_dispatch import sync_allowed
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.stt.pre_recorded import get_prerecorded_service
 from utils import funded_processing
+from utils.batch_pipeline import cap_hold_admission, go_backfill
 from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
 from utils.sync.cap_hold_erasure import erase as _erase
 from utils.observability.held_content import record_recovery, record_pacing
@@ -33,7 +34,7 @@ from utils.sync.held_coverage import piece_state, covered_receipt
 from utils.sync.held_piece_split import delegate, attempt_floor
 from utils.sync.cap_recovery_receipts import settled_empty as _settled_empty
 from models.geolocation import Geolocation
-from utils.sync.pipeline import (
+from utils.sync.legacy_segment_core import (
     process_segment,
     build_person_embeddings_cache,
     finalize_recovered_sync_segment,
@@ -43,6 +44,14 @@ from models.conversation import ConversationSource
 logger = logging.getLogger(__name__)
 RECONCILIATION_COOLDOWN_SECONDS = 1800
 _backlog_runner: Callable[[str], Awaitable[bool | None]] | None = None
+
+
+class HeldAdmissionDeferred(RuntimeError):
+    """Per-hold admission refusal (privacy fence or unsupported Go missing target); keep audio held."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 def register_backlog_runner(runner: Callable[[str], Awaitable[bool | None]]) -> None:
@@ -516,21 +525,33 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
     bucket may expire by age. Unprojected or unreadable: keep the audio and let a later sweep
     retry. Erasing twice is harmless (missing objects are skipped; the row is deleted or purged).
     """
-    from utils.batch_pipeline import cap_hold_admission
 
     current: dict[str, Any] = row if row is not None else (snapshot.to_dict() or {})
     job_id = current.get('batch_job_id')
     if current.get('state') != 'batch_admitted' or not job_id:
         return False
     try:
-        projected = await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id)
+        if job_id.startswith('bp_go_'):
+            if current.get('go_retain_audio') and current.get('go_usage_job') == job_id:
+                # Delivery survives expiry of the original terminal receipt.
+                receipt = {'seconds': current['go_usage_seconds'], 'projected': False}
+            else:
+                content = cap_hold_admission.held_content_id(uid, snapshot.id)
+                receipt = await run_blocking(storage_executor, go_backfill.terminal_hold, uid, content, job_id)
+            if not receipt:
+                return False
+            if not await run_blocking(db_executor, cap_hold_reservations.settle_go, uid, snapshot, job_id, receipt):
+                return False
+            if receipt.get('failed') is True or receipt['projected'] is False:
+                return False  # Terminal retained audio, reservation already released.
+        else:
+            if not await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id):
+                return False
     except Exception as error:
         logger.warning('event=cap_hold_handoff outcome=status_deferred exception_type=%s', type(error).__name__)
         return False
-    if not projected:
-        return False
-    # Release before erasure so a failed write leaves the hand-off discoverable for retry.
-    await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
+    if not job_id.startswith('bp_go_'):
+        await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
     await run_blocking(storage_executor, _erase, uid, snapshot, current)
     return True
 
@@ -553,8 +574,6 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
     if row is None:
         return False
     try:
-        from utils.batch_pipeline import cap_hold_admission
-
         if await run_blocking(db_executor, cap_hold_admission.enabled_for, row, uid=uid):
             # The batch hand-off re-admits through intake with lane='backfill', so
             # the backfill day cap is evaluated there; this pre-check keeps the
@@ -571,6 +590,10 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
                     return False
                 await run_blocking(storage_executor, _settle_and_erase, uid, snapshot, row)
                 return True
+            if admitted.outcome in ('privacy_blocked', 'deferred') and not admitted.retry_owner:
+                # Hold stays held (never erased), lease releases in finally, and the backlog
+                # worker advances past this item instead of deadlocking the owner's queue.
+                raise HeldAdmissionDeferred(admitted.outcome)
             if admitted.outcome not in ('admitted', 'already_admitted'):
                 return False
             await run_blocking(
