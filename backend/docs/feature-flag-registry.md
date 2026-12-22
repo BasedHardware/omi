@@ -123,6 +123,7 @@ entries are exempt: they are queued for removal, not running.
 
 | key | terminal | owner | prereg | review_by |
 | --- | --- | --- | --- | --- |
+| `LISTEN_PACKET_PROJECTION_QA_OWNER_SHA256` | undecided | Goal: Pipeline | [backend/docs/listen_pusher_pipeline/changes/2026-12-22-listen-packet-projection.md](../../backend/docs/listen_pusher_pipeline/changes/2026-12-22-listen-packet-projection.md) | 2027-01-05 |
 | `LLM_GATEWAY_OUTLINE_SHARED_PREFIX` | undecided | Goal: Margin | [backend/docs/runbooks/conversation-flex-replay.md](../../backend/docs/runbooks/conversation-flex-replay.md) | 2026-12-26 |
 | `cancel-flow-offer` | undecided | Subscription | [product/experiments/cancel-flow-offer.md](../../product/experiments/cancel-flow-offer.md) | 2027-01-09 |
 | `first-week-daily-silence-push` | undecided | MUX / Nik | [product/experiments/first-week-daily-silence-push.md](../../product/experiments/first-week-daily-silence-push.md) | 2027-02-12 |
@@ -162,6 +163,7 @@ and an explicit empty literal renders as `''`.
 | key | summary | surfaces | kind | fail | _base | dev | prod | PostHog row | decision | terminal | review_by | owner |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `DAY3_REENGAGEMENT_EMAIL_ENABLED` | Send randomized day-three re-engagement email | backend | env | closed | declared | false | true | — | kill | off | 2026-11-07 | auditfix |
+| `LISTEN_PACKET_PROJECTION_QA_OWNER_SHA256` | Opt in one synthetic QA account to generation-pinned packet provenance for framed mono Opus. | backend | env | closed | — | — | — | — | pending | undecided | 2027-01-05 | Goal: Pipeline |
 | `LLM_GATEWAY_OUTLINE_SHARED_PREFIX` | Default off. On shares only a pinned public outline instruction block when outline explicit caching is enabled. | llm-gateway | env | closed | — | — | — | — | pending | undecided | 2026-12-26 | Goal: Margin |
 | `cancel-flow-offer` | Server-assigned control/offer test on the last cancel step for Stripe trial cancellers and paid yearly cancellers, by reason: too_expensive gets the yearly plan at US$199 for the first or next year (coupon omi-yearly-switch-first-year-199; a monthly trial switches to yearly), any other reason in a trial gets 14 more free trial days; paid yearly with another reason and paid monthly are not in the test. Absent, inactive, 0% or a payload without exclusive_with enrolls nobody and keeps today's screen | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-01-09 | Subscription |
 | `first-week-daily-silence-push` | Server-assigned control/test split of a new Omi owner's first week: test gets one push at 10:00 local on every day of days 1 to 7 on which no conversation ended in the previous 24 hours (at most 6), control gets no new push and keeps the 24 to 72 h silent-device push. Absent, inactive or 0% enrolls nobody | backend | posthog | closed | — | — | — | expected (readout) | pending | undecided | 2027-02-12 | MUX / Nik |
@@ -1864,6 +1866,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `LISTEN_LOOP_METRICS_ENABLED` — Default on unless false; listen event-loop lag probe, per-frame processing histogram and VAD window counters (fail: open)
 - `LISTEN_NONWINDOW_EMITTED_TEXT_ACCOUNTING_ENABLED` — Default on unless false; final Soniox text on a non-window replacement leg, placed on the capture axis or not, accounts tracked speech sends older than the 15 s settle grace so active transcription cannot overflow the replay ring (fail: open)
 - `LISTEN_NONWINDOW_REPLAY_SETTLE_ENABLED` — Default on unless false; a Soniox/Modulate replacement leg whose provider owes no output settles horizon-aged quiet replay capture instead of failing over with replay_ring_overflow (fail: open)
+- `LISTEN_PACKET_PROJECTION_QA_OWNER_SHA256` — Opt in one synthetic QA account to generation-pinned packet provenance for framed mono Opus. (fail: closed)
 - `LISTEN_PUSHD_ROUTE_MODE_SERVE_PERCENT` — Default 0. Existing listen pusher destination cohort, read by Python and Go only when route mode is serve. (fail: closed)
 - `LISTEN_SESSION_LOCAL_EXCLUSION_RELEASE_ENABLED` — Default on unless false; a live STT provider that left a session only for replay_ring_overflow becomes selectable again once a successor is adopted, instead of staying excluded for the session (fail: open)
 - `LISTEN_STT_DRAIN_DEATH_CENSOR_ENABLED` — Default on unless false; a live STT provider leg that dies after this listen pod received SIGTERM (rolling restart drain) is censored, not a provider-failure vote, so a rolling restart cannot bench a provider (fail: open)

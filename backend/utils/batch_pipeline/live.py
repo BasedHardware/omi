@@ -74,6 +74,7 @@ from config.batch_pipeline import (
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
 from utils.batch_pipeline import go_native_record, live_receipt_overlap
+from utils.batch_pipeline.record_packet_projection import bind_packets
 from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
@@ -1004,7 +1005,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     except ValueError as error:
         _tail_tagged(error, tail_fingerprint)
         raise
-    if handback is None and await _native_record_cohort_contains(uid):
+    go_candidate = handback is None and await _native_record_cohort_contains(uid)
+    if go_candidate:
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')
@@ -1102,6 +1104,17 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             manifest = await prove_manifest(store, artifacts, item, manifest)
         if item.language_receipt_enabled:
             language_receipts[item.segment_id] = language_admission_receipt(manifest['context'])
+        if (
+            len(items) == 1
+            and not go_candidate
+            and not go_terminal
+            and handback is None
+            and not row.get('server_batch_only')
+            and current.get('record_audio_closed') is True
+            and not current.get('record_upload_failed')
+            and not current.get('record_wal_handoff_present')
+        ):
+            manifest = await bind_packets(client, artifacts, item, manifest)
         _admission_stage.set('staging')
         uri = await run_blocking(
             storage_executor,

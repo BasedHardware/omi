@@ -491,6 +491,7 @@
         "backend/utils/ladder_v1.py",
         "backend/utils/lifecycle_metrics.py",
         "backend/utils/lifecycle_pair_census.py",
+        "backend/utils/listen_packet_wire.py",
         "backend/utils/live_speaker_carry.py",
         "backend/utils/llm",
         "backend/utils/llms",

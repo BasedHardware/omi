@@ -32,6 +32,9 @@ from utils.pusher_protocol import (
     AUDIO_TIMELINE_PROTOCOL,
     PUSHER_AUDIO_TIMELINE_ACK_OPCODE,
 )
+from config.audio_custody import packet_projection
+from utils import listen_packet_wire
+from utils.other.listen_packet_projection import ListenPacket, PacketCut
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.pusher_record import close_notify_enabled
 from utils.pusher_protocol import PUSHER_RECORD_CLOSE_ACK_OPCODE
@@ -173,6 +176,7 @@ class AudioRun:
     failed_socket: Any = field(default=None, repr=False, compare=False)
     source_runs: Optional[List['AudioRun']] = field(default=None, repr=False, compare=False)
     binding_pinned: bool = False
+    packet_cuts: list[PacketCut] | None = None
 
 
 @dataclass
@@ -445,6 +449,7 @@ class ListenPusherSession:
         conversation_id: Optional[str] = None,
         start_wall: Optional[float] = None,
         binding_pinned: bool = False,
+        packet_tag: ListenPacket | None = None,
     ):
         """Buffer one accepted audio run with its binding and projected start.
 
@@ -507,6 +512,11 @@ class ListenPusherSession:
                 start_wall=chunk_start_wall,
                 data=chunk,
                 binding_pinned=binding_pinned,
+                packet_cuts=(
+                    [PacketCut(packet_tag, 0, packet_tag.samples)]
+                    if packet_tag is not None and len(chunk) == packet_tag.samples * 2 and chunk_start_wall is not None
+                    else None
+                ),
             )
         )
         self.audio_total_size += len(chunk)
@@ -686,6 +696,15 @@ class ListenPusherSession:
                 # and keep buffering, but withhold audio (a coverage gap)
                 # rather than emitting falsely positioned legacy frames.
                 return
+            tagged = (
+                self.audio_timeline_active
+                and self.config.pushd_url is None
+                and self.config.mirror_url is None
+                and not self.config.is_multi_channel
+                and self.config.sample_rate == 16000
+                and packet_projection(self.uid)
+                and listen_packet_wire.supported(pusher_ws)
+            )
             pending_runs = self.audio_runs
             pending_total_size = self.audio_total_size
             self.audio_inflight_size = pending_total_size
@@ -711,7 +730,7 @@ class ListenPusherSession:
             envelopes: List[AudioRun] = []
             try:
                 effective_rate = TARGET_SAMPLE_RATE if self.config.is_multi_channel else self.config.sample_rate
-                # Send one 101 frame per contiguous same-conversation run.
+                # Send one audio frame per contiguous same-conversation run.
                 # Pending runs are attributed to the conversation bound at
                 # their acceptance time (falling back to the current one for
                 # legacy runs), so a rollover's buffered tail can never be
@@ -743,6 +762,13 @@ class ListenPusherSession:
                         conversation_id=group_conversation,
                         start_wall=group[0].start_wall,
                         data=b''.join(run.data for run in group),
+                        packet_cuts=(
+                            [cut for run in group for cut in (run.packet_cuts or ())]
+                            if timeline_active
+                            and len(group) <= listen_packet_wire.MAX_CUTS
+                            and all(run.packet_cuts for run in group)
+                            else None
+                        ),
                         # Only legacy envelopes unwrap to raw runs on failure; a span
                         # envelope retries its pinned payload, so keeping its source
                         # runs would retain reconciled-away PCM outside the byte cap.
@@ -798,6 +824,7 @@ class ListenPusherSession:
                                 sent_envelopes += 1
                                 continue
                             if verified > 0:
+                                envelope.packet_cuts = listen_packet_wire.trim_prefix(envelope.packet_cuts, verified)
                                 envelope.data = envelope.data[verified:]
                                 shift = verified / (effective_rate * 2)
                                 envelope.header_timestamp = envelope.header_timestamp + shift
@@ -815,10 +842,16 @@ class ListenPusherSession:
                         header.extend(bytes(conversation or '', "utf-8"))
                         await pusher_ws.send(cast(bytes, header))
                         self.last_synced_conversation_id = conversation
-                    data = bytearray()
-                    data.extend(struct.pack("I", 101))
-                    data.extend(struct.pack("d", cast(float, envelope.header_timestamp)))
-                    data.extend(envelope.data)
+                    data = None
+                    if tagged:
+                        data = listen_packet_wire.encode_audio(
+                            self.uid, conversation, envelope.header_timestamp, envelope.data, envelope.packet_cuts
+                        )
+                    if data is None:
+                        data = bytearray()
+                        data.extend(struct.pack("I", 101))
+                        data.extend(struct.pack("d", cast(float, envelope.header_timestamp)))
+                        data.extend(envelope.data)
                     try:
                         await pusher_ws.send(cast(bytes, data))
                     except (asyncio.CancelledError, Exception):

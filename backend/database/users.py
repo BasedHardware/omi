@@ -332,10 +332,10 @@ def set_meeting_note_screenshots_enabled(uid: str, value: bool):
     user_ref.update({'meeting_note_screenshots_enabled': value})
 
 
-def get_user_private_cloud_sync_enabled(uid: str) -> bool:
+def get_user_private_cloud_sync_enabled(uid: str, *, read_budget=None) -> bool:
     """Check if user has private cloud sync enabled."""
-    user_ref = db.collection('users').document(uid)
-    user_data = user_ref.get().to_dict() or {}
+    options = {'timeout': read_budget.timeout(10), 'retry': None} if read_budget is not None else {}
+    user_data = db.collection('users').document(uid).get(**options).to_dict() or {}
     return account_cloud_sync_setting(user_data) is True
 
 

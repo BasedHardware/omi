@@ -1074,3 +1074,26 @@ behind the same gate, flag and caller identity. The body is the batched raw PCM
 24 per-process background slots (503 when full); that function keeps its own
 account-deletion check, app lookup, delivery, breaker and health. Pushd makes one
 attempt per batch and never retries, as the Python pusher drops optional audio.
+
+### Listen packet projection writer
+
+`LISTEN_PACKET_PROJECTION_QA_OWNER_SHA256` defaults unset. Only an exact lowercase
+SHA-256 of one synthetic QA uid in framed custody opts in. The authenticated Python
+Pusher advertises `x-omi-listen-cuts: 1` on a timeline-v2 16 kHz upgrade. Python
+Listen may send opcode 106 on that socket for durable mono Opus. Ordinary 101
+remains valid. Legacy, Go, mirror and unsupported producers supply no proof.
+Timeline, close watermarks (PCM bytes) and custody ACKs are unchanged.
+
+Little-endian `<Id16sHH` carries opcode, projected start, stream UUID, recording ID
+length and cut count. The ID follows, then up to 512 `<QIHHH32s32s` rows (packet
+sequence, WAL prefix offset, packet samples, offset, count, packet and PCM SHA-256),
+then PCM16. Retry and overlap trim cuts with the accepted bytes. Pusher persists
+`listen_cuts_v1` on framed checkpoints. The create-only chunk carries the original
+`framed_receipt` and a `listen_stream_v1` lookup key.
+
+After selection the Python writer checks published regional routes, current original
+generations, manifests and media, decoding from sequence zero across Listen packs.
+Only complete proof adds `pusher_window_v1` and `listen_packets_v1` to encrypted
+references. Each range pins media and manifest, inclusive packet numbers, half-open
+WAL bytes including prefixes and exact mono sample offsets in packet, pack, chunk
+and job. No reader grants replay from this evidence.

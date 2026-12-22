@@ -1,9 +1,13 @@
 """Pure window framing and overlap proof for the pusher capture buffer."""
 
+from dataclasses import asdict
 import hashlib
-from typing import Deque, Optional, Tuple
+from typing import TYPE_CHECKING, Deque, Optional, Tuple
 
 from utils.pusher_protocol import ByteBudget, extend_bounded
+
+if TYPE_CHECKING:
+    from utils.other.listen_packet_projection import PacketCut
 
 AUDIO_TIMELINE_CONTINUITY_TOLERANCE = 0.001
 
@@ -17,6 +21,7 @@ def append_window_run(
     start: float,
     budget: ByteBudget,
     gap_before: bool = False,
+    packet_cuts: Optional[list["PacketCut"]] = None,
 ) -> tuple[Optional[dict], bool]:
     """Buffer one accepted private-cloud run; returns (frame checkpoint, stored).
 
@@ -24,7 +29,7 @@ def append_window_run(
     session runs the outbox; legacy sessions buffer the same bytes for the
     batched .batch.enc projection without a checkpoint.
     """
-    checkpoint = None
+    checkpoint: dict[str, object] | None = None
     if durable:
         # The per-message commit rejected non-sample-aligned PCM as a protocol
         # error; keep that contract at the buffer edge so odd payloads cannot
@@ -40,6 +45,8 @@ def append_window_run(
             'gap_before': gap_before,
             'sha256': hashlib.sha256(audio_data).hexdigest(),
         }
+        if packet_cuts is not None:
+            checkpoint['listen_cuts_v1'] = [asdict(cut) for cut in packet_cuts]
     stored = extend_bounded(buffer, audio_data, 'private_cloud_buffer', budget)
     return checkpoint, stored
 
