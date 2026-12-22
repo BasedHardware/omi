@@ -64,10 +64,14 @@ func (s *server) routes(lifetime context.Context) http.Handler {
 		s.writeStatus(w, http.StatusOK, "draining")
 	})
 	mux.Handle("GET /metrics", s.m.handler())
-	if s.cfg.mode == modeShadow {
+	// Required-but-missing credentials still go through the pre-upgrade 403 gate.
+	if s.cfg.mode == modeShadow && (len(s.cfg.sharedSecret) > 0 || s.cfg.sharedSecretRequired) {
 		mux.HandleFunc(mirrorPath, func(w http.ResponseWriter, r *http.Request) {
 			s.listen(lifetime, w, r)
 		})
+	}
+	if s.cfg.mirrorOnly {
+		return mux
 	}
 	mux.HandleFunc("/v1/trigger/listen", func(w http.ResponseWriter, r *http.Request) {
 		s.listen(lifetime, w, r)
@@ -104,11 +108,10 @@ func (s *server) beginDrain() {
 // sharedSecretHeader carries PUSHER_SHARED_SECRET from the listen connector.
 const sharedSecretHeader = "X-Pusher-Secret"
 
-// authorized reports whether r may open a trigger stream. With no configured secret every
-// caller is accepted; otherwise the header must match in constant time.
+// authorized reports whether r may open a trigger stream.
 func (s *server) authorized(r *http.Request) bool {
 	if len(s.cfg.sharedSecret) == 0 {
-		return true
+		return !s.cfg.sharedSecretRequired
 	}
 	return subtle.ConstantTimeCompare([]byte(r.Header.Get(sharedSecretHeader)), s.cfg.sharedSecret) == 1
 }

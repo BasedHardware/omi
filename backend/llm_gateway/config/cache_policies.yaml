@@ -92,14 +92,14 @@ service_tiers:
   omi:auto:chat-graph: standard
   omi:auto:chat-responses: standard
   omi:auto:chat-structured: standard
-  omi:auto:conv-action-items: standard
-  omi:auto:conv-app-result: standard
+  omi:auto:conv-action-items: flex_first
+  omi:auto:conv-app-result: flex_first
   omi:auto:conv-app-select: standard
   omi:auto:conv-discard: standard
   omi:auto:conv-folder: standard
   omi:auto:conv-structure: flex_first
   omi:auto:conversation-v3-live-title: standard
-  omi:auto:conversation-v3-outline: flex
+  omi:auto:conversation-v3-outline: flex_first
   omi:auto:conversation-v3-summary: flex
   omi:auto:conversation-v3-summary-open: standard
   omi:auto:daily-summary: flex
@@ -126,11 +126,11 @@ service_tiers:
   omi:auto:jev-screen-task: standard
   omi:auto:knowledge-graph: standard
   omi:auto:learnings: standard
-  omi:auto:memories: standard
+  omi:auto:memories: flex
   omi:auto:memory-category: standard
   omi:auto:memory-conflict-flex: caller_flex
   omi:auto:memory-l1: flex_first
-  omi:auto:memory-l2: standard
+  omi:auto:memory-l2: flex
   omi:auto:memory-l2-flex: caller_flex
   omi:auto:notifications: standard
   omi:auto:onboarding: standard

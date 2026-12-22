@@ -201,10 +201,78 @@ extension AppState {
     // Update published segments for UI (via isolated monitor)
     LiveTranscriptMonitor.shared.updateSegments(speakerSegments)
 
-    // Persist segments to DB for crash safety (upsert by backend segment ID)
-    if let sessionId = currentSessionId, !segmentsToPersist.isEmpty {
+    // Persist segments to DB for crash safety (upsert by backend segment ID).
+    // Before the session row exists, hold them for the bind (or stop) that
+    // gives them one instead of dropping the opening of the recording.
+    guard !segmentsToPersist.isEmpty else { return }
+    if let sessionId = currentSessionId {
       enqueueTranscriptPersistence(segmentsToPersist, sessionId: sessionId)
+    } else {
+      bufferSegmentsBeforeSession(segmentsToPersist)
     }
+  }
+
+  /// Upper bound on segments held for a session that has not been written yet.
+  /// Creation normally lands within seconds; the cap only matters when the DB
+  /// cannot write at all, where it keeps memory bounded.
+  static let maxSegmentsBufferedBeforeSession = 1_000
+
+  private func bufferSegmentsBeforeSession(_ segments: [TranscriptionService.BackendSegment]) {
+    pendingSegmentsBeforeSession.append(contentsOf: segments)
+    let overflow = pendingSegmentsBeforeSession.count - Self.maxSegmentsBufferedBeforeSession
+    if overflow > 0 {
+      pendingSegmentsBeforeSession.removeFirst(overflow)
+      log("Transcription: Dropped \(overflow) segments buffered before the DB session (cap reached)")
+    }
+  }
+
+  /// Bind a freshly written DB session to the live recording and persist every
+  /// segment that arrived before it existed. Returns false (and binds nothing)
+  /// when the recording that requested the row has since stopped or rotated.
+  @discardableResult
+  func bindCreatedSession(_ sessionId: Int64, recordingGeneration generation: UInt64) -> Bool {
+    guard recordingGeneration == generation else { return false }
+    currentSessionId = sessionId
+    flushSegmentsBufferedBeforeSession(into: sessionId)
+    LiveNotesMonitor.shared.startSession(sessionId: sessionId)
+    return true
+  }
+
+  func takeSegmentsBufferedBeforeSession() -> [TranscriptionService.BackendSegment] {
+    defer { pendingSegmentsBeforeSession = [] }
+    return pendingSegmentsBeforeSession
+  }
+
+  /// The DB session of a recording that just stopped. A short take can stop
+  /// while its row is still being written; adopt that row from the creation
+  /// task and queue the segments that were buffered while it was missing.
+  func adoptStoppedRecordingSession(
+    sessionAtStop: Int64?,
+    bufferedSegments: [TranscriptionService.BackendSegment],
+    creation: Task<Int64?, Never>?
+  ) async -> Int64? {
+    var sessionId = sessionAtStop
+    if sessionId == nil {
+      sessionId = await creation?.value
+    }
+    guard let sessionId else {
+      if !bufferedSegments.isEmpty {
+        log("Transcription: \(bufferedSegments.count) segments have no DB session to persist to")
+      }
+      return nil
+    }
+    if !bufferedSegments.isEmpty {
+      log("Transcription: Persisting \(bufferedSegments.count) segments buffered before DB session \(sessionId)")
+      enqueueTranscriptPersistence(bufferedSegments, sessionId: sessionId)
+    }
+    return sessionId
+  }
+
+  private func flushSegmentsBufferedBeforeSession(into sessionId: Int64) {
+    let buffered = takeSegmentsBufferedBeforeSession()
+    guard !buffered.isEmpty else { return }
+    log("Transcription: Persisting \(buffered.count) segments buffered before DB session \(sessionId)")
+    enqueueTranscriptPersistence(buffered, sessionId: sessionId)
   }
 
   private func appendNewTranscriptSegment(
@@ -220,6 +288,40 @@ extension AppState {
     log(
       "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]: \(segment.text.prefix(80))"
     )
+  }
+
+  /// Apply the stopped session's playback, speaker and dedup rules without
+  /// running live commands or mutating the transcript of a new recording.
+  func localStopSegments(
+    _ segments: [TranscriptionService.BackendSegment], previous: [SpeakerSegment],
+    assignments: [Int: String], playback: [String]
+  ) -> [TranscriptionService.BackendSegment] {
+    var existing = previous
+    var accepted: [TranscriptionService.BackendSegment] = []
+    for incoming in segments {
+      let speaker = incoming.speaker_id ?? -1
+      var segment = assignments[speaker].map { segmentWithPersonId(incoming, personId: $0) } ?? incoming
+      switch VoicePlaybackEchoPolicy.classify(transcript: segment.text, spokenWords: playback) {
+      case .keep: break
+      case .drop: continue
+      case .keepResidue(let words): segment.text = words
+      }
+      var candidate = SpeakerSegment(
+        segmentId: segment.id, speaker: speaker, text: segment.text,
+        start: segment.start, end: segment.end, isUser: segment.is_user, personId: segment.person_id)
+      switch LocalTranscriptionDuplicatePolicy.decision(for: candidate, existing: existing) {
+      case .accept:
+        existing.append(candidate)
+      case .suppressIncoming:
+        continue
+      case .replaceExisting(let id):
+        candidate.segmentId = id
+        if let index = existing.firstIndex(where: { $0.segmentId == id }) { existing[index] = candidate }
+        segment = segmentWithID(segment, id: id)
+      }
+      accepted.append(segment)
+    }
+    return accepted
   }
 
   private func segmentWithPersonId(

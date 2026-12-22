@@ -339,9 +339,9 @@ def entries():
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.run',
             covered_by=('database.batch_pipeline_store.service_frontier',),
-            reason='post-commit audit adds bounded point reads; the only query is the existing frontier re-seed',
+            reason='sync snapshot reuse and post-commit audit only touch point reads; frontier re-seed query unchanged',
             expect_observed=False,
-            body_digest='d484f03ba80272761744eed17c240e6d9bfaf8681a125a162a6eb21593826f5e',
+            body_digest='d4b393aa8d4af3a5048cf167b43108adf6008f5b2aa309ccdfed83edc29e0e8c',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.service_frontier',
@@ -701,7 +701,7 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_store.fresh_first_pending',
             base={'owner_key': 'owner-hash'},
-            domains={'namespace': namespaces, 'ready': [False, True]},
+            domains={'namespace': namespaces, 'ready': [False, True], 'after': [None, (0.0, 'synthetic-cursor')]},
             neutrals={'transaction': (None, 'transaction binding only, no shape change')},
         ),
         CoveredByEntry(
@@ -709,7 +709,7 @@ def entries():
             covered_by=('database.batch_pipeline_store.fresh_first_pending',),
             reason='thin transactional adapter selects the ready equality without changing query ordering',
             expect_observed=False,
-            body_digest='3eda52b96735afad17b1471efc6e912998c1d9720a02fff4ce80260099bd7f59',
+            body_digest='4f39ccf9ae86a51ead9d6d4c43ce46f2455c10ce999918cf293fd142b0c3756c',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.fresh_first_ready_pending',

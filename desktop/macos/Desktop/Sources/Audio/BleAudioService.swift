@@ -190,37 +190,11 @@ final class BleAudioService: ObservableObject {
     // Capture raw frame for WAL recording
     rawFrameHandler?(data)
 
-    // Different devices need different handling
-    let deviceType = connection.device.type
-
-    switch deviceType {
-    case .fieldy:
-      // Fieldy sends pre-framed 40-byte Opus frames
-      processor.processAudioData(data)
-
-    case .friendPendant:
-      // Friend Pendant sends 30-byte LC3 frames (already extracted by connection)
-      processor.processAudioData(data)
-
-    case .bee:
-      // Bee sends ADTS-framed AAC (already parsed by connection)
+    // Framing follows the device, not the codec (DeviceType.bleWireFraming).
+    if let framing = connection.device.type.bleWireFraming {
+      processor.processAudioData(data, framing: framing)
+    } else {
       processor.processFrame(data)
-
-    case .limitless:
-      // Limitless sends Opus frames extracted from protobuf
-      processor.processFrame(data)
-
-    case .plaud:
-      // PLAUD sends chunked Opus data
-      processor.processAudioData(data)
-
-    case .omi, .openglass:
-      // Omi devices send packet-framed audio
-      processor.processAudioData(data)
-
-    default:
-      // Default: treat as raw frames
-      processor.processAudioData(data)
     }
   }
 

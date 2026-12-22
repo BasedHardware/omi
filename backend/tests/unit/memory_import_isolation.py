@@ -91,6 +91,7 @@ def make_database_client_stub() -> ModuleType:
             return operation(client.transaction(), *args, **kwargs)
 
     client_mod.run_transactional = run_transactional
+    client_mod.run_in_transaction = run_transactional
     client_mod.transaction_body = transaction_body
     client_mod.in_transaction_body = in_body.get
 
@@ -301,7 +302,6 @@ def install_ws_i_heavy_import_stubs() -> list[str]:
     vector_db_mod = AutoMockModule("database.vector_db")
     vector_db_mod.find_similar_memories = MagicMock(return_value=[])
     vector_db_mod.delete_memory_vector = MagicMock()
-    vector_db_mod.upsert_memory_vector = MagicMock()
     vector_db_mod.delete_memory_vectors_batch = MagicMock()
     vector_db_mod.upsert_memory_vectors_batch = MagicMock()
     vector_db_mod.upsert_action_item_vectors_batch = MagicMock()
@@ -315,10 +315,8 @@ def install_ws_i_heavy_import_stubs() -> list[str]:
 
     memories_mod = AutoMockModule("database.memories")
     memories_mod.save_memories = MagicMock()
-    memories_mod.delete_memories_for_conversation = MagicMock(return_value={"vector_delete_ids": []})
     memories_mod.get_memories = MagicMock(return_value=[])
     memories_mod.get_memory = MagicMock(return_value=None)
-    memories_mod.invalidate_memory = MagicMock()
     memories_mod.set_memory_kg_extracted = MagicMock()
     _set("database.memories", memories_mod)
 
@@ -473,7 +471,6 @@ def install_ws_j_heavy_import_stubs() -> list[str]:
 
     vector_db_mod = AutoMockModule("database.vector_db")
     vector_db_mod.find_similar_memories = MagicMock(return_value=[])
-    vector_db_mod.upsert_memory_vector = MagicMock()
     vector_db_mod.delete_memory_vector = MagicMock()
     vector_db_mod.delete_canonical_memory_vectors = MagicMock(return_value=True)
     vector_db_mod.delete_memory_vectors_batch = MagicMock()

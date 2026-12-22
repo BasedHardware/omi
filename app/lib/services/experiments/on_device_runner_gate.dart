@@ -79,3 +79,23 @@ abstract final class OnDeviceRunnerGate {
     return !killed;
   }
 }
+
+abstract final class HeldReplayGate {
+  static const killSwitchFlag = 'mobile-held-replay-backoff-disabled';
+
+  /// Restore the old GET cadence without dropping receipts, replaying an
+  /// active claim or replacing a pending commit with another transcription.
+  static Future<bool> disabled() async {
+    final prefs = SharedPreferencesUtil();
+    final last = prefs.getBool(killSwitchFlag);
+    try {
+      final answer = await AnalyticsManager()
+          .resolvedBooleanFeatureFlag(killSwitchFlag, refresh: false)
+          .timeout(const Duration(seconds: 1));
+      if (answer != null && answer != last) await prefs.saveBool(killSwitchFlag, answer);
+      return answer ?? last;
+    } catch (_) {
+      return last;
+    }
+  }
+}

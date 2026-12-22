@@ -4800,6 +4800,10 @@
     "playManageSubscription": "Előfizetés kezelése",
     "playBilledByGoogle": "A számlázás a Google Playen keresztül történik",
     "playPurchasePending": "A fizetés függőben van. Az Omi Pro akkor indul, amikor a Google Play megerősíti.",
+    "playRestoreOtherSignIn": "Az Omi Pro egy másik fiókhoz tartozik. Jelentkezz be a vásárláshoz használt fiókkal, vagy keresd az ügyfélszolgálatot.",
+    "playRestoreUnavailable": "Nem sikerült ellenőrizni a vásárlást. Próbáld újra, vagy keresd az ügyfélszolgálatot.",
+    "playRestoreSwitch": "Fiókváltás",
+    "playRestoreSupport": "Kapcsolatfelvétel az ügyfélszolgálattal",
     "playPurchaseOtherAccount": "Ez a Google Play-vásárlás egy másik Omi-fiókhoz tartozik.",
     "playPurchaseNotConfirmed": "Még nem tudtuk megerősíteni a vásárlást. Automatikusan újrapróbáljuk.",
     "playRenewalTerms": "Lemondásig automatikusan megújul a feltüntetett áron. Bármikor kezelheted vagy lemondhatod a Google Playen.",
@@ -5332,5 +5336,7 @@
     "shopifyClaimRevoked": "Ez az ajánlat már nem érhető el.",
     "shopifyClaimInvalid": "Ez a link érvénytelen. Keresd meg az eredeti linket a rendelésed e-mailjében.",
     "shopifyClaimFailed": "Nem sikerült igénybe venni az Omi Pro-t. Kérlek, próbáld újra.",
-    "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}."
+    "shopifyClaimSuccess": "Az Omi Pro aktív eddig: {date}.",
+    "playRestoreOtherSignInTitle": "Megtaláltuk az Omi Pro-odat",
+    "playRestoreUnavailableTitle": "A visszaállítás nem fejeződött be"
 }

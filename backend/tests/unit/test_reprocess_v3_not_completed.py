@@ -17,6 +17,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi import BackgroundTasks, HTTPException, Response
 
+from models.structured import Structured
+
 import routers.conversations as conv_router
 from database.conversations_v3_fence import PersistenceDecline, ProcessingPersistenceFenced
 from utils.conversations.processing_retry import ProcessingNotCompleted
@@ -178,6 +180,22 @@ def test_a_post_persist_deadline_survives_a_settlement_conflict(monkeypatch):
         )
 
     assert failed == []
+
+
+def test_custom_stt_budget_stop_reprocess_settles_without_notes_or_coverage(monkeypatch):
+    monkeypatch.setattr(processing.fence, 'persistence_declined', lambda: None)
+    settled = []
+    conversation = _conversation()
+    conversation.model_dump = lambda: {'id': 'c', 'sync_content_revision': 1, 'uses_custom_stt': True}
+
+    def fn(uid, language, conversation, *, persistence_observer, **kwargs):
+        persistence_observer(True)
+        return SimpleNamespace(status='completed', structured=Structured(title='word word'), home_hidden=False)
+
+    _stub_writer(monkeypatch, settle_processing=lambda *a, **kw: settled.append((a, kw)) or False)
+    processing.run_external(fn, 'u', 'en', conversation)
+    ((args, kwargs),) = settled
+    assert args[4] is None and kwargs['notes'] is False
 
 
 @pytest.fixture

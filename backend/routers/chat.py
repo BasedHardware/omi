@@ -549,10 +549,10 @@ def create_voice_message_stream(
                 }
                 yield f"error: {json.dumps(no_speech, separators=(',', ':'))}\n\n"
         except Exception as error:
-            if attempt.finished:
-                raise
             failure = failure_from_exception(error, provider=stt_provider)
-            attempt.finish(failure.outcome)
+            # After a successful transcription the answer stage failed: keep that outcome, still end with error.
+            if not attempt.finished:
+                attempt.finish(failure.outcome)
             yield f"error: {json.dumps(failure.as_detail(), separators=(',', ':'))}\n\n"
         finally:
             if not attempt.finished:

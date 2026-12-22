@@ -702,7 +702,7 @@ def test_uncertain_background_manual_end_uses_intent_without_word_minimum():
 )
 def test_short_automatic_conversation_stays_listed_when_switched_on(monkeypatch, kind, reason):
     key = 'CONVERSATIONS_V3_HOME_LIST_SHORT'
-    row = recording(segments=[{'text': 'word ' * 40, 'start': 0, 'end': 10}])
+    row = recording(segments=[{'text': 'word ' * 40, 'start': 0, 'end': 120}])
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]
     window = planner.windows([group], [[entry(kind=kind)]])[0]
     monkeypatch.delenv(key, raising=False)

@@ -16,6 +16,7 @@ from the session's current conversation so the load goes through persistence rat
 
 from types import SimpleNamespace
 
+from database.live_producer import LiveProducer
 from routers.listen.transcripts import TranscriptProcessor
 from utils.transcribe_store import conversations_db
 
@@ -25,6 +26,7 @@ class _Persistence:
         self._conversation = conversation
         self._fail_update = fail_update
         self.updates: list[tuple] = []
+        self.producers = []
 
     async def call(self, fn, *args, **kwargs):
         if fn is conversations_db.get_conversation:
@@ -32,6 +34,7 @@ class _Persistence:
         if fn is conversations_db.update_conversation_segments:
             if self._fail_update:
                 raise ConnectionError('firestore unavailable')
+            self.producers.append(kwargs.get('live_producer'))
             self.updates.append(args)
             return None
         if fn is conversations_db.materialize_translation:
@@ -40,6 +43,7 @@ class _Persistence:
             # default-on viewed path persists through this seam too.
             if self._fail_update:
                 raise ConnectionError('firestore unavailable')
+            self.producers.append(kwargs.get('live_producer'))
             self.updates.append(args)
             return {'id': args[2], 'text': args[3], 'translations': [{'lang': args[4], 'text': args[5]}]}
         return None
@@ -91,3 +95,11 @@ def test_processor_forwards_existing_spoken_language_profile():
     processor = TranscriptProcessor(host)
     assert processor.translation_coordinator.expected_languages == ('pt', 'en')
     assert processor.translation_coordinator.target_language == 'es'
+
+
+async def test_live_translation_keeps_socket_authority():
+    host = _host(_conversation(), fail_update=False)
+    producer = LiveProducer('uid-1', 'conv-1', 'recording')
+    processor = TranscriptProcessor(host, live_producer=producer)
+    await processor._on_translation_ready('seg-1', 'hola', 'es', 'conv-1')
+    assert host.persistence.producers == [producer]

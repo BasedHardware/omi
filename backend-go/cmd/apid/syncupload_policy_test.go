@@ -110,11 +110,14 @@ func TestSyncUploadClockSkewAndDefaults(t *testing.T) {
 				}
 				return
 			}
-			var end float64
+			if skew == 600 && !strings.Contains(out.Body.String(), "bp_go_abe8bdf71c571a50747c7c6a4ba9e32c35a53818166478ddf0ace33c13c844e7") {
+				t.Fatal("skew changed Python upload handle")
+			}
+			var start float64
 			var id string
-			err := f.b.audioPool.QueryRow(t.Context(), `SELECT capture_end_s,content_id FROM session_chunks JOIN session_external_receipts USING(uid)`).Scan(&end, &id)
-			if out.Code != 202 || err != nil || end != 1800000100 || !bytes.Contains(f.objects.staged[session.OriginalKey(id, 2)], []byte(name)) {
-				t.Fatalf("capture end %f status %d: %v", end, out.Code, err)
+			err := f.b.audioPool.QueryRow(t.Context(), `SELECT capture_start_s,content_id FROM session_chunks JOIN session_external_receipts USING(uid)`).Scan(&start, &id)
+			if out.Code != 202 || err != nil || start != float64(1800000100+skew) || !bytes.Contains(f.objects.staged[session.OriginalKey(id, 2)], []byte(name)) {
+				t.Fatalf("capture start %f status %d: %v", start, out.Code, err)
 			}
 		})
 	}

@@ -122,17 +122,19 @@ def test_kill_switch_and_redis_failure_fail_open(redis, monkeypatch):
     assert degraded.call_args.kwargs['from_mode'] == 'redis_record'
 
 
-def test_success_path_queues_rollup_without_blocking_raw_event(monkeypatch):
+def test_success_path_queues_rollup_and_sends_no_raw_event(monkeypatch):
     capture = Mock(return_value=True)
     queued = []
     monkeypatch.setattr(analytics, 'emit_product_event', capture)
     monkeypatch.setattr(analytics, 'submit_with_context', lambda executor, fn, **kw: queued.append((fn, kw)))
     monkeypatch.delenv(rollup.ENABLED_ENV, raising=False)
+    before = datetime.now(timezone.utc)
     analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', initiator='user')
-    assert capture.call_args.kwargs['event'] == 'MCP Tool Use Succeeded'
+    after = datetime.now(timezone.utc)
+    # MCP-RAW-100: the daily rollup is the PostHog record; the raw event is not sent.
+    assert capture.call_count == 0
     assert len(queued) == 1
     fn, kwargs = queued[0]
-    occurred_at = capture.call_args.kwargs['timestamp']
     assert fn is rollup.record_success
     assert kwargs == {
         'uid': 'u',
@@ -144,11 +146,13 @@ def test_success_path_queues_rollup_without_blocking_raw_event(monkeypatch):
         'plan_tier': 'unknown',
     }
     # The UTC day comes from the success time, not from when the queued task runs.
-    assert kwargs['now'].tzinfo is not None and kwargs['now'] == occurred_at
+    assert kwargs['now'].tzinfo is not None and before <= kwargs['now'] <= after
     monkeypatch.setenv(rollup.ENABLED_ENV, 'false')
     queued.clear()
     analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', initiator='user')
-    assert queued == [] and capture.call_count == 2
+    # Rollup off: the raw event is the fallback source, so MCP activity never goes blind.
+    assert queued == [] and capture.call_count == 1
+    assert capture.call_args.kwargs['event'] == 'MCP Tool Use Succeeded'
 
 
 def test_day_bucket_follows_the_success_time_not_the_worker_clock(redis):
@@ -235,6 +239,7 @@ async def test_sweeper_offloads_work_and_cancels(monkeypatch):
         swept.set()
 
     monkeypatch.setattr(rollup, 'run_blocking', blocking)
+    monkeypatch.setattr(rollup, 'get_server_posthog_client', lambda event: object())
     task = asyncio.create_task(rollup.sweep_forever())
     try:
         await asyncio.wait_for(swept.wait(), timeout=1)
@@ -362,3 +367,11 @@ def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):
     assert rows['2026-12-09']['status'] == 'pending_next_recap'
     assert rows['2026-12-01']['status'] == 'not_generated'
     ahead.assert_called_once_with('synthetic-owner', limit=8, start_date='2026-12-10', end_date='2026-12-17')
+
+
+@pytest.mark.asyncio
+async def test_sweeper_stands_down_without_a_capture_client(monkeypatch, caplog):
+    monkeypatch.setattr(rollup, 'get_server_posthog_client', lambda event: None)
+    monkeypatch.setattr(rollup, 'run_blocking', Mock(side_effect=AssertionError('swept')))
+    await rollup.sweep_forever()
+    assert 'outcome=sweep_off reason=config_incomplete' in caplog.text

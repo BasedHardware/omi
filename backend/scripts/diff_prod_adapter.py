@@ -295,6 +295,47 @@ LISTEN_WS_QUERIES = {
         'pod!~"prod-omi-backend-listen-slot-b-.*"})',
     ),
 }
+# SCA-5987 (David, 2026-12-19): a time-of-day batch GPU floor, a pinned addition. A
+# zonal L4 stockout can last all day (12-19: 13 Pending runs 07:35-22:50Z) and a node
+# lands about once an hour while short, so the weekday fleet is held from before the
+# US day instead of bought on demand. Peak: Mon-Fri 08:00Z to Tue-Sat 04:00Z, i.e.
+# 03:00-23:00 US Eastern standard time (an hour later in EDT). The batch HPA reads it
+# with target 1 when the chart sets autoscaling.scheduledFloor, so the value is the
+# replica floor; the HPA takes the max with the demand metrics.
+SCHEDULED_FLOOR_OFF_PEAK = 6
+SCHEDULED_FLOOR_PEAK = 10
+SCHEDULED_FLOOR_STATIC = f"""{SCHEDULED_FLOOR_OFF_PEAK} + {SCHEDULED_FLOOR_PEAK - SCHEDULED_FLOOR_OFF_PEAK} * (
+    (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+    + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
+  )"""
+SCHEDULED_FLOOR_ANCHOR = """max by (namespace, worker_release) (
+  0 * omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>}
+)
+"""
+# #29349 form: the static schedule alone (superseded by SCHEDULED_FLOOR_RULE).
+SCHEDULED_FLOOR_RULE_STATIC: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_claimable_refreshed_at_seconds{namespace!="",worker_release!=""}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {
+        'matches': '^omi_batch_pipeline_claimable_refreshed_at_seconds$',
+        'as': 'omi_batch_pipeline_scheduled_floor_replicas',
+    },
+    'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
+  {SCHEDULED_FLOOR_STATIC}
+)""",
+}
+# David, 2026-12-22 (event:ev-879da04e1736ae72d5ec): the floor follows 7 days of measured
+# demand (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). While that series
+# is absent or its last sample is 15 m old, the static schedule above answers. A range is
+# needed for the age check: an instant read drops the 5 m series between evaluations.
+SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+    **SCHEDULED_FLOOR_RULE_STATIC,
+    'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
+  max(last_over_time(omi:batch_gpu_auto_floor_replicas[15m]))
+  or
+  {SCHEDULED_FLOOR_STATIC}
+)""",
+}
 # Listen HPA request guard: the 101-only form (BasedHardware/omi#27963) served from
 # 2026-12-13, and the SCA-8045 revert restores the all-codes form. Either may be
 # live; the last entry is the reviewed target.
@@ -369,6 +410,13 @@ def expected_config(live):
         expected['externalRules'].append(copy.deepcopy(FOREGROUND_CLAIMABLE_RULE))
     elif foreground != [FOREGROUND_CLAIMABLE_RULE]:
         raise ValueError('Unexpected live foreground claimable rule: reconcile and review first')
+    floor = [r for r in expected['externalRules'] if r['name']['as'] == SCHEDULED_FLOOR_RULE['name']['as']]
+    if not floor:
+        expected['externalRules'].append(copy.deepcopy(SCHEDULED_FLOOR_RULE))
+    elif floor == [SCHEDULED_FLOOR_RULE_STATIC]:
+        floor[0].update(copy.deepcopy(SCHEDULED_FLOOR_RULE))
+    elif floor != [SCHEDULED_FLOOR_RULE]:
+        raise ValueError('Unexpected live scheduled floor rule: reconcile and review first')
     for slot_b_rule in SLOT_B_LISTEN_RULES:
         name = slot_b_rule['name']['as']
         existing = [rule for rule in expected['externalRules'] if rule['name']['as'] == name]
@@ -435,14 +483,15 @@ def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes
 
 
 # The only rules a rollback may drop: the additions this reviewed upgrade
-# introduces (shadow and foreground claimable rules, GPU stage busy rule and
-# Listen slot B rules).
+# introduces (shadow and foreground claimable rules, GPU stage busy rule,
+# scheduled floor rule and Listen slot B rules).
 # A live HPA that consumes one still blocks dropping it (rollback_errors).
 ROLLBACK_REMOVABLE_RULES = frozenset(
     {
         CLAIMABLE_RULE['name']['as'],
         BATCH_PIPELINE_GPU_STAGE_RULE['name']['as'],
         FOREGROUND_CLAIMABLE_RULE['name']['as'],
+        SCHEDULED_FLOOR_RULE['name']['as'],
         *(rule['name']['as'] for rule in SLOT_B_LISTEN_RULES),
     }
 )

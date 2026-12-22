@@ -101,7 +101,7 @@ func TestCompiledCompletionPricedOnceDespiteCloseError(t *testing.T) {
 	}
 	entries := g.attempts(reqA)
 	// 11 input tokens at $0.10/M and 7 output at $0.60/M round to 5 micro-USD.
-	if len(entries) != 1 || entries[0]["rate_card_id"] != "openai.gpt-6-luna.2026-09-22" || entries[0]["estimated_cost_micro_usd"] != int64(5) || entries[0]["total_tokens"] != int64(18) {
+	if len(entries) != 1 || entries[0]["rate_card_id"] != "openai.gpt-6-luna.2026-12-20" || entries[0]["estimated_cost_micro_usd"] != int64(5) || entries[0]["total_tokens"] != int64(18) {
 		t.Fatalf("ledger %+v", entries)
 	}
 }

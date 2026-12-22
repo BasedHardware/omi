@@ -528,50 +528,6 @@ class VectorCandidateQueryResult:
     rejected_count: int = 0
 
 
-@_off_when_pinecone_disabled(_none)
-@_account_external_data_write
-def upsert_memory_vector(
-    uid: str,
-    memory_id: str,
-    content: str,
-    category: str,
-    subject_entity_id: str | None = None,
-    projection_metadata: Dict[str, Any] | None = None,
-) -> List[float] | None:
-    """
-    Upsert a memory embedding to Pinecone.
-    """
-    if index is None:
-        logger.warning('Pinecone index not initialized, skipping memory vector upsert')
-        return None
-
-    vector = embeddings.embed_query(content)
-    metadata: Dict[str, Any] = {
-        "uid": uid,
-        "memory_id": memory_id,
-        "category": category,
-        "created_at": int(datetime.now(timezone.utc).timestamp()),
-    }
-    metadata.update(
-        strip_null_metadata_values(
-            projection_metadata
-            or projection_repair.projection_metadata_for_fact(
-                {'id': memory_id, 'category': category, 'subject_entity_id': subject_entity_id, 'status': 'accepted'}
-            )
-        )
-    )
-    if subject_entity_id:
-        metadata["subject_entity_id"] = subject_entity_id
-    data: VectorRecordDoc = {
-        "id": f'{uid}-{memory_id}',
-        "values": vector,
-        "metadata": metadata,
-    }
-    res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(vectors=[data], namespace=MEMORIES_NAMESPACE)
-    logger.info(f'upsert_memory_vector {memory_id} {res}')
-    return vector
-
-
 @_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_memory_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
@@ -1156,34 +1112,32 @@ ACTION_ITEMS_NAMESPACE = "ns4"
 
 
 @_off_when_pinecone_disabled(_none)
-@_account_external_data_write
 def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -> List[float] | None:
     """Index one action item for semantic search.
 
-    Every caller runs this *after* the Firestore write has already committed, so an
-    embedding/Pinecone failure must not propagate: it would turn a successful
-    create/update into an HTTP 500 (and make clients retry a write that landed).
-    Degrades to ``None`` — the task is simply absent from semantic search until it
-    is next indexed, matching ``find_similar_action_items``.
+    Every caller runs this *after* the Firestore write has committed, so nothing may
+    propagate, the fence's refusal included: a 500 makes clients create the task again.
+    On failure the task is absent from semantic search until it is next indexed.
     """
     if index is None:
         logger.warning('Pinecone index not initialized, skipping action item vector upsert')
         return None
 
     try:
-        vector = embeddings.embed_query(description)
-        data: VectorRecordDoc = {
-            "id": f'{uid}-ai-{action_item_id}',
-            "values": vector,
-            "metadata": {
-                "uid": uid,
-                "action_item_id": action_item_id,
-                "created_at": int(datetime.now(timezone.utc).timestamp()),
-            },
-        }
-        res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(
-            vectors=[data], namespace=ACTION_ITEMS_NAMESPACE
-        )
+        with external_write_fence(uid, firestore_client=default_db_client):
+            vector = embeddings.embed_query(description)
+            data: VectorRecordDoc = {
+                "id": f'{uid}-ai-{action_item_id}',
+                "values": vector,
+                "metadata": {
+                    "uid": uid,
+                    "action_item_id": action_item_id,
+                    "created_at": int(datetime.now(timezone.utc).timestamp()),
+                },
+            }
+            res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(
+                vectors=[data], namespace=ACTION_ITEMS_NAMESPACE
+            )
         logger.info(f'upsert_action_item_vector {action_item_id} {res}')
         return vector
     except Exception as e:
@@ -1197,9 +1151,9 @@ def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -
 @_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_action_item_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
-    """Index a batch of action items. Best-effort, for the same reason as
-    ``upsert_action_item_vector``: returns 0 instead of raising into a caller
-    whose Firestore writes already succeeded."""
+    """Index a batch of action items. An embedding or index failure returns 0, but the
+    fence's refusal is raised: conversation processing must fail and retry on it.
+    A request whose tasks are already saved catches it instead."""
     if index is None:
         logger.warning('Pinecone index not initialized, skipping action item vector batch upsert')
         return 0

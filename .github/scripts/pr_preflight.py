@@ -274,7 +274,9 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def run_local_checks(command: list[str], root: Path, lane: str) -> subprocess.CompletedProcess[str]:
+def run_local_checks(
+    command: list[str], root: Path, lane: str, *, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     """Opt-in POSIX admission; all callers sharing LOCAL_DIR must use the same slot count.
 
     OMI_PREFLIGHT_LOCAL_DIR defaults to the host temp directory's omi-preflight-local.
@@ -285,8 +287,9 @@ def run_local_checks(command: list[str], root: Path, lane: str) -> subprocess.Co
     # Pre-push already has single-flight admission, but direct local invocations bypass it.
     # This optional host-wide slot gate covers that path and is off by default.
     slots_env = os.getenv("OMI_PREFLIGHT_LOCAL_SLOTS")
+    run_kwargs = {"env": env} if env is not None else {}
     if lane != "local" or slots_env is None or os.getenv("GITHUB_ACTIONS") == "true":
-        return subprocess.run(command, cwd=root, check=False)
+        return subprocess.run(command, cwd=root, check=False, **run_kwargs)
     try:
         slots = int(slots_env)
         wait = float(os.getenv("OMI_PREFLIGHT_LOCAL_WAIT", "900"))
@@ -334,7 +337,7 @@ def run_local_checks(command: list[str], root: Path, lane: str) -> subprocess.Co
                     if nice:
                         command = [nice, "-n", "19", *command]
             # Inherit the lock so a killed parent cannot admit work over its live child.
-            return subprocess.run(command, cwd=root, check=False, pass_fds=(fd,))
+            return subprocess.run(command, cwd=root, check=False, pass_fds=(fd,), **run_kwargs)
         finally:
             os.close(fd)
     except (ImportError, OSError, ValueError) as exc:
@@ -445,6 +448,9 @@ def main() -> int:
 
         body_path = temp / "pr-body.txt"
         body_path.write_text(metadata.body if metadata else "", encoding="utf-8")
+        check_env = os.environ.copy()
+        if metadata and metadata.title:
+            check_env["OMI_PR_TITLE"] = metadata.title
         command = [
             sys.executable,
             ".github/scripts/run_checks.py",
@@ -469,7 +475,7 @@ def main() -> int:
             command.append("--keep-going")
         if skip_changelog:
             command.append("--skip-changelog")
-        result = run_local_checks(command, root, args.lane)
+        result = run_local_checks(command, root, args.lane, env=check_env)
 
     elapsed = time.monotonic() - started
     if result.returncode:

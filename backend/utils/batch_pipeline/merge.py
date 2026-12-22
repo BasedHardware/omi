@@ -26,12 +26,13 @@ from config.record_drain import capture_age_priority
 from config.record_latency import record_fresh_merge_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_engine_pin import read_pin
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store
 from database.batch_pipeline_queue_flow import result_queue
 from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline import backlog_release, merge_wait
+from utils.batch_pipeline.deleted_merge_head import foreground_after, next_live_result
 from utils.batch_pipeline.result_protocol import merge_markers
 from utils.batch_pipeline.held_terminal import held_without_recovery
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
@@ -734,6 +735,7 @@ class OrderedMerge:
             require_queued_gpu_head: bool = False,
             gpu_behind_held: tuple[str, float] | None = None,
             past_held_head: bool = False,
+            deleted_head: str | None = None,
         ):
             blocked.clear()  # Firestore may retry this callback.
             backlog.clear()
@@ -755,7 +757,7 @@ class OrderedMerge:
                 return None
             # Terminal quarantine atomically removes merge_pending; it never
             # enters this success log or the projection predecessor chain.
-            candidate = tx.first_pending(key)
+            candidate = next_live_result(tx, owner_id, key, deleted_head) if deleted_head else tx.first_pending(key)
             if candidate and candidate.get('shadow'):
                 return None
             if require_queued_gpu_head and (not candidate or not _queued_gpu_head(candidate, now)):
@@ -769,6 +771,13 @@ class OrderedMerge:
                 from database.batch_pipeline_source_fallback import merge_ready
 
                 return merge_ready(tx, candidate, now)
+            if deleted_head and candidate and (_catch_up(candidate) or _backlog_held(candidate)):
+                # The usual foreground query can select the deleted head again.
+                if not fresh_query:
+                    return None
+                resolved, fresh = foreground_after(tx, owner_id, key, candidate)
+                if not resolved or (fresh and not depth and not _backlog_held(candidate)):
+                    return None
             over_cap = bool(depth and candidate and _awaiting_projection(tx, owner) >= depth)
             if require_queued_gpu_head and not over_cap:
                 return None
@@ -789,7 +798,7 @@ class OrderedMerge:
                 and depth > 0
                 and ambient.late(candidate)
                 and ambient.fast_merge()
-                and not (tx_fresh or waiter or exact or gpu_behind_held or fresh)
+                and not (tx_fresh or waiter or exact or gpu_behind_held or fresh or deleted_head)
                 and fresh_query
                 and time.monotonic() >= self._fresh_tx_retry_at
                 and kill_switch('BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED', log=False)
@@ -911,6 +920,7 @@ class OrderedMerge:
                 and waiter is None
                 and fresh is None
                 # A held backlog head, ready or not, is not a depth hold: no marker, no re-offer.
+                and candidate is not None
                 and not _backlog_held(candidate)
             ):
                 # At the depth cap with rows pending, whatever the head's state:
@@ -1028,8 +1038,10 @@ class OrderedMerge:
                     gate['engine_fenced'] = True
                     return None
             head['visited_ready'] = result_queue(candidate)
-            # These two bypasses preserve native sibling order even with the fresh-merge rollout off.
-            previous = _native_predecessor(tx, candidate, force_order=require_queued_gpu_head or past_held_head)
+            # Preserve native sibling order even with the fresh-merge rollout off.
+            previous = _native_predecessor(
+                tx, candidate, force_order=require_queued_gpu_head or past_held_head or bool(deleted_head)
+            )
             if previous and fresh_first and not over_cap and _eligible_predecessor(previous, candidate, owner_id, key):
                 candidate = previous
                 head['visited_ready'] = result_queue(candidate)
@@ -1200,14 +1212,14 @@ class OrderedMerge:
             self.held_owners.add(owner_id)
         else:
             self.held_owners.discard(owner_id)
-        if fenced is not None and not ((depth and head.get('catch_up')) or backlog_probe):
-            # A fenced catch-up head must not hide the owner's ready fresh rows;
-            # any other fence keeps its strict-order behaviour.
+        # Keep the existing fresh probe ahead of any deleted-head retry.
+        can_probe = fenced is None or (depth and head.get('catch_up')) or backlog_probe
+        if fenced and not can_probe and fenced.reason != BatchPrivacyReason.CONVERSATION_DELETED:
             raise fenced
         depth_probe = bool(depth and (strict_catch_up or strict_blocked.get('catch_up') or fenced))
         gone_only = False
         sibling_probe = bool(strict_blocked.get('sibling') and fresh_query)
-        probe = entry is None and (backlog_probe or depth_probe or sibling_probe)
+        probe = entry is None and can_probe and (backlog_probe or depth_probe or sibling_probe)
         if (
             probe
             and not sibling_probe
@@ -1252,6 +1264,7 @@ class OrderedMerge:
                 bypass.clear()
         if (
             entry is None
+            and can_probe
             and (any(_promotable(row, now) for row in stale.values()) or self._stale_pending(owner_id))
             and kill_switch(STALE_HEAD_SWITCH, log=False)
         ):
@@ -1370,7 +1383,13 @@ class OrderedMerge:
                     fresh_first.clear()
                     bypass.clear()
         if entry is None and fenced is not None:
-            raise fenced
+            deleted = fenced.conversation_id
+            if fenced.reason != BatchPrivacyReason.CONVERSATION_DELETED or not deleted:
+                raise fenced
+            entry = self.store.run(lambda tx: commit(tx, deleted_head=deleted))
+            if entry is None:
+                raise fenced
+            logger.info('event=batch_merge outcome=past_deleted_head source=%s count=1', self.commit_source)
         if entry is None and release and recovered_merge_release_enabled():
             # Recovery wake: commit the recovered unit (then its content's
             # ready siblings) now instead of after the head wait or the depth

@@ -204,6 +204,9 @@ class MessagingChannelsProvider extends ChangeNotifier {
   Future<void>? _loadInFlight;
   DateTime? _lastLoad;
 
+  /// Bumped by [clearUserData]; a load that started under an older epoch writes nothing.
+  int _loadEpoch = 0;
+
   ChatAppsConfig get config => _config;
   bool get configLoaded => _configLoaded;
   List<ChannelLink> get links => _links;
@@ -249,13 +252,38 @@ class MessagingChannelsProvider extends ChangeNotifier {
     if (last != null && DateTime.now().difference(last) < const Duration(seconds: 60)) {
       return Future.value();
     }
-    return _loadInFlight ??= _load().whenComplete(() => _loadInFlight = null);
+    final existing = _loadInFlight;
+    if (existing != null) return existing;
+    late final Future<void> current;
+    current = _load().whenComplete(() {
+      if (identical(_loadInFlight, current)) _loadInFlight = null;
+    });
+    return _loadInFlight = current;
+  }
+
+  /// Forgets the signed-out account's links, gate and 60s cache. A failed refresh still keeps a
+  /// signed-in account's links; this is the only place the list is blanked.
+  void clearUserData() {
+    _loadEpoch++;
+    _loadInFlight = null;
+    _lastLoad = null;
+    _config = ChatAppsConfig.off;
+    _configLoaded = false;
+    _links = const [];
+    _availability = const {};
+    _linksLoaded = false;
+    _loadingLinks = false;
+    _linksProblem = null;
+    notifyListeners();
   }
 
   Future<void> _load() async {
+    final epoch = _loadEpoch;
     final configFuture = _readConfig();
     await refreshLinks();
-    _config = await configFuture;
+    final config = await configFuture;
+    if (epoch != _loadEpoch) return;
+    _config = config;
     _configLoaded = true;
     _lastLoad = DateTime.now();
     notifyListeners();
@@ -263,9 +291,17 @@ class MessagingChannelsProvider extends ChangeNotifier {
 
   /// Re-reads the links. Returns the result so a waiting flow can react to a failure.
   Future<ApiResult<List<ChannelLink>>> refreshLinks() async {
+    final epoch = _loadEpoch;
     _loadingLinks = true;
     notifyListeners();
     final result = await _api.listLinks();
+    // Signed out meanwhile: the answer belongs to the previous account.
+    if (epoch != _loadEpoch) {
+      return switch (result) {
+        ApiSuccess() => const ApiSuccess<List<ChannelLink>>([]),
+        ApiFailure(:final problem) => ApiFailure<List<ChannelLink>>(problem),
+      };
+    }
     _loadingLinks = false;
     switch (result) {
       case ApiSuccess(:final data):

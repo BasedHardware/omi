@@ -396,7 +396,8 @@ void main() {
         final ledger = await openLedger(freeBytes: LocalAudioRetention.lowDiskFloorBytes - 1)
           ..testWals = [wal];
         await ledger.ensureStorageAdmission(bytes: 1, admittedGeneration: ledger.sessionGeneration);
-        await pumpEventQueue(times: 200);
+        // Admission starts retention without waiting for the index write. Don't trigger a sweep here.
+        await ledger.retentionSweepInFlightForTesting;
         expect(ledger.testWals, always ? [wal] : isEmpty);
         expect(fileOf(wal).existsSync(), always);
       }

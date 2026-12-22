@@ -26,6 +26,10 @@ def render(environment, chart, enabled=None, batch=False):
         args += ['-f', str(directory / f'{environment}_omi_diarizer_batch_values.yaml')]
     if enabled is not None:
         args += ['--set', f'gateway.enabled={str(enabled).lower()}']
+    if chart == 'diarizer' and not batch:
+        # The SCA-5987 /v2/embedding switch has its own tests (test_live_embedding_l4_charts.py);
+        # this contract covers the plain route at the switch's rollback value.
+        args += ['--set', 'liveEmbeddingL4.percent=0']
     output = subprocess.check_output(args, text=True)
     return {
         (obj['kind'], obj['metadata']['name']): (obj, raw)

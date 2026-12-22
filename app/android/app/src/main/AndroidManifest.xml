@@ -247,6 +247,15 @@
             android:stopWithTask="false"
             android:exported="false" />
 
+        <!-- An app update kills the process; reconnect the saved pendant without waiting for an app open -->
+        <receiver
+            android:name="com.friend.ios.ble.AppUpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Recording file-transfer keep-alive — dataSync FGS + wake lock for BLE/cloud sync (#5221) -->
         <service
             android:name="com.friend.ios.sync.SyncTransferForegroundService"

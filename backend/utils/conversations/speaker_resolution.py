@@ -984,6 +984,17 @@ def resolve_speakers_for_processing(
         # The persistence transaction reapplies this receipt, but the summary
         # prompt is built first. A resolved voice may include earlier unlabeled
         # fragments; apply the same authority to the in-memory transcript.
+        # Resolution can run for minutes, so read the receipt again: a manual
+        # "me" saved meanwhile must reach notes and memories, not only the
+        # stored transcript. A failed re-read keeps the receipt already read.
+        if receipt_read:
+            try:
+                receipt = conversations_db.get_manual_speaker_receipt(uid, conversation.id)
+            except Exception as error:
+                logger.warning(
+                    'event=conversation_speaker_resolution outcome=manual_receipt_reread_failed exception_type=%s',
+                    type(error).__name__,
+                )
         if receipt_read and (receipt.get('speakers') or receipt.get('segments')):
             try:
                 receipt_applied = _apply_receipt_overlay(conversation, receipt)

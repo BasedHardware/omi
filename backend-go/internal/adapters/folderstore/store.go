@@ -152,6 +152,20 @@ func valid(listed []rules.Listed) folders.Listing {
 	return listing
 }
 
+// NamesInSnapshot shares the folder listing and validation with read-only
+// projections that have already opened the owner's deletion-fenced snapshot.
+func NamesInSnapshot(tx docstore.TenantReadTx) (map[string]string, error) {
+	rows, err := scanFoldersPage(tx.ScanChildren, nil)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	for _, f := range valid(rows).Folders {
+		names[f.ID] = f.Name
+	}
+	return names, nil
+}
+
 // List returns the owner's folders in order, without the malformed ones.
 func (s *Store) List(ctx context.Context, call apix.Call) (folders.Listing, error) {
 	var listed []rules.Listed

@@ -2,6 +2,7 @@ package docstore
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"cloud.google.com/go/firestore"
@@ -9,6 +10,37 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// ExistingChildren returns the named documents that exist in a single
+// owner's child collection. Unlike point reads, a sparse page pays for
+// matches (at least one read per query), not every missing ID.
+func (t *Tx) ExistingChildren(parent Ref, collection string, refs []Ref) (map[Ref]map[string]any, error) {
+	if !validSegment(collection) || len(refs) == 0 || len(refs) > maxPageRows {
+		return nil, ErrPath
+	}
+	prefix := parent.path + "/" + collection + "/"
+	found := make(map[Ref]map[string]any)
+	for batch := range slices.Chunk(refs, 30) { // Firestore's IN disjunction limit.
+		values := make([]*firestore.DocumentRef, 0, len(batch))
+		for _, ref := range batch {
+			if id, ok := strings.CutPrefix(ref.path, prefix); !ok || !validSegment(id) {
+				return nil, ErrPath
+			}
+			values = append(values, t.store.client.Doc(ref.path))
+		}
+		rows, err := t.ScanChildren(parent, GroupScan{
+			Collection: collection, FullDocument: true, Limit: len(batch),
+			Filters: []Filter{{Field: firestore.DocumentID, Operator: "in", Value: values}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			found[Ref{path: row.Path}] = row.Fields
+		}
+	}
+	return found, nil
+}
 
 // ScanChildren reads one bounded page from a direct child collection
 // of users/{uid} or one of its descendant documents. The parent must belong to

@@ -25,6 +25,7 @@ import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/on_device/on_device_provenance_section.dart';
@@ -50,7 +51,7 @@ import 'package:omi/providers/transcription_pending_conversations.dart';
 /// rows the server left untitled), a recording date/time when neither exists, start and length
 /// ("6:02 AM · 14m") for an unfinished one, and "Discarded · 12s" for a discarded one (its words go
 /// in [conversationSnippet]).
-String conversationRowTitle(BuildContext context, ServerConversation conversation) {
+String conversationRowTitle(BuildContext context, ServerConversation conversation, {bool paused = false}) {
   final l10n = context.l10n;
   if (conversation.isTranscriptionAllowanceHeld &&
       (conversation.structured.title.trim().isEmpty || TranscriptionPendingConversations.replacesTitle(conversation))) {
@@ -73,7 +74,7 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
     return l10n.discardedConversationTitle(OmiDuration.compact(seconds, l10n));
   }
   final title = conversation.structured.title.decodeString;
-  if (awaitsLiveTitle(conversation, title: title)) return l10n.listening;
+  if (awaitsLiveTitle(conversation, title: title)) return paused ? l10n.conversationTab : l10n.listening;
   // A recording still transcribing or being written up, with no name yet, is titled by when it started
   // and how long it is; its status line says the step. The server's "Transcribing…" stand-in is no name.
   final step = homeTileState(conversation);
@@ -614,6 +615,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
   }
 
   Widget _buildMobileLayout(BuildContext context) {
+    final paused = homeTileState(widget.conversation) == ConversationTileState.live &&
+        LiveConversationPauseButton.pausedFor(context, widget.conversation);
     final discarded = widget.conversation.discarded && !widget.conversation.isFoldedNoise;
     final discardedSnippet =
         discarded || widget.conversation.processingDeferred ? conversationSnippet(widget.conversation) : '';
@@ -634,14 +637,14 @@ class _ConversationListItemState extends State<ConversationListItem> {
               child: Row(
                 crossAxisAlignment: compact ? CrossAxisAlignment.center : CrossAxisAlignment.start,
                 children: [
-                  if (!discarded) ConversationStateTile(conversation: widget.conversation),
+                  if (!discarded) ConversationStateTile(conversation: widget.conversation, paused: paused),
                   if (!discarded) const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          conversationRowTitle(context, widget.conversation),
+                          conversationRowTitle(context, widget.conversation, paused: paused),
                           style: Theme.of(context).textTheme.titleMedium,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -658,7 +661,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                         const SizedBox(height: 3),
                         // A failed summary is not a problem on the row (David, 2026-12-06): it reads like any
                         // finished conversation, and Try Again is in Activity log, which lights the gear's dot.
-                        _buildMetaOrStatus(context),
+                        _buildMetaOrStatus(context, paused: paused),
                         if (widget.conversation.processingDeferred &&
                             widget.conversation.homeStep != 'failed' &&
                             !widget.conversation.isTranscriptionAllowanceHeld)
@@ -733,7 +736,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   /// A v3 row that is not done shows one quiet line where its time goes: "Listening · 11m",
   /// "Transcribing…" or "Writing summary…". It cross-fades in place as the conversation moves on.
-  Widget _buildMetaOrStatus(BuildContext context) {
+  Widget _buildMetaOrStatus(BuildContext context, {required bool paused}) {
     final state = homeTileState(widget.conversation);
     final l10n = context.l10n;
     // One subtitle style for every Home row and state, so a row never changes size as it moves on.
@@ -745,6 +748,9 @@ class _ConversationListItemState extends State<ConversationListItem> {
       ConversationTileState.live => Builder(
           key: const ValueKey('conversation_row_status_live'),
           builder: (context) {
+            if (paused) {
+              return Text(l10n.paused, key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+            }
             Widget line(BuildContext context, String duration) {
               final conversation = widget.conversation;
               if (widget.fromHomeLiveSlot && !conversation.isLocked) {

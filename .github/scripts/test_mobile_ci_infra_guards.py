@@ -84,7 +84,7 @@ GRADLE_WRAPPER_INSTALL_RUN = "python3 .github/scripts/install_gradle_wrapper_dis
 # call, or Flutter's build, which shells out to `./gradlew` itself.
 GRADLE_WRAPPER_INVOCATION_RE = re.compile(r"\./gradlew|flutter build apk")
 IOS_COLD_PATH_TIMEOUT_MINUTES = 50
-ANALYZE_AND_TEST_TIMEOUT_MINUTES = 50
+ANALYZE_AND_TEST_TIMEOUT_MINUTES = 65
 
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
     r'ndkVersion\s+System\.getenv\(\)\["NDK_VERSION"\]\s*\?:\s*"([0-9][0-9.]*)"'
@@ -527,18 +527,19 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         )
 
     def test_analyze_and_test_timeout_covers_the_measured_ceiling(self) -> None:
-        timeout = self.jobs["analyze-and-test"]["timeout-minutes"]
-        self.assertEqual(
-            ANALYZE_AND_TEST_TIMEOUT_MINUTES,
-            timeout,
-            "Dart Analyze & Tests' ceiling must stay above the measured path "
-            "(32:48-39:26 whole job on 2026-12-02 runs 46847539169, 46850536550, "
-            "46883833443 and 46948021123 attempt 2; the 40-minute cap cancelled "
-            "four attempts at 40:11-40:30 after the suite had already printed "
-            "'All tests passed'), or a healthy suite is reported as failed by "
-            "Mobile Release Eligibility until a rerun comes in under the cap; "
-            "re-measure before changing",
-        )
+        for job in ("analyze-and-test", "analyze-and-test-merge-group"):
+            timeout = self.jobs[job]["timeout-minutes"]
+            self.assertEqual(
+                ANALYZE_AND_TEST_TIMEOUT_MINUTES,
+                timeout,
+                "Dart Analyze & Tests' ceiling must stay above the measured path "
+                "(34:39-49:39 whole job on 2026-12-19 main runs 50502156136, "
+                "50494013606, 50506687855, 50494780449 and 50507302246; the "
+                "50-minute cap cancelled PR #29292 attempt 1 at 50:14 with 14666 "
+                "of 14679 tests run and none hung), or a healthy suite is reported "
+                "as failed by Mobile Release Eligibility until a rerun comes in "
+                "under the cap; re-measure before changing",
+            )
 
     def test_posthog_android_sdk_is_forced_below_4(self) -> None:
         root_gradle = ROOT_BUILD_GRADLE_PATH.read_text(encoding="utf-8")

@@ -1,0 +1,4 @@
+{
+  "change": "Fixed an Android crash when Bluetooth commands overlap or time out.",
+  "platforms": ["android"]
+}
