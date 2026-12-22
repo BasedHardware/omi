@@ -1094,7 +1094,7 @@ class CaptureController extends ChangeNotifier
   /// writer cuts on the next packet; the timer resets immediately for feedback.
   void startNewOfflineRecording() {
     _systemSurfaceConversationRevision++;
-    _endOrdinal++; // The cut ends the recording a waiting End was for.
+    _overtakeWaitingFinish();
     _preferences.batchCutRequested = true;
     _offlineSessionStartSeconds = _nowSeconds;
     _offlineMuteStartedAt = isPaused ? _nowSeconds : null;
@@ -1107,7 +1107,7 @@ class CaptureController extends ChangeNotifier
     SyncHealthWatchdog.instance.recordSyncActivity(source: 'batch_recording_finalized');
     if (_offlineSessionStartSeconds == 0) return;
     _systemSurfaceConversationRevision++;
-    _endOrdinal++;
+    _overtakeWaitingFinish();
     _offlineSessionStartSeconds = _nowSeconds;
     _offlineMuteStartedAt = isPaused ? _nowSeconds : null;
     notifyListeners();
@@ -1421,6 +1421,13 @@ class CaptureController extends ChangeNotifier
   /// The conversation a Finish was still waiting to close when the app last stopped.
   String? _finishFromLastRun;
 
+  /// An offline cut ends the recording a waiting Finish was for, now and after a restart.
+  void _overtakeWaitingFinish() {
+    _endOrdinal++;
+    _finishFromLastRun = null;
+    unawaited(_preferences.saveString(_pendingFinishKey, ''));
+  }
+
   /// Carries that Finish out once the server shows its conversation still open; anything else
   /// (closed since, or a newer one) means there is nothing left to do.
   void _resumePendingFinish(ServerConversation? open) {
@@ -1429,7 +1436,7 @@ class CaptureController extends ChangeNotifier
     _finishFromLastRun = null;
     unawaited(_preferences.saveString(_pendingFinishKey, ''));
     if (open?.id != target) return;
-    unawaited(forceProcessingCurrentConversation(manualFinish: true)
+    unawaited(forceProcessingCurrentConversation(manualFinish: true, liveConversationId: target)
         .catchError((Object e, StackTrace s) => _reportDetachedCaptureError('capture_resume_finish', e, s)));
   }
 
@@ -4298,7 +4305,7 @@ class CaptureController extends ChangeNotifier
     // End or offline cut took over, or that conversation is already closed or replaced.
     final ordinal = ++_endOrdinal;
     final closedAtTap = _closedServerRecordings.toSet();
-    var target = _conversation?.id ?? verifiedLiveServerRecordingId;
+    var target = liveConversationId ?? _conversation?.id ?? verifiedLiveServerRecordingId;
     if (target != null && closedAtTap.contains(target)) target = null;
     // Saved until the request settles, so an app restart does not lose it.
     _finishFromLastRun = null;
@@ -4315,7 +4322,7 @@ class CaptureController extends ChangeNotifier
       final open = _conversation?.id;
       final replaced = target == null
           ? _closedServerRecordings.any((id) => !closedAtTap.contains(id))
-          : hasClosedServerRecording(target) || (open != null && open != target);
+          : hasClosedServerRecording(target) || (liveConversationId == null && open != null && open != target);
       if (replaced) forget();
       return replaced;
     }

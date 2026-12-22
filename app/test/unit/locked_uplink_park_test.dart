@@ -964,12 +964,12 @@ void main() {
         ServerConversation(id: id, createdAt: world.clock.now(), structured: Structured('t', 'o'));
 
     /// Parks, then taps Finish while the parked tail's upload is still running.
-    Future<(Future<void>, Completer<void>)> finishDuringTailUpload() async {
+    Future<(Future<void>, Completer<void>)> finishDuringTailUpload({String? named}) async {
       await lockAndPark();
       world.controller.applyInProgressConversation(open('open'));
       final upload = Completer<void>();
       world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
-      final finish = world.controller.forceProcessingCurrentConversation(manualFinish: true);
+      final finish = world.controller.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: named);
       await pumpEventQueue();
       expect(world.processCalls, 0, reason: 'the End waits for the tail');
       return (finish, upload);
@@ -999,6 +999,27 @@ void main() {
       world.controller.applyInProgressConversation(open('newer'));
       upload.complete();
       await finish;
+      await world.settle();
+      expect(world.processCalls, 0);
+    });
+
+    test('a waiting Finish follows the conversation it names, not the snapshot', () async {
+      final (finish, upload) = await finishDuringTailUpload(named: 'window');
+      world.controller.onMessageEventReceived(ConversationProcessingStartedEvent(memory: open('window')));
+      await world.settle();
+      upload.complete();
+      await finish;
+      await world.settle();
+      expect(world.processCalls, 0);
+    });
+
+    test('a Finish overtaken by an offline cut is not replayed after a restart', () async {
+      await finishDuringTailUpload();
+      world.controller.startNewOfflineRecording();
+      world.killProcess();
+      await world.reconstructProcess();
+      world.controller.applyInProgressConversation(open('open'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
       await world.settle();
       expect(world.processCalls, 0);
     });
