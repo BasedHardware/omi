@@ -74,7 +74,7 @@ from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
 from utils.sync import capture_end
 from database import capture_end as capture_end_db
-from database import pipeline_ledger
+from database import pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -1907,7 +1907,7 @@ def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: 
     except BatchPrivacyBlocked as error:
         return privacy_blocked_response(error)
     except Exception as error:
-        if not is_transaction_retry_failure(error):
+        if not isinstance(error, record_wal_handoff.HandoffConflict) and not is_transaction_retry_failure(error):
             raise
         raise sync_finalization_retrying() from error
     if durable is not None:

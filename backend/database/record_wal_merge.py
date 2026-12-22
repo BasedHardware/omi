@@ -1,6 +1,6 @@
 """Persist and flatten the bounded lineage of already-settled native WALs."""
 
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, ORIGINAL_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 
 MAX_RETAINED_DONORS = 16
 
@@ -24,6 +24,8 @@ def plan_retention(sources):
     plans = {}
     original_ids = set()
     for cid, row in sources.items():
+        if row.get(ORIGINAL_FIELD):
+            raise RetainedMergeDeferred('separate original has no transferable lineage')
         inherited = _lineage(row.get(RETAINED_DONORS_FIELD, []))
         if not inherited and row.get(SETTLED_FIELD) is not True:
             continue
