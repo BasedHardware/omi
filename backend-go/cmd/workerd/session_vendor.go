@@ -246,10 +246,8 @@ func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held s
 		}
 		return err
 	}
-	// Match the phone retention threshold in batch_pipeline_projection. Speech
-	// nobody could transcribe keeps its audio.
-	noText := speechSeconds >= 2
-	if _, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: noText}); err != nil || noText {
+	// Match the phone retention threshold in batch_pipeline_projection.
+	if _, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: speechSeconds >= 2}); err != nil {
 		return err
 	}
 	return s.objects.Delete(ctx, a, c.Key, c.Object)
