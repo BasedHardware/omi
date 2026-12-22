@@ -1,5 +1,18 @@
 import Foundation
 
+final class ReconnectCaptureBox {
+    private let lock = NSLock()
+    private var stored: Int64?
+    var value: Int64? {
+        lock.lock(); defer { lock.unlock() }
+        return stored
+    }
+    func set(_ value: Int64?) {
+        lock.lock(); defer { lock.unlock() }
+        stored = value
+    }
+}
+
 @main
 struct DeviceHealthStoreTest {
     static func main() {
@@ -58,6 +71,45 @@ struct DeviceHealthStoreTest {
         restarted.end("device", at: 17000)
         precondition(defaults.object(forKey: "ble_session_device") == nil)
         precondition(defaults.object(forKey: "ble_audio_outage_device") == nil)
-        print("Device health store: 19 assertions passed")
+
+        let concurrentSuite = "device-health-order-tests-\(UUID().uuidString)"
+        let concurrentDefaults = UserDefaults(suiteName: concurrentSuite)!
+        defer { concurrentDefaults.removePersistentDomain(forName: concurrentSuite) }
+        let concurrentStore = OmiDeviceHealthStore(defaults: concurrentDefaults)
+        concurrentStore.setPolicy(enabled: true, epoch: 12, retire: true)
+        concurrentStore.recordDisconnect("raced", at: 22000)
+        let captured = ReconnectCaptureBox()
+        let submittedDidConnect = DispatchSemaphore(value: 0)
+        let submitters = DispatchGroup()
+        submitters.enter()
+        DispatchQueue.global().async {
+            concurrentStore.diagnosticsQueue.async {
+                if concurrentStore.enabled {
+                    captured.set(concurrentStore.reconnectEvent("raced"))
+                    concurrentStore.recordConnected("raced")
+                }
+            }
+            submittedDidConnect.signal()
+            submitters.leave()
+        }
+        submitters.enter()
+        DispatchQueue.global().async {
+            submittedDidConnect.wait()
+            concurrentStore.diagnosticsQueue.async {
+                concurrentStore.setPolicy(enabled: false, epoch: 13, retire: true)
+            }
+            // A callback queued after retirement must not restore cleared data.
+            concurrentStore.diagnosticsQueue.async {
+                if concurrentStore.enabled { concurrentStore.recordConnected("raced") }
+            }
+            submitters.leave()
+        }
+        submitters.wait()
+        concurrentStore.withSerializedDiagnostics {}
+        precondition(captured.value == 22000)
+        precondition(!concurrentStore.enabled && concurrentStore.epoch == 13)
+        precondition(concurrentDefaults.object(forKey: "ble_ever_connected_raced") == nil)
+        precondition(concurrentDefaults.object(forKey: "ble_reconnect_event_raced") == nil)
+        print("Device health store: 23 assertions passed")
     }
 }

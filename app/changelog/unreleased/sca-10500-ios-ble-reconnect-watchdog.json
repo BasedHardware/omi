@@ -1,0 +1,4 @@
+{
+  "change": "Fixed an iOS crash that could occur while a Bluetooth device repeatedly reconnects in the background.",
+  "platforms": ["ios"]
+}
