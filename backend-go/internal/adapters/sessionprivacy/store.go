@@ -33,7 +33,11 @@ var publicationSchema string
 var publicationParkedSchema string
 
 // Store maintains session privacy projections and purge requests in Postgres.
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool *pgxpool.Pool
+	// DiscardProvisional retires a device witness or an unacknowledged named placeholder.
+	DiscardProvisional func(ctx context.Context, uid, id string, device bool) error
+}
 
 // New constructs a privacy store using the supplied pool.
 func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
