@@ -35,6 +35,7 @@ static int z_pm_fail;
 static int z_init_fail_remaining; /* CTRL_INIT failures before the card answers; <0 forever */
 static int z_init_calls;
 static bool z_rtc_valid;
+static bool z_clock_confirmed; /* a phone set the clock since this boot */
 static uint32_t z_utc;
 static bool z_ever_synced_time;
 
@@ -221,6 +222,10 @@ uint32_t get_utc_time(void)
 {
     return z_utc;
 }
+uint32_t rtc_confirmed_utc_at(int64_t uptime_ms)
+{
+    return z_clock_confirmed ? (uint32_t) ((int64_t) z_utc + (uptime_ms - z_stub_now_ms) / 1000) : 0;
+}
 bool app_settings_get_ever_synced_time(void)
 {
     return z_ever_synced_time;
@@ -253,6 +258,7 @@ static void disk_reset(void)
     z_rand_fail = 0;
     z_pm_fail = 0;
     z_rtc_valid = false;
+    z_clock_confirmed = false;
     z_utc = 0;
     z_ever_synced_time = true;
     z_ops_count = 0;
@@ -266,6 +272,7 @@ static void ram_reset(void)
     pending_commit_valid = false;
     current_batch_loaded = false;
     current_batch_packets = 0;
+    first_undated_seq = UINT64_MAX;
     current_batch_dirty = false;
     batch_sole_copy_pending = false;
     cached_read_batch_valid = false;
@@ -901,21 +908,49 @@ static void test_ring_full_overwrite(void)
     printf("ring_full ok\n");
 }
 
-static void test_rtc_flag(void)
+static uint32_t read_timestamp(uint64_t seq)
+{
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(seq, buf, sizeof(buf), &bytes, &packets) == 0 && packets == 1);
+    return sys_get_be32(buf);
+}
+
+/* After a reboot the clock is restored from the last phone sync, so it is early by
+ * however long the pendant was off. Nothing may carry it as the capture time. */
+static void test_restored_clock_is_not_recorded_as_time(void)
 {
     disk_reset();
     ram_reset();
     CHECK(sd_mount() == 0);
+    z_rtc_valid = true;
+    z_utc = 1750000000U;
     z_stub_now_ms = 65000;
     push_records(1, 0x55, 0, 0);
     CHECK(flush_current_batch(false) == 0);
-    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
-    uint32_t bytes = 0, packets = 0;
-    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0);
-    uint32_t ts = sys_get_be32(buf);
-    CHECK((ts & OMI_TS_FLAG_UPTIME) != 0);
-    CHECK((ts & OMI_TS_VALUE_MASK) == 65);
-    printf("rtc_flag ok\n");
+    CHECK(read_timestamp(0) == 0U); /* unknown until a phone sets the clock */
+
+    z_clock_confirmed = true;
+    z_utc = 1750100000U;
+    z_stub_now_ms = 165000;
+    CHECK(read_timestamp(0) == 1750099900U); /* dated from the sync, 100 s earlier */
+    push_records(1, 0x56, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(read_timestamp(1) == 1750100000U);
+
+    /* Another boot cannot date what an earlier one never dated. */
+    ram_reset();
+    z_clock_confirmed = false;
+    z_stub_now_ms = 3000;
+    CHECK(sd_mount() == 0);
+    push_records(1, 0x57, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    z_clock_confirmed = true;
+    z_utc = 1750200000U;
+    z_stub_now_ms = 13000;
+    CHECK(read_timestamp(2) == 1750199990U);
+    CHECK(read_timestamp(0) == (OMI_TS_FLAG_UPTIME | 65U));
+    printf("restored_clock ok\n");
 }
 
 static void test_advance_rules(void)
@@ -1250,6 +1285,7 @@ static void test_factory_fresh_gate_before_time_sync(void)
 
     /* First valid Time Sync allows UTC ring writes. */
     z_ever_synced_time = true;
+    z_clock_confirmed = true;
     z_utc = 1750000000U;
     push_records(1, 0x33, 0, 0);
     CHECK(current_batch_packets == 1);
@@ -1264,6 +1300,7 @@ static void test_factory_fresh_gate_before_time_sync(void)
     /* Post-pairing dead-battery cold reboot (!rtc_valid, ever_synced_time=true)
      * preserves offline uptime-stamped recording. */
     z_rtc_valid = false;
+    z_clock_confirmed = false;
     z_utc = 0;
     z_stub_now_ms = 65000;
     push_records(1, 0x44, 0, 0);
@@ -1272,9 +1309,7 @@ static void test_factory_fresh_gate_before_time_sync(void)
     bytes = packets = 0;
     CHECK(read_packets_internal(1, buf, sizeof(buf), &bytes, &packets) == 0);
     CHECK(packets == 1);
-    uint32_t ts = sys_get_be32(buf);
-    CHECK((ts & OMI_TS_FLAG_UPTIME) != 0);
-    CHECK((ts & OMI_TS_VALUE_MASK) == 65U);
+    CHECK(sys_get_be32(buf) == 0U); /* recorded this boot, clock not set yet: unknown */
     printf("factory_fresh_gate ok\n");
 }
 
@@ -1302,7 +1337,7 @@ int main(void)
     test_full_dirty_batch_retained();
     test_poweroff_drain_retention();
     test_ring_full_overwrite();
-    test_rtc_flag();
+    test_restored_clock_is_not_recorded_as_time();
     test_advance_rules();
     test_timed_flush_policy();
     test_live_record_after_link_loss_keeps_one_second_bound();
