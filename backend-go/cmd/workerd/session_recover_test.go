@@ -9,6 +9,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -16,17 +17,29 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// failAsOldWorker leaves the row a worker without resends wrote for a failed vendor send.
+// failAsOldWorker leaves what a worker without retries wrote for a failed vendor
+// send or a lost GPU worker, and for the paid call it counted against the owner.
 func (f *handoverFixture) failAsOldWorker(route session.Route) {
 	f.t.Helper()
-	f.admitVendor(route)
-	f.loseVendor(route)
+	if route == session.GPU {
+		f.admit()
+		f.claimGPU(nil)
+	} else {
+		f.admitVendor(route)
+		f.loseVendor(route)
+	}
+	f.failLeasedAsOldWorker()
+}
+
+func (f *handoverFixture) failLeasedAsOldWorker() {
+	f.t.Helper()
 	f.exec("UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=now(),paid=true WHERE state='reserved'")
+	f.exec("INSERT INTO owner_usage(uid,paid_calls) VALUES ('owner',1) ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+1")
 }
 
 func (f *handoverFixture) reopen(limit int) {
 	f.t.Helper()
-	if err := f.gpu.store.ReopenFailedVendor(f.t.Context(), limit); err != nil {
+	if err := f.gpu.store.ReopenInterrupted(f.t.Context(), sessionstore.DefaultMaxAttempts, limit); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -47,28 +60,88 @@ func TestVendorRecoverySendsOnceMore(t *testing.T) {
 	}
 }
 
-func TestVendorRecoveryRespectsEveryFence(t *testing.T) {
-	for name, fence := range map[string]string{
-		"deleted":            "UPDATE sessions SET deleted_at=now()",
-		"queued deletion":    "INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions",
-		"privacy changed":    "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('owner',now(),1,'',false,false)",
-		"handed back":        "INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',1)",
-		"allowance hold":     "UPDATE queue_tenants SET entitlement_check_at=now()+interval '1 hour'",
-		"audio expiring":     "UPDATE session_chunks SET received_at=now()-interval '7 days'",
-		"audio removed":      "UPDATE session_chunks SET object_uri=NULL,object_generation=NULL",
-		"never sent":         "UPDATE session_chunks SET authorized_at=NULL",
-		"journal":            `UPDATE session_chunks SET metadata=metadata||'{"journal_content":"x"}'`,
-		"recording":          "UPDATE session_chunks SET kind='native_record'",
-		"already sent twice": `UPDATE session_chunks SET metadata=metadata||'{"vendor_resend":"refused"}'`,
-	} {
+func TestGPURecoveryKeepsTheAttemptLimit(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.failAsOldWorker(session.GPU)
+	for range 2 {
+		f.reopen(1)
+		f.want(session.Pending, session.GPU)
+		f.exec("UPDATE session_chunks SET ready_at=now()")
+		f.claimGPU(nil)
+		f.failLeasedAsOldWorker()
+	}
+	f.gpu.store.SecondTranscriber = false
+	f.reopen(1)
+	f.want(session.Failed, session.GPU)
+	f.gpu.store.SecondTranscriber = true
+	f.reopen(1)
+	f.want(session.Pending, session.Modulate)
+	f.vendor(session.Modulate, &countingVendor{words: heardWords()})
+	f.want(session.Complete, session.Modulate)
+}
+
+// The old worker counted a send that may have been billed, but not a refusal.
+func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
+	for name, counted := range map[string]bool{"already counted": true, "not counted": false} {
 		t.Run(name, func(t *testing.T) {
 			f := newHandoverFixture(t)
 			f.failAsOldWorker(session.Modulate)
-			f.exec(fence)
-			f.reopen(10)
-			f.want(session.Failed, session.Modulate)
+			if !counted {
+				f.exec("UPDATE session_chunks SET paid=false")
+				f.exec("UPDATE owner_usage SET paid_calls=0")
+			}
+			f.reopen(1)
+			f.vendor(session.Soniox, &countingVendor{words: heardWords()})
+			f.want(session.Complete, session.Soniox)
+			f.wantPaidCalls(1)
+			var seconds float64
+			if err := f.pool.QueryRow(t.Context(), "SELECT speech_seconds FROM owner_usage").Scan(&seconds); err != nil || seconds <= 0 {
+				t.Fatalf("speech seconds = %v, %v", seconds, err)
+			}
 		})
 	}
+}
+
+func TestRecoveryRespectsEveryFence(t *testing.T) {
+	for name, fence := range map[string]string{
+		"deleted":                    "UPDATE sessions SET deleted_at=now()",
+		"queued deletion":            "INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions",
+		"privacy changed":            "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('owner',now(),1,'',false,false)",
+		"handed back":                "INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',1)",
+		"allowance hold":             "UPDATE queue_tenants SET entitlement_check_at=now()+interval '1 hour'",
+		"audio expiring":             "UPDATE session_chunks SET received_at=now()-interval '7 days'",
+		"audio removed":              "UPDATE session_chunks SET object_uri=NULL,object_generation=NULL",
+		"never sent":                 "UPDATE session_chunks SET authorized_at=NULL",
+		"journal":                    `UPDATE session_chunks SET metadata=metadata||'{"journal_content":"x"}'`,
+		"recording":                  "UPDATE session_chunks SET kind='native_record'",
+		"failed by a current worker": `UPDATE session_chunks SET metadata=metadata||'{"failure_reason":"lease_expired"}'`,
+	} {
+		for _, route := range []session.Route{session.Modulate, session.GPU} {
+			t.Run(name+"/"+string(route), func(t *testing.T) {
+				f := newHandoverFixture(t)
+				f.failAsOldWorker(route)
+				f.exec(fence)
+				f.reopen(10)
+				f.want(session.Failed, route)
+			})
+		}
+	}
+	t.Run("already sent twice", func(t *testing.T) {
+		f := newHandoverFixture(t)
+		f.failAsOldWorker(session.Modulate)
+		f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_resend":"refused"}'`)
+		f.reopen(10)
+		f.want(session.Failed, session.Modulate)
+	})
+	t.Run("reported by the GPU", func(t *testing.T) {
+		f := newHandoverFixture(t)
+		f.gpu.store.SecondTranscriber = false
+		f.admit()
+		f.failGPU(nil)
+		f.gpu.store.SecondTranscriber = true
+		f.reopen(10)
+		f.want(session.Failed, session.GPU)
+	})
 	t.Run("refused", func(t *testing.T) {
 		f := newHandoverFixture(t)
 		f.failAsOldWorker(session.Modulate)

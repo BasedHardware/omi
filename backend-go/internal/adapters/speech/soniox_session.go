@@ -175,6 +175,17 @@ func isRateLimited(err error) bool {
 	return errors.As(err, &rl)
 }
 
+// lostReplyError is a 5xx or a dropped connection. A poll may ask again: the
+// job it reads is already paid for.
+type lostReplyError struct{ error }
+
+func (e lostReplyError) Unwrap() error { return e.error }
+
+func pollAgain(err error) bool {
+	var lost lostReplyError
+	return isRateLimited(err) || errors.As(err, &lost)
+}
+
 func (s *ReservedSoniox) createTranscription(call context.Context, payload []byte, dst *sonioxState) error {
 	delay := time.Second
 	for {
@@ -204,7 +215,7 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 			delay = min(2*delay, 2*time.Second)
 		}
 		if err := s.call(call, http.MethodGet, path, "", nil, &transcription); err != nil {
-			if isRateLimited(err) {
+			if pollAgain(err) {
 				continue
 			}
 			return Transcript{}, err
@@ -216,7 +227,7 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 		if err == nil {
 			return sonioxTranscript(result, language)
 		}
-		if !isRateLimited(err) {
+		if !pollAgain(err) {
 			return Transcript{}, err
 		}
 		select {
@@ -226,6 +237,14 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 			delay = min(2*delay, 2*time.Second)
 		}
 	}
+}
+
+// lostReply reports the caller's own deadline or cancellation as itself.
+func lostReply(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return lostReplyError{unresolvedSend(ctx)}
 }
 
 func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType string, body io.Reader, dst any) error {
@@ -239,13 +258,16 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return unresolvedSend(ctx)
+		return lostReply(ctx)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests && s.observe429 != nil {
 		s.observe429()
 	}
 	raw, oversized, readErr := readReply(resp)
-	if oversized || readErr != nil {
+	if readErr != nil {
+		return lostReply(ctx)
+	}
+	if oversized {
 		return unresolvedSend(ctx)
 	}
 	if method == http.MethodDelete && resp.StatusCode == http.StatusNotFound {
@@ -256,6 +278,9 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 		err := failure(cause)
 		if cause == CauseProviderRateLimit {
 			err = rateLimitedError{err}
+		}
+		if resp.StatusCode >= http.StatusInternalServerError {
+			err = lostReplyError{err}
 		}
 		if path == "/transcriptions" && method == http.MethodPost &&
 			(resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests) {

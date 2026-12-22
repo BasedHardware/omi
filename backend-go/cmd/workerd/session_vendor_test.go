@@ -109,8 +109,8 @@ func TestVendorSettlementRacesExpiry(t *testing.T) {
 				}
 				var calls int
 				var seconds float64
-				err = pool.QueryRow(ctx, "SELECT paid_calls,speech_seconds FROM owner_usage WHERE uid='owner'").Scan(&calls, &seconds)
-				if err != nil || calls != 1 || seconds != row.SpeechSeconds || won != (seconds == 1) {
+				err = pool.QueryRow(ctx, "SELECT COALESCE(sum(paid_calls),0),COALESCE(sum(speech_seconds),0) FROM owner_usage WHERE uid='owner'").Scan(&calls, &seconds)
+				if err != nil || won != (calls == 1) || seconds != row.SpeechSeconds || won != (seconds == 1) {
 					t.Fatalf("usage %d %v: %v", calls, seconds, err)
 				}
 				return nil

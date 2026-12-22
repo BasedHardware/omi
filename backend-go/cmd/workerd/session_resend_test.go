@@ -138,22 +138,21 @@ func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
 	for first, second := range other {
 		for reason, tc := range map[string]struct {
 			vendor sessionVendor
-			paid   int
 		}{
 			// A real client with an unusable input refuses before any send.
-			"refused":    {&speech.Modulate{}, 0},
-			"unresolved": {refusingVendor{}, 1},
-			"no_words":   {&countingVendor{}, 1},
+			"refused":    {&speech.Modulate{}},
+			"unresolved": {refusingVendor{}},
+			"no_words":   {&countingVendor{}},
 		} {
 			t.Run(string(first)+"/"+reason+"/recovers", func(t *testing.T) {
 				f := newHandoverFixture(t)
 				f.admitVendor(first)
 				f.fail(first, tc.vendor)
 				f.want(session.Pending, second)
-				f.wantPaidCalls(tc.paid)
+				f.wantPaidCalls(0)
 				f.vendor(second, &countingVendor{words: heardWords()})
 				f.want(session.Complete, second)
-				f.wantPaidCalls(tc.paid + 1)
+				f.wantPaidCalls(1)
 			})
 			t.Run(string(first)+"/"+reason+"/exhausted", func(t *testing.T) {
 				f := newHandoverFixture(t)
@@ -161,7 +160,7 @@ func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
 				f.fail(first, tc.vendor)
 				f.fail(second, tc.vendor)
 				f.wantExhausted(second, reason)
-				f.wantPaidCalls(2 * tc.paid)
+				f.wantPaidCalls(0)
 			})
 		}
 	}
@@ -176,12 +175,11 @@ func TestLostVendorCallsStillSendAtMostTwice(t *testing.T) {
 	f.loseVendor(session.Soniox)
 	f.expire()
 	f.want(session.Pending, session.Modulate)
-	f.wantPaidCalls(1)
 	f.loseVendor(session.Modulate)
 	f.expire()
 	f.expire()
 	f.wantExhausted(session.Modulate, "lease_expired")
-	f.wantPaidCalls(2)
+	f.wantPaidCalls(0)
 	families, err := registry.Gather()
 	if err != nil {
 		t.Fatal(err)
@@ -215,10 +213,10 @@ func TestHandedOverChunkLostOnModulateStillGetsSoniox(t *testing.T) {
 	f.want(session.Pending, session.Soniox)
 	f.fail(session.Soniox, refusingVendor{})
 	f.wantExhausted(session.Soniox, "unresolved")
-	f.wantPaidCalls(2)
+	f.wantPaidCalls(0)
 }
 
-func TestLostGPUWorkerRetriesWithBackoffUntilItsLastAttempt(t *testing.T) {
+func TestLostGPUWorkerRetriesWithBackoffThenGoesToAVendor(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.admit()
 	for attempt, backoff := range []float64{5, 10} {
@@ -232,12 +230,24 @@ func TestLostGPUWorkerRetriesWithBackoffUntilItsLastAttempt(t *testing.T) {
 		}
 		f.exec("UPDATE session_chunks SET ready_at=now()")
 	}
-	// A lost GPU grant bills nothing until the chunk settles.
+	f.claimGPU(nil)
+	f.expire()
+	f.want(session.Pending, session.Modulate)
 	f.wantPaidCalls(0)
+	f.vendor(session.Modulate, &countingVendor{words: heardWords()})
+	f.want(session.Complete, session.Modulate)
+	f.wantPaidCalls(1)
+}
+
+func TestLostGPUWorkerFailsWhenHandoverIsOff(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.gpu.store.SecondTranscriber = false
+	f.admit()
+	f.exec("UPDATE session_chunks SET attempts=2")
 	f.claimGPU(nil)
 	f.expire()
 	f.wantExhausted(session.GPU, "lease_expired")
-	f.wantPaidCalls(1)
+	f.wantPaidCalls(0)
 }
 
 func TestDeletedOrRefusedAudioIsNeverResent(t *testing.T) {

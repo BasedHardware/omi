@@ -43,8 +43,8 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 			}
 		}
 	}
-	for _, route := range []session.Route{session.Modulate, session.Soniox} {
-		interrupted.WithLabelValues(string(route), string(vendorRecovered), "retried")
+	for _, route := range []session.Route{session.GPU, session.Modulate, session.Soniox} {
+		interrupted.WithLabelValues(string(route), string(chunkRecovered), "retried")
 	}
 	held := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "omi_go_batch_failover_held_total",

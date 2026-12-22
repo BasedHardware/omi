@@ -115,7 +115,10 @@ func TestExpireAuthorizedSettlesPaidFailureOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertPaidCalls(t, s, 1)
+	// A failed chunk is never metered.
+	if seconds, calls := ownerUsage(t, s); seconds != 0 || calls != 0 {
+		t.Fatalf("failed chunk metered %v seconds and %d calls", seconds, calls)
+	}
 }
 
 func addComputeChunk(t *testing.T, s *Store, a queue.Admitting, capture float64, route session.Route) session.Chunk {
@@ -128,16 +131,6 @@ func addComputeChunk(t *testing.T, s *Store, a queue.Admitting, capture float64,
 		t.Fatal(err)
 	}
 	return c
-}
-
-func assertPaidCalls(t *testing.T, s *Store, want int) {
-	t.Helper()
-	var calls int
-	var seconds float64
-	err := s.pool.QueryRow(t.Context(), "SELECT paid_calls,speech_seconds FROM owner_usage WHERE uid='owner'").Scan(&calls, &seconds)
-	if err != nil || calls != want || seconds != 0 {
-		t.Fatalf("paid usage = %d calls and %v seconds, %v", calls, seconds, err)
-	}
 }
 
 func TestClaimSkipsLockedSession(t *testing.T) {

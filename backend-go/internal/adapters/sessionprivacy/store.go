@@ -136,8 +136,8 @@ func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) 
 	// and is erased with it. Remember the lease of a paid reservation fenced by
 	// a notice that lacks the policy reason, so a later projection can safely
 	// schedule cleanup.
-	_, err := tx.Exec(ctx, `WITH fenced AS (
-		UPDATE session_chunks SET
+	// The owner is not metered: only a completed chunk counts.
+	_, err := tx.Exec(ctx, `UPDATE session_chunks SET
 			state=CASE WHEN $2 OR authorized_at IS NOT NULL THEN 'failed' ELSE 'pending' END,
 			lease_until=NULL,paid=(authorized_at IS NOT NULL),result=NULL,
 			settled_at=CASE WHEN $2 OR authorized_at IS NOT NULL THEN statement_timestamp() END,
@@ -149,12 +149,7 @@ func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) 
 				GREATEST(statement_timestamp(), LEAST(lease_until,statement_timestamp()+interval '15 minutes')) END,
 			reservation=CASE WHEN authorized_at IS NOT NULL THEN reservation END,
 			reserved_at=CASE WHEN authorized_at IS NOT NULL THEN reserved_at END
-		WHERE uid=$1 AND (state='reserved' OR ($2 AND state='pending'))
-		RETURNING uid,paid,COALESCE(metadata->>'funding'='byok',false) AS byok
-	)
-	-- BYOK chunks keep their paid mark but are not metered against the owner.
-	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM fenced WHERE paid AND NOT byok GROUP BY uid
-	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid, purgeStaging)
+		WHERE uid=$1 AND (state='reserved' OR ($2 AND state='pending'))`, uid, purgeStaging)
 	if err == nil {
 		// A failed chunk is never published. Drop any text it still holds,
 		// including receipts fenced before the column was cleared above.
