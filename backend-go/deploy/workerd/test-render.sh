@@ -100,6 +100,9 @@ if render "${intake[@]}" --set-string intake.nativeRecord=true >/dev/null 2>&1 |
   echo 'intake accepted a nativeRecord/routeMetrics value the binary would not read' >&2; exit 1
 fi
 
+# SCA-10393: chunk recovery stays off until workerd keeps the audio of completed chunks.
+[[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "off"}'* ]] || { echo 'chunk recovery is not pinned off' >&2; exit 1; }
+
 # SCA-10393: the second transcriber is on in the binary; the chart renders only an explicit choice.
 [[ "$intake_render" != *GO_BATCH_GPU_SECOND_TRANSCRIBER* ]] || { echo 'default intake pinned the second transcriber switch' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set-string intake.gpuSecondTranscriber=off)" == *'{name: GO_BATCH_GPU_SECOND_TRANSCRIBER, value: "off"}'* ]] ||
@@ -151,9 +154,16 @@ claims_ok() {
 toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"},{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"6"}]'
 claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
 claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
+spend_cap='[{"name":"GO_BATCH_FAILOVER_DAILY_USD","value":"5"}]'
+claims_ok '[]' "$spend_cap" && claims_ok "$spend_cap" '[]' ||
+  { echo 'claims preflight refused the failover spend cap' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.failoverDailyUsd=0)" == *'{name: GO_BATCH_FAILOVER_DAILY_USD, value: "0"}'* ]] ||
+  { echo 'intake did not render the failover spend cap' >&2; exit 1; }
 off_switch='[{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the second transcriber kill switch' >&2; exit 1; }
+claims_ok '[]' '[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"}]' ||
+  { echo 'claims preflight refused the chunk recovery switch' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||

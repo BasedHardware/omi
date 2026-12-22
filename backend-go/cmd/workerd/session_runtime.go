@@ -40,6 +40,7 @@ type sessionRuntime struct {
 	records *recordPublisher
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord  bool
+	chunkRecovery bool
 	nativeSummary *batchEnrichment
 	// Only the single promotion ticker advances the scan. A restart rechecks from the beginning.
 	outbox            batchfollow.SessionOutbox
@@ -96,7 +97,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	custody := newCustodyCollector(store, clock.System{})
 	custodyFailures := newCustodyFailures()
 	registry.MustRegister(custody, custodyFailures)
-	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
+	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, failoverUSD: s.failoverUSD, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
 	ambientText := prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",
 		Help:    "Unit admission to first committed speech assignment for fresh ambient audio",
@@ -143,7 +144,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
+		nativeRecord: s.nativeRecord, chunkRecovery: s.chunkRecovery, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
 }
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
@@ -294,7 +295,12 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
 	}
-	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.store.ExpireAuthorized) })
+	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.expireCompute) })
+	// SCA-10393: recovers audio that workers before the vendor resend failed for good.
+	// Staged audio lives at most 14 days, so delete this two weeks after they stop.
+	if s.chunkRecovery {
+		group.Go(func() { s.tick(ctx, logger, "chunk_recovery", 20*time.Minute, s.recoverChunks) })
+	}
 	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
 		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
 	}
@@ -309,6 +315,18 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	})
 	s.tick(ctx, logger, "publish", time.Second, s.publish)
 	group.Wait()
+}
+
+// recoverChunks scans every stored chunk, so it runs rarely and reopens a bounded
+// number. At 200 a pass, a few passes cover the known failures.
+func (s *sessionRuntime) recoverChunks(ctx context.Context) error {
+	pass, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	return s.store.ReopenInterrupted(pass, s.gpu.attemptCap(), 200)
+}
+
+func (s *sessionRuntime) expireCompute(ctx context.Context) error {
+	return s.store.ExpireAuthorized(ctx, s.gpu.attemptCap())
 }
 
 func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operation string, interval time.Duration, pass func(context.Context) error) {

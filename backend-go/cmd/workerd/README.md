@@ -94,6 +94,7 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 | GPU leases carry the admission funding | `TestSessionUnitCarriesAdmissionFunding` |
 | BYOK chunks bypass the entitlement hold and owner metering; platform chunks keep both | `TestBYOKChunksBypassEntitlementHoldAndMetering`, `TestBYOKVendorAndExpiredGrantsAreNotMetered` in sessionstore |
 | A six-minute vendor pass has 30 seconds for settlement before expiry, with one paid outcome | `TestVendorSettlementRacesExpiry` |
+| Shutdown stops vendor claims and lets running calls finish and settle within the two `SHUTDOWN_SECONDS` phases. Lease expiry recovers a call that outlasts them. | `TestVendorCallFinishesAndSettlesAfterShutdownStarts`, `TestShutdownClaimsNothingFromAFreedSlot` |
 | Soniox cleanup follows the committed transcript. Expiry and replay settle it once without another send. | `TestVendorReceiptSurvivesRelease` |
 | Each Soniox file and transcription path is durable in `soniox_staging` before cleanup is armed; a pass that never releases is swept every 30 s. | `TestSonioxStagingIsDurableBeforeCleanup`, `TestSonioxSweepRemovesStrandedCopies` in speech |
 | Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
@@ -351,6 +352,16 @@ arrivals. Unset disables the metrics and the extra SQL query. Sum rates of
 `admitted` counts newly committed non-silent chunks, `settled` counts successful
 compute settlements including recovered receipts, and `failed` counts terminal
 compute reports. Expiry and privacy fences can also reduce depth.
+`omi_go_batch_interrupted_chunks_total{route,cause,outcome}` counts vendor sends
+without a transcript and grants whose worker was lost. `outcome="failed"` is a
+chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
+
+`GO_BATCH_FAILOVER_DAILY_USD` (default 20) caps what second vendor sends may cost
+in one UTC day, across every pod. At the cap a chunk waits and asks again each
+hour; it doesn't fail or use an attempt. `0` stops second sends. Staged audio is
+deleted seven days after upload, so a cap that stays reached for days loses it.
+Compare `omi_go_batch_failover_spend_usd` with `omi_go_batch_failover_cap_usd`
+(**max** across pods); `omi_go_batch_failover_held_total` counts the waits.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and

@@ -40,6 +40,9 @@ type Store struct {
 	ObserveCompleted func(outcome string, count int)
 	observeRoute     func(session.Route, string)
 	observeHandover  func(string)
+	// observeInterrupted counts granted chunks that ended without a transcript.
+	observeInterrupted  func(route session.Route, cause VendorFailure, outcome string, count int)
+	observeFailoverHeld func()
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)
