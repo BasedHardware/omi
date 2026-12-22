@@ -3,6 +3,7 @@
 import asyncio
 from copy import deepcopy
 from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
 import json
 import struct
 from types import SimpleNamespace
@@ -282,7 +283,7 @@ def test_fanout_cannot_complete_from_missing_target_or_partial_set():
 GO_HANDLE = 'bp_go_' + 'd' * 64
 
 
-def held_by_go(status='go_session_receipt', **changes):
+def held_by_go(**changes):
     """One sealed individual group whose upload Go holds, with the stored original."""
     from database.batch_pipeline_staging import artifact_id
 
@@ -290,20 +291,22 @@ def held_by_go(status='go_session_receipt', **changes):
     rows.enqueue(s, member('first'), 'key', 10)
     artifact = artifact_id('hold-first', 'gs://synthetic/object#1')
     s.rows['artifacts', artifact] = {'uri': 'gs://synthetic/object', 'segment_id': 'hold-first', 'kind': 'audio'}
-    s.rows['content', 'owner/first'] = {'engine': 'go', 'job_id': GO_HANDLE, 'status': status, **changes}
+    s.rows['content', 'owner/first'] = {'engine': 'go', 'job_id': GO_HANDLE, 'status': 'go_session_receipt', **changes}
     return s, group(s)['id'], artifact
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('status', ['go_session_receipt', 'owner_cancelled'])
-async def test_a_group_go_holds_closes_on_its_receipt_without_python_work(monkeypatch, status):
+async def test_a_group_go_holds_closes_on_its_receipt_without_python_work(monkeypatch):
     monkeypatch.delenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', raising=False)
-    s, group_id, artifact = held_by_go(status)
+    s, group_id, artifact = held_by_go()
     content = deepcopy(s.rows['content', 'owner/first'])
     custody = {key: deepcopy(s.rows[key]) for key in (('artifacts', artifact), ('coalesce_sources', 'hold-first'))}
     artifacts, admit_upload = Mock(), AsyncMock()
+    read_receipt = Mock(wraps=rows._go_receipt)
+    monkeypatch.setattr(rows, '_go_receipt', read_receipt)
 
     assert await upload_coalescing.drain_group(s, artifacts, group_id, admit_upload=admit_upload, now=70)
+    assert read_receipt.call_count == 1  # finish reuses the receipt the drain read
     artifacts.fetch_audio.assert_not_called()
     admit_upload.assert_not_called()
     assert group(s)['state'] == 'done' and 'scan_at' not in group(s)
@@ -314,6 +317,7 @@ async def test_a_group_go_holds_closes_on_its_receipt_without_python_work(monkey
     assert not await upload_coalescing.drain_group(s, artifacts, group_id, admit_upload=admit_upload, now=1000)
 
     intake = s.rows['intakes', 'bp_first']
+    assert intake['expires_at'] == datetime.fromtimestamp(70, timezone.utc) + timedelta(days=45)
     monkeypatch.setattr(upload_coalescing.go_session, 'status', lambda *_: {'job_id': GO_HANDLE, 'status': 'completed'})
     read_status = Mock()
     assert member_status(s, 'owner', intake, read_status) == {'job_id': 'bp_first', 'status': 'completed'}
@@ -367,7 +371,14 @@ def test_a_go_job_that_go_no_longer_has_answers_queued_and_is_counted(monkeypatc
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'content', [{'engine': 'python'}, {'status': 'processing'}, {'job_id': 'bp_first'}, {'job_id': None}]
+    'content',
+    [
+        {'engine': 'python'},
+        {'status': 'processing'},
+        {'status': 'owner_cancelled'},
+        {'job_id': 'bp_first'},
+        {'job_id': None},
+    ],
 )
 async def test_only_a_committed_go_receipt_closes_a_group(monkeypatch, content):
     monkeypatch.delenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', raising=False)

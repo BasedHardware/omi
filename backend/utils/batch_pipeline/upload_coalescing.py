@@ -384,7 +384,7 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
             admitted.extend([target] * len(batch))
         remaining = iter(admitted)
         targets = [target or next(remaining) for target in targets]
-        await run_blocking(db_executor, rows.finish, store, group, targets, clock())
+        await run_blocking(db_executor, rows.finish, store, group, targets, clock(), held_by_go=held_by_go)
         EVENTS.labels(outcome='drained_merged' if group['mode'] == 'merged' else 'drained_individual').inc()
         return True
     finally:

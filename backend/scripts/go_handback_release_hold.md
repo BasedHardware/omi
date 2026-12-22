@@ -58,7 +58,8 @@ the handback has moved on.
 The next individual drain closes the group on Go's receipt and releases the
 owner's quota slot. This needs the change in
 `docs/listen_pusher_pipeline/changes/2026-12-22-go-held-coalescing-group.md` to
-be serving on `backend-integration`. Never close a group by hand.
+be serving on `backend-integration`. If the person cancelled the upload in Go,
+the group stays open. Never close a group by hand.
 
 The held copy of the audio stays stored with no expiry, also for an upload the
 user cancelled. Only an account or conversation purge removes it. Deleting it

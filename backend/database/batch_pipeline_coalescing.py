@@ -13,6 +13,7 @@ from config.go_batch import record_wal_route_enabled
 from database.batch_engine_pin import read_pin
 from database.batch_coalescing_capabilities import extended_ready
 from database.batch_pipeline_coalescing_identity import digest
+from database.sync_content_documents import LEDGER_RETENTION_DAYS
 from database import batch_pipeline_upload_metrics as upload_metrics
 
 
@@ -197,12 +198,15 @@ def release_quota(tx, row):
 
 
 def _go_receipt(tx, member):
-    """The Go handle now stored at this member's content id, or None."""
+    """The Go handle now stored at this member's content id, or None.
+
+    A cancelled Go upload does not count: closing on it would release the group while the copy stays stored.
+    """
     content = tx.get('content', f"{member['owner_id']}/{member['content_id']}")
     handle = content.get('job_id')
     if (
         content.get('engine') == 'go'
-        and content.get('status') in ('go_session_receipt', 'owner_cancelled')
+        and content.get('status') == 'go_session_receipt'
         and isinstance(handle, str)
         and handle.startswith('bp_go_')
     ):
@@ -218,25 +222,34 @@ def go_receipts(store, group):
     return {content_id: handle for content_id, handle in receipts.items() if handle}
 
 
-def _release_go_member(tx, member, group_id, handle):
+def _release_go_member(tx, member, group_id, handle, now):
     """Point the original handle at Go. The stored original and its source row stay exactly as they are.
 
     The source row is what keeps the audio from the orphan reaper, so it must not get an expiry here.
+    Go hands over receipts only once the owner's work there has settled, so this handle expires like a
+    completed one. The ledger receipt is older and expires first.
     """
     intake = tx.get('intakes', member['job_id'])
     if intake.get('coalesce_group') != group_id:
         raise ValueError('coalescing member receipt lost')
-    tx.put('intakes', member['job_id'], {**intake, 'coalesce_target': handle})
+    expires = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS)
+    tx.put('intakes', member['job_id'], {**intake, 'coalesce_target': handle, 'expires_at': expires})
 
 
-def finish(store, group, targets, now):
+def finish(store, group, targets, now, *, held_by_go=None):
+    held_by_go = held_by_go or {}  # The receipts go_receipts() already read; nothing rewrites them.
+
     def commit(tx):
         guard(tx, group, now)
         row = tx.get('coalesce_groups', group['id'])
         # Targets must be real committed intakes; never fan out an HTTP guess.
         for member, target in zip(row['members'], targets):
-            if row['mode'] == 'individual' and target == _go_receipt(tx, member):
-                _release_go_member(tx, member, row['id'], target)
+            if (
+                row['mode'] == 'individual'
+                and target.startswith('bp_go_')
+                and target == (held_by_go.get(member['content_id']) or _go_receipt(tx, member))
+            ):
+                _release_go_member(tx, member, row['id'], target, now)
                 continue
             intake = tx.get('intakes', target)
             if not intake or not intake.get('segment_ids') or intake['owner_id'] != row['owner_id']:

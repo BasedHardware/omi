@@ -74,10 +74,15 @@ async def test_the_upload_is_transcribed_once_whether_or_not_go_has_it(runtime, 
 
     row = client.collection('users').document(uid).collection(tool.LEDGER).document(CONTENT)
     if go_state != 'absent':
-        # The pass that finishes the handback also closes the group, for a cancelled upload too.
-        assert await drain() and not await drain()
+        # The pass that finishes the handback also closes the group, but not for a cancelled upload.
+        if go_state == 'cancelled':
+            with pytest.raises(ValueError, match='target intake missing'):
+                await drain()
+        else:
+            assert await drain() and not await drain()
         group = client.collection(store.namespace + '_coalesce_groups').document(group_id).get().to_dict()
-        assert group['state'] == 'done' and group['quota_released']
+        closed = go_state != 'cancelled'
+        assert (group['state'] == 'done', bool(group.get('quota_released'))) == (closed, closed)
         saved = row.get().to_dict()
         assert (saved['engine'], saved['job_id']) == ('go', HANDLE)
         assert saved['status'] == ('owner_cancelled' if go_state == 'cancelled' else 'go_session_receipt')
