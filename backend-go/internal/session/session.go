@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"time"
 )
@@ -28,6 +27,10 @@ func Key(uid string, captureStart float64, content [sha256.Size]byte) Idempotenc
 
 // SessionID is the standalone ID when this chunk starts a session.
 func (k IdempotencyKey) SessionID() string { return "bss_" + string(k) }
+
+// ReplayFence identifies a purged chunk that joined another chunk's session.
+// A slash keeps these local fences disjoint from Firestore conversation IDs.
+func (k IdempotencyKey) ReplayFence() string { return "chunk/" + string(k) }
 
 // UploadID derives the public upload handle for the chunk key.
 func (k IdempotencyKey) UploadID() string { return "bp_go_" + string(k) }
@@ -155,6 +158,12 @@ type Result struct {
 	Failed               bool
 }
 
+// InitializationDeletionError identifies a witnessed deletion before SQL saved the binding.
+type InitializationDeletionError struct{ ID string }
+
+func (InitializationDeletionError) Error() string { return ErrDeleted.Error() }
+func (InitializationDeletionError) Unwrap() error { return ErrDeleted }
+
 var (
 	// ErrInvalid indicates invalid session input.
 	ErrInvalid = errors.New("session: invalid input")
@@ -167,8 +176,10 @@ var (
 	ErrLease = errors.New("session: reservation absent or superseded")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
-	// ErrMissingBinding distinguishes an absent recovery witness from a revoked journal or owner.
-	ErrMissingBinding = fmt.Errorf("session: missing initialization binding: %w", ErrDeleted)
+	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
+	ErrMissingBinding = errors.New("session: missing initialization binding")
+	// ErrInitializeRefused means the writer rejected initialization before commit.
+	ErrInitializeRefused = errors.New("session: initialization refused before commit")
 )
 
 // CaptureGap bounds the gap between chunks in one session.

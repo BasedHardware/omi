@@ -174,10 +174,19 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 		current.Metadata = row.Metadata
 		row = current
 	}
-	if err = initializeTarget(ctx, tx, a, row, attempted, writer); err != nil {
+	err = initializeTarget(ctx, tx, a, row, attempted, writer)
+	if err == nil {
+		return tx.Commit(ctx)
+	}
+	// Only the first call can prove there was never a commit. An error
+	// during recovery says nothing about that earlier transaction.
+	if attempted || row.Kind != session.ExternalUpload || !errors.Is(err, session.ErrInitializeRefused) {
 		return err
 	}
-	return tx.Commit(ctx)
+	if clearErr := clearInitialization(ctx, tx, row); clearErr != nil {
+		return errors.Join(err, clearErr)
+	}
+	return errors.Join(err, tx.Commit(ctx))
 }
 
 // Serialize creation and acknowledgement with notice enqueue and purge.
@@ -200,9 +209,13 @@ func lockInitialization(ctx context.Context, tx pgx.Tx, row session.Session, att
 		return false, nil
 	}
 	// No external call was made. Leave first initialization eligible on retry.
+	return false, clearInitialization(ctx, tx, row)
+}
+
+func clearInitialization(ctx context.Context, tx pgx.Tx, row session.Session) error {
 	_, err := tx.Exec(ctx, `UPDATE sessions SET initialize_started_at=NULL
         WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL AND conversation_id IS NULL`, row.UID, row.ID)
-	return false, err
+	return err
 }
 
 func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
@@ -218,12 +231,15 @@ func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row ses
 		target, err = writer.Initialize(ctx, a, row)
 	}
 	if errors.Is(err, session.ErrDeleted) {
-		if row.Kind == session.ExternalUpload && errors.Is(err, session.ErrMissingBinding) {
-			// The deletion trigger skips NULL conversation IDs. Verify the
-			// generated ID through the normal inferred-purge path. A missing
-			// binding says nothing about deletion of the named recording.
-			if _, purgeErr := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id,inferred)
-                VALUES ($1,$2,true) ON CONFLICT DO NOTHING`, row.UID, row.ID); purgeErr != nil {
+		var deleted session.InitializationDeletionError
+		if row.Kind == session.ExternalUpload && errors.As(err, &deleted) {
+			// The SQL trigger skips unacknowledged sessions. Only a positive
+			// witness for one of this session's purge identities can replace it.
+			if deleted.ID == "" || (deleted.ID != row.ID && (row.Metadata.UntrustedCapture || deleted.ID != row.Metadata.ConversationID)) {
+				return session.ErrMissingBinding
+			}
+			if _, purgeErr := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id)
+                VALUES ($1,$2) ON CONFLICT DO NOTHING`, row.UID, deleted.ID); purgeErr != nil {
 				return purgeErr
 			}
 		}

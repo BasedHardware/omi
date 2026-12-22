@@ -9,9 +9,18 @@ with its full span and the original lock and protection safeguards.
 A lost initialization reply can leave SQL without a conversation ID.
 Purging the named recording retires every matching untouched placeholder
 before removing the session rows. Cleanup detaches edited documents and
-retries unconfirmed writes. If the standalone disappears before recovery,
-the worker requests verification of the generated ID only. Exact replay of
-the initiating chunk checks that ID before staging.
+retries unconfirmed writes. A notice, a Firestore deletion tombstone or a
+bound document marked deleted can confirm deletion. A missing binding
+alone leaves speech and the attempt marker pending. Recovery reads again
+without creating another conversation. A migration or protection refusal
+before commit permits a fresh attempt once policy allows it.
+
+After a standalone purge, exact replay checks the initiating ID and
+owner-scoped digests for subsequent chunks. New named keys remain eligible.
+Targetless uploads retain the capture-gap fence. A lost reply followed by a
+hard delete without a notice or tombstone can stall publication and epoch
+drain indefinitely. The same ambiguity applies to an unavailable request
+that never reached Firestore.
 
 Keep external Go intake off. Closure during recognition and later growth of
 a bound session can still extend the native finish. A named upload keeps

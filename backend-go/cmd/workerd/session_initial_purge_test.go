@@ -188,7 +188,7 @@ func TestStandaloneDeletedBeforeInitializeAcknowledgement(t *testing.T) {
 		name          string
 		named, notice bool
 	}{
-		{"named", true, true}, {"device", false, true}, {"named lost notice", true, false}, {"device lost notice", false, false},
+		{"named", true, true}, {"device", false, true}, {"named tombstone", true, false}, {"device tombstone", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, wire := closedUpload(t, tc.named)
@@ -201,6 +201,8 @@ func TestStandaloneDeletedBeforeInitializeAcknowledgement(t *testing.T) {
 				if err := f.privacy.EnqueueConversation(ctx, f.uid, id); err != nil {
 					t.Fatal(err)
 				}
+			} else {
+				f.writeTombstone(id)
 			}
 			if err := f.publishExternal(f.runtime.writer); err != nil {
 				t.Fatal(err)
@@ -249,5 +251,214 @@ func TestDeferredExternalInitializeRetriesAsFirstAttempt(t *testing.T) {
 	}
 	if f.count("SELECT count(*) FROM sessions WHERE conversation_id=session_id") != 1 || f.count("SELECT count(*) FROM session_privacy_purges") != 0 {
 		t.Fatal("retry inferred deletion instead of creating a standalone")
+	}
+}
+
+func (f *recordFixture) writeTombstone(id string) {
+	f.t.Helper()
+	if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("deleted_conversations").Doc(id).Set(
+		f.t.Context(), map[string]any{"conversation_id": id, "deleted_at": time.Now()}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+type unavailableInitialize struct{ batchconv.SessionWriter }
+
+func (unavailableInitialize) Initialize(context.Context, queue.Admitting, session.Session) (session.Conversation, error) {
+	return session.Conversation{}, status.Error(codes.Unavailable, "never sent")
+}
+
+func (f *recordFixture) checkUnresolved(chunks int) {
+	t := f.t
+	t.Helper()
+	for range 2 {
+		if err := f.publishExternal(f.runtime.writer); !errors.Is(err, session.ErrMissingBinding) || errors.Is(err, session.ErrDeleted) {
+			t.Fatalf("ambiguous recovery: %v", err)
+		}
+		if err := f.purgePass(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.count("SELECT count(*) FROM sessions WHERE deleted_at IS NULL AND conversation_id IS NULL AND initialize_started_at IS NOT NULL") != 1 ||
+		f.count("SELECT count(*) FROM session_chunks WHERE result IS NOT NULL") != chunks ||
+		f.count("SELECT count(*) FROM session_privacy_purges") != 0 ||
+		f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) || f.recording()["sync_batch_session_id"] != nil {
+		t.Fatal("missing binding erased speech or rebound the session")
+	}
+}
+
+func TestExternalInitializeUnavailable(t *testing.T) {
+	for name, named := range map[string]bool{"named": true, "device": false} {
+		t.Run(name, func(t *testing.T) {
+			f, wire := closedUpload(t, named)
+			if code := f.post(f.uid, wire); code != http.StatusOK {
+				t.Fatalf("admit: %d", code)
+			}
+			f.settle()
+			if err := f.publishExternal(unavailableInitialize{f.runtime.writer}); status.Code(err) != codes.Unavailable {
+				t.Fatalf("initialization: %v", err)
+			}
+			f.checkUnresolved(1)
+			if code := f.post(f.uid, wire); code != http.StatusOK {
+				t.Fatalf("replay: %d", code)
+			}
+			f.checkUnresolved(1)
+		})
+	}
+}
+
+func TestExternalInitializePolicyRefusal(t *testing.T) {
+	for _, downgrade := range []bool{false, true} {
+		name := "migration"
+		if downgrade {
+			name = "downgrade"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, wire := closedUpload(t, true)
+			ctx := t.Context()
+			user := f.db.Raw.Collection("users").Doc(f.uid)
+			if downgrade {
+				data := f.recording()
+				data["data_protection_level"] = "enhanced"
+				if _, err := user.Collection("conversations").Doc("recording").Set(ctx, data); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := user.Set(ctx, map[string]any{"data_protection_level": "standard", "migration_status": "running"}); err != nil {
+				t.Fatal(err)
+			}
+			if code := f.post(f.uid, wire); code != http.StatusOK {
+				t.Fatalf("admit: %d", code)
+			}
+			f.settle()
+			for range 2 {
+				if err := f.publishExternal(f.runtime.writer); !errors.Is(err, batchconv.ErrPrivacy) {
+					t.Fatalf("refusal: %v", err)
+				}
+				if err := f.purgePass(); err != nil {
+					t.Fatal(err)
+				}
+				if f.count("SELECT count(*) FROM sessions WHERE initialize_started_at IS NULL AND deleted_at IS NULL") != 1 ||
+					f.count("SELECT count(*) FROM session_chunks WHERE result IS NOT NULL") != 1 ||
+					f.count("SELECT count(*) FROM session_privacy_purges") != 0 || f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) {
+					t.Fatal("policy refusal lost speech or left an ambiguous attempt")
+				}
+			}
+			if code := f.post(f.uid, wire); code != http.StatusOK {
+				t.Fatalf("replay: %d", code)
+			}
+			level := "standard"
+			if downgrade {
+				level = "enhanced"
+			}
+			if _, err := user.Set(ctx, map[string]any{"data_protection_level": level}); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := f.publishExternal(f.runtime.writer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			doc, err := user.Collection("conversations").Doc(f.sid).Get(ctx)
+			if err != nil || doc.Data()["data_protection_level"] != level || f.state().flushed != 1 || doc.Data()["has_content"] != true {
+				t.Fatalf("publication after policy restored: %v", err)
+			}
+		})
+	}
+}
+
+func TestNamedStandaloneReplayAfterLostReply(t *testing.T) {
+	f, first := closedUpload(t, true)
+	second := first
+	second.Chunks = append([]sessionAudioWire(nil), first.Chunks...)
+	second.Chunks[0].Capture += 7
+	if code := f.post(f.uid, first); code != http.StatusOK {
+		t.Fatalf("admit first: %d", code)
+	}
+	id := f.loseInitialize(second)
+	if f.count("SELECT count(*) FROM sessions") != 1 {
+		t.Fatal("chunks did not share a session")
+	}
+	if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc(id).Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.checkUnresolved(2)
+	f.writeTombstone(id)
+	if err := f.publishExternal(f.runtime.writer); err != nil {
+		t.Fatal(err)
+	}
+	for pass := range 3 {
+		for i, wire := range []sessionAdmissionWire{first, second} {
+			if code := f.post(f.uid, wire); code != http.StatusGone {
+				t.Fatalf("pass %d replay %d: %d", pass, i, code)
+			}
+		}
+		if err := f.purgePass(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.count("SELECT count(*) FROM sessions") != 0 || f.count("SELECT count(*) FROM session_chunks") != 0 ||
+		f.count("SELECT count(*) FROM session_privacy_purges WHERE finished_at IS NOT NULL AND NOT inferred") != 2 {
+		t.Fatal("incomplete purge or missed replay fence")
+	}
+	adjacent := recordAdmission(f.audio, sessionRecordWire{})
+	adjacent.Chunks[0].Capture = second.Chunks[0].Capture + 7
+	adjacent.Chunks[0].Meta.ConversationID = ""
+	if code := f.post(f.uid, adjacent); code != http.StatusGone {
+		t.Fatalf("adjacent targetless: %d", code)
+	}
+	adjacent.Chunks[0].Meta.ConversationID = "recording"
+	if code := f.post(f.uid, adjacent); code != http.StatusOK {
+		t.Fatalf("new named chunk: %d", code)
+	}
+	if code := f.post(f.uid, second); code != http.StatusGone {
+		t.Fatalf("replay into new session: %d", code)
+	}
+}
+
+func TestLostInitializeDeletionIdentity(t *testing.T) {
+	for _, name := range []string{"named tombstone", "deleted placeholder", "intact binding"} {
+		t.Run(name, func(t *testing.T) {
+			f, wire := closedUpload(t, true)
+			ctx := t.Context()
+			id := f.loseInitialize(wire)
+			refs := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations")
+			want := id
+			switch name {
+			case "named tombstone":
+				want = "recording"
+				f.writeTombstone(want)
+			case "deleted placeholder":
+				snap, err := refs.Doc(id).Get(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data := snap.Data()
+				data["deleted"] = true
+				if _, err = refs.Doc(id).Set(ctx, data); err != nil {
+					t.Fatal(err)
+				}
+			case "intact binding":
+				f.writeTombstone("unrelated")
+			}
+			if err := f.publishExternal(f.runtime.writer); err != nil {
+				t.Fatal(err)
+			}
+			if name == "intact binding" {
+				if f.count("SELECT count(*) FROM sessions WHERE conversation_id=session_id AND deleted_at IS NULL") != 1 ||
+					f.count("SELECT count(*) FROM session_privacy_purges") != 0 {
+					t.Fatal("failed to acknowledge existing binding")
+				}
+				return
+			}
+			for range 2 {
+				if err := f.purgePass(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.checkPurged(want)
+			if want == "recording" && f.db.Exists(t, "users/"+f.uid+"/conversations/"+id) {
+				t.Fatal("named tombstone left an orphan")
+			}
+		})
 	}
 }

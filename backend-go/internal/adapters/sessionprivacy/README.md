@@ -18,4 +18,14 @@
 | A conversation purge pages its chunks by owner, never joining or sorting the whole chunk table | `TestPurgeChunksPlan` |
 | Each discovery window uses its existing Postgres index | `TestPublicationPageBoundsDiscovery` |
 | Purging a named recording after an unacknowledged initialization retires all untouched placeholders and preserves edits across cleanup retries | `TestNamedPurgeAfterLostInitialize` in workerd |
-| Deletion of an unacknowledged standalone removes its transcript even after a lost notice. The original survives and the initiating upload cannot be replayed. | `TestStandaloneDeletedBeforeInitializeAcknowledgement` in workerd |
+| A notice or Firestore tombstone for an unacknowledged standalone retires its transcript and keeps the original recording. | `TestStandaloneDeletedBeforeInitializeAcknowledgement` in workerd |
+| An ambiguous request with no binding keeps its speech and attempt marker. Only a proven pre-commit refusal allows initialization to start over. | `TestExternalInitializeUnavailable` and `TestExternalInitializePolicyRefusal` in workerd |
+| A standalone purge blocks replay of every admitted chunk before, during and after removal. The existing time window applies to targetless captures. | `TestNamedStandaloneReplayAfterLostReply` in workerd |
+
+For named external uploads, the generated conversation ID identifies the
+initiating chunk. During a purge the chunk table identifies later members.
+When each additional member is removed, the same transaction saves a
+finished `chunk/<key>` fence in `session_privacy_purges`. The slash cannot
+occur in a conversation ID. This owner-scoped digest has no capture range
+or pending cleanup and goes away with the owner's purge. It cannot match
+different audio or a changed capture start.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const enqueuePurge = `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ($1,$2)
@@ -274,7 +275,16 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		if _, err := tx.Exec(ctx, savePurgeReceiptSQL, uid, key); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2", uid, key); err != nil {
+		// The standalone ID fences only the initiating chunk. Preserve exact
+		// replay evidence for each additional key as its last mapping goes
+		// away. Finished, rangeless fences never dispatch a conversation purge.
+		k := session.IdempotencyKey(key)
+		if _, err := tx.Exec(ctx, `WITH removed AS (
+			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind)
+			INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at)
+			SELECT $1,$3,clock_timestamp(),clock_timestamp() FROM removed
+			WHERE kind='external_upload' AND session_id=$4 AND session_id<>$5
+			ON CONFLICT DO NOTHING`, uid, key, k.ReplayFence(), conversation, k.SessionID()); err != nil {
 			return false, err
 		}
 	}

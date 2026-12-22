@@ -124,7 +124,7 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 		return lookupErr
 	}
 	if !found {
-		return session.ErrDeleted
+		return session.ErrInitializeRefused
 	}
 	level := value[string](policy, "data_protection_level")
 	if level == "" {
@@ -133,7 +133,7 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 	cloudSync, configured := policy["private_cloud_sync_enabled"]
 	if (original["data_protection_level"] == "enhanced" && level != "enhanced") || (level != "standard" && level != "enhanced") || policy["migration_status"] != nil ||
 		(configured && cloudSync != true) {
-		return ErrPrivacy
+		return errors.Join(ErrPrivacy, session.ErrInitializeRefused)
 	}
 	ref, refErr := docstore.Doc("users", row.UID, "conversations", row.ID)
 	if refErr != nil {
@@ -183,8 +183,14 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 		if err != nil {
 			return "", nil, err
 		}
-		if !found || truthy(current["deleted"]) {
-			return "", nil, session.ErrDeleted
+		if !found {
+			return "", nil, session.ErrInitializeRefused
+		}
+		if current["deleted"] == true {
+			return "", nil, session.InitializationDeletionError{ID: id}
+		}
+		if truthy(current["deleted"]) {
+			return "", nil, session.ErrInitializeRefused
 		}
 		if liveOverlap(current, row) {
 			return id, current, nil
@@ -233,8 +239,36 @@ func relativeConversation(path string) string {
 	return id
 }
 
-// Recover only rebinds a witnessed row after an ambiguous initialization. An
-// absent row may have been deleted after a successful create, so it is final.
+// A deletion tombstone outlives a hard delete, including when the SQL
+// notice was lost. Check both provisional identities in the binding snapshot.
+func (s SessionWriter) initializationDeletion(tx *docstore.Tx, row session.Session) error {
+	kind, _ := row.Kind.Normalize()
+	if kind != session.ExternalUpload {
+		return nil
+	}
+	ids := []string{row.ID}
+	if !row.Metadata.UntrustedCapture && row.Metadata.ConversationID != "" {
+		ids = append(ids, row.Metadata.ConversationID)
+	}
+	for _, id := range ids {
+		ref, err := docstore.Doc("users", row.UID, "deleted_conversations", id)
+		if err != nil {
+			return err
+		}
+		s.count("initialize_recover", "read", 1)
+		found, err := tx.Get(ref, &struct{}{})
+		if err != nil {
+			return err
+		}
+		if found {
+			return session.InitializationDeletionError{ID: id}
+		}
+	}
+	return nil
+}
+
+// Recover only accepts a witnessed binding. An absent one cannot distinguish
+// a failed request from a committed write followed by a hard delete.
 func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row session.Session) (session.Conversation, error) {
 	if err := a.Err(); err != nil {
 		return session.Conversation{}, err
@@ -251,16 +285,28 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 		if fenceErr := s.journal(tx, row, "initialize_recover"); fenceErr != nil {
 			return fenceErr
 		}
+		if deletionErr := s.initializationDeletion(tx, row); deletionErr != nil {
+			return deletionErr
+		}
 		query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", "data_protection_level"},
 			Filters: []docstore.Filter{{Field: sessionBinding, Operator: "==", Value: row.ID}}}
 		rows, queryErr := s.scan(tx, "initialize_recover", user, query)
 		if queryErr != nil {
 			return queryErr
 		}
-		if len(rows) == 0 || truthy(rows[0].Fields["deleted"]) {
+		if len(rows) == 0 {
+			if row.ConversationID != "" {
+				return session.ErrDeleted
+			}
 			return session.ErrMissingBinding
 		}
 		id := relativeConversation(rows[0].Path)
+		if rows[0].Fields["deleted"] == true {
+			return session.InitializationDeletionError{ID: id}
+		}
+		if truthy(rows[0].Fields["deleted"]) {
+			return session.ErrMissingBinding
+		}
 		target = session.Conversation{ID: id, Live: id != row.ID, Protection: value[string](rows[0].Fields, "data_protection_level")}
 		return nil
 	})

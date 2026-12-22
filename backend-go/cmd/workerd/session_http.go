@@ -323,10 +323,12 @@ func (s sessionHTTP) admissionChunks(uid string, kind session.Kind, chunks []ses
 		if !c.Meta.UntrustedCapture {
 			spans[i].Target = c.Meta.ConversationID
 		}
-		// Fence an exact named replay against its standalone ID before staging.
+		// A named chunk can start a standalone or join one. Check both
+		// identities before staging, including while the purge is pending.
 		if kind == session.ExternalUpload && spans[i].Target != "" {
 			key := session.Key(uid, c.Capture, sha256.Sum256(c.Bytes))
-			spans = append(spans, sessionprivacy.Capture{Target: key.SessionID()})
+			spans = append(spans, sessionprivacy.Capture{Target: key.SessionID()},
+				sessionprivacy.Capture{Target: key.ReplayFence(), ChunkKey: string(key)})
 		}
 	}
 	return input, spans, "", ""
