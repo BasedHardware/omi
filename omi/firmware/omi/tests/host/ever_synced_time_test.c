@@ -200,7 +200,7 @@ static void test_post_pairing_dead_battery_cold_reboot(void)
     stub_uptime_ms = 65432;
     assert(omi_should_write_ring_record(rtc_is_valid(), get_utc_time(), app_settings_get_ever_synced_time()));
     uint32_t ts = omi_record_timestamp(rtc_is_valid(), get_utc_time(), stub_uptime_ms);
-    assert(ts == (OMI_TS_FLAG_UPTIME | 65U));
+    assert(ts == (OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED | 65U));
 
     /* Repeated Time Sync after reboot still causes zero NVS writes for ever_synced_time. */
     assert(rtc_set_utc_time(1750001000ULL) == 0);

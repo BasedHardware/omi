@@ -1001,6 +1001,42 @@ void main() {
       }
     });
 
+    // CV1 sends 0, never the uptime flag, for audio it recorded before a phone set
+    // its clock and cannot date. Even where the pre-pairing skip applies, it is kept.
+    for (final factory in [0, 4]) {
+      test('timestamp 0 records are downloaded on a brand-new account behind $factory factory records', () async {
+        const nowSeconds = 1796100060;
+        final ring = _PendantRingDevice(
+          readSeq: 0,
+          writeSeq: factory + 6,
+          rtcValidAtConnectValue: false,
+          recordTimestamp: (seq) => seq < factory ? RingProtocol.recordTimestampUptimeFlag | (seq + 1) : 0,
+        );
+        final local = _TestLocalSync();
+        final sync = RingStorageSyncImpl(
+          _TestListener(),
+          pairingState: DevicePairingStateTracker(
+            fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async =>
+                DevicePairingState(previouslyPaired: markPaired, isFirstTimeBuyer: true),
+          ),
+          clock: () => DateTime.fromMillisecondsSinceEpoch(nowSeconds * 1000),
+        )
+          ..testConnection = ring
+          ..testCustody = newCustody()
+          ..testLiveMarkSettle = Duration.zero;
+        sync.setLocalSync(local);
+        sync.setDevice(ring.device);
+        sync.testWals = [makeRingWal(ring)];
+
+        await sync.syncAll();
+
+        expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 60);
+        expect(local.persistedEmptyMarkers, isEmpty);
+        expect(ring.readSeq, factory + 6);
+        expect(ring.clearCalls, 0);
+      });
+    }
+
     test('Scenario 5: legacy 3.0.21 (rawTs==0 without 0x80000000) and valid-RTC records are unaffected', () async {
       var pairingRequests = 0;
       final tracker = DevicePairingStateTracker(

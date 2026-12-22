@@ -916,6 +916,35 @@ static uint32_t read_timestamp(uint64_t seq)
     return sys_get_be32(buf);
 }
 
+/* The bytes on the card, which the previous firmware sends to the phone as they are. */
+static uint32_t stored_timestamp(uint64_t seq)
+{
+    struct raw_batch_header header;
+    CHECK(load_batch_for_seq(seq, batch_read_buffer, &header) == 0);
+    return sys_get_be32(batch_read_buffer + RAW_BATCH_HEADER_BYTES +
+                        (size_t) (seq - header.start_seq) * RAW_AUDIO_PACKET_BYTES);
+}
+
+static uint32_t unconfirmed_at(uint32_t uptime_s)
+{
+    return OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED | uptime_s;
+}
+
+/* A new boot: RAM is gone and the restored clock is unconfirmed. */
+static void reboot_without_sync(int64_t uptime_ms)
+{
+    reboot();
+    z_clock_confirmed = false;
+    z_stub_now_ms = uptime_ms;
+}
+
+static void sync_clock(uint32_t utc_s, int64_t uptime_ms)
+{
+    z_clock_confirmed = true;
+    z_utc = utc_s;
+    z_stub_now_ms = uptime_ms;
+}
+
 /* After a reboot the clock is restored from the last phone sync, so it is early by
  * however long the pendant was off. Nothing may carry it as the capture time. */
 static void test_restored_clock_is_not_recorded_as_time(void)
@@ -930,27 +959,89 @@ static void test_restored_clock_is_not_recorded_as_time(void)
     CHECK(flush_current_batch(false) == 0);
     CHECK(read_timestamp(0) == 0U); /* unknown until a phone sets the clock */
 
-    z_clock_confirmed = true;
-    z_utc = 1750100000U;
-    z_stub_now_ms = 165000;
+    sync_clock(1750100000U, 165000);
     CHECK(read_timestamp(0) == 1750099900U); /* dated from the sync, 100 s earlier */
     push_records(1, 0x56, 0, 0);
     CHECK(flush_current_batch(false) == 0);
+    /* A UTC value has bit 30 set as part of the date; it goes out unchanged. */
+    CHECK((1750100000U & OMI_TS_FLAG_UNCONFIRMED) != 0U);
     CHECK(read_timestamp(1) == 1750100000U);
+    CHECK(stored_timestamp(0) == unconfirmed_at(65)); /* reading rewrote nothing */
+    printf("restored_clock ok\n");
+}
 
-    /* Another boot cannot date what an earlier one never dated. */
+static void test_two_reboots_before_first_connection(void)
+{
+    disk_reset();
     ram_reset();
-    z_clock_confirmed = false;
-    z_stub_now_ms = 3000;
     CHECK(sd_mount() == 0);
-    push_records(1, 0x57, 0, 0);
+    z_stub_now_ms = 10000;
+    push_records(1, 0x11, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    reboot_without_sync(20000);
+    push_records(1, 0x22, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    reboot_without_sync(30000);
+
+    /* Nothing written by this boot yet, so a sync dates nothing older. */
+    sync_clock(1750200000U, 40000);
+    CHECK(read_timestamp(0) == 0U);
+    CHECK(read_timestamp(1) == 0U);
+
+    push_records(1, 0x33, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(read_timestamp(0) == 0U);
+    CHECK(read_timestamp(1) == 0U);
+    CHECK(read_timestamp(2) == 1750200000U);
+    printf("two_reboots ok\n");
+}
+
+/* Records an earlier firmware stored keep their uptime flag exactly; records this
+ * one stored as unconfirmed never go out with it, dated or not. */
+static void test_mixed_factory_unconfirmed_and_confirmed(void)
+{
+    disk_reset();
+    ram_reset();
+    CHECK(sd_mount() == 0);
+    z_stub_now_ms = 7000;
+    push_records(1, 0x01, 0, 0); /* becomes a record an earlier firmware stored */
+    sys_put_be32(OMI_TS_FLAG_UPTIME | 7U, current_batch + RAW_BATCH_HEADER_BYTES);
+    CHECK(flush_current_batch(false) == 0);
+    reboot_without_sync(8000);
+    push_records(1, 0x02, 0, 0); /* unconfirmed, boot ends unsynced */
+    CHECK(flush_current_batch(false) == 0);
+    reboot_without_sync(9000);
+    push_records(1, 0x03, 0, 0); /* unconfirmed, this boot */
+    sync_clock(1750300000U, 19000);
+    push_records(1, 0x04, 0, 0); /* confirmed */
+    CHECK(flush_current_batch(false) == 0);
+
+    uint8_t buf[4 * RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0 && packets == 4);
+    const uint32_t expected[] = {OMI_TS_FLAG_UPTIME | 7U, 0U, 1750299990U, 1750300000U};
+    for (uint32_t i = 0; i < 4; i++) {
+        const uint8_t *record = buf + i * RAW_AUDIO_PACKET_BYTES;
+        CHECK(sys_get_be32(record) == expected[i]);
+        CHECK(record[4] == i + 1U && record[RAW_AUDIO_PACKET_BYTES - 1] == i + 1U); /* audio intact */
+    }
+
+    /* Downgrade: the previous firmware sends the card's bytes. The unconfirmed
+     * ones reach the phone with the uptime flag, as all undated records do today. */
+    CHECK(stored_timestamp(1) == unconfirmed_at(8));
+    CHECK(stored_timestamp(2) == unconfirmed_at(9));
+    CHECK((stored_timestamp(1) & OMI_TS_FLAG_UPTIME) != 0U);
+    CHECK(stored_timestamp(3) == 1750300000U);
+
+    /* An uptime too long for 30 bits is never dated. */
+    z_stub_now_ms = ((int64_t) OMI_TS_UNCONFIRMED_UPTIME_MASK + 100) * 1000;
+    z_clock_confirmed = false;
+    push_records(1, 0x05, 0, 0);
     CHECK(flush_current_batch(false) == 0);
     z_clock_confirmed = true;
-    z_utc = 1750200000U;
-    z_stub_now_ms = 13000;
-    CHECK(read_timestamp(2) == 1750199990U);
-    CHECK(read_timestamp(0) == (OMI_TS_FLAG_UPTIME | 65U));
-    printf("restored_clock ok\n");
+    CHECK(stored_timestamp(4) == unconfirmed_at(OMI_TS_UNCONFIRMED_UPTIME_MASK));
+    CHECK(read_timestamp(4) == 0U);
+    printf("mixed_records ok\n");
 }
 
 static void test_advance_rules(void)
@@ -1338,6 +1429,8 @@ int main(void)
     test_poweroff_drain_retention();
     test_ring_full_overwrite();
     test_restored_clock_is_not_recorded_as_time();
+    test_two_reboots_before_first_connection();
+    test_mixed_factory_unconfirmed_and_confirmed();
     test_advance_rules();
     test_timed_flush_policy();
     test_live_record_after_link_loss_keeps_one_second_bound();

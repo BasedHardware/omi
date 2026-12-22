@@ -251,8 +251,8 @@ static uint64_t current_batch_base_seq;
 static uint64_t cached_read_batch_base_seq = UINT64_MAX;
 static struct raw_batch_header cached_read_batch_header;
 static bool current_batch_loaded;
-/* First record this boot stored with uptime instead of UTC. RAM only: an uptime
- * means nothing to a later boot. */
+/* First record this boot stored as unconfirmed. RAM only: its uptime means
+ * nothing to a later boot. */
 static uint64_t first_undated_seq = UINT64_MAX;
 static bool current_batch_dirty;
 static bool cached_read_batch_valid;
@@ -1129,17 +1129,26 @@ static int clear_ring_internal(bool sync_requested)
     return ret;
 }
 
-/* A record this boot stored with uptime goes out dated from the phone's time
- * sync, or as 0 (time unknown) until there is one. Earlier boots' records keep
- * the uptime flag. The stored record is not rewritten. */
+/* An unconfirmed record goes out dated from the phone's time sync, or as 0 (time
+ * unknown): before the sync, and for good once its boot has ended. It never goes
+ * out with the uptime flag, which the app may take for pre-pairing audio and
+ * reclaim unread. Records without the unconfirmed bit go out as stored. The
+ * stored record is not rewritten. */
 static void date_records_for_read(uint8_t *records, uint64_t seq, uint32_t count)
 {
+    const uint32_t unconfirmed = OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED;
+
     for (uint32_t i = 0; i < count; i++, records += RAW_AUDIO_PACKET_BYTES) {
         const uint32_t stored = sys_get_be32(records);
-        if (seq + i < first_undated_seq || (stored & OMI_TS_FLAG_UPTIME) == 0U) {
+        if ((stored & unconfirmed) != unconfirmed) {
             continue;
         }
-        sys_put_be32(rtc_confirmed_utc_at((int64_t) (stored & OMI_TS_VALUE_MASK) * 1000), records);
+        const uint32_t uptime_s = stored & OMI_TS_UNCONFIRMED_UPTIME_MASK;
+        uint32_t utc_s = 0U;
+        if (seq + i >= first_undated_seq && uptime_s < OMI_TS_UNCONFIRMED_UPTIME_MASK) {
+            utc_s = rtc_confirmed_utc_at((int64_t) uptime_s * 1000);
+        }
+        sys_put_be32(utc_s, records);
     }
 }
 
