@@ -34,6 +34,8 @@ from database import (
     users as users_db,
 )
 import database.device_pairing_state as device_pairing_state_db
+from utils import onboarding_paywall_tests as paywall_tests
+from utils.pairing_trial_telemetry import record_pairing_trial_outcome
 from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
@@ -169,7 +171,7 @@ from database import (
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_evidence_verification import observe_sweep
-from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
+from utils.executors import db_executor, erasure_executor, llm_executor, postprocess_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
 from utils.llm.followup import followup_question_prompt
@@ -3116,7 +3118,7 @@ async def device_pairing_state(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     """Read or idempotently record server-side pairing state for a pendant device."""
-    return await run_blocking(
+    result = await run_blocking(
         db_executor,
         device_pairing_state_db.get_or_update_device_pairing_state,
         uid,
@@ -3124,3 +3126,19 @@ async def device_pairing_state(
         firmware_version=body.firmware_version,
         mark_paired=body.mark_paired,
     )
+    # The account-level earliest timestamp comes from this same successful mark.
+    # Reconnects and later devices do not count as another first pairing.
+    if (
+        body.mark_paired
+        and not result.get('previously_paired')
+        and result.get('first_paired_at')
+        and result.get('first_paired_at') == result.get('first_device_paired_at')
+    ):
+        try:
+            stored = await run_blocking(db_executor, users_db.get_onboarding_paywall_test_arms, uid)
+            arm = paywall_tests.pairing_trial_arm(stored)
+            if arm:
+                await run_blocking(postprocess_executor, record_pairing_trial_outcome, uid, arm, 'paired')
+        except Exception as error:  # telemetry reads never break successful pairing
+            logger.warning('pairing_trial_pairing_telemetry_failed error_type=%s', type(error).__name__)
+    return result

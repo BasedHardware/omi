@@ -334,6 +334,7 @@
     "Onboarding Variant Shown",
     "Onboarding Welcome Shown",
     "Payments Page Opened",
+    "Pairing Gated Annual Trial Outcome",
     "Paywall Decline Offer Accepted",
     "Paywall Decline Offer Dismissed",
     "Paywall Decline Offer Shown",
@@ -2824,6 +2825,20 @@
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
    ]
+  },
+  "Pairing Gated Annual Trial Outcome": {
+   "est_events_per_day": 666,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "backend/utils/pairing_trial_telemetry.py",
+    "product/experiments/pairing-gated-annual-trial.md"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-22",
+    "reason": "SCA-10464 requires aggregate assignment, pairing and annual billing outcome counts by arm for its equal-maturity readback."
+   }
   },
   "Paywall Monthly Fallback Accepted": {
    "est_events_per_day": 13,

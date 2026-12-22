@@ -12,6 +12,7 @@ from config import play_billing as play_billing_config
 from models.users import PlanType
 from utils import new_owner_offer, omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
+from utils.pairing_trial_telemetry import record_pairing_trial_outcome
 from utils.other import endpoints as auth
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ class OnboardingPaywallTestsResponse(BaseModel):
     hard_position: Optional[str] = None
     paywall_position: Optional[str] = None
     paywall_dismissible: Optional[bool] = None
+    pairing_trial: Optional[str] = None
 
 
 def _platform_resolve(platform: Optional[str], version: Optional[str] = None):
@@ -100,12 +102,15 @@ def onboarding_paywall_tests_endpoint(
         dismissible = True
     logger.info(
         f'onboarding paywall tests uid={uid} trial_terms={arms.trial_terms} placement={arms.placement} '
-        f'hard_position={paywall.name if paywall else None}'
+        f'hard_position={paywall.name if paywall else None} pairing_trial={arms.pairing_trial}'
     )
+    if arms.pairing_trial_assigned and arms.pairing_trial:
+        record_pairing_trial_outcome(uid, arms.pairing_trial, 'assigned')
     return OnboardingPaywallTestsResponse(
         trial_terms=arms.trial_terms,
         placement=arms.placement,
         hard_position=paywall.name if paywall else None,
         paywall_position=paywall.position if paywall else None,
         paywall_dismissible=dismissible,
+        pairing_trial=arms.pairing_trial,
     )

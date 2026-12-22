@@ -61,6 +61,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional
@@ -110,6 +111,15 @@ TRIAL_TERMS_FIELD = 'trial_terms'
 PLACEMENT_FIELD = 'placement'
 HARD_POSITION_FIELD = 'hard_position'
 
+# Pairing-gated annual-trial test. The assignment is persisted before pairing;
+# its stored treatment remains enforced after the rule stops new enrollment.
+PAIRING_TRIAL_KEY = 'pairing-gated-annual-trial'
+PAIRING_TRIAL_ARM_SALT = 'pairing-gated-annual-trial-arm'
+PAIRING_TRIAL_FIELD = 'pairing_trial'
+PAIRING_TRIAL_CONTROL = 'control'
+PAIRING_TRIAL_AFTER_PAIRING = 'after_pairing'
+PAIRING_TRIAL_ARMS = (PAIRING_TRIAL_CONTROL, PAIRING_TRIAL_AFTER_PAIRING)
+
 # Test 1 only: the decline-moment test's control is the monthly 7-day trial.
 TRIAL_TERMS_EXCLUSIVE_WITH = ('paywall-decline-offer',)
 
@@ -147,6 +157,8 @@ class Arms:
     trial_terms: Optional[str] = None
     placement: Optional[str] = None
     hard_position: Optional[PaywallArm] = None
+    pairing_trial: Optional[str] = None
+    pairing_trial_assigned: bool = False
 
 
 def paywall_arms(payload: Optional[str]) -> tuple[PaywallArm, ...]:
@@ -311,7 +323,61 @@ def assign(
         arm = arm_for(test, uid)
         store(test.field, {'arm': arm, 'assigned_at': now or datetime.now(timezone.utc)})
         arms[test.field] = arm
-    return Arms(trial_terms=arms[TRIAL_TERMS_FIELD], placement=arms[PLACEMENT_FIELD], hard_position=hard_position)
+    pairing_trial, pairing_trial_assigned = _assign_pairing_trial(
+        uid,
+        resolve=resolve,
+        record=read_record,
+        facts=read_facts,
+        store=store,
+        create=create,
+        now=now,
+    )
+    return Arms(
+        trial_terms=arms[TRIAL_TERMS_FIELD],
+        placement=arms[PLACEMENT_FIELD],
+        hard_position=hard_position,
+        pairing_trial=pairing_trial,
+        pairing_trial_assigned=pairing_trial_assigned,
+    )
+
+
+def pairing_trial_arm_for(uid: str) -> str:
+    """Stable 90/10 account split, independent of other experiment salts."""
+    return (
+        PAIRING_TRIAL_CONTROL
+        if omi_flags.rollout_hash(PAIRING_TRIAL_ARM_SALT, uid) < 0.9
+        else PAIRING_TRIAL_AFTER_PAIRING
+    )
+
+
+def pairing_trial_arm(stored: dict) -> Optional[str]:
+    value = stored.get(PAIRING_TRIAL_FIELD) if isinstance(stored, dict) else None
+    arm = value.get('arm') if isinstance(value, dict) else None
+    return arm if arm in PAIRING_TRIAL_ARMS else None
+
+
+def _assign_pairing_trial(
+    uid: str,
+    *,
+    resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
+    record: Callable[[], dict],
+    facts: Callable[[], new_owner_offer.Reader],
+    store: Callable[[str, dict], None],
+    create: bool,
+    now: Optional[datetime],
+) -> tuple[Optional[str], bool]:
+    """Return a sticky stored arm, or enroll one eligible reader while the rule is active."""
+    rule = resolve(PAIRING_TRIAL_KEY, uid)
+    if rule is None or not rule.enabled:
+        return None, False
+    kept = pairing_trial_arm(record())
+    if kept is not None:
+        return kept, False
+    if not create or not eligible(facts()):
+        return None, False
+    arm = pairing_trial_arm_for(uid)
+    store(PAIRING_TRIAL_FIELD, {'arm': arm, 'assigned_at': now or datetime.now(timezone.utc)})
+    return arm, True
 
 
 def _hard_position(
@@ -359,6 +425,53 @@ def is_yearly_price(price_id: str) -> bool:
     if ladder is not None:
         return ladder.get('interval') == 'year'
     return any(price_id == definition['annual_price_id'] for definition in get_paid_plan_definitions())
+
+
+def is_yearly_subscription(subscription: object) -> bool:
+    """True when a Stripe subscription's first item is a recognized annual plan."""
+    if not isinstance(subscription, Mapping):
+        return False
+    items = subscription.get('items')
+    data = items.get('data') if isinstance(items, Mapping) else None
+    if not isinstance(data, list) or not data or not isinstance(data[0], Mapping):
+        return False
+    price = data[0].get('price')
+    price_id = price.get('id') if isinstance(price, Mapping) else price if isinstance(price, str) else None
+    return isinstance(price_id, str) and is_yearly_price(price_id)
+
+
+def has_yearly_price(subscription: object) -> bool:
+    """Whether a Stripe subscription snapshot or previous_attributes contains an annual item."""
+    if not isinstance(subscription, Mapping):
+        return False
+    items = subscription.get('items')
+    data = items.get('data') if isinstance(items, Mapping) else None
+    if not isinstance(data, list) or not data or not isinstance(data[0], Mapping):
+        return False
+    item = data[0]
+    price = item.get('price')
+    price_id = price.get('id') if isinstance(price, Mapping) else None
+    if not isinstance(price_id, str):
+        price_id = item.get('price') if isinstance(item.get('price'), str) else None
+    return isinstance(price_id, str) and is_yearly_price(price_id)
+
+
+def subscription_price_changed(previous: object, current: object) -> bool:
+    """Whether a Stripe subscription update changed the first item's price."""
+
+    def first_price_id(value: object) -> Optional[str]:
+        if not isinstance(value, Mapping):
+            return None
+        items = value.get('items')
+        data = items.get('data') if isinstance(items, Mapping) else None
+        item = data[0] if isinstance(data, list) and data and isinstance(data[0], Mapping) else None
+        price = item.get('price') if item else None
+        price_id = price.get('id') if isinstance(price, Mapping) else price if isinstance(price, str) else None
+        return price_id if isinstance(price_id, str) and price_id else None
+
+    before = first_price_id(previous)
+    after = first_price_id(current)
+    return before is not None and after is not None and before != after
 
 
 def monthly_trial_refused(

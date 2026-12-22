@@ -98,20 +98,26 @@ AUTO_MONTHLY_EVENTS = frozenset(
         'Subscription Auto Monthly Skipped',
     }
 )
+# A server-assigned account experiment with closed arm/outcome properties.
+PAIRING_TRIAL_EVENTS = frozenset({'Pairing Gated Annual Trial Outcome'})
 # Server-assigned experiments' exposure and outcomes (utils/other/first_week_silence_push.py,
 # utils/other/skip_day_silence_push.py, utils/other/wear_reactivation.py), so the notifications
 # job, whose product family is off, records them and nothing else.
-EXPERIMENT_EVENTS = AUTO_MONTHLY_EVENTS | frozenset(
-    {
-        '$feature_flag_called',
-        'Wear Morning Push Experiment Result',
-        'First Week Silence Day Recorded',
-        'First Week Recording Days',
-        'Skip Day Silence Day Recorded',
-        'Skip Day Recording Days',
-        'Wear Reactivation Push Result',
-        'Wear Reactivation Recorded',
-    }
+EXPERIMENT_EVENTS = (
+    AUTO_MONTHLY_EVENTS
+    | frozenset(
+        {
+            '$feature_flag_called',
+            'Wear Morning Push Experiment Result',
+            'First Week Silence Day Recorded',
+            'First Week Recording Days',
+            'Skip Day Silence Day Recorded',
+            'Skip Day Recording Days',
+            'Wear Reactivation Push Result',
+            'Wear Reactivation Recorded',
+        }
+    )
+    | PAIRING_TRIAL_EVENTS
 )
 SYNC_FAMILIES = frozenset({'billing', 'capture_mark', 'experiment'})
 # SCA-3665: per-process cap on debug-named events (same tokens as DEBUG_TOKENS in
@@ -179,7 +185,7 @@ def _capture_project_key(event: str, server_assigned: bool = False) -> Optional[
             # assigns itself (utils/flag_experiments.py, ``server_assigned``). It never creates a
             # second $feature_flag_called for an impression the client records.
             if os.getenv('K_SERVICE') == 'backend' and event not in AUTO_MONTHLY_EVENTS:
-                if not (server_assigned and event == '$feature_flag_called'):
+                if not (server_assigned and (event == '$feature_flag_called' or event in PAIRING_TRIAL_EVENTS)):
                     return None
             raw = os.getenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN') or raw
     key = raw.strip() if raw else ''
@@ -351,7 +357,9 @@ def emit_product_event(
         )
         if timestamp is not None:
             capture_args['timestamp'] = timestamp
-        if event in (AUTO_MONTHLY_ASSIGNED, '$feature_flag_called') and properties.get('$insert_id'):
+        if (
+            event in (AUTO_MONTHLY_ASSIGNED, '$feature_flag_called') or event in PAIRING_TRIAL_EVENTS
+        ) and properties.get('$insert_id'):
             capture_args['uuid'] = properties['$insert_id']
         if event in BILLING_EVENTS and properties.get('$insert_id'):
             capture_args['uuid'] = properties['$insert_id']

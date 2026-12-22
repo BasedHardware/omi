@@ -11,6 +11,7 @@ backend/docs/checkout-admission.md).
 from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
+import database.device_pairing_state as device_pairing_state_db
 from database import stripe_checkout
 from utils import new_owner_offer, play_stripe_guard
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
@@ -129,12 +130,13 @@ from utils.overage import (
     build_explainer_text,
     get_user_overage,
 )
-from utils.executors import db_executor, stripe_executor, run_blocking
+from utils.executors import db_executor, postprocess_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
 from utils import monthly_coupon, monthly_switch, subscription_mutation, yearly_switch, yearly_switch_price_test
 from utils import auto_monthly_runner
 from utils import omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
+from utils.pairing_trial_telemetry import record_pairing_trial_outcome
 from utils import superwall_revenue
 import os
 import logging
@@ -142,6 +144,17 @@ import logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+async def _record_pairing_trial_outcome_for_user(uid: str, outcome: str) -> None:
+    """Best-effort cohort lookup for a low-cardinality experiment outcome event."""
+    try:
+        stored = await run_blocking(db_executor, users_db.get_onboarding_paywall_test_arms, uid)
+        arm = paywall_tests.pairing_trial_arm(stored)
+        if arm:
+            await run_blocking(postprocess_executor, record_pairing_trial_outcome, uid, arm, outcome)
+    except Exception as error:  # measurement never blocks Stripe's authoritative webhook
+        logger.warning('pairing_trial_outcome_lookup_failed outcome=%s error_type=%s', outcome, type(error).__name__)
 
 
 async def _deletion_webhook_blocks_entitlement(uid: str, subscription_id: str | None) -> bool:
@@ -1169,7 +1182,6 @@ def create_checkout_session_endpoint(
         stored=lambda: users_db.get_onboarding_paywall_test_arms(uid),
     ):
         raise HTTPException(status_code=400, detail="trial_unavailable")
-
     # Only the exact current JPY price may reactivate; never open new Checkout.
     if management_only and currency_binding is not None:
         current = users_db.get_user_subscription(uid)
@@ -1190,6 +1202,17 @@ def create_checkout_session_endpoint(
     reactivation_result = _try_reactivate_subscription(uid, request.price_id)
     if reactivation_result:
         return reactivation_result
+
+    if paywall_tests.is_yearly_price(request.price_id):
+        trial_arm = paywall_tests.pairing_trial_arm(users_db.get_onboarding_paywall_test_arms(uid))
+        if trial_arm == paywall_tests.PAIRING_TRIAL_AFTER_PAIRING:
+            try:
+                paired = device_pairing_state_db.account_has_successful_pairing(uid)
+            except Exception as error:  # fail closed: an unreadable pairing signal cannot start Checkout
+                logger.warning('pairing_trial_pairing_read_failed error_type=%s', type(error).__name__)
+                raise HTTPException(status_code=503, detail='pairing_status_unavailable') from error
+            if not paired:
+                raise HTTPException(status_code=400, detail='trial_requires_device_pairing')
 
     play_refusal = play_client_refusal(http_request, uid)
     if play_refusal:
@@ -2203,6 +2226,34 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
     return await _write_cancel_grace_end(event, uid, subscription_obj, current, basic)
 
 
+async def _record_pairing_trial_refund(event: dict) -> None:
+    """Count an annual-plan refund for an assigned account; never affect refund handling."""
+    obj = event['data']['object']
+    invoice_id = _stripe_id(obj.get('invoice'))
+    if not invoice_id:
+        return
+    try:
+        invoice = await run_blocking(stripe_executor, lambda: stripe.Invoice.retrieve(invoice_id))
+        subscription_id = _invoice_subscription_id(invoice)
+        if not subscription_id:
+            return
+        subscription = await run_blocking(stripe_executor, lambda: stripe.Subscription.retrieve(subscription_id))
+        metadata = subscription.get('metadata') or {}
+        uid = metadata.get('uid')
+        if not uid:
+            customer_id = subscription.get('customer') or obj.get('customer')
+            user = (
+                await run_blocking(db_executor, users_db.get_user_by_stripe_customer_id, customer_id)
+                if customer_id
+                else None
+            )
+            uid = user.get('uid') if user else None
+        if uid and paywall_tests.is_yearly_subscription(subscription):
+            await _record_pairing_trial_outcome_for_user(uid, 'refunded')
+    except Exception as error:  # measurement does not alter or block refund reconciliation
+        logger.warning('pairing_trial_refund_lookup_failed error_type=%s', type(error).__name__)
+
+
 async def _end_refunded_cancel_grace(event: dict) -> dict:
     """End or shorten a paid-through grace once a refund or credit note returns the period's unused time.
 
@@ -2511,6 +2562,25 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, subscription_obj.get('id')):
                 return {"status": "success", "message": "Account deletion is in progress."}
+            previous = event['data'].get('previous_attributes') or {}
+            yearly_cohort = paywall_tests.has_yearly_price(subscription_obj) or paywall_tests.has_yearly_price(previous)
+            if (
+                event['type'] in ('customer.subscription.created', 'customer.subscription.updated')
+                and paywall_tests.is_yearly_subscription(subscription_obj)
+                and subscription_obj.get('status') == 'trialing'
+                and (event['type'] == 'customer.subscription.created' or previous.get('status') != 'trialing')
+            ):
+                await _record_pairing_trial_outcome_for_user(uid, 'trial_started')
+            if event['type'] == 'customer.subscription.updated' and yearly_cohort:
+                if paywall_tests.subscription_price_changed(previous, subscription_obj):
+                    await _record_pairing_trial_outcome_for_user(uid, 'switched')
+                if (
+                    previous.get('cancel_at_period_end') is False
+                    and subscription_obj.get('cancel_at_period_end') is True
+                ):
+                    await _record_pairing_trial_outcome_for_user(uid, 'cancelled')
+            if event['type'] == 'customer.subscription.deleted' and yearly_cohort:
+                await _record_pairing_trial_outcome_for_user(uid, 'cancelled')
             # A portal or Support cancellation can cut short a prepaid year or discard a future discount.
             if event['type'] == 'customer.subscription.updated' and (
                 prepaid_year.scheduled_cancel(subscription_obj)
@@ -2518,7 +2588,6 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             ):
                 kept = await run_blocking(stripe_executor, stripe_utils.keep_prepaid_year, subscription_obj['id'])
                 subscription_obj = kept or subscription_obj
-            previous = event['data'].get('previous_attributes') or {}
             if 'cancel_at_period_end' in previous and subscription_obj.get('status') in ('active', 'trialing'):
                 # A portal edit can change renewal, but the event may be delayed.
                 # Reread Stripe against a local revision before changing the display fence.
@@ -2932,6 +3001,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         return await _end_unpaid_cancel_grace(event)
 
     if event['type'] in ('charge.refunded', 'credit_note.created'):
+        await _record_pairing_trial_refund(event)
         return await _end_refunded_cancel_grace(event)
 
     if event['type'] in ['invoice.paid', 'invoice.payment_succeeded']:
@@ -2950,6 +3020,11 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 metadata = subscription.get('metadata') or {}
                 app_id = metadata.get('app_id')
                 uid = metadata.get('uid')
+                subscription_snapshot = (
+                    subscription.to_dict() if callable(getattr(subscription, 'to_dict', None)) else subscription
+                )
+                if not app_id and uid and paywall_tests.is_yearly_subscription(subscription_snapshot):
+                    await _record_pairing_trial_outcome_for_user(uid, 'billed')
                 if app_id and uid:
                     if await _deletion_webhook_blocks_entitlement(uid, subscription_id):
                         return {"status": "success", "message": "Account deletion is in progress."}

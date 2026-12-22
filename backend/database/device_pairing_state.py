@@ -199,3 +199,13 @@ def get_or_update_device_pairing_state(
         }
 
     return run_transactional(client, _mark, transient=True)
+
+
+def account_has_successful_pairing(uid: str, *, firestore_client: Any = None) -> bool:
+    """Read the existing account-level pairing signal used by the device endpoint."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    snapshot = client.collection('users').document(uid).get()
+    raw = snapshot.to_dict() if getattr(snapshot, 'exists', False) else None
+    user_data = raw if isinstance(raw, Mapping) else {}
+    _, _, earliest, _ = _extract_pairing_state(user_data, '')
+    return earliest is not None
