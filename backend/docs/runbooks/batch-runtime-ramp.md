@@ -168,7 +168,20 @@ from the serving revisions' image digests, never from a build or the spec.
 To open or pause use `backend/scripts/go_batch_intake.py` (prod-operator tier,
 dry run by default, compare-and-set on the current document, prints before and
 after). Opening requires `--confirmed-revisions` with a proven source SHA for each
-of the five services above, and the script re-reads what is serving and refuses if any differs. It also refuses while `backend/config/incident-29267.txt` still ends in HOLD. The confirmed revisions are recorded in the document. The script targets Firestore database `omi-uc1` and prints it. Pausing never needs it.
+of the five services above, and the script re-reads what is serving and refuses if any differs. It also refuses unless the last non-empty line of `backend/config/incident-29267.txt` is the reviewed opening entry below, written by the same actor. The confirmed revisions are recorded in the document. The script targets Firestore database `omi-uc1` and prints it. Pausing never needs it.
+
+The opening entry is a line of its own, separate from the percent-increase entry and from HOLD
+(trailing text, a missing final newline, a different actor or an unreadable file all refuse):
+
+```text
+#29267 prod go-batch-intake OPEN actor=<actor> reason=<ticket and why>
+```
+
+Before opening, re-read the `backend-sync-backfill` request count (Cloud Monitoring
+`run.googleapis.com/request_count`, `ro-prod`): it must still be 0, because the deploy
+action still deploys that service and it is not in the proven list. The script also
+refuses any SHA that does not contain this change (`backend/scripts/go_batch_intake.py`
+must exist at that commit), so an older build that serves everywhere cannot pass.
 
 ```text
 go_batch_intake.py --state open --actor <actor> --reason "<ticket> <why>" \

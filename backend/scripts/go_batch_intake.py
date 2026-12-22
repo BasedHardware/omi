@@ -29,19 +29,42 @@ PROJECT = 'based-hardware'
 CLOUD_RUN_SERVICES = ('backend', 'backend-integration', 'backend-sync')
 GKE_SERVICES = ('apid', 'backend-listen')
 UPLOAD_SERVICES = tuple(sorted(CLOUD_RUN_SERVICES + GKE_SERVICES))
-HOLD_LINE = '#29267 prod go-batch-bucket-percent HOLD'
+# Reviewed entry that opens intake. It is separate from the percent-increase entry (`... go-batch-bucket-percent
+# revision=...`) and from the HOLD line. The last non-empty line of incident-29267.txt must match it exactly.
+OPEN_ENTRY_RE = re.compile(
+    r'#29267 prod go-batch-intake OPEN actor=(?P<actor>[A-Za-z0-9][A-Za-z0-9_.:@|-]{0,63}) reason=(?P<reason>[^\n]{5,120})'
+)
 _SHA_RE = re.compile(r'[0-9a-f]{12,40}')
 _ACTOR_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:@|-]{0,63}')
 _REASON_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 _.:,#/@|()-]{4,119}')
 
 
-def incident_holds_ramp() -> bool:
-    """The reviewed incident file still ends in HOLD, the same file that guards the percent."""
+def incident_allows_open(actor: str) -> bool:
+    """Fail closed: only an explicit reviewed OPEN entry by this actor as the last non-empty line releases it."""
     try:
-        lines = GO_BATCH_INCIDENT.read_text(encoding='utf-8').splitlines()
-    except OSError:
-        return True
-    return not lines or lines[-1].strip() == HOLD_LINE
+        text = GO_BATCH_INCIDENT.read_text(encoding='utf-8')
+    except (OSError, UnicodeError):
+        return False
+    lines = [line for line in text.split('\n') if line.strip()]
+    if not text.endswith('\n') or not lines or any(not line.startswith('#') for line in lines[:-1]):
+        return False
+    entry = OPEN_ENTRY_RE.fullmatch(lines[-1])
+    return entry is not None and entry.group('actor') == actor
+
+
+def contains_change(sha: str, repo: Path | None = None) -> bool:
+    """True when the commit contains this script, i.e. includes the pause change (not an older build)."""
+    root = repo or Path(__file__).resolve().parents[2]
+    try:
+        result = subprocess.run(
+            ['git', '-C', str(root), 'cat-file', '-e', f'{sha}:backend/scripts/go_batch_intake.py'],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
 
 
 def serving_has(sha: str, service: str) -> bool:
@@ -59,7 +82,15 @@ def _show(doc) -> str:
     return json.dumps(doc, sort_keys=True, default=str)
 
 
-def main(argv=None, *, client_factory=None, now=None, hold=incident_holds_ramp, verify=serving_has) -> int:
+def main(
+    argv=None,
+    *,
+    client_factory=None,
+    now=None,
+    allows=incident_allows_open,
+    verify=serving_has,
+    includes=contains_change,
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state', choices=('open', 'paused'), required=True)
     parser.add_argument('--actor', required=True)
@@ -81,10 +112,16 @@ def main(argv=None, *, client_factory=None, now=None, hold=incident_holds_ramp, 
         if sorted(confirmed) != sorted(UPLOAD_SERVICES) or not all(_SHA_RE.fullmatch(v) for v in confirmed.values()):
             print('Opening needs --confirmed-revisions SERVICE=SHA for every upload service.', file=sys.stderr)
             return 2
-        if hold():
+        if not allows(args.actor):
             print(
-                'Refused: backend/config/incident-29267.txt still holds the ramp (last line is HOLD).', file=sys.stderr
+                'Refused: backend/config/incident-29267.txt does not end in a reviewed '
+                '"#29267 prod go-batch-intake OPEN actor=<actor> reason=<reason>" entry for this actor.',
+                file=sys.stderr,
             )
+            return 2
+        old = [name for name, sha in sorted(confirmed.items()) if not includes(sha)]
+        if old:
+            print('Refused: these SHAs do not contain the intake pause change:', ', '.join(old), file=sys.stderr)
             return 2
         stale = [name for name, sha in sorted(confirmed.items()) if not verify(sha, name)]
         if stale:
