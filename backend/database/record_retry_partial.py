@@ -7,6 +7,7 @@ is a normal, bounded producer lease, never a receipt or evidence of a drain.
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import re
+from typing import TypeGuard
 from uuid import uuid4
 
 from google.cloud import firestore
@@ -69,11 +70,11 @@ def enabled():
     return record_partial.enabled() and record_seal_rules.token_lease_mode() == 'off' and not handoff_enabled()
 
 
-def _aware(stamp):
+def aware(stamp) -> TypeGuard[datetime]:
     return isinstance(stamp, datetime) and stamp.tzinfo is not None
 
 
-def _valid_id(value):
+def valid_id(value):
     return isinstance(value, str) and value.strip() not in {'', '.', '..', '-'} and '/' not in value
 
 
@@ -116,7 +117,7 @@ def read_authority(tx, uid, cid, session_id, source, device_id, content_id, *, e
         or RETAINED_AT in row
         or has_retained_custody(row)
         or producer.get('recording_session_id') != session_id
-        or not _valid_id(producer.get('token'))
+        or not valid_id(producer.get('token'))
         or producer.get('drained') is not False
         or any(row.get(k) for k in BLOCKERS)
         or (not subsequent and row.get('record_projection_revision'))
@@ -150,11 +151,14 @@ def read_authority(tx, uid, cid, session_id, source, device_id, content_id, *, e
     return row, session, session_ref, generation, pin, job
 
 
-def _abandoned(row, session, now):
+def _window(row, session, now):
+    """An unfilled live row has a placeholder finish. Only the original producer bounds its WAL."""
     producer = listen_reconnect.producer(row)
     start, finish, created = (row.get(k) for k in ('started_at', 'finished_at', 'created_at'))
-    leases = (producer.get('lease_expires_at'), session.get('lease_expires_at'))
-    return (
+    producer_expiry = producer.get('lease_expires_at')
+    session_expiry = session.get('lease_expires_at')
+    boundary = producer.get('boundary_at')
+    if not (
         row.get('status') == 'in_progress'
         and producer.get('phase') == 'active'
         and row.get('server_batch_audio_received') is False
@@ -163,13 +167,47 @@ def _abandoned(row, session, now):
         and not row.get('has_content')
         and not row.get('record_audio_partial')
         and not row.get('record_retry_partial')
-        and all(_aware(t) and t <= now for t in leases)
-        and all(_aware(t) for t in (start, finish, created))
+        and aware(producer_expiry)
+        and producer_expiry <= now
+        and aware(session_expiry)
+        and session_expiry <= now
+        and aware(boundary)
+        and all(aware(t) for t in (start, finish, created))
         and created <= now - timedelta(hours=2)
-        and now - timedelta(days=29) < start < finish <= now - timedelta(seconds=record_partial.WAIT_SECONDS)
+        and now - timedelta(days=29) < start <= finish < start + timedelta(seconds=1)
         and type(row.get('record_upload_revision', 0)) is int
         and row.get('record_upload_revision', 0) >= 0
-    )
+        and row.get('clock') in (None, 'legacy', 'live_capture')
+        and not any(
+            row.get(k)
+            for k in (
+                'audio_timeline',
+                'sync_recorded_end_at',
+                'sync_content_revision',
+                'transcript_segments',
+                'last_speech_at',
+            )
+        )
+        and row.get('capture_time_trust') != 'untrusted'
+        and (row.get('recorded_start'), row.get('recorded_end')) in ((None, None), (start, start), (start, finish))
+    ):
+        return None
+    ceiling = min(producer_expiry, session_expiry, boundary, now - timedelta(seconds=record_partial.WAIT_SECONDS))
+    # A crashed attempt replaced both leases. Its earlier bound must survive a
+    # retry, even if another Listen claim has since replaced the producer map.
+    if 'retry_window_end' in producer or 'retry_window_start' in producer or 'record_retry_window' in session:
+        prior = session.get('record_retry_window')
+        if (
+            not isinstance(prior, dict)
+            or prior.get('start') != start
+            or producer.get('retry_window_start') != start
+            or not aware(prior.get('end'))
+            or producer.get('retry_window_end') != prior['end']
+            or prior['end'] > ceiling
+        ):
+            return None
+        ceiling = prior['end']
+    return (start, ceiling) if start < ceiling else None
 
 
 def prepare(store, *, uid, cid, session_id, source, device_id, content_id, digest, upload_session=None):
@@ -177,7 +215,7 @@ def prepare(store, *, uid, cid, session_id, source, device_id, content_id, diges
         not enabled()
         or upload_session is not None
         or source not in ('phone', 'omi')
-        or not all(_valid_id(v) for v in (uid, cid, session_id, device_id))
+        or not all(valid_id(v) for v in (uid, cid, session_id, device_id))
         or not valid_digest(content_id)
     ):
         return None
@@ -191,11 +229,24 @@ def prepare(store, *, uid, cid, session_id, source, device_id, content_id, diges
             return None
         row, session, session_ref, generation, pin, job = current
         now = datetime.now(timezone.utc)
-        if job is not None or not _abandoned(row, session, now):
+        window = _window(row, session, now)
+        if job is not None or window is None:
             return None
+        start, end = window
         expiry = now + timedelta(seconds=listen_reconnect.LEASE_SECONDS)
-        producer = {**listen_reconnect.producer(row), 'token': token, 'lease_expires_at': expiry}
-        session_patch = {'listen_producer_token': token, 'lease_expires_at': expiry, 'updated_at': now}
+        producer = {
+            **listen_reconnect.producer(row),
+            'token': token,
+            'lease_expires_at': expiry,
+            'retry_window_start': start,
+            'retry_window_end': end,
+        }
+        session_patch = {
+            'listen_producer_token': token,
+            'lease_expires_at': expiry,
+            'updated_at': now,
+            'record_retry_window': {'start': start, 'end': end},
+        }
         candidate = Candidate(
             uid,
             cid,
@@ -203,8 +254,8 @@ def prepare(store, *, uid, cid, session_id, source, device_id, content_id, diges
             source,
             device_id,
             content_id,
-            row['started_at'],
-            row['finished_at'],
+            start,
+            end,
             generation,
             row['data_protection_level'],
             pin,
@@ -215,14 +266,14 @@ def prepare(store, *, uid, cid, session_id, source, device_id, content_id, diges
                 **{
                     k: row[k]
                     for k in (
-                        'started_at',
-                        'finished_at',
                         'record_lane_owner',
                         'private_cloud_sync_enabled',
                         'data_protection_level',
                     )
                 },
                 'id': cid,
+                'started_at': start,
+                'finished_at': end,
             },
         )
         raw.update(

@@ -6,7 +6,6 @@ import math
 from google.cloud import firestore
 
 from config.record_audio import record_identity
-from config.record_gap_fill import FINISH_SLACK_SECONDS
 from database import record_retry_partial as fence
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -50,6 +49,7 @@ def _read(tx, candidate):
 def _matches(candidate, row, session, now):
     return (
         candidate.lease_expires_at > now
+        and session.get('record_retry_window') == {'start': candidate.started_at, 'end': candidate.finished_at}
         and row_state(row) == candidate.row_digest
         and row_state(session) == candidate.session_digest
     )
@@ -73,13 +73,12 @@ def commit(store, candidate, *, audio_start: float, audio_end: float, proof_sha2
     if (
         not fence.valid_digest(proof_sha256)
         or not all(type(x) in (int, float) and math.isfinite(x) for x in (audio_start, audio_end))
-        or not candidate.started_at.timestamp() - FINISH_SLACK_SECONDS
-        <= audio_start
-        < audio_end
-        <= candidate.finished_at.timestamp() + FINISH_SLACK_SECONDS
-        or audio_start >= candidate.finished_at.timestamp()
-        or audio_end <= candidate.started_at.timestamp()
+        or not candidate.started_at.timestamp() <= audio_start < audio_end <= candidate.finished_at.timestamp()
     ):
+        return False
+    started_at = datetime.fromtimestamp(audio_start, timezone.utc)
+    finished_at = datetime.fromtimestamp(audio_end, timezone.utc)
+    if not candidate.started_at <= started_at < finished_at <= candidate.finished_at:
         return False
     uid, cid = candidate.uid, candidate.cid
     content, segment = record_identity(uid, cid)
@@ -88,6 +87,8 @@ def commit(store, candidate, *, audio_start: float, audio_end: float, proof_sha2
         'proof_sha256': proof_sha256,
         'content_id': candidate.content_id,
         'privacy_generation': candidate.generation,
+        'window_start': candidate.started_at,
+        'window_end': candidate.finished_at,
         'audio_start': audio_start,
         'audio_end': audio_end,
     }
@@ -116,7 +117,7 @@ def commit(store, candidate, *, audio_start: float, audio_end: float, proof_sha2
         mark = {
             'version': 1,
             'reason': 'tail_lost_or_unproven',
-            'finished_at': row['finished_at'],
+            'finished_at': finished_at,
             'upload_revision': revision,
             'generation': 0,
             'applied_generation': 0,
@@ -124,6 +125,10 @@ def commit(store, candidate, *, audio_start: float, audio_end: float, proof_sha2
             'retry_proof_sha256': proof_sha256,
         }
         patch = {
+            'started_at': started_at,
+            'finished_at': finished_at,
+            'recorded_start': started_at,
+            'recorded_end': finished_at,
             'record_audio_closed': False,
             'record_audio_partial': mark,
             'record_upload_revision': revision,

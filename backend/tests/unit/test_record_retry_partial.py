@@ -45,7 +45,10 @@ def store(monkeypatch):
                 'id': CID,
                 'created_at': START,
                 'started_at': START,
-                'finished_at': END,
+                'finished_at': START + timedelta(microseconds=3),
+                'recorded_start': START,
+                'recorded_end': START,
+                'clock': 'live_capture',
                 'status': 'in_progress',
                 'record_lane_owner': 'batch_live_v1',
                 'source': 'omi',
@@ -62,6 +65,7 @@ def store(monkeypatch):
                     'recording_session_id': SID,
                     'phase': 'active',
                     'drained': False,
+                    'boundary_at': END + timedelta(hours=2),
                     'lease_expires_at': END,
                 },
             },
@@ -92,7 +96,16 @@ def test_claim_blocks_old_producer_and_only_publishes_a_partial_once(store):
     )
     assert retry.commit(store, candidate, **PROOF)
     row = rows[ROW]
-    assert row['finished_at'] == END and row['status'] == 'completed'
+    assert row['status'] == 'completed'
+    assert candidate.started_at == candidate.row['started_at'] == START
+    assert candidate.finished_at == candidate.row['finished_at'] == END
+    assert row['record_retry_partial']['window_start'] == START
+    assert row['record_retry_partial']['window_end'] == END
+    assert row['started_at'] == row['recorded_start'] == START + timedelta(seconds=1)
+    assert row['finished_at'] == row['recorded_end'] == START + timedelta(seconds=8)
+    assert row['record_audio_partial']['finished_at'] == row['finished_at']
+    assert row['server_batch_audio_end'] == row['finished_at'].timestamp()
+    assert row['server_batch_audio_start'] == row['started_at'].timestamp()
     assert not row.get('server_batch_audio_closed') and row['record_audio_closed'] is False
     assert row['listen_batch_producer']['phase'] == 'ended'
     assert row['listen_batch_producer']['drained'] is False
@@ -103,6 +116,8 @@ def test_claim_blocks_old_producer_and_only_publishes_a_partial_once(store):
     assert row['home_transcription_deadline_at'] > row['home_transcription_pending_at']
     require_record_audio_barrier(row)
     job = rows[JOB]
+    assert job['record_snapshot']['started_at'] == row['started_at']
+    assert job['record_snapshot']['finished_at'] == row['finished_at']
     assert job['state'] == 'record_pending' and job['partial_coordinator'] is True
     assert job['record_snapshot']['server_batch_only'] is True and job['record_content_id'] == CONTENT
     assert job['conversation_id'] == CID and job['privacy_generation'] == candidate.generation
@@ -258,9 +273,12 @@ def test_crash_during_retention_expires_and_old_attempt_cannot_publish(store, mo
     assert JOB not in store.client.rows
     monkeypatch.setattr(retry, 'datetime', datetime)
     for doc in [store.client.rows[ROW]['listen_batch_producer'], store.client.rows[SESSION]]:
-        doc['lease_expires_at'] = END
+        doc['lease_expires_at'] = NOW - timedelta(seconds=5)
     second = retry.prepare(store, **REQ)
     assert second and not retry.check_authority(store, first)
+    assert first.finished_at == second.finished_at == END
+    extension: dict[str, Any] = {**PROOF, 'audio_end': END.timestamp() + 0.01}
+    assert not retry.commit(store, second, **extension)
     assert not retry.commit(store, first, **PROOF)
     assert retry.commit(store, second, **PROOF)
 
@@ -272,3 +290,60 @@ def test_unbound_request(store, change):
     before = deepcopy(store.client.rows)
     assert not retry.prepare(store, **{**REQ, **change})
     assert before == store.client.rows
+
+
+@pytest.mark.parametrize('field', ['boundary_at', 'producer_lease', 'session_lease'])
+def test_window_uses_the_earliest_original_expiry(store, field):
+    producer = store.client.rows[ROW]['listen_batch_producer']
+    earlier = START + timedelta(seconds=20)
+    if field == 'boundary_at':
+        producer['boundary_at'] = earlier
+    elif field == 'producer_lease':
+        producer['lease_expires_at'] = earlier
+    else:
+        store.client.rows[SESSION]['lease_expires_at'] = earlier
+    candidate = retry.prepare(store, **REQ)
+    assert candidate and candidate.finished_at == earlier
+    late_proof: dict[str, Any] = {**PROOF, 'audio_end': earlier.timestamp() + 1 / 16000}
+    assert not retry.commit(store, candidate, **late_proof)
+    assert retry.commit(store, candidate, **PROOF)
+
+
+@pytest.mark.parametrize(
+    'patch',
+    [
+        {'started_at': END},
+        {'finished_at': START - timedelta(microseconds=1)},
+        {'finished_at': START + timedelta(seconds=1)},
+        {'clock': 'frame'},
+        {'clock': 'device'},
+        {'audio_timeline': [{}]},
+        {'recorded_end': END},
+        {'recorded_start': None},
+        {'capture_time_trust': 'untrusted'},
+        {'transcript_segments': [{}]},
+        {'last_speech_at': END},
+    ],
+)
+def test_existing_timing_evidence_or_inconsistent_clocks_block_claim(store, patch):
+    store.client.rows[ROW].update(patch)
+    assert not retry.prepare(store, **REQ)
+
+
+def test_crash_reclaim_cannot_ignore_missing_window_proof(store):
+    first = retry.prepare(store, **REQ)
+    assert first
+    producer = store.client.rows[ROW]['listen_batch_producer']
+    producer.pop('retry_window_end')
+    producer['lease_expires_at'] = store.client.rows[SESSION]['lease_expires_at'] = END
+    assert not retry.prepare(store, **REQ)
+    assert not retry.commit(store, first, **PROOF)
+
+
+def test_no_recent_wal_admitted_even_with_long_expired_producer_window(store):
+    rows = store.client.rows
+    producer = rows[ROW]['listen_batch_producer']
+    producer['lease_expires_at'] = rows[SESSION]['lease_expires_at'] = NOW - timedelta(minutes=1)
+    producer['boundary_at'] = NOW
+    candidate = retry.prepare(store, **REQ)
+    assert candidate and NOW - timedelta(minutes=31) < candidate.finished_at < NOW - timedelta(minutes=29)
