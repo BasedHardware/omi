@@ -2,6 +2,7 @@ package batchconv
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
@@ -83,6 +84,20 @@ func (s SessionWriter) moveBinding(tx *docstore.Tx, user docstore.Ref, row sessi
 	}
 	s.count("initialize_recover", "write", 1)
 	return tx.Update(ref, map[string]any{sessionBinding: nil})
+}
+
+// RebindCleanup is called only after the original recording's purge fenced
+// the SQL session. A missing or detached placeholder is already retired.
+func (s SessionWriter) RebindCleanup(q *queue.Store) func(context.Context, string, string) error {
+	return func(ctx context.Context, uid, id string) error {
+		return q.Tenant(ctx, uid, func(scope *queue.Scope) error {
+			err := s.DiscardEmpty(ctx, scope.Admitting(), session.Session{UID: uid, ID: id, ConversationID: id})
+			if errors.Is(err, session.ErrDeleted) {
+				return nil
+			}
+			return err
+		})
+	}
 }
 
 func checkSessionWrite(row session.Session, stored map[string]any) (bool, error) {

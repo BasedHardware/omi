@@ -120,8 +120,7 @@ func (s Store) PublicationRefused(ctx context.Context, uid, id string) (bool, er
 	var refused bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)
 		OR EXISTS (SELECT FROM sessions s JOIN session_privacy_purges p ON p.uid=s.uid
-		  AND (p.conversation_id=s.conversation_id OR (s.conversation_id IS NULL AND
-		    (p.conversation_id=s.session_id OR p.conversation_id=NULLIF(s.target_conversation_id,''))))
+		  AND p.conversation_id<>'' AND `+publicationPurgeMatch+`
 		  WHERE s.uid=$1 AND s.session_id=$2)`, uid, id).Scan(&refused)
 	return refused, err
 }

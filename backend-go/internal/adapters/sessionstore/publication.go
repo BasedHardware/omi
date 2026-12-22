@@ -206,11 +206,11 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	if row.Kind == session.ExternalUpload && row.Live && row.Flushed == 0 && !row.FirstFlush {
 		// A previous attempt may have moved the Firestore binding and
 		// lost the reply. Resolve that witness before assuming deletion.
-		moved, recoverErr := recoverLiveBinding(ctx, tx, a, row, writer)
+		stop, recoverErr := recoverLiveBinding(ctx, tx, a, row, writer)
 		if recoverErr != nil {
 			return recoverErr
 		}
-		if moved {
+		if stop {
 			return tx.Commit(ctx)
 		}
 	}
@@ -289,6 +289,16 @@ func readSessionMetadata(ctx context.Context, db database, row *session.Session)
 // The explicit target is an admission key, including the empty key for
 // device matches. Keep it unchanged, even during recovery and deletion.
 func recoverLiveBinding(ctx context.Context, tx pgx.Tx, a queue.Admitting, row session.Session, writer session.ConversationWriter) (bool, error) {
+	// Do not acknowledge a move past a queued purge of either identity.
+	// Try the owner barrier because the purger may be waiting on this row.
+	var locked, blocked bool
+	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", row.UID).Scan(&locked); err != nil || !locked {
+		return true, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)
+        OR EXISTS (SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($2,$3))`, row.UID, row.ID, row.ConversationID).Scan(&blocked); err != nil || blocked {
+		return true, err
+	}
 	recoverer, ok := writer.(InitRecovery)
 	if !ok {
 		return false, session.ErrInvalid

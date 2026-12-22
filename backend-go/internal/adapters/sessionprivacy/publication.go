@@ -25,13 +25,22 @@ type PublicationCursor struct {
 	AfterIntake, ThroughIntake time.Time
 }
 
-// Keep the eligibility predicate identical to the replay function in 007_publication_parked.sql.
+// A lost reply can leave a standalone placeholder while SQL still names
+// the original recording. Neither admission key changes in this window.
+const pendingRebind = `s.kind='external_upload' AND s.live AND s.flushed=0 AND s.first_flush_started_at IS NOT NULL`
+
+const publicationPurgeMatch = `(p.conversation_id=s.conversation_id
+              OR (s.conversation_id IS NULL AND p.conversation_id=s.target_conversation_id)
+              OR (p.conversation_id=s.session_id AND (s.conversation_id IS NULL
+                  OR (` + pendingRebind + `))))`
+
+// Keep the eligibility predicate identical to the replay function in 008_publication_rebind.sql.
 // The worker needs its LIMIT before the eligibility probes, not a sort over every due row.
 const publicationEligibility = `WHERE s.deleted_at IS NULL AND s.empty_at IS NULL
       AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid = s.uid AND p.refused)
       AND NOT EXISTS (
           SELECT FROM session_privacy_purges p WHERE p.uid = s.uid AND p.conversation_id <> ''
-            AND p.conversation_id = COALESCE(s.conversation_id, s.session_id))
+            AND ` + publicationPurgeMatch + `)
       AND (
           -- Initialize only when results or eligible compute exist.
           (s.conversation_id IS NULL AND (s.revision > 0 OR EXISTS (
@@ -49,7 +58,7 @@ const publicationEligibility = `WHERE s.deleted_at IS NULL AND s.empty_at IS NUL
                     AND c.state IN ('pending','reserved')))
       )`
 
-const publicationFields = `uid,session_id,conversation_id,deleted_at,empty_at,revision,dirty_since,
+const publicationFields = `uid,session_id,conversation_id,target_conversation_id,kind,live,flushed,first_flush_started_at,deleted_at,empty_at,revision,dirty_since,
 	last_result_at,last_chunk_at,capture_end_s,finish`
 
 // Walk unsummarized sessions by intake independently of the newest intake

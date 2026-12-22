@@ -9,7 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -27,10 +31,13 @@ func (w lostRebind) Recover(ctx context.Context, a queue.Admitting, row session.
 
 func TestSessionClosesDuringRecognition(t *testing.T) {
 	for _, tc := range []struct {
-		name, target string
-		remove       bool
-		adjacent     string
+		name, target    string
+		remove          bool
+		adjacent, purge string
 	}{
+		{name: "device purge standalone", purge: "standalone"}, {name: "named purge standalone", target: "recording", purge: "standalone"},
+		{name: "device purge original", purge: "original"}, {name: "named purge original", target: "recording", purge: "original"},
+		{name: "purge original with edits", purge: "edited"},
 		{name: "named", target: "recording"}, {name: "device"}, {name: "deleted before recovery", target: "recording", remove: true},
 		{name: "device before move", adjacent: "before"}, {name: "device after move", adjacent: "after"},
 		{name: "device after deletion", remove: true}, {name: "native after move", adjacent: "native"},
@@ -125,6 +132,10 @@ func TestSessionClosesDuringRecognition(t *testing.T) {
 				}
 				return nil
 			})
+			if tc.purge != "" {
+				f.purgeLostBinding(tc.purge, key)
+				return
+			}
 			run()
 			if tc.adjacent == "after" {
 				adjacent(false)
@@ -172,5 +183,102 @@ func TestSessionClosesDuringRecognition(t *testing.T) {
 				t.Fatalf("usage: %d %v", paid, err)
 			}
 		})
+	}
+}
+
+func (f *recordFixture) purgeLostBinding(which string, key session.IdempotencyKey) {
+	t, ctx := f.t, f.t.Context()
+	refs := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations")
+	dst := refs.Doc(f.sid)
+	snap, err := dst.Get(ctx)
+	if err != nil || snap.Data()["status"] != "processing" || f.count("SELECT count(*) FROM sessions WHERE live AND conversation_id='recording' AND flushed=0") != 1 || f.count("SELECT count(*) FROM session_chunks WHERE result IS NOT NULL") != 1 {
+		t.Fatalf("missing ambiguous binding: %v", err)
+	}
+	id := "recording"
+	if which == "standalone" {
+		id = f.sid
+	}
+	if which == "edited" {
+		fields := snap.Data()
+		fields["has_content"] = true
+		if _, err = dst.Set(ctx, fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = refs.Doc(id).Delete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.privacy.EnqueueConversation(ctx, f.uid, id); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Add(time.Hour)
+	if refused, e := f.privacy.PublicationRefused(ctx, f.uid, f.sid); e != nil || !refused {
+		t.Errorf("publication recheck missed purge: %v", e)
+	}
+	if page, _, e := f.privacy.PublicationPage(ctx, now, sessionprivacy.PublicationCursor{}); e != nil || len(page) != 0 {
+		t.Errorf("worker offered purging session: %v %v", page, e)
+	}
+	if targets, e := f.store.PublicationTargets(ctx, now, 1); e != nil || len(targets) != 0 {
+		t.Errorf("replay offered purging session: %v %v", targets, e)
+	}
+	// A publisher may have passed the scope recheck before enqueue.
+	f.scope(func(a queue.Admitting) error { return f.store.Publish(ctx, a, f.sid, now, f.runtime.records.writer) })
+	removed := 0
+	remove := func(_ context.Context, uid, chunk string) error {
+		if uid != f.uid || chunk != string(key) {
+			t.Fatalf("wrong staging removal: %q/%q", uid, chunk)
+		}
+		removed++
+		return nil
+	}
+	// Lose one cleanup reply as well. The purge must remain pending until
+	// the second attempt confirms the placeholder is gone.
+	attempts := 0
+	discard := f.privacy.DiscardRebind
+	f.privacy.DiscardRebind = func(ctx context.Context, uid, id string) error {
+		attempts++
+		if e := discard(ctx, uid, id); e != nil {
+			return e
+		}
+		if attempts == 1 {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	purger := sessionPurger{queue: f.queue, docs: f.db.Store}
+	for i := range 4 {
+		if _, err = f.pool.Exec(ctx, "UPDATE session_privacy_purges SET retry_at=clock_timestamp()"); err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.privacy.Purge(ctx, remove, purger.verifyDeleted)
+		if i == 0 && f.count("SELECT count(*) FROM session_privacy_purges WHERE inferred") != 0 {
+			t.Fatal("fencing one conversation inferred deletion of the other")
+		}
+		if errors.Is(err, context.DeadlineExceeded) && attempts == 1 {
+			if f.count("SELECT count(*) FROM session_privacy_purges WHERE finished_at IS NULL") != 1 {
+				t.Fatal("finished before placeholder cleanup acknowledged")
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if which != "standalone" && attempts != 2 {
+		t.Fatalf("cleanup attempts: %d", attempts)
+	}
+	if removed != 1 || f.count("SELECT count(*) FROM sessions") != 0 || f.count("SELECT count(*) FROM session_chunks") != 0 || f.count("SELECT count(*) FROM session_privacy_purges WHERE finished_at IS NOT NULL AND capture_start_s IS NOT NULL AND capture_end_s IS NOT NULL") != 1 {
+		t.Errorf("incomplete purge: removals=%d sessions=%d text=%d", removed, f.count("SELECT count(*) FROM sessions"), f.count("SELECT count(*) FROM session_chunks WHERE result IS NOT NULL"))
+	}
+	after, err := dst.Get(ctx)
+	if which == "edited" {
+		if err != nil || after.Data()["has_content"] != true {
+			t.Fatalf("lost edited placeholder: %v", err)
+		}
+	} else if status.Code(err) != codes.NotFound {
+		t.Errorf("orphaned processing placeholder: %v", err)
+	}
+	if which == "standalone" {
+		if native, e := refs.Doc("recording").Get(ctx); e != nil || native.Data()["sync_content_revision"] != int64(3) {
+			t.Fatalf("original changed: %v", e)
+		}
 	}
 }

@@ -32,8 +32,15 @@ var publicationSchema string
 //go:embed migrations/007_publication_parked.sql
 var publicationParkedSchema string
 
+//go:embed migrations/008_publication_rebind.sql
+var publicationRebindSchema string
+
 // Store maintains session privacy projections and purge requests in Postgres.
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool *pgxpool.Pool
+	// DiscardRebind retires an unpublished placeholder when its original is purged.
+	DiscardRebind func(ctx context.Context, uid, id string) error
+}
 
 // New constructs a privacy store using the supplied pool.
 func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
@@ -44,7 +51,7 @@ func (s Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema)
+		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+publicationRebindSchema)
 		return err
 	})
 }
@@ -54,7 +61,20 @@ func (s Store) Ready(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `SELECT purge_staging,staging_purge_at,staging_purge_if_refused_at FROM
 		session_owner_privacy,session_privacy_refresh,session_privacy_purges,session_chunks,
 		session_publication_targets(clock_timestamp(), 0) LIMIT 0`)
-	return err
+	if err != nil {
+		return err
+	}
+	// An older migrator can reinstall 007 under the same function signature.
+	var current bool
+	if err = s.pool.QueryRow(ctx, `SELECT strpos(pg_get_functiondef(
+        'session_publication_targets(timestamptz,integer)'::regprocedure),$1)>0
+        AND strpos(pg_get_functiondef('queue_session_privacy_purge()'::regprocedure),'conversation_id=NEW.session_id')>0`, publicationPurgeMatch).Scan(&current); err != nil {
+		return err
+	}
+	if !current {
+		return errors.New("session privacy publication fence missing: run sessionprivacy.Migrate")
+	}
+	return nil
 }
 
 // Notice carries a revision of an owner's privacy projection.
