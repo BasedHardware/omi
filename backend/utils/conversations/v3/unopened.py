@@ -158,7 +158,7 @@ def promote(uid, row) -> bool:
     if ready:
         try:
             # The pending marker also feeds the independent sweep if this dispatch fails.
-            triggers.enqueue_summary(uid, ready, source='summary_open', user_ended=True)
+            triggers.enqueue_summary(uid, ready, source='summary_open')
         except Exception as error:
             logger.warning('event=v3_unopened outcome=dispatch_error exception_type=%s', type(error).__name__)
     return released

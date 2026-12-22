@@ -36,15 +36,10 @@ type directConfig struct {
 }
 
 func supportedPolicy() bool {
-	// The legacy external write fence remains authoritative in off and shadow.
-	// A serving privacy lease or a different data plane requires Python.
-	return slices.Contains([]string{"", "true", "on", "1"}, os.Getenv("END_CHECKPOINT_ENABLED")) &&
-		os.Getenv("LISTEN_FINALIZATION_DISPATCH_MODE") == "cloud_tasks" &&
+	// A different data plane requires Python.
+	return os.Getenv("LISTEN_FINALIZATION_DISPATCH_MODE") == "cloud_tasks" &&
 		os.Getenv("AUDIO_DURABLE_OUTBOX_ENABLED") == "true" &&
 		os.Getenv("AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED") == "true" &&
-		slices.Contains([]string{"", "off", "shadow"}, os.Getenv("LIVE_PRIVACY_LEASE")) &&
-		slices.Contains([]string{"", "0"}, os.Getenv("LIVE_PRIVACY_LEASE_SERVE_PERCENT")) &&
-		os.Getenv("LIVE_PRIVACY_LEASE_SERVE_UID_SHA256S") == "" &&
 		os.Getenv("FIRESTORE_EMULATOR_HOST") == ""
 }
 

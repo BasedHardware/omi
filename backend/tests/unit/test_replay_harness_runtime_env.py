@@ -16,9 +16,6 @@ from testing.replay_harness.runtime_env import RuntimeEnv, allowed, load_runtime
         'CACHE_TTL_SECONDS',
         'FEATURE_ENABLED',
         'DELETION_MARKER_FOUND_CACHE',
-        'LIVE_PRIVACY_LEASE',
-        'LIVE_PRIVACY_LEASE_SERVE_PERCENT',
-        'LIVE_PRIVACY_LEASE_TOMBSTONES',
     ],
 )
 def test_allowlisted_rollout_names(name):
@@ -214,21 +211,11 @@ SHIPPED_SCA3508 = {
     'backend-sync': {'DELETION_MARKER_FOUND_CACHE': 'false'},
     'backend-listen': {
         'DELETION_MARKER_FOUND_CACHE': 'false',
-        'LIVE_PRIVACY_LEASE': 'shadow',
-        'LIVE_PRIVACY_LEASE_SERVE_PERCENT': '0',
-        'LIVE_PRIVACY_LEASE_TOMBSTONES': 'false',
     },
-    'pusher': {
-        'LIVE_PRIVACY_LEASE': 'shadow',
-        'LIVE_PRIVACY_LEASE_SERVE_PERCENT': '0',
-        'LIVE_PRIVACY_LEASE_TOMBSTONES': 'false',
-    },
+    'pusher': {},
     'pusher:dev': {
         'BATCH_READY_COUNT_CAP_ENABLED': 'true',
         'DELETION_MARKER_FOUND_CACHE': 'false',
-        'LIVE_PRIVACY_LEASE': 'shadow',
-        'LIVE_PRIVACY_LEASE_SERVE_PERCENT': '0',
-        'LIVE_PRIVACY_LEASE_TOMBSTONES': 'false',
     },
 }
 
@@ -243,7 +230,6 @@ def test_real_runtime_env_load_carries_shipped_privacy_switches(selector):
         pytest.skip('GKE runtime env renders through helm')
     from config.batch_ready_count_cap import enabled as ready_count_cap_enabled
     from config.deletion_marker_found_cache import found_status_cache_enabled
-    from utils.other.live_privacy_socket import lease_mode, tombstones_serve
 
     # The --runtime-env path: render this checkout's real manifest offline, then apply it to
     # a cleared environment the way replay_environment does.
@@ -259,5 +245,3 @@ def test_real_runtime_env_load_carries_shipped_privacy_switches(selector):
         assert found_status_cache_enabled() is False
         if selector.startswith('pusher'):
             assert ready_count_cap_enabled() is (selector == 'pusher:dev')
-        if 'LIVE_PRIVACY_LEASE' in expected:
-            assert lease_mode() == 'shadow' and tombstones_serve() is False

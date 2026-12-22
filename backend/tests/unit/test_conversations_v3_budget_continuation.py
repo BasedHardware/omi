@@ -130,7 +130,6 @@ async def test_a_settled_summary_then_a_spent_budget_recreates_the_task_with_sho
     'body, queue',
     [
         (dict(lane='user'), BUILDER + '-user'),
-        (dict(stage='summary', cid='c'), BUILDER + '-summary'),
         (dict(stage='summary', cid='c'), BUILDER + '-memory'),
         (dict(trigger='native_manual_ready'), BUILDER),
         (dict(card_wake_ms=(1, 2)), BUILDER),

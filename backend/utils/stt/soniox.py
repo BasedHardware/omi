@@ -232,10 +232,8 @@ class SafeSonioxSocket(STTSocket):
         self.stream_end = ProviderStreamEnd(SONIOX_SERVICE_NAME, ws)
         self._opened_at = time.monotonic()
         self._stream_transcript = stream_transcript
-        self._finalizes_queued = 0
         self._finalizes_started = 0
         self._finalizes_acked = 0
-        self._checkpoint_ack: tuple[int, asyncio.Future] | None = None
         self._loop = loop
         self._preseconds = preseconds
         self._dead = False
@@ -404,22 +402,12 @@ class SafeSonioxSocket(STTSocket):
             self._mark_dead('replay send queue stalled', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
         return not (self._dead or self._closed or self._finishing)
 
-    async def checkpoint_flush(self) -> None:
-        if self._checkpoint_ack is not None and not self._checkpoint_ack[1].cancelled():
-            raise RuntimeError('Previous Soniox finalize is unresolved')
-        ack = asyncio.get_running_loop().create_future()
-        self._send_queue.put_nowait(json.dumps({'type': 'finalize'}))
-        self._finalizes_queued += 1
-        self._checkpoint_ack = (self._finalizes_queued, ack)
-        await ack
-
     def finalize(self) -> None:
         def enqueue() -> None:
             if self._dead or self._closed:
                 return
             try:
                 self._send_queue.put_nowait(json.dumps({'type': 'finalize'}))
-                self._finalizes_queued += 1
             except asyncio.QueueFull:
                 self._mark_dead('send queue full', typed_reason=LOCAL_DELIVERY_SEND_QUEUE_FULL)
 
@@ -758,11 +746,6 @@ class SafeSonioxSocket(STTSocket):
                         and token.get('text') == '<fin>'
                     ):
                         self._finalizes_acked += 1
-                        if self._checkpoint_ack and self._finalizes_acked == self._checkpoint_ack[0]:
-                            ack = self._checkpoint_ack[1]
-                            if not ack.done():
-                                ack.set_result(None)
-                            self._checkpoint_ack = None
 
                 if msg.get('finished'):
                     self._done_event.set()

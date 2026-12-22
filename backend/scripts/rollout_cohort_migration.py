@@ -34,7 +34,7 @@ HOSTS = {
     'stt-live-demand': {'helm/backend-listen'},
     'sync-lineage-resolve': ALL_HOSTS - {'helm/pusher'},
 }
-MIGRATABLE = frozenset(KEYS) | {'batch-pipeline-shadow', 'messaging-telegram', 'messaging-imessage'}
+MIGRATABLE = frozenset(KEYS) | {'messaging-telegram', 'messaging-imessage'}
 LIMIT = 450  # A single bounded atomic seed; refuse to truncate a larger live cohort.
 
 
@@ -114,9 +114,6 @@ def read_live(environment, kube_context, *, command=_json_command):
 
 def cohort_sources(sources, name):
     """Inspect declared bindings, never combine divergent host lists into a wider cohort."""
-    if name == 'batch-pipeline-shadow':
-        # No env allowlist ever existed: legacy membership is everyone, narrowed only by stored denials.
-        return [Membership(all_users=True)]
     rows = []
     for host, env in sources.items():
         if name.startswith('messaging-'):

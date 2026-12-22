@@ -198,8 +198,6 @@ def create_sync_job(
     ledger_fence_mode: str = SyncLedgerFenceMode.LEGACY.value,
     recording_ids: list[str] | None = None,
     target_conversation_id: str | None = None,
-    end_id: str | None = None,
-    end_through_s: float | None = None,
     policy=None,
 ) -> Dict[str, Any]:
     """Create a new sync job and store in Redis. Returns the job dict."""
@@ -246,8 +244,6 @@ def create_sync_job(
             else SyncLedgerFenceMode.LEGACY.value
         ),
     }
-    if end_id:
-        job.update(end_id=end_id, end_through_s=end_through_s)
     key = _key(f'{JOB_KEY_PREFIX}{job_id}')
     r.set(key, json.dumps(job, default=str), ex=JOB_TTL_SECONDS)
     index_key = _key(f'pending_sync_jobs:{uid}')
@@ -861,13 +857,6 @@ def _sync_job_finalization_updates(
     )
 
 
-def _publish_end_checkpoint(finalized, result, status, total):
-    if status == 'completed' and finalized.get('end_id'):
-        from utils.conversations.end_checkpoint_receipt import batch_completed
-
-        batch_completed(finalized, result, total)
-
-
 def _log_sync_job_finalized(
     *,
     finalized: Dict[str, Any],
@@ -929,7 +918,6 @@ def finalize_sync_job(
 
     finalized = update_sync_job(job_id, updates)
     if finalized is not None:
-        _publish_end_checkpoint(finalized, result, status, total)
         _log_sync_job_finalized(
             finalized=finalized,
             result=result,
@@ -973,7 +961,6 @@ def _fenced_finalize_sync_job(
         allowed_current_statuses=allowed_current_statuses,
     )
     if mutation.applied and mutation.job is not None:
-        _publish_end_checkpoint(mutation.job, result, status, total)
         _log_sync_job_finalized(
             finalized=mutation.job,
             result=result,

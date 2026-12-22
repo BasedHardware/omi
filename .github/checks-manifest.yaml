@@ -85,12 +85,6 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "prove the worker Go compute-only primitive journals and refuses drift; fcntl keeps it POSIX-only; registered after the test sat unwired since it was added"
-  - id: worker-shadow-percent-only-tests
-    command: ["python3", ".github/scripts/test_worker_shadow_percent_only.py"]
-    triggers: [".github/scripts/worker_shadow_percent_only.py", ".github/scripts/worker_image_only.py", ".github/agent-docs/worker-shadow-percent.md", ".github/scripts/test_worker_shadow_percent_only.py", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    platforms: ["linux", "macos"]
-    reason: "prove the worker shadow-percent primitive changes only its percent and journals the change; fcntl keeps it POSIX-only; registered after the test sat unwired since it was added"
   - id: firestore-missing-index-alert-tests
     command: ["python3", ".github/scripts/test_ensure_firestore_missing_index_alert.py"]
     triggers: [".github/scripts/ensure_firestore_missing_index_alert.py", ".github/scripts/ensure_monitoring_metric_alert_policy.py", ".github/workflows/gcp_backend.yml", ".github/scripts/test_ensure_firestore_missing_index_alert.py", ".github/checks-manifest.yaml"]

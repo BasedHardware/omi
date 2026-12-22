@@ -1,7 +1,6 @@
 """``scenario compare`` metric ``stages``: what each scenario's conversations ended with, per arm.
 
-For comparing an arm that moves builder stages to their own queues (rollout switch ``stage_queues``,
-``utils/conversations/v3/handoff.py``) with one that does not: the arms must end with the same conversations,
+For comparing an arm that changes where or when builder work runs with one that does not: the arms must end with the same conversations,
 titles and summaries, and one memory extraction per summarised conversation. Read from
 ``<run dir>/<scenario>/result.json``, per scenario:
 

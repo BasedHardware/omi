@@ -372,7 +372,6 @@ def settle_processing(
     content_hash=None,
     word_floor_outcomes: tuple[bool, bool] | None = None,
     tail_words: int | None = None,
-    memory_hash: str | None = None,
     end_requested_at: datetime | None = None,
     end_tapped_at: datetime | None = None,
     firestore_client=None,
@@ -508,7 +507,6 @@ def settle_processing(
                 ),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
-                **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
                 # First settlement only: a late rewrite re-settles the same row and must not count again.
                 **({'v3_manual_end_home_counted': True} if manual_visibility is not None else {}),
                 **(

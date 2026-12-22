@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from config.batch_pipeline_language import profile_inherited_language
-from config.policy import RecoveryPolicy
 from config.prerecorded_stt import PrerecordedSTTService
 from config.stt_provider_policy import (
     MODULATE_SUPPORTED_LANGUAGES,
@@ -28,7 +27,6 @@ from utils.batch_pipeline import (
     provider_stt,
     provider_stt_admission,
     recovery_recognizers,
-    shadow_recovery,
 )
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import SttRoute
@@ -605,50 +603,6 @@ def test_fast_finish_skips_prefs_read_when_selected_service_is_not_modulate(user
     assert len(calls) == 0
     assert fast_finish._pass_language_hint('owner-he', 'he', None, PrerecordedSTTService.MODULATE) == 'he'
     assert len(calls) == 1
-
-
-@pytest.mark.parametrize('guarded', [False, True])
-def test_shadow_recovery_real_transcribe_handles_missing_owner_id_and_omits_hint(
-    monkeypatch, sync_modulate_post, user_prefs, inspect_speech, guarded
-):
-    monkeypatch.setenv('BATCH_PIPELINE_SHADOW_PERCENT', '100')
-    monkeypatch.setattr(shadow_recovery, 'run_shadow_projection', lambda *_a, **_kw: {'status': 'planned'})
-    calls = user_prefs({'single_language_mode': True, 'language': 'he'})
-
-    item = WorkItem('seg-shadow', 'owner-he', 10, 'gs://synthetic/audio/seg-shadow', 2.0, Priority.FRESH)
-    job = {
-        'item': item.to_dict(),
-        'language': 'he',
-        'recovery_policy': RecoveryPolicy().to_dict(),
-        **({'failure': {'stage': 'language_guard', 'reason': 'unsupported_language'}} if guarded else {}),
-    }
-
-    class _Repo:
-        store = None
-
-        def start_recovery(self, _segment):
-            return job
-
-        def paid(self, _segment, _provider):
-            return True
-
-        def finish(self, *_a, **_kw):
-            pass
-
-    class _Artifacts:
-        def fetch_audio(self, _item):
-            return _wav()
-
-    outcome = shadow_recovery.recover(
-        _Repo(),
-        _Artifacts(),
-        'seg-shadow',
-        inspect=lambda _item, _audio: (b'\x01\x00' * 16000 * 2, 2.0, [{'start': 0.1, 'end': 1.0}]),
-    )
-    assert outcome == 'recovered'
-    assert len(sync_modulate_post) == 1
-    assert 'language' not in sync_modulate_post[0]
-    assert len(calls) == 0
 
 
 # --- fail-open on preference read error & deterministic timeout (no tiny real-clock sleeps) -------

@@ -362,10 +362,6 @@ spec:
             - {name: BATCH_PIPELINE_ENABLED, value: "false"}
             - {name: BATCH_PIPELINE_PERCENT, value: "0"}
             - {name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED, value: {{ .Values.worker.liveAdmissionEnabled | quote }}}
-            {{- if not (has "BATCH_PIPELINE_SHADOW_PERCENT" $preserveLiveEnv) }}
-            - {name: BATCH_PIPELINE_SHADOW_PERCENT, value: {{ .Values.worker.shadowPercent | quote }}}
-            {{- end }}
-            - {name: BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR, value: {{ .Values.worker.shadowPaidRecoveryPerHour | quote }}}
             - {name: BATCH_PIPELINE_SHADOW_RECOVERY_API_URL, value: {{ .Values.worker.shadowRecoveryApiUrl | quote }}}
             {{- if .Values.worker.flagStoreProject }}
             # Per-owner rules of the Omi flag store (commit_wake). Absent, every rule reads off.
@@ -376,9 +372,6 @@ spec:
             # No `default` here: Helm's default treats 0 as empty, which would
             # silently turn the documented 0-disable into 10.
             - {name: BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT, value: {{ .Values.worker.strictVadShadowPercent | quote }}}
-            {{- if and (hasKey .Values.worker "shadowLanguageOnly") (not (has "BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY" $preserveLiveEnv)) }}
-            - {name: BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY, value: {{ .Values.worker.shadowLanguageOnly | quote }}}
-            {{- end }}
             {{- if not $privateBinding }}
             - name: BATCH_PIPELINE_UID_ALLOWLIST
               {{- if $configuredAllowlist.valueFrom }}

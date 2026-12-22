@@ -223,7 +223,6 @@ Future<LockedMinuteRun> _run(
             openWriter: (file) => _CountingRandomAccessFile(file.openSync(mode: FileMode.append), counts),
           ),
           loadVad: () async => _SpeechVad(),
-          hasCommittedIndexedEndPrefix: phone.hasCommittedIndexedEndPrefix,
           freeDiskBytes: () async => 1 << 40,
           visibility: ListenClientState.instance,
           ownerUid: () => lockedMinuteOwner,

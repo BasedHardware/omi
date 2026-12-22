@@ -309,9 +309,7 @@ of the product's memory extraction raise (a labelled stand-in: the product absor
 Tasks of a split builder stage (a reconcile payload with `stage` or `lane`, and `POST
 /v1/conversations-v3/memory`) run through the product's own route handlers, so their dispatch and retry answers
 are the product's. `result.json` carries `queues` (the counts per queue) and `llm_models` (requests per model
-name). The committed `stage_queues_*` scenarios use all of this for the builder queue split
-(`utils/conversations/v3/handoff.py`); `scenario compare --arms scenario/fixtures/arms/stage_queues.json` runs
-any scenario with that switch on against off and reports metric `stages` (conversations, a digest of every
+name). `scenario compare` reports metric `stages` per arm (conversations, a digest of every
 title and overview, memory runs, stage tasks).
 
 **Operation counts and budgets** (`scenario/budget.py`). Every run counts, from the first event to the end:

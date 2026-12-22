@@ -447,7 +447,6 @@ class ReceiveOperation(Enum):
     RECEIVE = 'receive'
     EDGE_CONTROL = 'edge_control'
     FRAME = 'frame'
-    CHECKPOINT = 'checkpoint'
     RESERVE = 'reserve'
     DECODE = 'decode'
     MULTI_CHANNEL = 'multi_channel'

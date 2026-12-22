@@ -312,7 +312,7 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
             {"uid": "wrong"},
             {"version": ""},
             {"change": {"key": "BUCKET_AUDIO_DERIVED_X", "from": "", "to": BUCKET}},
-            {"change": {"key": "BATCH_PIPELINE_SHADOW_PERCENT", "from": "25", "to": "0"}},
+            {"change": {"key": "BATCH_PIPELINE_ENABLED", "from": "true", "to": "false"}},
             {"change": {"key": KEY, "from": "", "to": "attacker-bucket"}},
             {"change": {"key": KEY, "from": "", "to": ""}},
             {"change": {"key": KEY, "from": None, "to": None}},

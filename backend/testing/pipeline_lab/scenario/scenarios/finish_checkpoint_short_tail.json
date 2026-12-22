@@ -1,9 +1,0 @@
-{
-  "name": "finish_checkpoint_short_tail",
-  "description": "A checkpoint Finish closes B. After the notes land, a delayed two-word fragment joins its pre-End speech. Its arrival is below the normal rewrite threshold.",
-  "origins": [{"id":"O","source":"omi"}],
-  "recordings":[{"id":"B","origin":"O","session":"S1","audio":[60,120],"transcript_at":135,"speech":[{"fill":[60.5,118],"every":3,"words":12,"speakers":["SPEAKER_00"]}]}],
-  "finish":{"at":119,"fast_finish":false,"checkpoint":true},
-  "sync":[{"id":"F","origin":"O","audio":[58,59.5],"arrives_at":2400,"speech":[{"at":58.2,"end":59.4,"text":"Lantern harbor.","speaker":"SPEAKER_00"}]}],
-  "expect":[{"at":2000,"conversation_of":"@finish","recordings":["B"],"has_notes":true},{"conversation_of":"@finish","recordings":["B","F"],"has_notes":true,"rewrites":1,"summary_owed":false,"holders":1}]
-}

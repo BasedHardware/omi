@@ -5,7 +5,7 @@ import os
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
 
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
@@ -40,16 +40,14 @@ SETTLEMENT_DEADLINE: str = 'settlement_deadline'
 
 
 class ReconcileRequest(BaseModel):
-    """A builder task. ``stage`` and ``cid`` can target one summary or outline recovery. ``lane`` routes
-    split-queue accounts (utils/conversations/v3/handoff.py). ``finish_landed_at`` carries the
-    speech timestamp for a held End's post-commit wake."""
+    """A builder task. ``stage`` and ``cid`` can target one summary or outline recovery. ``lane`` marks
+    a wake that carries a user's End (utils/conversations/v3/handoff.py)."""
 
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
     trigger: Literal['native_manual_ready'] | None = None
     stage: Literal['summary', 'outline_open'] | None = None
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
     lane: Literal['user'] | None = None
-    finish_landed_at: AwareDatetime | None = None
     card_wake_ms: tuple[int, int] | None = None
     c1_cohort: Literal['on', 'passes'] | None = None
     c1_wake_ms: int | None = Field(default=None, ge=0, le=2**63 - 1)
@@ -73,12 +71,8 @@ async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
             body.uid, on_open=True, promote_llm=True, outline_retry=True, conversation_id=body.cid
         )
     elif body.stage == handoff.SUMMARY and body.cid:
-        # One conversation's summary, handed off by the task that grouped the account.
+        # One conversation's summary, asked for by opening it (unopened.py).
         outcome = await service.run_summary_task(body.uid, body.cid)
-    elif body.finish_landed_at is not None:
-        outcome = await service.reconcile(
-            body.uid, lane=body.lane or handoff.BACKGROUND, finish_landed_at=body.finish_landed_at
-        )
     elif body.lane == handoff.USER:
         # A user's End on its own queue: group the account, then write that conversation's summary in
         # this task. A busy owner is retried by the queue instead of leaving the End to a later wake.

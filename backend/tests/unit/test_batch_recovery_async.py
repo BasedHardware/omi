@@ -9,10 +9,6 @@ import pytest
 from utils.batch_pipeline import recovery_steps as steps
 from tests.unit.test_batch_pipeline_quarantine_recovery import setup, legacy_dependencies, row
 from tests.unit.test_batch_language_recovery import guarded, WORDS
-from tests.unit.test_batch_pipeline_shadow import repository, running, row as shadow_row
-from tests.unit.test_batch_pipeline_empty_disposition import wav
-from utils.batch_pipeline.recovery_disposition import MultilingualEmpty
-from utils.batch_pipeline.shadow_recovery import recover_async as shadow_recover_async
 from tests.unit.test_batch_pipeline_second_provider import second_setup
 
 
@@ -181,42 +177,3 @@ async def test_record_endpoint_awaits_coordinator_instead_of_sync_wrapper(monkey
     assert await router.recover_quarantine(body, SimpleNamespace(headers={})) == {'status': 'failed_held'}
     recovery.recover_async.assert_awaited_once_with('synthetic-unit', 'synthetic-owner')
     recovery.recover.assert_not_called()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('words', [False, True])
-async def test_async_shadow_uses_same_single_independent_intent(repository, monkeypatch, words):
-    monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-only-key')
-    item = running(repository, duration=20, guarded=True)
-    spans = [{'start': 0, 'end': 2}]
-    first = Mock(side_effect=MultilingualEmpty(20, spans))
-    alternate = AsyncMock(return_value=(WORDS if words else [], 'vi'))
-    monkeypatch.setattr('utils.stt.soniox_batch.transcribe_async', alternate)
-    artifacts = SimpleNamespace(fetch_audio=lambda _: wav(20))
-    assert await shadow_recover_async(
-        repository, artifacts, item.segment_id, stt=first, inspect=lambda *a: (b'', 20, spans)
-    ) == ('recovered' if words else 'failed_held')
-    assert shadow_row(repository, item.segment_id)['paid_providers'] == ['modulate', 'soniox']
-    assert await shadow_recover_async(repository, artifacts, item.segment_id) == 'held'
-    alternate.assert_awaited_once()
-    first.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_shadow_endpoint_awaits_coordinator_instead_of_sync_wrapper(monkeypatch):
-    from routers import batch_pipeline as router
-
-    coordinator = AsyncMock(return_value='failed_held')
-    monkeypatch.setattr('utils.batch_pipeline.shadow_recovery.recover_async', coordinator)
-    artifacts = Mock()
-    monkeypatch.setattr('utils.batch_pipeline.artifact_policy.artifacts_for', lambda _: artifacts)
-    service = SimpleNamespace(store=Mock())
-    body = SimpleNamespace(service=lambda: service, segment_id='synthetic-unit')
-
-    async def blocking(_, function, *arguments, **kwargs):
-        return function(*arguments, **kwargs)
-
-    monkeypatch.setattr(router, 'run_blocking', blocking)
-    assert await router.shadow_recover(body) == {'status': 'failed_held'}
-    coordinator.assert_awaited_once()
-    assert coordinator.await_args.args[1:] == (artifacts, 'synthetic-unit')

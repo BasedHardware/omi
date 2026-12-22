@@ -747,10 +747,6 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
-  "backend/utils/batch_pipeline/shadow_projection.py:collection": {
-    "policy": "both",
-    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
-  },
   "backend/utils/conversations/capture_group_meeting_context.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -1114,10 +1110,6 @@
   "backend/utils/batch_pipeline/live.py:get_conversation": {
     "policy": "both",
     "reason": "Record admission's manual-finish first transcript re-reads one owner-scoped recording, decoded, to decide whether it still has no transcript before any provider call and again before the provisional write; recording-layer access by its capture owner."
-  },
-  "backend/utils/conversations/end_checkpoint.py:get_conversation": {
-    "policy": "both",
-    "reason": "End checkpoint finalization metadata: reads only whether the in-progress conversation already holds transcript segments, to choose which conversation a batch End waits on; no model or derived work."
   },
   "backend/database/notifications.py:collection": {
     "policy": "both",

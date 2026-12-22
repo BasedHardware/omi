@@ -4,42 +4,6 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Server batch-only capture by platform
 
-Real-upload batch shadow can send its ephemeral result to the existing CPU
-recovery role's private OIDC `shadow-project` endpoint. It runs the production
-partitioner and assignment transaction body through bounded read-only
-references and discarded write plans. It never publishes, enriches, meters or
-changes a conversation; normal projection continues to reject shadow jobs.
-Paid shadow recovery also sends its ephemeral recovered payload through that
-same planner on the CPU role, using the original intake reservation once.
-Only a successful plan certifies recovered speech; planner refusal or failure
-settles a shadow error and never falls back to publication. Verified zero-speech
-recovery certifies an empty plan without running assignment. Recovery results
-remain absent from transcript storage, usage and customer records.
-Guarded shadow recognizers receive the same input-bound worker VAD evidence as
-serving recovery. Provider words can position that measured speech when CPU
-VAD misses it; words alone and unbound scalar estimates never prove speech.
-Shadow intake preserves serving's conversation/user language inheritance and
-freezes the resolver's authenticated proof. Every self-hosted or vendor LID
-probe rechecks current privacy generation, consent and funded dispatch; denial
-drops the shadow candidate before staging. The collector keeps combined T2 loss
-over GPU and paid recovery, but reports them separately. Normal GPU evidence
-requires positive worker VAD and an explicit empty paid-provider list; paid or
-legacy unlabelled recovery cannot fill the normal GPU success floor.
-This observes assignment planning rather than owner-chain scheduling or a
-durable transaction. See [shadow isolation and the proposed 25% window](../batch-pipeline-shadow.md)
-for runtime bounds, cost assumptions, rollback and the lead-owned activation.
-Idle offers yield to ready work, live leases, and due retries,
-and recording placeholders younger than 120 seconds. Future retries and expired
-leases do not occupy shadow capacity. An attempt counter at its cap does not
-terminalize a due retry; only its authoritative state releases ordinary-work
-priority. A proven `allowance_exhausted` scheduler HOLD remains parked through
-retry/ready re-evaluation and does not occupy a GPU. A fresh allow, an unknown
-decision, another hold reason, or a live lease retains ordinary-work priority.
-The existing indexed probes scan at most 500 held ready/retry rows each plus
-one sentinel and fail busy on an unmeasured tail. Each worker still rechecks
-its GPU lock and ordinary in-flight work. No funding decision or job is changed
-by this shadow-only read.
-
 Dedicated batch GPU capacity follows fresh admissible queued-unit counts, not
 raw queue age. Allowance-held work remains in durable custody while parked;
 its periodic ready/re-evaluation transition cannot request additional GPUs.

@@ -77,7 +77,6 @@ LIVE_DIFF_ALLOWLIST: dict[str, str] = {
     'OMI_RELEASE_TREE': 'deploy-stamped release identity',
     '*_UID_ALLOWLIST': 'prod-only UID cohort; staging has no prod users',
     '*_UIDS': 'prod-only UID cohort; staging has no prod users',
-    'BATCH_PIPELINE_SHADOW_*': 'prod shadow sampling; staging has no prod traffic to shadow',
     'FIRESTORE_READ_LEVERS': 'the AVO Firestore-reads loop ramps prod levers; staging takes them at its next deploy',
 }
 # Present on only one side without failing (names, with the reason).

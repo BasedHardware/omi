@@ -41,7 +41,6 @@ def sync_target(target, user, source, device, context):
         and not any(
             context.get(field)
             for field in (
-                'end_id',
                 'capture_clock_policy',
                 'capture_source_conversation_id',
                 'upload_recovered',
