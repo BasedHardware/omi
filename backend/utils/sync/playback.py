@@ -13,6 +13,7 @@ from pydub import AudioSegment
 
 from config.repeat_work import playback_on_demand
 from config.pusher_record import close_fast_path_enabled
+from config.sync_playback_audio_files import read_derive_enabled
 from utils.other.gcs_read_reuse import ReadMemo
 from utils.other.playback_identity import resolve_sources, validate_sources
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
@@ -475,13 +476,15 @@ def get_audio_signed_urls(
             'poll_after_ms': AUDIO_URLS_POLL_AFTER_MS if entry['status'] == 'pending' else None,
         }
     if not audio_files:
-        if (
-            close_fast_path_enabled()
-            and conversation
+        from utils.sync.playback_metadata import derivable, refresh_on_open
+
+        if conversation and (
+            derivable(conversation)
+            if read_derive_enabled()
+            else close_fast_path_enabled()
             and conversation.get('record_lane_owner') in {'batch_live_v1', 'batch_sync_v1'}
         ):
             from concurrent.futures import TimeoutError
-            from utils.sync.playback_metadata import refresh_on_open
 
             try:
                 repaired = refresh_on_open(uid, conversation_id)

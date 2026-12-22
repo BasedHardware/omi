@@ -642,6 +642,7 @@ def test_demand_privacy_preflight_refuses_before_encoded_or_raw_discovery(client
     from utils.sync import playback_metadata
 
     client.rows[ROW]['record_lane_owner'] = 'batch_live_v1'
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'false')  # the marker-gated preflight
     if fence == 'account':
         client.rows[('account_deletions', 'u')] = {'wipe_status': 'completed'}
     elif fence == 'missing':

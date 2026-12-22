@@ -766,6 +766,7 @@ async def test_empty_sealed_projection_repairs_on_first_http_open(monkeypatch, r
     monkeypatch.setattr(playback_metadata, '_coordinator', playback_metadata.DemandCoordinator())
     enabled = mode != 'off'
     monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setenv('PLAYBACK_INDEX_READ_DERIVE', 'false')  # the marker-gated rollback path
     for key in (
         'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED',
         'PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED',

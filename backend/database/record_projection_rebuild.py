@@ -13,6 +13,8 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyRea
 COLLECTION = 'record_projection_rebuild_jobs'
 KIND = 'record_projection_rebuild_due'
 MAX_MARKERS_PER_BATCH = 256
+# The user removed audio from this row: a read must never index it back into a player.
+ERASED_AUDIO_FIELDS = ('deleted_spans', 'v3_audio_erased', 'v3_audio_purge_pending')
 
 
 def marker_id(uid, cid):
@@ -152,7 +154,9 @@ def retire_stale(uid, cid, *, observed_update_time, raw_invalid=False, allow_leg
     return run_transactional(client, commit, transient=True)
 
 
-def apply_projection(uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False):
+def apply_projection(
+    uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False, hold_erased=False
+):
     """Cold repair only: deletion intent and projection CAS share the commit."""
     from database.conversations import AudioFilesChanged, audio_files_revision, retain_aliases
 
@@ -167,6 +171,8 @@ def apply_projection(uid, cid, payload, *, expected_audio_files, firestore_clien
         row = snapshot.to_dict() or {}
         if row.get('deleted') or row.get('discarded') or row.get('private_cloud_sync_enabled') is False:
             return False
+        if hold_erased and any(row.get(field) for field in ERASED_AUDIO_FIELDS):
+            return None
         try:
             assert_batch_write_allowed(client, tx, uid, conversation_ids=(cid,))
         except BatchPrivacyBlocked as blocked:

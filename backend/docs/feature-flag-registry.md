@@ -811,6 +811,7 @@ and an explicit empty literal renders as `''`.
 | `PIPELINE_LEDGER` | Default on; write-only fail-open in-flight capture ledger with stage deadlines and a bounded transition history | backend | env | open | — | — | — | — | keep | keep | — | pipeline-refactor |
 | `PLAYBACK_GCS_DERIVED_LIST_SKIP_ENABLED` | Default on. Skip initial derived GCS discovery with verified primary inventory | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PLAYBACK_GCS_LIST_REUSE_ENABLED` | Default on. Reuse completed GCS discovery within one playback build | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
+| `PLAYBACK_INDEX_READ_DERIVE` | Default on. Opening a conversation that has no audio_files derives them from its stored audio; no repair marker or batch lane needed. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `PLAYBACK_MANIFEST_RECOVERY_ENABLED` | Default on; next-access recovery for merge_failed playback markers after 15 minutes, deduped by marker generation | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `PRERECORDED_SONIOX_FAILOVER_ENABLED` | Default on unless false; a pre-recorded Modulate credit/quota refusal or open breaker retries the same audio once on Soniox when its language and two-hour bounds admit the request | backend | env | open | true | true (backend-listen (chart), cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher, pusher (chart)) | true (backend-listen (chart), cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, pusher (chart)) | — | keep | keep | — | refactor-lead |
 | `PRIVATE_SYNC_ADMISSION_REUSE_ENABLED` | Default on. Reuse versioned custody manifests and verified Coldline fragment decode facts during admission | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
@@ -1966,6 +1967,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `PIPELINE_LEDGER` — Default on; write-only fail-open in-flight capture ledger with stage deadlines and a bounded transition history (fail: open)
 - `PLAYBACK_GCS_DERIVED_LIST_SKIP_ENABLED` — Default on. Skip initial derived GCS discovery with verified primary inventory (fail: open)
 - `PLAYBACK_GCS_LIST_REUSE_ENABLED` — Default on. Reuse completed GCS discovery within one playback build (fail: open)
+- `PLAYBACK_INDEX_READ_DERIVE` — Default on. Opening a conversation that has no audio_files derives them from its stored audio; no repair marker or batch lane needed. (fail: open)
 - `PLAYBACK_MANIFEST_RECOVERY_ENABLED` — Default on; next-access recovery for merge_failed playback markers after 15 minutes, deduped by marker generation (fail: open)
 - `PRIVATE_SYNC_ADMISSION_REUSE_ENABLED` — Default on. Reuse versioned custody manifests and verified Coldline fragment decode facts during admission (fail: open)
 - `PRIVATE_SYNC_COMPACT_MANIFEST_REUSE_ENABLED` — Default on. Compact verified standard manifest bodies and reuse them after fresh single-pack discovery (fail: open)

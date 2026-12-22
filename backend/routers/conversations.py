@@ -99,6 +99,7 @@ from models.conversation import (
     UpdateSummaryRequest,
     project_shared_conversation,
 )
+from utils.sync import playback_metadata
 from utils.sync.bridge_pending import hidden_from_default_detail
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -1966,6 +1967,9 @@ def get_conversation_by_id(
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
+    if may_enrich:
+        # The released player only asks for audio URLs when this response already lists audio.
+        conversation = playback_metadata.with_index(uid, conversation, timeout=playback_metadata.DETAIL_TIMEOUT_SECONDS)
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)
     if conversation.get('v3_unopened') and not polling and v3_unopened.opened_by(request):

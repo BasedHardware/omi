@@ -113,7 +113,9 @@ def has_retained_raw_conversation_objects(uid: str, conversation_id: str, *, tim
     return False
 
 
-def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wake_pending'] | None:
+def rebuild(
+    uid: str, cid: str, *, hold_erased: bool = False
+) -> bool | Literal['no_objects', 'unchanged', 'wake_pending'] | None:
     """Full metadata rebuild with deletion/privacy and prior projection CAS.
 
     None retains debt for incomplete discovery. Uncovered originals are decoded
@@ -138,6 +140,7 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wa
                 {'audio_files': [af.model_dump() for af in files]},
                 expected_audio_files=expected,
                 skip_unchanged=True,
+                hold_erased=hold_erased,
             )
             if applied is True:
                 SAMPLES.labels(stage='recovered').inc(diagnostics.get('samples', 0))

@@ -733,7 +733,7 @@ def test_socket_independent_rebuild_always_uses_full_discovery_and_privacy_write
     world.add(100)
     monkeypatch.setenv('PUSHER_AUDIO_FILE_INCREMENTAL_ENABLED', incremental)
     monkeypatch.setattr(full_projection, 'projection_owner_gone', lambda *_: False)
-    write = MagicMock(side_effect=db.update_conversation)
+    write = MagicMock(side_effect=lambda *args, hold_erased, **kwargs: db.update_conversation(*args, **kwargs))
     monkeypatch.setattr(projection.record_projection_rebuild, 'apply_projection', write)
     assert full_projection.rebuild('u', 'c') is True
     assert len(world.lists) == 1

@@ -1,13 +1,16 @@
-"""Bound metadata repair to one playback open; never build audio in the drain."""
+"""Derive a missing playback index when its conversation is opened; never build audio here."""
 
 from collections import OrderedDict, deque
 from concurrent.futures import Future, TimeoutError
 from dataclasses import dataclass
+import logging
 import threading
 import time
 
 from fastapi import HTTPException
 
+from config.sync_playback_audio_files import read_derive_enabled
+from database.record_projection_rebuild import ERASED_AUDIO_FIELDS
 from utils.executors import playback_metadata_executor, submit_with_context, ExecutorSaturatedError
 
 OPEN_TIMEOUT_SECONDS = 8.0
@@ -17,7 +20,22 @@ ATTEMPT_WINDOW_SECONDS = 60.0
 MAX_USER_ATTEMPTS = 4
 MAX_PROCESS_ATTEMPTS = 32
 COOLDOWN_SECONDS = 30.0
+EMPTY_COOLDOWN_SECONDS = 900.0  # nothing stored: do not relist on every reopen
 MAX_HISTORY = 1024
+DETAIL_TIMEOUT_SECONDS = 3.0
+MAX_CARD_SOURCES = 4
+
+logger = logging.getLogger(__name__)
+
+
+def derivable(row) -> bool:
+    """A finished, visible row with no player, whose user still allows its stored audio."""
+    return (
+        not row.get('audio_files')
+        and row.get('status') not in ('in_progress', 'processing')
+        and row.get('private_cloud_sync_enabled') is not False
+        and not any(row.get(field) for field in ('deleted', 'discarded', 'is_locked', *ERASED_AUDIO_FIELDS))
+    )
 
 
 class MetadataPending(TimeoutError):
@@ -49,7 +67,7 @@ class DemandCoordinator:
                 self.cooldown.popitem(last=False)
             if key in self.active:
                 return self.active[key]
-            if key in self.cooldown:
+            if key in self.cooldown and self.cooldown[key][0] > now:
                 _, status = self.cooldown[key]
                 if status is not None:
                     raise HTTPException(status, 'Playback metadata access refused')
@@ -77,6 +95,8 @@ class DemandCoordinator:
             if self.active.get(key) is not future:
                 return
             self.active.pop(key)
+            self.cooldown.pop(key, None)
+            seconds = COOLDOWN_SECONDS
             try:
                 row = future.result()
             except HTTPException as error:
@@ -87,22 +107,62 @@ class DemandCoordinator:
                 if not isinstance(row, _PendingMetadata) and row.get('audio_files'):
                     return
                 status = None
-            self.cooldown[key] = time.monotonic() + COOLDOWN_SECONDS, status
+                if isinstance(row, _PendingMetadata) and row.reason == 'input_missing':
+                    seconds = EMPTY_COOLDOWN_SECONDS
+            self.cooldown[key] = time.monotonic() + seconds, status
 
 
 _coordinator = DemandCoordinator()
+
+
+def _derive(uid: str, cid: str):
+    """Index the row's stored audio; a v3 card owns windows, so index its recordings.
+
+    Listing, privacy checks and the compare-and-swap are cold repair's ``rebuild``.
+    """
+    from database import conversations
+    from utils.batch_pipeline.record_projection_rebuild import _wake_v3, rebuild
+
+    row = conversations.get_conversation_raw_snapshot(
+        uid,
+        cid,
+        field_paths=['deleted', 'is_locked', 'recording', 'v3_recording_ids', *ERASED_AUDIO_FIELDS],
+        timeout=1,
+    )
+    if row is None or row.get('deleted'):
+        return False
+    if any(row.get(field) for field in ('is_locked', *ERASED_AUDIO_FIELDS)):
+        return None
+    recordings = [rid for rid in row.get('v3_recording_ids') or () if rid != cid][:MAX_CARD_SOURCES]
+    results = []
+    for target in recordings or [cid]:
+        result = rebuild(uid, target, hold_erased=True)
+        # The planner hands a recording's new index to its cards.
+        if result in (True, 'wake_pending') and (recordings or row.get('recording')):
+            _wake_v3(uid, target)
+        logger.info('event=playback_index_on_read result=%s card=%s', result, bool(recordings))
+        results.append(result)
+    if not recordings:
+        return results[0]
+    return 'no_objects' if all(result == 'no_objects' for result in results) else None
 
 
 def _refresh(uid: str, cid: str):
     from database import conversations, record_projection_rebuild as debt
     from utils.batch_pipeline.record_projection_rebuild import rebuild
 
+    derive = read_derive_enabled()
     version = debt.pending_version(uid, cid)
     # Reuse cold repair's strict discovery, deletion/privacy transaction and CAS.
     # This is metadata only. Existing /urls demand handling builds real artifacts.
-    if version is not None and not debt.preflight_projection(uid, cid):
-        raise HTTPException(404, 'Conversation not found')
-    applied = rebuild(uid, cid) if version is not None else None
+    if derive:
+        applied = _derive(uid, cid)
+    elif version is None:
+        applied = None
+    elif debt.preflight_projection(uid, cid):
+        applied = rebuild(uid, cid)
+    else:
+        applied = False
     if applied is False:
         raise HTTPException(404, 'Conversation not found')
     row = conversations.get_conversation_raw_snapshot(
@@ -114,9 +174,9 @@ def _refresh(uid: str, cid: str):
         raise HTTPException(402, 'A paid plan is required to access this conversation.')
     # A background refresh may publish and retire debt after the route's first
     # empty read. Always read back metadata, even if its marker is already gone.
-    if not row.get('audio_files') and version is not None:
+    if not row.get('audio_files') and (derive or version is not None):
         raise MetadataPending('input_missing' if applied == 'no_objects' else 'unavailable')
-    if applied is True:
+    if applied is True and version is not None:
         try:
             debt.retire_observed(uid, cid, observed_update_time=version)
         except Exception:
@@ -148,11 +208,22 @@ def _refresh_safely(uid: str, cid: str):
         raise HTTPException(503, 'Playback metadata repair is unavailable') from None
 
 
-def refresh_on_open(uid: str, cid: str):
+def with_index(uid: str, conversation: dict, *, timeout: float | None = None) -> dict:
+    """The row with its player derived if it had none. A read never fails for this."""
+    if not read_derive_enabled() or not derivable(conversation):
+        return conversation
+    try:
+        row = refresh_on_open(uid, conversation['id'], timeout=timeout)
+    except (TimeoutError, HTTPException):
+        return conversation
+    return {**conversation, 'audio_files': row.get('audio_files') or []}
+
+
+def refresh_on_open(uid: str, cid: str, *, timeout: float | None = None):
     """Request budget bounds the wait; two workers/zero queue bound late work."""
     future = _coordinator.get(uid, cid)
     try:
-        result = future.result(timeout=OPEN_TIMEOUT_SECONDS)
+        result = future.result(timeout=OPEN_TIMEOUT_SECONDS if timeout is None else timeout)
         if isinstance(result, _PendingMetadata):
             raise MetadataPending(result.reason)
         return result
