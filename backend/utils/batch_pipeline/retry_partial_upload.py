@@ -2,6 +2,7 @@
 
 import logging
 import time
+from functools import partial as bind
 
 from config import batch_pipeline_retry_partial as trial
 from config import record_partial, record_seal_rules
@@ -33,6 +34,7 @@ async def attempt(store, uid, cid, session_id, source, device_id, content_id, pa
     stage = 'validate'
     try:
         from utils.batch_pipeline import record_retry_audio as audio
+        from utils.batch_pipeline.record_retry_write import create_retry_chunk
 
         if continuation:
             from utils.batch_pipeline import record_retry_next as partial
@@ -76,6 +78,7 @@ async def attempt(store, uid, cid, session_id, source, device_id, content_id, pa
             paths,
             content_id=content_id,
             check_authority=still_authorized,
+            create_chunk=bind(create_retry_chunk, store, candidate),
             deadline=time.monotonic() + budget,
         )
         stage = 'register'
@@ -89,6 +92,7 @@ async def attempt(store, uid, cid, session_id, source, device_id, content_id, pa
             audio_start=proof.audio_start,
             audio_end=proof.audio_end,
             proof_sha256=proof.proof_sha256,
+            audio_spans=proof.audio_spans,
         )
         if committed:
             logger.info('event=record_retry_partial outcome=registered')

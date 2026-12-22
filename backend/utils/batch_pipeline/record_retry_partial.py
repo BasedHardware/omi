@@ -7,6 +7,7 @@ from google.cloud import firestore
 
 from config.record_audio import record_identity
 from database import record_retry_partial as fence
+from utils.batch_pipeline import record_retry_spans as spans
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
@@ -88,10 +89,13 @@ def check_authority(store, candidate) -> bool:
         return False
 
 
-def commit(store, candidate, *, audio_start: float, audio_end: float, proof_sha256: str) -> bool:
+def commit(
+    store, candidate, *, audio_start: float, audio_end: float, proof_sha256: str, audio_spans: list[dict]
+) -> bool:
     """Never ACK from this result. Only a later coverage proof can discharge phone custody."""
     if (
         not fence.valid_digest(proof_sha256)
+        or not spans.valid_spans(audio_spans, audio_start, audio_end)
         or not all(type(x) in (int, float) and math.isfinite(x) for x in (audio_start, audio_end))
         or not candidate.started_at.timestamp() <= audio_start < audio_end <= candidate.finished_at.timestamp()
     ):
@@ -109,6 +113,7 @@ def commit(store, candidate, *, audio_start: float, audio_end: float, proof_sha2
         'privacy_generation': candidate.generation,
         'window_start': candidate.started_at,
         'window_end': candidate.finished_at,
+        'audio_spans': audio_spans,
         'audio_start': audio_start,
         'audio_end': audio_end,
     }

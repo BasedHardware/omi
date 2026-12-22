@@ -3757,6 +3757,15 @@ FIELD_SITES = {
             ),
         ),
     ],
+    'utils/batch_pipeline/record_retry_next.py': [
+        (
+            '_check',
+            'record_audio_partial',
+            "{**row['record_audio_partial'], 'finished_at': end}",
+            ('finished_at', 'record_audio_partial', 'recorded_end', 'server_batch_audio_end'),
+        ),
+        ('_check', 'state', "'record_pending'", ('available_at', 'state')),
+    ],
     'utils/batch_pipeline/record_retry_partial.py': [
         (
             'commit.register',

@@ -24,7 +24,7 @@ from config.record_partial import MAX_SOURCES, partial_barrier
 from config.record_wal_duplicate import has_retained_custody
 from database.audio_timeline import span_blob_metadata
 from utils import encryption
-from utils.batch_pipeline import record_gap_fill as gap
+from utils.batch_pipeline import record_gap_fill as gap, record_retry_spans as spans
 from utils.batch_pipeline.live import OWNER
 from utils.batch_pipeline.record_partial_audio import digest, inventory_digest, union
 from utils.batch_pipeline.record_wal_handoff import MAX_FILES, MAX_FILE_BYTES, inspect_files
@@ -60,6 +60,7 @@ class RetryAudio:
     originals: tuple[RetryReceipt, ...]
     chunks: tuple[RetryReceipt, ...]
     proof_sha256: str
+    audio_spans: list[dict]
 
     @property
     def start_frame(self) -> int:
@@ -67,7 +68,8 @@ class RetryAudio:
 
     @property
     def end_frame(self) -> int:
-        return self.start_frame + sum(chunk.size // 2 for chunk in self.chunks)
+        last = self.audio_spans[-1]
+        return spans.frame_start(last['capture'], self.audio_start) + last['samples']
 
 
 def _timeout(deadline: float) -> float:
@@ -172,17 +174,21 @@ def _decode(uid: str, paths: list[str], content_id: str) -> list[_Piece]:
         for path in sorted(files, key=lambda p: gap.get_timestamp_from_path(str(p))):
             piece = _source(path, Path(tmp), PIECE_SECONDS * gap.RATE - samples, raw_budget)
             raw_budget -= len(piece.raw)
-            # Use the phone's microsecond clock. Never round a hole away to a PCM frame.
-            if (
-                pieces
-                and (round(piece.capture * 1e6) - round(pieces[0].capture * 1e6)) * gap.RATE != samples * 1_000_000
-            ):
-                raise ValueError('noncontiguous record retry')
             samples += len(piece.pcm) // 2
             pieces.append(piece)
     if sync_content_id_from_claims(uid, ((p.name, p.sha) for p in pieces)) != content_id:
         raise ValueError('record retry upload changed')
+    if not spans.valid_spans(_spans(pieces), pieces[0].capture, _end(pieces)):
+        raise ValueError('overlapping or invalid retry file spans')
     return pieces
+
+
+def _spans(pieces):
+    return [{'capture': p.capture, 'samples': len(p.pcm) // 2} for p in pieces]
+
+
+def _end(pieces):
+    return pieces[-1].capture + (len(pieces[-1].pcm) // 2) / gap.RATE
 
 
 def validate_retry_audio(uid: str, paths: list[str], *, content_id: str) -> tuple[float, float] | None:
@@ -192,7 +198,7 @@ def validate_retry_audio(uid: str, paths: list[str], *, content_id: str) -> tupl
     except (ValueError, OSError, HTTPException):
         return None
     start = pieces[0].capture
-    return start, start + sum(len(piece.pcm) // 2 for piece in pieces) / gap.RATE
+    return start, _end(pieces)
 
 
 def _original(bucket, uid: str, cid: str, piece: _Piece, deadline: float) -> RetryReceipt:
@@ -271,13 +277,13 @@ def _check_coverage(row, content_id, start, first, last):
         # counts can end between two microseconds at 16 kHz.
         or datetime.fromtimestamp(left, timezone.utc) < current_start
         or datetime.fromtimestamp(right, timezone.utc) > current_end
-        or not any(span['start'] <= round(left * gap.RATE) < round(right * gap.RATE) <= span['end'] for span in covered)
+        or not spans.proven(previous, covered, left)
     ):
         raise ValueError('previous retry proof inconsistent with coverage')
     return covered
 
 
-def _inventory(bucket, uid, cid, start, end, expected, coverage, deadline):
+def _inventory(bucket, uid, cid, start, end, expected, coverage, deadline, origin):
     chunks = storage.list_audio_chunks(
         uid,
         cid,
@@ -292,7 +298,7 @@ def _inventory(bucket, uid, cid, start, end, expected, coverage, deadline):
     )
     present = {}
     prior = []
-    spans = []
+    stored_ranges = []
     for chunk in chunks:
         path = chunk['path']
         span = chunk.get('span')
@@ -307,14 +313,14 @@ def _inventory(bucket, uid, cid, start, end, expected, coverage, deadline):
         else:
             prior.append(chunk)
             if span['sample_rate'] == gap.RATE and int(chunk.get('generation') or 0) > 0:
-                left = round(span['start'] * gap.RATE)
-                spans.append((left, left + span['samples']))
+                left = spans.frame_start(span['start'], origin)
+                stored_ranges.append((left, left + span['samples']))
     # Extra objects could belong to a writer that crashed before commit.
     # Only this packet may prove its own interrupted writes by exact readback.
     if (
-        len(spans) != len(prior)
-        or union(spans) != coverage
-        or sum(right - left for left, right in spans) != sum(item['end'] - item['start'] for item in coverage)
+        len(stored_ranges) != len(prior)
+        or union(stored_ranges) != coverage
+        or sum(right - left for left, right in stored_ranges) != sum(item['end'] - item['start'] for item in coverage)
     ):
         raise ValueError('committed retry inventory mismatch')
     if len(chunks) + len(expected) - len(present) > MAX_SOURCES:
@@ -331,9 +337,10 @@ def retain_retry_audio(
     *,
     content_id: str,
     check_authority: Callable[[], bool],
+    create_chunk: Callable,
     deadline: float,
 ) -> RetryAudio:
-    """Prove a contiguous, untrimmed, encrypted mobile batch or raise.
+    """Prove each file independently. A gap is never a claim of stored audio.
 
     check_authority must freshly fence this exact owner's session, consent,
     protection, privacy generation, and both producer leases. Leave the write
@@ -376,10 +383,15 @@ def retain_retry_audio(
     guard()
     decoded = _decode(uid, paths, content_id)
     start = decoded[0].capture
-    samples = sum(len(p.pcm) // 2 for p in decoded)
-    end = start + samples / gap.RATE
-    first = round(start * gap.RATE)
-    coverage = _check_coverage(row, content_id, start, first, first + samples)
+    end = _end(decoded)
+    file_spans = _spans(decoded)
+    marker = row.get('record_retry_partial')
+    origin = marker.get('audio_start') if isinstance(marker, dict) else start
+    if not isinstance(origin, (float, int)) or isinstance(origin, bool) or not 0 < origin < 1e11:
+        raise ValueError('invalid previous retry proof')
+    first = spans.frame_start(start, origin)
+    last = spans.frame_start(decoded[-1].capture, origin) + file_spans[-1]['samples']
+    coverage = _check_coverage(row, content_id, start, first, last)
     if start < started.timestamp() or end > finished.timestamp():
         raise ValueError('record retry outside recording')
     bucket = storage.get_private_cloud_sync_bucket()
@@ -391,7 +403,7 @@ def retain_retry_audio(
     if len(pieces) != len(decoded):
         raise ValueError('duplicate retry chunk')
     del decoded
-    present, prior = _inventory(bucket, uid, cid, start, end, pieces, coverage, deadline)
+    present, prior = _inventory(bucket, uid, cid, start, end, pieces, coverage, deadline, origin)
     chunks: list[RetryReceipt] = []
     for path, (capture, pcm, original) in pieces.items():
         tags = {
@@ -403,7 +415,7 @@ def retain_retry_audio(
         }
         if path not in present:
             guard()
-            gap.create_gap_fill_chunk(pcm, uid, cid, capture, 'enhanced', tags, bucket=bucket, deadline=deadline)
+            create_chunk(pcm, uid, cid, capture, 'enhanced', tags, bucket=bucket, deadline=deadline)
         # A precondition failure is never evidence. Read back the same
         # generation-bound bytes and metadata on both creation and replay.
         required = {
@@ -416,7 +428,7 @@ def retain_retry_audio(
         if present.get(path, receipt.generation) != receipt.generation:
             raise ValueError('retained retry generation changed')
         chunks.append(receipt)
-    if _inventory(bucket, uid, cid, start, end, pieces, coverage, deadline) != (
+    if _inventory(bucket, uid, cid, start, end, pieces, coverage, deadline, origin) != (
         {r.path: r.generation for r in chunks},
         prior,
     ):
@@ -429,5 +441,5 @@ def retain_retry_audio(
             retry=None,
         )
     guard()
-    proof = digest([uid, cid, start, end, [asdict(r) for r in originals], [asdict(r) for r in chunks]])
-    return RetryAudio(start, end, tuple(originals), tuple(chunks), proof)
+    proof = digest([uid, cid, file_spans, [asdict(r) for r in originals], [asdict(r) for r in chunks]])
+    return RetryAudio(start, end, tuple(originals), tuple(chunks), proof, file_spans)

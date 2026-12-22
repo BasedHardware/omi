@@ -1,11 +1,14 @@
 # Verify a mobile retry before partial processing
 
 [Sync and recovery](../sync-and-recovery.md) requires a phone to keep its copy until the server proves custody.
-The storage helper verifies at most 300 seconds of contiguous 16 kHz audio against the owner's archived originals.
+The storage helper verifies at most 300 seconds of 16 kHz audio against the owner's archived originals.
 It rejects mixed, clipped or overlapping ranges. It creates encrypted PCM chunks only at absent keys, verifies each
 generation on replay, and returns a proof for a separate admission transaction. It never closes or acknowledges a
 recording. The caller must hold an exclusive lease and recheck the session, privacy generation and consent.
-This helper alone enables no route or flag.
+Each file retains its own capture time and exact sample count. A pause between files contributes
+no coverage. A negative offset, even one microsecond, blocks the bundle before the first write.
+This prevents clock jitter from silently trimming speech or charging twice for the same samples.
+An independent packet inside a prior gap can fill the missing interval.
 
 Synthetic tests in `backend/tests/unit/test_record_retry_audio.py` cover the four supported filename layouts,
 a retry after an interrupted write, and conflicting ownership, generations and sample ranges.
@@ -49,3 +52,8 @@ packets, unknown clock bounds, incompatible audio, and unverified tails remain u
 
 Upgrade all partial drainers before setting the selector. Do not roll back a drainer to a version
 unaware of this fence while work is outstanding.
+
+Each create-only write requires pessimistic Firestore locking on the consent and deletion records.
+A timed-out storage request can outlive the caller. Keep the selector empty until purge-side
+verification covers a late object after the transaction is gone. The writer makes no second attempt
+and never treats a timeout as proof of custody.

@@ -15,7 +15,12 @@ from utils.batch_pipeline.record_partial_audio import digest, RATE, missing_unit
 
 WAL = 'c' * 64
 START = first.START.timestamp()
-PROOF: dict[str, Any] = dict(audio_start=START + 8, audio_end=START + 10, proof_sha256='a' * 64)
+PROOF: dict[str, Any] = dict(
+    audio_start=START + 8,
+    audio_end=START + 10,
+    proof_sha256='a' * 64,
+    audio_spans=[dict(capture=START + 8, samples=2 * RATE)],
+)
 REQUEST: dict[str, Any] = {**first.REQ, 'content_id': WAL, 'audio_start': START + 8, 'audio_end': START + 10}
 ANOTHER: dict[str, Any] = {**REQUEST, 'content_id': 'd' * 64}
 CONTENT = digest(['1' * 64, 1, 0, '2' * 64])

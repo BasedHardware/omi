@@ -114,7 +114,7 @@ async def test_phone_retry_to_one_coordinator(mode, store, bucket, tmp_path, mon
         before = len(bucket.chunks())
         paths = [wal(tmp_path, second=f'{START.timestamp()+second:.6f}')]
         if files == 2:
-            paths.append(wal(tmp_path, second=f'{START.timestamp()+second+0.01:.6f}', packet=b'\x01\x00' * 3))
+            paths.append(wal(tmp_path, second=f'{START.timestamp()+second+0.040021:.6f}', packet=b'\x01\x00' * 3))
         content = compute_sync_content_id(UID, paths)
         assert (await post()).status_code == 503
         assert len(bucket.chunks()) == before + files
@@ -123,6 +123,10 @@ async def test_phone_retry_to_one_coordinator(mode, store, bucket, tmp_path, mon
     jobs = [row for row in rows.values() if row.get('projection_binding')]
     assert len(jobs) == len({j['projection_binding']['content_id'] for j in jobs}) == 3
     assert len(bucket.chunks()) == 4
+    assert len(rows[JOB]['record_retry_last']['audio_spans']) == 1
+    coverage = rows[JOB]['partial_run']['coverage']
+    assert len(coverage) == 3
+    assert sum(span['end'] - span['start'] for span in coverage) == 323
 
 
 async def exercise_drainer(store, bucket, monkeypatch, expected):

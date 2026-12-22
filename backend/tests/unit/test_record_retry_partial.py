@@ -37,7 +37,12 @@ REQ = dict(
     audio_start=START.timestamp() + 1,
     audio_end=START.timestamp() + 8,
 )
-PROOF: dict[str, Any] = dict(audio_start=START.timestamp() + 1, audio_end=START.timestamp() + 8, proof_sha256='f' * 64)
+PROOF: dict[str, Any] = dict(
+    audio_start=START.timestamp() + 1,
+    audio_end=START.timestamp() + 8,
+    proof_sha256='f' * 64,
+    audio_spans=[dict(capture=START.timestamp() + 1, samples=7 * 16000)],
+)
 
 
 @pytest.fixture
@@ -134,7 +139,12 @@ def test_claim_blocks_old_producer_and_only_publishes_a_partial_once(store):
     assert not retry.check_authority(store, candidate)
     assert retry.commit(store, candidate, **PROOF)
     assert not retry.commit(
-        store, candidate, audio_start=PROOF['audio_start'], audio_end=PROOF['audio_end'], proof_sha256='a' * 64
+        store,
+        candidate,
+        audio_start=PROOF['audio_start'],
+        audio_end=PROOF['audio_end'],
+        audio_spans=PROOF['audio_spans'],
+        proof_sha256='a' * 64,
     )
     assert not retry.prepare(store, **REQ)
     assert before == rows

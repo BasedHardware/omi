@@ -18,6 +18,7 @@ from database.batch_pipeline_store import FirestoreTransaction
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.record_seal_worker import conversation_ref
 from database import record_retry_partial as fence
+from utils.batch_pipeline import record_retry_spans as spans
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline.record_orphan_repair import row_state
 from utils.batch_pipeline.record_partial import page_content
@@ -194,7 +195,7 @@ def _eligible(tx, current, uid, cid, content_id, now):
         span = _frames(claim.get('audio_start'), claim.get('audio_end'))
         if not fence.valid_digest(claim.get('proof_sha256')) or not fence.valid_digest(claim.get('content_id')):
             return False
-        if not span or not any(x['start'] <= span[0] and span[1] <= x['end'] for x in coverage):
+        if not span or not spans.proven(claim, coverage, receipt['audio_start']):
             return False
     return _committed(tx, job, run)
 
@@ -212,7 +213,9 @@ def _fits(row, coverage, audio_start, audio_end):
         <= receipt['window_end'].timestamp()
     ):
         return False
-    left, right = span
+    origin = receipt['audio_start']
+    left = spans.frame_start(audio_start, origin)
+    right = spans.frame_start(audio_end, origin)
     return not any(r['start'] < right and left < r['end'] for r in coverage)
 
 
@@ -368,17 +371,20 @@ def check_authority(store, candidate) -> bool:
         return False
 
 
-def commit(store, candidate, *, audio_start: float, audio_end: float, proof_sha256: str) -> bool:
+def commit(
+    store, candidate, *, audio_start: float, audio_end: float, proof_sha256: str, audio_spans: list[dict]
+) -> bool:
     """Wake the same coordinator only. Success is not a phone acknowledgement."""
     span = _frames(audio_start, audio_end)
     if (
         not span
+        or not spans.valid_spans(audio_spans, audio_start, audio_end)
         or not fence.valid_digest(proof_sha256)
         or audio_start != candidate.audio_start
         or audio_end != candidate.audio_end
     ):
         return False
-    proof = dict(frames=list(span), audio_start=audio_start, audio_end=audio_end, proof_sha256=proof_sha256)
+    proof = dict(audio_spans=audio_spans, audio_start=audio_start, audio_end=audio_end, proof_sha256=proof_sha256)
 
     @firestore.transactional
     def wake(raw):

@@ -111,6 +111,7 @@ def retain(paths, **kwargs):
         paths,
         content_id=kwargs.pop('content_id', compute_sync_content_id(UID, paths)),
         check_authority=kwargs.pop('check_authority', lambda: True),
+        create_chunk=retry.gap.create_gap_fill_chunk,
         deadline=kwargs.pop('deadline', time.monotonic() + 45),
         **kwargs,
     )
@@ -157,12 +158,12 @@ def test_retry_after_first_write_proves_both_files(tmp_path, bucket):
     assert retain(paths[::-1]) == result
 
 
-@pytest.mark.parametrize('second', ['1770000000.134999', '1770000000.135001', '1770000000.5'])
-def test_no_overlap_holes_or_padding(tmp_path, bucket, second):
+@pytest.mark.parametrize('second', ['1770000000.134999', '1770000000.131'])
+def test_refuses_even_subsample_overlap(tmp_path, bucket, second):
     paths = [wal(tmp_path), wal(tmp_path, second=second)]
     storage.archive_mobile_batch_raw_files(UID, paths)
     assert not retry.validate_retry_audio(UID, paths, content_id=compute_sync_content_id(UID, paths))
-    with pytest.raises(ValueError, match='noncontiguous'):
+    with pytest.raises(ValueError, match='overlapping'):
         retain(paths)
     assert not bucket.chunks()
 
@@ -310,6 +311,7 @@ def partial(tmp_path, bucket):
         'record_retry_partial': dict(
             version=1,
             audio_start=previous.audio_start,
+            audio_spans=previous.audio_spans,
             audio_end=previous.audio_end,
             content_id=compute_sync_content_id(UID, paths),
             privacy_generation=2,
@@ -425,6 +427,7 @@ def test_prior_marker_with_odd_sample_count_rounds_to_firestore_clock(tmp_path, 
     assert rounded.timestamp() < marker.audio_end
     partial['record_retry_partial'].update(
         audio_start=marker.audio_start,
+        audio_spans=marker.audio_spans,
         audio_end=marker.audio_end,
         proof_sha256=marker.proof_sha256,
         content_id=compute_sync_content_id(UID, paths),
@@ -453,3 +456,41 @@ def test_other_packet_cannot_inherit_partial_storage_before_commit(tmp_path, buc
     assert bucket.chunks() == interrupted
     assert len(retain(first, row=row).chunks) == 2
     assert len(bucket.chunks()) == count + 2
+
+
+@pytest.mark.parametrize('delay_us', [1, 1000, 30000, 2000000])
+def test_separate_files_keep_wall_clock_gaps(tmp_path, bucket, delay_us):
+    # The phone timestamps each new file independently when packets resume.
+    second = START + 0.135 + delay_us / 1e6
+    paths = [wal(tmp_path), wal(tmp_path, second=f'{second:.6f}')]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    result = retain(paths, row={**ROW, 'finished_at': AT + timedelta(seconds=3)})
+    assert len(result.chunks) == 2
+    assert [r.size for r in result.chunks] == [320, 320]
+    assert result.audio_end == float(f'{second:.6f}') + 0.01
+    assert [s['samples'] for s in result.audio_spans] == [160, 160]
+    assert result.audio_spans[1]['capture'] == float(f'{second:.6f}')
+    assert retain(paths[::-1], row={**ROW, 'finished_at': AT + timedelta(seconds=3)}) == result
+
+
+def test_gap_can_be_filled_without_retranscribing_surrounding_files(tmp_path, bucket, partial):
+    paths = [wal(tmp_path, second='1770000000.240017'), wal(tmp_path, second='1770000000.471039')]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    packet = retain(paths, row=partial)
+    origin = partial['record_retry_partial']['audio_start']
+    for source in packet.audio_spans:
+        left = round(origin * 16000) + round((source['capture'] - origin) * 16000)
+        partial['record_retry_coverage'].append(dict(start=left, end=left + source['samples']))
+    hole = [wal(tmp_path, second='1770000000.300001')]
+    storage.archive_mobile_batch_raw_files(UID, hole)
+    result = retain(hole, row=partial)
+    assert len(result.chunks) == 1 and result.chunks[0].size == 320
+    assert len(bucket.chunks()) == 5
+
+
+def test_cross_packet_negative_microsecond_does_not_round_away(tmp_path, bucket, partial):
+    paths = [wal(tmp_path, second='1770000000.144999')]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    with pytest.raises(ValueError, match='overlapping'):
+        retain(paths, row=partial)
+    assert len(bucket.chunks()) == 2
