@@ -233,9 +233,10 @@ def _declared(stage, reason='-'):
     _count(DECLARED.labels(stage, reason))
 
 
-def observe_declared_returned():
+def observe_declared_returned(fence):
     """Python committed an atomic handback of a declared Go recording."""
-    _declared('returned')
+    if fence.get('declared_share') is True:
+        _declared('returned')
 
 
 ZERO_COMPLETION_ALARMS = Counter(
@@ -654,7 +655,6 @@ def _claim(
     protected = protected_native_record_enabled(uid)
     selected = declared_server_batch and declared_record_selected(uid, content)
     cap = DECLARED_DAILY_CLAIM_CAP
-    day = datetime.fromtimestamp(now, timezone.utc).strftime('%Y%m%d')
 
     def body(tx):
         latest = tx.get('jobs', segment)
@@ -673,6 +673,8 @@ def _claim(
             # absolute daily cap in this transaction; any existing fence ignores both.
             if not selected:
                 return 'stale'
+            # The UTC day this claim commits in, never the earlier admission start.
+            day = datetime.now(timezone.utc).strftime('%Y%m%d')
             quota = tx.get(QUOTA_TABLE, day)
             used = quota.get('claims', 0)
             if type(used) is not int or not 0 <= used < cap:
@@ -713,7 +715,8 @@ def _claim(
             and not latest.get('capture_source_conversation_id')
             and latest.get('journal_generation') is None
         )
-        snapshots = _claim_authority(tx, uid, cid, latest['privacy_generation']) if lookup else {}
+        # A continuation also skips the intake switch, so it reruns the live privacy authority too.
+        snapshots = _claim_authority(tx, uid, cid, latest['privacy_generation']) if lookup or continuing else {}
         row = snapshots.get('conversations', {}).get(cid)
         if row is None:
             row = tx.get('conversations', f'{uid}/{cid}')
@@ -788,6 +791,7 @@ def _claim(
                 )
         if quota is not None:
             tx.put(QUOTA_TABLE, day, {'claims': quota.get('claims', 0) + 1, 'cap': cap, 'day': day})
+        # Counters follow only fences the per-recording share created (routed -> completed | returned).
         preserved_usage = (
             {key: fence[key] for key in _PRESERVED_USAGE_FIELDS if key in fence}
             if fence.get('usage_committed_at') is not None
@@ -802,6 +806,7 @@ def _claim(
                 'engine': 'go',
                 'kind': KIND,
                 **({'server_batch_only': True, 'byok': bool(marker.get('byok'))} if declared_server_batch else {}),
+                **({'declared_share': True} if quota is not None else {}),
                 'engine_epoch': marker['engine_epoch'],
                 'job_id': marker['handle'],
                 'claim_token': marker['claim_token'],
@@ -1082,7 +1087,7 @@ async def _settle(store, uid, content, segment, fence, now, current, *, prior_st
         )
         if result == 'handed_back':
             observe_handback(state, content)
-            if fence.get('server_batch_only') is True:
+            if fence.get('declared_share') is True:
                 _declared('returned')
             return None
         if result == 'retained':
@@ -1118,7 +1123,7 @@ async def _settle(store, uid, content, segment, fence, now, current, *, prior_st
                 'completed_partial' if (state == 'partial_failure' or status.get('failed_segments')) else 'completed'
             )
             mode = 'server_batch_declared' if declared_server_batch else 'live'
-            if declared_server_batch:
+            if fence.get('declared_share') is True:
                 _declared('completed')
             _observe(outcome, content)
             _count(COMPLETIONS.labels(mode, outcome))
@@ -1203,7 +1208,8 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
                     )
                     if result == 'handed_back':
                         observe_handback(observed, content)
-                        _declared('returned')
+                        if fence.get('declared_share') is True:
+                            _declared('returned')
                         return None
                     if result == 'lost':
                         _observe('fence_lost', content)
@@ -1457,6 +1463,8 @@ async def route(
             if declared_new:
                 # The claim stands and settles on workerd's own answer; count it as sent.
                 _declared('routed')
+            elif continuation:
+                _declared('continued')
             _observe('fallback_unavailable', content)
             return {'outcome': 'go_pending', 'job_id': handle}
     finally:

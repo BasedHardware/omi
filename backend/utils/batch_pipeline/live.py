@@ -1094,7 +1094,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     if _admitted_these_units(admitted, binding.job_id):
         if handback:
             go_native_record.observe_handback(handback_state, content)
-            go_native_record.observe_declared_returned()
+            go_native_record.observe_declared_returned(handback)
         await _manual_finish_admitted(
             store,
             uid,

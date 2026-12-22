@@ -2875,7 +2875,9 @@ def test_declared_counters_by_case(declared_run, monkeypatch, case):
     assert _declared_stage('refused', 'claim_changed') - refused == int(case == 'claim_changed')
 
 
-QUOTA_DAY = ('declared_record_quota', SEALED.strftime('%Y%m%d'))
+def _quota_day():
+    # Keyed by the UTC day the claim commits in.
+    return ('declared_record_quota', datetime.now(timezone.utc).strftime('%Y%m%d'))
 
 
 @pytest.mark.parametrize(
@@ -2887,22 +2889,22 @@ def test_declared_daily_cap_bounds_new_claims(external_record, monkeypatch, cap,
     store = external_record
     store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
     if used is not None:
-        store.rows[QUOTA_DAY] = {'claims': used, 'cap': int(cap), 'day': QUOTA_DAY[1]}
+        store.rows[_quota_day()] = {'claims': used, 'cap': int(cap), 'day': _quota_day()[1]}
     posts = []
     result = _route_declared(store, monkeypatch, posts)
     assert bool(posts) is claims
     if claims:
         assert store.rows[FENCE]['engine'] == 'go'
-        assert store.rows[QUOTA_DAY]['claims'] == (used or 0) + 1
+        assert store.rows[_quota_day()]['claims'] == (used or 0) + 1
     else:
         assert result is None and not store.rows.get(FENCE)
-        assert store.rows.get(QUOTA_DAY, {}).get('claims') == used
+        assert store.rows.get(_quota_day(), {}).get('claims') == used
 
 
 def test_declared_daily_cap_never_blocks_recordings_already_on_go(declared_drains, monkeypatch):
     run = declared_drains
     store = run.store
-    assert store.rows[QUOTA_DAY]['claims'] == 1
+    assert store.rows[_quota_day()]['claims'] == 1
     monkeypatch.setattr(go_native_record, 'DECLARED_DAILY_CLAIM_CAP', 0)
     run.drain()
     assert store.rows[JOB]['state'] == 'committed'
@@ -2911,5 +2913,30 @@ def test_declared_daily_cap_never_blocks_recordings_already_on_go(declared_drain
     run.drain()
     run.drain()
     assert store.rows[JOB]['state'] == 'committed' and store.rows[FENCE]['upload_revision'] == 4
-    assert store.rows[QUOTA_DAY]['claims'] == 1
+    assert store.rows[_quota_day()]['claims'] == 1
     assert len(run.posts) == 2 and len(run.hourly) == 1
+
+
+def test_continuation_reruns_live_privacy_authority(declared_drains, monkeypatch):
+    # A Go-billed recording's reseal skips the intake switch, never the privacy authority.
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    run = declared_drains
+    store = run.store
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    store.rows[TARGET]['record_upload_revision'] = 4
+    store.rows[JOB]['state'] = 'record_pending'
+    checks = []
+
+    def purging(tx, uid, ids, generation):
+        checks.append(generation)
+        raise BatchPrivacyBlocked('purging')
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', purging)
+    run.drain()
+    assert checks == [store.rows[JOB]['privacy_generation']]
+    assert len(run.posts) == 1 and store.rows[FENCE]['upload_revision'] == 3
+    assert len(run.hourly) == 1
