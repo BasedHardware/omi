@@ -163,6 +163,7 @@ from database import (
 )
 from database.speaker_evidence_verification import observe_sweep
 from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
+from utils.hidden_paywall_signups import record_hidden_signup
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
 from utils.llm.followup import followup_question_prompt
@@ -1714,6 +1715,8 @@ async def _user_subscription_response(
             )
 
     show_subscription_ui = not await read_billing_db(should_hide_subscription_ui, uid, x_app_platform, x_app_version)
+    if not show_subscription_ui:
+        await read_billing_db(record_hidden_signup, uid, x_app_platform, x_app_version)
     # Read from the true plan, before the client remap below.
     trial_eligible = subscription.plan == PlanType.basic and await read_billing_db(_never_subscribed, uid)
 

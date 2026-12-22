@@ -1541,6 +1541,11 @@ def try_acquire_user_platform_write_lock(uid: str, platform: str, ttl: int = 600
         return True
 
 
+def claim_hidden_paywall_signup(uid: str, ttl: int = 60 * 60 * 48) -> bool:
+    """True the first time this new account is counted as served a hidden paywall (the app asks many times)."""
+    return r.set(f'users:{uid}:hidden_paywall_signup', '1', ex=ttl, nx=True) is not None
+
+
 def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
     """Mark that user has updated personas (expires at the user's next midnight).
 

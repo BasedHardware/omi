@@ -173,7 +173,19 @@ def test_no_payment_issue_unless_stripe_says_past_due_or_unpaid(monkeypatch, str
     assert 'payment_issue' not in body
 
 
+@pytest.mark.parametrize('hidden', [True, False])
+def test_only_a_hidden_answer_is_checked_for_a_new_signup(monkeypatch, hidden):
+    recorded = []
+    monkeypatch.setattr(users_router, 'record_hidden_signup', lambda *args: recorded.append(args))
+
+    body, _ = _client(monkeypatch, hide_subscription_ui=hidden)
+
+    assert body['show_subscription_ui'] is not hidden
+    assert recorded == ([('fixture-user', 'ios', '1.0.600')] if hidden else [])
+
+
 def test_hidden_subscription_ui_never_reports_or_reads_an_invoice(monkeypatch):
+    monkeypatch.setattr(users_router, 'record_hidden_signup', lambda *args: None)
     body, stripe_calls = _client(monkeypatch, hide_subscription_ui=True)
 
     assert 'payment_issue' not in body
