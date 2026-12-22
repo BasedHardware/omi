@@ -80,7 +80,9 @@ class Original:
                 if count >= MAX_ORIGINALS or len(published) >= MAX_ORIGINALS or job in ids or job in published:
                     raise receipts.HandoffConflict('invalid original count')
                 destination = new_record_wal_route(uid) or storage.private_cloud_sync_bucket
-                checkpoint = view._ref('control', slot_checkpoint(destination))
+                checkpoint = store.client.collection(f'{store.namespace}_control').document(
+                    slot_checkpoint(destination)
+                )
                 first_slot = not checkpoint.get(transaction=tx).exists
                 capacity.reserve(store.client, tx, uid, [self.file])
                 if first_slot:
