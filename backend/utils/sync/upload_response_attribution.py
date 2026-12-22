@@ -21,7 +21,8 @@ raised. The counters include:
   is marked, so its ``branch`` is the privacy reason (``conversation_deleted``,
   ``recording_privacy_changed``, ...) rather than ``body_code`` (#28256).
 - ``omi_record_wal_handoff_rollover_total{route,outcome}``: only expired
-  session mismatches, including a proven replay of a completed job.
+  session mismatches, including a proven replay of a completed job. A strict
+  legacy envelope prefixes the final outcome with ``s1_`` on both routes.
 - ``omi_sync_upload_firestore_reads_total{route,status,reason}``: the billed
   Firestore reads the request made before answering, from the request-scoped
   read trace (``utils.observability.firestore_request_reads``). Reads by
@@ -173,20 +174,23 @@ _ROLLOVER_REFUSALS = frozenset(
 )
 
 
-def mark_rollover(answer: object, outcome: str) -> None:
+def mark_rollover(answer: object, outcome: str, *, s1: bool = False) -> None:
     # A replacement response drops the marker. Keep the existing attribution untouched.
-    setattr(answer, '_closed_rollover', outcome)
+    setattr(answer, '_closed_rollover', (outcome, s1))
 
 
 def _observe_rollover(route: str, answer: Any, status: str, branch: str) -> None:
-    outcome = getattr(answer, '_closed_rollover', None)
-    if outcome is None:
+    marker = getattr(answer, '_closed_rollover', None)
+    if marker is None:
         return
+    outcome, s1 = marker
     if status == '409' and branch == 'session_mismatch':
         if outcome not in _ROLLOVER_REFUSALS:
             outcome = UNKNOWN
     elif status != '202' or outcome != 'replayed' or json.loads(answer.body).get('status') != 'completed':
         return
+    if s1:
+        outcome = f's1_{outcome}'
     ROLLOVER.labels('sync' if route == '/v2/sync-local-files' else 'receipt', outcome).inc()
 
 

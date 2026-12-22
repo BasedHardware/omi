@@ -763,6 +763,7 @@ async def _registered_record_response(
     replay_pin=None,
     rollover_target=None,
     rollover_skip=None,
+    rollover_s1=False,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -1034,7 +1035,7 @@ async def _registered_record_response(
                 outcome = 'skip_no_jobs'
             elif coalesced:
                 outcome = 'skip_coalesced'
-            elif claims:
+            elif positioned or bool(claims) != rollover_s1:
                 outcome = 'skip_capture_evidence'
             elif coverage_recovery_handle is not None or recovery_file_ids:
                 outcome = 'skip_recovery'
@@ -1044,15 +1045,15 @@ async def _registered_record_response(
                 outcome = 'skip_not_selected'
             else:
                 status, outcome = await record_wal_rollover.completed(
-                    *proof_args, binding['conversation_id'], paths, lambda: artifacts_for(store)
+                    *proof_args, binding['conversation_id'], paths, lambda: artifacts_for(store), claims=claims or None
                 )
                 if status:
                     response = start_response(status)
                     receipt_replayed()
-                    upload_response_attribution.mark_rollover(response, 'replayed')
+                    upload_response_attribution.mark_rollover(response, 'replayed', s1=rollover_s1)
                     return response
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
-            upload_response_attribution.mark_rollover(response, outcome)
+            upload_response_attribution.mark_rollover(response, outcome, s1=rollover_s1)
             return response
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
         return _custody_conflict(_ConflictBranch.RECOVERY_INVALID)
