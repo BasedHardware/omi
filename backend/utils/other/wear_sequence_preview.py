@@ -1,17 +1,21 @@
-"""An operator's look at a wear sequence before its rule is written: counts only.
+"""An operator's look at a wear sequence or retention push before its rule is written: counts only.
 
 ``scripts/omi_flags.py set KEY --payload ... --dry-run`` prints this as ``next_pass``: where the
 people in the sequence stand now, and which step or lesson each group gets next under the rule as
-it reads today and as the proposed payload would make it read. Nothing here writes, and nothing
-names an account.
+it reads today and as the proposed payload would make it read. For a single-message push
+(utils/other/retention_push_config.py) it is the values that would change and the room left under
+today's cap. Nothing here writes, and nothing names an account.
 """
 
 from __future__ import annotations
 
 import os
+import importlib
 from collections import Counter
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
+import utils.other.retention_push_config as push_config
 import utils.other.wear_sequence_config as config
 
 DAY_SECONDS = 86400
@@ -20,6 +24,13 @@ _SLACK_SECONDS = 2 * 3600
 # Above every owner there is.
 MAX_OWNERS = 500000
 _NOTHING = 'nothing'
+# Where each single-message push counts the pushes it took in a UTC day.
+_PUSH_CLAIMS = {
+    push_config.SILENT_DEVICE_KEY: 'database.silent_device_push_claims',
+    push_config.FIRST_WEEK_KEY: 'database.first_week_silence_push_claims',
+    push_config.SKIP_DAY_KEY: 'database.skip_day_silence_push_claims',
+    push_config.SUMMARY_READY_KEY: 'database.summary_ready_push_claims',
+}
 
 
 def _read(read: Any, payload: Optional[str]) -> Any:
@@ -119,6 +130,38 @@ def lesson_counts(
     }
 
 
+def push_changes(
+    key: str, current_payload: Optional[str], proposed_payload: Optional[str], taken_today: Optional[int]
+) -> Dict[str, Any]:
+    """What the next pass of a single-message push would do differently under ``proposed_payload``:
+    each value that changes, and the room under the day's cap now and then."""
+    read, write = push_config.READERS[key]
+    now_plan, proposed = _read(read, current_payload), read(proposed_payload)
+    before, after = write(now_plan), write(proposed)
+    changes = {
+        name: {'now': before.get(name), 'proposed': after.get(name)}
+        for name in sorted(set(before) | set(after))
+        if before.get(name) != after.get(name)
+    }
+    found: Dict[str, Any] = {'changes': changes, 'same_push_as_now': not changes}
+    if taken_today is not None:
+        found['taken_today_utc'] = taken_today
+        found['room_now'] = max(0, now_plan.daily_cap - taken_today)
+        found['room_proposed'] = max(0, proposed.daily_cap - taken_today)
+    return found
+
+
+def _taken_today(key: str, now_epoch: int) -> Optional[int]:
+    if not os.getenv('REDIS_DB_HOST'):
+        return None
+    try:
+        # Imported here: the module opens the Redis client it is configured for.
+        claims = importlib.import_module(_PUSH_CLAIMS[key])
+        return int(claims.daily_count(datetime.fromtimestamp(now_epoch, tz=timezone.utc).strftime('%Y-%m-%d')))
+    except Exception:
+        return None
+
+
 def next_pass(
     key: str, current_payload: Optional[str], proposed_payload: Optional[str], flags_client: Any, now_epoch: int
 ) -> Optional[Dict[str, Any]]:
@@ -145,4 +188,6 @@ def next_pass(
         except Exception as error:
             return {'unavailable': f'the sequence state could not be read ({type(error).__name__})'}
         return reactivation_counts(now_plan, proposed, owners, now_epoch)
+    if key in _PUSH_CLAIMS:
+        return push_changes(key, current_payload, proposed_payload, _taken_today(key, now_epoch))
     return None

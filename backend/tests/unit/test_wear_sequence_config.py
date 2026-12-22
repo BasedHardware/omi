@@ -430,7 +430,7 @@ def test_the_counts_say_which_lesson_each_trial_day_gets() -> None:
 
 
 def test_counts_for_a_rule_that_is_no_sequence_and_without_redis(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert preview.next_pass('summary-ready-push', None, None, object(), 0) is None
+    assert preview.next_pass('some-other-flag', None, None, object(), 0) is None
     monkeypatch.delenv('REDIS_DB_HOST', raising=False)
     without = preview.next_pass(REACTIVATION, '{"daily_cap": 10000}', None, object(), 0)
     assert without is not None and 'REDIS_DB_HOST' in without['unavailable']
