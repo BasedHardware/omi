@@ -3,7 +3,9 @@
 SCA-2070 covers the design and offline fixture. SCA-3161 closed the isolated
 rehearsal route (GKE Warden's webhooks run in the managed control plane), so the
 protected workflow uses live production server dry-runs instead; see
-[Protected workflow operation](#protected-workflow-operation). The automatic path qualifies and promotes ordinary changes. Release owns incidents and exceptional changes. The serving target is Deployment
+[Protected workflow operation](#protected-workflow-operation). Development qualifies ordinary
+changes on push. The deployer dispatches production rolls. Release owns
+incidents and exceptional changes. The serving target is Deployment
 `prod-omi-pusher` in `prod-omi-backend`. The shared dependency is
 `prod-omi-backend-config` in that namespace.
 
@@ -288,41 +290,19 @@ effective inputs, admission drift and concurrent changes. The fixture's
 coverage and writer-exclusion flags model preconditions that the production
 adapter must independently prove.
 
-## Automatic production promotion
+## Production promotion after development qualification
 
-Ordinary Pusher code changes ship under R-20261202-01. A successful main push
-run of `gcp_backend_pusher_auto_deploy.yml` triggers the image-only job. The job
-re-resolves that run and its development deployment and semantic qualification
-artifacts, and checks first-attempt Release Eligibility for the exact source SHA.
-It promotes the qualified digest into the production registry and verifies
-digest parity. The production job patches the image on the live Deployment and
-uses the live configuration. Release routes only decisions in the five reserved
-classes to David: new or increased spend above $20/day or $100 one-time
-(R-20261209-10), irreversible deletion, access or workflow edits, customer
-communications, and user-visible UX.
+A successful main push run of `gcp_backend_pusher_auto_deploy.yml` produces
+qualification evidence. Only an explicit `workflow_dispatch` can start
+`gcp_backend_pusher.yml`. The deployer selects a qualified digest, verifies
+an inverse and supplies the digest and qualification run ID to the protected
+production workflow. Keep unresolved writes on hold until Release reconciles
+the serving receipt. See [Protected workflow operation](#protected-workflow-operation).
 
-### Enable the automatic entry point
+The automatic entry point is retired. Its guard and receipt
+formats remain relevant when reconciling historical attempts.
 
-Release provisions the dedicated `pusher-prod-auto` GitHub environment after
-the workflow and access changes have been reviewed. Restrict deployments to
-`main`, and leave the reviewer gate on the manual `prod` environment. In the new
-environment, set `GKE_CLUSTER` and `RUNTIME_GCP_PROJECT_ID` to the production
-targets and provision the Release notifier secrets `TELEGRAM_BOT_TOKEN` and
-`TELEGRAM_CHAT_ID`. Verify the existing production WIF bindings admit
-`BasedHardware/omi` on `main` for this workflow and environment, including the
-Firestore index reader. Confirm the deploy identity can read the serving
-Pusher Ingress and list Cloud Monitoring time series in `based-hardware`.
-Before enabling automatic promotion for the first time, run an approved full
-production Helm deployment and verify that it uploads a
-`pusher-prod-deployment-receipt` that matches the live Deployment. An older
-image-only receipt without its serving template hash is refused with
-`serving_receipt_requires_rebaseline`.
-Set the environment variable
-`PUSHER_AUTO_PROMOTE_ENABLED=true` to enable the workflow. Clear that value to
-pause future automatic runs. GitHub can replace a pending run in a concurrency
-group, so keep both acceptance changes far enough apart for each to serve.
-
-### Production request guard
+### Historical automatic promotion request guard
 
 The automatic job resolves the backend target from the live Pusher Ingress.
 It compares two five-minute windows from the production internal Application Load
@@ -350,7 +330,7 @@ A recent successful automatic receipt already proves when its candidate
 began serving. After a manual deployment or rollback, allow seven to eight
 minutes after the receipt upload for a new incumbent window to settle.
 
-### Incumbent and rollback receipts
+### Historical automatic promotion receipts
 
 The image-only producer uploads `pusher-image-only-receipt` after the job,
 including a marker created before every live patch. The promotion and manual
@@ -373,7 +353,7 @@ fails, it makes one guarded attempt to restore the exact incumbent when
 the live Deployment still matches the rollback preconditions. A verified
 reverse emits `REVERSED`, the restored serving digest and its Deployment
 identity. Release receives the receipt and the failed forward run remains
-visible. A later automatic run can consume that reverse receipt. An unsafe
+visible. Preserve that reverse receipt for reconciliation. An unsafe
 or unconfirmed reverse emits `HOLD` and pages Release.
 
 For acceptance, record two consecutive ordinary main SHAs with their
@@ -381,7 +361,8 @@ successful development and production run IDs, serving digests and
 `incumbent_receipt` artifact IDs. Record a verified rollback receipt naming
 the first of those digests as the restored image. Use the approved manual
 rollback entry point below when Release runs a rollback drill. For a missing
-receipt or a `HOLD` that cannot pass the readback below, pause automatic promotion and reconcile the serving
+receipt or a `HOLD` that cannot pass the readback below, pause Pusher dispatches
+and reconcile the serving
 workload under Release custody. An approved, successful full Helm deployment
 with a live production receipt re-establishes the chain when Release has
 verified the intended chart and config.
@@ -429,7 +410,7 @@ produces isolated canary evidence. Replay the read-only preview and canary
 verification before approving the manual promote.
 
 A manual rollback uses the latest successful image-only promotion, including
-an automatic promotion. Reuse its four binding fields (`source_sha`,
+a historical automatic promotion. Reuse its four binding fields (`source_sha`,
 `prior_image`, `candidate_image`, `qualification_run_id`) and include
 `"promotion": {"run_id": <successful image-only promote run>}`. The production
 approval applies to this manual dispatch. The rollback verifies the live
@@ -567,18 +548,8 @@ where a candidate→baseline inverse does not apply.
 
 ### Manual recovery after a HOLD
 
-The next protected automatic run can finish a failed automatic reverse
-verification (`UNCERTAIN_AFTER_WRITE`, `reverse_serving_unverified`,
-`reverse_patch=succeeded`) without patching. The HOLD must already show
-the original UID and prior image. Its linked image-only receipt must be
-the immediately preceding write and prove the restored template. The job
-checks both producers, namespace and Deployment identity, rollout, drained
-old pods, ready digests, stable custody and the strict deploy-status report.
-On success the new receipt records `hold_recovery.status=REVERSED` with
-both artifact references. The original run stays failed. Source ordering
-and request windows still use the held run. Until a new write succeeds or
-is verified reversed, each automatic run repeats the readback. If the
-evidence is missing or any check fails, follow the manual steps below.
+Do not wait for another development qualification to resolve an uncertain
+production write. Reconcile the most recent write and its receipt first.
 
 The job may already have made its one reverse attempt; the receipt's
 `reverse_patch` says whether it was not attempted, rejected on preconditions,

@@ -10,7 +10,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
@@ -395,10 +394,13 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     await _clearStoredDevice(deviceId);
     // Fully tear down the connection, transport and native service.
     if (deviceId.isNotEmpty) {
-      await ServiceManager.instance().device.forgetDevice(deviceId);
+      // forgetDevice also unmanages the native link. Bounded and caught: a native side that fails
+      // or never answers must not strand Forget Device before the local cleanup below.
       try {
-        BleHostApi().unmanageDevice(deviceId);
-      } catch (_) {}
+        await ServiceManager.instance().device.forgetDevice(deviceId).timeout(const Duration(seconds: 10));
+      } catch (error) {
+        Logger.debug('Forget device teardown failed: ${error.runtimeType}');
+      }
     }
     provider.setIsConnected(false);
     await provider.setConnectedDevice(null);
@@ -646,13 +648,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             title: l10n.disconnectDevice,
             showChevron: false,
             onTap: () => _disconnectDevice(provider),
-          )
-        else
-          OmiSettingsRow(
-            key: const Key('connect_device_button'),
-            leading: const FaIcon(FontAwesomeIcons.bluetooth),
-            title: l10n.connectDevice,
-            onTap: _openConnect,
           ),
         OmiSettingsRow(
           key: const Key('forget_device_button'),
@@ -724,7 +719,17 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           if (provider.isConnected)
             _customizationGroup(paired ?? connected, provider)
           else
-            const DeviceDisconnectedCard(),
+            OmiSettingsGroup(
+              children: [
+                const DeviceDisconnectedMessage(),
+                OmiSettingsRow(
+                  key: const Key('connect_device_button'),
+                  leading: const FaIcon(FontAwesomeIcons.bluetooth),
+                  title: context.l10n.connectDevice,
+                  onTap: _openConnect,
+                ),
+              ],
+            ),
           gap,
           _deviceGroup(provider),
           gap,

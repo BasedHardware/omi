@@ -1,5 +1,6 @@
 """Reap abandoned pre-admission staging without expiring accepted audio."""
 
+from collections import Counter as Tally
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import hashlib
@@ -56,7 +57,53 @@ RESULT_ATTACH_OUTCOMES = Counter(
 RESULT_UPLOAD_TO_ATTACH = Histogram(
     'omi_batch_pipeline_result_upload_to_attach_seconds', 'Time from local upload success to durable attach', ['mode']
 )
+RESERVATION_KINDS = ('audio', 'result', 'results', 'voice_evidence')
+STAGING_RESERVATIONS = Counter(
+    'omi_batch_pipeline_staging_reservations_total', 'Acknowledged new staging reservations', ['kind']
+)
+STAGING_VISITS = Counter(
+    'omi_batch_pipeline_staging_visits_total', 'Final decisions for handled staging rows', ['kind', 'reason']
+)
+STAGING_SKIPPED = Counter(
+    'omi_batch_pipeline_staging_skipped_total', 'Fetched staging rows never handed to the reaper', ['kind']
+)
+STAGING_PASSES = Counter('omi_batch_pipeline_staging_passes_total', 'Started staging scans by ending', ['outcome'])
+for _kind in RESERVATION_KINDS:
+    STAGING_RESERVATIONS.labels(_kind)
+for _kind in (*RESERVATION_KINDS, 'other'):
+    STAGING_SKIPPED.labels(_kind)
+    for _reason in (
+        'absent_deadline',
+        'invalid_deadline',
+        'future_deadline',
+        'grace',
+        'erasure',
+        'accepted_source',
+        'active_lease',
+        'go_custody',
+        'missing_uri',
+        'matched',
+        'orphan_scheduled',
+        'error',
+    ):
+        STAGING_VISITS.labels(_kind, _reason)
+for _ending in ('short', 'short_with_row_error', 'deadline', 'saturated', 'partial', 'error'):
+    STAGING_PASSES.labels(_ending)
+
+
+def _count(metric, *labels, amount=1):
+    try:
+        metric.labels(*labels).inc(amount)
+    except Exception:
+        pass  # A failed observation must never retry a committed operation.
+
+
+def observe_reservation(kind: str) -> None:
+    _count(STAGING_RESERVATIONS, kind)
+
+
 RESULT_RESERVATION_COLLECTORS = (
+    STAGING_RESERVATIONS,
     RESULT_RESERVATION_READS,
     RESULT_RESERVATION_CANDIDATES,
     RESULT_RESERVATION_OUTCOMES,
@@ -192,6 +239,15 @@ def unsettled(
     client: Any, namespace: str, before: datetime, limit: int = 100, after: Any = None
 ) -> list[tuple[str, Any]]:
     """Due reservations oldest first as ``(id, write_pending_until)``; ``after`` is the last pair's reverse."""
+    return [(key, deadline) for key, deadline, _ in _due_page(client, namespace, before, limit, after)]
+
+
+def _kind_of(row):
+    kind = row.get('kind')
+    return kind if isinstance(kind, str) and kind in RESERVATION_KINDS else 'other'
+
+
+def _due_page(client, namespace, before, limit, after):
     query = (
         client.collection(f'{namespace}_artifacts')
         .where('write_pending_until', '<=', before)
@@ -201,27 +257,80 @@ def unsettled(
         # The implicit order of a single inequality, made explicit for the cursor: no new index.
         query = query.order_by('__name__').start_after({'write_pending_until': after[0], '__name__': after[1]})
     docs = query.limit(max(1, min(limit, 100))).stream()
-    return [(doc.id, (doc.to_dict() or {}).get('write_pending_until')) for doc in docs]
+    page = []
+    for doc in docs:
+        row = doc.to_dict() or {}
+        page.append((doc.id, row.get('write_pending_until'), _kind_of(row)))
+    return page
+
+
+def _pass_ending(result, size):
+    if result.read > result.scanned:  # No stop callback. Only the deadline interrupts a page.
+        return 'deadline'
+    if result.complete:
+        return 'short_with_row_error' if result.error else 'short'
+    if result.pages and result.read == result.pages * size:
+        return 'saturated'
+    return 'partial'
 
 
 def reap(store: Any, now: datetime, *, limit: int = 100) -> int:
     """One guarded pass; returns rows reaped. A raising or skipped row never stops the rows behind it."""
     before = now - ORPHAN_GRACE
-    reaped = REAP_SCAN.run(
-        lambda after, size: unsettled(store.client, store.namespace, before, size, after),
-        lambda row: reap_one(store, row[0], now),
-        key=lambda row: (row[1], row[0]),
-        page_size=min(limit, REAP_SCAN.page_size),
-    )
-    return reaped.progressed
+    size = max(1, min(limit, REAP_SCAN.page_size))
+    pending = Tally()
+    visits = Tally()
+    extra = Tally()
+
+    def fetch(after, size):
+        if not extra:
+            extra['start_head' if after is None else 'start_resume'] = 1
+        page = _due_page(store.client, store.namespace, before, size, after)
+        pending.update(kind for _, _, kind in page)
+        return page
+
+    def handle(row):
+        key, _, kind = row
+        pending[kind] -= 1
+        return _reap_one(store, key, now, kind, visits)
+
+    ending = 'error'
+    try:
+        result = REAP_SCAN.run(
+            fetch, handle, key=lambda row: (row[1], row[0]), page_size=size, extra=extra, log_cursor=True
+        )
+        ending = _pass_ending(result, size)
+        return result.progressed
+    finally:
+        if extra:  # A paced no-op never entered fetch.
+            _count(STAGING_PASSES, ending)
+            for (kind, reason), count in visits.items():
+                _count(STAGING_VISITS, kind, reason, amount=count)
+            for kind, count in pending.items():
+                if count:
+                    _count(STAGING_SKIPPED, kind, amount=count)
 
 
 def reap_one(store: Store, key: str, now: datetime) -> bool:
+    return _reap_one(store, key, now, 'other', None)
+
+
+def _reap_one(store, key, now, page_kind, visits):
+    kind = page_kind
+
     def commit(tx):
+        nonlocal kind
+        kind = page_kind  # Discard attribution from a replayed attempt, even if the next get fails.
         row = tx.get('artifacts', key)
+        if row:
+            kind = _kind_of(row)
         deadline = row.get('write_pending_until')
-        if not isinstance(deadline, datetime) or deadline + ORPHAN_GRACE > now or row.get('erasure_requested'):
-            return False
+        if not isinstance(deadline, datetime):
+            return False, 'absent_deadline' if 'write_pending_until' not in row else 'invalid_deadline'
+        if deadline + ORPHAN_GRACE > now:
+            return False, 'future_deadline' if deadline > now else 'grace'
+        if row.get('erasure_requested'):
+            return False, 'erasure'
         reserved = row.get('uri')
         if not isinstance(reserved, str) or not reserved:
             # No URI names no object: cleanup already erased it (and, before SCA-7909, left the
@@ -229,12 +338,12 @@ def reap_one(store: Store, key: str, now: datetime) -> bool:
             # scan; its late-erasure window is kept, and no object or job is touched.
             retire_upload_reservation(row)
             tx.put('artifacts', key, row)
-            return True
+            return True, 'missing_uri'
         job = tx.get('jobs', row['segment_id'])
         uri = reserved.split('#', 1)[0]
         source = tx.get('coalesce_sources', row['segment_id'])
         if source.get('uri', '').split('#', 1)[0] == uri:
-            return False  # Accepted pre-unit custody has no TTL, including OFF/outage.
+            return False, 'accepted_source'  # Accepted pre-unit custody has no TTL, including OFF/outage.
         attached = job.get('audio_uri') if row['kind'] == 'audio' else (job.get('result') or {}).get('result_uri')
         matches = (
             attached == cleanup_artifact_uri(row)
@@ -243,15 +352,23 @@ def reap_one(store: Store, key: str, now: datetime) -> bool:
         )
         if not matches:
             if job.get('state') == 'leased' and row['kind'] != 'audio' and job.get('lease_until', 0) > now.timestamp():
-                return False  # A current model batch may not have submitted results yet.
+                return False, 'active_lease'  # A current model batch may not have submitted results yet.
             if row['kind'] == 'audio' and _go_has_custody(tx, row, job):
-                return False
+                return False, 'go_custody'
             row['cleanup_after'] = now
         retire_upload_reservation(row)
         tx.put('artifacts', key, row)
-        return True
+        return True, 'matched' if matches else 'orphan_scheduled'
 
-    return store.run(commit)
+    reason = 'error'
+    try:
+        progressed, reason = store.run(commit)
+        return progressed
+    finally:
+        if visits is None:
+            _count(STAGING_VISITS, kind, reason)
+        else:
+            visits[kind, reason] += 1
 
 
 def _go_has_custody(tx, row: dict, job: dict) -> bool:

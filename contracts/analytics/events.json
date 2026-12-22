@@ -3686,7 +3686,9 @@
             "tutorial_consumed",
             "chat_quota",
             "send_failed",
-            "unknown_button_state"
+            "unknown_button_state",
+            "no_flutter_engine",
+            "no_button_listener"
           ]
         }
       },
@@ -7688,6 +7690,60 @@
       "phase": "point",
       "intent": null,
       "properties": {},
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeRemoteCardShown",
+      "wire_name": "Home Remote Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "cardId": {
+          "type": "int",
+          "wire_name": "card_id"
+        }
+      },
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeRemoteCardTapped",
+      "wire_name": "Home Remote Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "cardId": {
+          "type": "int",
+          "wire_name": "card_id"
+        }
+      },
+      "consumers": [
+        "home-discovery-prompts"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeRemoteCardDismissed",
+      "wire_name": "Home Remote Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "cardId": {
+          "type": "int",
+          "wire_name": "card_id"
+        }
+      },
       "consumers": [
         "home-discovery-prompts"
       ],

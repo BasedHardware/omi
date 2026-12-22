@@ -62,6 +62,20 @@ _inventory_bodies = _InventoryBodyCache(
 _inventory_lock = threading.Lock()
 
 
+def monotonic_frame_start(start: float, previous_end: float | None) -> float:
+    """Order an arrival-estimated frame start inside the previous frame's end.
+
+    Decoded frames on a capture timeline are already ordered. Sessions without
+    a capture timeline (multi-channel, custom STT) and legacy Pusher windows
+    stamp frames from arrival estimates, which can overlap when a burst
+    delivers packets faster than their duration. Only clamp an overlap that
+    would fail ``validate_frames``; tolerated overlap keeps its exact position.
+    """
+    if previous_end is not None and start - previous_end < -AUDIO_TIMELINE_CONTINUITY_TOLERANCE:
+        return previous_end
+    return start
+
+
 def validate_frames(frames: list[dict], sample_rate: int, *, allow_empty: bool = False) -> int:
     """Validate a frame table; ``allow_empty`` admits retained zero-sample frames.
 

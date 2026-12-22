@@ -119,7 +119,9 @@ func TestReviews(t *testing.T) {
 	if len(reviews) != 2 || reviews[alice]["response"] != "Thanks" {
 		t.Fatal(reviews)
 	}
-	b.number(t, -1, "TTL", reviewKey)
+	if _, ttl, err := b.redis("TTL", reviewKey); err != nil || ttl <= 0 || ttl > 21600 {
+		t.Fatalf("review copy TTL %d, err %v", ttl, err)
+	}
 	if b.cmd(t, "GET", projection) != "sentinel" {
 		t.Fatal("review should replace mirror only")
 	}
@@ -127,6 +129,34 @@ func TestReviews(t *testing.T) {
 	again := b.read(t, "/reviews/"+alice)
 	if again["response"] != "Thanks" || again["updated_at"] != nil {
 		t.Fatal(again)
+	}
+}
+
+// A missing review key is unknown, not empty: edits and replies read Firestore, and a new
+// review rebuilds the full set instead of a blob holding only itself.
+func TestReviewsSurviveAMissingKey(t *testing.T) {
+	b := open(t)
+	b.seed(t, nil)
+	reviewKey := "plugins:" + b.id + ":reviews"
+	b.send(t, alice, "POST", submit, `{"score":4,"review":"a"}`, 200)
+	b.send(t, bob, "POST", submit, `{"score":2,"review":"b"}`, 200)
+	b.cmd(t, "DEL", reviewKey)
+
+	b.send(t, owner, "PATCH", reply, `{"reviewer_uid":"uid-alice-771","response":"Thanks"}`, 200)
+	b.cmd(t, "DEL", reviewKey)
+	b.send(t, alice, "PATCH", "apps/@/review", `{"score":5}`, 200)
+	b.cmd(t, "DEL", reviewKey)
+	b.send(t, "uid-carol-771", "POST", submit, `{"score":3}`, 200)
+
+	var reviews map[string]data
+	if err := json.Unmarshal([]byte(b.cmd(t, "GET", reviewKey)), &reviews); err != nil {
+		t.Fatal(err)
+	}
+	if len(reviews) != 3 || reviews["uid-carol-771"] == nil || reviews[alice]["score"] != 5.0 || reviews[alice]["response"] != "Thanks" || reviews[bob] == nil {
+		t.Fatal(reviews)
+	}
+	if _, ttl, err := b.redis("TTL", reviewKey); err != nil || ttl <= 0 || ttl > 21600 {
+		t.Fatalf("review copy TTL %d, err %v", ttl, err)
 	}
 }
 

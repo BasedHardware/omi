@@ -153,6 +153,7 @@ _stubs = [
     'google.cloud.firestore_v1.base_document',
     'google.cloud.firestore_v1.document',
     'google.cloud.firestore_v1.base_query',  # database.omi_flags (sync intake reads the tail-priority rule)
+    'google.cloud.firestore_v1.query_profile',  # database.batch_census_export imports ExplainOptions
     'langchain_core',
     'langchain_core.callbacks',
     'langchain_core.language_models',
@@ -409,6 +410,13 @@ class TestSyncAudioLockEnforcement:
 
 class TestFolderConversationRedaction:
     """H1: Folder listing must redact locked conversation content via the real endpoint."""
+
+    @pytest.fixture(autouse=True)
+    def prepared_folder_rows(self, monkeypatch):
+        import database.conversations as conversations_db
+
+        # These fixtures are already hydrated. Keep the real endpoint projection and redaction.
+        monkeypatch.setattr(conversations_db, 'prepare_conversation_for_read', lambda row, uid, **kwargs: row)
 
     def test_folder_endpoint_redacts_locked(self):
         """get_folder_conversations must redact locked fields."""

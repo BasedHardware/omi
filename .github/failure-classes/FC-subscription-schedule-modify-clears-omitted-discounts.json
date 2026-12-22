@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "FC-subscription-schedule-modify-clears-omitted-discounts",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "Modifying or replacing a Stripe SubscriptionSchedule must preserve active subscription discounts and unstarted future-phase coupons/promotion codes across phases, and single-use promotion codes may only be deactivated after Stripe confirms the discount landed. Stripe's SubscriptionSchedule.modify(phases=...) clears any omitted phase discount, so omitting discounts on Phase 0 and Phase 1 immediately detaches an active prepaid coupon from the live subscription and leaves Phase 1 billed at full price (Dec 2026: monthly subscribers who redeemed a prepaid 1-year code and switched to annual lost the coupon on Phase 1).",
+  "canonical_prevention": "Route SubscriptionSchedule phase construction, serialization, TOCTOU refresh, Phase 1 readback verification, and failure restoration through utils.subscription_schedule_discounts so Phase 0 reuses active discount ids, Phase 1 carries still-active and unstarted future-phase discounts, and promo-code redemption attaches to the upcoming phase (or live subscription) and verifies readback before deactivating the promotion code.",
+  "canonical_prevention_artifact": [
+    "backend/utils/subscription_schedule_discounts.py",
+    "backend/tests/unit/test_schedule_discount_preservation.py",
+    "backend/tests/unit/test_promotion_redemption.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/payment.py",
+    "backend/utils/promotion_redemption.py",
+    "backend/utils/subscription_schedule_discounts.py"
+  ],
+  "status": "open"
+}

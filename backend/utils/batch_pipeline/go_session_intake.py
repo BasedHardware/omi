@@ -14,11 +14,14 @@ from config.go_batch import (
     external_batch_rollback_active,
     external_session_cohort_contains,
     production_session_cohort,
+    record_wal_route_enabled,
     session_cohort_contains,
     session_log_configured,
+    session_receipt_lookup_enabled,
     step0_session_cohort_contains,
 )
 from config.policy import BatchUnitPolicy, kill_switch
+from config.record_audio import record_identity
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_engine_pin import (
     EnginePin,
@@ -28,7 +31,7 @@ from database.batch_engine_pin import (
     finish_external_go_handback,
     park_external_go_owner,
 )
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from utils.batch_pipeline import go_session
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.batch_pipeline.intake_support import (
@@ -42,7 +45,7 @@ from utils.batch_pipeline.intake_support import (
 from utils.capture.batch_coverage import covered_response
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability import batch_rollout
-from utils.sync.admission_responses import sync_content_in_progress_response
+from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.sync.record_token_lease import receipt_replayed
 
@@ -57,6 +60,12 @@ GO_HANDBACK = Counter(
 )
 GO_HANDBACK.labels('complete')
 GO_HANDBACK.labels('pending')
+# Only these labels may reach logs. Never forward exception text or owner identifiers.
+_CUSTODY_CONFLICT_CAUSES = {
+    'Go Batch handback epoch changed': 'epoch_changed',
+    'owner is outside external Go Batch custody': 'outside_external_custody',
+    'upload already has conflicting durable custody': 'durable_receipt_conflict',
+}
 GO_STEP0_REFUSALS = Counter(
     'omi_batch_pipeline_go_step0_refusals_total',
     'Step 0 Go Batch admission refusals before the Firestore pin read',
@@ -80,6 +89,30 @@ def external_record_enabled(uid: str, policy: BatchUnitPolicy) -> bool:
         and not step0_session_cohort_contains(uid)
         and external_session_cohort_contains(uid)
     )
+
+
+def record_wal_enabled(uid, policy):
+    return record_wal_route_enabled() and external_record_enabled(uid, policy)
+
+
+def record_route(uid, policy, target, user, source, device, context, eligible, previous, byok, lane, mode):
+    from utils.batch_pipeline.go_record_wal import sync_target
+
+    owner = target.get('record_lane_owner')
+    if (context or {}).get('sync_record_snapshot') and not owner:
+        return 'batch_sync_v1', None  # The target vanished. Never switch to untargeted admission.
+    if (
+        owner == 'batch_sync_v1'
+        and eligible
+        and not previous
+        and not byok
+        and lane == 'fresh'
+        and mode is LegacySyncMode.DARK
+        and record_wal_enabled(uid, policy)
+        and sync_target(target, user, source, device, context or {})
+    ):
+        return None, target
+    return owner, None
 
 
 def count_record_refusal(owner):
@@ -163,10 +196,48 @@ def pin_unavailable_response(error, *, handback=False):
     return sync_unavailable_response('go_handback_unavailable' if handback else 'go_pin_unavailable')
 
 
-async def prior_go_response(uid, previous):
+def check_replay_target(store, uid, cid, receipt):
+    """Projected Go receipts lack a Record binding. Check the original target even after rollback."""
+
+    def read(tx):
+        snapshots = {}
+        generation = read_batch_owner_snapshot(
+            tx.client,
+            tx.transaction,
+            uid,
+            conversation_ids=(cid,),
+            expected_generation=None,
+            snapshots=snapshots,
+            read_budget=tx.read_budget,
+        )
+        _refuse_denied_recording_policy(snapshots['user'])
+        # The privacy walk permits new documents and follows server merges.
+        # Neither proves that the original upload target is still present.
+        target = snapshots['conversations'][cid]
+        if not target or target.get('deleted') or target.get('sync_merged_into'):
+            raise BatchPrivacyBlocked('conversation_deleted', conversation_id=cid)
+        if target.get('private_cloud_sync_enabled') is False:
+            raise BatchPrivacyBlocked('recording_privacy_changed', conversation_id=cid)
+
+        binding = receipt.get('record_content_id')
+        if binding or target.get('record_lane_owner') == 'batch_live_v1':
+            if binding != record_identity(uid, cid)[0] or receipt.get('privacy_generation') != generation:
+                raise BatchPrivacyBlocked('recording_privacy_changed', conversation_id=cid)
+
+    (store or _default_pin_store()).run_read_only(read)
+
+
+async def prior_go_response(uid, previous, cid, *, store=None):
     """Preserve the original Go handle after crossing the Python custody fence."""
     if previous.get('status') != 'go_session_receipt':
         return sync_content_in_progress_response(previous.get('job_id'))
+    if cid:
+        try:
+            await run_blocking(db_executor, check_replay_target, store, uid, cid, previous)
+        except BatchPrivacyBlocked as error:
+            return privacy_blocked_response(error)
+    elif previous.get('record_content_id'):
+        return sync_unavailable_response('go_record_target')
     handle = previous.get('job_id')
     if not isinstance(handle, str) or not go_session.is_handle(handle):
         return sync_unavailable_response('go_status_missing')
@@ -186,15 +257,38 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
         or mode is not LegacySyncMode.DARK
         or any(exclusions)
         or not session_log_configured()
-        or step0_session_cohort_contains(uid)
-        or not external_session_cohort_contains(uid)
+        # The durable pin also routes future Record retries, even for a backfill.
+        or not external_record_enabled(uid, policy)
     ):
-        return pin
+        return pin, None
     try:
-        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id)
-    except GoCohortRefused:
-        # A concurrent admission will be observed by the Python transaction fence.
-        return pin
+        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id), None
+    except GoCohortRefused as error:
+        # Keep attribution local to this attempt. The transaction fence still decides custody.
+        return pin, error.cause
+
+
+def python_intake_reason(uid, pin, mode, batch_enabled, **exclusions: bool) -> str:
+    """Why an upload stays on Python: the first ``enroll_external_owner`` exclusion that holds.
+
+    Keyword order is the precedence. Bounded label values for ``omi_batch_rollout_intake_total``.
+    """
+    for reason, excluded in exclusions.items():
+        if excluded:
+            return reason
+    if pin.engine != 'python':
+        return 'handback'
+    if mode is not LegacySyncMode.DARK:
+        return 'legacy_mode'
+    if not batch_enabled:
+        return 'batch_disabled'
+    if not session_log_configured():
+        return 'session_closed'
+    if step0_session_cohort_contains(uid):
+        return 'step0'
+    if not external_session_cohort_contains(uid):
+        return 'cohort'
+    return 'other'
 
 
 async def resume_external_handback(uid, store, pin) -> EnginePin:
@@ -218,6 +312,8 @@ async def resume_external_handback(uid, store, pin) -> EnginePin:
         raise
     except GoCustodyConflict as error:
         batch_rollout.custody_conflict.inc()
+        cause = _CUSTODY_CONFLICT_CAUSES.get(str(error), 'unknown')
+        logger.warning('event=go_custody_conflict cause=%s', cause)
         raise GoAdmissionUnavailable('Go Batch custody conflict') from error
     except GoCohortRefused as error:
         raise GoAdmissionUnavailable('Go Batch owner cannot hand back') from error
@@ -230,17 +326,22 @@ async def resume_external_handback(uid, store, pin) -> EnginePin:
     raise GoReceiptPagePending('Go Batch receipt scan incomplete')
 
 
-def _submit_admitted(uid, upload, total_files, lane, journal):
+def _submit_admitted(uid, upload, total_files, lane, journal, byok=False):
     """Recheck the cohort when the queued task runs, then send within the admission deadline (SCA-9064)."""
     # Taken before the check: a stall between the two can only shorten the deadline.
     admit_by = time.time() + go_session.ADMISSION_DEADLINE_SECONDS
     if not session_cohort_contains(uid):
         return None
+    backfill = journal.pop('backfill', None)
+    if backfill and not backfill.enabled(uid):
+        return None
+    if 'claim_deadline' in journal:
+        admit_by = min(admit_by, journal.pop('claim_deadline'))
     external = bool(journal)  # Step 0 owners send no content journal
     if external:
         batch_rollout.go_external_submit_attempted.inc()
     try:
-        return upload.submit(total_files, lane, send_by=admit_by, **journal)
+        return upload.submit(total_files, lane, send_by=admit_by, byok=byok, **journal)
     except go_session.AdmissionNotSent:
         batch_rollout.go_intake_deadline.inc()
         if external:
@@ -278,6 +379,9 @@ async def admit_session_upload(
     record_owned,
     user,
     content_id=None,
+    backfill=None,
+    wal_target=None,
+    byok=False,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
@@ -287,10 +391,19 @@ async def admit_session_upload(
         return sync_unavailable_response('go_unsupported_target')
     if not session_log_configured() or not session_cohort_contains(uid):
         return sync_unavailable_response('go_session_closed')
+    if (
+        session_receipt_lookup_enabled()
+        and content_id
+        and not seed.conversation_id
+        and not step0_session_cohort_contains(uid)
+    ):
+        previous = await run_blocking(sync_executor, go_session.committed_receipt, uid, pin.epoch, content_id)
+        if previous is not None:
+            return start_response(previous)
     route, provider, _ = select_intake_route(
         language,
         uid=uid,
-        byok=False,
+        byok=byok,
         policy=policy,
         mode=LegacySyncMode.DARK,
         vendor_table=vendor_table,
@@ -319,6 +432,11 @@ async def admit_session_upload(
                 capture = getattr(unit, 'stored_capture_at', None)
                 if capture is None:
                     capture = unit.capture_at
+                if wal_target is not None:
+                    from utils.batch_pipeline.go_record_wal import overlaps_target
+
+                    if not overlaps_target(wal_target, unit, capture):
+                        return sync_unavailable_response('go_record_target')
                 evidence_fields = {}
                 if provider:
                     from config.batch_pipeline_vendor_failover import min_speech_seconds
@@ -348,40 +466,77 @@ async def admit_session_upload(
                         'fresh': seed.priority == Priority.FRESH,
                         'untrusted_capture': bool(getattr(unit, 'recovery_id', None)),
                         **evidence_fields,
+                        **(backfill.metadata() if backfill else {}),
                     },
                 )
         finally:
             if hasattr(iterator, 'close'):
                 await run_blocking(sync_executor, iterator.close)
+        if wal_target is not None:
+            from utils.batch_pipeline.go_record_wal import still_owned
+
+            if (
+                not upload
+                or not record_wal_enabled(uid, policy)
+                or not await run_blocking(
+                    db_executor,
+                    still_owned,
+                    store,
+                    uid,
+                    seed.conversation_id,
+                    content_id,
+                    pin,
+                    context.generation,
+                    wal_target,
+                )
+            ):
+                return sync_unavailable_response('go_record_target')
         if not upload:
             return covered_response()
         if not session_cohort_contains(uid):
             return sync_unavailable_response('go_cohort_closed')
         journal = {'content_id': content_id} if not step0_session_cohort_contains(uid) else {}
+        if backfill:
+            if not journal or not backfill.enabled(uid):
+                return sync_unavailable_response('go_cohort_closed')
+            journal['backfill'] = backfill
+            if backfill.generation is not None:
+                bucket, journal['claim_deadline'] = await run_blocking(
+                    db_executor, store.prepare_go, uid, upload.keys()
+                )
+                upload.bind_journal(bucket, store.claim_token)
         if journal and not content_id:
             return sync_unavailable_response('go_content_missing')
         try:
-            receipt = await run_blocking(sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal)
+            receipt = await run_blocking(sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal, byok)
         except BatchPrivacyBlocked:
             raise
         except Exception as error:
-            batch_rollout.go_intake_error.inc()
             reason = error.reason if isinstance(error, GoAdmissionUnavailable) else 'unexpected'
+            batch_rollout.go_intake_error(reason).inc()
             logger.warning('event=go_session_submit outcome=error reason=%s', reason)
             raise
         if receipt is None:
             return sync_unavailable_response('go_submit_not_sent')
         batch_rollout.go_intake_ok.inc()
+        if receipt['disposition'] == 'accepted':  # a cache_hit retry is not a new admission
+            batch_rollout.observe_byok_intake('go', byok, user)
     finally:
         await run_blocking(sync_executor, upload.close)
+    if wal_target is not None:
+        receipt_replayed()
     if evidence is not None and receipt['disposition'] == 'accepted':
         evidence.batch_accepted = True
+    return queued_response(receipt['upload_id'], lane, len(paths), len(upload))
+
+
+def queued_response(handle: str, lane: str, files: int, segments: int):
     return start_response(
         {
-            'job_id': receipt['upload_id'],
+            'job_id': handle,
             'status': 'queued',
-            'total_files': len(paths),
-            'total_segments': len(upload),
+            'total_files': files,
+            'total_segments': segments,
             'poll_after_ms': 3000,
             'lane': lane,
         }

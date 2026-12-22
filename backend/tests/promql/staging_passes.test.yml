@@ -1,0 +1,51 @@
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="short"}'
+        values: '7 8 9 0 1 2 3'
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="short_with_row_error"}'
+        values: '1 1 1 1 2 2 2'
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="saturated"}'
+        values: '1 2 3 4 5 6 7'
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="deadline"}'
+        values: '0+0x6'
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="partial"}'
+        values: '0+0x6'
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="error"}'
+        values: '0+0x6'
+    promql_expr_test:
+      - expr: &fraction |
+          (sum(increase(omi_batch_pipeline_staging_passes_total{outcome=~"short|short_with_row_error"}[6m]))
+            / (sum(increase(omi_batch_pipeline_staging_passes_total[6m])) > 0))
+          and (min(count without(outcome) (increase(omi_batch_pipeline_staging_passes_total[6m]))) == 6)
+        eval_time: 6m
+        exp_samples:
+          - labels: '{}'
+            value: 0.5
+  - interval: 1m
+    input_series:
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="short"}'
+        values: '0+1x6'
+    promql_expr_test:
+      - expr: *fraction
+        eval_time: 6m
+        exp_samples: []
+  - interval: 1m
+    input_series:
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="short"}'
+        values: '0+0x6'
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="short_with_row_error"}'
+        values: '0+0x6'
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="saturated"}'
+        values: '0+0x6'
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="deadline"}'
+        values: '0+0x6'
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="partial"}'
+        values: '0+0x6'
+      - series: 'omi_batch_pipeline_staging_passes_total{outcome="error"}'
+        values: '0+0x6'
+    promql_expr_test:
+      - expr: *fraction
+        eval_time: 6m
+        exp_samples: []

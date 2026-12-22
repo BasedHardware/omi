@@ -289,6 +289,11 @@ def _calling_function() -> str:
             # SDK instrumentation forwards the operation to its product caller.
             frame = frame.f_back
             continue
+        if module == 'database.batch_census_export' and frame.f_code.co_name == '_run_count_request':
+            # The census wrapper only submits the prepared aggregation RPC;
+            # attribute its shape to the helper that selected the fixed range.
+            frame = frame.f_back
+            continue
         if (
             module == 'database.transcript_multipart'
             and frame.f_code.co_qualname == 'bounded_read_attempt.<locals>.read'
@@ -448,6 +453,9 @@ class RecordingQuery:
     def document(self, *segments: str) -> RecordingDocumentReference:
         return RecordingDocumentReference(self._client, '/'.join((self._state.collection_path, *segments)))
 
+    def _parent_info(self) -> tuple[str, None]:
+        return 'projects/test-project/databases/(default)/documents', None
+
     def add(self, document_data: Any, *args: Any, **kwargs: Any) -> tuple:
         """SDK ``CollectionReference.add`` equivalent: create under a generated id."""
         reference = self.document(self._client._next_auto_id())
@@ -555,6 +563,13 @@ class RecordingAggregationQuery:
     def __init__(self, client: 'RecordingFirestore', state: _QueryState):
         self._query = RecordingQuery(client, state)
 
+    @property
+    def _collection_ref(self) -> RecordingQuery:
+        return self._query
+
+    def _to_protobuf(self) -> RecordingQuery:
+        return self._query
+
     def _aggregation(self, kind: str, field_path: str | None, alias: str | None) -> 'RecordingAggregationQuery':
         return RecordingAggregationQuery(
             self._query._client,
@@ -581,13 +596,36 @@ class RecordingAggregationQuery:
             ]
         ]
 
-    def get(self, transaction: Any = None, retry: Any = None, timeout: Any = None) -> list:
+    def get(
+        self,
+        transaction: Any = None,
+        retry: Any = None,
+        timeout: Any = None,
+        explain_options: Any = None,
+    ) -> list:
         self._query._record()
-        return self._neutral_results()
+        results = self._neutral_results()
+        if explain_options is None:
+            return results
+        return RecordingAggregationResults(results)
 
     def stream(self, transaction: Any = None, retry: Any = None, timeout: Any = None) -> Iterator:
         self._query._record()
         return iter(self._neutral_results())
+
+
+class RecordingAggregationResults(list):
+    """Aggregation rows with content-free metrics for Query Explain callers."""
+
+    def get_explain_metrics(self) -> SimpleNamespace:
+        return SimpleNamespace(
+            plan_summary=SimpleNamespace(indexes_used=[]),
+            execution_stats=SimpleNamespace(
+                debug_stats={},
+                read_operations=0,
+                execution_duration=datetime.timedelta(),
+            ),
+        )
 
 
 class RecordingBatch:
@@ -764,6 +802,21 @@ class RecordingFirestore:
 
     def rollback(self, *args: Any, **kwargs: Any) -> None:
         return None
+
+    def run_aggregation_query(self, request: Any = None, metadata: Any = None, **kwargs: Any) -> Iterator:
+        """Record the SDK's low-level count RPC while returning neutral data."""
+        from google.cloud.firestore_v1.types import firestore as firestore_types
+
+        query = request['structured_aggregation_query']
+        if not isinstance(query, RecordingQuery):
+            raise TypeError('aggregation request does not contain a recording query')
+        query._record()
+        response = firestore_types.RunAggregationQueryResponse()
+        response._pb.result.aggregate_fields['count'].integer_value = 0
+        response._pb.read_time.seconds = 1_700_000_000
+        if request.get('explain_options') is not None:
+            response._pb.explain_metrics.execution_stats.read_operations = 0
+        return iter((response,))
 
 
 @contextmanager

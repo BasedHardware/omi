@@ -72,6 +72,9 @@ vi.mock('@/lib/api', () => ({
   upgradeSubscription: mocks.upgrade,
   cancelSubscription: mocks.cancel,
 }));
+vi.mock('@/lib/planStorefrontGate', () => ({
+  PlanStorefrontGate: { sheetEnabled: async () => false },
+}));
 import { SettingsPage, UsageSectionContent } from '../SettingsPage';
 
 beforeEach(() => {
@@ -215,6 +218,10 @@ describe('Account billing keeps paid identity separate from the allowance', () =
       mocks.subscription = { plan: 'basic', status: 'active', is_unlimited: false };
       render(<SettingsPage />);
       fireEvent.click(await screen.findByRole('button', { name: 'See plans' }));
+      // Let the grid's default plan selection effect settle before changing it.
+      await waitFor(() =>
+        expect(mocks.opened).toHaveBeenCalledExactlyOnceWith('usage_page', 'basic'),
+      );
       fireEvent.click(await screen.findByRole('button', { name: /Unlimited Annual/ }));
       fireEvent.change(screen.getByRole('textbox', { name: /Promotion code/ }), {
         target: { value: 'ANNUAL-GIFT' },
@@ -251,8 +258,11 @@ describe('Account billing keeps paid identity separate from the allowance', () =
       ).toBeNull();
       expect(screen.queryByRole('button', { name: 'Cancel Subscription' })).toBeNull();
 
+      // The grid selects the server's current plan in an effect after the plans
+      // fetch resolves; wait for that selection before choosing another plan.
+      await screen.findByRole('button', { name: 'Current Plan' });
       fireEvent.click(screen.getByRole('button', { name: /Unlimited Annual/ }));
-      fireEvent.click(screen.getByRole('button', { name: 'Continue to Payment' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue to Payment' }));
       await waitFor(() => expect(mocks.checkout).toHaveBeenCalledWith('price_unlimited'));
       expect(mocks.upgrade).not.toHaveBeenCalled();
       expect(openSpy).toHaveBeenCalledWith('https://checkout.stripe.test/pro', '_blank');

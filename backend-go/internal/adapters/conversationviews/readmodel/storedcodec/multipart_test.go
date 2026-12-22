@@ -124,7 +124,7 @@ func TestBodyAADMatchesPython(t *testing.T) {
 	// json.dumps(['omi_transcript_parts_v1', 'owner_encrypted_binary_v2', 'u', 'c<é"1\n😀'],
 	// separators=(',', ':'))
 	want := "[\"omi_transcript_parts_v1\",\"owner_encrypted_binary_v2\",\"u\",\"c<\\u00e9\\\"1\\n\\ud83d\\ude00\"]"
-	if got := string(bodyAAD("u", "c<é\"1\n😀")); got != want {
+	if got := string(MultipartAAD("u", "c<é\"1\n😀")); got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-activity-mixed-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Failed phone file plus a waiting pendant recording, Omi disconnected: main stays on Activity with Connect your Omi to sync; this change opens Offline Sync with Try Again, then the state after Try Again",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-device-first-and-control.png",
+      "platform": "mobile-ios",
+      "description": "Pendant recording newer than the phone file: main gated, this change opens Offline Sync. Negative control with only a failed pendant file: both builds keep the connect message",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-dark-and-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "This change in dark and at the largest text size (Offline Sync), and main's Activity log in dark and at the largest text size",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

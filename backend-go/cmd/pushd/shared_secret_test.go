@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -48,6 +49,53 @@ func TestSharedSecretUnsetAcceptsEveryCaller(t *testing.T) {
 		if ws, status := dialWithSecret(t, h, header); ws == nil || status != http.StatusSwitchingProtocols {
 			t.Fatalf("no configured secret must upgrade: status %d", status)
 		}
+	}
+}
+
+func TestSharedSecretRequired(t *testing.T) {
+	t.Parallel()
+	good, wrong := "s3cret-value", "wrong-value"
+	for _, tc := range []struct {
+		required, secret string
+		header           *string
+		want             int
+	}{
+		{"true", "", nil, http.StatusForbidden},
+		{"  YES ", "", &wrong, http.StatusForbidden},
+		{"on", "", nil, http.StatusForbidden},
+		{"1", "", nil, http.StatusForbidden},
+		{"true", good, &good, http.StatusSwitchingProtocols},
+		{"true", good, nil, http.StatusForbidden},
+		{"true", good, &wrong, http.StatusForbidden},
+		{"false", "", nil, http.StatusSwitchingProtocols},
+		{"unknown", "", nil, http.StatusSwitchingProtocols},
+	} {
+		cfg, err := readConfig(env(map[string]string{
+			"PUSHER_SHARED_SECRET_REQUIRED": tc.required,
+			"PUSHER_SHARED_SECRET":          tc.secret,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
+		if _, status := dialWithSecret(t, h, tc.header); status != tc.want {
+			t.Errorf("required=%q configured=%t header=%t: got %d, want %d", tc.required, tc.secret != "", tc.header != nil, status, tc.want)
+		}
+	}
+}
+
+func TestMirrorRefusesMissingRequiredSecret(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	cfg.sharedSecretRequired = true
+	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, mirrorPath+"?mirror_id="+strings.Repeat("1", 32), nil)
+	req.Header.Set("X-Mirror-Owner", "u")
+	req.Header.Set("X-Mirror-Key", strings.Repeat("0", 64))
+	w := httptest.NewRecorder()
+	h.http.Config.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("mirror status = %d, want 403", w.Code)
 	}
 }
 

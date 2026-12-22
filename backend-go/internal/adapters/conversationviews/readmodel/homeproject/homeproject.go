@@ -117,6 +117,17 @@ func (p *projector) homeStep(row map[string]any, showHeld bool) {
 	p.legacyEmptyWire(row, step == stepNoise)
 }
 
+// CardHold applies transcribing_hold.project to a caller-owned card and its
+// structured map. Cards do not run detail history or load job admissions.
+func CardHold(row readmodel.Row, now time.Time) error {
+	p := newProjector(nil, now)
+	p.holdProject(row, false, nil)
+	if p.err != nil {
+		return p.err
+	}
+	return nil
+}
+
 // DetailHold is the detail route's transcribing hold and historical projection. It returns
 // a *RaiseError where Python raises.
 func DetailHold(
@@ -160,9 +171,14 @@ func (p *projector) raise(reason string) {
 	}
 }
 
+// StepEnabled also controls home_step on the unstored pending-audio row.
+func StepEnabled(env readmodel.HomeConfig) bool {
+	return defaultOn(env, "HOME_STEP_PROJECTION")
+}
+
 func parseConfig(env readmodel.HomeConfig) config {
 	return config{
-		stepEnabled:         defaultOn(env, "HOME_STEP_PROJECTION"),
+		stepEnabled:         StepEnabled(env),
 		emptyOutputNoise:    defaultOn(env, "HOME_EMPTY_OUTPUT_NOISE"),
 		settledEmptyWire:    defaultOn(env, "HOME_SETTLED_EMPTY_WIRE_ENABLED"),
 		presentationGate:    defaultOn(env, "HOME_TRANSCRIPTION_PRESENTATION_GATE"),

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import Aborted
 from prometheus_client import REGISTRY
 
 from config.batch_pipeline_empty_asr import (
@@ -19,6 +20,7 @@ from database.batch_pipeline_quarantine_recovery import (
     empty_asr_recovery_unattempted,
     parked_empty_asr_candidates,
 )
+from database.batch_pipeline_store import FirestoreTransaction
 from tests.unit.test_batch_pipeline_quarantine_recovery import (
     row,
     setup,  # noqa: F401  # pyright: ignore[reportUnusedImport]
@@ -38,6 +40,7 @@ SWITCH = 'BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED'
 OWNERS = 'BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS'
 UNITS = 'BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS'
 MAX_PER_HOUR = 'BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR'
+CONTROL = ('batch_pipeline_prod_control', RECOVERY_PARKED_EMPTY_ASR_CURSOR)
 SPENT = {'epoch': 1, 'token': 'a' * 32, 'privacy_generation': 0}
 
 
@@ -379,6 +382,120 @@ def test_hourly_cap_enforced_across_restarts_and_resets_next_hour(parked, monkey
     assert [call.args[0] for call in restarted.dispatch.call_args_list] == ['u-03', 'u-04']
 
 
+def test_overlapping_sweepers_cannot_both_spend_the_last_slot(parked, monkeypatch):
+    _clone_unit(parked.client, row(parked.client), 'next')
+    switch_on(monkeypatch, owners='*', max_per_hour=200)
+    parked.client.rows[CONTROL] = {'hour_bucket': int(NOW // 3600), 'hour_count': 199}
+    other = QuarantineRecovery(parked.store, parked.artifacts, stt=parked.stt, clock=lambda: NOW)
+    other.dispatch = Mock(return_value='queued')
+    unpark = parked.recovery.protocol.unpark_empty_asr
+
+    def lose_race(segment_id, *args, **kwargs):
+        # Both sweeps saw 199. The second finishes while the first is about to take the same job.
+        if segment_id == 'bad':
+            other.sweep()
+        return unpark(segment_id, *args, **kwargs)
+
+    monkeypatch.setattr(parked.recovery.protocol, 'unpark_empty_asr', lose_race)
+    parked.recovery.sweep()
+    other.dispatch.assert_called_once_with('bad', parked.owner)
+    parked.recovery.dispatch.assert_not_called()
+    assert row(parked.client, sid='next')['state'] == 'quarantine_parked'
+    assert parked.client.rows[CONTROL]['hour_count'] == 200
+    assert parked.client.rows[CONTROL]['after'] == 'bad'
+
+
+def test_lost_page_checkpoint_cannot_refund_an_unpark(parked, monkeypatch):
+    _clone_unit(parked.client, row(parked.client), 'next')
+    switch_on(monkeypatch, owners='*', max_per_hour=1)
+    checkpoint = Mock(side_effect=RuntimeError('interrupted after commit'))
+    monkeypatch.setattr(module, 'checkpoint_empty_asr_parked_walk', checkpoint)
+    parked.recovery.dispatch.side_effect = RuntimeError('dispatch failed')
+    parked.recovery.sweep()
+    checkpoint.assert_called_once()
+    assert row(parked.client)['state'] == 'quarantined'
+
+    restarted = QuarantineRecovery(parked.store, parked.artifacts, stt=parked.stt, clock=lambda: NOW + 1)
+    restarted.dispatch = Mock(return_value='queued')
+    restarted.sweep()
+    restarted.dispatch.assert_not_called()
+    assert parked.client.rows[CONTROL]['hour_count'] == 1
+    assert row(parked.client, sid='next')['state'] == 'quarantine_parked'
+
+
+def test_delayed_checkpoint_cannot_replace_the_next_hours_charges(parked, monkeypatch):
+    for sid in ('next', 'remaining'):
+        _clone_unit(parked.client, row(parked.client), sid)
+    switch_on(monkeypatch, owners='*', max_per_hour=1)
+    parked.recovery.clock = lambda: NOW + 3494  # 58:14 into the hour
+    newer = QuarantineRecovery(parked.store, parked.artifacts, stt=parked.stt, clock=lambda: NOW + 3601)
+    newer.dispatch = Mock(return_value='queued')
+
+    def delayed_dispatch(*args):
+        # The first pass has committed its job but has not checkpointed its owner page.
+        with monkeypatch.context() as patch:
+            switch_on(patch, units='next')
+            newer.sweep()
+        return 'queued'
+
+    parked.recovery.dispatch.side_effect = delayed_dispatch
+    parked.recovery.sweep()
+    newer.dispatch.assert_called_once_with('next', parked.owner)
+    control = parked.client.rows[CONTROL]
+    assert control['hour_bucket'] == int(NOW // 3600) + 1
+    assert control['hour_count'] == 1
+    assert control['after'] == 'bad'
+    newer.sweep()
+    assert row(parked.client, sid='remaining')['state'] == 'quarantine_parked'
+
+
+def test_lowered_limit_stops_in_flight_pass_before_advancing_past_blocked_unit(parked, monkeypatch):
+    switch_on(monkeypatch, owners='*', max_per_hour=200)
+    parked.client.rows[CONTROL] = {'hour_bucket': int(NOW // 3600), 'hour_count': 50}
+    parked.client.rows[('batch_pipeline_prod_jobs', 'a')] = {'state': 'quarantine_parked'}
+
+    def lower_limit(*args, **kwargs):
+        monkeypatch.setenv(MAX_PER_HOUR, '50')
+        return True
+
+    monkeypatch.setattr(module, 'sync_allowed', lower_limit)
+    parked.recovery.sweep()
+    parked.recovery.dispatch.assert_not_called()
+    assert parked.client.rows[CONTROL]['hour_count'] == 50
+    assert parked.client.rows[CONTROL]['after'] == 'a'
+    parked.recovery.clock = lambda: NOW + 3600
+    parked.recovery.sweep()
+    parked.recovery.dispatch.assert_called_once_with('bad', parked.owner)
+    assert parked.client.rows[CONTROL]['hour_count'] == 1
+
+
+def test_unpark_retry_uses_new_hour_and_stale_sweeper_cannot_reopen_old_hour(parked, monkeypatch):
+    _clone_unit(parked.client, row(parked.client), 'next')
+    switch_on(monkeypatch, units='bad,next', max_per_hour=1)
+    flush = FirestoreTransaction.flush
+    attempts = []
+    parked.recovery.clock = lambda: NOW + (3600 if attempts else 0)
+
+    def abort_first_unpark(tx):
+        if tx.writes.get(('jobs', 'bad'), {}).get('state') == 'quarantined':
+            attempts.append(tx)
+            if len(attempts) == 1:
+                raise Aborted('synthetic conflict at rollover')
+        return flush(tx)
+
+    monkeypatch.setattr(FirestoreTransaction, 'flush', abort_first_unpark)
+    parked.recovery.sweep()
+    assert len(attempts) == 2
+    assert row(parked.client)['empty_asr_unparked_at'] == NOW + 3600
+    assert row(parked.client)['held_deadline_at'] == NOW + 3600 + 7 * DAY
+    stale = QuarantineRecovery(parked.store, parked.artifacts, stt=parked.stt, clock=lambda: NOW)
+    stale.dispatch = Mock(return_value='queued')
+    stale.sweep()
+    stale.dispatch.assert_not_called()
+    assert parked.client.rows[CONTROL]['hour_bucket'] == int(NOW // 3600) + 1
+    assert parked.client.rows[CONTROL]['hour_count'] == 1
+
+
 def test_bounded_scan_pages_and_cursor_wrap_around(parked, monkeypatch):
     template = deepcopy(row(parked.client))
     del parked.client.rows[('batch_pipeline_prod_jobs', 'bad')]
@@ -461,7 +578,7 @@ def test_privacy_content_and_held_requeue_blocks_fail_closed_without_mutation(pa
     before = deepcopy(row(parked.client))
     before_cancelled = counted('cancelled')
     with pytest.raises(BatchPrivacyBlocked):
-        parked.recovery.protocol.unpark_empty_asr('bad', parked.owner, NOW)
+        parked.recovery.protocol.unpark_empty_asr('bad', parked.owner, clock=parked.recovery.clock)
     assert row(parked.client) == before
     parked.recovery.sweep()
     assert row(parked.client) == before
@@ -473,7 +590,7 @@ def test_privacy_content_and_held_requeue_blocks_fail_closed_without_mutation(pa
     parked.client.rows[ledger_key]['job_id'] = 'other-job'
     before_refused = counted('refused')
     with pytest.raises(ProjectionBlocked):
-        parked.recovery.protocol.unpark_empty_asr('bad', parked.owner, NOW)
+        parked.recovery.protocol.unpark_empty_asr('bad', parked.owner, clock=parked.recovery.clock)
     assert row(parked.client) == before
     parked.recovery.sweep()
     assert row(parked.client)['state'] == 'quarantine_parked'
@@ -485,7 +602,7 @@ def test_privacy_content_and_held_requeue_blocks_fail_closed_without_mutation(pa
     # 3. held_requeue_eligible false (results doc already exists).
     parked.client.rows[('batch_pipeline_prod_results', 'bad')] = {'segment_id': 'bad'}
     before = deepcopy(row(parked.client))
-    assert parked.recovery.protocol.unpark_empty_asr('bad', parked.owner, NOW) is False
+    assert parked.recovery.protocol.unpark_empty_asr('bad', parked.owner, clock=parked.recovery.clock) == 'refused'
     assert row(parked.client) == before
     parked.recovery.sweep()
     assert row(parked.client) == before
@@ -588,7 +705,7 @@ def test_over_cap_basic_with_speech_at_or_above_floor_holds_without_unpark_or_wr
     assert counted('allowance_held') - before_held == 1
     assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')] == before_u00
     assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-01')]['state'] == 'quarantined'
-    unpark_spy.assert_called_once_with('u-01', funded_owner, NOW)
+    unpark_spy.assert_called_once_with('u-01', funded_owner, clock=parked.recovery.clock)
     control = parked.client.rows[('batch_pipeline_prod_control', RECOVERY_PARKED_EMPTY_ASR_CURSOR)]
     assert control['hour_count'] == 1
     assert control['after'] == 'u-01'

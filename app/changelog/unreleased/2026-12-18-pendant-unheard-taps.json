@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Telemetry only: pendant taps that no app code heard (iOS background relaunch before Flutter, or no button listener) now report a drop reason. No user-visible change."
+}

@@ -10,11 +10,9 @@ After a successful Slack OAuth callback the plugin issues an HMAC-signed
 session cookie bound to that uid, and every settings write requires the cookie
 to name the same uid with a valid signature. ``/auth/callback`` also refuses to
 rebind a uid that already has a stored access token unless that signed session
-is present or the OAuth token belongs to the same Slack workspace (team_id)
-that is already stored, so an attacker cannot overwrite an existing Slack
-binding by starting OAuth for someone else's uid. The workspace check lets
-users who linked before this guard shipped recover their own session by
-reconnecting.
+or the shared Omi plugin session for the uid is present. Users who linked
+before this guard shipped recover by opening settings from Omi, which issues
+the plugin session.
 
 Fails closed: 503 when ``SLACK_SETTINGS_SECRET`` is unset, 401 when the cookie
 is missing, names another uid, or carries a bad signature.

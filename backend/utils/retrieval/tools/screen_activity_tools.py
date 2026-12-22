@@ -22,6 +22,7 @@ from utils.model_text import (
     untrusted_block,
 )
 from utils.user_clock import clock_for_config
+from utils.retrieval.chat_scope import conversation_scope_block
 
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
 from langchain_core.runnables import RunnableConfig
@@ -447,6 +448,9 @@ def get_screen_activity_tool(
     uid = _get_uid(config)
     if not uid:
         return "Error: User ID not found in configuration"
+    scope_err = conversation_scope_block(config or _agent_config())
+    if scope_err:
+        return scope_err
     clock = clock_for_config(config or _agent_config(), uid)
 
     try:
@@ -706,6 +710,9 @@ def search_screen_activity_tool(
     uid = _get_uid(config)
     if not uid:
         return "Error: User ID not found in configuration"
+    scope_err = conversation_scope_block(config or _agent_config())
+    if scope_err:
+        return scope_err
 
     limit = max(1, min(limit, 20))
 

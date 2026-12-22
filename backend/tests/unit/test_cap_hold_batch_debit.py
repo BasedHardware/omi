@@ -435,3 +435,11 @@ def test_upload_admission_never_marks_a_binding_native_record():
     assert ProjectionBinding(UID, 'bp', 'c', ('s',)).native_record is False
     admit_source = (Path(__file__).parents[2] / 'utils/batch_pipeline/cap_hold_admission.py').read_text()
     assert 'intake.accept_upload(' in admit_source and 'native_record' not in admit_source
+
+
+def test_go_debit_keeps_pending_capacity(reservation_db):
+    handle = 'bp_go_' + 'c' * 64
+    reservations.reserve(UID, 'one', units=2, period=PERIOD, batch_job_id=handle, now=100)
+    assert (
+        reservations.open_units(UID, PERIOD, status_reader=lambda *_: pytest.fail('Python ledger read'), now=200) == 2
+    )

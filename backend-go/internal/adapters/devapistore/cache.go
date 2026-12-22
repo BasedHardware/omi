@@ -20,7 +20,7 @@ type redisCommands interface {
 // Cache is the shared credential cache and its revocation fence.
 type Cache struct{ client redisCommands }
 
-// NewCache wires the shared Redis client.
+// NewCache uses the same Redis authority as key issuance and revocation.
 func NewCache(client *redisx.Client) Cache {
 	if client == nil {
 		return Cache{}

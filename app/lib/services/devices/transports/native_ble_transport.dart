@@ -6,6 +6,8 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/models.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'device_transport.dart';
@@ -535,8 +537,18 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       ingressByteObserver?.call(deviceId, value.length);
     }
     final controller = _streamControllers['${serviceUuid.toLowerCase()}:$characteristicKey'];
+    if (characteristicKey == buttonTriggerCharacteristicUuid &&
+        controller?.hasListener != true &&
+        _isSingleTap(value)) {
+      // No capture listener: this tap can never start a voice question.
+      const TypedEvents()
+          .emit(const PendantVoiceQuestionDropped(reason: PendantVoiceQuestionDroppedReason.noButtonListener));
+    }
     _deliverCharacteristicValue(controller, characteristicKey == audioDataStreamCharacteristicUuid, value);
   }
+
+  static bool _isSingleTap(Uint8List value) =>
+      value.length >= 4 && value[0] == 1 && value[1] == 0 && value[2] == 0 && value[3] == 0;
 
   ValueChanged<Uint8List> _prepareCharacteristicBatch(String serviceKey, String characteristicKey) {
     final key = '$serviceKey:$characteristicKey';

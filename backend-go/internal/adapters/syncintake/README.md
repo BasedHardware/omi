@@ -40,6 +40,43 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
 * sessionprivacy TestOriginalRollbackAndPurge checks shared generations,
   ambiguous commits and conversation deletion.
 
+## Firestore read budget
+
+Each authority walk reads the deletion marker, owner pin, privacy
+document, prior Python content receipt and account, plus a tombstone and row
+per target hop. Submit walks only under the SQL privacy lock, the tenant
+erasure barrier and the content lock it holds until admission:
+
+1. Before any byte is staged, with the upload policy (fair use, backfill
+   cap). Preflight answers only the configured pauses, so no read taken
+   before these barriers can admit a WAL. A handback owner is resumed after
+   Submit releases them; a first upload decodes, enrolls and reads again.
+2. After every decoded chunk is staged and immediately before SQL admission.
+   It must return the same epoch, privacy generation, handback, language and
+   target, or the request discards every generation it created. Admission
+   reserves against this read's plan, with no second account read.
+
+A replay reads once, before its receipt lookup. No walk follows the SQL
+commit: it could change only the reply, never custody. A revocation after
+read 2 waits on the shared privacy lock and then retires or purges the
+committed rows, exactly as one landing after the reply would. No result is
+cached across requests.
+
+For a new one-target upload, the walks take 16 reads, down from 34; an exact
+replay takes 8, down from 24. Record discovery adds two reads first. A
+no-target upload with the open gate takes 12 and 6. The ordinary POST wave
+reads the stage ramp once per request under the barriers. A rollout change
+applies to the next request, including an exact retry. Both walks still
+check the owner and custody documents. With a cold deletion gate this costs
+12 reads on admission and 7 on replay (TestUploadWaveColdGateBudget).
+Other paths read the ramp on both walks. No path writes to Firestore. cmd/apid
+TestSyncUploadFirestoreBudget counts these reads on the emulator.
+TestSyncUploadPreStagingFence revokes custody between Preflight and Submit
+and requires that no byte is staged. TestSyncUploadPreAdmissionFence revokes
+it while the original or the decoded chunks are staged and requires that
+nothing commits. TestSyncUploadPlanAtAdmission ends a paid period during
+chunk staging and requires a free-allowance reservation.
+
 The conversation fence walks server-owned merge redirects and checks each
 deletion tombstone in the same snapshot. Missing account policy fields use
 the existing enhanced-protection and cloud-sync defaults. Fresh signed uploads

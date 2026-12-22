@@ -339,9 +339,9 @@ def entries():
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.run',
             covered_by=('database.batch_pipeline_store.service_frontier',),
-            reason='post-commit audit adds bounded point reads; the only query is the existing frontier re-seed',
+            reason='sync snapshot reuse and post-commit audit only touch point reads; frontier re-seed query unchanged',
             expect_observed=False,
-            body_digest='d484f03ba80272761744eed17c240e6d9bfaf8681a125a162a6eb21593826f5e',
+            body_digest='d4b393aa8d4af3a5048cf167b43108adf6008f5b2aa309ccdfed83edc29e0e8c',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.service_frontier',
@@ -352,10 +352,18 @@ def entries():
         ),
         CoveredByEntry(
             'database.batch_pipeline_staging.reap',
-            covered_by=('database.batch_pipeline_staging.unsettled',),
-            reason='guarded scan (SCA-7909) pages the sole query through unsettled; rows run in transactions',
+            covered_by=('database.batch_pipeline_staging._due_page',),
+            reason='guarded scan (SCA-7909) pages the sole query through _due_page; rows run in transactions',
             expect_observed=False,
-            body_digest='4e0f971336b1da80524d191807d6f22a7f3f26139ae8cf53e50022689bd6dbed',
+            body_digest='9bf12bc7afe521dca1a19badb0a717d7d8e8d2c805d9ecec929a330b8fa00c82',
+        ),
+        DriverEntry(
+            'database.batch_pipeline_staging._due_page',
+            domains={'namespace': namespaces, 'after': [None, (datetime(2026, 10, 14, tzinfo=timezone.utc), 'cursor')]},
+            neutrals={
+                'before': (datetime(2026, 10, 15, tzinfo=timezone.utc), 'timestamp operand only'),
+                'limit': (100, 'bounded page size only'),
+            },
         ),
         DriverEntry(
             'database.batch_pipeline_staging.unsettled',

@@ -5,6 +5,8 @@
 import os
 from typing import Literal
 
+from config.refactor_modes import cohort_bucket, uid_digest
+
 TrialDeclinePushMode = Literal['off', 'dry_run', 'on']
 
 
@@ -12,9 +14,26 @@ def webhook_ledger_enabled() -> bool:
     return os.getenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'false').strip().lower() == 'true'
 
 
-def stripe_dunning_grace_enabled() -> bool:
-    """Off unless exactly true; on keeps the paid plan through a payable Stripe past_due renewal."""
-    return os.getenv('STRIPE_DUNNING_GRACE_ENABLED', 'false').strip().lower() == 'true'
+def stripe_dunning_grace_source(uid: str) -> Literal['all', 'uid', 'percent'] | None:
+    """The global switch takes precedence, then explicit digests, then the stable rollout bucket."""
+    if os.getenv('STRIPE_DUNNING_GRACE_ENABLED', 'false').strip().lower() == 'true':
+        return 'all'
+    if not uid:
+        return None
+    digests = os.getenv('STRIPE_DUNNING_GRACE_ENABLED_SERVE_UID_SHA256S', '')
+    if digests and uid_digest(uid) in {entry.strip().lower() for entry in digests.split(',')}:
+        return 'uid'
+    try:
+        percent = float(os.getenv('STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT', '0'))
+    except ValueError:
+        return None
+    if 0 < percent <= 100 and cohort_bucket(uid, 'stripe_dunning_grace') < percent:
+        return 'percent'
+    return None
+
+
+def stripe_dunning_grace_enabled(uid: str) -> bool:
+    return stripe_dunning_grace_source(uid) is not None
 
 
 def payment_recovery_notification_enabled() -> bool:

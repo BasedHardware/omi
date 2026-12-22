@@ -410,7 +410,7 @@ def test_prod_deploy_invokes_legacy_binding_migration_before_deploy() -> None:
     assert 'preflight-cloud-run-deploy.py' in text
     assert 'for service in $SELECTED_CLOUD_RUN_SERVICES' in text
     assert '--migrate-legacy-public-binding "$service"' in text
-    assert 'SELECTED_CLOUD_RUN_SERVICES=backend backend-sync backend-sync-backfill backend-integration' in text
+    assert 'SELECTED_CLOUD_RUN_SERVICES=backend backend-sync backend-integration' in text
     assert text.index('migrate-legacy-public-binding') < text.index('Deploy ${{ inputs.service }} to Cloud Run')
 
 
@@ -422,7 +422,7 @@ def test_dev_deploy_invokes_legacy_binding_migration_only_for_dev_services() -> 
     assert 'preflight-cloud-run-deploy.py' in text
     assert 'for service in $SELECTED_CLOUD_RUN_SERVICES' in text
     assert '--migrate-legacy-public-binding "$service"' in text
-    assert 'SELECTED_CLOUD_RUN_SERVICES=backend backend-sync backend-sync-backfill backend-integration' in text
+    assert 'SELECTED_CLOUD_RUN_SERVICES=backend backend-sync backend-integration' in text
     assert text.index('migrate-legacy-public-binding') < text.index('Deploy ${{ inputs.service }} to Cloud Run')
     assert '--check-runtime-bindings' in text
     assert text.index('migrate-legacy-public-binding') < text.index('--check-runtime-bindings')
@@ -1401,23 +1401,9 @@ def test_candidate_verification_never_polls_the_latest_ready_pointer(tmp_path, m
         ('BATCH_PROJECTION_OUTBOX', [{'valueFrom': {'secretKeyRef': {'name': 'flag'}}}]),
     ],
 )
-@pytest.mark.parametrize('candidate_state', ['ready', 'not-ready', 'missing-traffic'])
-def test_prod_backfill_candidate_gate_checks_literal_revision_env(
-    tmp_path, monkeypatch, name, entries, candidate_state
-) -> None:
+def test_prod_backfill_candidate_gate_checks_literal_revision_env(name, entries) -> None:
     service = 'backend-sync-backfill'
-    expectation = verifier.build_expectation(
-        commit_sha='d' * 40,
-        deploy_run_id='123',
-        deploy_run_attempt='1',
-        project='based-hardware',
-        region='us-central1',
-        environment='prod',
-        cloud_run_service=service,
-    )
-    revision = expectation.revisions[service]
-    documents = _documents(expectation)
-    documents[f'cloud_run/{service}']['status']['traffic'] = [{'revisionName': f'{service}-old', 'percent': 100}]
+    revision = f'{service}-candidate'
     endpoint = 'https://backfill.invalid/v2/sync-jobs/run'
     bindings = {
         'SYNC_TASKS_HANDLER_URL': endpoint,
@@ -1429,38 +1415,14 @@ def test_prod_backfill_candidate_gate_checks_literal_revision_env(
     env = [{'name': key, 'value': value} for key, value in bindings.items() if key != name]
     if entries is not None:
         env.extend({'name': name, **entry} for entry in entries)
-    candidate = documents[f'cloud_run_revision/{service}']
-    candidate['metadata'] = {'name': revision, 'labels': {'serving.knative.dev/service': service}}
-    candidate['spec']['containers'][0].update({'name': 'backend-1', 'env': env})
-    if candidate_state == 'not-ready':
-        candidate['status']['conditions'][0]['status'] = 'False'
-    elif candidate_state == 'missing-traffic':
-        del documents[f'cloud_run/{service}']['status']['traffic']
-
-    rc, report, _ = _run_main(
-        monkeypatch,
-        expectation,
-        [documents],
-        tmp_path,
-        [
-            '--candidate',
-            '--cloud-run-only',
-            '--cloud-run-service',
-            service,
-            '--backfill-binding-sha256',
-            hashlib.sha256(endpoint.encode()).hexdigest(),
-        ],
+    candidate = {
+        'metadata': {'name': revision, 'labels': {'serving.knative.dev/service': service}},
+        'spec': {'containers': [{'name': 'backend-1', 'env': env}]},
+    }
+    errors = verifier.evaluate_backfill_candidate_env(
+        candidate, revision, hashlib.sha256(endpoint.encode()).hexdigest()
     )
-
-    errors = report['errors']
-    expected_errors = {
-        'ready': [],
-        'not-ready': [f'cloud_run/{service}: expected revision is not Ready'],
-        'missing-traffic': [f'cloud_run/{service}: serving traffic status is unavailable'],
-    }[candidate_state]
-    if name is not None:
-        expected_errors.append(f'cloud_run/{service}: {name}')
-    assert rc == int(bool(expected_errors))
+    expected_errors = [] if name is None else [f'cloud_run/{service}: {name}']
     assert len(errors) == len(expected_errors)
     assert all(actual.startswith(expected) for actual, expected in zip(errors, expected_errors))
     assert all(endpoint not in error for error in errors)
@@ -1548,16 +1510,8 @@ def test_backfill_candidate_cross_checks_configured_traffic(configured, message)
     assert errors == ([] if message is None else [f'cloud_run/{service}: {message}'])
 
 
-def test_candidate_action_passes_the_pinned_backfill_digest_only_in_production_scope() -> None:
-    action = DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8')
-    candidate = action.split('id: verify-cloud-run-candidate', 1)[1].split('\n    - name:', 1)[0]
-    pin_lines = [line.strip() for line in candidate.splitlines() if '--backfill-binding-sha256' in line]
-    assert pin_lines == [
-        "${{ inputs.runtime_env == 'prod' && inputs.integration_only != 'true' && "
-        "(inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend-sync-backfill') && "
-        "'--backfill-binding-sha256 3a180b6e241438dbc43a7292b07de3866e95a35af1bb08210be1d05e80017ceb' || '' }} \\"
-    ]
-    assert action.count('--backfill-binding-sha256') == 1
+def test_candidate_action_omits_retired_backfill_binding() -> None:
+    assert '--backfill-binding-sha256' not in DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8')
 
 
 def test_main_passes_errors_into_evidence_so_a_successful_check_writes_evidence(tmp_path) -> None:
@@ -1898,7 +1852,7 @@ def test_backend_promotions_are_phase_aware_and_restore_the_recorded_traffic_sna
         snapshot_step = text[snapshot : text.index('\n    - name:', snapshot + 1)]
         assert 'cloud_run_traffic_snapshot.py' in snapshot_step
         assert ' capture' in snapshot_step
-        for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
+        for service in ('backend', 'backend-sync', 'backend-integration'):
             assert f'--service {service}' in snapshot_step
 
         restore_step = text[restore : text.index('\n    - name:', restore + 1)]

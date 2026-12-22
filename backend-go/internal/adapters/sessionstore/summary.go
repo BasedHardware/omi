@@ -21,25 +21,37 @@ const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL 
  AND NOT EXISTS (SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
    AND c.state IN ('pending','reserved'))`
 
-const summaryTargetsSQL = `SELECT s.uid,s.session_id FROM sessions s WHERE ` + summaryEligible +
+// SummaryTarget binds a poll result to the revision and recording permission it saw.
+type SummaryTarget struct {
+	UID, ID              string
+	Revision, Generation int64
+}
+
+const summaryTargetsSQL = `SELECT s.uid,s.session_id,s.revision,
+ CASE WHEN s.kind='native_record' THEN (` + openRecording + `) ELSE 0 END
+ FROM sessions s WHERE ` + summaryEligible + " AND " + recordEligible +
 	` ORDER BY COALESCE(s.summary_retry_at,s.last_chunk_at),s.uid,s.session_id LIMIT $3`
 
 // SummaryTargets lists sessions that are ready for summary dispatch.
-func (s *Store) SummaryTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
+func (s *Store) SummaryTargets(ctx context.Context, now time.Time, limit int) ([]SummaryTarget, error) {
 	// Order retries by their new due time so even a late poll rotates the batch.
 	rows, err := s.pool.Query(ctx, summaryTargetsSQL, now.Add(-rules.SummaryIdle), now, limit)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[PublicationTarget])
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[SummaryTarget])
 }
 
 // Summarize locks the session while it verifies its current idle window and
 // makes the idempotent outbox write. Concurrent intake must take the same row.
-func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now time.Time, outbox session.SummaryOutbox) (err error) {
+func (s *Store) Summarize(ctx context.Context, a queue.Admitting, target SummaryTarget, now time.Time, outbox session.SummaryOutbox) (err error) {
 	if scopeErr := a.Err(); scopeErr != nil {
 		return scopeErr
 	}
+	if target.UID != a.Tenant() {
+		return queue.ErrState
+	}
+	id := target.ID
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -49,12 +61,17 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now
 	if err != nil {
 		return err
 	}
+	// Hold the permission through enqueue and dispatch. A stale poll cannot
+	// acknowledge a newer revision or consume its retry window.
 	var ready bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions s WHERE `+summaryEligible+
-		` AND s.uid=$3 AND s.session_id=$4)`, now.Add(-rules.SummaryIdle), now, a.Tenant(), id).Scan(&ready)
+		` AND s.uid=$3 AND s.session_id=$4 AND s.revision=$5 AND
+ (s.kind<>'native_record' OR EXISTS (`+openRecording+` AND r.generation=$6 FOR SHARE)))`,
+		now.Add(-rules.SummaryIdle), now, a.Tenant(), id, target.Revision, target.Generation).Scan(&ready)
 	if err != nil || !ready {
 		return err
 	}
+	row.RetentionGeneration = target.Generation
 	disposition, dispatchErr := outbox.EnqueueSession(ctx, a, row, now)
 	if errors.Is(dispatchErr, session.ErrDeleted) {
 		if writeErr := markSessionDeleted(ctx, tx, a.Tenant(), id); writeErr != nil {

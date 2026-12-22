@@ -22,15 +22,16 @@ type Effect string
 
 // The W1 effects.
 const (
-	ActivityUser   Effect = "activity_user"   // users/{uid} last_active_* and platform fields
-	ActivityDevice Effect = "activity_device" // users/{uid}/client_devices/{device}
-	UsageRow       Effect = "usage_row"       // users/{uid}/desktop_daily_usage/{date}__{device}
-	TZSeed         Effect = "tz_seed"         // users/{uid}.time_zone and the recap schedule
-	Onboarding     Effect = "onboarding"      // users/{uid}.onboarding.*
-	Geolocation    Effect = "geolocation"     // Redis users:{uid}:geolocation
-	TZHint         Effect = "tz_hint"         // Redis desktop_usage_time_zone_known hint
-	PrivacyToken   Effect = "privacy_token"   // batch_pipeline_privacy/{sha256(uid)}.memo_token rotation
-	PrivacyWindow  Effect = "privacy_window"  // Redis batch-privacy-write-window:v1 invalidation marker
+	DeveloperCredential Effect = "developer_credential" // dev_api_keys/{key_id}.last_used_at
+	ActivityUser        Effect = "activity_user"        // users/{uid} last_active_* and platform fields
+	ActivityDevice      Effect = "activity_device"      // users/{uid}/client_devices/{device}
+	UsageRow            Effect = "usage_row"            // users/{uid}/desktop_daily_usage/{date}__{device}
+	TZSeed              Effect = "tz_seed"              // users/{uid}.time_zone and the recap schedule
+	Onboarding          Effect = "onboarding"           // users/{uid}.onboarding.*
+	Geolocation         Effect = "geolocation"          // Redis users:{uid}:geolocation
+	TZHint              Effect = "tz_hint"              // Redis desktop_usage_time_zone_known hint
+	PrivacyToken        Effect = "privacy_token"        // batch_pipeline_privacy/{sha256(uid)}.memo_token rotation
+	PrivacyWindow       Effect = "privacy_window"       // Redis batch-privacy-write-window:v1 invalidation marker
 )
 
 // Store is the label for where the effect is persisted.
@@ -38,7 +39,7 @@ func (e Effect) Store() string {
 	switch e {
 	case Geolocation, TZHint, PrivacyWindow:
 		return "redis"
-	case ActivityUser, ActivityDevice, UsageRow, TZSeed, Onboarding, PrivacyToken:
+	case DeveloperCredential, ActivityUser, ActivityDevice, UsageRow, TZSeed, Onboarding, PrivacyToken:
 		return "firestore"
 	}
 	return "unknown"

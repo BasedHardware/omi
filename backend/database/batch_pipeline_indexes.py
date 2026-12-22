@@ -1,6 +1,6 @@
 """Dedicated batch scheduler indexes, including admissible capacity counts."""
 
-from database.firestore_query_types import FirestoreIndexField, FirestoreIndexRequirement
+from database.firestore_query_types import FieldIndexRequirement, FirestoreIndexField, FirestoreIndexRequirement
 
 
 def _asc(field):
@@ -481,4 +481,59 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         )
         for stage in ('prod', 'dev')
     ),
+)
+
+# SCA-6847: single-field index exemptions on batch_pipeline_*_jobs. Single-field index entries were
+# 87% of jobs bytes (omi-workspace data/reports/2026-12-20-omi-uc1-jobs-index-weight.md). Every field
+# here is read by document ID or select() projection only, never filtered, ordered or aggregated,
+# and no composite above names it. An exemption on a map covers its subfields.
+BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS: tuple[tuple[str, str], ...] = (
+    # Lease observations are projected from an existing owner index.
+    ('batch_pipeline_prod_jobs', 'packing_observation'),
+    ('batch_pipeline_dev_jobs', 'packing_observation'),
+    ('batch_pipeline_prod_jobs', 'policy'),
+    ('batch_pipeline_prod_jobs', 'policy_parts'),
+    *(
+        (collection_group, field_path)
+        for collection_group in ('batch_pipeline_prod_jobs', 'batch_pipeline_dev_jobs')
+        for field_path in (
+            'audio_lid',
+            'audio_uri',
+            'capture_coverage_runs',
+            'capture_source_conversation_id',
+            'claim_token',
+            'client_result',
+            'journal_generation',
+            'language_receipt_enabled',
+            'lease_token',
+            'live_receipt_overlap_samples',
+            'live_receipt_proof',
+            # Kept child: projection_binding.target_conversation_id (BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS).
+            'projection_binding',
+            'receipt_clock_group',
+            'repair_lineage',
+            'result',
+            'silence_disposition',
+            'source_alias_of',
+            'source_conversation_ids',
+            'source_reuse_key',
+            'terminal_disposition',
+            'timing_store',
+            'transcription_preferences',
+            'unit_kind',
+        )
+    ),
+)
+
+# The one queried projection_binding subfield (enrichment redrive and the replay harness filter on it
+# with ==). Its explicit override keeps it indexed under the exempted map; the field-exemption
+# reconciler refuses to disable the map until this override is READY.
+BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = tuple(
+    FieldIndexRequirement(
+        f'batch_pipeline_{stage}_jobs_projection_target_conversation',
+        f'batch_pipeline_{stage}_jobs',
+        'projection_binding.target_conversation_id',
+        ('ASCENDING',),
+    )
+    for stage in ('prod', 'dev')
 )

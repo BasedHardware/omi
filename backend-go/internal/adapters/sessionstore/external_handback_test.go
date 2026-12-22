@@ -1,13 +1,16 @@
 package sessionstore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -107,10 +110,15 @@ func TestExternalHandbackConflictIsAtomic(t *testing.T) {
 	f.start(t)
 	f.receipts(t, 2)
 	f.ramp(t, 0)
-	f.put(t, f.ledger+fmt.Sprintf("%064x", 2), externalRow{"job_id": "other"})
-	f.advance(t, false, ErrReceiptConflict)
-	if f.db.Exists(t, f.ledger+fmt.Sprintf("%064x", 1)) || f.get(t, f.owner)[cursorField] != nil {
-		t.Fatal("partial page or skipped conflict")
+	id := fmt.Sprintf("%064x", 2)
+	for field, wrong := range (externalRow{"engine": "python", "engine_epoch": 2, "job_id": "other", "status": "owner_cancelled"}) {
+		v := externalRow{"engine": "go", "engine_epoch": 1, "job_id": "bp_go_" + id, "status": "go_session_receipt"}
+		v[field] = wrong
+		f.put(t, f.ledger+id, v)
+		f.advance(t, false, ErrReceiptConflict)
+		if f.db.Exists(t, f.ledger+fmt.Sprintf("%064x", 1)) || f.get(t, f.owner)[cursorField] != nil {
+			t.Fatalf("partial page or skipped %s conflict", field)
+		}
 	}
 	f.db.Mark(t, string(externalUID), externalRow{"wipe_status": "pending"})
 	f.advance(t, false, docstore.ErrOwnerDeleting)
@@ -148,4 +156,161 @@ func TestExternalHandbackRechecksPageAuthority(t *testing.T) {
 	owner[cursorField] = "not-a-digest"
 	f.put(t, f.owner, owner)
 	f.advance(t, false, ErrReceiptConflict)
+}
+
+// These are no-regression ceilings for review. Dense replay and empty
+// handback still exceed the respective routing limits of 121 and 5 reads.
+func TestExternalHandbackReadBudget(t *testing.T) {
+	for _, tc := range []struct{ total, present, reads, writes int }{
+		{0, 0, 13, 2}, {101, 0, 34, 105}, {101, 1, 34, 104}, {101, 101, 130, 4},
+	} {
+		t.Run(fmt.Sprintf("%d-present-%d", tc.total, tc.present), func(t *testing.T) {
+			var reads, writes atomic.Int64
+			db := docstoretest.OpenAccounted(t, docstore.Accounting{
+				Enabled: func(context.Context) bool { return true },
+				Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
+				Write:   func(_, _, _ string) { writes.Add(1) },
+			})
+			f := externalFixtureWithDB(t, db)
+			f.start(t)
+			f.receipts(t, tc.total)
+			f.ramp(t, 0)
+			// Seed the whole initial set before the first page. Existing receipts
+			// have a distinct expiry so a rewrite cannot pass as a replay.
+			expiry := f.Clock.Now().Add(time.Hour)
+			for i := 1; i <= tc.present; i++ {
+				id := fmt.Sprintf("%064x", i)
+				status := "go_session_receipt"
+				if i == 1 {
+					status = "owner_cancelled"
+				}
+				f.put(t, f.ledger+id, externalRow{"engine": "go", "engine_epoch": 1, "job_id": "bp_go_" + id,
+					"status": status, "expires_at": expiry})
+			}
+			reads.Store(0)
+			writes.Store(0)
+			if tc.total != 0 {
+				for _, last := range []int{100, 101} {
+					f.advance(t, false, nil)
+					owner := f.get(t, f.owner)
+					if owner["batch_engine"] != "to_python" || owner[cursorField] != fmt.Sprintf("%064x", last) {
+						t.Fatalf("unexpected cursor or early reopen at %d", last)
+					}
+					f.Sessions = New(f.Sessions.pool, f.Sessions.queue)
+				}
+			}
+			f.advance(t, true, nil)
+			for range 2 {
+				f.advance(t, true, nil)
+			}
+			owner := f.get(t, f.owner)
+			if owner["batch_engine"] != "python" || owner["batch_engine_epoch"] != int64(2) || owner[externalFlag] != nil || owner[cursorField] != nil {
+				t.Fatal("owner did not stay reopened through both retries")
+			}
+			t.Logf("transfer reads=%d writes=%d", reads.Load(), writes.Load())
+			if reads.Load() > int64(tc.reads) || writes.Load() != int64(tc.writes) {
+				t.Fatalf("expected at most %d reads and exactly %d writes", tc.reads, tc.writes)
+			}
+			rows, err := db.Raw.Collection(strings.TrimSuffix(f.ledger, "/")).Documents(t.Context()).GetAll()
+			if err != nil || len(rows) != tc.total {
+				t.Fatalf("got %d receipts, want %d: %v", len(rows), tc.total, err)
+			}
+			for i, row := range rows {
+				id := fmt.Sprintf("%064x", i+1)
+				status := "go_session_receipt"
+				if i == 0 {
+					status = "owner_cancelled"
+				}
+				want := f.Clock.Now().Add(45 * 24 * time.Hour)
+				if i < tc.present {
+					want = expiry
+				}
+				v := row.Data()
+				if row.Ref.ID != id || v["engine"] != "go" || v["engine_epoch"] != int64(1) ||
+					v["job_id"] != "bp_go_"+id || v["status"] != status || v["expires_at"] != want {
+					t.Fatalf("incorrect identity, cancellation or lifetime at receipt %d", i+1)
+				}
+			}
+		})
+	}
+}
+
+func TestExternalHandbackConcurrentInsertIsAtomic(t *testing.T) {
+	f := newExternalFixture(t)
+	f.start(t)
+	f.receipts(t, 2)
+	f.ramp(t, 0)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	uid := string(externalUID)
+	hash := strings.TrimPrefix(f.owner, "batch_pipeline_prod_owners/")
+	var page externalPage
+	if err := f.Docs.Fenced(ctx, externalUID, uid, func(tx *docstore.Tx) error {
+		var err error
+		page, err = parkExternal(tx, uid, hash, 1)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if drained, err := f.Sessions.SealEpoch(ctx, uid, 1); err != nil || !drained {
+		t.Fatalf("seal: %v %v", drained, err)
+	}
+	rows, err := f.Sessions.SealedReceipts(ctx, uid, 1, "")
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("receipts: %v", err)
+	}
+	// Let both transactions stage a create before either commits. The emulator
+	// may serialize in either order, but only one can acquire this receipt.
+	target, err := docstore.Doc("users", uid, "sync_content_ledger", rows[1].ContentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged, ready := make(chan struct{}), make(chan struct{})
+	wait := func(own, peer chan struct{}) error {
+		select {
+		case <-own: // Firestore retried the transaction.
+		default:
+			close(own)
+		}
+		select {
+		case <-peer:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	rival := make(chan error, 1)
+	go func() {
+		rival <- f.Docs.Fenced(ctx, externalUID, uid, func(tx *docstore.Tx) error {
+			if e := tx.Create(target, externalRow{"engine": "go", "engine_epoch": 1,
+				"job_id": "other", "status": "go_session_receipt"}); e != nil {
+				return e
+			}
+			return wait(ready, staged)
+		})
+	}()
+	err = f.Docs.Fenced(ctx, externalUID, uid, func(tx *docstore.Tx) error {
+		if e := page.commit(tx, uid, hash, rows, f.Clock.Now()); e != nil {
+			return e
+		}
+		return wait(staged, ready)
+	})
+	other := <-rival
+	if (err == nil) == (other == nil) || ctx.Err() != nil {
+		t.Fatalf("expected one winner: handback=%v rival=%v", err, other)
+	}
+	got := f.get(t, f.ledger+rows[1].ContentID)["job_id"]
+	first := f.db.Exists(t, f.ledger+rows[0].ContentID)
+	cursor := f.get(t, f.owner)[cursorField]
+	if err == nil {
+		if got != rows[1].Handle || !first || cursor != rows[1].ContentID {
+			t.Fatal("winning page was not committed atomically")
+		}
+		f.advance(t, true, nil)
+	} else {
+		if got != "other" || first || cursor != nil {
+			t.Fatal("concurrent receipt overwritten or partial page committed")
+		}
+		f.advance(t, false, ErrReceiptConflict)
+	}
 }

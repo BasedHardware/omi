@@ -23,6 +23,8 @@ type Policy struct {
 	Timeout TimeoutClass
 	// MaxBodyBytes bounds the request body. BodyNone for a route that takes no body.
 	MaxBodyBytes int64
+	// StreamUpload authenticates before allowing the handler to consume multipart audio.
+	StreamUpload bool
 	// JSONBody checks JSON syntax before dependencies for FastAPI body models.
 	JSONBody   bool
 	Surface    Surface

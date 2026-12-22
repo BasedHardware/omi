@@ -10,6 +10,7 @@ task at the end of its 15 s slot. The experiment also turns on the open conversa
 
 import asyncio
 import hashlib
+import re
 from datetime import datetime, timedelta, timezone
 
 import fakeredis
@@ -20,6 +21,7 @@ from unittest.mock import MagicMock
 from config import reliability_experiments
 from config.conversations_v3 import (
     LATE_CADENCE_RELAX_ENV,
+    LATE_FOLLOW_UP_MINUTE_NAME_ENV,
     LATE_FOLLOW_UP_PRESENCE_READ_ENV,
     LATE_FOLLOW_UP_PRESENCE_SKIP_ENV,
 )
@@ -82,8 +84,13 @@ def queue(monkeypatch):
     return fake
 
 
-def minute_name(uid='u'):
-    return f'conversations-v3-{hashlib.sha256(uid.encode()).hexdigest()[:32]}-{MINUTE}'
+def minute_name(uid='u', minute=MINUTE):
+    return f'conversations-v3-{hashlib.sha256(uid.encode()).hexdigest()[:32]}-{minute}'
+
+
+def next_minute_name(uid='u'):
+    """SCA-6050: a hidden owner's relaxed follow-up takes the next minute's ordinary task name."""
+    return minute_name(uid, MINUTE + 1)
 
 
 def test_registered():
@@ -220,8 +227,17 @@ def refused_wake():
     triggers.enqueue('u', source='batch_commit')
 
 
+_PLAIN_MINUTE = re.compile(r'conversations-v3-[0-9a-f]{32}-(\d+)')
+
+
+def is_follow_up(name):
+    """A ``-late-`` follow-up, or (SCA-6050, hidden owner) one named for a minute after the writes' own."""
+    plain = _PLAIN_MINUTE.fullmatch(name)
+    return '-late-' in name or bool(plain and int(plain[1]) > MINUTE)
+
+
 def late_names(queue):
-    return [name for name, *_ in queue.created if '-late-' in name]
+    return [name for name, *_ in queue.created if is_follow_up(name)]
 
 
 def test_on_by_default_a_hidden_owner_is_measured_and_still_followed_up(on, queue, presence):
@@ -229,8 +245,8 @@ def test_on_by_default_a_hidden_owner_is_measured_and_still_followed_up(on, queu
     presence.seat('tablet', 'hidden')
     before, attempts = decisions(), follow_ups()
     refused_wake()
-    # Followed up at the minute's end (Margin 50 W2D relaxed cadence), never skipped.
-    assert late_names(queue) == [f'{minute_name()}-late-{MINUTE_END}']
+    # Followed up at the minute's end (Margin 50 W2D relaxed cadence), never skipped, under the next minute's name.
+    assert [(name, at) for name, at, *_ in queue.created if is_follow_up(name)] == [(next_minute_name(), MINUTE_END)]
     assert counted(before) == {'would_skip': 1}
     # The create attempt is counted as before: measuring changes nothing on the wakes counter.
     assert follow_ups()['created'] - attempts['created'] == 1
@@ -500,7 +516,7 @@ def speak_for_a_minute(monkeypatch, *, every=5):
 
 
 def late_due(queue):
-    return [at for name, at, *_ in queue.created if '-late-' in name]
+    return [at for name, at, *_ in queue.created if is_follow_up(name)]
 
 
 def test_relaxed_cadence_cuts_a_hidden_minute_of_follow_ups_by_at_least_half(on, queue, presence, monkeypatch):
@@ -545,10 +561,14 @@ def test_relaxed_cadence_needs_the_presence_read(on, queue, presence, monkeypatc
     assert late_names(queue) == [f'{minute_name()}-late-{SLOT_END}'] and presence.reads == 0
 
 
-def test_relaxed_cadence_names_stay_in_the_late_delivery_class(on, queue, presence):
+@pytest.mark.parametrize('minute_name_switch,name_class', [('on', 'minute'), ('off', 'late')])
+def test_relaxed_cadence_names_take_the_minute_class_unless_switched_off(
+    on, queue, presence, monkeypatch, minute_name_switch, name_class
+):
+    monkeypatch.setenv(LATE_FOLLOW_UP_MINUTE_NAME_ENV, minute_name_switch)
     presence.seat('phone', 'hidden')
     refused_wake()
-    assert [wake_attribution.name_class(name) for name in late_names(queue)] == ['late']
+    assert [wake_attribution.name_class(name) for name in late_names(queue)] == [name_class]
 
 
 def test_a_hidden_write_after_the_minute_turns_gets_the_next_minute_s_follow_up(on, queue, presence, monkeypatch):
@@ -558,3 +578,141 @@ def test_a_hidden_write_after_the_minute_turns_gets_the_next_minute_s_follow_up(
     triggers.enqueue('u', source='speech_write')
     triggers.enqueue('u', source='speech_write')
     assert late_due(queue) == [MINUTE_END, MINUTE_END + 60]
+
+
+# ---- SCA-6050: a hidden owner's follow-up and the next minute's first write share one pass ------------------
+
+
+def speak_across_minutes(monkeypatch, minutes, *, every=5):
+    """Continuous speech for ``minutes`` minutes from 12:00:00, a write every ``every`` s."""
+    start = NOW.replace(second=0)
+    for second in range(0, 60 * minutes, every):
+        monkeypatch.setattr(triggers, 'datetime', at(start + timedelta(seconds=second)))
+        triggers.enqueue('u', source='speech_write')
+
+
+def passes(queue):
+    """The builder passes the queue would deliver, in due order: (due second, payload)."""
+    return sorted((due, tuple(sorted(payload.items()))) for _, due, _, payload in queue.created)
+
+
+def test_hidden_speech_buys_one_pass_a_minute_instead_of_two(on, queue, presence, monkeypatch):
+    """would_skip fixture: three minutes of hidden speech. Off, each minute boundary has two passes a second
+    apart (the follow-up at :00 and the next minute's first write); on, one. Every pass that remains is due at
+    the same second as before with the same payload, and the last write is still followed up at its minute's end.
+    """
+    presence.seat('phone', 'hidden')
+    speak_across_minutes(monkeypatch, 3)
+    merged = passes(queue)
+
+    monkeypatch.setenv(LATE_FOLLOW_UP_MINUTE_NAME_ENV, 'off')  # the kill switch: today's -late- names
+    before = Queue()
+    monkeypatch.setattr(triggers, 'enqueue_named_task', before.enqueue)
+    speak_across_minutes(monkeypatch, 3)
+    separate = passes(before)
+
+    start = MINUTE * 60
+    assert [due for due, _ in separate] == [start, start + 60, start + 60, start + 120, start + 120, start + 180]
+    assert [due for due, _ in merged] == [start, start + 60, start + 120, start + 180]
+    assert set(merged) <= set(separate)  # identical due seconds and payloads; only duplicates are gone
+    assert {(name, due) for name, due, *_ in queue.created} == {
+        (minute_name(minute=MINUTE + k), start + 60 * k) for k in range(4)
+    }
+
+
+@pytest.mark.parametrize('switch', ['on', 'off'])
+def test_a_visible_owner_s_follow_ups_are_unchanged(on, queue, presence, monkeypatch, switch):
+    """needs-work fixture: a visible owner keeps today's 15 s follow-ups, names and payloads, switch on or off."""
+    monkeypatch.setenv(LATE_FOLLOW_UP_MINUTE_NAME_ENV, switch)
+    presence.seat('phone', 'visible')
+    speak_for_a_minute(monkeypatch)
+    assert [name for name, *_ in queue.created] == [minute_name()] + [
+        f'{minute_name()}-late-{MINUTE * 60 + s}' for s in (15, 30, 45, 60)
+    ]
+
+
+def test_a_builder_task_already_due_next_minute_absorbs_the_hidden_follow_up(on, queue, presence, monkeypatch):
+    """A builder wake already holding the next minute's name runs after every write of this minute: the follow-up
+    joins it (deduped) and no extra task is created."""
+    presence.seat('phone', 'hidden')
+    triggers.enqueue('u', source='self_group', at=datetime.fromtimestamp(MINUTE_END + 20, timezone.utc))
+    refused_wake()
+    assert [(name, due) for name, due, *_ in queue.created] == [
+        (next_minute_name(), MINUTE_END + 20),
+        (minute_name(), int(NOW.timestamp())),
+    ]
+
+
+def test_the_minute_name_needs_the_relaxed_cadence(on, queue, presence, monkeypatch):
+    monkeypatch.setenv(LATE_CADENCE_RELAX_ENV, 'off')
+    presence.seat('phone', 'hidden')
+    refused_wake()
+    assert late_names(queue) == [f'{minute_name()}-late-{SLOT_END}']
+
+
+def _segment(i, start, end):
+    return {'id': f's{i}', 'text': 'word ' * 12, 'start': start, 'end': end, 'is_user': True}
+
+
+def _card_state(strict):
+    """What reconcile produced, without the clocks of the pass that wrote it."""
+    return [
+        {
+            key: row.get(key)
+            for key in ('started_at', 'finished_at', 'status', 'title', 'home_hidden', 'tile_state', 'manual_end')
+        }
+        | {'speech': [s['id'] for s in row.get('transcript_segments') or []]}
+        for row in derived(strict)
+    ]
+
+
+async def _replay(strict, monkeypatch, events):
+    """Run writes and builder passes in order on a fresh store: each checkpoint's card state and pass outcome."""
+    strict.rows.clear()
+    seen = {}
+    for kind, when, value in events:
+        if kind == 'write':
+            put_recording(strict, value, status='in_progress', landed=when)
+        elif kind == 'finish':
+            put_recording(strict, value, status='completed', landed=when)
+        else:
+            outcome = await reconcile_at(strict, monkeypatch, when)
+            if value:
+                seen[value] = (outcome, _card_state(strict))
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_dropping_the_duplicate_minute_pass_leaves_the_built_cards_identical(strict, monkeypatch):
+    """Builder-level proof for SCA-6050 on a would_skip (hidden) and a needs-work timeline.
+
+    Today a hidden owner's follow-up runs at the minute's first second (12:02:00) and the next minute's first
+    write (12:02:01) buys a second pass. With the minute name that write joins the follow-up, so its speech is
+    grouped by the next follow-up (12:03:00) instead. Every pass both timelines share sees the same store, and the
+    cards they leave at 12:03:00 and after the recording completes are identical.
+    """
+    timing(monkeypatch, 300, 300)
+    base = speech(4)  # speech to 10:01:58 (T0 + 118 s)
+    tail = base + [_segment(4, 119.0, 120.5)]  # lands 10:02:01, the next minute's first write
+    more = tail + [_segment(5, 140.0, 149.5)]  # lands 10:02:30, refused: followed up at 10:03:00
+    common = [
+        ('write', T0 + timedelta(seconds=119), base),
+        ('pass', T0 + timedelta(seconds=120), 'follow_up'),  # the hidden follow-up, due 10:02:00
+        ('write', T0 + timedelta(seconds=121), tail),
+    ]
+    rest = [
+        ('write', T0 + timedelta(seconds=150), more),
+        ('pass', T0 + timedelta(seconds=180), 'next_follow_up'),
+        ('finish', T0 + timedelta(seconds=181), more),
+        ('pass', T0 + timedelta(hours=1), 'finished'),
+    ]
+    duplicate = [('pass', T0 + timedelta(seconds=121), 'duplicate')]  # today: the next minute's own task
+
+    today = await _replay(strict, monkeypatch, common + duplicate + rest)
+    merged = await _replay(strict, monkeypatch, common + rest)
+    assert today.pop('duplicate')[0] == 'committed'  # the pass removed is a real builder pass (it had work)
+    assert today == merged
+    for outcome, cards in merged.values():
+        assert outcome == 'committed' and cards
+    assert [card['speech'] for card in merged['next_follow_up'][1]] == [['s0', 's1', 's2', 's3', 's4', 's5']]
+    assert merged['finished'][1][0]['status'] == 'processing'  # completed and owed its summary in both

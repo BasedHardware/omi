@@ -154,7 +154,11 @@ def _unsettled(store):
             for (table, name), row in store.rows.items()
             if table == 'artifacts' and row.get('write_pending_until') and row['write_pending_until'] <= before
         )
-        return [(name, due_at) for due_at, name in due if after is None or (due_at, name) > tuple(after)][:limit]
+        return [
+            (name, due_at, store.rows['artifacts', name]['kind'])
+            for due_at, name in due
+            if after is None or (due_at, name) > tuple(after)
+        ][:limit]
 
     return unsettled
 
@@ -180,7 +184,7 @@ def test_a_raising_row_and_a_page_of_staying_rows_never_stop_the_reaper(monkeypa
         }
     work, key = stage(store)
 
-    monkeypatch.setattr(staging, 'unsettled', _unsettled(store))
+    monkeypatch.setattr(staging, '_due_page', _unsettled(store))
     store.client, store.namespace = object(), 'batch_pipeline_test'
     staging.REAP_SCAN.reset()
     assert staging.reap(store, NOW) == 1
@@ -205,7 +209,7 @@ def test_a_page_of_go_custody_rows_never_holds_the_reapers_page(monkeypatch):
         }
         store.rows['owners', owner_key(owner)] = {'batch_engine': 'go', 'batch_engine_epoch': 1}
     work, key = stage(store)
-    monkeypatch.setattr(staging, 'unsettled', _unsettled(store))
+    monkeypatch.setattr(staging, '_due_page', _unsettled(store))
     store.client, store.namespace = object(), 'batch_pipeline_test'
     staging.REAP_SCAN.reset()
     assert staging.reap(store, NOW) == 1

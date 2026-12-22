@@ -70,6 +70,9 @@ env:
     value: "omi-flags"
   - name: OMI_FLAGS_SOURCE
     value: "omi"
+  # SCA-9968: preserve the live outline rollback across gateway upgrades.
+  - name: LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE
+    value: "off"
   # SCA-6906: scoped Flex for background V3 outlines and summaries (must match the runtime_env overlay;
   # tests/unit/test_llm_gateway_flex_env_parity.py). A summary Flex timeout spends its 42s Standard
   # reserve; an outline Flex timeout ends dispatch. Each switch rolls back alone:
@@ -78,9 +81,10 @@ env:
     value: "on"
   - name: LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX
     value: "on"
-  # Margin 2026-12-10: conv-structure stays Standard-only (SCA-3599); memory-l1 is the only Flex-first lane.
+  # SCA-4247 / SCA-9633: conv-structure, outline, app results and action items require a background budget
+  # and healthy fleet Flex admission (<5% 429). Remove a lane here and in prod.overlay.yaml to roll back.
   - name: LLM_GATEWAY_FLEX_FIRST_LANES
-    value: "omi:auto:memory-l1"
+    value: "omi:auto:memory-l1,omi:auto:conv-structure,omi:auto:conversation-v3-outline,omi:auto:conv-app-result,omi:auto:conv-action-items"
   # Cohort admission uses a separate Redis connection from reservation evidence.
   - name: MENTOR_PIPELINE
     value: cohort
@@ -256,3 +260,9 @@ affinity:
               operator: In
               values:
                 - prod
+            # SCA-5987: keep out of us-central1-f, which has no pusher, workerd or batch
+            # nodes (every hop crosses zones). Rollback: delete this expression.
+            - key: topology.kubernetes.io/zone
+              operator: NotIn
+              values:
+                - us-central1-f
