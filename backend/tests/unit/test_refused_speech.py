@@ -85,7 +85,9 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
             },
             files=[('files', (name, body, 'application/octet-stream'))],
         )
-        assert response.status_code == 409 and response.json()['code'] == 'record_capture_conflict'
+        assert response.status_code == 409
+        # A deleted or opted-out target is refused by the privacy check, before the measurement is reached.
+        assert response.json()['code'] in ('record_capture_conflict', 'record_capture_privacy_blocked')
         assert rollover.rows == before
         assert not any(path.exists() for path in rollover.dirs) and measure._slot.acquire(blocking=False)
         measure._slot.release()
