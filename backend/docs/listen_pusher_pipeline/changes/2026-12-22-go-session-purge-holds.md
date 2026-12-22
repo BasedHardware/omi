@@ -21,8 +21,17 @@ and reason. The older age gauges leave out correct waits, so the 24-hour alert m
 1. #29738 merges first.
 2. Run the workerd migration job before installing the new workerd. `008_purge_wait.sql` only adds nullable
    columns, and the old binary ignores them.
-3. Do not roll workerd back past this version while legal holds are active.
+3. Protection starts once the last older workerd pod is gone. Check that every running pod reports the new image
+   digest: `kubectl -n "$namespace" get pods -l app.kubernetes.io/name=workerd -o custom-columns=POD:.metadata.name,IMAGE:.status.containerStatuses[*].imageID`.
 4. The Python part can deploy before or after workerd.
+
+## Rollback
+
+Fix forward. Roll workerd back past this version only if no legal hold is active and no withheld text is waiting.
+Check both right before the rollback:
+
+- `SELECT count(*) FROM session_owner_privacy WHERE withheld_text IS NOT NULL;` returns 0.
+- `sum(omi_session_privacy_waiting_rows{kind="text"})` is 0.
 
 ## Evidence
 
