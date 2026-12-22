@@ -126,21 +126,20 @@ def test_transit_announcements_leave_home_but_riders_stay():
     assert not pre_filter.transit_announcements([said('The next stop is ours. Take your belongings.')])
 
 
-def test_background_clip_under_a_minute_leaves_home_whatever_its_words():
-    clip = build(talk(180, voices=5, seconds=35), kind='background')
-    assert (clip['home_hidden'], clip['home_hidden_reason']) == (True, 'uncertain_background_short_clip')
+def test_background_clip_under_a_minute_leaves_home_only_below_word_minimum():
+    assert build(talk(150, voices=5, seconds=35), kind='background')['home_hidden'] is False
     short = build(talk(60, seconds=35), kind='background')
     assert (short['home_hidden'], short['home_hidden_reason']) == (True, 'uncertain_background_below_word_minimum')
 
 
 def test_real_talk_with_an_unidentified_owner_stays():
     assert build(talk(180, seconds=120), kind='background')['home_hidden'] is False  # longer than a clip
-    assert build(talk(180, seconds=35))['home_hidden'] is False  # the outline heard a conversation
-    named = talk(180, seconds=35, speaker_label_source='manual')
+    assert build(talk(60, seconds=35))['home_hidden'] is False  # the outline heard a conversation
+    named = talk(60, seconds=35, speaker_label_source='manual')
     assert build(named, kind='background')['home_hidden'] is False
 
 
-@pytest.mark.parametrize('segments,kind', [([said(LOOP)], 'conversation'), (talk(180, seconds=35), 'background')])
+@pytest.mark.parametrize('segments,kind', [([said(LOOP)], 'conversation'), (talk(60, seconds=35), 'background')])
 def test_manual_curated_and_switched_off_cards_stay(monkeypatch, segments, kind):
     assert build(segments, kind=kind, manual_end=True)['home_hidden'] is False
     stored = build(segments, kind=kind)

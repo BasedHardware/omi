@@ -13,7 +13,7 @@ stay. The transcript is kept.
 | --- | --- |
 | `recognizer_loop` | One voice by the final diarization pass, on a spaced-language card; a clause of 3+ words said 3+ times; repeated clauses hold 60% of the words (40% when the text has a run such as フフフフ). Never `zh`, `ja`, `ko`, `th`, `multi` or no language. |
 | `transit_announcement` | 3+ different announcement phrases, in sentences holding half of the words. Riders talking over announcements hold the majority, so their card stays. |
-| `uncertain_background_short_clip` | The outline called it background and it lasts under 60 seconds, whatever its word count. |
+| `uncertain_background_below_word_minimum` | Unowned background clips under 60 seconds stay hidden below the configured word minimum even when short cards are listed. |
 
 The existing non-owner loop rules missed the reported card because its speaker was unresolved, its copies were not
 consecutive and it lasted six minutes, under the ten of the hollow-envelope rule.

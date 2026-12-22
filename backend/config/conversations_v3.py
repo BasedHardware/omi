@@ -368,7 +368,8 @@ def junk_loop_guards_enabled() -> bool:
 
 def unresolved_loop_guard_enabled() -> bool:
     """A card nobody is recognised or labelled on leaves Home when it is a one-voice recognizer loop, mostly transit
-    announcements, or a background clip under a minute (``visibility.unowned_junk``, ``visibility.project``)."""
+    announcements, or a background clip under a minute and below the word minimum
+    (``visibility.unowned_junk``, ``visibility.project``)."""
     return default_on(UNRESOLVED_LOOP_GUARD_ENV)
 
 

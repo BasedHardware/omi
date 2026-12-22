@@ -1,6 +1,6 @@
 {
   "name": "junk_unowned_loop_and_clip_off_home",
-  "description": "Owner feedback 2026-12-14..20, synthetic. L: six quiet minutes in one unresolved voice, the same two clauses in no fixed order with a kana run between (no run of three, so pre_filter keeps the text). K: a 35-second background clip of about 180 words nobody is recognised on. Both leave Home with their transcripts kept (CONVERSATIONS_V3_UNRESOLVED_LOOP_GUARD). T: two voices, about 300 words, the owner not identified either: a missing owner alone never hides a conversation.",
+  "description": "Owner feedback 2026-12-14..20, synthetic. L: six quiet minutes in one unresolved voice, the same two clauses in no fixed order with a kana run between (no run of three, so pre_filter keeps the text). K: a 35-second background clip of 126 words nobody is recognised on. Both leave Home with their transcripts kept (CONVERSATIONS_V3_UNRESOLVED_LOOP_GUARD). T: two voices, about 300 words, the owner not identified either: a missing owner alone never hides a conversation.",
   "origins": [
     {
       "id": "O",
@@ -41,63 +41,63 @@
         {
           "at": 1600.5,
           "end": 1604.1,
-          "text": "tundra tundra maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel",
+          "text": "tundra tundra maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry",
           "speaker": "SPEAKER_01",
           "is_user": false
         },
         {
           "at": 1604.3,
           "end": 1607.9,
-          "text": "copper willow saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow",
+          "text": "copper willow saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern",
           "speaker": "SPEAKER_02",
           "is_user": false
         },
         {
           "at": 1608.1,
           "end": 1611.7,
-          "text": "marble hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry",
+          "text": "marble hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow copper",
           "speaker": "SPEAKER_01",
           "is_user": false
         },
         {
           "at": 1611.9,
           "end": 1615.5,
-          "text": "harbor maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern",
+          "text": "harbor maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry marble",
           "speaker": "SPEAKER_02",
           "is_user": false
         },
         {
           "at": 1615.7,
           "end": 1619.3,
-          "text": "willow saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow copper",
+          "text": "willow saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern harbor",
           "speaker": "SPEAKER_01",
           "is_user": false
         },
         {
           "at": 1619.5,
           "end": 1623.1,
-          "text": "hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry marble",
+          "text": "hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow copper willow",
           "speaker": "SPEAKER_02",
           "is_user": false
         },
         {
           "at": 1623.3,
           "end": 1626.9,
-          "text": "maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern harbor",
+          "text": "maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry marble hazel",
           "speaker": "SPEAKER_01",
           "is_user": false
         },
         {
           "at": 1627.1,
           "end": 1630.7,
-          "text": "saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow copper willow",
+          "text": "saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern harbor maple",
           "speaker": "SPEAKER_02",
           "is_user": false
         },
         {
           "at": 1630.9,
           "end": 1634.5,
-          "text": "tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry marble hazel",
+          "text": "tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow copper willow saffron",
           "speaker": "SPEAKER_01",
           "is_user": false
         }
@@ -339,8 +339,8 @@
       "label": "clip_off_home",
       "conversation_of": "K",
       "on_home": false,
-      "hidden_reason": "uncertain_background_short_clip",
-      "min_words": 150,
+      "hidden_reason": "uncertain_background_below_word_minimum",
+      "min_words": 126,
       "holders": 1
     },
     {

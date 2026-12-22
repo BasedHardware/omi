@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 # A listed short conversation this close to a listed full one is a fragment of the same talk (hide_short_beside).
 SHORT_BESIDE_REACH = timedelta(minutes=5)
 UNCERTAIN_FRAGMENT_WORDS = 20
-# A background clip this short with no wearer evidence is overheard audio, however many words it holds (project).
+# Keep unowned background clips below the word minimum hidden even when short cards are listed.
 BACKGROUND_CLIP_SECONDS = 60
 HOME_FRAGMENT_FILTER_ENV = 'CONVERSATIONS_V3_HOME_FRAGMENT_FILTER'
 # A titled card that ended longer ago than this keeps its place on Home when its window is rebuilt (keep_settled).
@@ -64,7 +64,8 @@ def project(
     minimum on Home: it was listed while in progress, so hiding it at the end reads as a lost conversation.
     Its reason still names the minimum, which is what keeps it out of conversation-created delivery.
     ``clip_seconds`` (``unowned_clip_seconds``) is the card's length when nobody on it is recognised or labelled: the
-    outline's background verdict then hides a clip under ``BACKGROUND_CLIP_SECONDS`` whatever its word count."""
+    outline's background verdict then hides a clip under ``BACKGROUND_CLIP_SECONDS`` only below the configured word minimum.
+    """
     uncertain = kind == 'background' and not any(
         recordings[rid].get('_v3_wearer_recognized')
         or any(s.get('is_user') is True for s in recordings[rid].get('transcript_segments') or [])
@@ -80,8 +81,6 @@ def project(
                 clip or not list_short or (count < UNCERTAIN_FRAGMENT_WORDS and fragment_filter_enabled()),
                 'uncertain_background_below_word_minimum',
             )
-        if clip and finished and not manual_end:
-            return kind, True, 'uncertain_background_short_clip'
     if kind in {'media', 'background'}:
         reason = 'media' if kind == 'media' else 'background_wearer_recognized'
         return kind, not manual_end, reason
