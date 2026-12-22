@@ -6,7 +6,7 @@ leaf never commits a job, changes the record, or acknowledges the upload.
 
 import base64
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -265,7 +265,11 @@ def _check_coverage(row, content_id, start, first, last):
         or isinstance(left, bool)
         or not isinstance(right, (int, float))
         or isinstance(right, bool)
-        or not current_start.timestamp() <= left < right <= current_end.timestamp()
+        or not row['started_at'].timestamp() <= left < right <= row['finished_at'].timestamp()
+        # Compare the committed marker at Firestore precision. Odd sample
+        # counts can end between two microseconds at 16 kHz.
+        or datetime.fromtimestamp(left, timezone.utc) < current_start
+        or datetime.fromtimestamp(right, timezone.utc) > current_end
         or not any(span['start'] <= round(left * gap.RATE) < round(right * gap.RATE) <= span['end'] for span in covered)
     ):
         raise ValueError('previous retry proof inconsistent with coverage')

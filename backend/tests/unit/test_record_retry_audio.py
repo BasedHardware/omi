@@ -415,3 +415,23 @@ def test_prior_generation_changes_while_retaining_later_batch(tmp_path, bucket, 
     bucket.after_list = replace
     with pytest.raises(ValueError, match='incomplete retained proof'):
         retain(paths, row=partial)
+
+
+def test_prior_marker_with_odd_sample_count_rounds_to_firestore_clock(tmp_path, bucket, partial):
+    paths = [wal(tmp_path, second='1770000000.25'), wal(tmp_path, second='1770000000.26', packet=b'\x01\x00' * 3)]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    marker = retain(paths, row=partial)
+    rounded = datetime.fromtimestamp(marker.audio_end, timezone.utc)
+    assert rounded.timestamp() < marker.audio_end
+    partial['record_retry_partial'].update(
+        audio_start=marker.audio_start,
+        audio_end=marker.audio_end,
+        proof_sha256=marker.proof_sha256,
+        content_id=compute_sync_content_id(UID, paths),
+    )
+    partial['record_retry_current_end'] = rounded
+    partial['record_audio_partial'].update(finished_at=rounded, retry_proof_sha256=marker.proof_sha256)
+    partial['record_retry_coverage'].append(dict(start=marker.start_frame, end=marker.end_frame))
+    new = [wal(tmp_path, second='1770000000.3')]
+    storage.archive_mobile_batch_raw_files(UID, new)
+    assert retain(new, row=partial).audio_start == START + 0.3
