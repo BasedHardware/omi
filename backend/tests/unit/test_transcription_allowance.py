@@ -63,6 +63,9 @@ def _situate(
     deepgram_streaming: bool = True,
 ) -> None:
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     monkeypatch.setattr(sub, 'deepgram_cloud_serves_streaming', lambda: deepgram_streaming)
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'uid' if reviewer else 'someone-else')
 
@@ -382,6 +385,9 @@ def test_deepgram_byok_falls_through_when_deepgram_cloud_does_not_serve_streamin
         monkeypatch, sub, plan=plan, used_seconds=used, byok_enrolled=True, byok_header=True, deepgram_streaming=False
     )
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     if gate == 'true' and plan == PlanType.basic:
         # The enabled gate retires free monthly admission: an unfunded basic plan stays on device.
         expected = ('on_device', 0, 'plan_allowance_exhausted')

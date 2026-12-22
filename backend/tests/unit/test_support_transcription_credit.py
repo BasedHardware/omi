@@ -229,6 +229,9 @@ def sub():
 
 def situate(monkeypatch, sub, *, used: int, credit=None, plan=PlanType.basic, read_error=None):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'someone-else')
     monkeypatch.delenv('SUPPORT_TRANSCRIPTION_CREDIT_ENABLED', raising=False)
     monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: False, raising=False)
@@ -539,6 +542,9 @@ def test_default_monthly_plan_spends_before_support_credit(monkeypatch, sub):
 @pytest.mark.parametrize('gate,left', [('false', 60), ('true', 0)])
 def test_past_grant_charges_against_the_selected_policy(monkeypatch, gate, left):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     grants = parse_grants({'a': entry('2026-11-20T00:00', seconds=60, baseline=0)})
     remaining = remaining_by_grant(
         grants, uid='u', now=at('2026-12-02T00:00'), current_used=0, current_allowance=0, month_used=lambda m: 60

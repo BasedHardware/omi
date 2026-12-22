@@ -1588,11 +1588,15 @@ def resolve_transcription_allowance(
     provision_subscription: bool = True,
     ready_usage_only: bool = False,
     support_credit: Any = credits.UNREAD,
+    enforce: Optional[bool] = None,
 ) -> TranscriptionAllowance:
-    """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission."""
+    """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission.
+
+    ``enforce`` None follows the per-user gate (named accounts only). The sync upload gate passes True
+    for a percentage user, and False to ask for today's answer regardless of enrolment."""
     now = time.time()
     limit = remaining = None
-    enforce = cloud_admission_enabled(uid)
+    enforce = cloud_admission_enabled(uid) if enforce is None else enforce
     snapshots = []
     try:
         if is_marketplace_reviewer(uid):
@@ -1662,13 +1666,15 @@ def resolve_transcription_allowance(
     assert_never(decision.reason)
 
 
-def has_transcription_credits(uid: str, source: Optional[str] = None) -> bool:
+def has_transcription_credits(uid: str, source: Optional[str] = None, *, enforce: Optional[bool] = None) -> bool:
     """Whether the user may open Omi's managed STT right now — a thin wrapper over the one resolver.
 
     ``source`` is the listen-WS ``source`` query param (see
     :func:`resolve_transcription_allowance`).
     """
-    return resolve_transcription_allowance(uid, source).managed
+    if enforce is None:
+        return resolve_transcription_allowance(uid, source).managed
+    return resolve_transcription_allowance(uid, source, enforce=enforce).managed
 
 
 CONVERSATION_PROCESSING_MODE_ALLOWED = 'allowed'

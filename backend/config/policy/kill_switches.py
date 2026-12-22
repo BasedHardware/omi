@@ -133,32 +133,56 @@ def _log_switch(env, policy_id: str, name: str, enabled: bool) -> None:
 CLOUD_ADMISSION_ROLLOUT_KEY = 'cloud_admission_gate'
 
 
-def cloud_admission_enabled(uid: str) -> bool:
-    """Whether cloud admission is enforced for ``uid``: one answer for every service and caller.
+def _cloud_admission_rule():
+    """The live ``cloud_admission_gate`` rule when the env master is on and the rule is active, else None.
 
-    The ``CLOUD_ADMISSION_GATE_ENABLED`` env switch is the master (false: off for everyone). When it is
-    true, the live ``cloud_admission_gate`` rule in the Omi flag store decides per user: its allow list,
-    or its rollout percentage by the store's stable uid hash. No rule, an inactive rule, a deny-listed
-    uid, an empty uid or a store that never loaded is off, which is today's monthly-allowance behaviour.
+    Missing, inactive, unreadable or never-loaded all read as None, which is today's behaviour.
     """
     if not kill_switch('CLOUD_ADMISSION_GATE_ENABLED', log=False):
-        return False
-    return _cloud_admission_enrolled(uid)
+        return None
+    try:
+        from utils import omi_flags
+
+        rule = omi_flags.snapshot().rules.get(CLOUD_ADMISSION_ROLLOUT_KEY)
+    except Exception:
+        return None
+    return rule if rule is not None and rule.active else None
 
 
-def _cloud_admission_enrolled(uid: str) -> bool:
+def cloud_admission_enabled(uid: str) -> bool:
+    """Scope A, the full policy: env on, rule active and ``uid`` named in its allow list (not denied).
+
+    Allowance, funded processing, batch intake, listen and support credit all read this and nothing
+    else, so a named account gets one answer everywhere. The rollout percentage is never consulted.
+    """
     if not uid or not isinstance(uid, str):
         return False
+    rule = _cloud_admission_rule()
+    return bool(rule and uid in rule.allow_uids and uid not in rule.deny_uids)
+
+
+def cloud_admission_upload_scope(uid: str, phone_first: bool) -> str | None:
+    """Scope B, read only by the sync upload gate: 'named', 'percent' or None.
+
+    A percentage user is enrolled for the upload gate alone, and only when the request proves the
+    phone can keep the audio (``X-Omi-Phone-First: 1``). Everything else stays as today for them.
+    """
+    if not uid or not isinstance(uid, str):
+        return None
+    if cloud_admission_enabled(uid):
+        return 'named'
+    rule = _cloud_admission_rule()
+    if not (rule and phone_first) or uid in rule.deny_uids:
+        return None
     try:
         from dataclasses import replace
 
         from utils import omi_flags
 
-        rule = omi_flags.snapshot().rules.get(CLOUD_ADMISSION_ROLLOUT_KEY)
         # A server read carries no platform, so the rule's platform limit is ignored.
-        return bool(rule and omi_flags.evaluate(replace(rule, platforms=()), uid).enabled)
+        return 'percent' if omi_flags.evaluate(replace(rule, platforms=()), uid).enabled else None
     except Exception:
-        return False
+        return None
 
 
 def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool = True) -> bool:
@@ -251,7 +275,3 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
     if log:
         _log_switch(env, policy_id, name, enabled)
     return enabled
-
-
-# Stable handle for tests that replace the module attribute with a fixed answer.
-_cloud_admission_enrolled_real = _cloud_admission_enrolled

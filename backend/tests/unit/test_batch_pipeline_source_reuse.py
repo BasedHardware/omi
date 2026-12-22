@@ -798,6 +798,9 @@ async def test_mixed_bundle_admits_only_the_new_tail_as_paid_work(
     monkeypatch, allowance_intake_probe, gate, reason, expected
 ):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     from database.batch_pipeline_intake import admit
     from database.batch_pipeline_allowance_hold import OWNERS
     from utils.batch_pipeline.scheduler import Scheduler

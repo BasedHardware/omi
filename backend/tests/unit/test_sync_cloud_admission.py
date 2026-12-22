@@ -2,6 +2,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from types import SimpleNamespace
+
 from fastapi.responses import JSONResponse
 from routers import sync
 from tests.unit.test_sync_capture_time_skew import client, _default_skew, _filename  # noqa: F401
@@ -23,6 +25,9 @@ from utils.transcription_allowance import TranscriptionAllowance
 )
 def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, phone, reason, status):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     resolve = Mock(return_value=TranscriptionAllowance('on_device', 0, reason))
     monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
     begin, stage, archive = AsyncMock(), Mock(), Mock()
@@ -71,6 +76,9 @@ def test_batch_handoff_preserves_lock_and_lookup_policy(client, monkeypatch, gat
         monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
     else:
         monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+        from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+        enroll_everyone_named(monkeypatch)
     wrapper = Mock(return_value=first)
     managed = reason == 'plan_within_allowance'
     resolve = Mock(
@@ -97,6 +105,9 @@ def test_enrolled_free_user_with_failed_receipt_is_refused_not_replayed(client, 
     """The gate runs before the receipt lookup, so a FAILED earlier receipt never reaches an enrolled
     free user; the phone gets kept_on_device and stops looping on the old failure."""
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     monkeypatch.setattr(
         sync,
         'resolve_transcription_allowance',
@@ -112,3 +123,94 @@ def test_enrolled_free_user_with_failed_receipt_is_refused_not_replayed(client, 
     )
     assert response.status_code == 202 and response.json()['status'] == 'kept_on_device'
     ledger.assert_not_called()
+
+
+def _answer(managed, reason):
+    return TranscriptionAllowance('managed' if managed else 'on_device', 1 if managed else 0, reason)
+
+
+@pytest.mark.parametrize(
+    'header,plan,enforced,today,refused,lock',
+    [
+        # free + header + nothing left: refused before any custody call
+        (
+            '1',
+            'basic',
+            _answer(False, 'plan_allowance_exhausted'),
+            _answer(False, 'plan_allowance_exhausted'),
+            True,
+            None,
+        ),
+        # no header: the path is today's, lock decision included
+        (
+            None,
+            'basic',
+            _answer(False, 'plan_allowance_exhausted'),
+            _answer(False, 'plan_allowance_exhausted'),
+            False,
+            True,
+        ),
+        (None, 'basic', _answer(True, 'plan_within_allowance'), _answer(True, 'plan_within_allowance'), False, False),
+        # paid over its limit, trial, support credit, BYOK, reviewer: enforced answer ignored, today's decides
+        (
+            '1',
+            'unlimited',
+            _answer(False, 'plan_allowance_exhausted'),
+            _answer(False, 'plan_allowance_exhausted'),
+            False,
+            True,
+        ),
+        (
+            '1',
+            'unlimited',
+            _answer(True, 'plan_within_allowance'),
+            _answer(True, 'plan_within_allowance'),
+            False,
+            False,
+        ),
+        ('1', 'basic', _answer(True, 'support_credit'), _answer(False, 'plan_allowance_exhausted'), False, True),
+        ('1', 'basic', _answer(True, 'byok'), _answer(True, 'byok'), False, False),
+        # unknown plan or transient enforced answer: today's behaviour, never a new 503
+        ('1', None, _answer(False, 'allowance_unavailable'), _answer(True, 'plan_within_allowance'), False, False),
+        ('1', 'basic', _answer(False, 'allowance_unavailable'), _answer(False, 'allowance_unavailable'), False, False),
+    ],
+)
+def test_percentage_user_is_refused_only_when_free_with_header(
+    client, monkeypatch, header, plan, enforced, today, refused, lock
+):
+    from tests.unit.cloud_admission_enrollment import enroll_percent
+
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    enroll_percent(monkeypatch, 100)
+
+    def resolve(uid, *args, enforce=None, **kwargs):
+        return enforced if enforce is True else today
+
+    seen = Mock(side_effect=resolve)
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', seen)
+    subscription = None if plan is None else SimpleNamespace(plan=plan)
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=subscription))
+    monkeypatch.setattr(sync, 'lever_enabled', lambda *args: True)
+    begin = AsyncMock()
+    stage = Mock(wraps=sync._retrieve_file_paths_v2)
+    monkeypatch.setattr(sync.custody_lease, 'begin_upload', begin)
+    monkeypatch.setattr(sync, '_retrieve_file_paths_v2', stage)
+    accept = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'batch'}))
+    monkeypatch.setattr(sync, 'registered_record_response', AsyncMock(return_value=sync.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(sync, 'accept_batch_upload', accept)
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={} if header is None else {'X-Omi-Phone-First': header},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202
+    if refused:
+        assert response.json() == {'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
+        begin.assert_not_called()
+        stage.assert_not_called()
+        accept.assert_not_called()
+    else:
+        assert response.json() == {'job_id': 'batch'}
+        assert accept.await_args.kwargs['should_lock'] is lock
+        if header is None:
+            assert all('enforce' not in call.kwargs for call in seen.call_args_list)  # exactly today's call

@@ -1,73 +1,71 @@
-"""Per-user rollout of cloud admission: env master, live flag-store rule, fail-off."""
-
-from dataclasses import replace
+"""Per-user cloud admission: env master, named scope A, percentage scope B (upload gate only)."""
 
 import pytest
 
-from config.policy import kill_switches
-from config.policy.kill_switches import CLOUD_ADMISSION_ROLLOUT_KEY, cloud_admission_enabled
+from config.policy.kill_switches import cloud_admission_enabled, cloud_admission_upload_scope
+from tests.unit.cloud_admission_enrollment import KEY, enroll_named, enroll_percent, set_rule
 from utils import omi_flags
 
 
 @pytest.fixture(autouse=True)
-def real_enrollment(monkeypatch):
-    # Undo the suite-wide default that enrolls everyone.
-    monkeypatch.setattr(kill_switches, '_cloud_admission_enrolled', kill_switches._cloud_admission_enrolled_real)
+def env_on(monkeypatch):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
 
 
-def _rule(**kw):
-    return omi_flags.FlagRule(key=CLOUD_ADMISSION_ROLLOUT_KEY, **kw)
-
-
-def _store(monkeypatch, rule):
-    rules = {} if rule is None else {rule.key: rule}
-    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, rules))
-
-
-def test_env_off_is_off_for_everyone_even_at_100(monkeypatch):
+def test_env_off_is_off_for_everyone_even_named_and_at_100(monkeypatch):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'false')
-    _store(monkeypatch, _rule(active=True, rollout_percentage=100))
-    assert not cloud_admission_enabled('u1')
+    set_rule(monkeypatch, omi_flags.FlagRule(key=KEY, active=True, rollout_percentage=100, allow_uids=frozenset({'t'})))
+    assert not cloud_admission_enabled('t') and cloud_admission_upload_scope('t', True) is None
 
 
-@pytest.mark.parametrize('rule', [None, _rule(active=False, rollout_percentage=100), _rule(active=True)])
-def test_missing_inactive_or_zero_rule_is_off(monkeypatch, rule):
-    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
-    _store(monkeypatch, rule)
-    assert not cloud_admission_enabled('u1')
+@pytest.mark.parametrize(
+    'rule',
+    [None, omi_flags.FlagRule(key=KEY, active=False, rollout_percentage=100, allow_uids=frozenset({'t'}))],
+)
+def test_missing_or_inactive_rule_is_off(monkeypatch, rule):
+    set_rule(monkeypatch, rule)
+    assert not cloud_admission_enabled('t') and cloud_admission_upload_scope('t', True) is None
 
 
-def test_unreadable_store_and_bad_uid_are_off(monkeypatch):
-    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
-
+def test_unreadable_store_and_empty_uid_are_off(monkeypatch):
     def boom():
         raise RuntimeError('store down')
 
     monkeypatch.setattr(omi_flags, 'snapshot', boom)
-    assert not cloud_admission_enabled('u1')
-    _store(monkeypatch, _rule(active=True, rollout_percentage=100))
-    assert not cloud_admission_enabled('')
+    assert not cloud_admission_enabled('t') and cloud_admission_upload_scope('t', True) is None
+    enroll_percent(monkeypatch, 100)
+    assert cloud_admission_upload_scope('', True) is None
 
 
-def test_allow_list_percent_and_deny(monkeypatch):
-    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
-    _store(monkeypatch, _rule(active=True, allow_uids=frozenset({'tester'})))
-    assert cloud_admission_enabled('tester') and not cloud_admission_enabled('other')
+def test_named_scope_ignores_percentage_and_honours_deny(monkeypatch):
+    enroll_named(monkeypatch, 't')
+    assert cloud_admission_enabled('t') and not cloud_admission_enabled('other')
+    enroll_percent(monkeypatch, 100)
+    assert not cloud_admission_enabled('anyone')  # percentage never reaches listen, intake or workers
+    set_rule(
+        monkeypatch,
+        omi_flags.FlagRule(
+            key=KEY, active=True, rollout_percentage=100, allow_uids=frozenset({'t'}), deny_uids=frozenset({'t'})
+        ),
+    )
+    assert not cloud_admission_enabled('t') and cloud_admission_upload_scope('t', True) is None
+
+
+def test_upload_scope_needs_header_for_percentage_but_not_for_named(monkeypatch):
+    set_rule(monkeypatch, omi_flags.FlagRule(key=KEY, active=True, rollout_percentage=100, allow_uids=frozenset({'t'})))
+    assert cloud_admission_upload_scope('t', False) == 'named'
+    assert cloud_admission_upload_scope('p', True) == 'percent'
+    assert cloud_admission_upload_scope('p', False) is None
+
+
+def test_percentage_is_stable_and_nested(monkeypatch):
     users = [f'user-{i}' for i in range(2000)]
-    _store(monkeypatch, _rule(active=True, rollout_percentage=10))
-    first = [cloud_admission_enabled(u) for u in users]
-    assert first == [cloud_admission_enabled(u) for u in users]  # stable
-    assert 100 < sum(first) < 300
-    _store(monkeypatch, _rule(active=True, rollout_percentage=1))
-    assert all(not on or f for on, f in zip([cloud_admission_enabled(u) for u in users], first))  # 1% subset of 10%
-    _store(monkeypatch, _rule(active=True, rollout_percentage=100, deny_uids=frozenset({'u1'})))
-    assert cloud_admission_enabled('u2') and not cloud_admission_enabled('u1')
-
-
-def test_platform_limit_is_ignored_and_turning_off_restores_allowance(monkeypatch):
-    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
-    rule = _rule(active=True, rollout_percentage=100, platforms=('ios',))
-    _store(monkeypatch, rule)
-    assert cloud_admission_enabled('u1')
-    _store(monkeypatch, replace(rule, active=False))  # live off: next read is the legacy path, no state kept
-    assert not cloud_admission_enabled('u1')
+    enroll_percent(monkeypatch, 10)
+    ten = [cloud_admission_upload_scope(u, True) == 'percent' for u in users]
+    assert ten == [cloud_admission_upload_scope(u, True) == 'percent' for u in users]
+    assert 100 < sum(ten) < 300
+    enroll_percent(monkeypatch, 1)
+    one = [cloud_admission_upload_scope(u, True) == 'percent' for u in users]
+    assert all(t for o, t in zip(one, ten) if o)
+    enroll_percent(monkeypatch, 0)
+    assert not any(cloud_admission_upload_scope(u, True) for u in users)

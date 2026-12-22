@@ -98,7 +98,7 @@ async def load_listen_connect_base(
     else:
         user_has_credits = await run_blocking(db_executor, has_transcription_credits, uid, source=source)
         if not user_has_credits and cloud_admission_enabled(uid):
-            record_cloud_admission_refusal('unknown', 'listen_refused')
+            record_cloud_admission_refusal('unknown', 'listen_refused', 'named')
 
     transcription_prefs = await run_blocking(db_executor, get_user_transcription_preferences, uid)
 
