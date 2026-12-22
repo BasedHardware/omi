@@ -863,7 +863,8 @@ export function ConversationSplitView() {
                   {isSearching && !searchError && !searchLoading && (
                     <span className="flex items-center gap-1 rounded-chip bg-bg-tertiary px-2 py-0.5">
                       <SearchIcon className="h-3 w-3" />
-                      {searchResults.length} results
+                      {searchResults.length}{' '}
+                      {searchResults.length === 1 ? 'result' : 'results'}
                     </span>
                   )}
                   {filterDate && (

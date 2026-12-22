@@ -102,6 +102,7 @@ vi.mock('@/components/layout/PageToolbar', () => ({
   PageToolbar: ({
     search,
     actions,
+    below,
   }: {
     search: {
       value: string;
@@ -110,6 +111,7 @@ vi.mock('@/components/layout/PageToolbar', () => ({
       placeholder: string;
     };
     actions?: React.ReactNode;
+    below?: React.ReactNode;
   }) => (
     <div>
       <input
@@ -121,6 +123,7 @@ vi.mock('@/components/layout/PageToolbar', () => ({
         Submit search
       </button>
       {actions}
+      {below}
     </div>
   ),
 }));
@@ -437,7 +440,10 @@ describe('ConversationSplitView review regressions', () => {
         fireEvent.change(input, { target: { value } });
         fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
       }
-      if (from) submit(from);
+      if (from) {
+        submit(from);
+        expect(screen.getByText('1 result')).toBeVisible();
+      }
       const complete = harness.captureUpdate.mock.calls.at(-1)![0];
       submit(to);
       harness.performSearch.mockClear();
