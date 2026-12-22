@@ -219,3 +219,13 @@ def test_a_crash_between_the_debit_and_the_meter_is_repaired_without_a_second_de
 def test_past_months_are_never_put_into_the_meter(ledger, meter):
     assert publish(ledger, {'2026-11': 100}, fresh={'2026-11': 100}) == 100
     assert meter == []
+
+
+def test_publishes_are_counted_by_outcome(ledger, meter):
+    def count(outcome):
+        return go_usage.PUBLISHES.labels(outcome)._value.get()
+
+    debited, unchanged = count('debited'), count('unchanged')
+    publish(ledger, {'2026-12': 60})
+    publish(ledger, {'2026-12': 60})
+    assert (count('debited') - debited, count('unchanged') - unchanged) == (1, 1)

@@ -21,6 +21,7 @@ import re
 import time
 
 from google.cloud import firestore
+from prometheus_client import Counter
 
 from config.policy import kill_switch
 from database import batch_pipeline_backfill_usage as backfill_usage, llm_usage, monthly_usage_totals
@@ -29,6 +30,12 @@ from database._client import get_data_plane_firestore_client
 from utils.batch_pipeline import go_session
 
 logger = logging.getLogger(__name__)
+PUBLISHES = Counter(
+    'omi_go_usage_publish_total',
+    'Go usage publish runs (each reads the Go receipt and the Firestore cursor)',
+    ('outcome',),
+)
+PUBLISHED_SECONDS = Counter('omi_go_usage_publish_seconds_total', 'Speech seconds debited by the Go usage publisher')
 CURSOR = 'go_usage_cursor'
 _PERIOD = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
 
@@ -133,7 +140,9 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
         debited += moved
         if moved and period == now.strftime('%Y-%m'):
             _record_fair_use(uid, cursor_ref, cursor_ref.get().to_dict() or {})
+    PUBLISHES.labels('debited' if debited else 'unchanged').inc()
     if debited:
+        PUBLISHED_SECONDS.inc(debited)
         logger.info('event=go_usage_publish outcome=debited seconds=%d', debited)
     return debited
 
@@ -143,4 +152,5 @@ def publish_quietly(uid: str) -> None:
     try:
         publish_owner(uid)
     except Exception as error:
+        PUBLISHES.labels('error').inc()
         logger.warning('event=go_usage_publish outcome=error exception_type=%s', type(error).__name__)
