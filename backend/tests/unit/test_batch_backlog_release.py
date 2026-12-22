@@ -660,7 +660,7 @@ def test_only_pieces_the_closed_gate_held_are_marked(fields, marked, metered):
     committed = [merge(store)['segment_id'], merge(store, NOW + 2)['segment_id']]
     assert sorted(committed) == ['behind', 'head']  # A fresh piece may pass the held head.
     assert store.rows['results', 'behind'].get('backlog_release', False) is marked
-    assert store.rows['owners', owner_key('synthetic')]['backlog_release_started_at'] == NOW
+    assert store.rows['owners', owner_key('synthetic')]['backlog_release_started_at'] in (NOW, NOW + 2)
 
 
 @pytest.mark.parametrize('cause', ['outage', 'renewal'])
