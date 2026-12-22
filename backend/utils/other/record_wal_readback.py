@@ -76,7 +76,7 @@ def _destination(row):
         raise ValueError('invalid retained original destination')
     suffix = '.enc' if row['data_protection_level'] == 'enhanced' else ''
     path = f"record-wal/{uid}/{cid}/{key}/{row['reservation_id']}/{entry['sha256']}.bin{suffix}"
-    return storage._get_storage_client().bucket(destination), path
+    return storage.chunk_source_bucket(destination), path
 
 
 @object_get_reader(Reader.SYNC_RECOVERY)
@@ -157,9 +157,9 @@ def discard_original(row):
         if storage.uses_real_gcs_bucket(bucket):
             # Versioned storage retains the superseded empty slot. Sweep this
             # reservation's exact path, including that old generation.
-            from utils.batch_pipeline.record_wal_erasure import _purge_bucket
+            from utils.batch_pipeline.record_wal_erasure import purge_wal_prefix
 
-            _purge_bucket(bucket, path)
+            purge_wal_prefix(bucket, path)
             return
         for _ in range(3):
             blob = bucket.blob(path)

@@ -595,6 +595,7 @@ def read_status(client, namespace, uid, job_id, *, poll: bool = False):
             key = identity([ORIGINAL_ONLY, uid, receipt['conversation_id'], receipt['privacy_generation'], entries[0]])
             if receipt.get('file_id') != key or job_id != JOB_PREFIX + key:
                 raise HandoffConflict('retained original identity changed')
+            row = {}
             for cid in (receipt['first_conversation_id'], receipt['conversation_id']):
                 _, protection, row = check_owner_authority(
                     client, tx, uid, cid, receipt['source'], receipt['client_device_id'], receipt['privacy_generation']

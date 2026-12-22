@@ -3609,7 +3609,7 @@ def _custody_clear(row):
         MERGE_TARGET_FIELD: firestore.DELETE_FIELD,
         MERGE_PLAN_FIELD: firestore.DELETE_FIELD,
     }
-    for field in list(clear):
+    for field in AUDIO_PURGE_CUSTODY_FIELDS:
         if field not in row:
             del clear[field]
     return clear

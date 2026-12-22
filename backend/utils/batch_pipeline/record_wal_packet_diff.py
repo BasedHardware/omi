@@ -384,18 +384,22 @@ def _derive_slices(
             elif path.startswith(chunk_prefix):
                 start_frame = ref.get('start_frame')
                 frames = ref.get('frames')
-                valid = (
-                    ref.get('bucket') in allowed_chunk_buckets
-                    and type(start_frame) is int
-                    and start_frame >= 0
-                    and type(frames) is int
-                    and frames > 0
-                )
+                if (
+                    ref.get('bucket') not in allowed_chunk_buckets
+                    or type(start_frame) is not int
+                    or start_frame < 0
+                    or type(frames) is not int
+                    or frames <= 0
+                ):
+                    if allow_chunk_windows:
+                        return None
+                    saw_chunk = True
+                    valid_chunks = False
+                    continue
                 if not allow_chunk_windows:
                     saw_chunk = True
                     if (
-                        not valid
-                        or type(ref.get('generation')) is not int
+                        type(ref.get('generation')) is not int
                         or ref['generation'] <= 0
                         or type(ref.get('offset_frame')) is not int
                         or ref['offset_frame'] < 0
@@ -406,8 +410,6 @@ def _derive_slices(
                     ):
                         valid_chunks = False
                     continue
-                if not valid:
-                    return None
                 if slice_count >= MAX_SLICES:
                     raise ArtifactReadLimit('WAL packet diff slice limit')
                 slice_count += 1

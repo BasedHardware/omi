@@ -59,7 +59,7 @@ def sweep_slots(store, now):
         prior = store.run(lambda tx: tx.get('control', key))
         if not prior or prior['next_scan'] > now.timestamp():
             continue
-        token = _page(storage._get_storage_client().bucket(name), prior.get('token'), now)
+        token = _page(storage.chunk_source_bucket(name), prior.get('token'), now)
 
         def checkpoint(tx):
             if tx.get('control', key) == prior:
