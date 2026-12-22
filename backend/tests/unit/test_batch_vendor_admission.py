@@ -135,6 +135,15 @@ def test_controller(fleet):
     assert int(client.hget(gate.policy_key('soniox'), 'slots')) == 4
 
 
+def test_local_only_health_refuses_before_reserving(fleet, monkeypatch):
+    monkeypatch.setattr(fleet, 'shared', None)
+    monkeypatch.setattr(fleet, 'reserve', lambda *args, **kwargs: pytest.fail('local reservation'))
+    monkeypatch.setattr(fleet, 'allows', lambda service: (True, None))
+    with pytest.raises(gate.AdmissionRefused) as refused:
+        gate.before_post('soniox', 1)
+    assert str(refused.value.__cause__) == 'shared vendor admission unavailable'
+
+
 def test_direct_retry_reserves_again_and_missing_duration_waits(fleet, monkeypatch):
     monkeypatch.setattr(fleet, 'allows', lambda service: (True, None))
     monkeypatch.setattr(vh, '_admitted', lambda service: True)

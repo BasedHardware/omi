@@ -169,8 +169,11 @@ def before_post(service, seconds, post_number=1):
 
 def _consume(service, seconds, post_number):
     from utils.batch_pipeline.route_selection import serving_health
+    from utils.batch_pipeline.vendor_health import RedisStore, VendorHealthService
 
     health = serving_health()
+    if not isinstance(health, VendorHealthService) or not isinstance(health.shared, RedisStore):
+        raise RuntimeError('shared vendor admission unavailable')
     if not math.isfinite(seconds) or seconds <= 0 or not health.enabled():
         raise RuntimeError('missing vendor admission evidence')
     token = _attempt.get()
