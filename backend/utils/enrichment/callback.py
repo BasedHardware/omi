@@ -29,6 +29,7 @@ from utils.conversations.fragment_visibility import is_user_curated
 from utils.conversations.process_conversation import process_conversation
 from utils.sync import processing_hold, bridge_pending, bridge, capture_deadline
 from database import capture_end as capture_end_db
+from utils.enrichment import recording_source
 from utils.enrichment.smart_refresh import settle_survivor
 from utils.conversations.smart_merge_policy import refresh_owed
 from utils.enrichment.admission import ConversationAbsorbed
@@ -114,6 +115,10 @@ def enrich_conversation(
             raise processing_hold.finalization_owner_deferral()
 
         require_transcript_decoded(conversation_data)
+
+    if recording_source.owes_no_summary(conversation_data):
+        recording_source.settle(uid, conversation_id, conversation_data, context)
+        return sync_result('no_op')
 
     if repair_fenced(conversation_data):
         raise SummaryRepairSuperseded(
