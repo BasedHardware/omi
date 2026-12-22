@@ -548,10 +548,11 @@ empty-teardown inventory logging. Transient store, staging,
 attest and partial failures, and any other text, keep the flat 60 s. A due-now
 seal wake still wins; a late tail without one waits at most 15 min. A row
 whose last three or more consecutive attempts refused the tail on an identical
-listing (object generations, sizes, spans, both Finish clocks and the running
-`runtime_revision()`, so each new serving revision re-walks once) re-refuses
-without downloading retained audio (SCA-6215: aged rows re-read Coldline every
-15 min); any listing or Finish change walks in full, and
+listing (object generations and metagenerations, sizes, spans, both Finish clocks
+and the running `runtime_revision()`) re-refuses without downloading retained
+audio (SCA-6215). An unknown serving revision or any missing or invalid object
+version prevents reuse and resets the count. A new revision, a changed listing
+or a changed Finish triggers a fresh walk, and
 `RECORD_TAIL_REFUSAL_REUSE=false/0/off/no` walks on the next retry. Kill switch:
 `RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no` restores 60 s for new defers;
 `available_at` values already written stay at most 15 min out and are not

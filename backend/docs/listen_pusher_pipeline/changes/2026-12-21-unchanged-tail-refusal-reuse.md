@@ -6,9 +6,10 @@ retries every 15 min with no TTL, and each retry re-downloaded every retained
 unit. Captures older than 30 days are Coldline, billed per GB retrieved
 (SCA-6215).
 
-Admission now fingerprints the tail proof's inputs: the listed objects'
-generations, sizes and spans plus both Finish clocks. After three consecutive
+Admission fingerprints each object's generation, metageneration, size and span
+along with both Finish clocks and the serving revision. After three consecutive
 refusals with the same fingerprint, the next attempt re-refuses without
-downloading. New audio or a new Finish changes the fingerprint and walks in
-full. The retry cadence is unchanged and no row is dead-lettered.
+downloading. Missing versions prevent reuse. New audio, corrected metadata,
+a new Finish or a new revision triggers a fresh walk. The retry cadence is
+unchanged and no row is dead-lettered.
 `RECORD_TAIL_REFUSAL_REUSE` defaults on; false/off/0/no walks on the next retry.

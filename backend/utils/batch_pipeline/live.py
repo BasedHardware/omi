@@ -202,12 +202,21 @@ def _attempt_reason(error):
     return 'other'
 
 
-def _tail_refusal_fingerprint(chunks, *finishes) -> str:
+def _tail_refusal_fingerprint(chunks, *finishes) -> str | None:
     """Every input of the tail proof: listed objects, both Finish clocks and the running proof code.
 
     The serving revision gives each row one fresh walk per deploy, so a decoder or
     tail-proof change is never hidden behind refusals counted by older code.
     """
+    release = runtime_revision()
+    if release == 'unknown':
+        return None
+    # A metadata-only sample rate correction changes decoded duration without
+    # changing the object generation. Unversioned walks cannot count as proof.
+    for chunk in chunks:
+        for version in (chunk.get('generation'), chunk.get('metageneration')):
+            if type(version) is not int or version <= 0:
+                return None
     identity = [
         [
             chunk.get('bucket'),
@@ -221,7 +230,6 @@ def _tail_refusal_fingerprint(chunks, *finishes) -> str:
         ]
         for chunk in chunks
     ]
-    release = runtime_revision()
     return hashlib.sha256(json.dumps([identity, finishes, release], default=str).encode()).hexdigest()
 
 
@@ -952,6 +960,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     refusals = pending.get('record_tail_refusals')
     if (
         record_tail_refusal_reuse_enabled()
+        and tail_fingerprint is not None
         and pending.get('record_tail_refusal_fingerprint') == tail_fingerprint
         and type(refusals) is int
         and refusals >= TAIL_REFUSAL_REUSE_MIN_REFUSALS
