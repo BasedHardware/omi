@@ -1,12 +1,14 @@
 import json
 from datetime import date
 from pathlib import Path
+from shutil import copytree
 import tempfile
 import unittest
 from unittest.mock import patch
 
-import check_prod_resource_raises as guard
+import yaml
 
+import check_prod_resource_raises as guard
 from check_prod_resource_raises import declared, increases, render, resources
 
 TODAY = date(2026, 12, 22)
@@ -48,6 +50,22 @@ spec:
 """
         self.assertFalse(resources(monitoring))
         self.assertTrue(self.diff(monitoring, monitoring + '---\ncloud_run: {api: {max_instances: 4}}'))
+
+    def test_batchshadowd_release_checks_cpu_and_memory(self):
+        source = guard.ROOT / 'backend-go/deploy/batchshadowd'
+        old = render(source)
+        self.assertTrue(old, 'prod-omi-batchshadow must render its enabled deployment')
+        with tempfile.TemporaryDirectory() as temp:
+            chart = copytree(source, Path(temp) / source.name)
+            overlay = chart / 'values-prod.yaml'
+            values = yaml.safe_load(overlay.read_text())
+            requests = values['resources']['requests']
+            for field in ('cpu', 'memory'):
+                requests[field] = str(2 * guard.quantity(requests[field]))
+            overlay.write_text(yaml.safe_dump(values))
+            errors = list(increases(old, render(chart), TODAY))
+        for field in ('cpu', 'memory'):
+            self.assertTrue(any(f'batchshadowd.resources.requests.{field} ' in error for error in errors), errors)
 
     def test_go_prod_replicas_without_autoscaler(self):
         for name, kind, count in (('workerd', 'Deployment', 2), ('apid', 'StatefulSet', 6)):

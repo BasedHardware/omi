@@ -241,6 +241,9 @@ def render(chart):
     result = {}
     for files in variants:
         args = [arg for f in files for arg in ('-f', str(f))]
+        if name == 'batchshadowd':
+            # gcp_backend.yml enables prod-omi-batchshadow through release-values.yaml.
+            args += ['--set', 'enabled=true']
         if name == 'backend-secrets':
             args += ['--set-string', 'gsa.name=ci@example.invalid,gke.projectID=fixture,gke.clusterName=fixture']
         if name == 'redis-serving-probe':
