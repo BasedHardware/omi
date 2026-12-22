@@ -12,5 +12,5 @@ const Name = "edge"
 
 // Unit returns the unit's routes and reasons. Building it does no I/O.
 func Unit(p Ports) apix.Unit {
-	return apix.Unit{Name: Name, Routes: routes(handlers{p: p, recent: newRecentTrends()}), Reasons: Reasons()}
+	return apix.Unit{Name: Name, Routes: routes(handlers{p: p}), Reasons: Reasons()}
 }

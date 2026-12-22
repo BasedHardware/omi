@@ -10,8 +10,7 @@ import (
 // handlers holds the ports. Each method is one route's work after decode: call the rules
 // and the ports, return a domain value or an *apix.Error. Nothing here re-validates.
 type handlers struct {
-	p      Ports
-	recent *recentTrends
+	p Ports
 }
 
 func (handlers) health(context.Context, apix.Call, nothing) (nothing, error) {
@@ -152,6 +151,16 @@ func flagsReason(state rules.SnapshotState) apix.Reason {
 		return ReasonFlagsStale
 	}
 	return apix.ReasonUnknown
+}
+
+// trends answers the port's shared copy. A store failure is a 500, never a shorter list
+// (departure E5).
+func (h handlers) trends(ctx context.Context, call apix.Call, _ nothing) ([]rules.Trend, error) {
+	trends, err := h.p.Trends.Trends(ctx, call)
+	if err != nil {
+		return nil, &apix.Error{Status: 500, Reason: ReasonTrendsUnreadable, Detail: "Internal Server Error"}
+	}
+	return trends, nil
 }
 
 type exposition struct {

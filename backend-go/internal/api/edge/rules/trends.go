@@ -21,6 +21,12 @@ type TrendTopic struct {
 	Memories int
 }
 
+// Trend is one returned category with its shaped topics.
+type Trend struct {
+	Category TrendCategory
+	Topics   []TrendTopic
+}
+
 // KeepCategory reports whether a category is returned (database/trends.py:22-31): one of
 // the five known categories, with an id that can name its topics collection. A document
 // with no usable id is skipped; that is data, not a failure.
