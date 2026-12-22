@@ -25,16 +25,31 @@ from database.batch_pipeline_coalescing_identity import compatibility_key, diges
 from database.batch_pipeline_leader import LeaseLost
 from utils.batch_pipeline import go_session
 from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.go_transport import AdmissionFailure
 from config.request_clock import context_fields
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.batch_pipeline.scheduler import owner_key
 from utils.executors import run_blocking, db_executor, storage_executor, sync_executor
+from utils.observability.fallback import record_fallback
 from utils.sync import capture_receipt_telemetry, designed_refusal
 
 EVENTS = Counter('omi_batch_upload_coalescing_total', 'Pre-unit custody outcomes; no identities', ['outcome'])
 SCAN_EVENTS = Counter('omi_batch_upload_coalescing_scan_total', 'Strict scan outcomes; no identities', ['outcome'])
 SCAN_SECONDS = Histogram('omi_batch_upload_coalescing_scan_seconds', 'Leader scan pass duration including group IO')
 SCAN_SUCCESS = Gauge('omi_batch_upload_coalescing_scan_last_success_seconds', 'Last completed healthy leader scan')
+
+_GO_STATUS_FALLBACK_REASONS = {
+    AdmissionFailure.PREFLIGHT: 'unconfigured',
+    AdmissionFailure.TIMEOUT: 'timeout',
+    AdmissionFailure.CONNECT: 'connection_error',
+    AdmissionFailure.TRANSPORT: 'connection_error',
+    AdmissionFailure.IDENTITY: 'auth_error',
+    AdmissionFailure.UNAUTHORIZED: 'auth_error',
+    AdmissionFailure.FORBIDDEN: 'auth_error',
+    AdmissionFailure.HTTP: 'http_error',
+    AdmissionFailure.RECEIPT_BODY: 'malformed',
+    AdmissionFailure.RECEIPT_MISMATCH: 'malformed',
+}
 
 
 def queued(member):
@@ -80,7 +95,15 @@ def member_status(store, uid, intake, read_status):
     if go_session.is_handle(intake['coalesce_target']):
         try:
             status = go_session.status(uid, intake['coalesce_target'])
-        except go_session.GoAdmissionUnavailable:
+        except go_session.GoAdmissionUnavailable as error:
+            # The client keeps polling a queued answer, so an outage must show here.
+            record_fallback(
+                component='sync_dispatch',
+                from_mode='go_status',
+                to_mode='queued',
+                reason=_GO_STATUS_FALLBACK_REASONS.get(error.reason, 'unavailable'),
+                outcome='degraded',
+            )
             status = None
         return queued(intake) if status is None else {**status, 'job_id': intake['job_id']}
     status = read_status(store, uid, intake['coalesce_target'])

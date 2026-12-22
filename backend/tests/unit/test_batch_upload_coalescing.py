@@ -23,7 +23,9 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransact
 # Load the supervisor once during collection, outside per-test call CPU accounting.
 from utils.batch_pipeline import serving, upload_coalescing
 from utils.batch_pipeline.artifacts import ProtectionContext
+from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 from utils.batch_pipeline.upload_coalescing import _pack, _unpack, member_status, queued
+from utils.metrics import OMI_FALLBACK_TOTAL
 from utils.sync.upload_response_attribution import attribute
 
 
@@ -316,6 +318,39 @@ async def test_a_group_go_holds_closes_on_its_receipt_without_python_work(monkey
     read_status = Mock()
     assert member_status(s, 'owner', intake, read_status) == {'job_id': 'bp_first', 'status': 'completed'}
     read_status.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'reply, reason',
+    [
+        (None, 'unconfigured'),
+        (AdmissionFailure.TIMEOUT, 'timeout'),
+        (AdmissionFailure.TRANSPORT, 'connection_error'),
+        (AdmissionFailure.UNAUTHORIZED, 'auth_error'),
+        (AdmissionFailure.HTTP, 'http_error'),
+        ({'job_id': 'bp_go_' + 'e' * 64}, 'malformed'),
+        (AdmissionFailure.GONE, 'unavailable'),
+    ],
+)
+def test_an_unreadable_go_status_answers_queued_and_is_counted(monkeypatch, reply, reason):
+    monkeypatch.delenv('GO_BATCH_WORKERD_URL', raising=False)
+    monkeypatch.delenv('GO_BATCH_SESSION_EDGE_KEY', raising=False)
+    if reply is not None:
+
+        def call(*_args, **_kwargs):
+            if isinstance(reply, dict):
+                return reply
+            raise GoAdmissionUnavailable('synthetic outage', reason=reply)
+
+        monkeypatch.setattr(upload_coalescing.go_session, '_call', call)
+    s = store()
+    intake = {**member('first'), 'coalesce_group': 'group', 'coalesce_target': GO_HANDLE}
+    counted = OMI_FALLBACK_TOTAL.labels(
+        component='sync_dispatch', from_mode='go_status', to_mode='queued', reason=reason, outcome='degraded'
+    )
+    before = counted._value.get()
+    assert member_status(s, 'owner', intake, Mock()) == queued(intake)
+    assert counted._value.get() == before + 1
 
 
 @pytest.mark.asyncio
