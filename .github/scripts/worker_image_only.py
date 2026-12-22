@@ -16,6 +16,9 @@ import sys
 NAMESPACE = "prod-omi-backend"
 TARGET = "prod-omi-batch-pipeline-worker"
 T4_TARGET = TARGET + "-t4"
+# SCA-9157: the fixed phrase-boost canary (chart phraseBoostCanary) must run the same build as the
+# primary; this writer never moves it, so an active one refuses the roll like an active T4.
+PB_TARGET = TARGET + "-pb"
 REPOSITORY = "gcr.io/based-hardware/batch-pipeline-worker"
 RESOURCES = "deployments,statefulsets,daemonsets,jobs,cronjobs,horizontalpodautoscalers"
 IMAGE = re.compile(re.escape(REPOSITORY) + r"@sha256:[a-f0-9]{64}\Z")
@@ -329,18 +332,41 @@ def rollback_target(receipt):
     return receipt.get("rollback_target", receipt["before"])
 
 
+# A list read of the canary by name: empty, not an error, when the chart has it off.
+PB_LIST = ("get", "deployments", f"--field-selector=metadata.name={PB_TARGET}", "-o", "json")
+
+
+def require_pb_inactive(canaries, setting):
+    """SCA-9157: Helm renders <target>-pb from the primary's live env (depth included), and only Helm does.
+
+    A writer that moves only the primary's runtime settings would leave an active canary decoding on the old
+    ones, so it refuses until the canary is scaled to 0 or the chart turns phraseBoostCanary off. `canaries`
+    holds the -pb Deployment when it exists (a None entry or an empty list means it does not)."""
+    for obj in canaries:
+        if obj and obj["metadata"]["name"] == PB_TARGET and obj["spec"].get("replicas", 1) > 0:
+            raise ValueError(
+                f"active phrase-boost canary {PB_TARGET} would keep the old {setting}: "
+                "scale it to 0 or turn phraseBoostCanary off first"
+            )
+
+
 def require_t4_serves(workloads, image):
     # Replica counts are excluded from identity hashes, so an activated T4 fallback is checked
     # directly wherever the worker image is asserted (before the write and after the roll).
+    messages = {
+        T4_TARGET: "active T4 fallback must already serve the candidate",
+        PB_TARGET: "active phrase-boost canary must already serve the candidate: "
+        "stop the canary and verify its pods drained first",
+    }
     for sibling in workloads:
-        if sibling["kind"] == "Deployment" and sibling["metadata"]["name"] == T4_TARGET:
+        if sibling["kind"] == "Deployment" and sibling["metadata"]["name"] in messages:
             if sibling["spec"].get("replicas", 1) > 0:
                 spec = pod_spec(sibling)
                 require(
                     all(c["image"] == image for c in spec["containers"] if c["name"] == "worker")
                     and any(c["name"] == "worker" for c in spec["containers"])
                     and all(img == image for img in worker_images(spec).values()),
-                    "active T4 fallback must already serve the candidate",
+                    messages[sibling["metadata"]["name"]],
                 )
 
 

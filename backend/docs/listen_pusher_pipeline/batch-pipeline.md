@@ -2,6 +2,14 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Batch Parakeet canary
+
+Only an armed decoder sends `X-Omi-Phrase-Vocabulary: 1` at authorization.
+The server still checks `batch_parakeet_phrase_boost` per owner. The temporary
+worker alone gets `BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT` (UTC epoch seconds).
+Malformed, future or four-hour-old values close requests and cached biasing.
+Absence preserves normal switch behavior. See the [Release procedure](../runbooks/phrase-boost-canary.md).
+
 ## Dev GPU feed replay
 
 The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).

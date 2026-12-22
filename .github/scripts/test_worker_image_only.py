@@ -571,6 +571,15 @@ class PreservationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "drift"):
             worker.verify(receipt, self.cluster)
 
+    def test_active_phrase_boost_canary_on_old_image_refuses(self):
+        # SCA-9157: the writer never moves <target>-pb, so an active one on another build refuses the roll.
+        canary = deployment(worker.PB_TARGET)
+        worker.require_t4_serves([canary], OLD)
+        with self.assertRaisesRegex(ValueError, "active phrase-boost canary"):
+            worker.require_t4_serves([canary], NEW)
+        canary["spec"]["replicas"] = 0
+        worker.require_t4_serves([canary], NEW)  # a canary scaled to 0 never blocks
+
     def test_require_t4_serves_is_a_direct_guard(self):
         t4 = copy.deepcopy(self.cluster.siblings[-1])
         worker.require_t4_serves([t4], NEW)  # inactive T4 is ignored
