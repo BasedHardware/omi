@@ -2167,6 +2167,10 @@ admission.
 
 | Key | Retired | Reason |
 | --- | --- | --- |
+| `TRANSCRIPTION_SHADOW_ENABLED` | 2026-12-22 | SCA-10339: the transcription shadow is deleted (ruling: R-20261128-01). Served off with the kill switch set; no production read remains. |
+| `TRANSCRIPTION_SHADOW_KILL_SWITCH` | 2026-12-22 | SCA-10339: the transcription shadow is deleted (ruling: R-20261128-01). Served off with the kill switch set; no production read remains. |
+| `TRANSCRIPTION_SHADOW_PERCENT` | 2026-12-22 | SCA-10339: the transcription shadow is deleted (ruling: R-20261128-01). Served off with the kill switch set; no production read remains. |
+| `TRANSCRIPTION_SHADOW_UID_ALLOWLIST` | 2026-12-22 | SCA-10339: the transcription shadow is deleted (ruling: R-20261128-01). Served off with the kill switch set; no production read remains. |
 | `mobile-home-quiet-owner-row` | 2026-12-13 | Never enabled. Earlier builds, 1.0.610 among them, read it with a quiet row that told owners with server-held or deferred audio to check their Omi; the guarded row reads mobile-home-quiet-owner-row-v2. Keep this key off for good: no Omi flag store rule or PostHog rollout. |
 | `BATCH_PIPELINE_PROJECTION_PUMP_ENABLED` | 2026-12-09 | David 2026-12-09 retired the backend-projection-pump Cloud Run service (Option A: superseded by Go Batch workerd and the Python kill plan); it ran dark at 0 instances. The projection-only pump loop, OMI_PROCESS_ROLE=projection_pump, the service manifest and its deploy job are deleted. backend-integration keeps its serving projection sweep. |
 | `BATCH_PIPELINE_PUMP_SWEEP_PAGES` | 2026-12-09 | David 2026-12-09 retired the backend-projection-pump Cloud Run service (Option A: superseded by Go Batch workerd and the Python kill plan); it ran dark at 0 instances. The projection-only pump loop, OMI_PROCESS_ROLE=projection_pump, the service manifest and its deploy job are deleted. backend-integration keeps its serving projection sweep. |

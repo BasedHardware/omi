@@ -49,12 +49,10 @@ Redeploy pusher, backend, backend-sync and backend-sync-backfill through their
 owning workflows. Verify the effective values agree on all four before starting
 the observation window. Integration, dev and backend-listen remain excluded.
 For an E regression, restore complete D on all four hosts, including backfill:
-both percentages 5, daily shadow budget 400 h, sync caps 50 audio-h/5,000 requests,
+the final-pass percentage 5, sync caps 50 audio-h/5,000 requests,
 authoritative=true and sync=true. Keep the private Firestore memberships and every other scalar value.
-For a D regression, restore complete C: both percentages 1, daily shadow budget
-80 h, sync caps 10 audio-h/1,000 requests, authoritative=true and sync=true.
-Complete B is the broader David-only rollback: both percentages 0, daily shadow
-budget 1 h, with sync caps 10/1,000 and authoritative=true/sync=true. Complete A
+For a D regression, restore complete C: the final-pass percentage 1, sync caps 10 audio-h/1,000 requests, authoritative=true and sync=true.
+Complete B is the broader David-only rollback: the final-pass percentage 0, with sync caps 10/1,000 and authoritative=true/sync=true. Complete A
 additionally sets authoritative=false and sync=false.
 
 The D hold met the three-hour minimum with the readout above. An empty series is not a passing gate.
@@ -187,8 +185,7 @@ revert follows this operational rollback so a later deploy cannot re-enable E:
 1. Restore **complete D** in the `&batch_cohort` anchor of
    `backend/deploy/runtime_env/prod.overlay.yaml` and in
    `backend/charts/pusher/prod_omi_pusher_values.yaml`: set
-   `TRANSCRIPTION_FINAL_PASS_PERCENT=5`, `TRANSCRIPTION_SHADOW_PERCENT=5` and
-   `TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS=400`; keep
+   `TRANSCRIPTION_FINAL_PASS_PERCENT=5`; keep
    `TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE=true` and
    `TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED=true`. Keep David's allowlists and set
    the previous hourly sync caps to 50 audio-h / 5,000 attempts. Recompose with
@@ -198,18 +195,17 @@ revert follows this operational rollback so a later deploy cannot re-enable E:
    pusher via `gcp_backend_pusher.yml` (`environment=prod`, `service=pusher`,
    qualified immutable digest). Both deployment paths are required. Verify the
    complete D values agree across all four hosts.
-2. To roll back further to **complete C**, set both percentages to 1, daily shadow
-   budget to 80, and sync caps to 10 audio-h / 1,000 attempts, keeping the
+2. To roll back further to **complete C**, set the final-pass percentage to 1 and sync caps to 10 audio-h / 1,000 attempts, keeping the
    authoritative and sync flags true. Recompose and redeploy all four hosts.
-3. To roll back further to David-only, select **complete B**: both percentages 0,
-   daily shadow budget 1, sync caps 10/1,000, authoritative=true and sync=true.
+3. To roll back further to David-only, select **complete B**: the final-pass percentage 0,
+   sync caps 10/1,000, authoritative=true and sync=true.
    Recompose and redeploy all four through the same workflows.
 4. If legacy sync and no live promotion are required, select **complete A**
-   instead: both percentages 0 and daily shadow budget 1, **plus**
+   instead: the final-pass percentage 0, **plus**
    `TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE=false` and
    `TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED=false` in both sources. Recompose and
-   redeploy all four through the same workflows. This retains David-only shadow;
-   changing only the two flags while leaving E's percentages/budget is insufficient.
+   redeploy all four through the same workflows. Changing only the two flags while
+   leaving E's percentage is insufficient.
 
 Existing promoted records are not rewritten by rollback. Keep Gateway and
 embedding routes for the independent caller migration.
