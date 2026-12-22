@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "No visible change. Home re-reads task badges only when a row's badge inputs change, and the live capture reports foreground only while the app is resumed, from launch on. Both have remote kill switches."
+}

@@ -1,0 +1,32 @@
+# Exact repo-relative Python paths the conversations-write unit ports, for the port-drift hook.
+# Read at origin/main 27e89f32a43. A change to one of these means the Go unit and its corpus
+# must be re-checked against Python.
+unit: conversations-write
+python_commit: 27e89f32a434a2118b38613f0d9fd05562c38cf1
+sources:
+  - backend/routers/conversations.py              # the mutating routes listed in DESIGN.md only
+  - backend/routers/conversation_mutations.py
+  - backend/routers/recording_speakers.py         # PATCH only
+  - backend/database/conversation_mutations.py
+  - backend/database/conversation_revisions.py
+  - backend/database/conversation_tombstones.py   # accept_deletion
+  - backend/database/conversations.py             # the write functions named in DESIGN.md
+  - backend/database/capture_groups.py            # leave_capture_group
+  - backend/database/review_transcript_changes.py # edit_user_segment
+  - backend/database/go_conversation_purge.py     # arm
+  - backend/utils/speaker_assignment_teaching.py
+  - backend/utils/recording_speakers.py
+  - backend/utils/conversations/share_email.py
+  - backend/utils/conversations/calendar_linking.py
+# Read to decide, not ported here. A change to one of these can change this unit's behaviour.
+depends_on:
+  - backend/database/conversation_batch_purge_jobs.py   # erasure obligation shape and runner
+  - backend/database/conversation_merge_jobs.py         # merge admission
+  - backend/database/conversation_epoch.py              # epoch hint keys
+  - backend/database/conversation_effect_fence.py       # finalization's tombstone check
+  - backend/database/speaker_learning_jobs.py
+  - backend/database/privacy_negative_cache.py
+  - backend/database/redis_db.py                        # visibility hint keys
+  - backend/utils/conversations/paid_lock_recovery.py
+  - backend/utils/memory/retraction_scope.py
+  - backend/utils/other/endpoints.py                    # auth and the deletion gate

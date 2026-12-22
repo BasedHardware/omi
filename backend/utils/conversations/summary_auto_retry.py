@@ -27,10 +27,11 @@ from database.conversations_v3_processing import processing_hash
 from database.guarded_scan import GuardedScan, Outcome, ScanPass
 from models.finalization_owner import python_owns_finalization
 from utils.async_tasks import gather_safe
-from utils.conversations import transcribing_hold
+from utils.conversations import speaker_budget, transcribing_hold
 from utils.conversations.layer import read_product
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.llm.usage_tracker import meter_tokens
+from utils.observability import recovery
 from utils.observability.reasons import ReasonFamily, SummaryAutoRetryOutcome, reason_label
 from utils.other.request_deadline import REPROCESS_REQUEST_BUDGET_SECONDS, reset_request_deadline, set_request_deadline
 
@@ -117,7 +118,7 @@ def _run_one(
         return 'skipped_account', tasks, []
     deadline = set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
     try:
-        with meter_tokens() as meter:
+        with meter_tokens() as meter, speaker_budget.path('auto_retry'):
             try:
                 runner(uid, item_id, operation, tasks, first_party_only=True)
             except Exception as error:  # The runner already finished the claim as failed.
@@ -174,7 +175,12 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
     now = now or datetime.now(timezone.utc)
     tally: Tally[str] = Tally()
     claimed: list[tuple[str, str | None, dict[str, Any]]] = []
-    scan = await run_blocking(db_executor, _claim_pass, now, tally, claimed)
+    try:
+        scan = await run_blocking(db_executor, _claim_pass, now, tally, claimed)
+    except Exception:
+        recovery.record('summary_auto_retry', 0, 1)
+        SUMMARY_AUTO_RETRY_TOTAL.labels(outcome='error').inc()
+        raise
     if scan is None:
         return {'disabled': 1}
     tally['candidates'] = scan.read
@@ -183,7 +189,7 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
         label='summary_auto_retry',
         max_concurrency=CONCURRENCY,
     )
-    for result in results:
+    for (uid, _, _), result in zip(claimed, results, strict=True):
         if not result.ok or result.value is None:
             tally['failed'] += 1
             continue
@@ -191,9 +197,13 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
         tally[outcome] += 1
         _record_tokens(meter)
         try:
-            await tasks()  # Speaker learning and other post-retry effects, inside this request.
+            for task in tasks.tasks:
+                if await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True):
+                    break
+                await task()
         except Exception as error:
             logger.warning('event=summary_auto_retry_effects outcome=error exception_type=%s', type(error).__name__)
+    recovery.record('summary_auto_retry', tally['succeeded'], tally['failed'] + tally['error'])
     for outcome, count in tally.items():
         if outcome in OUTCOMES:
             SUMMARY_AUTO_RETRY_TOTAL.labels(

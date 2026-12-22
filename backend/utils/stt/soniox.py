@@ -933,6 +933,11 @@ async def process_audio_soniox(
     hints = soniox_hints(language, profile)
     if hints:
         config['language_hints'] = hints
+    # Omi never sends custom vocabulary to Soniox: no ``context`` (terms, text or general)
+    # here or in batch (David 2026-12-14). Soniox bills context as input tokens on every
+    # request and every config frame, idle reopens included (https://soniox.com/pricing).
+    # The per-user vocabulary goes to Modulate ``custom_terms`` (no fee) and the notes
+    # "Known spellings" block instead; see utils/dream_vocabulary.py.
     rejected = (
         profile.primary
         if profile and profile.in_scope and profile.multi and profile.primary_group == 'non_en'

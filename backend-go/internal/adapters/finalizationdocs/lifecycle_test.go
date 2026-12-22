@@ -10,16 +10,17 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func admitted(t *testing.T) (Store, docstoretest.Bench, queue.Guarded, finalization.Claim) {
 	t.Helper()
 	store, bench, req := setup(t)
-	intent, err := store.Admit(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req, decide)
+	intent, err := store.Admit(t.Context(), queuetest.Admitting(t, req.Ref.Owner), req, decide)
 	if err != nil || intent.JobID == "" {
 		t.Fatalf("admit: %+v %v", intent, err)
 	}
-	return store, bench, queue.GuardedForTest(t, req.Ref.Owner, intent.JobID), finalization.Claim{Intent: intent, Epoch: 8}
+	return store, bench, queuetest.Guarded(t, req.Ref.Owner, intent.JobID), finalization.Claim{Intent: intent, Epoch: 8}
 }
 
 func beginClaim(t *testing.T, store Store, g queue.Guarded, claim finalization.Claim) {
@@ -177,12 +178,12 @@ func TestUnreadableFoldedSyncDeadLetterLeavesNoAttentionItem(t *testing.T) {
 		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 		"transcript_segments": ciphertext, "transcript_segments_compressed": true,
 	})
-	scope := queue.AdmittingForTest(t, req.Ref.Owner)
+	scope := queuetest.Admitting(t, req.Ref.Owner)
 	intent, err := store.AdmitFoldedSync(t.Context(), scope, req, acceptFoldedReservation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	guard := queuetest.Guarded(t, req.Ref.Owner, intent.JobID)
 	claim := finalization.Claim{Intent: intent, Epoch: 1}
 	if _, _, beginErr := store.BeginSync(t.Context(), guard, claim); beginErr != nil {
 		t.Fatal(beginErr)
@@ -246,11 +247,11 @@ func TestF38UnstampedLegacyTerminalDoesNotChangeTheProjection(t *testing.T) {
 	put(t, bench, jobs+"/"+id, document{
 		"uid": req.Ref.Owner, "conversation_id": req.Ref.ID, "finalization_revision": int64(1), "status": queued,
 	})
-	intent, err := store.Admit(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req, decide)
+	intent, err := store.Admit(t.Context(), queuetest.Admitting(t, req.Ref.Owner), req, decide)
 	if err != nil || intent.JobID != id {
 		t.Fatalf("attach: %+v %v", intent, err)
 	}
-	g := queue.GuardedForTest(t, req.Ref.Owner, id)
+	g := queuetest.Guarded(t, req.Ref.Owner, id)
 	claim := finalization.Claim{Intent: intent, Epoch: 1}
 	beginClaim(t, store, g, claim)
 	if _, deleteErr := bench.Raw.Doc(conversationPath).Delete(t.Context()); deleteErr != nil {
@@ -287,7 +288,7 @@ func TestF32ConversationTombstoneRefusesFanoutAndRedrive(t *testing.T) {
 			t.Fatalf("dead letter: %v %v", state, err)
 		}
 		putDeleteIntent(t, bench, claim.Intent.Ref)
-		a := queue.AdmittingForTest(t, claim.Intent.Ref.Owner)
+		a := queuetest.Admitting(t, claim.Intent.Ref.Owner)
 		if err := store.PrepareRedrive(t.Context(), a, claim.Intent, claim.Epoch, 0); !errors.Is(err, queue.ErrState) {
 			t.Fatalf("tombstoned row was redriven: %v", err)
 		}

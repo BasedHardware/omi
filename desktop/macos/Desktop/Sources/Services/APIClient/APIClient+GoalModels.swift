@@ -127,30 +127,6 @@ struct Goal: Codable, Identifiable {
   }
 }
 
-/// Daily score calculation result
-struct DailyScore: Codable {
-  let score: Double
-  let completedTasks: Int
-  let totalTasks: Int
-  let date: String
-
-  enum CodingKeys: String, CodingKey {
-    case score, date
-    case completedTasks = "completed_tasks"
-    case totalTasks = "total_tasks"
-  }
-
-  /// Score formatted as percentage
-  var scorePercentage: String {
-    return "\(Int(score))%"
-  }
-
-  /// Whether this is a perfect score
-  var isPerfect: Bool {
-    return score >= 100
-  }
-}
-
 /// Single score data (used for daily, weekly, overall)
 struct ScoreData: Codable {
   let score: Double

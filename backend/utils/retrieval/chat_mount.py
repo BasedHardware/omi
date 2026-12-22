@@ -89,7 +89,10 @@ def chat_turn_configurable(
     safety_guard,
     client_kind,
     tools,
-    projection=None
+    projection=None,
+    voice_message_id=None,
+    typed_message_id=None,
+    device_tool_gate=None
 ) -> dict:
     """Bind the shared turn's routing, evidence collectors and fresh owned-ref registry."""
     configurable = {
@@ -106,6 +109,13 @@ def chat_turn_configurable(
         'tools': tools,
         'chat_scope': build_chat_scope(context),
     }
+    # A turn has one origin: the stored voice message or the stored typed message.
+    if voice_message_id:
+        configurable['voice_message_id'] = voice_message_id
+    elif typed_message_id:
+        configurable['typed_message_id'] = typed_message_id
+    if device_tool_gate is not None:
+        configurable['device_tool_gate'] = device_tool_gate
     if projection is not None:
         configurable['tool_projection'] = projection
         configurable['tools'] = list(projection.registry.values())

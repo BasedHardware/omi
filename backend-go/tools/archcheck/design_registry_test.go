@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -30,5 +31,19 @@ func TestDesignRuleUsesRegisteredAPIDirectories(t *testing.T) {
 	expect(t, found, "internal/api/conversationwrites: no docs/ports/conversations-write/DESIGN.md")
 	if len(found) != 1 {
 		t.Fatalf("unexpected diagnostics:\n%s", strings.Join(found, "\n"))
+	}
+}
+
+func TestCatalogDesignReferences(t *testing.T) {
+	const target = "appscatalog/DESIGN.md"
+	for file, want := range map[string]string{
+		"core-mutations/DESIGN.md":              "docs/ports/" + target,
+		"python-router-inventory-2026-12-11.md": "(" + target + "#cost-per-unit)",
+		target:                                  "## Cost per unit",
+	} {
+		data, err := os.ReadFile("../../docs/ports/" + file)
+		if err != nil || !strings.Contains(string(data), want) {
+			t.Errorf("%s: missing %q (read error %v)", file, want, err)
+		}
 	}
 }

@@ -129,7 +129,7 @@ void main() {
       {'type': 'local_preview_engine_unavailable', 'reason': 'locale_asset_missing'}
     ]);
     expect(world.controller.localPreviewAdmitted, false);
-    expect(lane.localPreview, false);
+    expect(lane.eligible, false);
     expect(live.phase, LivePreviewPhase.inactive);
     world.socket!.emitServerMessage(_admitted);
     await world.settle();
@@ -184,9 +184,9 @@ void main() {
     await world.settle();
     expect(world.controller.localPreviewAdmitted, true);
     expect(live.phase, LivePreviewPhase.streaming);
-    expect(lane.localPreview, true);
+    expect(lane.eligible, true);
 
-    // On screen: ordinary Standard batch would hand this back to live STT.
+    // Visible preview and voice commands keep the same journal owner.
     state.capturePageOpened();
     world.deviceConnection!.emitAudio(value: 7);
     // Voice command audio is copied for the command and still journaled.
@@ -224,13 +224,13 @@ void main() {
     await lane.pendingInitialization;
     await world.settle();
     expect(world.controller.localPreviewAdmitted, true);
-    state.capturePageOpened();
+    expect(state.value.transcriptVisible, false);
     SharedPreferencesUtil().autoSyncOfflineRecordings = false;
     world.deviceConnection!.emitAudio(value: 5);
     await world.settle();
     expect(world.controller.localPreviewAdmitted, false, reason: 'the preview hides; today\'s cloud view returns');
     expect(live.phase, LivePreviewPhase.inactive);
-    expect(lane.localPreview, false);
+    expect(lane.eligible, false);
     expect(world.socket!.sentBinary.single, List.filled(80, 5));
     final refused = telemetry.whereType<LivePreviewNotRequested>().single.properties;
     expect(refused, {'reason': 'auto_sync_off', 'mid_session': true});
@@ -273,7 +273,7 @@ void main() {
     world.controller.onClosed(1006);
     expect(world.controller.localPreviewAdmitted, false);
     expect(live.phase, LivePreviewPhase.inactive);
-    expect(lane.localPreview, false);
+    expect(lane.eligible, false);
   });
 
   test('a refusal streams the frames held before it, in order, then live frames', () async {

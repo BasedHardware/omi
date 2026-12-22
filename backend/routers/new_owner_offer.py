@@ -6,6 +6,7 @@ Cloud Scheduler.
 """
 
 import logging
+from dataclasses import replace
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header
@@ -93,7 +94,8 @@ def start_new_owner_offer_endpoint(
 class PaywallDeclineOfferResponse(BaseModel):
     """The arm for a reader who just backed out of the yearly checkout; no ``arm`` means not in the test
     (the shipped monthly sheet, no exposure). ``trial_days`` comes with ``long_trial``; ``new_owner_offer``
-    with ``first_year_199`` (an expired window there means the shipped monthly sheet)."""
+    with ``first_year_199`` (an available offer previews the expiry date; an expired window means the
+    shipped monthly sheet)."""
 
     experiment: str
     arm: Optional[str] = None
@@ -112,8 +114,36 @@ def paywall_decline_offer_endpoint(
     x_app_build: Optional[str] = Header(None, alias='X-App-Build'),
     x_storefront_region: Optional[str] = Header(None, alias=local_currency.REGION_HEADER),
 ):
-    """Asked once the reader is back from the yearly checkout without buying (utils.paywall_decline_offer).
-    The only place a reader is assigned an arm; for ``first_year_199`` it opens their own new-owner window."""
+    """Legacy assignment for clients that can only show an already-open first-year offer."""
+    return _paywall_decline_offer(uid, x_app_platform, x_app_build, x_storefront_region, legacy=True)
+
+
+@router.post(
+    '/v2/payments/paywall-decline-offer',
+    response_model=PaywallDeclineOfferResponse,
+    response_model_exclude_none=True,
+)
+def paywall_decline_offer_v2_endpoint(
+    shown: bool = False,
+    uid: str = Depends(auth.get_current_user_uid),
+    x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
+    x_app_build: Optional[str] = Header(None, alias='X-App-Build'),
+    x_storefront_region: Optional[str] = Header(None, alias=local_currency.REGION_HEADER),
+):
+    """Read the assignment without starting a window. Send ``shown=true`` after showing the first-year
+    sheet to open its window idempotently."""
+    return _paywall_decline_offer(uid, x_app_platform, x_app_build, x_storefront_region, shown=shown)
+
+
+def _paywall_decline_offer(
+    uid: str,
+    platform: Optional[str],
+    build: Optional[str],
+    region: Optional[str],
+    *,
+    legacy: bool = False,
+    shown: bool = False,
+) -> PaywallDeclineOfferResponse:
     facts: list[new_owner_offer.Reader] = []
     currencies: list[str] = []
 
@@ -124,29 +154,37 @@ def paywall_decline_offer_endpoint(
 
     def currency() -> str:
         if not currencies:
-            currencies.append(new_owner_offer.checkout_currency(uid, x_app_platform, x_storefront_region))
+            currencies.append(new_owner_offer.checkout_currency(uid, platform, region))
         return currencies[0]
 
     decision = decline_offer.decide(
         uid,
         resolve=omi_flags.resolve,
-        play_client=play_billing_config.client_uses_play(x_app_platform, x_app_build, uid),
+        play_client=play_billing_config.client_uses_play(platform, build, uid),
         reader=reader,
         record=lambda: new_owner_offer.read_record(uid),
         currency=currency,
-        platform=x_app_platform,
+        platform=platform,
     )
     logger.info(f'paywall decline offer uid={uid} arm={decision.arm} reason={decision.reason}')
     response = PaywallDeclineOfferResponse(experiment=decline_offer.DECLINE_FLAG_KEY, arm=decision.arm)
     if decision.arm == decline_offer.LONG_TRIAL:
         response.trial_days = decline_offer.LONG_TRIAL_DAYS
     elif decision.arm == decline_offer.FIRST_YEAR:
-        offer = new_owner_offer.start(
-            reader(),
-            read_record=lambda: new_owner_offer.read_record(uid),
-            create_record=lambda record: new_owner_offer.create_record(uid, record),
-            source=decline_offer.WINDOW_SOURCE,
-        )
+        if legacy:
+            response.arm = None
+            return response
+        if shown:
+            offer = new_owner_offer.start(
+                reader(),
+                read_record=lambda: new_owner_offer.read_record(uid),
+                create_record=lambda record: new_owner_offer.create_record(uid, record),
+                source=decline_offer.WINDOW_SOURCE,
+            )
+        else:
+            offer = new_owner_offer.evaluate(reader(), new_owner_offer.read_record(uid), switch_on=True)
+            if offer.state == new_owner_offer.STATE_AVAILABLE:
+                offer = replace(offer, expires_at=new_owner_offer.new_window()['expires_at'])
         response.new_owner_offer = _response(offer, currency())
     return response
 

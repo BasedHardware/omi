@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useState, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -311,7 +312,6 @@ interface KFactorData {
   available: boolean;
   kFactor: number | null;
   reason: string;
-  funnel?: { issued: number; captured: number; granted: number };
 }
 
 interface MacosVersionBreakdown {
@@ -3016,14 +3016,13 @@ export default function AnalyticsPage() {
   );
 
   const growthGoalItems = useMemo<ChartItem[]>(() => {
-    const referralGrants = kFactorData?.funnel?.granted;
     const kFactorValue =
-      kFactorData?.available && referralGrants != null
-        ? referralGrants.toLocaleString()
+      kFactorData?.available && kFactorData.kFactor != null
+        ? kFactorData.kFactor.toFixed(2)
         : "Not tracked";
-    const kFactorSubtitle = kFactorData?.funnel
-      ? `${kFactorData.funnel.issued} issued / ${kFactorData.funnel.captured} captured / ${kFactorData.funnel.granted} granted`
-      : kFactorData?.reason ?? "Referral funnel is unavailable";
+    const kFactorSubtitle = kFactorData?.available
+      ? "30d friend signups + summary shares per new user"
+      : kFactorData?.reason ?? "K-factor is unavailable";
 
     return [
       {
@@ -3186,7 +3185,7 @@ export default function AnalyticsPage() {
       },
       {
         id: "kpi-k-factor",
-        title: "Referral grants",
+        title: "K-factor",
         variant: "kpi",
         icon: <Share2 className="h-3.5 w-3.5" />,
         initialLayout: { cols: 3, rows: 1 },
@@ -3512,7 +3511,7 @@ export default function AnalyticsPage() {
           ))}
         </div>
         {profitability?.summary.partial && (
-          <span className="ml-auto inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-800">
+          <span className="ml-auto inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
             <AlertTriangle className="h-3 w-3" /> Partial data
           </span>
         )}
@@ -4112,37 +4111,50 @@ export default function AnalyticsPage() {
 
   if (isLoading) {
     return (
-      <div className="flex min-h-[400px] items-center justify-center p-6">
+      <div
+        role="status"
+        className="flex min-h-[400px] items-center justify-center gap-3 p-6 text-sm text-muted-foreground"
+      >
+        <span>Loading analytics…</span>
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-4 p-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold tracking-tight">
-          Analytics Dashboard
-        </h1>
-        <div className="flex gap-2">
-          {[6, 12, 24].map((m) => (
-            <button
-              key={m}
-              onClick={() => setMonths(m)}
-              className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${
-                months === m
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-muted text-muted-foreground hover:bg-accent"
-              }`}
-            >
-              {m}mo
-            </button>
-          ))}
-        </div>
-      </div>
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="Analytics Dashboard"
+        description="Explore trends over time. Drag and resize charts to organize your view."
+        actions={
+          <div
+            role="group"
+            aria-label="Analytics period"
+            className="inline-flex flex-wrap items-center gap-1 rounded-lg border bg-muted p-1"
+          >
+            {[6, 12, 24].map((m) => (
+              <button
+                key={m}
+                aria-pressed={months === m}
+                onClick={() => setMonths(m)}
+                className={`min-h-8 rounded-md px-3 py-1 text-sm font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  months === m
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                }`}
+              >
+                {m}mo
+              </button>
+            ))}
+          </div>
+        }
+      />
 
       {hasError && (
-        <Card className="border-destructive/50 bg-destructive/5 p-4">
+        <Card
+          role="alert"
+          className="border-destructive/50 bg-destructive/5 p-4"
+        >
           <p className="text-sm text-destructive">
             Some data failed to load. Showing available data.
           </p>
@@ -4151,7 +4163,7 @@ export default function AnalyticsPage() {
 
       {/* Unified single-grid dashboard — every widget is draggable & resizable. */}
       {hasPartialData && (
-        <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>
             Some data sources failed to load. Numbers may be incomplete.

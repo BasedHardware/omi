@@ -203,7 +203,7 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
 
   @override
   Future<bool> assignSpeaker(String conversationId, List<String> segmentIds, String personId,
-      {int? speakerId, (String, String)? voice}) async {
+      {int? speakerId, (String, String)? voice, String? tappedSegmentId}) async {
     final result = await assignRecordingSpeakers(
         conversationId,
         [
@@ -215,7 +215,10 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
           },
         ],
         personId: personId,
-        wholeRecording: speakerId != null);
+        wholeRecording: speakerId != null,
+        tappedLine: speakerId != null && segmentIds.contains(tappedSegmentId)
+            ? {'conversation_id': conversationId, 'segment_id': tappedSegmentId!}
+            : null);
     if (result is ApiFailure<int> && result.problem.statusCode == 413) throw const RecordingSpeakerLimitException();
     if (result is ApiFailure<int> && result.problem.statusCode == 409) throw const StaleSpeakerException();
     lastSpeakerCoverageComplete = result is ApiSuccess<int> && !result.truncated;

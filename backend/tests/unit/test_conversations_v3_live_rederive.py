@@ -496,6 +496,8 @@ def test_protection_reasons():
     }
     for reason, patch in cases.items():
         assert rederive_store.live_row_protection({**base, **patch}, **window) == reason
+    # A first summary deferred until a GUI open (SCA-3655) is still owed.
+    assert rederive_store.live_row_protection({**base, 'v3_unopened': True}, **window) == 'notes_pending'
     # A row an earlier live re-derive rebuilt is backfilled but may be rebuilt again.
     assert (
         rederive_store.live_row_protection({**base, 'backfilled': True, 'v3_rederive_live_run': 'old'}, **window)
@@ -1871,8 +1873,9 @@ async def test_live_rederive_timing_reaches_the_outline_and_planner(owner, stric
     assert outcome == 'committed'
     if historical:
         assert len(outlined) == 1
-        assert 'Find the sit-downs first' in outlined[0][0][1]
-        assert '10 min without speech' in outlined[0][1][1]
+        prompt = '\n'.join(text for _, text in outlined[0])  # the cache prefix splits the rules across messages
+        assert 'Find the sit-downs first' in prompt
+        assert '10 min without speech' in prompt
         assert report['windows_after'] == 1 and report['rows_retired'] == 1
         assert conversations(strict)['c2']['sync_merged_into'] == 'c1'
     else:

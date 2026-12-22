@@ -37,7 +37,7 @@ from typing import Any, Callable, Optional
 import stripe
 
 from config import prepaid_code_redeem
-from utils import offer_redemption, omi_flags
+from utils import auto_monthly_rule, offer_redemption, omi_flags
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -212,6 +212,8 @@ def evaluate(
         return None, 'prepaid'
     if _get(sub_metadata, offer_redemption.CANCEL_APPLIED) or _get(sub_metadata, offer_redemption.STAY_APPLIED):
         return None, 'already_used'
+    if auto_monthly_rule.moved(sub):
+        return None, 'auto_monthly'  # in the yearly-decline-step-down test: one account, one test
     if _get(sub, 'cancel_at_period_end') or _get(sub, 'cancel_at'):
         return None, 'cancel_scheduled'
     if _get(sub, 'schedule'):

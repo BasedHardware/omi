@@ -151,7 +151,10 @@ func (r *sessionReplay) reportClaim(ctx context.Context, step batchstub.Step) er
 	}
 	lease := claim.lease
 	if step.Do == "complete" {
-		if !claim.reported && step.Override != "token" {
+		if !claim.reported {
+			if step.Override != "" {
+				return errors.New("cannot override an unreported receipt")
+			}
 			claim.reported = true
 			r.claims[step.Who] = claim
 			return r.startCompute(ctx, lease)

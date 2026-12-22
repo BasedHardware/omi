@@ -22,6 +22,24 @@ func (s Store) decode(ctx context.Context, g queue.Guarded, ref Ref, row map[str
 	if err != nil {
 		return Conversation{}, err
 	}
+	return snapshotFields(revision, row, transcript), nil
+}
+
+// InlineSnapshot decodes a transaction-local snapshot without a remote reader.
+// The caller owns the account and source fences for this exact row.
+func (s Store) InlineSnapshot(ref Ref, row map[string]any) (Conversation, error) {
+	revision, err := rowRevision(ref, row)
+	if err != nil {
+		return Conversation{}, err
+	}
+	transcript, err := s.transcript(ref.Owner, row["transcript_segments"], field[bool](row, "transcript_segments_compressed"))
+	if err != nil {
+		return Conversation{}, err
+	}
+	return snapshotFields(revision, row, transcript), nil
+}
+
+func snapshotFields(revision Revision, row map[string]any, transcript []json.RawMessage) Conversation {
 	syncRevision := field[int64](row, "sync_content_revision")
 	syncMinimum := syncRevision > 0 && field[string](row, "finalization_engine") == "go" &&
 		syncRevision == field[int64](row, finalization.SyncMinimumRevisionField)
@@ -57,7 +75,7 @@ func (s Store) decode(ctx context.Context, g queue.Guarded, ref Ref, row map[str
 		FinishedAt:           field[time.Time](row, "finished_at"),
 		SummaryCoversThrough: field[time.Time](row, "summary_covers_through"),
 		Transcript:           transcript,
-	}, nil
+	}
 }
 
 func (s Store) snapshotTranscript(ctx context.Context, g queue.Guarded, ref Ref, row map[string]any) ([]json.RawMessage, error) {

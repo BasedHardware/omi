@@ -349,6 +349,31 @@ def test_cascade_donor_inventory_read_failure_is_retryable_503(monkeypatch):
     conversations.delete_conversation_and_frame_evidence.assert_not_called()
 
 
+def test_non_cascade_purges_primary_audio_with_canonical_donors_and_retries_read_failure(monkeypatch):
+    with _delete_client(monkeypatch) as client:
+        monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'synthetic-canonical')
+        read = MagicMock(side_effect=[{}, RuntimeError('synthetic Firestore read failure')])
+        monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', read)
+        failed = client.delete('/v1/conversations/conversation-1?cascade=false')
+        assert failed.status_code == 503
+        conversations.delete_privacy_conversation_audio.assert_not_called()
+        conversations.delete_conversation_and_frame_evidence.assert_not_called()
+
+        monkeypatch.setattr(
+            conversations.conversations_db,
+            'get_conversation_raw_snapshot',
+            lambda *args, **kwargs: {'sync_merged_from': ['donor-a', 'donor-b']},
+        )
+        ok = client.delete('/v1/conversations/conversation-1?cascade=false')
+    assert ok.status_code == 204 and ok.content == b''
+    conversations.delete_privacy_conversation_audio.assert_called_once_with(
+        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b']
+    )
+    conversations.delete_conversation_and_frame_evidence.assert_called_once_with(
+        'uid-delete-contract', 'conversation-1'
+    )
+
+
 def _real_lake_delete(monkeypatch, tmp_path):
     from services import conversation_frame_evidence
     from tests.unit.fixtures.lake_firestore import LakeFirestore as StrictFirestore

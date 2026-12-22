@@ -28,6 +28,7 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 @pytest.fixture(autouse=True)
 def _recovery_route(monkeypatch):
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     # Rollback must still retain unsafe admitted audio before a model call.
     monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GUARD_ENABLED', 'false')
     # This suite pins the legacy GPU route; batch language eligibility is covered in its own suite.
@@ -72,7 +73,8 @@ async def test_unsupported_or_unknown_language_is_held_before_either_attempt_eve
     built, model, failures, saved = worker(language)
     store = MemoryStore()
     queue = Scheduler(store)
-    queue.enqueue(item('a'), time.time())
+    now = time.time()
+    queue.enqueue(replace(item('a'), capture_at=now - 10), now)
     with caplog.at_level(logging.INFO):
         await Pump(queue, built).run_once()
     assert model.transcribe.call_count == 0

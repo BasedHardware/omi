@@ -3,6 +3,7 @@ package listenws
 
 import (
 	"errors"
+	"io"
 	"math"
 	"net"
 	"strconv"
@@ -67,8 +68,7 @@ func (s *Socket) heartbeat() {
 		if s.peerClosed.Load() {
 			return
 		}
-		if !s.pending.CompareAndSwap(0, id) {
-			s.drop()
+		if !s.beginPing(id) {
 			return
 		}
 		err := s.conn.WriteControl(websocket.PingMessage, []byte(strconv.FormatUint(id, 10)), s.wall.Now().Add(writeTimeout))
@@ -81,9 +81,34 @@ func (s *Socket) heartbeat() {
 	}
 }
 
+// beginPing runs after the heartbeat's initial close check.
+func (s *Socket) beginPing(id uint64) bool {
+	if s.pending.CompareAndSwap(0, id) {
+		return true
+	}
+	// The reader may have received a close while we checked for a missed pong.
+	if !s.peerClosed.Load() {
+		s.drop()
+	}
+	return false
+}
+
 // Receive returns one message or the peer's close details.
 func (s *Socket) Receive(_ listen.Session) (listen.Message, *rules.Peer) {
-	kind, data, err := s.conn.ReadMessage()
+	kind, reader, err := s.conn.NextReader()
+	if err != nil {
+		return listen.Message{}, parseClose(err)
+	}
+	// The read limit counts wire bytes, so also bound a compressed message once inflated.
+	data, err := io.ReadAll(io.LimitReader(reader, MessageLimit+1))
+	if err == nil && len(data) > MessageLimit {
+		closing := websocket.FormatCloseMessage(websocket.CloseMessageTooBig, "")
+		if writeErr := s.conn.WriteControl(websocket.CloseMessage, closing, s.wall.Now().Add(writeTimeout)); writeErr != nil {
+			err = writeErr
+		} else {
+			err = websocket.ErrReadLimit
+		}
+	}
 	if err != nil {
 		return listen.Message{}, parseClose(err)
 	}

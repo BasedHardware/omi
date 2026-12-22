@@ -312,3 +312,19 @@ def test_private_sync_caller_skips_shared_batch_readers(monkeypatch):
     assert playback_workload() == f'{__name__}:playback_workload'
     monkeypatch.setattr(usage, '_PLUMBING_MODULES', frozenset({usage.__name__}))
     assert record_language_workload() == 'utils.batch_pipeline.leaf_timings:call'
+
+
+def test_retained_reads_report_the_consumer_not_the_shared_generator(monkeypatch):
+    scope = {'__name__': 'utils.batch_pipeline.live', 'inspect': inspect}
+    code = compile(
+        'def retained_record_units(walk):\n    yield walk(inspect.currentframe())\n',
+        usage._BACKEND_ROOT + 'utils/batch_pipeline/live.py',
+        'exec',
+    )
+    exec(code, scope)  # noqa: S102 - synthetic first-party generator frame
+    monkeypatch.setattr(usage, '_callers', set())
+
+    def next_admission_unit():
+        return next(scope['retained_record_units'](usage._first_party_caller))
+
+    assert next_admission_unit() == f'{__name__}:next_admission_unit'

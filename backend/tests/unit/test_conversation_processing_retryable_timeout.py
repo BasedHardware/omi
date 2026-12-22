@@ -44,6 +44,7 @@ from utils.conversations.processing_retry import (  # noqa: E402
     processing_failure_code,
 )
 from utils.llm.gateway_error_contract import (  # noqa: E402
+    BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL,
     GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL,
     RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE,
     RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
@@ -368,6 +369,51 @@ def test_structuring_timeout_returns_a_typed_retryable_answer_without_persisting
     assert len(attempts) == 1
     assert conversation.model_dump() == before
     assert conversation.status == 'processing'
+
+
+def test_structuring_maps_exhausted_notes_reroute_to_typed_byok_failure(structuring_seam, monkeypatch):
+    from utils.byok import set_byok_uid, set_validated_byok_keys
+    from utils.llm.provider_route_errors import OPENROUTER_BASE_URL, invoke_notes_model_with_route_fallback
+
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
+    run, attempts, conversation = structuring_seam
+    before = conversation.model_dump()
+    request = httpx.Request('POST', f'{OPENROUTER_BASE_URL}/chat/completions')
+
+    class NotesModel:
+        openai_api_base = OPENROUTER_BASE_URL
+        model_name = 'google/gemini-2.5-flash-lite'
+
+        def model_copy(self, update):
+            model = NotesModel()
+            model.model_name = update['model_name']
+            return model
+
+        async def ainvoke(self, _messages):
+            attempts.append(1)
+            detail = (
+                {'metadata': {'ineligibility_reasons': [{'reason': 'zdr-violation-by-account'}]}}
+                if len(attempts) == 1
+                else {'message': 'No endpoints found that can be served by your own provider keys.'}
+            )
+            response = httpx.Response(404, request=request, json={'error': detail})
+            raise openai.NotFoundError('route unavailable', response=response, body=detail)
+
+    def notes(*args, **kwargs):
+        return asyncio.run(invoke_notes_model_with_route_fallback(NotesModel(), []))
+
+    set_validated_byok_keys({'openrouter': 'sk-or-byok-unit'}, 'uid-timeout')
+    try:
+        with pytest.raises(HTTPException) as raised:
+            run(notes)
+    finally:
+        set_validated_byok_keys({}, 'uid-timeout')
+        set_byok_uid(None)
+
+    assert raised.value.status_code == 429
+    assert raised.value.detail == BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL
+    assert len(attempts) == 2
+    assert conversation.model_dump() == before
 
 
 def test_cancellation_propagates_from_the_structuring_call(structuring_seam):

@@ -146,3 +146,25 @@ def test_cache_aligned_history_all_automatic_is_empty_without_loading_payloads()
     with patch.object(chat_db, "db", fake_db), patch.object(chat_db, "get_messages") as get_messages:
         assert chat_db.get_cache_aligned_messages("u1") == []
     get_messages.assert_not_called()
+
+
+def test_voice_upload_marker_is_set_only_by_server_and_survives_storage():
+    db = MagicMock()
+    messages = _messages_ref(db)
+
+    def send(sender, external, server_marked):
+        row = {
+            'sender': sender,
+            'from_external_integration': external,
+            'memories': [],
+            'data_protection_level': 'standard',
+            'server_input_source': 'voice_upload',
+        }
+        chat_db.add_message("test-user", row, voice_upload=server_marked)
+        return messages.add.call_args.args[0]
+
+    with patch.object(chat_db, "db", db):
+        assert 'server_input_source' not in send('human', False, False)
+        assert 'server_input_source' not in send('ai', False, True)
+        assert 'server_input_source' not in send('human', True, True)
+        assert send('human', False, True)['server_input_source'] == 'voice_upload'

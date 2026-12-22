@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 import importlib
+import zlib
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -30,7 +31,7 @@ from database import conversations_v3 as store
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from utils import cloud_tasks
 from utils.other import storage
-from utils.conversations.v3 import bind_request_log_trace, metrics, service, summary
+from utils.conversations.v3 import bind_request_log_trace, metrics, policy, service, summary
 from utils.conversations import (
     lifecycle,
 )  # noqa: F401 -- the commit path's import graph is paid at collection, not in a test's CPU budget
@@ -81,6 +82,62 @@ def speaker_evidence_import():
     return importlib.import_module('utils.speakers.evidence')
 
 
+def test_end_record_cannot_publish_notes_or_claim_completion_without_stored_speech(strict, monkeypatch):
+    uid, cid = 'synthetic', 'end'
+    path = ('users', uid, 'conversations', cid)
+    row = {
+        'id': cid,
+        'status': 'processing',
+        'v3_derived': True,
+        'manual_end': True,
+        'v3_process_pending': True,
+        policy.END_RECORD: True,
+        'transcript_segments': [],
+    }
+    strict.rows[path] = row.copy()
+    token = leases.acquire(uid, 'summary-' + cid, firestore_client=strict)
+    monkeypatch.setattr(store.conversations, 'db', strict)
+
+    assert not summary.summary_eligible(row)
+    assert not writers.begin_processing(uid, row, token, force=True, firestore_client=strict)
+    with pytest.raises(service.Conflict, match='summary_transcript_pending'):
+        writers.store_summary(uid, cid, token, 1, {'overview': 'Draft notes'}, AT, firestore_client=strict)
+    assert not lifecycle.complete(uid, cid)
+    assert strict.rows[path] == row
+
+
+@pytest.mark.parametrize('writer', ['on_open', 'completion'])
+def test_stored_speech_repairs_a_stale_end_record(strict, monkeypatch, writer):
+    uid, cid = 'synthetic', 'end'
+    path = ('users', uid, 'conversations', cid)
+    row = {
+        'id': cid,
+        'status': 'processing',
+        'v3_derived': True,
+        'manual_end': True,
+        'v3_unlocked': True,
+        'v3_process_pending': True,
+        'v3_process_retry_after': AT + timedelta(hours=1),
+        policy.END_RECORD: True,
+        'transcript_segments': [{'text': 'Stored speech'}],
+    }
+    blob = zlib.compress(b'[{"text": "Stored speech"}]')
+    strict.rows[path] = {**row, 'transcript_segments': blob, 'transcript_segments_compressed': True}
+    token = leases.acquire(uid, 'summary-' + cid, firestore_client=strict)
+    monkeypatch.setattr(store.conversations, 'db', strict)
+
+    assert summary.summary_eligible(row)
+    assert not writers.begin_processing(uid, row, token, firestore_client=strict)
+    assert writers.begin_processing(uid, row, token, force=True, firestore_client=strict)
+    if writer == 'on_open':
+        writers.store_summary(uid, cid, token, 1, {'overview': 'Notes on stored speech'}, AT, firestore_client=strict)
+    else:
+        assert lifecycle.complete(uid, cid)
+    assert strict.rows[path]['status'] == 'completed'
+    assert strict.rows[path][policy.END_RECORD] is False
+    assert strict.rows[path]['transcript_segments'] == blob
+
+
 def test_two_workers_get_one_lease(strict):
     with ThreadPoolExecutor(max_workers=2) as pool:
         tokens = list(pool.map(lambda _: leases.acquire('synthetic', 'builder', firestore_client=strict), range(2)))
@@ -100,13 +157,13 @@ def test_atomic_projection_and_claim(strict, monkeypatch, mode, wipe_status):
     monkeypatch.delenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', raising=False)
     if mode == 'off':
         monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'off')
-    batch_get = Mock(wraps=strict.get_all)
-    monkeypatch.setattr(strict, 'get_all', batch_get)
     recording = {'recording': True, 'v3_pending': True}
     strict.rows[R] = recording.copy()
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    batch_get = Mock(wraps=strict.get_all)
+    monkeypatch.setattr(strict, 'get_all', batch_get)
     if wipe_status is not None:
         strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
-    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
     source = {'id': 'r', 'recording': True, '_v3_revision': 1}
     row = {
         'id': 'c',
@@ -1312,8 +1369,8 @@ def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     card = R[:-1] + ('card',)
     original = {'id': 'card', 'status': 'processing', 'v3_derived': True}
     strict.rows[card] = original.copy()
-    strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
     token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
     structured = {'title': 'Synthetic'}
 
     if wipe_status == 'pending':
@@ -1667,8 +1724,9 @@ def test_mark_llm_preemptible_restarts_expired_transactions(strict, monkeypatch,
 
 @pytest.mark.asyncio
 async def test_preempted_notes_pass_refunds_only_its_attempt(strict, monkeypatch):
-    monkeypatch.setenv('OMI_V3_SUMMARY_FIRST_OPEN_GATING', 'true')
     from utils.conversations.v3 import models
+
+    monkeypatch.setattr(models.pass_budget, 'active', lambda: True)  # a bounded Cloud Tasks pass (outline Flex on)
 
     uid, cid = 'synthetic', 'conversation'
     key = 'summary-' + cid
@@ -1710,6 +1768,49 @@ async def test_notes_drain_reloads_foreground_coverage_after_acquiring_lease(mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('flex', [False, True])
+async def test_historical_append_before_outline_attempt_stops_both_routes(strict, monkeypatch, flex):
+    uid, key = 'synthetic', 'builder'
+    token = leases.acquire(uid, key, firestore_client=strict)
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
+    # The builder saw an ordinary recording. Its tier changed before the paid attempt.
+    group = {'lines': [{'conversation_id': 'r'}] * 3, 'finished': True, 'manual_end': False, 'end': AT}
+    strict.rows[R] = {'recording': True, 'processing_tier': 'historical'}
+    read = Mock(wraps=strict.get_all)
+    monkeypatch.setattr(strict, 'get_all', read)
+    model = Mock(side_effect=AssertionError('standard model'))
+    monkeypatch.setattr(service.models, 'outline', model)
+    monkeypatch.setattr(service.models, 'require_current_generated_compute', lambda *a, **kw: None)
+    monkeypatch.setattr(service, 'outline_cache_prefix_enabled', lambda: False)
+
+    async def background(*args, claim):
+        await claim()
+        pytest.fail('flex model')
+
+    monkeypatch.setattr(service.models, 'background_outline', background)
+    with pytest.raises(store.Conflict, match='source_changed'):
+        await service._derive_outline(
+            uid,
+            key,
+            token,
+            group,
+            [],
+            'fp',
+            {},
+            cohesion=False,
+            silence_gap=timedelta(minutes=5),
+            preview_key=None,
+            flex_owner_deadline=service.time.monotonic() + 120 if flex else None,
+        )
+    read.assert_called_once()
+    assert [ref.path for ref in read.call_args.args[0]] == [R]
+    assert read.call_args.kwargs['field_paths'] == ['processing_tier']
+    assert read.call_args.kwargs['transaction'] is not None
+    assert not strict.transactions[-1].has_written
+    model.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_outline_takeover_after_attempt_claim_skips_provider_dispatch(strict, monkeypatch):
     from utils.conversations.v3 import models
 
@@ -1730,6 +1831,7 @@ async def test_outline_takeover_after_attempt_claim_skips_provider_dispatch(stri
         async def ainvoke(self, *_args, **_kwargs):
             calls.append('dispatch')
 
+    monkeypatch.setenv('OMI_OUTLINE_CACHE_PREFIX', 'off')  # a bare group: keep the legacy prompt path
     monkeypatch.setattr(leases, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(store, 'outline_attempt', promote_after_claim)
     monkeypatch.setattr(models, 'require_current_generated_compute', lambda *a, **kw: None)

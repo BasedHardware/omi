@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,8 +13,15 @@ import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/ui/ui.dart';
+
+import '../helpers/render_shells.dart' show captureRenderFrame, loadFonts, omiRenderOutput, renderEvidenceTheme;
+
+const _boundary = Key('transcription_settings_screen');
 
 // Only the settings-to-capture boundary is stubbed. Real capture retention is
 // exercised separately by the CaptureReplayWorld tests.
@@ -22,6 +31,19 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   bool get havingRecordingDevice => false;
   @override
   Future<void> onTranscriptionSettingsChanged() async => changes++;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
+  @override
+  List<Wal> get allWals => const [];
+  @override
+  bool get hasPhoneOnlyPending => true;
+  @override
+  int get phoneOnlyPendingSeconds => 120;
+  @override
+  bool get canReviewPhoneRecordings => true;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -37,6 +59,7 @@ class _Usage extends ChangeNotifier implements UsageProvider {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  if (omiRenderOutput.isNotEmpty) setUpAll(loadFonts);
   late _Capture capture;
   late _Usage usage;
 
@@ -56,7 +79,7 @@ void main() {
     usage.dispose();
   });
 
-  Future<void> open(WidgetTester tester, CustomSttConfig config) async {
+  Future<void> open(WidgetTester tester, CustomSttConfig config, {SyncProvider? sync}) async {
     await SharedPreferencesUtil().saveCustomSttConfig(config);
     await SharedPreferencesUtil().saveConfigForProvider(config.provider, config);
     tester.view.physicalSize = const Size(1179, 2556);
@@ -65,11 +88,14 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MultiProvider(
       providers: [
+        if (sync != null) ChangeNotifierProvider<SyncProvider>.value(value: sync),
         ChangeNotifierProvider<CaptureProvider>.value(value: capture),
         ChangeNotifierProvider<UsageProvider>.value(value: usage),
       ],
       child: MaterialApp(
-        theme: buildOmiTheme(),
+        debugShowCheckedModeBanner: false,
+        builder: (_, child) => RepaintBoundary(key: _boundary, child: child!),
+        theme: omiRenderOutput.isEmpty ? buildOmiTheme() : renderEvidenceTheme(),
         localizationsDelegates: const [
           AppLocalizations.delegate,
           GlobalMaterialLocalizations.delegate,
@@ -129,6 +155,39 @@ void main() {
     expect(prefs.getBool('permissionStoreRecordingsEnabled'), isTrue);
     expect(prefs.getStringList('cachedConversations'), ['retain-conversation-cache']);
   }
+
+  testWidgets('This phone stays checked during a slow or failed seal, then retry switches once', (tester) async {
+    final sync = _Sync();
+    addTearDown(sync.dispose);
+    await open(tester, const CustomSttConfig(provider: SttProvider.onDeviceWhisper, sendRawAudioToOmi: false),
+        sync: sync);
+    expect(find.text('Review recordings'), findsNothing);
+    final seal = Completer<void>();
+    SharedPreferencesUtil.beforeSttRouteChange = () => seal.future;
+    addTearDown(() => SharedPreferencesUtil.beforeSttRouteChange = null);
+    final phone = find.byKey(const Key('transcription_source_phone'));
+    final cloud = find.byKey(const Key('transcription_source_omi'));
+    final checkedPhone = find.descendant(of: phone, matching: find.byIcon(Icons.check));
+    await tester.tap(cloud);
+    await tester.pumpAndSettle();
+    expect(checkedPhone, findsOneWidget);
+    expect(capture.changes, 0);
+    seal.completeError(StateError('disk full'));
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't save that change."), findsOneWidget);
+    expect(checkedPhone, findsOneWidget);
+    expect(SharedPreferencesUtil().onDeviceSttSelected, isTrue);
+    expect(find.text('Review recordings'), findsNothing);
+    expect(capture.changes, 0);
+    SharedPreferencesUtil.beforeSttRouteChange = null;
+    await tester.tap(cloud);
+    await tester.pumpAndSettle();
+    expect(SharedPreferencesUtil().onDeviceSttSelected, isFalse);
+    expect(find.descendant(of: cloud, matching: find.byIcon(Icons.check)), findsOneWidget);
+    expect(capture.changes, 1);
+    expect(find.text('Review recordings'), findsOneWidget);
+    expect(find.text('Send to cloud'), findsNothing);
+  });
 
   testWidgets('edited Deepgram key reaches the effective saved request', (tester) async {
     await open(
@@ -191,12 +250,19 @@ void main() {
   testWidgets('switching back from a pinned phone choice releases the pin', (tester) async {
     const phone = CustomSttConfig(provider: SttProvider.onDeviceWhisper, language: 'en', sendRawAudioToOmi: false);
     SharedPreferencesUtil().paywallOnDeviceSttConfigId = phone.sttConfigId;
-    await open(tester, phone);
+    final sync = _Sync();
+    addTearDown(sync.dispose);
+    final previousPalette = OmiColors.active;
+    OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+    addTearDown(() => OmiColors.active = previousPalette);
+    await open(tester, phone, sync: sync);
     expect(find.text('Save'), findsNothing, reason: 'This phone applies when picked');
     await select(tester, TranscriptionMode.omi);
     await applied(tester);
     expect(SharedPreferencesUtil().customSttConfig.provider, SttProvider.omi);
     expect(SharedPreferencesUtil().paywallOnDeviceSttConfigId, isEmpty);
+    expect(find.text('Review recordings'), findsOneWidget);
+    await captureRenderFrame(tester, 'cloud-after-switch', boundaryKey: _boundary);
   });
 
   testWidgets('the cloud provider keeps its Save bar', (tester) async {

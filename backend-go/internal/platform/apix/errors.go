@@ -60,6 +60,10 @@ func ShellReasons() []Reason {
 	}
 }
 
+// ErrForwardDetail requests one handoff after an admitted read found enrichment debt.
+// Only the detail route with CanForwardDetail may return it.
+var ErrForwardDetail = errors.New("apid: forward deferred detail")
+
 // ErrAccountErased is what an adapter returns when a write would recreate a permanently
 // erased account. The shell answers 410 {"detail":"Account has been erased."}, as
 // backend/main.py:123-125 does for ErasedAccountMutationRefused.
@@ -96,6 +100,8 @@ type Issue struct {
 	Msg string
 	// Input is the offending value as FastAPI echoes it; nil is sent as null.
 	Input any
+	// Context is optional Pydantic validation metadata.
+	Context map[string]any
 }
 
 // Invalid is a 422 in FastAPI's list shape, for a decode function to return.
@@ -106,13 +112,13 @@ func Invalid(issues ...Issue) *Error {
 		if loc == nil {
 			loc = []any{}
 		}
-		wire = append(wire, issueWire{Type: issue.Type, Loc: loc, Msg: issue.Msg, Input: issue.Input})
+		wire = append(wire, issueWire{Type: issue.Type, Loc: loc, Msg: issue.Msg, Input: issue.Input, Context: issue.Context})
 	}
 	return &Error{Status: 422, Reason: ReasonInvalidRequest, Detail: wire}
 }
 
 // BadJSON is FastAPI's response to a body that is not JSON: 422, type json_invalid, located
-// at the byte offset where decoding stopped.
+// at the zero-based character position where decoding stopped.
 func BadJSON(offset int64) *Error {
 	return &Error{Status: 422, Reason: ReasonBadJSON, Detail: []issueWire{{
 		Type: "json_invalid", Loc: []any{"body", offset}, Msg: "JSON decode error", Input: struct{}{},
@@ -120,8 +126,9 @@ func BadJSON(offset int64) *Error {
 }
 
 type issueWire struct {
-	Type  string `json:"type"`
-	Loc   []any  `json:"loc"`
-	Msg   string `json:"msg"`
-	Input any    `json:"input"`
+	Type    string         `json:"type"`
+	Loc     []any          `json:"loc"`
+	Msg     string         `json:"msg"`
+	Input   any            `json:"input"`
+	Context map[string]any `json:"ctx,omitempty"`
 }

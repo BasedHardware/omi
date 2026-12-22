@@ -44,7 +44,7 @@ func TestPutKeepsFirstReceiptAndDigestAndRejectsAnotherOperation(t *testing.T) {
 	t.Parallel()
 	pool, _, sink := fixture(t)
 	ctx := t.Context()
-	g := queue.GuardedForTest(t, owner, "job")
+	g := queuetest.Guarded(t, owner, "job")
 	req := batchunit.Request{Owner: owner, UnitID: "unit", Operation: "first"}
 	const text = "test content that must remain out of Postgres"
 	first, err := sink.Put(ctx, g, req, batchunit.Transcript{Text: text})
@@ -76,8 +76,8 @@ func TestQueueEraseCascadesAndRefusesLateSinkWrites(t *testing.T) {
 	seed(t, store, sink, owner)
 	seed(t, store, sink, "other")
 	// Model capabilities whose outer sessions died while remote writes were still in flight.
-	g := queue.GuardedForTest(t, owner, "job")
-	a := queue.AdmittingForTest(t, owner)
+	g := queuetest.Guarded(t, owner, "job")
+	a := queuetest.Admitting(t, owner)
 	req := batchunit.Request{Owner: owner, UnitID: "another-unit", Operation: "late"}
 	must(t, store.Erase(ctx, owner, func() error {
 		bounded, cancel := context.WithTimeout(ctx, time.Second)
@@ -244,7 +244,7 @@ func seed(t *testing.T, store *queue.Store, sink *shadowsink.Sink, owner string)
 		result := shadow.PythonResult{SegmentID: "unit", Exists: true, LogSequence: 1, UpdateTime: fixedTime()}
 		return sink.RecordPython(ctx, a, owner, []shadow.PythonJob{job}, []shadow.PythonResult{result})
 	}))
-	g := queue.GuardedForTest(t, owner, "job")
+	g := queuetest.Guarded(t, owner, "job")
 	_, err := sink.Put(ctx, g, batchunit.Request{Owner: owner, UnitID: "unit", Operation: "op"}, batchunit.Transcript{Text: "result"})
 	must(t, err)
 }

@@ -4,7 +4,6 @@ Verifies that soft-deleted conversations (deleted=True / tombstone)
 are properly guarded and return 404 Not Found in conversation action items endpoints:
 - GET /v1/conversations/{conversation_id}/action-items
 - GET /v1/conversations/{conversation_id}/action-items/count
-- DELETE /v1/conversations/{conversation_id}/action-items
 """
 
 from __future__ import annotations
@@ -186,75 +185,3 @@ class TestGetConversationActionItemsCount:
         assert res['total'] == 3
         assert res['completed'] == 1
         assert res['incomplete'] == 2
-
-
-class TestDeleteConversationActionItems:
-    """DELETE /v1/conversations/{conversation_id}/action-items access guard tests."""
-
-    def test_delete_conversation_action_items_rejects_deleted(self, monkeypatch):
-        """DELETE action-items must return 404 when conversation is soft-deleted."""
-        monkeypatch.setattr(
-            action_items_routes.conversations_db,
-            'get_conversation',
-            lambda uid, conv_id, **kwargs: _make_conversation(deleted=True, conversation_id=conv_id),
-        )
-        del_mock = MagicMock(return_value=1)
-        monkeypatch.setattr(action_items_db, 'delete_action_items_for_conversation', del_mock)
-
-        with pytest.raises(HTTPException) as exc_info:
-            action_items_routes.delete_conversation_action_items('conv-deleted', uid='user-1')
-
-        assert exc_info.value.status_code == 404
-        assert exc_info.value.detail == 'Conversation not found'
-        del_mock.assert_not_called()
-
-    def test_delete_conversation_action_items_rejects_locked(self, monkeypatch):
-        """DELETE action-items must return 402 when conversation is locked."""
-        monkeypatch.setattr(
-            action_items_routes.conversations_db,
-            'get_conversation',
-            lambda uid, conv_id, **kwargs: _make_conversation(deleted=False, locked=True, conversation_id=conv_id),
-        )
-        del_mock = MagicMock(return_value=1)
-        monkeypatch.setattr(action_items_db, 'delete_action_items_for_conversation', del_mock)
-
-        with pytest.raises(HTTPException) as exc_info:
-            action_items_routes.delete_conversation_action_items('conv-locked', uid='user-1')
-
-        assert exc_info.value.status_code == 402
-        assert 'paid plan is required' in exc_info.value.detail
-        del_mock.assert_not_called()
-
-    def test_delete_conversation_action_items_rejects_nonexistent(self, monkeypatch):
-        """DELETE action-items must return 404 when conversation does not exist."""
-        monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, conv_id, **kwargs: None)
-        del_mock = MagicMock(return_value=1)
-        monkeypatch.setattr(action_items_db, 'delete_action_items_for_conversation', del_mock)
-
-        with pytest.raises(HTTPException) as exc_info:
-            action_items_routes.delete_conversation_action_items('conv-none', uid='user-1')
-
-        assert exc_info.value.status_code == 404
-        assert exc_info.value.detail == 'Conversation not found'
-        del_mock.assert_not_called()
-
-    def test_delete_conversation_action_items_allows_valid(self, monkeypatch):
-        """DELETE action-items deletes items on a valid active conversation."""
-        monkeypatch.setattr(
-            action_items_routes.conversations_db,
-            'get_conversation',
-            lambda uid, conv_id, **kwargs: _make_conversation(deleted=False, locked=False, conversation_id=conv_id),
-        )
-        item = _make_action_item(item_id='ai-1', conv_id='conv-valid')
-        monkeypatch.setattr(action_items_db, 'get_action_items_by_conversation', lambda uid, conv_id: [item])
-        del_mock = MagicMock(return_value=1)
-        monkeypatch.setattr(action_items_db, 'delete_action_items_for_conversation', del_mock)
-        vec_mock = MagicMock(return_value=None)
-        monkeypatch.setattr(action_items_routes, 'delete_action_item_vectors_batch', vec_mock)
-
-        res = action_items_routes.delete_conversation_action_items('conv-valid', uid='user-1')
-
-        assert res['status'] == 'Ok'
-        assert res['deleted_count'] == 1
-        del_mock.assert_called_once_with('user-1', 'conv-valid')
-        vec_mock.assert_called_once_with('user-1', ['ai-1'])

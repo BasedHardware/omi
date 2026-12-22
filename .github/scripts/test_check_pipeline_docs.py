@@ -89,7 +89,26 @@ class PipelineDocsTests(unittest.TestCase):
 
     def test_topic_over_budget_fails(self) -> None:
         docs.TOPIC_BUDGETS["live.md"] = (50, 100)
-        self.assertOneError("bytes exceeds budget of 100")
+        size = len(CLEAN_TOPIC.encode())
+        self.assertOneError(f"{size} bytes exceeds budget of 100 by {size - 100}")
+
+    def test_sparse_checkout_with_unmaterialized_docs_is_not_fully_checked_out(self) -> None:
+        """Stage 1 fast preflights materialize only changed paths; the check must skip, not fail."""
+        self.fx.errors()
+        self.assertTrue(docs.fully_checked_out(self.fx.root))
+        _git(self.fx.root, "update-index", "--skip-worktree", docs.INDEX)
+        (self.fx.root / docs.INDEX).unlink()
+        self.assertFalse(docs.fully_checked_out(self.fx.root))
+
+    def test_success_names_the_topic_with_least_headroom(self) -> None:
+        """#29304: a 253-byte overage surfaced only after main moved; show the margin up front."""
+        docs.TOPIC_BUDGETS["live.md"] = (50, 1_000)
+        self.fx.write(f"{docs.TOPIC_DIR}/wide.md", f"# Wide\n\nPart of the [pipeline](../{INDEX_NAME}).\n")
+        docs.TOPIC_BUDGETS["wide.md"] = (50, 5_000)
+        self.assertEqual(
+            docs.tightest_headroom(self.fx.root),
+            f"{docs.TOPIC_DIR}/live.md has {1_000 - len(CLEAN_TOPIC.encode())} bytes left of 1000",
+        )
 
     def test_topic_without_budget_row_fails(self) -> None:
         self.fx.write(f"{docs.TOPIC_DIR}/extra.md", "# Extra\n")

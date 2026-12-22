@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-before-download-all-spinner.png",
+      "platform": "mobile-ios",
+      "description": "Before, on 1.0.609 (1762) on the Studio test iPhone (QA account): after tapping Download all with 775 files, the section shows only a spinner for 34-37 s with no count.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-before-partial-save-failed.png",
+      "platform": "mobile-ios",
+      "description": "Before, on 1.0.609 (1762) on the Studio test iPhone (QA account): with one test file made unreadable, the app said \"Couldn't save the audio.\" while the share sheet still opened with the other 775 files.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-download-all-preparing.png",
+      "platform": "mobile-ios",
+      "description": "After: while the files are built the Download all button counts them, \"Preparing 1,234 of 8,716\", and ignores further taps. Flutter render of the real ActivityLogPage with the app fonts, iPhone 390x844, light, English (not a device capture).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-download-all-partial.png",
+      "platform": "mobile-ios",
+      "description": "After: one of 775 files could not be read; once the share sheet closes the toast says \"Saved 774 of 775 files. 1 couldn't be read.\" (shown after the sheet because the sheet covers a toast shown as it opens; a dismissed sheet stays silent). Flutter render of the real ActivityLogPage with the app fonts, iPhone 390x844, light, English (not a device capture).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-download-all-no-space.png",
+      "platform": "mobile-ios",
+      "description": "After: the estimated copy would leave less than 2 GB free, so nothing is copied and the toast names the space needed (about 15 GB here). Flutter render of the real ActivityLogPage with the app fonts, iPhone 390x844, light, English (not a device capture).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-device-download-all-preparing.png",
+      "platform": "mobile-ios",
+      "description": "Device, this branch (Omi Dev Release-dev build on the Studio test iPhone, local test account): 2 s after tapping Download all the button reads \"Preparing 238 of 381\"; the share sheet opened with 381 documents at 13 s.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-device-partial-after-share.png",
+      "platform": "mobile-ios",
+      "description": "Device, this branch: one of 382 files was unreadable; after the share completed (Copy) the toast says \"Saved 381 of 382 files. 1 couldn't be read.\" and the export copy folder was already deleted.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

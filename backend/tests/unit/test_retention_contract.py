@@ -23,6 +23,15 @@ def delete(age, **condition):
     return {'action': {'type': 'Delete'}, 'condition': {'age': age, **condition}}
 
 
+def bounded_verified():
+    """A contract whose only bounds are numeric holds, so a test can see one floor without the kept-audio hold."""
+    contract = copy.deepcopy(CONTRACT)
+    contract['buckets'][BATCH]['holds'].remove('allowance_held')
+    contract['holds']['batch_finalization_alarm']['control_verified'] = True
+    contract['holds']['batch_finalization_alarm']['days'] = 53
+    return contract
+
+
 def test_every_bucket_names_known_holds_and_ceiling_sources():
     for bucket, spec in CONTRACT['buckets'].items():
         assert spec['protected_prefixes'], bucket
@@ -48,7 +57,7 @@ def test_cited_hold_constants_still_match_the_code(name):
 def test_batch_staging_age_covers_the_holds_once_verified():
     verified = copy.deepcopy(CONTRACT)
     verified['holds']['batch_finalization_alarm']['control_verified'] = True
-    assert rc.required_days(verified, BATCH) <= CONTRACT['batch_staging_delete_age_days']
+    assert rc.required_days(verified, BATCH) is None  # Held audio is kept, so no age Delete is ever long enough.
     assert CONTRACT['batch_staging_coldline_age_days'] == 60
     assert CONTRACT['batch_staging_coldline_min_bytes'] == 131072
     assert 'max_age_days' not in CONTRACT['buckets'][BATCH]['ceiling']
@@ -90,7 +99,7 @@ def test_the_finalization_alarm_entry_is_davids_ruling():
 
 @pytest.mark.parametrize('value', ['missing', None, 'yes', 1])
 def test_a_named_control_counts_only_when_explicitly_verified(value):
-    contract = copy.deepcopy(CONTRACT)
+    contract = bounded_verified()
     hold = contract['holds']['batch_finalization_alarm']
     if value == 'missing':
         del hold['control_verified']
@@ -98,8 +107,7 @@ def test_a_named_control_counts_only_when_explicitly_verified(value):
         hold['control_verified'] = value
     assert rc.required_days(contract, BATCH) is None  # fails closed
     hold['control_verified'] = True
-    # allowance_held is 53 d; plus the 7 d margin the verified floor is the day-60 delete.
-    assert rc.required_days(contract, BATCH) == 60
+    assert rc.required_days(contract, BATCH) == 53 + CONTRACT['margin_days']
 
 
 def test_an_unverified_alarm_leaves_the_hold_unbounded():
@@ -116,28 +124,29 @@ def test_an_unverified_alarm_leaves_the_hold_unbounded():
 def test_the_11_01_seven_day_rule_violates_the_floor_once_the_alarm_is_verified():
     verified = copy.deepcopy(CONTRACT)
     verified['holds']['batch_finalization_alarm']['control_verified'] = True
-    # allowance_held is 53 d plus 7 d margin, so the verified floor is the day-60 delete.
-    violations = rc.floor_violations(verified, BATCH, {'rule': [delete(7)]})
-    assert violations == [{'age': 7, 'required': 60.0, 'pending': []}]
-    assert rc.floor_violations(verified, BATCH, {'rule': [delete(30)]}) == [
-        {'age': 30, 'required': 60.0, 'pending': []}
-    ]
-    assert rc.floor_violations(verified, BATCH, {'rule': [delete(60)]}) == []
+    # Verifying the alarm does not open the door: held audio is kept, so every age Delete still violates the floor.
+    for age in (7, 30, 60, 365):
+        assert rc.floor_violations(verified, BATCH, {'rule': [delete(age)]}) == [
+            {'age': age, 'required': None, 'pending': []}
+        ]
+    bounded = bounded_verified()
+    assert rc.floor_violations(bounded, BATCH, {'rule': [delete(7)]}) == [{'age': 7, 'required': 60, 'pending': []}]
+    assert rc.floor_violations(bounded, BATCH, {'rule': [delete(60)]}) == []
 
 
 def test_a_pending_ruling_is_unbounded_until_ruled():
-    pending = copy.deepcopy(CONTRACT)
+    pending = bounded_verified()
     pending['holds']['batch_finalization_alarm'].update(ruling='pending', control_verified=True)
     held = rc.floor_violations(pending, BATCH, {'rule': [delete(30)]})
     assert held and held[0]['pending'] == ['batch_finalization_alarm']
-    # Accepting the alarm ruling does not waive allowance_held: day 30 is still short of day 60.
+    # Accepting the ruling applies its floor: day 30 is still short of day 60.
     assert rc.floor_violations(pending, BATCH, {'rule': [delete(30)]}, accept_pending=True) == [
         {'age': 30, 'required': 60.0, 'pending': []}
     ]
     assert rc.floor_violations(pending, BATCH, {'rule': [delete(60)]}, accept_pending=True) == []
-    longer = copy.deepcopy(CONTRACT)
-    longer['holds']['batch_finalization_alarm'].update(days=30, control_verified=True)
-    assert rc.floor_violations(longer, BATCH, {'rule': [delete(30)]})  # lengthening a hold needs the bucket first
+    longer = bounded_verified()
+    longer['holds']['batch_finalization_alarm'].update(days=60)
+    assert rc.floor_violations(longer, BATCH, {'rule': [delete(60)]})  # lengthening a hold needs the bucket first
 
 
 def test_declared_private_cloud_sync_lifecycle_keeps_source_audio_and_bounds_caches():
@@ -251,22 +260,19 @@ def test_canonical_voice_ceiling_forbids_automatic_live_expiry():
     assert rc.ceiling_findings(CONTRACT, bucket, metadata) == ['ceiling_user_content_expiry']
 
 
-def test_allowance_held_is_the_bounded_60_day_staging_contract():
+def test_held_audio_is_kept_so_no_age_delete_may_reach_it():
     hold = CONTRACT['holds']['allowance_held']
-    assert hold['decided_by'] == 'David Zhang'
-    assert hold['ruling'] == 'event:ev-b0911b15627430e5ea3f'
-    assert '01a2571b-6843-7416-bbdf-ac6c5b921941' in hold['note']
-    assert hold['days'] + CONTRACT['margin_days'] == hold['server_expiry_days'] == 60
-    assert hold['terminal_day'] == 59
+    assert (hold['days'], hold['ruling']) == (None, 'issue:27930')
+    assert not {'server_expiry_days', 'terminal_day'} & set(hold)
+    assert 'event:ev-b0911b15627430e5ea3f' in hold['note']  # Names the ruling it supersedes.
     assert 'allowance_held' in CONTRACT['buckets'][BATCH]['holds']
     # The dev staging ceiling is 30 days, so this production hold stays off that bucket.
     dev = 'based-hardware-dev-batch-pipeline-staging'
     assert 'allowance_held' not in CONTRACT['buckets'][dev]['holds']
     verified = copy.deepcopy(CONTRACT)
     verified['holds']['batch_finalization_alarm']['control_verified'] = True
-    assert rc.required_days(verified, BATCH) == CONTRACT['batch_staging_delete_age_days']
-    assert rc.floor_violations(verified, BATCH, {'rule': [delete(60)]}) == []
-    assert rc.floor_violations(verified, BATCH, {'rule': [delete(59)]})
+    assert rc.required_days(verified, BATCH) is None
+    assert rc.floor_violations(verified, BATCH, {'rule': [delete(CONTRACT['batch_staging_delete_age_days'])]})
 
 
 def test_runtime_lifecycle_matches_the_declared_production_contract():
@@ -287,8 +293,7 @@ def test_runtime_lifecycle_matches_the_declared_production_contract():
 def test_runtime_input_terminal_floor_is_strict_even_with_short_verified_holds(age):
     from utils.batch_pipeline.input_retention import TERMINAL_SECONDS
 
-    verified = copy.deepcopy(CONTRACT)
-    verified['holds']['batch_finalization_alarm']['control_verified'] = True
+    verified = bounded_verified()
     assert rc.required_days(verified, BATCH) == 60
     violations = rc.floor_violations(verified, BATCH, {'rule': [delete(age)]}, input_terminal_seconds=TERMINAL_SECONDS)
     assert len(violations) == 1 and violations[0]['strict'] is True
@@ -298,7 +303,6 @@ def test_runtime_input_terminal_floor_is_strict_even_with_short_verified_holds(a
 def test_runtime_input_floor_allows_day60_and_leaves_other_hold_fences_intact():
     from utils.batch_pipeline.input_retention import TERMINAL_SECONDS
 
-    verified = copy.deepcopy(CONTRACT)
-    verified['holds']['batch_finalization_alarm']['control_verified'] = True
+    verified = bounded_verified()
     assert rc.floor_violations(verified, BATCH, {'rule': [delete(60)]}, input_terminal_seconds=TERMINAL_SECONDS) == []
     assert rc.floor_violations(CONTRACT, BATCH, {'rule': [delete(60)]}, input_terminal_seconds=TERMINAL_SECONDS)

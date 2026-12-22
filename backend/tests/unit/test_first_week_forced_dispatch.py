@@ -52,4 +52,5 @@ def test_reprocess_trigger_keeps_the_default_path_and_ranks_a_forced_close_first
         ProcessingTrigger.SYNC_UPDATE.value,
         ProcessingTrigger.BACKLOG_CHOICE.value,
         ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE.value,
+        ProcessingTrigger.HELD_BACKLOG_SUMMARY.value,
     }

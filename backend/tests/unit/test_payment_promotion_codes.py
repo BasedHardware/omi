@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
+
 PAYMENT_SOURCE = Path(__file__).resolve().parents[2] / "routers" / "payment.py"
 STRIPE_UTILS_SOURCE = Path(__file__).resolve().parents[2] / "utils" / "stripe.py"
 _MISSING = object()
@@ -95,14 +97,11 @@ def test_upgrade_uses_promotion_code_id_not_coupon():
 
 
 def test_upgrade_applies_promo_to_schedule_phases():
-    """Same-plan interval changes must apply promo discount to the target phase."""
+    """Same-plan interval changes must apply promo discount to the target phase (SCA-9621)."""
     source = _read_source(PAYMENT_SOURCE)
-    upgrade_start = source.index("def upgrade_subscription_endpoint")
-    upgrade_section = source[upgrade_start:]
-    assert "SubscriptionSchedule.modify" in upgrade_section
-    schedule_pos = upgrade_section.index("SubscriptionSchedule.modify")
-    after_schedule = upgrade_section[schedule_pos:]
-    assert "resolved_promo_id" in after_schedule
+    upgrade_section = source[source.index("def upgrade_subscription_endpoint") :]
+    after_create = upgrade_section[upgrade_section.index("SubscriptionSchedule.create") :]
+    assert "resolved_promo_id=resolved_promo_id" in after_create
 
 
 def test_checkout_helper_uses_discounts_when_promo_provided():
@@ -339,7 +338,7 @@ def test_session_and_subscription_receive_identical_provenance_without_overridin
 
 # Function scope keeps router stub installation inside the restoration fixture.
 @pytest.fixture
-def payment_router():
+def payment_router(subscription_locks):
     return _setup_payment_module(include_client=False)
 
 
@@ -431,6 +430,57 @@ def test_reactivate_falls_back_to_stripe_when_local_subscription_is_stale():
         outcome="recovered",
         log=router.logger,
     )
+
+
+def test_reactivate_resumes_a_cancelled_free_trial(payment_router):
+    """Resubscribe during a free trial that is set to cancel clears the cancellation.
+
+    Stripe reports such a subscription as trialing, not active. It used to fall through to the
+    409 "You already have a subscription", so a reader who cancelled in the trial could not undo it.
+    """
+    router = payment_router
+    router.users_db.get_user_subscription.return_value = SimpleNamespace(stripe_subscription_id="sub_trial")
+    router.users_db.set_stripe_renewal_state.return_value = True
+    stripe_subscription = MagicMock()
+    stripe_subscription.to_dict.return_value = {
+        "id": "sub_trial",
+        "status": "trialing",
+        "cancel_at_period_end": True,
+        "current_period_end": 2_000_000_000,
+        "items": {"data": [{"id": "si_1", "price": {"id": "price_same"}}]},
+    }
+
+    with patch.object(router.stripe.Subscription, "retrieve", return_value=stripe_subscription), patch.object(
+        router.stripe.Subscription, "modify", return_value={"status": "trialing", "cancel_at_period_end": False}
+    ) as mock_modify:
+        result = router._try_reactivate_subscription("u1", "price_same")
+
+    assert result is not None and result["status"] == "reactivated"
+    assert result["next_billing_date"] == 2_000_000_000
+    mock_modify.assert_called_once_with("sub_trial", cancel_at_period_end=False)
+    router.users_db.set_stripe_renewal_state.assert_called_once_with("u1", "sub_trial", cancel_at_period_end=False)
+
+
+def test_reactivate_refuses_when_stripe_does_not_confirm_the_trial_resumed(payment_router):
+    router = payment_router
+    router.users_db.get_user_subscription.return_value = SimpleNamespace(stripe_subscription_id="sub_trial")
+    stripe_subscription = MagicMock()
+    stripe_subscription.to_dict.return_value = {
+        "id": "sub_trial",
+        "status": "trialing",
+        "cancel_at_period_end": True,
+        "current_period_end": 2_000_000_000,
+        "items": {"data": [{"id": "si_1", "price": {"id": "price_same"}}]},
+    }
+
+    with patch.object(router.stripe.Subscription, "retrieve", return_value=stripe_subscription), patch.object(
+        router.stripe.Subscription, "modify", return_value={"status": "canceled", "cancel_at_period_end": False}
+    ):
+        with pytest.raises(router.HTTPException) as error:
+            router._try_reactivate_subscription("u1", "price_same")
+
+    assert error.value.status_code == 503
+    router.users_db.set_stripe_renewal_state.assert_not_called()
 
 
 def test_reactivate_records_exhausted_recovery_when_stripe_has_no_subscription(payment_router):
@@ -611,6 +661,9 @@ def _setup_payment_module(include_client: bool = True) -> Any:
 
     from routers import payment as payment_router
 
+    payment_router.redemptions_db = MagicMock()
+    payment_router.redemptions_db.get.return_value = None
+
     if not include_client:
         return payment_router
 
@@ -668,6 +721,27 @@ def test_checkout_valid_promo_passes_id_to_session():
     assert call_kwargs[1].get("promotion_code_id") == "promo_abc123" or (
         len(call_kwargs[0]) > 4 and call_kwargs[0][4] == "promo_abc123"
     )
+
+
+def test_checkout_refuses_a_code_omi_already_redeemed():
+    """A code with a redemption claim stays used even if its Stripe deactivation failed."""
+    client, router = _setup_payment_module()
+    router.redemptions_db.get.return_value = {'uid': 'other-uid', 'subscription_id': 'sub_other'}
+
+    with patch.object(router.stripe, "PromotionCode") as mock_promo:
+        mock_promo.list.return_value = MagicMock(data=[MagicMock(id="promo_abc123")])
+        router.subscription_utils.can_user_make_payment.return_value = (True, None)
+        router.stripe_utils.create_subscription_checkout_session.reset_mock()
+        with patch.object(router, "_try_reactivate_subscription", return_value=None) as reactivate:
+            response = client.post(
+                "/v1/payments/checkout-session", json={"price_id": "price_123", "promotion_code": "WELCOME50"}
+            )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "This code has already been used."
+    router.redemptions_db.get.assert_called_once_with("promo_abc123")
+    reactivate.assert_not_called()
+    router.stripe_utils.create_subscription_checkout_session.assert_not_called()
 
 
 def test_native_preapplied_code_uses_server_provenance_and_ignores_forged_client_fields():

@@ -66,13 +66,13 @@ void main() {
   testWidgets('the rage-click tracker does not turn semantics on', (tester) async {
     String? captured;
     await tester.pumpWidget(RageClickContextTracker(
-      onContext: ({screenName, required target}) => captured = target,
+      onContext: ({required target}) => captured = target,
       child: MaterialApp(home: Scaffold(body: ListView.builder(itemCount: 50, itemBuilder: (_, i) => _row(i)))),
     ));
     expect(tester.binding.semanticsEnabled, isFalse);
     await tester.tap(find.text('tag 3'));
     await tester.pump();
-    expect(captured, 'tag 3');
+    expect(captured, 'button'); // the role, never the button's text
     expect(tester.binding.semanticsEnabled, isFalse);
   }, semanticsEnabled: false);
 

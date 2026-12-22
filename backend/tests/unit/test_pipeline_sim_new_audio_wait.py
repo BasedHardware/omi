@@ -104,5 +104,9 @@ def test_the_off_arm_ignores_an_experiment_override_left_in_the_environment(off_
 
 def test_the_default_pause_limit_is_the_products():
     assert new_audio_wait.config(1).fresh_class_pause_units == fresh_class.MAX_READY_UNITS
-    assert new_audio_wait.config(1, promoted=True).flags == {'OMI_RELIABILITY_EXPERIMENTS': 'fresh_class_for_new_audio'}
-    assert new_audio_wait.config(1).flags == {}
+    rollback = {'BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED': 'false'}
+    assert new_audio_wait.config(1, promoted=True).flags == {
+        **rollback,
+        'OMI_RELIABILITY_EXPERIMENTS': 'fresh_class_for_new_audio',
+    }
+    assert new_audio_wait.config(1).flags == {**rollback, 'OMI_RELIABILITY_EXPERIMENTS': ''}

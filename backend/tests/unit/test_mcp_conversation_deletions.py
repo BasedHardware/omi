@@ -185,6 +185,7 @@ def client():
     app = FastAPI()
     app.include_router(rest.router)
     app.dependency_overrides[rest.get_uid_with_mcp_conversations_read] = lambda: UID
+    app.dependency_overrides[rest.get_uid_with_mcp_conversations_list_read] = lambda: UID
     return TestClient(app)
 
 

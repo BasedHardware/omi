@@ -11,8 +11,11 @@ import (
 // Accounting observes billed-equivalent operations on this store's existing RPCs.
 type Accounting struct {
 	Enabled func(context.Context) bool
-	Read    func(collection, kind, caller string, count int)
-	Write   func(collection, operation, caller string)
+	// Read reports count reads only when Firestore supplies positive read operations.
+	Read func(collection, kind, caller string, count int)
+	// ReadEstimate optionally reports match-derived lower bounds separately from billed reads.
+	ReadEstimate func(kind string, count int)
+	Write        func(collection, operation, caller string)
 }
 
 func (a Accounting) unary(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
@@ -68,7 +71,8 @@ func (a Accounting) stream(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.
 		return stream, err
 	}
 	switch method {
-	case "/google.firestore.v1.Firestore/BatchGetDocuments", "/google.firestore.v1.Firestore/RunQuery":
+	case "/google.firestore.v1.Firestore/BatchGetDocuments", "/google.firestore.v1.Firestore/RunQuery",
+		"/google.firestore.v1.Firestore/RunAggregationQuery":
 		return &accountedStream{ClientStream: stream, accounting: a}, nil
 	default:
 		return stream, nil
@@ -82,18 +86,35 @@ type accountedStream struct {
 	queryGroup string
 	queryReads int
 	finished   bool
+	// Explain metrics may arrive after the count, in the final response.
+	countLowerBound int
+}
+
+func queryCollection(parent string, query *firestorepb.StructuredQuery) string {
+	if from := query.GetFrom(); len(from) == 1 {
+		return accountingCollection(documentPath(parent) + "/" + from[0].GetCollectionId())
+	}
+	return "other"
+}
+
+// countReadLowerBound estimates one read per 1000 matches, rounded up
+// with a minimum of one. Ordinary counts omit execution stats. Multi-range
+// filters can scan more index entries than they match, increasing billed reads.
+func countReadLowerBound(matches int64) int {
+	if matches == 0 {
+		return 1
+	}
+	return 1 + int((matches-1)/1000)
 }
 
 func (s *accountedStream) SendMsg(message any) error {
-	if req, ok := message.(*firestorepb.RunQueryRequest); ok {
+	switch req := message.(type) {
+	case *firestorepb.RunAggregationQueryRequest:
+		s.queryGroup = queryCollection(req.GetParent(), req.GetStructuredAggregationQuery().GetStructuredQuery())
+	case *firestorepb.RunQueryRequest:
 		s.query = true
 		query := req.GetStructuredQuery()
-		parent := documentPath(req.GetParent())
-		if from := query.GetFrom(); len(from) == 1 {
-			s.queryGroup = accountingCollection(parent + "/" + from[0].GetCollectionId())
-		} else {
-			s.queryGroup = "other"
-		}
+		s.queryGroup = queryCollection(req.GetParent(), query)
 		if offset := int(query.GetOffset()); offset > 0 {
 			s.queryReads += offset
 			s.accounting.Read(s.queryGroup, "query", "workerd:run_query", offset)
@@ -108,6 +129,7 @@ func (s *accountedStream) RecvMsg(message any) error {
 		if s.query && !s.finished && s.queryReads == 0 {
 			s.accounting.Read(s.queryGroup, "query", "workerd:run_query", 1)
 		}
+		s.finishCount()
 		s.finished = true
 		return err
 	}
@@ -119,6 +141,8 @@ func (s *accountedStream) RecvMsg(message any) error {
 		case *firestorepb.BatchGetDocumentsResponse_Missing:
 			s.accounting.Read(accountingCollection(documentPath(result.Missing)), "not_found", "workerd:batch_get", 1)
 		}
+	case *firestorepb.RunAggregationQueryResponse:
+		s.observeCount(reply)
 	case *firestorepb.RunQueryResponse:
 		if doc := reply.GetDocument(); doc != nil {
 			s.queryReads++
@@ -126,6 +150,23 @@ func (s *accountedStream) RecvMsg(message any) error {
 		}
 	}
 	return nil
+}
+
+func (s *accountedStream) observeCount(reply *firestorepb.RunAggregationQueryResponse) {
+	if count := reply.GetResult().GetAggregateFields()["count"]; count != nil {
+		s.countLowerBound = countReadLowerBound(count.GetIntegerValue())
+	}
+	if reads := reply.GetExplainMetrics().GetExecutionStats().GetReadOperations(); reads > 0 && s.countLowerBound > 0 {
+		s.accounting.Read(s.queryGroup, "count", "workerd:run_aggregation_query", int(reads))
+		s.countLowerBound = 0
+	}
+}
+
+func (s *accountedStream) finishCount() {
+	if s.countLowerBound > 0 && s.accounting.ReadEstimate != nil {
+		s.accounting.ReadEstimate("count_lower_bound", s.countLowerBound)
+	}
+	s.countLowerBound = 0
 }
 
 func documentPath(name string) string {

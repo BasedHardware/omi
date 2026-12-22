@@ -82,8 +82,7 @@ DECISION_REASONS: frozenset[str] = frozenset(
         'byok_not_enrolled',
         'plan_paid',
         'ladder_pro_required',
-        'usage_budget_exhausted',
-        'ladder_budget_available',
+        'cloud_admission_refused',
         'basic_not_entitled',
         'plan_unknown_fail_open',
         'authorization_unavailable',
@@ -436,7 +435,7 @@ def _authorize_omi(uid: str, feature: str, *, subscription: Any) -> Decision:
     if not generated_compute_allowed(uid, feature, allow_byok=False):
         return _decision(
             allowed=False,
-            reason='usage_budget_exhausted',
+            reason='cloud_admission_refused',
             feature=feature,
             funding_owner='omi',
             plan=None,

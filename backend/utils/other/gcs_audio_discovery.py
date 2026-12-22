@@ -43,6 +43,7 @@ def list_chunk_inventory(
     strict_refresh,
     playback_sources,
     list_raw,
+    strict_raw=False,
 ) -> list[dict[str, Any]]:
     bucket = client.bucket(primary_bucket)
     prefix = f'chunks/{uid}/{conversation_id}/'
@@ -92,6 +93,9 @@ def list_chunk_inventory(
                 if source_metadata and hasattr(blob, 'metadata'):
                     entry['metadata'] = dict(blob.metadata or {})
                     entry['metageneration'] = getattr(blob, 'metageneration', None)
+                    if require_archive:
+                        entry['source_metadata_reuse'] = True
+                        entry['storage_class'] = getattr(blob, 'storage_class', None)
                 append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_count, include_raw, memo=memo)
                 if remember_metadata and 'bucket' not in entry and len(pending_metadata) < 1024:
                     pending_metadata.append((blob, expires))
@@ -119,6 +123,7 @@ def list_chunk_inventory(
             source_metadata=source_metadata and default_on('BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED'),
             memo=None if strict_refresh else raw_memo,
             on_archive_error=archive_failed,
+            strict_raw=strict_raw,
         )
 
     collect(blobs if probe_primary else chain(blobs, derived_blobs))

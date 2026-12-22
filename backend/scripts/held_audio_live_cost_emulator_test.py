@@ -33,25 +33,36 @@ class Bucket:
     def __init__(self):
         self.objects = {}
         self.generations = {}
+        self.noncurrent_generations = set()
         self.generation_counter = 0
         self.fail_next_upload_reply = False
         self.uploads = 0
         self.barrier = None
 
-    def blob(self, name):
+    def blob(self, name, generation=None):
         bucket = self
 
         class Blob:
-            generation = None
+            def __init__(self):
+                self.name = name
+                self.generation = generation
 
             def reload(self, **kwargs):
                 if name not in bucket.objects:
                     raise NotFound('missing source')
                 self.generation = bucket.generations.get(name, 1)
 
-            def delete(self, **kwargs):
-                expected = kwargs.get('if_generation_match')
-                if expected and bucket.generations.get(name, 1) != expected:
+            def delete(self, if_generation_match=None, **kwargs):
+                version = (name, generation)
+                if version in bucket.noncurrent_generations:
+                    if if_generation_match is not None and if_generation_match != generation:
+                        raise PreconditionFailed('generation changed')
+                    bucket.noncurrent_generations.remove(version)
+                    return
+                current = bucket.generations.get(name, 1)
+                if generation is not None and (name not in bucket.objects or generation != current):
+                    raise NotFound('missing generation')
+                if if_generation_match is not None and current != if_generation_match:
                     raise PreconditionFailed('generation changed')
                 bucket.objects.pop(name, None)
                 bucket.generations.pop(name, None)
@@ -78,6 +89,14 @@ class Bucket:
                     raise TimeoutError('synthetic lost successful upload reply')
 
         return Blob()
+
+    def list_blobs(self, *, prefix, versions=False):
+        generations = [(name, self.generations.get(name, 1)) for name in self.objects if name.startswith(prefix)]
+        if versions:
+            generations.extend(
+                (name, generation) for name, generation in self.noncurrent_generations if name.startswith(prefix)
+            )
+        return [self.blob(name, generation=generation) for name, generation in generations]
 
 
 def main():
@@ -264,6 +283,11 @@ def main():
         for pieces_count in (1, 4):
             ref = cap_hold.holds(uid).document(sources[pieces_count].identity)
             snapshot = ref.get()
+            source_path = snapshot.to_dict()['audio_path']
+            # Keep the previous generation available to a versioned listing.
+            bucket.noncurrent_generations.add((source_path, bucket.generations[source_path]))
+            bucket.generation_counter += 1
+            bucket.generations[source_path] = bucket.generation_counter
             counts = {'reads': 0, 'writes': 0}
             with ExitStack() as recovery_stack:
                 recovery_stack.enter_context(patch.object(DocumentReference, 'get', get))
@@ -295,6 +319,8 @@ def main():
                 row = cap_hold.claim(uid, ref, cap_hold.time.time())
                 asyncio.run(recover_one(snapshot, row))
             assert ref.get().to_dict()['state'] == 'purged'
+            assert source_path not in bucket.objects
+            assert all(name != source_path for name, _ in bucket.noncurrent_generations)
             print(
                 f'Recovery coordinator {pieces_count} piece(s): {counts}; provider/ingest/usage and allowance reads excluded, one source GET modeled separately'
             )

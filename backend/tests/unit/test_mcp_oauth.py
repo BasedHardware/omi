@@ -1667,6 +1667,23 @@ def test_deduped_listing_resorts_after_active_replaces_revoked():
     assert [grant['id'] for grant in listed] == [between['id'], active['id']]
 
 
+def test_listed_chatgpt_grant_carries_the_read_floor_its_next_token_gets():
+    # A grant stored before the floor widened is listed with the scopes refresh will
+    # issue, so the app does not ask the person to reconnect for access they keep.
+    uid = 'user-floor-listing'
+    chatgpt = mcp_oauth.create_or_update_grant(uid, 'omi-chatgpt-prod', mcp_oauth.MCP_RESOURCE_URL, ['memories.read'])
+    other = mcp_oauth.create_or_update_grant(uid, 'omi-mcp-public', mcp_oauth.MCP_RESOURCE_URL, ['memories.read'])
+    listed = {grant['id']: grant for grant in mcp_oauth.list_user_grants(uid)}
+    assert set(listed[chatgpt['id']]['scopes']) == mcp_oauth.CHATGPT_READ_SCOPE_FLOOR
+    assert listed[other['id']]['scopes'] == ['memories.read']
+    stored = mcp_oauth.db.collection('mcp_oauth_grants').document(chatgpt['id']).get().to_dict()
+    assert stored['scopes'] == ['memories.read']
+
+    assert mcp_oauth.revoke_user_grant(uid, chatgpt['id']) is True
+    revoked = {grant['id']: grant for grant in mcp_oauth.list_user_grants(uid)}[chatgpt['id']]
+    assert revoked['scopes'] == ['memories.read']
+
+
 def test_revoke_user_grant_leaves_other_clients_and_hosts_untouched():
     uid = 'user-iso'
     scopes = ['memories.read']
@@ -1684,8 +1701,18 @@ def test_revoke_user_grant_leaves_other_clients_and_hosts_untouched():
 def test_registry_preserves_chatgpt_read_floor_exactly():
     from config.mcp_scopes import CONNECTOR_ACCESS_REGISTRY
 
+    # David, 2026-12-14: the floor is the full default read surface, so live ChatGPT
+    # grants pick up every read scope on their next refresh, with no reconnect.
     assert mcp_oauth.CHATGPT_READ_SCOPE_FLOOR == frozenset(
-        {"memories.read", "conversations.read", "action_items.read", "goals.read"}
+        {
+            "memories.read",
+            "conversations.read",
+            "action_items.read",
+            "goals.read",
+            "chat.read",
+            "screen_activity.read",
+            "people.read",
+        }
     )
     assert mcp_oauth.CHATGPT_READ_SCOPE_FLOOR == frozenset(CONNECTOR_ACCESS_REGISTRY["chatgpt"]["required_scopes"])
     assert mcp_oauth.PUBLIC_CHATGPT_CLIENT_IDS == set(CONNECTOR_ACCESS_REGISTRY["chatgpt"]["client_ids"])

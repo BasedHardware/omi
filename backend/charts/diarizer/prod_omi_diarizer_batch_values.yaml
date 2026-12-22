@@ -5,6 +5,8 @@
 fullnameOverride: prod-omi-diarizer-batch
 command: [uvicorn, "batch_main:app", "--host", "0.0.0.0", "--port", "8080", "--loop", uvloop]
 replicaCount: 1
+# Batch requests may run 900 s (gateway timeout): 15 s preStop + 900 s + margin.
+terminationGracePeriodSeconds: 960
 # New batch release uses the shared Gateway; it has no legacy callers to retain.
 ingress:
   enabled: false
@@ -121,3 +123,7 @@ autoscaling:
 backendConfig:
   name: prod-omi-diarizer-batch-backend-config
   timeoutSeconds: 900
+# The batch release stacks on prod_omi_diarizer_values.yaml: it never takes the
+# live /v2/embedding switch, so its Service keeps selecting its own pods.
+liveEmbeddingL4:
+  percent: 0

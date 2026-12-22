@@ -17,6 +17,7 @@ extension AppState {
   /// path and the preferred-microphone swap in startMicCaptureIfNeeded().
   func configureSharedCaptureWatchdog(_ service: AudioCaptureService) {
     SharedCaptureSilentMicRecoveryPolicy.configure(service)
+    wireMicrophoneCaptureDeath(service)
     service.onLiveMicRecovered = { [weak self, weak service] in
       Task { @MainActor in
         guard let self, let service else { return }

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -33,6 +34,37 @@ class MobileReleaseIdentityTests(unittest.TestCase):
         android = identity.resolve_release_identity("v1.2.3+456-android-cm", "android")
         self.assertEqual((ios.version, ios.build_number, ios.platform), ("1.2.3", 456, "ios"))
         self.assertEqual((android.version, android.build_number, android.platform), ("1.2.3", 456, "android"))
+
+    def test_shorebird_requires_platform_tags_and_even_ios_builds(self) -> None:
+        for platform in ("ios", "android"):
+            with self.subTest(platform=platform):
+                with self.assertRaisesRegex(identity.ReleaseIdentityError, "platform tag|-cm tag"):
+                    identity.resolve_release_identity("v3.44.9+456-mobile-cm", platform, shorebird=True)
+        self.assertEqual(
+            identity.resolve_release_identity("v1.2.3+456-ios-cm", "ios", shorebird=True).build_number, 456
+        )
+        with self.assertRaisesRegex(identity.ReleaseIdentityError, "even"):
+            identity.resolve_release_identity("v1.2.3+457-ios-cm", "ios", shorebird=True)
+        # Android parity is settled after the Play floor read.
+        self.assertEqual(
+            identity.resolve_release_identity("v1.2.3+456-android-cm", "android", shorebird=True).build_number, 456
+        )
+        # Store builds without Shorebird keep the historical shared tag.
+        self.assertEqual(identity.resolve_release_identity("v1.2.3+457-mobile-cm", "ios").build_number, 457)
+
+    def test_cli_reads_the_shorebird_platform_switch(self) -> None:
+        def run(env: dict[str, str], *extra: str) -> int:
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--tag", "v1.2.3+456-mobile-cm", "--platform", "ios", *extra],
+                capture_output=True,
+                text=True,
+                env={**{k: v for k, v in os.environ.items() if not k.startswith("OMI_SHOREBIRD_")}, **env},
+            ).returncode
+
+        self.assertEqual(run({}), 0)
+        self.assertEqual(run({"OMI_SHOREBIRD_ANDROID": "true"}), 0)
+        self.assertNotEqual(run({"OMI_SHOREBIRD_IOS": "true"}), 0)
+        self.assertNotEqual(run({}, "--shorebird"), 0)
 
     def test_legacy_mobile_tag_resolves_for_both_platforms(self) -> None:
         self.assertEqual(identity.resolve_release_identity("v1.2.3+456-mobile-cm", "ios").platform, "ios")

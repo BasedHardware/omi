@@ -159,10 +159,10 @@ def _delete_caller_id_status(sid: str) -> str:
         code = getattr(twilio_error, 'code', None)
         if status == 404 or code in _TWILIO_NOT_FOUND_CODES:
             return 'already_deleted'
-        logger.warning(f'delete_caller_id: twilio error sid={sid} status={status} code={code}')
+        logger.warning('delete_caller_id: twilio error status=%s code=%s', status, code)
         return 'failed'
     except Exception as e:
-        logger.warning(f'delete_caller_id: unexpected error sid={sid}: {e}')
+        logger.warning('delete_caller_id: unexpected error type=%s', type(e).__name__)
         return 'failed'
 
 

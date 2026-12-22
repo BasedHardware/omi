@@ -28,14 +28,21 @@ final class SBOnboardingStepTelemetryTests: XCTestCase {
     return SBOnboardingModel(appState: appState, chatProvider: ChatProvider(), onComplete: nil)
   }
 
-  func testAnalyticsNamesMatchTheLiveNineteenSteps() {
+  func testAnalyticsNamesMatchTheLiveEighteenSteps() {
     XCTAssertEqual(
       SBOnboardingModel.Step.allCases.map(\.analyticsName),
       [
         "promise", "name", "howHeard", "language", "role",
         "mic", "systemAudio", "screen", "files", "accessibility", "automation", "notifications",
-        "shortcutOpen", "shortcutTalk", "screenDemo", "agents", "context", "capture", "referral",
+        "shortcutOpen", "shortcutTalk", "screenDemo", "agents", "context", "capture",
       ])
+  }
+
+  /// Retiring the trailing `referral` step must not renumber the steps the admin funnel already
+  /// keys on: `index` is the raw value, and every surviving step keeps the one it shipped with.
+  func testRetiringTheReferralStepKeepsEveryFunnelIndex() {
+    XCTAssertEqual(SBOnboardingModel.Step.allCases.map(\.rawValue), Array(0...17))
+    XCTAssertEqual(SBOnboardingModel.Step.capture.rawValue, 17)
   }
 
   func testOrdinaryStepPayloadIsThePinnedEventAndPropertySet() {

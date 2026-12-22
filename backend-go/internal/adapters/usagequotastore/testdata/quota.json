@@ -1,0 +1,952 @@
+{
+ "cases": [
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "no user document",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": null
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "basic, no usage",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "plan": "basic",
+     "status": "active"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 30.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 9.0
+   },
+   "name": "basic, mixed usage",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-11-30": {
+     "desktop_chat": {
+      "quota_questions": 50
+     }
+    },
+    "2026-12-01": {
+     "backend_chat.quota_questions": 2,
+     "chat.gpt-4o.call_count": 7,
+     "desktop_chat": {
+      "call_count": 9,
+      "cost_usd": 0.125,
+      "quota_questions": 3
+     },
+     "desktop_chat_agent.cost_usd": 0.0101,
+     "desktop_chat_realtime": {
+      "call_count": 4
+     },
+     "plan_usage": {
+      "basic": {
+       "_metadata": {
+        "cost_status_counts": {
+         "complete": 1
+        }
+       },
+       "desktop_chat": {
+        "quota_questions": 3
+       }
+      }
+     }
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 3.33,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 1.0
+   },
+   "name": "realtime breakdown present",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat.quota_questions": 1,
+     "desktop_chat_realtime": {
+      "call_count": 4,
+      "quota_questions": 1
+     }
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 3.33,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 1.0
+   },
+   "name": "legacy chat with backend counter",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "backend_chat": {
+      "quota_questions": 1
+     },
+     "chat.x.call_count": 5
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 20.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 6.0
+   },
+   "name": "string and float counters",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "backend_chat.quota_questions": 2.9,
+     "desktop_chat": {
+      "cost_usd": "0.5",
+      "quota_questions": "4"
+     }
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 3.33,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 1.0
+   },
+   "name": "bool counter",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat.quota_questions": true
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": {
+    "allowed": false,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 100.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 30.0
+   },
+   "name": "at the free cap",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat": {
+      "quota_questions": 30
+     }
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": {
+    "allowed": false,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 100.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 45.0
+   },
+   "name": "over the free cap",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat": {
+      "quota_questions": 45
+     }
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": true,
+    "limit": 200.0,
+    "percent": 3.5,
+    "plan": "Neo",
+    "plan_type": "unlimited",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 7.0
+   },
+   "name": "neo",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat": {
+      "quota_questions": 7
+     }
+    }
+   },
+   "user": {
+    "subscription": {
+     "current_period_end": 1799936540,
+     "plan": "unlimited",
+     "status": "active"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": true,
+    "limit": 400.0,
+    "percent": 3.09,
+    "plan": "Architect",
+    "plan_type": "architect",
+    "reset_at": 1798761600,
+    "unit": "cost_usd",
+    "used": 12.3457
+   },
+   "name": "architect cost",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat": {
+      "cost_usd": 12.34567
+     },
+     "desktop_chat_x.cost_usd": 4e-05
+    }
+   },
+   "user": {
+    "subscription": {
+     "current_period_end": 1799936540,
+     "plan": "architect",
+     "status": "active"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": true,
+    "limit": 400.0,
+    "percent": 0.0,
+    "plan": "Architect",
+    "plan_type": "architect",
+    "reset_at": 1798761600,
+    "unit": "cost_usd",
+    "used": 0.0
+   },
+   "name": "pro alias",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "current_period_end": 1799936540,
+     "plan": "pro",
+     "status": "active"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": true,
+    "limit": 500.0,
+    "percent": 99.8,
+    "plan": "Pro",
+    "plan_type": "operator",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 499.0
+   },
+   "name": "operator",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat": {
+      "quota_questions": 499
+     }
+    }
+   },
+   "user": {
+    "subscription": {
+     "current_period_end": 1799936540,
+     "plan": "operator",
+     "status": "active"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 200.0,
+    "percent": 0.0,
+    "plan": "Plus",
+    "plan_type": "plus",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "plus",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "current_period_end": 1799936540,
+     "plan": "plus",
+     "status": "active"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 1000.0,
+    "percent": 0.1,
+    "plan": "Omi Pro",
+    "plan_type": "unlimited_v2",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 1.0
+   },
+   "name": "omi pro",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat": {
+      "quota_questions": 1
+     }
+    }
+   },
+   "user": {
+    "subscription": {
+     "current_period_end": 1799936540,
+     "plan": "unlimited_v2",
+     "status": "active"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "paid expired",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "current_period_end": 1794752540,
+     "plan": "operator",
+     "status": "active"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": true,
+    "limit": 500.0,
+    "percent": 0.0,
+    "plan": "Pro",
+    "plan_type": "operator",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "paid inactive in period",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "current_period_end": 1799936540,
+     "plan": "operator",
+     "status": "inactive"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "paid without end",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "plan": "operator",
+     "status": "active"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "free alias",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "plan": "free"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "basic inactive",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "plan": "basic",
+     "status": "inactive"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 200.0,
+    "percent": 0.0,
+    "plan": "Plus",
+    "plan_type": "plus",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "promo on basic",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription_promo": {
+     "expires_at": 1799936540,
+     "granted_at": 1794752540,
+     "plan": "plus"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": true,
+    "limit": 500.0,
+    "percent": 0.0,
+    "plan": "Pro",
+    "plan_type": "operator",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "promo datetime",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription_promo": {
+     "expires_at": {
+      "$time": "2026-12-18T14:22:20Z"
+     },
+     "plan": "operator"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "promo expired",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription_promo": {
+     "expires_at": 1794752540,
+     "plan": "plus"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": true,
+    "limit": 400.0,
+    "percent": 0.0,
+    "plan": "Architect",
+    "plan_type": "architect",
+    "reset_at": 1798761600,
+    "unit": "cost_usd",
+    "used": 0.0
+   },
+   "name": "promo under live paid",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "current_period_end": 1799936540,
+     "plan": "architect",
+     "status": "active"
+    },
+    "subscription_promo": {
+     "expires_at": 1799936540,
+     "plan": "plus"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": true,
+    "limit": 500.0,
+    "percent": 0.0,
+    "plan": "Pro",
+    "plan_type": "operator",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "promo after lapse",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "current_period_end": 1794752540,
+     "plan": "architect",
+     "status": "active"
+    },
+    "subscription_promo": {
+     "expires_at": 1799936540,
+     "plan": "operator"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "promo not active",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription_promo": {
+     "expires_at": 1799936540,
+     "plan": "plus",
+     "status": "revoked"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "promo future grant",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription_promo": {
+     "expires_at": 1799936540,
+     "granted_at": 1799936480,
+     "plan": "plus"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "promo bad grant",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription_promo": {
+     "expires_at": 1799936540,
+     "granted_at": "x",
+     "plan": "plus"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 0.0,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "promo basic plan",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription_promo": {
+     "expires_at": 1799936540,
+     "plan": "basic"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": true,
+    "limit": 500.0,
+    "percent": 0.0,
+    "plan": "Pro",
+    "plan_type": "operator",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "renewal cancels",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "stripe_renewal_state": {
+     "cancel_at_period_end": true,
+     "subscription_id": "sub_1"
+    },
+    "subscription": {
+     "current_period_end": 1799936540,
+     "plan": "operator",
+     "status": "active",
+     "stripe_subscription_id": "sub_1"
+    }
+   }
+  },
+  {
+   "body": null,
+   "name": "malformed: subscription not a map",
+   "python_reads": 2,
+   "status": 500,
+   "usage": {},
+   "user": {
+    "subscription": "basic"
+   }
+  },
+  {
+   "body": null,
+   "name": "malformed: canceled status",
+   "python_reads": 2,
+   "status": 500,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "plan": "operator",
+     "status": "canceled"
+    }
+   }
+  },
+  {
+   "body": null,
+   "name": "malformed: unknown plan",
+   "python_reads": 2,
+   "status": 500,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "plan": "gold"
+    }
+   }
+  },
+  {
+   "body": null,
+   "name": "malformed: renewal without flag",
+   "python_reads": 2,
+   "status": 500,
+   "usage": {},
+   "user": {
+    "stripe_renewal_state": {
+     "subscription_id": "sub_1"
+    },
+    "subscription": {
+     "current_period_end": 1799936540,
+     "plan": "operator",
+     "status": "active",
+     "stripe_subscription_id": "sub_1"
+    }
+   }
+  },
+  {
+   "body": null,
+   "name": "malformed: text counter",
+   "python_reads": 3,
+   "status": 500,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat": {
+      "quota_questions": "many"
+     }
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": null,
+   "name": "malformed: float text counter",
+   "python_reads": 3,
+   "status": 500,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat": {
+      "quota_questions": "4.0"
+     }
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": null,
+   "name": "malformed: plan_usage count",
+   "python_reads": 3,
+   "status": 500,
+   "usage": {
+    "2026-12-01": {
+     "plan_usage": {
+      "basic": {
+       "desktop_chat": {
+        "input_tokens": "x"
+       }
+      }
+     }
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": null,
+   "name": "malformed: metadata count",
+   "python_reads": 3,
+   "status": 500,
+   "usage": {
+    "2026-12-01": {
+     "plan_usage": {
+      "basic": {
+       "_metadata": {
+        "cost_exclusions": {
+         "x": [
+          1
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 3.33,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 1.0
+   },
+   "name": "ignored: non-numeric root value",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat": {
+      "quota_questions": 1
+     },
+     "desktop_chat.quota_questions": "many"
+    }
+   },
+   "user": {}
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": false,
+    "limit": 30.0,
+    "percent": 6.67,
+    "plan": "Free",
+    "plan_type": "basic",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 2.0
+   },
+   "name": "ignored: plan_usage not a map",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {
+    "2026-12-01": {
+     "desktop_chat": {
+      "quota_questions": 2
+     },
+     "plan_usage": [
+      "x"
+     ]
+    }
+   },
+   "user": {}
+  }
+ ],
+ "now": "2026-12-15T14:22:20.171211Z"
+}

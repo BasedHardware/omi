@@ -3,10 +3,13 @@ package docstore_test
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 func TestTxScanChildrenPagesWithinTheOwnerAndProjectsFields(t *testing.T) {
@@ -66,7 +69,7 @@ func TestTxScanChildrenRefusesInvalidScopesAndBounds(t *testing.T) {
 	owner := ref(t, "users", "owner")
 	scan := docstore.GroupScan{Collection: "notes", Fields: []string{"rank"}, Limit: 1}
 	tooLarge, noLimit, noFields, rootName, foreignCursor := scan, scan, scan, scan, scan
-	tooLarge.Limit = 501
+	tooLarge.Limit = 502
 	noLimit.Limit = 0
 	noFields.Fields = nil
 	rootName.Collection = "users/owner/notes"
@@ -265,5 +268,48 @@ func TestAfterRowUsesOrderAndRequiresProjectedFields(t *testing.T) {
 	byID, err := (docstore.GroupScan{StartPath: "notes/a"}).AfterRow(row)
 	if err != nil || byID.StartPath != "" || byID.AfterPath != row.Path || len(byID.After) != 0 {
 		t.Fatalf("%+v %v", byID, err)
+	}
+}
+
+func TestTxExistingChildrenSparsePage(t *testing.T) {
+	var reads atomic.Int64
+	b := docstoretest.OpenAccounted(t, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
+		Write:   func(_, _, _ string) {},
+	})
+	ctx := t.Context()
+	parent := ref(t, "users", "owner")
+	var refs []docstore.Ref
+	for i := range 61 {
+		refs = append(refs, ref(t, "users", "owner", "notes", strconv.Itoa(i)))
+	}
+	for _, id := range []string{"0", "60", "other"} {
+		if _, err := b.Raw.Doc("users/owner/notes/"+id).Set(ctx, map[string]any{"id": id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := b.Store.Fenced(ctx, &alive{tenant: "owner"}, "owner", func(tx *docstore.Tx) error {
+		found, err := tx.ExistingChildren(parent, "notes", refs)
+		if err != nil {
+			return err
+		}
+		if len(found) != 2 || found[refs[0]]["id"] != "0" || found[refs[60]]["id"] != "60" {
+			t.Error("sparse lookup returned the wrong documents")
+		}
+		foreign := ref(t, "users", "other", "notes", "0")
+		if _, err := tx.ExistingChildren(parent, "notes", []docstore.Ref{foreign}); !errors.Is(err, docstore.ErrPath) {
+			t.Errorf("foreign child under owner: %v", err)
+		}
+		if _, err := tx.ExistingChildren(ref(t, "users", "other"), "notes", []docstore.Ref{foreign}); !errors.Is(err, docstore.ErrOwnerMismatch) {
+			t.Errorf("foreign owner: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads.Load() != 4 {
+		t.Fatalf("got %d reads, want marker plus three queries including an empty batch", reads.Load())
 	}
 }

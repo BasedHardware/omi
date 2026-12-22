@@ -11,13 +11,7 @@ import (
 )
 
 const (
-	// LoggingURL is the production entries:list endpoint; tests inject a local transport.
-	LoggingURL = "https://logging.googleapis.com/v2/entries:list"
-	// LoggingReadScope is the scope for the dedicated logging-viewer token.
-	LoggingReadScope = "https://www.googleapis.com/auth/logging.read"
-	// LoggingViewer is Python's dedicated read identity.
-	LoggingViewer = "omi-errclass-sentinel@based-hardware.iam.gserviceaccount.com"
-	loggingScope  = `((resource.type="cloud_run_revision" AND (resource.labels.service_name="backend"` +
+	loggingScope = `((resource.type="cloud_run_revision" AND (resource.labels.service_name="backend"` +
 		` OR resource.labels.service_name="backend-sync" OR resource.labels.service_name="backend-integration"` +
 		` OR resource.labels.service_name="backend-sync-backfill" OR resource.labels.service_name="backend-listen"))` +
 		` OR (resource.type="k8s_container" AND resource.labels.cluster_name="prod-omi-gke" AND` +
@@ -79,7 +73,7 @@ func loggingTime(at time.Time) string {
 
 // Read returns the bounded pass, including entries examined before a failed page.
 func (r *LoggingReader) Read(ctx context.Context, g queue.Guarded, q Query) (LogRead, error) {
-	if q.Pass != MainPass && q.Pass != WarningPass || q.Pages < 1 || q.Pages > rules.MaxEntries/rules.MaxPage ||
+	if q.Pass != MainPass && q.Pass != WarningPass || q.Pages < 1 || q.Pages > rules.MaxPages ||
 		q.Examine < 1 || q.Examine > rules.MaxEntries || q.Limit < 1 || q.Limit > rules.MaxPage {
 		return LogRead{Stop: StopRead}, nil
 	}

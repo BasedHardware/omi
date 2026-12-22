@@ -11,9 +11,7 @@ UserSubscriptionResponse subscription({ProcessingBacklog? backlog}) => UserSubsc
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 3600,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       processingBacklog: backlog,
     );
 
@@ -141,13 +139,14 @@ void main() {
         subscriptionRequest: () => response.future,
         processBacklogRequest: ({required idempotencyKey}) async => const ProcessingBacklog(state: 'processing'));
     addTearDown(usage.dispose);
-    final waiting = subscription(backlog: const ProcessingBacklog(state: 'waiting_choice'));
+    final waiting = subscription(backlog: const ProcessingBacklog(state: 'waiting_choice')).withTrialEligible(true);
     usage.debugSetSubscription(waiting);
     final refresh = usage.fetchSubscription();
     expect(await usage.processBacklog(), true);
     response.complete(waiting);
     await refresh;
     expect(usage.subscription!.processingBacklog!.state, 'processing');
+    expect(usage.subscription!.trialEligible, isTrue);
   });
 
   test('failed processing keeps choice and allows retry', () async {

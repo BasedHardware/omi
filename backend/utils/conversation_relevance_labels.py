@@ -30,6 +30,7 @@ DECISION_TRIGGERS = TERMINAL_PATHS | frozenset(
         'server_recovery',
         'silent_backfill',
         'historical_open',
+        'held_backlog_summary',
         'backfill',
         'screen_evidence',
     }

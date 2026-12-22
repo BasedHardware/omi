@@ -226,8 +226,10 @@ type Switches struct {
 	FlexFirstTimeoutMs int
 	// BackgroundFlexRetry is the scoped background Flex switch (default on).
 	BackgroundFlexRetry bool
-	// BackgroundOutlineFlex admits the outline and summary lanes to background Flex.
+	// BackgroundOutlineFlex admits the outline lane to background Flex.
 	BackgroundOutlineFlex bool
+	// BackgroundSummaryFlex admits the summary lane to background Flex.
+	BackgroundSummaryFlex bool
 	// PTPin is the operator's reservation-model pin; empty means none.
 	PTPin string
 	// PTOverrides forces a reservation's state; a model absent here follows observation.

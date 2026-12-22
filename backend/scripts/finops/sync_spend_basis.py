@@ -2,7 +2,8 @@
 """Project the KB margin-basis.json into the job's checked-in rules, deterministically.
 
 Basis 2026-11-28.1 (SCA-5490, David's rulings 2026-11-28 (a)-(i)):
-  in_margin_basis  the line is variable cost (the variable-margin numerator); implies in_all_in
+  in_margin_basis  the line is variable cost (the variable-margin diagnostic's numerator); implies in_all_in.
+                   Margin 50 is the trial-adjusted gross margin on Real Prod COGS, profit basis 2026-12-18.1
   in_all_in        the line is all-in cost
   neither          a memo line (basis_class memo): cost outside both margins, shown for
                    transparency; or a cross-check (basis_class crosscheck), never a cost
@@ -13,6 +14,8 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+
+from mercury_costs import saas_groups
 
 HERE = pathlib.Path(__file__).resolve().parent
 VERSION = '2026-11-28.1'
@@ -36,11 +39,13 @@ TAXONOMY = {
     'stripe_fees_subscription': (True, True, 'stripe_fees'),
     'stripe_fees_other': (False, False, None),
     'pinecone': (True, True, 'pinecone'),
-    'saas_product_runtime': (False, False, None),  # David 2026-12-06 Option A (monthly P&L memo)
+    # David 2026-12-16: Redis and PostHog are real prod COGS (in_all_in, not variable).
+    # The margin view also ORs these line names so days still stored as Option A memos count once.
+    'saas_product_runtime': (True, False, None),
     'saas_engineering_tooling': (False, False, None),  # David 2026-12-06 Split A cleanup / Option A (memo)
     'saas_coding_plans': (False, False, None),
     'saas_unknown': (False, False, None),  # David 2026-12-06 Split A cleanup / Option A (memo)
-    'saas_posthog': (False, False, None),  # David 2026-12-06 Option A (monthly P&L memo)
+    'saas_posthog': (True, False, None),
     'saas_company_overhead': (False, False, None),  # ruling 18 class memo
     'saas_one_time': (False, False, None),  # ruling 18: one-time software is a memo
     'infra_non_gcp': (True, False, 'Infra non-GCP (Cloudflare, Hetzner)'),
@@ -60,12 +65,7 @@ def project(basis: dict) -> dict:
         raise ValueError('spend taxonomy requires measured subscription Stripe fees')
     if not any(rule['id'] == 'vertex_pt_fee' for rule in basis['exclusions']):
         raise ValueError('spend taxonomy requires the Vertex PT fee memo rule')
-    shares = basis['adjustments']['saas_classes']['shares']
-    if (
-        abs(sum(shares[k] for k in ('product_runtime', 'engineering_tooling', 'unknown', 'company_overhead')) - 1)
-        > 1e-6
-    ):
-        raise ValueError('SaaS class shares must sum to 1')
+    saas_groups(basis['adjustments']['saas_classes'])
     if set(basis['adjustments']['prepaid_run_rate']['vendors'].values()) - set(TAXONOMY):
         raise ValueError('prepaid run-rate line missing from the taxonomy')
     classes = {**basis['split']['line_classes'], **basis['split']['stripe_and_pinecone']}

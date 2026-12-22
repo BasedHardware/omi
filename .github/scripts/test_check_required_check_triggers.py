@@ -12,9 +12,11 @@ from check_required_check_triggers import REQUIRED_CONTEXTS, WORKFLOWS, check_wo
 EMULATOR_WORKFLOW = "backend-emulator-proofs.yml"
 REQUIRED_WORKFLOWS = (
     EMULATOR_WORKFLOW,
+    "backend-go-checks.yml",
     "backend-unit-tests.yml",
     "mobile-app-checks.yml",
     "mobile-pr-checks.yml",
+    "release-eligibility.yml",
     "ui-author-approval.yml",
 )
 

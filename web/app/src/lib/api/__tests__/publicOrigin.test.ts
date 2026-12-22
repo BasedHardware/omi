@@ -10,9 +10,17 @@ import { getApprovedApps, getAppsV2, publicApiBaseUrl } from '@/lib/api/public';
 function stubFetch() {
   const fetchMock = vi.fn(
     async (_input: RequestInfo | URL) =>
-      new Response(JSON.stringify({ plugins: [], stats: [], groups: [] }), {
-        headers: { 'content-type': 'application/json' },
-      }),
+      new Response(
+        JSON.stringify({
+          plugins: [],
+          stats: [],
+          groups: [],
+          meta: { limit: 100, offset: 0 },
+        }),
+        {
+          headers: { 'content-type': 'application/json' },
+        },
+      ),
   );
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;

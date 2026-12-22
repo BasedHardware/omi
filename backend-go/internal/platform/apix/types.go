@@ -11,14 +11,15 @@ package apix
 
 import (
 	"context"
+	"io"
 	"slices"
-	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/internal/callseal"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
 // Call is the capability of one authenticated request. Only this package mints one, after
-// authentication and admission, and CallForTest mints one for tests. It must not be stored
+// authentication and admission, and NewCallForTest mints one for tests. It must not be stored
 // in a struct or captured by a goroutine: it is valid only until the handler returns.
 //
 // It satisfies docstore.Live, so a handler's adapter passes it to Store.Fenced and
@@ -104,22 +105,42 @@ func Typed[Req, Resp any](
 
 // Input is the read-only view of a request. It carries no net/http type.
 type Input struct {
+	// CanForwardDetail is set only on a gated, effect-free, bare detail GET.
+	CanForwardDetail bool
 	// Path returns a path value by its name in the pattern.
 	Path func(name string) string
 	// Query returns every value of a query parameter.
 	Query func(name string) []string
+	// QueryNames enumerates decoded parameter names, including empty values.
+	QueryNames func() ([]string, error)
 	// Header returns a request header. A handler sees only the headers its Policy.Headers
 	// lists. Authenticators and fences see all of them.
 	Header func(name string) string
+	// HeaderNames lists request headers for authenticators and fences only. Nil for handlers.
+	HeaderNames func() []string
 	// HeaderValues returns all values of an allowed request header, in receipt order.
 	HeaderValues func(name string) []string
 	// Body contains the original request bytes, bounded by Policy.MaxBodyBytes. It is nil
 	// for an Authenticator, a fence or a BodyNone route.
 	Body []byte
+	// Upload is borrowed for the call only. Length is -1 for chunked transfers.
+	Upload io.Reader
+	Length int64
+	// Method, URLPath, RemoteAddr and ClientIP describe the request for authenticators and
+	// fences only, so an authenticator can attribute what it accepts. URLPath never carries
+	// the query string. RemoteAddr is the socket peer; ClientIP is the address the rate
+	// limiter keys by, which trusts X-Forwarded-For only up to the configured proxy hops.
+	// All four are empty for handlers.
+	Method     string
+	URLPath    string
+	RemoteAddr string
+	ClientIP   string
 }
 
 // Output is a handler's response.
 type Output struct {
+	// ForwardUpload is valid only before the first custody effect.
+	ForwardUpload bool
 	// Status is the HTTP status; zero means 200.
 	Status int
 	// Body is marshalled with encoding/json; nil means no body.
@@ -128,7 +149,7 @@ type Output struct {
 	// Set Content-Type in Header. A non-nil Raw takes precedence over Body and streams.
 	Raw []byte
 	// Reason labels a served response with a reason declared by the unit.
-	// Empty uses the shell default. Admin impersonation keeps its shell reason.
+	// Empty and ReasonOK use the shell default. Admin impersonation keeps its shell reason.
 	Reason Reason
 	// Header is added to the response.
 	Header map[string]string
@@ -166,21 +187,12 @@ func (u Unit) Series() int {
 	return rules.Series(len(u.Routes), len(u.Reasons), len(ShellReasons()))
 }
 
-// TestCall describes the Call that CallForTest mints.
-type TestCall struct {
-	Principal   Principal
-	AudienceUID string
-	// IdempotencyKey is the client's Idempotency-Key header; empty means none was sent.
-	IdempotencyKey string
-	// Unit, Method and Pattern name the route the call pretends to serve.
-	Unit, Method, Pattern string
-}
-
-// CallForTest returns a live Call for an adapter's or a family's own tests, valid until the
-// test ends. Production code gets a Call only from the shell.
-func CallForTest(tb testing.TB, spec TestCall) Call {
-	tb.Helper()
-	c := newCall(tb.Context(), nil, spec.Principal, routeIdentity{
+// NewCallForTest is the internal bridge for apixtest.NewCall.
+func NewCallForTest(ctx context.Context, token callseal.Token, spec callseal.Spec[Principal]) Call {
+	if !token.Valid() {
+		return nil
+	}
+	c := newCall(ctx, nil, spec.Principal, routeIdentity{
 		unit: spec.Unit, method: spec.Method, pattern: spec.Pattern,
 	}, spec.IdempotencyKey, "test-request")
 	c.audienceUID = func() string { return spec.AudienceUID }

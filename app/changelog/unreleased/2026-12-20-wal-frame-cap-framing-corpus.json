@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal: the WAL reader stops on a corrupt length above 65536 bytes (matching the backend), and the Fieldy frame split moved into a testable helper with no behavior change."
+}

@@ -38,6 +38,7 @@ from copy import deepcopy
 from typing import Any, Callable, Iterator, TypeVar
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from database import batch_pipeline_projection_outbox as outbox
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
 from database.batch_pipeline_projection_followup_backfill import (
@@ -60,6 +61,7 @@ from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
 # Shared queue predicates above already load Firestore types, but create no client.
@@ -162,7 +164,10 @@ class PostgresTransaction:
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
         self.store.require_table(table)
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
@@ -237,14 +242,17 @@ class PostgresTransaction:
             if table not in {'jobs', 'results'}:
                 continue
             job = value if table == 'jobs' else self.get('jobs', key)
-            identity = (job['owner_id'], job.get('conversation_id'), job.get('privacy_generation'))
+            identity = (
+                job['owner_id'],
+                job.get('conversation_id'),
+                job.get('capture_source_conversation_id'),
+                job.get('privacy_generation'),
+            )
             if identity in guarded:
                 continue
             guarded.add(identity)
             generation = self.check_privacy(
-                job['owner_id'],
-                (job['conversation_id'],) if job.get('conversation_id') else (),
-                job.get('privacy_generation'),
+                job['owner_id'], job_privacy_conversation_ids(job), job.get('privacy_generation')
             )
             if table == 'jobs' and value.get('privacy_generation') is None:
                 value['privacy_generation'] = generation
@@ -432,17 +440,20 @@ class PostgresStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
         """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count.
 
         ``cap`` counts at most that many rows, as the Firestore limited aggregation does (LIMIT NULL is none).
+        ``since`` counts only rows that came due after it.
         """
         with self._read_conn() as conn:
             row = conn.execute(
                 "SELECT count(*) FROM (SELECT 1 FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
-                "AND merge_pending AND available_at <= %s "
+                "AND merge_pending AND available_at <= %s AND available_at > COALESCE(%s::float8, '-infinity') "
                 "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed') LIMIT %s) AS capped",
-                (self.namespace, priority, now, ready_count_cap(cap)),
+                (self.namespace, priority, now, since, ready_count_cap(cap)),
             ).fetchone()
         return int(row[0])
 
@@ -630,11 +641,7 @@ class PostgresStore:
             if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
                 return False
             try:
-                tx.check_privacy(
-                    job['owner_id'],
-                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                    job.get('privacy_generation'),
-                )
+                tx.check_privacy(job['owner_id'], job_privacy_conversation_ids(job), job.get('privacy_generation'))
             except BatchPrivacyBlocked:
                 # A shallow field update, not a put: flush must not re-run the (failing) fence.
                 revoked = {
@@ -652,6 +659,28 @@ class PostgresStore:
 
         return self.run(revoke)
 
+    def retire_deleted_head(self, segment_id: str, now: float) -> str | None:
+        """Same preconditions, fence recheck and terminal write as Firestore's dead-head retirement."""
+        from database.batch_pipeline_recovery import deleted_head_update, retirable_head_reason
+        from utils.batch_pipeline.queue_transaction import unlink_ready_in_transaction
+
+        def retire(tx: PostgresTransaction) -> str | None:
+            job = tx.get('jobs', segment_id)
+            if job.get('state') != 'ready' or job.get('token'):
+                return None
+            if tx.get('queues', f"{job['priority']}_{job['owner_key']}").get('head') != segment_id:
+                return None
+            # The privacy authority is still Firestore (check_privacy_for).
+            reason = retirable_head_reason(self.customer_client, self.customer_client.transaction(), job)
+            if reason is None:
+                return None
+            unlink_ready_in_transaction(tx, job)
+            # A shallow field update, not a put: flush must not re-run the (failing) fence.
+            tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **deleted_head_update(now, reason)})
+            return reason.value
+
+        return self.run(retire)
+
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revoke a prepared/running recovery when privacy blocks; same fence recheck and revoke-only write as Firestore."""
         from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -662,7 +691,9 @@ class PostgresStore:
             if not job or not job.get('recovery'):
                 return False
             binding = normalized_binding(job['projection_binding'])
-            ids = [value for value in (job.get('conversation_id'), binding.target_conversation_id) if value]
+            ids = list(job_privacy_conversation_ids(job))
+            if binding.target_conversation_id:
+                ids.append(binding.target_conversation_id)
             ids.extend(job.get('conversation_ids') or [])
             try:
                 tx.check_privacy(
@@ -687,11 +718,7 @@ class PostgresStore:
             if not job or job.get('state') != 'record_pending' or job.get('available_at', 0) > now:
                 return False
             try:
-                tx.check_privacy(
-                    job['owner_id'],
-                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                    job.get('privacy_generation'),
-                )
+                tx.check_privacy(job['owner_id'], job_privacy_conversation_ids(job), job.get('privacy_generation'))
             except BatchPrivacyBlocked:
                 # A shallow field update, not a put: flush must not re-run the (failing) fence.
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **privacy_defer_update(until)})
@@ -709,11 +736,7 @@ class PostgresStore:
             if not job or not overflow_defer_due(job, now):
                 return False
             try:
-                tx.check_privacy(
-                    job['owner_id'],
-                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                    job.get('privacy_generation'),
-                )
+                tx.check_privacy(job['owner_id'], job_privacy_conversation_ids(job), job.get('privacy_generation'))
             except BatchPrivacyBlocked:
                 # A shallow field update, not a put: flush must not re-run the (failing) fence.
                 tx.store.write_doc(tx.conn, 'jobs', segment_id, {**job, **overflow_privacy_defer_update(until)})

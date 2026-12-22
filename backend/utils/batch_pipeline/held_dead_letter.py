@@ -22,7 +22,7 @@ from database.batch_pipeline_quarantine_recovery import (
 )
 from database.batch_pipeline_projection import ProjectionStore
 from database.batch_pipeline_projection_release import ProjectionReleaseStore, expired_page_ids
-from utils.batch_pipeline.input_retention import held_input_leg, invalid_staged_clock
+from utils.batch_pipeline.input_retention import age_deleted, held_input_leg, invalid_staged_clock
 from utils.batch_pipeline.parked_sweep import ParkedSweep
 
 PAGE_SIZE = 32
@@ -81,6 +81,8 @@ class HeldDeadLetter:
         for sid, job in urgent:
             try:
                 self._observe_clock(job)
+                if not age_deleted(job):
+                    continue  # Kept input: no age ends its hold, so spend no transaction on it.
                 if self.recovery.expire_held(sid, now) == 'expired':
                     counts['expired'] += 1
                     self._record('expired')

@@ -1,0 +1,103 @@
+# Prod release prod-omi-apid in prod-omi-backend (README.md, Prod wiring). Installed only by
+# gcp_backend.yml mode=apid-install, which supplies image.digest and pins canary.weight=0 and
+# trafficEnabled=false: the release publishes the standalone NEG's endpoints and no traffic.
+# SCA-9167: five available pods give a 625m CPU budget at 50% of requests.
+replicaCount: 6
+envStage: prod
+# The prod backend's RATE_LIMIT_BOOST (Cloud Run backend revision backend-p715f3b8-04994, read at
+# ro-prod 2026-12-15T04:40Z). apid serves Python's effective limits only when this matches it.
+rateLimitBoost: 100
+trafficEnabled: false
+trafficDistribution: PreferClose
+# SCA-5987: keep out of us-central1-f, which has no pusher, workerd or batch nodes (every hop
+# from it crosses zones). Rollback: delete this block.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: topology.kubernetes.io/zone
+              operator: NotIn
+              values: [us-central1-f]
+# The wave gate and the deletion-gate counters (omi_apid_*) need apid's /metrics in Managed
+# Prometheus: one 15 s scrape target per pod.
+podMonitoring:
+  enabled: true
+image:
+  repository: gcr.io/based-hardware/apid
+  tag: ""
+  # Supplied at install time: --set-string image.digest=sha256:...
+  digest: ""
+# The Go binary: small requests so pods schedule on busy nodes, room to burst.
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+# The backend's existing Redis, wired as the other prod-omi-backend pods wire it.
+redisHostConfigMap:
+  name: prod-omi-backend-config
+  key: REDIS_DB_HOST
+redisPasswordSecret:
+  name: prod-omi-backend-secrets
+  key: REDIS_DB_PASSWORD
+redisPort: "13151"
+canary:
+  enabled: true
+  weight: 0
+  method: GET
+  path: /v2/desktop/update-policy
+  negName: prod-apid-neg
+  serviceAccountName: prod-omi-apid
+  firestoreProject: based-hardware
+  firestoreDatabase: omi-uc1
+  flagsFirestoreProject: based-hardware
+  flagsFirestoreDatabase: omi-flags
+  # Load through developer-cards ahead of routing (wave_plan.py values --wave developer-cards).
+  # Loading a unit routes nothing. Only wave_plan.py plan moves URL-map
+  # traffic (0 -> 10 -> 100, instant rollback 100 -> 0). Every secret is an existing
+  # prod-omi-backend-secrets key; the literals match the incumbent Cloud Run services.
+  allowlist: [desktop, updates, edge, entitlements, goals, insights, staged-tasks, users, action-items,
+              user-content, telemetry, review, chat-sessions, conversations,
+              synchttp-receipts-wait, synchttp-status-poll, user-migration, folders, memories, synchttp-upload, mcp-hosted,
+              synchttp-held-manifest, developer-cards]
+  secretEnv:
+    - {name: GITHUB_TOKEN, secret: prod-omi-backend-secrets, key: GITHUB_TOKEN}
+    - {name: ADMIN_KEY, secret: prod-omi-backend-secrets, key: ADMIN_KEY}
+    - {name: GOOGLE_MAPS_API_KEY, secret: prod-omi-backend-secrets, key: GOOGLE_MAPS_API_KEY}
+    - {name: ENCRYPTION_SECRET, secret: prod-omi-backend-secrets, key: ENCRYPTION_SECRET}
+    - {name: MEMORY_V3_CURSOR_SECRET, secret: prod-omi-backend-secrets, key: MEMORY_V3_CURSOR_SECRET}
+    - {name: GO_BATCH_SESSION_UID_ALLOWLIST, secret: prod-omi-backend-secrets, key: GO_BATCH_SESSION_UID_ALLOWLIST}
+  env:
+    - {name: APID_MCP_FALLBACK_ORIGIN, value: "https://backend-integration-hhibjajaja-uc.a.run.app"}
+    - {name: ADMIN_KEY_AUTH_ENABLED, value: "true"}
+    - {name: MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, value: "1683"}
+    - {name: REVIEW_SURFACE_MODE, value: "on"}
+    - {name: APID_DATABASE_URL, value: "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"}
+    - {name: APID_DATABASE_IAM_AUTH, value: "true"}
+    - {name: FIRESTORE_READ_LEVERS, value: "{\"conversation_list_cursor\":100,\"conversation_list_bookmark\":100,\"deletion_marker_cache\":100}"}
+    - {name: FSR_DELETION_NEGATIVE_TTL_SECONDS, value: "30"}
+    - {name: HTTP_GET_TIMEOUT, value: "30"}
+    - {name: HOME_SETTLED_EMPTY_WIRE_ENABLED, value: "true"}
+    - {name: OMI_INDEXED_LIST_READS_ENABLED, value: "true"}
+    - {name: HOME_TRANSCRIPTION_PRESENTATION_GATE, value: "true"}
+    - {name: HOME_TRANSCRIPTION_DEADLINE_SECONDS, value: "7200"}
+    - {name: HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED, value: "true"}
+    - {name: HOME_TRANSCRIPTION_MAX_AGE_SECONDS, value: "86400"}
+    - {name: HOME_PROCESSING_MAX_AGE_SECONDS, value: "21600"}
+    - {name: ENRICHMENT_MAX_AGE_HOURS, value: "72"}
+    - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: "true"}
+    - {name: CONVERSATIONS_V3, value: "on"}
+    - {name: CONVERSATIONS_V3_STAGE, value: "all"}
+    - {name: OMI_HOME_VISIBILITY_INDEX_STAGE, value: "beta"}
+    - {name: OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT, value: "2026-12-02T05:15:00Z"}
+    - {name: GO_BATCH_SESSION_BUCKET, value: "based-hardware-batch-pipeline-staging"}
+    - {name: GO_BATCH_SESSION_NAMESPACE, value: "batch_pipeline_prod"}
+    - {name: FAIR_USE_ENABLED, value: "true"}
+    - {name: BATCH_PIPELINE_ENABLED, value: "true"}
+    - {name: BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED, value: "true"}
+    - {name: SYNC_BACKFILL_ENABLED, value: "true"}
+    - {name: SYNC_LEDGER_FENCE_MODE, value: "legacy"}
+    - {name: UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED, value: "true"}

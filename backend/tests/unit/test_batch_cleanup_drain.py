@@ -14,6 +14,7 @@ from utils.batch_pipeline.leader import ARTIFACT_CLEANUP, LeaderLease
 
 NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
 OWNER = 'synthetic'
+DEFAULT_READ_LEGAL_HOLDS = retention._read_legal_holds  # before any test stubs it
 
 
 class Table:
@@ -26,6 +27,8 @@ class Table:
         self.late_owners = []  # owner ids on the late privacy sweep queue
         self.kept = {}  # receipts rewritten into 45-day receipts
         self.waited = {}  # rows re-dated until an owner read can decide
+        self.legal_holds = []  # legal_holds documents: {'uid': ..., 'active': ...}
+        self.legal_held = {}  # rows re-dated because their owner is under a legal hold
         for n in range(count):
             self.add(f'row-{n:05}', start + n * step)
 
@@ -74,6 +77,11 @@ class Reference:
         self.table.live.pop(self.key, None)
 
     def update(self, changes, option=None, timeout=None):
+        if changes.get('cleanup_hold') == 'legal_hold':
+            assert option is not None, 'a re-date is conditional on the row as read'
+            self.table.legal_held[self.key] = changes
+            self.table.live.pop(self.key, None)  # out of the due scan until the recheck
+            return
         if set(changes) == {'cleanup_after'}:  # a row waiting for a later owner read, re-dated
             assert option is not None, 'a re-date is conditional on the row as read'
             row = self.table.live[self.key]
@@ -146,6 +154,7 @@ def table(monkeypatch):
     table = Table()
     monkeypatch.setattr(retention.queries, 'due_artifacts', table.due)
     monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda _client, _limit: list(table.late_owners))
+    monkeypatch.setattr(retention, '_read_legal_holds', lambda _limit: [dict(hold) for hold in table.legal_holds])
     yield table
     retention.CLEANUP.reset()
 
@@ -200,6 +209,7 @@ def test_a_pass_reads_several_pages_and_never_steps_back_over_rows_it_deleted(mo
     table = Table(1200)
     monkeypatch.setattr(retention.queries, 'due_artifacts', table.due)
     monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda *a: [])
+    monkeypatch.setattr(retention, '_read_legal_holds', lambda _limit: [])
     monkeypatch.setattr(retention, 'mirror_refresh', lambda *args: None)
     retention.CLEANUP.reset()
     store = Store(table)
@@ -684,3 +694,105 @@ def test_the_pace_is_charged_for_every_row_started_not_the_resume_prefix(table, 
     )
     assert (resume, started) == (1, 4)  # the bound stays before s1; four rows' cleanup started
     assert set(table.live) == {'s0', 's1'}
+
+
+def test_a_legally_held_owner_keeps_its_rows_and_objects_and_counts_held(table):
+    """SCA-8001: GCS answered Forbidden for a held account's objects (temporary hold), counted as failed deletes,
+    and objects staged after the placement had no GCS hold. Cleanup now reads the holds and sends no delete."""
+    held = 'held-owner'
+    table.add('h1', NOW - timedelta(hours=3), owner_id=held, owner_key=retention.privacy_owner_key(held))
+    table.add(
+        'h2',
+        NOW - timedelta(hours=2),
+        owner_id=held,
+        owner_key=retention.privacy_owner_key(held),
+        erasure_requested=True,
+    )
+    table.add('free', NOW - timedelta(hours=1))
+    table.legal_holds = [{'uid': held, 'active': True}, {'uid': OWNER, 'active': False}]  # a released hold is no hold
+    erased = []
+
+    def delete(owner, uri):
+        erased.append(owner)
+        return True
+
+    before = {name: retention.CLEANUP_ROWS.labels(outcome=name)._value.get() for name in ('held', 'deleted')}
+    failed = retention.CLEANUP_OBJECTS.labels(outcome='failed')._value.get()
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=delete) == 1
+    assert erased == [OWNER]  # no object delete is sent for the held owner
+    assert set(table.legal_held) == {'h1', 'h2'} and not table.live
+    for changes in table.legal_held.values():
+        assert changes['cleanup_after'] == NOW + retention.CLEANUP_LEGAL_HOLD_RECHECK
+        assert changes['expires_at'] is retention.firestore.DELETE_FIELD  # the receipt outlives its TTL
+    assert retention.CLEANUP_ROWS.labels(outcome='held')._value.get() - before['held'] == 2
+    assert retention.CLEANUP_ROWS.labels(outcome='deleted')._value.get() - before['deleted'] == 1
+    assert retention.CLEANUP_OBJECTS.labels(outcome='failed')._value.get() == failed
+
+
+@pytest.mark.parametrize('holds', ['unreadable', 'over_cap'])
+def test_a_pass_that_cannot_read_the_legal_holds_deletes_nothing(table, monkeypatch, holds):
+    table.add('due', NOW - timedelta(hours=2))
+    if holds == 'unreadable':
+
+        def read(_limit):
+            raise RuntimeError('holds unavailable')
+
+    else:
+
+        def read(limit):
+            return [{'uid': f'u{n}', 'active': True} for n in range(limit)]
+
+    monkeypatch.setattr(retention, '_read_legal_holds', read)
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table)) == 0
+    assert 'due' in table.live and table.events == []  # the page was read, nothing of it handed
+    assert retention.CLEANUP.after is None  # the bound stays before it
+
+
+def test_a_hold_placed_between_pages_stops_its_owners_deletes_from_the_next_page(table, monkeypatch):
+    """Panel F1: the holds are read after each page is read and before any of its deletes start, not cached."""
+    for n in range(1200):
+        table.add(f'row-{n:05}', NOW - timedelta(days=30) + n * timedelta(seconds=1))
+    reads = []
+
+    def read(_limit):
+        reads.append(1)
+        return [] if len(reads) == 1 else [{'uid': OWNER, 'active': True}]  # placed after the first page
+
+    monkeypatch.setattr(retention, '_read_legal_holds', read)
+    # 100 rows a second over the first 20 s window: a budget of 2,000 rows, pages of 500.
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), pace=100) == 500
+    assert len(reads) == 3  # one read per page with rows
+    assert len(table.legal_held) == 700 and not table.live
+    assert sum(1 for kind, _key in table.events if kind == 'object') == 500
+
+
+def test_a_failed_hold_read_mid_pass_hands_no_row_of_that_page(table, monkeypatch):
+    for n in range(700):
+        table.add(f'row-{n:05}', NOW - timedelta(days=30) + n * timedelta(seconds=1))
+    reads = []
+
+    def read(_limit):
+        reads.append(1)
+        if len(reads) > 1:
+            raise RuntimeError('holds unavailable')
+        return []
+
+    monkeypatch.setattr(retention, '_read_legal_holds', read)
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), pace=100) == 500
+    assert len(table.live) == 200  # the second page waits; the next pass reads it again
+    assert retention.CLEANUP.after[1] == 'row-00499'
+
+
+def test_a_caller_without_a_legal_hold_reader_deletes_nothing(table, monkeypatch):
+    """Only serving passes a reader (serving._read_legal_holds); any other caller fails closed."""
+    table.add('due', NOW - timedelta(hours=2))
+    monkeypatch.setattr(retention, '_read_legal_holds', DEFAULT_READ_LEGAL_HOLDS)
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table)) == 0
+    assert 'due' in table.live and table.events == []
+    held = []
+    reader = lambda limit: held.append(limit) or []
+    assert (
+        retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), read_legal_holds=reader)
+        == 1
+    )
+    assert held == [retention.CLEANUP_LEGAL_HOLDS_CAP + 1]

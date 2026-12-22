@@ -50,6 +50,9 @@ func TestDatabaseRejectsNonLocalAndAlternateEndpoints(t *testing.T) {
 func TestReplayResult(t *testing.T) {
 	t.Parallel()
 	p := &protocol{}
+	if p.result() == nil {
+		t.Fatal("shutdown before init reported success")
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/replay/v1/step", bytes.NewBufferString(`{"step":{"do":"checkpoint"}}`))

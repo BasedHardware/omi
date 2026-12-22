@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {"query": "alpha", "status": 200, "items": [{"id": "Alpha"}], "error": false, "visible": ["Alpha"]},
+    {"query": "offline", "status": 503, "items": [], "error": true, "visible": ["Alpha"]},
+    {"query": "missing", "status": 200, "items": [], "error": false, "visible": []}
+  ]
+}

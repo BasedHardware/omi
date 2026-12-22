@@ -46,9 +46,7 @@ UserSubscriptionResponse _free({int used = 0}) => UserSubscriptionResponse(
       transcriptionSecondsUsed: used,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       showSubscriptionUi: true,
     );
 

@@ -279,7 +279,11 @@ def _run_main_count(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> 
 
 
 def _run_speaker_browse(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    _stub(monkeypatch, users_db, 'get_person', lambda uid, person_id: {'id': person_id, 'name': 'Speaker'})
+    def get_person(_uid: str, person_id: str, *, budget: Any = None) -> dict[str, str]:
+        assert budget is not None
+        return {'id': person_id, 'name': 'Speaker'}
+
+    _stub(monkeypatch, users_db, 'get_person', get_person)
     _stub(monkeypatch, conversations_router, 'run_blocking', _inline_run_blocking)
     for discarded in _DISCARDED:
         for start, end in _DATE_PAIRS:

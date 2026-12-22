@@ -22,6 +22,7 @@ import 'package:omi/models/user_usage.dart';
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/settings/fair_use_page.dart';
+import 'package:omi/pages/settings/transcription/cloud_balance.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
@@ -544,7 +545,8 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
             ),
           if (!isPaid) ...[
             const SizedBox(height: OmiSpacing.xxs),
-            Text(context.l10n.basicPlanDescription, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+            Text(context.l10n.onDeviceTranscribedOnPhone,
+                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
             const SizedBox(height: OmiSpacing.md),
             OmiButton(
               label: context.l10n.upgrade,
@@ -736,7 +738,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
                   ),
                 ],
               ],
-              if (stats != null) ..._buildAllowanceMeters(provider.subscription),
+              if (stats != null) _buildTranscriptionAllowance(provider.subscription),
               // Audio kept on this phone and audio waiting in the cloud (SCA-6157 C).
               const HeldAudioSection(),
               const SaveLiveHoursRow(),
@@ -751,81 +753,29 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     );
   }
 
-  List<Widget> _buildAllowanceMeters(UserSubscriptionResponse? subscription) {
-    if (subscription == null) return [];
-    final l10n = context.l10n;
-    final format = NumberFormat.decimalPattern(l10n.localeName);
-    final rows = <Widget>[];
-    // Enforcement can be unlimited while an older snapshot carries Free's BYOK cap.
+  Widget _buildTranscriptionAllowance(UserSubscriptionResponse? subscription) {
+    if (subscription == null) return const SizedBox.shrink();
+    final balance = cloudBalanceOutsidePlan(context, subscription);
     final allowance = subscription.transcriptionAllowance;
-    final unlimited = allowance != null && allowance.remainingSeconds == null;
-    if (!unlimited && subscription.transcriptionSecondsLimit > 0) {
-      final used = (subscription.transcriptionSecondsUsed / 60).round();
-      final limit = (subscription.transcriptionSecondsLimit / 60).round();
-      final ratio = (subscription.transcriptionSecondsUsed / subscription.transcriptionSecondsLimit).clamp(0.0, 1.0);
-      rows.add(
-        _UsageMeter(
-          text: l10n.minsUsedThisMonth(format.format(used), limit),
-          percentage: ratio,
-          color: Colors.blue.shade300,
-          hint: ratio >= 1
-              ? _OnDeviceHint(
-                  before: '${l10n.premiumMinutesUsed} ',
-                  link: l10n.setupOnDevice,
-                  after: ' ${l10n.forUnlimitedFreeTranscription}',
-                )
-              : ratio >= .8
-                  ? _OnDeviceHint(
-                      before: '${l10n.premiumMinsLeft(limit - used)} ',
-                      link: l10n.onDevice,
-                      after: ' ${l10n.alwaysAvailable}',
-                    )
-                  : null,
-        ),
-      );
+    final limit = subscription.transcriptionSecondsLimit;
+    final Widget content;
+    if (balance != null) {
+      content = Text(balance, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary));
+    } else if (limit > 0 && (allowance == null || allowance.remainingSeconds != null)) {
+      content = _MinutesMeter(usedSeconds: subscription.transcriptionSecondsUsed, limitSeconds: limit);
+    } else {
+      return const SizedBox.shrink();
     }
-    if (subscription.subscription.plan == PlanType.basic && subscription.wordsTranscribedLimit > 0) {
-      rows.add(
-        _UsageMeter(
-          text: l10n.wordsUsedThisMonth(
-            format.format(subscription.wordsTranscribedUsed),
-            format.format(subscription.wordsTranscribedLimit),
-          ),
-          percentage: (subscription.wordsTranscribedUsed / subscription.wordsTranscribedLimit).clamp(0.0, 1.0),
-          color: Colors.green.shade300,
-        ),
-      );
-    }
-    if (subscription.subscription.plan == PlanType.basic && subscription.insightsGainedLimit > 0) {
-      rows.add(
-        _UsageMeter(
-          text: l10n.insightsUsedThisMonth(
-            format.format(subscription.insightsGainedUsed),
-            format.format(subscription.insightsGainedLimit),
-          ),
-          percentage: (subscription.insightsGainedUsed / subscription.insightsGainedLimit).clamp(0.0, 1.0),
-          color: Colors.orange.shade300,
-        ),
-      );
-    }
-    if (rows.isEmpty) return [];
-    return [
-      const SizedBox(height: OmiSpacing.sm),
-      Container(
-        padding: const EdgeInsets.all(OmiSpacing.md),
-        decoration: BoxDecoration(
-          color: OmiColors.surface1,
-          borderRadius: OmiRadius.lgAll,
-          border: Border.all(color: OmiColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var i = 0; i < rows.length; i++) ...[if (i > 0) const SizedBox(height: OmiSpacing.md), rows[i]],
-          ],
-        ),
+    return Container(
+      margin: const EdgeInsets.only(top: OmiSpacing.sm),
+      padding: const EdgeInsets.all(OmiSpacing.md),
+      decoration: BoxDecoration(
+        color: OmiColors.surface1,
+        borderRadius: OmiRadius.lgAll,
+        border: Border.all(color: OmiColors.border),
       ),
-    ];
+      child: content,
+    );
   }
 
   Widget _buildChatQuotaLine(BuildContext context, UsageProvider provider) {
@@ -909,30 +859,48 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
 /// Series colour for memories; pink keeps the chart off the brand-banned hues (INV-UI-1).
 final Color _memoriesColor = Colors.pink.shade200;
 
-/// "12 of 30 min used this month" with a progress bar, and an optional hint under it.
-class _UsageMeter extends StatelessWidget {
-  const _UsageMeter({required this.text, required this.percentage, required this.color, this.hint});
+class _MinutesMeter extends StatelessWidget {
+  const _MinutesMeter({required this.usedSeconds, required this.limitSeconds});
 
-  final String text;
-  final double percentage;
-  final Color color;
-  final Widget? hint;
+  final int usedSeconds;
+  final int limitSeconds;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final used = (usedSeconds / 60).round();
+    final limit = (limitSeconds / 60).round();
+    final ratio = (usedSeconds / limitSeconds).clamp(0.0, 1.0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(text, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+        Text(
+          l10n.minsUsedThisMonth(NumberFormat.decimalPattern(l10n.localeName).format(used), limit),
+          style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+        ),
         const SizedBox(height: OmiSpacing.xs),
         LinearProgressIndicator(
-          value: percentage,
+          value: ratio,
           backgroundColor: OmiColors.surface3,
-          valueColor: AlwaysStoppedAnimation<Color>(color),
+          valueColor: AlwaysStoppedAnimation<Color>(Colors.blue.shade300),
           minHeight: 4,
           borderRadius: OmiRadius.pillAll,
         ),
-        if (hint != null) ...[const SizedBox(height: OmiSpacing.xs), hint!],
+        if (ratio >= .8) ...[
+          const SizedBox(height: OmiSpacing.xs),
+          if (ratio >= 1)
+            _OnDeviceHint(
+              before: '${l10n.premiumMinutesUsed} ',
+              link: l10n.setupOnDevice,
+              after: ' ${l10n.forUnlimitedFreeTranscription}',
+            )
+          else
+            _OnDeviceHint(
+              before: '${l10n.premiumMinsLeft(limit - used)} ',
+              link: l10n.onDevice,
+              after: ' ${l10n.alwaysAvailable}',
+            ),
+        ],
       ],
     );
   }

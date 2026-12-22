@@ -7,8 +7,8 @@ import (
 func TestBudget(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ limit, examine, pages int }{
-		{1000, 60_000, 60},
-		{100, 410, 5},
+		{1000, 60_000, 120},
+		{100, 410, 10},
 		{0, 10, 0},
 		{10, 9, 0},
 		{1001, 60_000, 0},

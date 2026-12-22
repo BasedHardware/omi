@@ -137,6 +137,7 @@ const (
 	FlexGateNone          BackgroundFlexGate = "none"
 	FlexGateFlexFirst     BackgroundFlexGate = "flex_first_lanes"
 	FlexGateOutlineSwitch BackgroundFlexGate = "outline_switch"
+	FlexGateSummarySwitch BackgroundFlexGate = "summary_switch"
 )
 
 // ErrorCode is the gateway's error vocabulary, as sent to callers.

@@ -16,6 +16,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/experiments/home_empty_listening_hint.dart';
 import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 
+import '../../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
 import '../../../integration_test/visual_audit/scenarios/capture.dart' show AuditCaptureProvider, AuditLive;
 import '../../helpers/render_shells.dart';
 
@@ -51,6 +52,7 @@ void main() {
       tester,
       brightness: brightness,
       conversations: const [],
+      device: live == null && !prompt ? AuditDeviceProvider(device: sampleRenderPendant) : null,
       capture: live == null ? null : AuditCaptureProvider(live),
       providers: [
         ChangeNotifierProvider<ConversationProvider>.value(value: provider),

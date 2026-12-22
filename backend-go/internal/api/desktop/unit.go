@@ -36,8 +36,25 @@ func New(cfg Config, probe RedisReadiness, hasEnv func(string) bool) (apix.Unit,
 	if err := checkCredentials(hasEnv); err != nil {
 		return apix.Unit{}, err
 	}
+	u := build(cfg, probe)
+	if err := checkPublicRoutes(u.Routes); err != nil {
+		return apix.Unit{}, err
+	}
+	return u, nil
+}
+
+// Declaration returns the inventory without consulting process credentials.
+func Declaration() apix.Unit {
+	u := build(Config{}, nil)
+	for i := range u.Routes {
+		u.Routes[i].Handle = nil
+	}
+	return u
+}
+
+func build(cfg Config, probe RedisReadiness) apix.Unit {
 	h := health(cfg)
-	u := apix.Unit{
+	return apix.Unit{
 		Name: "desktop",
 		Routes: []apix.Route{
 			{Method: "GET", Pattern: "/{$}", Policy: public(apix.SurfaceMonitoring, apix.DomainMetrics), Handle: fixed(h)},
@@ -50,10 +67,6 @@ func New(cfg Config, probe RedisReadiness, hasEnv func(string) bool) (apix.Unit,
 		},
 		Reasons: Reasons(),
 	}
-	if err := checkPublicRoutes(u.Routes); err != nil {
-		return apix.Unit{}, err
-	}
-	return u, nil
 }
 
 func public(surface apix.Surface, domain apix.DataDomain) apix.Policy {

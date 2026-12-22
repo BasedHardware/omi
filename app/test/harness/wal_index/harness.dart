@@ -348,7 +348,7 @@ class IndexWorld {
       for (final wal in ledger.testWals)
         if (wal.status == WalStatus.synced) wal.filePath!
     ];
-    await ledger.deleteAllSyncedWals();
+    await ledger.deleteAllSyncedWals(includeUnconfirmed: true);
     await ledger.testWalIoQuiescent;
     if (!workerDied) removed.addAll(doomed);
     _done(null);

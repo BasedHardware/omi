@@ -10,9 +10,9 @@ import 'package:omi/pages/held_audio/allowance_block_observation.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/utils/sync_confirmation.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
-import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -24,9 +24,9 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// - [PhoneKeptAudioCard]: over this month's cloud minutes, kept on the phone; the phone
 ///   transcribes it for free while charging. Process on Phone Now, Use This Month's Minutes, or
 ///   Upgrade.
-/// - [CloudHeldAudioCard]: already in the cloud (older apps, or before phone-first shipped). The
-///   server can process it on idle capacity. Unclaimed audio expires from the server
-///   after 60 days. Process Now (this month's minutes, newest first) or Upgrade skips the wait.
+/// - [CloudHeldAudioCard]: already in the cloud (older apps, or before phone-first shipped). It
+///   waits for Process Now (this month's minutes, newest first) or Upgrade. Unclaimed audio
+///   expires from the server after 60 days.
 
 /// What the phone's speech engine can do for kept audio right now.
 enum PhoneKeptEngineState { ready, transcribing, settingUp, waitingForWifi, unsupported }
@@ -208,6 +208,7 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
     if (sync == null || _uploading) return;
     setState(() => _uploading = true);
     try {
+      if (!await confirmSyncForCustomStt(context) || !mounted) return;
       final moved = await sync.uploadPhoneKeptAudio();
       if (mounted && moved > 0) OmiFeedback.confirm(context, context.l10n.phoneKeptUploadStarted);
     } catch (_) {
@@ -222,7 +223,7 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
 
   @override
   Widget build(BuildContext context) {
-    final seconds = context.select<SyncProvider?, int>((p) => p == null ? 0 : phoneKeptSeconds(p.allWals));
+    final seconds = context.select<SyncProvider?, int>((p) => p?.derivedWals.phoneKeptSeconds ?? 0);
     if (seconds <= 0) return const SizedBox.shrink();
     final usage = context.watch<UsageProvider?>();
     final paid = usage?.subscription?.subscription.plan.isPaid ?? false;
@@ -242,9 +243,8 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
   }
 }
 
-/// "3h 5m waiting": allowance-held cloud audio from the subscription (contract §3, v4). A status,
-/// not a warning: the server processes it on idle capacity; Process Now spends this month's
-/// minutes to skip the wait.
+/// "3h 5m waiting": allowance-held cloud audio from the subscription (contract §3). A status, not
+/// a warning: it waits until Process Now spends this month's minutes on it or a plan upgrade.
 class CloudHeldAudioCardView extends StatelessWidget {
   const CloudHeldAudioCardView({
     super.key,
@@ -390,7 +390,7 @@ class HeldAudioSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final kept = context.select<SyncProvider?, int>((p) => p == null ? 0 : phoneKeptSeconds(p.allWals));
+    final kept = context.select<SyncProvider?, int>((p) => p?.derivedWals.phoneKeptSeconds ?? 0);
     final held = context.select<UsageProvider?, CloudHeldAudio?>((p) => p?.cloudHeldAudio);
     if (kept <= 0 && held == null) return const SizedBox.shrink();
     return Padding(

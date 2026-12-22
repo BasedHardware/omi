@@ -15,7 +15,7 @@ import time
 from google.api_core import exceptions as google_errors
 from prometheus_client import Counter, Gauge, Histogram
 from config.plan_catalog import PlanType
-from database.batch_privacy_attempt import PrivacyAttempt, token_version
+from database.batch_privacy_attempt import PrivacyAttempt, token_version, transaction_snapshot
 from database.firestore_tier_context import current_tier
 from utils.async_tasks import create_named_task, drain_tasks, wait_for_event
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
@@ -191,6 +191,13 @@ NEGATIVE_LOOKUPS = Counter(
     'Token-certified NOT_FOUND lookup cache outcomes',
     ['collection', 'mode', 'result'],
 )
+# A clean first scrape must expose both rollback signals. These zeroes
+# establish counter coverage only, never a denominator of completed hits.
+for _collection in ('deleted_conversations', 'conversations'):
+    NEGATIVE_LOOKUPS.labels(_collection, 'shadow', 'mismatch')
+for _family_name in FAMILIES:
+    for _reason_name in ('stale_allow', 'stale_block', 'block_reason'):
+        DECISION_MISMATCH.labels(_family_name, _reason_name)
 TTL_BOUND_SECONDS = 60.0
 MEMO_INELIGIBLE = Counter(
     'privacy_memo_ineligible_total',
@@ -666,7 +673,11 @@ def negative_lookup(collection, mode, result):
             collection if collection in {'account_deletions', 'deleted_conversations', 'conversations'} else 'other'
         )
         mode = 'shadow' if mode == 'shadow' else 'enforce'
-        result = result if result in {'hit', 'miss', 'mismatch'} else 'miss'
+        result = (
+            result
+            if result in {'hit', 'miss', 'mismatch', 'guard_trip', 'guard_unconfirmed', 'guard_fault', 'guard_disabled'}
+            else 'miss'
+        )
         NEGATIVE_LOOKUPS.labels(collection, mode, result).inc()
     except Exception:
         pass
@@ -674,6 +685,14 @@ def negative_lookup(collection, mode, result):
 
 def read_snapshot(family, reference, *, read_budget=None, uid=None, **kwargs):
     """Count issued reads, including failures, without inspecting paths or payloads."""
+    if family == 'batch' and kwargs.get('transaction') is not None and 'field_paths' not in kwargs:
+        return transaction_snapshot(
+            reference, kwargs['transaction'], lambda: _issue_snapshot_read(family, reference, read_budget, uid, kwargs)
+        )
+    return _issue_snapshot_read(family, reference, read_budget, uid, kwargs)
+
+
+def _issue_snapshot_read(family, reference, read_budget, uid, kwargs):
     _count(family, 'reads')
     caller = _READ_CALLERS[_family(family)]
     caller_token = _READ_CALLER.set(caller)

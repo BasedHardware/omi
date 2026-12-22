@@ -171,6 +171,48 @@ There is no automatic rollback, bypass or rollback below the release's source
 floor. Helm history is unchanged; future chart deployments still require their
 own config-diff admission and must not accidentally restore chart defaults.
 
+## Repin a dormant T4 fallback
+
+Use the canonical workflow with `mode=worker-t4-repin` to update just the
+fallback Deployment's `worker` image to the primary's existing qualified
+digest. This path is production-only on the merged `main` workflow and
+shares `deploy-gke-batch-pipeline-worker-prod` with primary worker deploys
+and depth changes. The Release and environment approvals still apply.
+It requires a merged runtime source SHA containing the v2
+provider backlog gate from #25469 and verifies that digest's source tree.
+It refuses if T4 has autoscaling, nonzero desired or observed replicas, or
+any matching Pods, including terminating ones. Both worker Deployments must
+use Recreate or a rolling update with explicit `maxSurge: 0`.
+
+Before dispatch, keep the provider release gate closed. Record the primary
+digest and source and review the complete committer inventory, including
+fallbacks and in-flight GPU work, as required by the
+[provider backlog runbook](../listen_pusher_pipeline/changes/2026-11-14-backlog-release-meter.md).
+Then use the merged workflow helper to refresh the namespace baseline:
+
+```bash
+python3 .github/scripts/worker_image_only.py inventory > worker-baseline.json
+gh workflow run gcp_diarizer.yml --ref main \
+  -f environment=prod -f service=batch-pipeline-worker -f mode=worker-t4-repin \
+  -f branch="$PRIMARY_MERGED_SOURCE_SHA" -f image_digest="$PRIMARY_WORKER_DIGEST" \
+  -f t4_operation=plan -f worker_live_baseline="$(cat worker-baseline.json)"
+```
+
+If `t4_operation` is omitted, the workflow rehearses server admission without
+changing the Deployment. After an approved, successful rehearsal, refresh and
+review the baseline and dispatch with `t4_operation=apply`. An apply dispatch
+rejects `worker_dry_run=true`. The workflow checks
+server admission again, patches only the T4 image with UID/resourceVersion
+and prior-image tests, waits for its rollout to be observed, and verifies that
+T4 is still dormant, the primary and siblings are unchanged, and the worker
+health report passes. Keep the printed image receipt in the release packet.
+There is no T4 rollback below the v2 floor in this mode. A rollout-status
+timeout can occur after the image patch. The apply step does not scale T4.
+If verification fails, leave T4 dormant and keep the gate closed until
+Release confirms the live image, observed generation, and replica counts.
+Reverify all eligible committers and their effective gate settings before a
+separately approved provider release activation.
+
 Offline verification:
 
 ```bash
@@ -183,3 +225,11 @@ The fake Kubernetes API exercises real JSON Patch preconditions, preservation,
 consumer refusal and exact reverse-image behavior. Workflow tests exercise input
 scope validation and assert success-only ordering/control bindings. They do not
 simulate GitHub environment approvals, external holds or paid runtime behavior.
+
+### T4 integration with producer-proof admission
+
+The T4 mode uses the same immutable deploy-input validator as ordinary image releases.
+It skips image build and provenance-publication jobs and admits the exact requested digest
+through the current producer-proof contract before either rehearsal or apply. A failed
+proof prevents the T4 writer; the shared production lock and default `plan` operation
+remain in force. Main's independent Helm/preserve-live/depth/env modes stay separate.

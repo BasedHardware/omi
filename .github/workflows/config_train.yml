@@ -39,16 +39,15 @@ on:
         default: false
         type: boolean
 
-# B5: every prod deploy writer shares one prod-train lock. Break-glass falls back to
-# this workflow's own target lock so an urgent ops fix never waits behind a train.
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
   # retries instead of hanging 7-10 min until the TCP reset (#22890; main sync 15).
   GIT_HTTP_LOW_SPEED_LIMIT: "1000"
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
+# Serialize Cloud Run revision changes with backend deploys and cutovers.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 permissions:
@@ -111,7 +110,7 @@ jobs:
             echo "- source: \`$source_sha\`"
             echo "- actor: \`$GITHUB_ACTOR\`"
             echo "- ops sha256: \`$(sha256sum "backend/deploy/ops/$OPS_ENV.yaml" | cut -c1-12)\`"
-            if [[ "$OPS_ENV" == prod && "$BREAK_GLASS" == true ]]; then echo "- **break-glass: prod-train lock skipped**"; fi
+            if [[ "$OPS_ENV" == prod && "$BREAK_GLASS" == true ]]; then echo "- **break-glass: deploy-backend-cloud-run-prod lock skipped**"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate ops files

@@ -787,7 +787,9 @@ def test_rejects_contradictory_deployment_receipt(
     assert any("config_sha256 contradicts" in error for error in errors)
 
 
-def test_live_receipt_ignores_terminating_old_replica(receipt_builder: SimpleNamespace) -> None:
+def test_live_receipt_ignores_terminating_old_replica(
+    receipt_builder: SimpleNamespace, verifier: SimpleNamespace, run: dict[str, object]
+) -> None:
     old_digest = "sha256:" + "f" * 64
     deployment = {
         "metadata": {"name": "dev-omi-pusher", "uid": "deploy", "generation": 4},
@@ -811,7 +813,7 @@ def test_live_receipt_ignores_terminating_old_replica(receipt_builder: SimpleNam
                 },
             },
             {
-                "metadata": {"name": "pusher-new", "uid": "pod-new"},
+                "metadata": {"name": "pusher-new", "uid": "pod-new", "creationTimestamp": "2026-08-30T12:00:00Z"},
                 "spec": {"containers": [{"name": "pusher", "image": f"{REPOSITORY}@{DIGEST}"}]},
                 "status": {
                     "phase": "Running",
@@ -832,6 +834,9 @@ def test_live_receipt_ignores_terminating_old_replica(receipt_builder: SimpleNam
     )
     assert identity["replicas"] == 1
     assert [pod["name"] for pod in identity["pods"]] == ["pusher-new"]
+    receipt = _deployment_receipt()
+    receipt["live_identity"] = identity
+    assert validate(verifier, _evidence(verifier, receipt), receipt, run) == []
 
 
 def test_live_receipt_rejects_a_pod_running_another_digest(receipt_builder: SimpleNamespace) -> None:

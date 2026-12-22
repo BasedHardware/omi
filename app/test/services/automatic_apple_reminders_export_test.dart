@@ -128,8 +128,9 @@ void main() {
     final gate = Completer<TaskIntegrationsResponse?>();
     final provider = ActionItemsProvider(
       getActionItems: emptyTasks,
-      createActionItemRequest:
-          ({required description, dueAt, conversationId, completed = false, idempotencyKey}) async => item(),
+      createActionItemRequest: (
+              {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async =>
+          item(),
       automaticAppleRemindersExport: exporter(read: (_) {
         reads++;
         return gate.future;
@@ -152,8 +153,9 @@ void main() {
     final gate = Completer<TaskIntegrationsResponse?>();
     final provider = ActionItemsProvider(
       getActionItems: emptyTasks,
-      createActionItemRequest:
-          ({required description, dueAt, conversationId, completed = false, idempotencyKey}) async => item(),
+      createActionItemRequest: (
+              {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async =>
+          item(),
       automaticAppleRemindersExport: exporter(read: (_) => gate.future),
     );
     addTearDown(provider.dispose);
@@ -173,7 +175,7 @@ void main() {
     final provider = ActionItemsProvider(
       getActionItems: emptyTasks,
       createActionItemRequest: (
-              {required description, dueAt, conversationId, completed = false, idempotencyKey}) async =>
+              {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async =>
           item().copyWith(completed: completed, status: completed ? 'completed' : 'active'),
       automaticAppleRemindersExport: exporter(create: (task) async {
         nativeWrite.complete(task);

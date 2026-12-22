@@ -57,7 +57,7 @@ func (p *protocol) routes() http.Handler {
 func (p *protocol) result() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.failed || p.initialized && p.quiet == nil {
+	if p.failed || p.quiet == nil {
 		return errors.New("replay did not finish")
 	}
 	return nil

@@ -151,3 +151,13 @@ None changes a decision on a well-formed request.
 - **Unit-tested:** the hand-written tests in both packages.
 - **Oracle-compared:** the 27 vector files above, 9,855 cases, 0 differences.
 - Nothing here is integration-tested or live. No handler calls these rules yet.
+
+## Known expected diff: SCA-2670 removed `open_loop_daily_fallback`
+
+The product PR for SCA-2670 (2026-12-12) deletes the `open_loop_daily_fallback` feature
+from `backend/utils/llm/model_config.py` and its gateway route override. Until the
+`gateway-policy` port task regenerates `policy.json` and the vector files,
+`export_config.py --check` and `generate_vectors.py --check` report that one lane and its
+route as stale, and `request_vectors.py` / `cache_pt_vectors.py` still name the lane. That
+diff is expected and must come in with the port task's regeneration, not as a hand edit to
+generated artifacts in the product PR; the staged Go gateway serves nothing.

@@ -34,9 +34,17 @@ struct omi_mic_aad_fsm {
     uint32_t current_hold_ms;
     int64_t last_voice_ms;
     uint8_t immediate_wake_streak;
+    uint8_t false_wake_limit;     /* 0 = never give up on hardware AAD */
+    uint32_t false_wake_retry_ms; /* how long AAD stays off after the limit */
+    int64_t aad_off_until_ms;     /* no AAD sleep before this uptime */
 };
 
-void omi_mic_aad_fsm_init(struct omi_mic_aad_fsm *fsm, uint32_t base_hold_ms, uint32_t max_hold_ms, int64_t now_ms);
+void omi_mic_aad_fsm_init(struct omi_mic_aad_fsm *fsm,
+                          uint32_t base_hold_ms,
+                          uint32_t max_hold_ms,
+                          uint8_t false_wake_limit,
+                          uint32_t false_wake_retry_ms,
+                          int64_t now_ms);
 
 bool omi_mic_aad_on_started(struct omi_mic_aad_fsm *fsm, int64_t now_ms);
 
@@ -49,8 +57,12 @@ bool omi_mic_aad_on_audio_window(struct omi_mic_aad_fsm *fsm, bool voice_detecte
 /* Begin entering AAD sleep (only allowed from ACTIVE). */
 bool omi_mic_aad_begin_sleep(struct omi_mic_aad_fsm *fsm, bool sync_active, int64_t now_ms);
 
-/* Complete AAD entry (ENTERING_AAD -> AAD_SLEEP). */
-bool omi_mic_aad_finish_sleep(struct omi_mic_aad_fsm *fsm, bool wake_already_high);
+/*
+ * Complete AAD entry (ENTERING_AAD -> AAD_SLEEP). After false_wake_limit
+ * entries in a row with WAKE already high and no voice in between, hardware
+ * AAD is off for false_wake_retry_ms, then gets one more try (#27239).
+ */
+bool omi_mic_aad_finish_sleep(struct omi_mic_aad_fsm *fsm, bool wake_already_high, int64_t now_ms);
 
 /* Begin waking from AAD sleep (AAD_SLEEP -> WAKING). */
 bool omi_mic_aad_begin_wake(struct omi_mic_aad_fsm *fsm);

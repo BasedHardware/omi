@@ -1,0 +1,220 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-03-01T10:00:00Z",
+    "env": {},
+    "firestore": {
+      "users/uid-test-owner/conversations/n1": {
+        "fields": {
+          "content_kind": {
+            "stringValue": "noise"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "discarded": {
+            "booleanValue": true
+          },
+          "id": {
+            "stringValue": "n1"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Synthetic note"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-owner/conversations/n2": {
+        "fields": {
+          "content_kind": {
+            "stringValue": "noise"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "discarded": {
+            "booleanValue": true
+          },
+          "id": {
+            "stringValue": "n2"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Synthetic note"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-owner/conversations/n3": {
+        "fields": {
+          "content_kind": {
+            "stringValue": "noise"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "deleted": {
+            "integerValue": "1"
+          },
+          "discarded": {
+            "booleanValue": true
+          },
+          "id": {
+            "stringValue": "n3"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Synthetic note"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-owner/conversations/n4": {
+        "fields": {
+          "content_kind": {
+            "stringValue": "noise"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "discarded": {
+            "booleanValue": true
+          },
+          "id": {
+            "stringValue": "n4"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Synthetic note"
+                }
+              }
+            }
+          },
+          "sync_relevance_user_kept": {
+            "stringValue": "yes"
+          }
+        }
+      },
+      "users/uid-test-owner/deleted_conversations/n1": {
+        "fields": {
+          "reason": {
+            "stringValue": "fixture"
+          }
+        }
+      },
+      "users/uid-test-owner/deleted_conversations/n2": {
+        "fields": {
+          "reason": {
+            "stringValue": "fixture"
+          }
+        }
+      },
+      "users/uid-test-owner/deleted_conversations/n3": {
+        "fields": {
+          "reason": {
+            "stringValue": "fixture"
+          }
+        }
+      },
+      "users/uid-test-owner/deleted_conversations/n4": {
+        "fields": {
+          "reason": {
+            "stringValue": "fixture"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "redis": {}
+  },
+  "id": "conversations-count-noise-tombstones-fractional",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "note": "D2: a fractional bound, echoed",
+  "python": {
+    "commit": "79afbb481ffd9e47def3c25903b5786c6a10c05d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "SCA-9191"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "days": [
+        {
+          "count": 2,
+          "date": "2026-01-02"
+        }
+      ],
+      "end_date": "2026-01-31T00:00:00Z",
+      "start_date": "2026-01-01T00:00:00.120000Z",
+      "total": 2,
+      "truncated": false,
+      "tz": "UTC"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "conversations-count",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/conversations/hidden-noise-counts",
+    "query": [
+      [
+        "start_date",
+        "2026-01-01T00:00:00.12Z"
+      ],
+      [
+        "end_date",
+        "2026-01-31T00:00:00Z"
+      ]
+    ]
+  }
+}

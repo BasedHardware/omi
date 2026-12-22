@@ -46,6 +46,12 @@ export function formatMeetingTranscript(system: TranscriptLine[]): string {
     .trim()
 }
 
+// The transcribe stream closes 1008 `Idle timeout: no audio for 60s` when the
+// system lane is quiet (nobody speaking, VAD gate closed). That is not a failure:
+// reopen the lane in place a few times before reporting it.
+const IDLE_CLOSE = /Idle timeout: no audio for \d+s/
+const MAX_IDLE_RESTARTS = 3
+
 export async function startMeetingSession(args: {
   appName: string
   onError: (message: string) => void
@@ -55,6 +61,8 @@ export async function startMeetingSession(args: {
   const systemLines: TranscriptLine[] = []
   let stopped = args.signal?.aborted ?? false
   const startingHandles = new Set<TranscriptionHandle>()
+  let systemHandle: TranscriptionHandle | null = null
+  let idleRestarts = 0
 
   const stopStartingHandles = (): void => {
     stopped = true
@@ -87,7 +95,28 @@ export async function startMeetingSession(args: {
         onBackend: () => {},
         onError: (e) => {
           console.warn(`[meeting-session] ${source} lane error:`, e.message)
-          if (!stopped) args.onError(`${source}: ${e.message}`)
+          if (stopped) return
+          if (
+            source === 'system' &&
+            IDLE_CLOSE.test(e.message) &&
+            idleRestarts < MAX_IDLE_RESTARTS
+          ) {
+            idleRestarts++
+            const idle = systemHandle
+            systemHandle = null
+            if (idle) {
+              startingHandles.delete(idle)
+              try {
+                idle.stop()
+              } catch {
+                /* ignore */
+              }
+            }
+            // A failed restart reports through this same onError.
+            startLane('system', 'transcribe').catch(() => {})
+            return
+          }
+          args.onError(`${source}: ${e.message}`)
         }
       },
       mode,
@@ -101,6 +130,7 @@ export async function startMeetingSession(args: {
         throw error
       }
       startingHandles.add(handle)
+      if (source === 'system') systemHandle = handle
       return handle
     })
 

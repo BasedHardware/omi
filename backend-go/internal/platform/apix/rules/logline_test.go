@@ -42,3 +42,13 @@ func TestMethodLabelIsBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestLogMethodIsBounded(t *testing.T) {
+	t.Parallel()
+	for method, want := range map[string]string{"GET": "GET", "private-client-value": "other"} {
+		fields := rules.LogFields(rules.LogFacts{Method: method})
+		if !slices.Contains(fields, rules.Field{Key: "method", Value: want}) {
+			t.Errorf("logged fields for %q = %v, want method %q", method, fields, want)
+		}
+	}
+}

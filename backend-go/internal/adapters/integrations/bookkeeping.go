@@ -21,11 +21,18 @@ type healthAttempt struct {
 }
 
 type terminalEffects struct {
-	healthAttempt
-	RecordUsage    bool   `firestore:"record_usage"`
-	Message        string `firestore:"message"`
-	DeadLetter     bool   `firestore:"dead_letter"`
-	IdempotencyKey string `firestore:"idempotency_key"`
+	ConversationID string                        `firestore:"conversation_id"`
+	Revision       int64                         `firestore:"revision"`
+	AppID          string                        `firestore:"app_id"`
+	ClaimToken     int64                         `firestore:"claim_token"`
+	Number         int                           `firestore:"number"`
+	Status         int                           `firestore:"status"`
+	Failure        integrationfanout.Failure     `firestore:"failure"`
+	Disposition    integrationfanout.Disposition `firestore:"disposition"`
+	RecordUsage    bool                          `firestore:"record_usage"`
+	Message        string                        `firestore:"message"`
+	DeadLetter     bool                          `firestore:"dead_letter"`
+	IdempotencyKey string                        `firestore:"idempotency_key"`
 }
 
 // Bookkeep commits typed effect descriptors and acknowledges the pending receipt
@@ -71,7 +78,9 @@ func bookkeep(tx *docstore.Tx, ref, attemptRef, effectsRef docstore.Ref, a integ
 			return nil
 		}
 		effects := terminalEffects{
-			healthAttempt: health, RecordUsage: a.RecordUsage, Message: a.Message,
+			ConversationID: health.ConversationID, Revision: health.Revision, AppID: health.AppID,
+			ClaimToken: health.ClaimToken, Number: health.Number, Status: health.Status,
+			Failure: health.Failure, Disposition: health.Disposition, RecordUsage: a.RecordUsage, Message: a.Message,
 			DeadLetter: a.DeadLetter, IdempotencyKey: a.IdempotencyKey,
 		}
 		if createErr := tx.Create(effectsRef, effects); createErr != nil {

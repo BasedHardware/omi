@@ -18,6 +18,8 @@ Harness-only additions, none of them in the product's path:
   applies to the durations of the follow-up scan's read of recent commits and of the follow-up pushes,
   which are constants in the product (90 s, 900 s, 10 s, 60 s; 30 s, 600 s, 3 s);
 - ``GET /harness/state`` and ``/harness/metrics`` for the driver;
+- ``pass_clock``: the driver advances the stock-pacing clock and releases one serving pass at each
+  instant. Removing the clock file resumes automatic passes from the last scripted instant;
 - faults, each switched by the presence of a file: ``newest_fail`` raises inside the newest-commits read,
   ``stall_followups`` keeps follow-ups this process started from running, ``pause_passes`` holds the next
   serving pass (the HTTP route still answers), ``fail_first_close`` makes the closing step of each planned
@@ -46,6 +48,7 @@ import logging
 import os
 from pathlib import Path
 import signal
+import socket
 import sys
 import threading
 import time
@@ -58,6 +61,7 @@ from config import reliability_experiments
 from routers import batch_pipeline as routes
 from database import batch_pipeline_projection_claim as claims
 from testing.batch_push_chain.common import PAYLOAD, connect, metrics_snapshot, write_json
+from testing.batch_push_chain.stack import read_json
 from utils.batch_pipeline import (
     commit_wake,
     followup_push,
@@ -359,7 +363,7 @@ def state(service, projector, passes: dict, newest: dict, held: dict, closings: 
         'draining': len(projector.draining),
         'newest_read_failures': newest['failed'],
         'stock_last_read_age': (
-            None if projector.stock_pace.last is None else time.monotonic() - projector.stock_pace.last
+            None if projector.stock_pace.last is None else projector.stock_pace.monotonic() - projector.stock_pace.last
         ),
         'followup_last_read_age': (
             None
@@ -369,7 +373,7 @@ def state(service, projector, passes: dict, newest: dict, held: dict, closings: 
     }
 
 
-async def serve(config: dict) -> None:
+async def serve(config: dict, listener: socket.socket | None) -> None:
     env, service, projector = build(config)
     newest = _inject_newest_failure(config, projector.assignment_discovery)
     held = _stall_followups(config)
@@ -378,9 +382,30 @@ async def serve(config: dict) -> None:
     closings = _fail_first_close(config, projector)
     passes = {'count': 0, 'errors': 0, 'seconds': 0.0, 'running': False}
     reconcile = service.reconcile_async
+    clock_path = config.get('pass_clock')
+    pass_time = None
+    resumed = None
+
+    def stock_clock() -> float:
+        elapsed = 0.0 if resumed is None else time.monotonic() - resumed
+        return (pass_time or 0.0) + elapsed
+
+    if clock_path:
+        projector.stock_pace.monotonic = stock_clock
 
     async def counted(**kwargs):
-        while _fault(config, 'pause_passes'):
+        nonlocal pass_time, resumed
+        while True:
+            if not _fault(config, 'pause_passes'):
+                if not clock_path or resumed is not None:
+                    break
+                clock = read_json(clock_path)
+                if clock is None:
+                    resumed = time.monotonic()
+                    break
+                if clock['seconds'] != pass_time:
+                    pass_time = clock['seconds']
+                    break
             await asyncio.sleep(0.05)
         started = time.monotonic()
         passes['running'] = True
@@ -394,6 +419,7 @@ async def serve(config: dict) -> None:
         finally:
             passes['running'] = False
             passes['seconds'] += time.monotonic() - started
+            passes['finished_at'] = pass_time
 
     service.reconcile_async = counted
 
@@ -429,7 +455,7 @@ async def serve(config: dict) -> None:
     watching = asyncio.create_task(watch_parent())
     server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=int(config['port']), log_level='warning'))
     server.install_signal_handlers = lambda: None
-    serving = asyncio.create_task(server.serve())
+    serving = asyncio.create_task(server.serve(sockets=[listener] if listener is not None else None))
     runtime = start_serving_from_env()
     if runtime is None:
         raise RuntimeError('BATCH_PIPELINE_SERVING_ENABLED is not true: no serving loop would run')
@@ -444,14 +470,19 @@ async def serve(config: dict) -> None:
     write_json(config['out'], metrics_snapshot({'state': final, 'name': config.get('name')}))
 
 
-def run(config: dict) -> None:
+def run(config: dict, listener: socket.socket | None = None) -> None:
     logging.basicConfig(level=logging.WARNING, format='%(asctime)s %(name)s %(message)s', force=True)
     logging.getLogger('utils.batch_pipeline.commit_wake').setLevel(logging.INFO)
     if os.environ.get('PUSH_CHAIN_TRACE'):
         logging.getLogger('utils.batch_pipeline.projection').setLevel(logging.INFO)
-    asyncio.run(serve(config))
+    asyncio.run(serve(config, listener))
 
 
 if __name__ == '__main__':
     with open(sys.argv[1]) as handle:
-        run(json.load(handle))
+        config = json.load(handle)
+    if len(sys.argv) == 3:
+        with socket.socket(fileno=int(sys.argv[2])) as listener:
+            run(config, listener)
+    else:
+        run(config)

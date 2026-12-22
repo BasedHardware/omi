@@ -18,6 +18,9 @@ func TestModulateSilenceRequiresACoherentReply(t *testing.T) {
 		`{"utterances":[],"text":"Speech without timing"}`,
 		`{"utterances":[{"text":"  "}],"text":"Speech without timing"}`,
 		`{"utterances":[null]}`,
+		`{"utterances":[{"text":null}]}`,
+		`{"utterances":[{"text":"speech","start_ms":null}]}`,
+		`{"utterances":[{"text":"speech","duration_ms":null}]}`,
 		`{"utterances":[],"text":""} {"extra":1}`,
 	} {
 		if _, err := parseReply([]byte(reply), ""); !errors.Is(err, errInvalidReply) {

@@ -1,11 +1,13 @@
 """SCA-2015: an unready head must not hide fresh work behind held provider stock."""
 
+from dataclasses import asdict
 from unittest.mock import Mock
 
 import pytest
 from google.api_core.exceptions import FailedPrecondition
 
 from tests.unit.test_batch_pipeline_merge_head_wait import admitted, complete
+from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.merge import OrderedMerge
 from tests.unit.test_batch_pipeline_scheduler import item
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
@@ -210,4 +212,82 @@ def test_gpu_bypass_refuses_nominee_beyond_transaction_page_cap():
 
     assert OrderedMerge(store, head_wait_seconds=60, catch_up_depth=1).commit_next('heavy', 100) is None
     assert store.rows['jobs', 'gpu']['merge_pending'] is True
+    assert not any(table == 'results' for table, _ in store.rows)
+
+
+PARTS = [f'part-{n}' for n in range(1, 7)]
+
+
+def split_recording():
+    # Already admitted: the first part missed the per-unit cutoff, but all
+    # six share a recent recording end. The queued gap prevents a GPU bypass.
+    captures = {'dead': 1, 'held': 2, 'gap': 3, **dict(zip(PARTS, range(4, 10))), 'later': 10}
+    store, queue, leases = admitted(captures)
+    store.rows['jobs', 'dead'].update(state='dead', dead_letter_reason='held_expired', fresh_capture=False)
+    store.rows['jobs', 'gap'].update(state='ready', fresh_capture=False)
+    complete(queue, leases, 'held', 5)
+    store.rows['jobs', 'held'].update(fresh_capture=False, stt_route={'stt_route': 'provider'})
+    binding = ProjectionBinding(
+        'heavy', 'job', 'content', tuple(PARTS), native_record=True, target_conversation_id='record'
+    )
+    for segment in [*PARTS, 'later']:
+        complete(queue, leases, segment, 100)
+        job = store.rows['jobs', segment]
+        job.update(fresh_capture=segment != PARTS[0], stt_route={'stt_route': 'parakeet'})
+        if segment in PARTS:
+            job.update(
+                projection_binding=asdict(binding),
+                privacy_generation=0,
+                conversation_id='record',
+                record_finished_at=50,
+                enqueued_at=94,
+            )
+    return store
+
+
+def test_existing_split_recording_drains_before_independent_work():
+    store = split_recording()
+    merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=8)
+    entries = [merge.commit_next('heavy', 200) for _ in range(7)]
+    assert [entry['segment_id'] for entry in entries if entry] == [*PARTS, 'later']
+    assert [entry['previous_segment_id'] for entry in entries] == [None, *PARTS]
+    assert entries[0]['fresh_capture'] is False
+    assert all(store.rows['jobs', segment]['merge_pending'] for segment in ('dead', 'held', 'gap'))
+
+
+def test_split_recording_skips_consumed_predecessor_and_respects_depth():
+    store = split_recording()
+    store.rows['jobs', PARTS[1]]['fresh_capture'] = False
+    merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=1)
+    assert merge.commit_next('heavy', 200)['segment_id'] == PARTS[0]
+    assert merge.commit_next('heavy', 200) is None
+    store.rows['owners', owner_key('heavy')]['projection_watermark'] = PARTS[0]
+    entry = merge.commit_next('heavy', 200)
+    assert entry['segment_id'] == PARTS[1]
+    assert entry['previous_segment_id'] == PARTS[0]
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'state': 'ready'},
+        {'merge_pending': False},
+        {'stt_route': {'stt_route': 'provider'}},
+        {'projection_binding': {'native_record': True, 'segment_ids': PARTS[:1]}},
+        {'owner_key': owner_key('other')},
+        {'owner_id': 'other'},
+        {'privacy_generation': 99},
+        {'protocol_version': 999},
+        {'result': None},
+        {'result': {'segment_id': 'other', 'result_uri': 'gs://results/other'}},
+        {'record_lane_owner': 'batch_sync_v1'},
+        {'conversation_id': 'other'},
+        {'shadow': True},
+    ],
+)
+def test_split_recording_refuses_ineligible_predecessor(change):
+    store = split_recording()
+    store.rows['jobs', PARTS[0]].update(change)
+    merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=8)
+    assert merge.commit_next('heavy', 200) is None
     assert not any(table == 'results' for table, _ in store.rows)

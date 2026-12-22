@@ -2094,7 +2094,27 @@ def test_delete_default_retries_required_review_scrub_for_canonical_and_historic
     )
 
 
-def test_search_deduplicates_canonical_and_historical_candidates(service_mod):
+def test_default_search_preserves_empty_history_merge_order(service_mod, monkeypatch):
+    service = service_mod.MemoryService(db_client=_Db())
+    canonical = [
+        service_mod.MemorySearchMatch(_memory(service_mod, memory_id), score)
+        for memory_id, score in [("z", 0.5), ("b", 0.7), ("a", 0.7)]
+    ]
+    service._canonical.search = MagicMock(return_value=canonical)
+    service.history.search = MagicMock(return_value=[])
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
+    expected = service.search("uid-test", "query", limit=2)
+    assert [match.memory.id for match in expected] == ["a", "b"]
+    service.history.search.assert_called_once()
+
+    monkeypatch.delenv("MEMORY_HISTORICAL_SEARCH_ENABLED")
+    service.history.search.reset_mock()
+    assert service.search("uid-test", "query", limit=2) == expected
+    service.history.search.assert_not_called()
+
+
+def test_search_deduplicates_canonical_and_historical_candidates(service_mod, monkeypatch):
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
     db = _Db()
     service = service_mod.MemoryService(db_client=db)
     service._canonical.search = MagicMock(
@@ -2113,7 +2133,8 @@ def test_search_deduplicates_canonical_and_historical_candidates(service_mod):
     service.history.search.assert_called_once()
 
 
-def test_search_batches_historical_suppression_lookups(service_mod):
+def test_search_batches_historical_suppression_lookups(service_mod, monkeypatch):
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
     db = _BatchStatusDb()
     service = service_mod.MemoryService(db_client=db)
     service._canonical.search = MagicMock(return_value=[])
@@ -2134,7 +2155,8 @@ def test_search_batches_historical_suppression_lookups(service_mod):
     assert all("memory_historical_overrides" not in path for path in db.get_all_calls[0])
 
 
-def test_search_applies_result_filter_before_final_limit(service_mod):
+def test_search_applies_result_filter_before_final_limit(service_mod, monkeypatch):
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
     service = service_mod.MemoryService(db_client=_Db())
     service._canonical.search = MagicMock(
         return_value=[service_mod.MemorySearchMatch(_memory(service_mod, "ledger-document"), 0.5)]
@@ -2155,7 +2177,8 @@ def test_search_applies_result_filter_before_final_limit(service_mod):
     assert service._canonical.search.call_args.kwargs["item_filter"] is not None
 
 
-def test_ledger_search_never_merges_stamped_legacy_rows(service_mod):
+def test_ledger_search_never_merges_stamped_legacy_rows(service_mod, monkeypatch):
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
     service = service_mod.MemoryService(db_client=_Db())
     canonical = _memory(service_mod, "canonical-ledger").model_copy(
         update={
@@ -2192,7 +2215,8 @@ def test_ledger_search_never_merges_stamped_legacy_rows(service_mod):
     service.history.search.assert_not_called()
 
 
-def test_ledger_search_survives_legacy_provider_outage(service_mod):
+def test_ledger_search_survives_legacy_provider_outage(service_mod, monkeypatch):
+    monkeypatch.setenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "on")
     service = service_mod.MemoryService(db_client=_Db())
     canonical = _memory(service_mod, "canonical-ledger").model_copy(
         update={

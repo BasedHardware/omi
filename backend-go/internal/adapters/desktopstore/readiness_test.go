@@ -8,6 +8,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/desktop/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
@@ -32,7 +33,7 @@ func TestRedisReadinessWireFailures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthNone}})
+			call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
 			if got := probe.Ping(t.Context(), call); got != tc.want {
 				t.Errorf("got probe result %d, want %d", got, tc.want)
 			}

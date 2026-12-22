@@ -196,7 +196,7 @@ def test_workflow_exposes_optional_override_inputs_and_applies_them_on_both_helm
         ".github/scripts/listen_helm_env_overrides.py",
         'LISTEN_ENV_OVERRIDES=()',
         'done < "${LISTEN_HELM_ENV_OVERRIDES_ARGV}"',
-        '.github/scripts/listen_overlay_evidence.py argv',
+        '.github/scripts/listen_helm_argv.py argv',
         '--overrides-file "$LISTEN_HELM_ENV_OVERRIDES_ARGV"',
     ):
         assert fragment in text, fragment
@@ -585,20 +585,12 @@ def test_prod_refuses_the_retired_private_env_overlay(tmp_path: Path):
     assert SENTINEL not in result.stdout + result.stderr
 
 
-def test_secret_reaches_only_the_evidence_and_migrate_steps_via_env():
+def test_secret_reaches_only_the_migrate_step_via_env():
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert text.count("secrets.LISTEN_PRIVATE_VALUES_YAML") == 2
-    evidence = _step("Produce private-overlay effect receipt without mutation")
-    assert evidence["if"] == "${{ inputs.mode == 'evidence' }}"
-    # Guarded: step env is evaluated even when the step is skipped, and fromJSON('') fails the template.
-    assert evidence["env"]["LISTEN_PRIVATE_VALUES_YAML"] == (
-        "${{ inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).overlay_state != 'references' "
-        "&& secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}"
-    )
-    assert "secrets." not in evidence["run"]
+    assert text.count("secrets.LISTEN_PRIVATE_VALUES_YAML") == 1
     step = _step(MIGRATE)
     # Never on the deploy path: a code deploy renders references only.
-    assert step["if"] == "${{ inputs.mode != 'evidence' && inputs.mode == 'private-env-migrate' }}"
+    assert step["if"] == "${{ inputs.mode == 'private-env-migrate' }}"
     assert step["env"] == {"LISTEN_PRIVATE_VALUES_YAML": "${{ secrets.LISTEN_PRIVATE_VALUES_YAML }}"}
     assert "listen_private_env.py migrate" in step["run"]
     assert "umask 077" in step["run"]
@@ -608,7 +600,7 @@ def test_secret_reaches_only_the_evidence_and_migrate_steps_via_env():
         script = other.get("run") or ""
         for leak in ("--debug", "set -x", "set -o xtrace"):
             assert leak not in script, (other.get("name"), leak)
-        if other.get("name") not in (MIGRATE, "Produce private-overlay effect receipt without mutation"):
+        if other.get("name") != MIGRATE:
             assert "LISTEN_PRIVATE_VALUES_YAML" not in json.dumps(other.get("env") or {}), other.get("name")
 
 
@@ -626,7 +618,7 @@ def test_migrate_mode_installs_before_the_secret_and_never_rolls():
         "Force-sync and verify private listen env against live (no roll)",
     }
     for step in migrate_steps:
-        assert step["if"] == "${{ inputs.mode != 'evidence' && inputs.mode == 'private-env-migrate' }}"
+        assert step["if"] == "${{ inputs.mode == 'private-env-migrate' }}"
         assert "helm -n" not in (step.get("run") or "") and "rollout" not in (step.get("run") or ""), step["name"]
     apply = _step("Apply the listen private-env ExternalSecret (no roll)")["run"]
     assert '--show-only templates/listen-private-env.yaml | kubectl -n "$namespace" apply -f -' in apply
@@ -637,13 +629,19 @@ def test_migrate_mode_installs_before_the_secret_and_never_rolls():
 
 def test_guard_runs_after_the_secret_sync_and_before_the_listen_upgrade():
     names = [step.get("name") for step in _workflow_steps()]
+    weighted = "Run the protected weighted Listen rollout"
+    upgrade = "Upgrade backend-listen Helm chart"
     assert (
         names.index("Upgrade backend-secrets Helm chart")
         < names.index(GUARD)
-        < names.index("Upgrade backend-listen Helm chart")
+        < min(names.index(weighted), names.index(upgrade))
     )
     guard = _step(GUARD)
-    assert guard["if"] == _step("Upgrade backend-listen Helm chart")["if"]
+    assert _step(upgrade)["if"] == "${{ ((github.event.inputs.mode || 'deploy') == 'deploy') }}"
+    assert _step(weighted)["if"] == "${{ inputs.mode == 'weighted' }}"
+    assert guard["if"] == (
+        "${{ " "((github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted') }}"
+    )
     assert "listen_private_env.py guard" in guard["run"]
 
 

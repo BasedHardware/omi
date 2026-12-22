@@ -381,7 +381,6 @@ class UIEvidenceTests(unittest.TestCase):
             "app/lib/theme.dart": "ThemeData buildOmiTheme() => ThemeData.dark();",
             "web/frontend/src/Home.tsx": "x",
             "web/frontend/src/styles/app.css": "x",
-            "web/admin/app/page.tsx": "x",
         }
         for path, text in cases.items():
             with self.subTest(path=path):
@@ -413,12 +412,12 @@ class UIEvidenceTests(unittest.TestCase):
         from run_checks import load_manifest, resolve_checks
 
         manifest = load_manifest(SCRIPT_DIR.parent / "checks-manifest.yaml")
-        paths = ("app/lib/pages/home.dart", UI_FILE, "desktop/macos/Desktop/Sources/Main.swift", "desktop/windows/src/views/Home.tsx", "desktop/windows/src/renderer/src/styles/globals.css", "web/frontend/src/Home.tsx", "web/admin/app/page.tsx")
+        paths = ("app/lib/pages/home.dart", UI_FILE, "desktop/macos/Desktop/Sources/Main.swift", "desktop/windows/src/views/Home.tsx", "desktop/windows/src/renderer/src/styles/globals.css", "web/frontend/src/Home.tsx")
         for path in paths:
             self.assertTrue(CHECK.is_ui_source(path), path)
             for lane in ("local", "ci"):
                 self.assertIn("ui-evidence", {check.id for check in resolve_checks(manifest, [path], lane)}, (path, lane))
-        for path in ("backend/main.py", "app/test/home.dart", "desktop/windows/src/main.js", "web/admin/lib/api.ts", "desktop/windows/src/main.ts"):
+        for path in ("backend/main.py", "app/test/home.dart", "desktop/windows/src/main.js", "web/admin/lib/api.ts", "desktop/windows/src/main.ts", "web/admin/app/page.tsx"):
             self.assertFalse(CHECK.is_ui_source(path), path)
 
     def test_pure_dart_analytics_under_pages_needs_no_evidence(self) -> None:
@@ -428,6 +427,76 @@ class UIEvidenceTests(unittest.TestCase):
         self.assert_pass(self.run_check())
         self.assertTrue(CHECK.is_ui_source(path))  # fail closed without source
         self.assertTrue(CHECK.is_ui_source(path, "import 'package:flutter/material.dart';\nvoid track() {}\n"))
+
+    def test_non_ui_dart_helpers_under_pages_need_no_evidence(self) -> None:
+        for suffix in ("mixin", "service", "controller", "helper", "telemetry"):
+            path = f"app/lib/pages/home/firmware_{suffix}.dart"
+            with self.subTest(path=path):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.write(path, "import 'package:omi/utils/logger.dart';\nvoid retry() {}\n")
+                self.commit()
+                self.assert_pass(self.run_check())
+                self.write(path, "import 'package:flutter/widgets.dart';\nmixin M on State<StatefulWidget> {}\n")
+                self.commit()
+                self.assert_fail(self.run_check(), "no tracked UI screenshot")
+        self.assertTrue(CHECK.is_ui_source("app/lib/pages/home/firmware_page.dart", "void retry() {}\n"))
+
+    def test_internal_admin_dashboard_needs_no_evidence(self) -> None:
+        # ANX event:ev-3d5a821ec02a51b992c7: admin.omi.me is an internal ops tool, not customer UI.
+        self.write("web/admin/app/(protected)/dashboard/ops/page.tsx", "x\n")
+        self.write("web/admin/app/globals.css", "x\n")
+        self.commit()
+        self.assert_pass(self.run_check(absent_body=True))
+
+    def test_translation_fill_needs_no_evidence_unless_english_changes(self) -> None:
+        de = "app/lib/l10n/app_localizations_de.dart"
+        self.write(de, "class AppLocalizationsDe {\n  String get a => 'A';\n}\n")
+        self.write("app/lib/l10n/app_en.arb", '{"a": "A"}\n')
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.write(de, "class AppLocalizationsDe {\n  String get a => 'Ä';\n}\n")
+        self.commit()
+        self.assert_pass(self.run_check(absent_body=True))
+        self.write("app/lib/l10n/app_en.arb", '{"a": "Aa"}\n')
+        self.commit()
+        self.assert_fail(self.run_check(), "no tracked UI screenshot")
+        # English and the shared registry stay rendered UI.
+        self.assertFalse(CHECK.translation_fill("app/lib/l10n/app_localizations_en.dart", set()))
+        self.assertFalse(CHECK.translation_fill("app/lib/l10n/app_localizations.dart", set()))
+        self.assertTrue(CHECK.translation_fill("app/lib/l10n/app_localizations_zh.dart", set()))
+
+    def test_deletion_only_string_table_needs_no_evidence(self) -> None:
+        en = "app/lib/l10n/app_localizations_en.dart"
+        self.write(en, "class AppLocalizationsEn {\n  String get a => 'A';\n  String get gone => 'Gone';\n}\n")
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.write(en, "class AppLocalizationsEn {\n  String get a => 'A';\n}\n")
+        self.commit()
+        self.assert_pass(self.run_check(absent_body=True))
+        self.write(en, "class AppLocalizationsEn {\n  String get a => 'B';\n}\n")
+        self.commit()
+        self.assert_fail(self.run_check(), "no tracked UI screenshot")
+        # F3: deleting a locale from the shared registry app_localizations.dart stays gated.
+        reg = "app/lib/l10n/app_localizations.dart"
+        self.git("checkout", "-q", "--detach", self.base)
+        self.write(reg, "const supportedLocales = [\n  Locale('en'),\n  Locale('fr'),\n];\n")
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.write(reg, "const supportedLocales = [\n  Locale('en'),\n];\n")
+        self.commit()
+        self.assert_fail(self.run_check(absent_body=True), "no tracked UI screenshot")
+        # F1: nested Sources/*/UI/ Swift files stay gated.
+        self.assertTrue(CHECK.is_ui_source("desktop/macos/Desktop/Sources/Rewind/UI/RewindPage+CaptureHealth.swift", "import Foundation\n"))
+
+    def test_path_rules_come_from_the_shared_config(self) -> None:
+        shared = json.loads((SCRIPT_DIR / "ui-paths.json").read_text(encoding="utf-8"))
+        self.assertEqual(CHECK.GENERATED_API_FILES, frozenset(shared["generated_api_files"]))
+        self.assertEqual(CHECK.INTERNAL_UI_PREFIXES, ("web/admin/",))
+        self.assertEqual(CHECK.DART_ANALYTICS_PATH_RE.pattern, shared["dart_non_ui_helper"]["path"])
+        self.assertEqual(CHECK.L10N_EN_SOURCE, "app/lib/l10n/app_en.arb")
 
 
 if __name__ == "__main__":

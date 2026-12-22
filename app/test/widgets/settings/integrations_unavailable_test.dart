@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +8,7 @@ import 'package:omi/backend/http/api/integrations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
+import 'package:omi/pages/settings/device_calendar_detail_page.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -61,6 +63,26 @@ void main() {
     return browser;
   }
 
+  testWidgets('a new user reaches native calendar setup without OAuth', (tester) async {
+    final integrations = IntegrationProvider(
+      fetchStatus: (key) async => IntegrationResponse(appKey: key, connected: false),
+      persistPref: (_, __) async {},
+    );
+    final browser = await pumpIntegrations(tester, integrations);
+    final nativeCalendar =
+        find.text(defaultTargetPlatform == TargetPlatform.iOS ? 'Apple Calendar' : 'Device Calendar');
+    expect(find.text('Google Calendar'), findsNothing);
+    expect(find.text('Gmail'), findsNothing);
+
+    await tester.tap(nativeCalendar);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DeviceCalendarDetailPage), findsOneWidget);
+    expect(find.byKey(const ValueKey('device_calendar_connect')), findsOneWidget);
+    expect(browser.launches, isEmpty);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
+
+  const desktop = TargetPlatformVariant({TargetPlatform.macOS});
   testWidgets('an integration the server cannot connect yet reads Coming soon and does not start OAuth',
       (tester) async {
     final integrations = IntegrationProvider(
@@ -68,12 +90,14 @@ void main() {
             IntegrationResponse(appKey: key, connected: false, available: key != IntegrationApp.gmail.key),
         persistPref: (_, __) async {});
     final browser = await pumpIntegrations(tester, integrations);
+    expect(find.text('Google Calendar'), findsOneWidget);
+    expect(find.text('Device Calendar'), findsNothing);
     expect(find.text('Coming Soon'), findsOneWidget);
     await tester.tap(find.text('Gmail'));
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Continue'), findsNothing);
     expect(browser.launches, isEmpty);
-  });
+  }, variant: desktop);
 
   for (final availableAfterRetry in [false, true]) {
     testWidgets('an unavailable Gmail row retries a failed refresh and recovers to available=$availableAfterRetry',
@@ -106,6 +130,6 @@ void main() {
       expect(find.text('Coming Soon'), availableAfterRetry ? findsNothing : findsOneWidget);
       expect(find.text('Continue'), findsNothing);
       expect(browser.launches, isEmpty);
-    });
+    }, variant: desktop);
   }
 }

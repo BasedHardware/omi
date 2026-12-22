@@ -80,8 +80,14 @@ const heldReprocess409Body = {
   },
 };
 
+/// [json] as a server from before `transcription_wait` sends it: the app learns the row is
+/// waiting only from a 409 answer to its retry.
+Map<String, dynamic> withoutTranscriptionWait(Map<String, dynamic> json) => {...json}..remove('transcription_wait');
+
 ServerConversation heldListRow() => ServerConversation.fromJson(heldListRowJson());
 ServerConversation heldDetail() => ServerConversation.fromJson(heldDetailJson());
+ServerConversation heldListRowOlderServer() => ServerConversation.fromJson(withoutTranscriptionWait(heldListRowJson()));
+ServerConversation heldDetailOlderServer() => ServerConversation.fromJson(withoutTranscriptionWait(heldDetailJson()));
 ServerConversation heldRetryWaiting() => ServerConversation.fromJson(heldRetryWaitingJson());
 
 http.Response heldJsonResponse(int status, Object body) =>

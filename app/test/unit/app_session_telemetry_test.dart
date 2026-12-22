@@ -27,6 +27,27 @@ void main() {
 
   tearDown(AnalyticsManager.resetForTesting);
 
+  for (final patch in [0, 3]) {
+    test('first cold session carries the known running patch $patch without another event', () async {
+      AnalyticsManager().setRunningPatch(patch);
+      telemetry.recordColdStart();
+      await AnalyticsManager.flushPending(force: true);
+      expect(adapter.events.single.properties, containsPair('shorebird_patch', patch));
+    });
+  }
+
+  test('late patch evidence does not relabel the earlier session or bypass opt-out', () async {
+    telemetry.recordColdStart();
+    await AnalyticsManager.flushPending(force: true);
+    expect(adapter.events.single.properties, isNot(contains('shorebird_patch')));
+    AnalyticsManager().optOutTracking();
+    AnalyticsManager().setRunningPatch(1);
+    telemetry.recordBackgrounded();
+    telemetry.recordResumed();
+    await AnalyticsManager.flushPending(force: true);
+    expect(adapter.events, hasLength(1));
+  });
+
   test('records one cold-start session', () async {
     telemetry.recordColdStart();
     telemetry.recordColdStart();

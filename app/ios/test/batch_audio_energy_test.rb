@@ -10,6 +10,7 @@ class BatchAudioEnergyTest < Minitest::Test
     sources = %w[
       Runner/SafeFoundationSinks.swift
       Runner/Batch/BaseBatchAudioWriter.swift
+      Runner/Batch/OmiLockedParkUploader.swift
       Runner/Batch/BatchAudioWriter.swift
       test/batch_audio_energy_test.swift
     ].map { |path| File.join(ios_root, path) }

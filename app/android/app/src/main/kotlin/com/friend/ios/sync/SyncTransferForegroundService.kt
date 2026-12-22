@@ -37,9 +37,12 @@ class SyncTransferForegroundService : Service() {
     companion object {
         private const val TAG = "SyncTransfer.FgService"
         private const val EXTRA_TEXT = "notification_text"
+        private const val EXTRA_GENERATION = "lease_generation"
         private const val ACTION_STOP = "com.friend.ios.sync.STOP"
         @Volatile private var cancellationRequested = false
         @Volatile private var activeService: SyncTransferForegroundService? = null
+        // Main-thread events. A null reason confirms promotion and wake-lock acquisition.
+        internal var onLeaseState: ((Long, String?) -> Unit)? = null
         internal const val TIMEOUT_PREFS = "sync_transfer_timeout"
 
         private fun timeoutPolicy(context: Context) = DataSyncTimeoutPolicy(
@@ -48,11 +51,10 @@ class SyncTransferForegroundService : Service() {
 
         /**
          * Promote the service to the foreground and hold a partial wake lock.
-         * Returns whether the OS accepted the start; Dart treats a rejection
-         * as non-fatal (transfer continues without OS keep-alive).
+         * Returns whether the OS accepted the start request.
          */
         @MainThread
-        fun start(context: Context, text: String? = null): Boolean {
+        fun start(context: Context, text: String? = null, generation: Long? = null): Boolean {
             if (!timeoutPolicy(context).canStart()) {
                 Log.w(TAG, "dataSync timeout refusal window active; refusing sync keep-alive restart")
                 return false
@@ -62,7 +64,8 @@ class SyncTransferForegroundService : Service() {
                 if (!text.isNullOrBlank()) {
                     intent.putExtra(EXTRA_TEXT, text)
                 }
-                ContextCompat.startForegroundService(context, intent)
+                if (generation != null) intent.putExtra(EXTRA_GENERATION, generation)
+                ContextCompat.startForegroundService(context, intent) ?: return false
                 cancellationRequested = false
                 true
             } catch (e: Exception) {
@@ -98,6 +101,7 @@ class SyncTransferForegroundService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var leaseGeneration: Long? = null
     private val handler = Handler(Looper.getMainLooper())
     private val wakeLockLease by lazy {
         SyncTransferWakeLock(
@@ -140,12 +144,15 @@ class SyncTransferForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Do not re-promote a refused queued restart. onCreate still satisfies
-        // the foreground deadline for an already-accepted cold start.
+        val generation = intent?.getLongExtra(EXTRA_GENERATION, -1L)?.takeIf { it >= 0 }
         if (!timeoutPolicy.canStart()) {
+            // A start queued before timeout can reach this instance without
+            // another onCreate. Satisfy its deadline without re-entering dataSync.
+            promoteColdStart()
             Log.w(TAG, "dataSync timeout refusal window active; stopping queued sync keep-alive start")
+            generation?.let { onLeaseState?.invoke(it, "start_refused") }
             stopWakeLock()
-            stopSelf()
+            stopSelfResult(startId)
             return START_NOT_STICKY
         }
         // A queued stop after a fresh start has been accepted cannot stop,
@@ -165,12 +172,15 @@ class SyncTransferForegroundService : Service() {
         // stopping, including when the early promotion could not complete.
         val notification = buildNotification(intent?.getStringExtra(EXTRA_TEXT))
         if (!promoteToForeground(notification)) {
+            generation?.let { onLeaseState?.invoke(it, "promotion_failed") }
             stopWakeLock()
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
+        leaseGeneration = generation
         wakeLockLease.start(SystemClock.elapsedRealtime())
         activeService = this
+        generation?.let { onLeaseState?.invoke(it, null) }
         return START_NOT_STICKY
     }
 
@@ -213,7 +223,6 @@ class SyncTransferForegroundService : Service() {
     // 6 hours in a rolling 24-hour period. When a limit is reached the system calls onTimeout;
     // if the service is still running a few seconds later, it crashes the process with
     // ForegroundServiceDidNotStopInTimeException.
-    // Stop here; the Dart transfer continues without the keep-alive, as it does when a start is refused.
     override fun onTimeout(startId: Int) {
         stopForTimeout()
     }
@@ -227,6 +236,8 @@ class SyncTransferForegroundService : Service() {
 
     private fun stopForTimeout() {
         Log.w(TAG, "Foreground service time limit reached; stopping sync keep-alive")
+        leaseGeneration?.let { onLeaseState?.invoke(it, "timeout") }
+        leaseGeneration = null
         stopWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -252,8 +263,7 @@ class SyncTransferForegroundService : Service() {
         wakeLockLease.stop()
     }
 
-    @SuppressLint("WakelockTimeout") // The unbounded call is the explicit legacy rollback.
-    private fun acquireWakeLock(timeoutMs: Long?) {
+    private fun acquireWakeLock(timeoutMs: Long) {
         val held = wakeLock ?: run {
             val pm = getSystemService(PowerManager::class.java) ?: return
             pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, SyncTransferKeepAlivePolicy.WAKE_LOCK_TAG).also {
@@ -261,7 +271,7 @@ class SyncTransferForegroundService : Service() {
                 wakeLock = it
             }
         }
-        if (timeoutMs != null) held.acquire(timeoutMs) else if (!held.isHeld) held.acquire()
+        held.acquire(timeoutMs)
     }
 
     private fun releaseWakeLock() {

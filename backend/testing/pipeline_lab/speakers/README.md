@@ -24,6 +24,7 @@ python -m testing.pipeline_lab.speakers bench --corpus NAME --arm base \
 | `score.py` | Scorecards from production's own scorer (`utils/stt/diarization_eval.py`): attribution (Hungarian 1:1 per word), owner precision and recall, named accuracy, wrong-name rate, named coverage, speaker-count error. Pooled by summing counts over the conversations every arm labeled. |
 | `silver.py` | Silver truth for corpora nobody has labeled: words where pyannote community-1 and NVIDIA Streaming Sortformer v2 agree; identity only from a strict voiceprint match (owner also near-field) or the owner's own manual corrections. |
 | `prod_diagnose.py` | Runs today's resolver and staged-unit final pass read-only on the owner's own conversations (production flags from `deploy/runtime_env.yaml`, writes refused, models on the peer) and records why each one abstains plus the labels it would produce. |
+| `tapsim.py` | Naming-tap simulator (`tapsim [--corpus NAME]`): one user tap per unnamed placed voice under `line`, `voice` (the server's `whole_recording` expansion, pinned to `utils/recording_speakers.assign` by test) and `voice_guarded` (whole voice only if every line it would write is unnamed, non-wearer and placed). Counts correct and wrong named words, overwritten labels and residual unnamed lines on synthetic fixtures and, with oracle diarization, a public corpus. Labels only. |
 
 ## Metrics and what they can claim
 

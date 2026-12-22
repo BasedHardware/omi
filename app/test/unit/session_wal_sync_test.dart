@@ -279,4 +279,22 @@ void main() {
       expect(content.contains('"status":"synced"'), true);
     });
   });
+
+  // Astra pre-release review of #28889, finding 6: the Standard batch budget reads this.
+  test('unacknowledged disk audio counts refused and future-dated rows the session view leaves out', () {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final refused = _makeWal(timerStart: now - 60, status: WalStatus.uploadRejected)
+      ..uploadRejectionReason = WalUploadRejection.tooLarge; // HTTP 413, still on disk
+    final futureDated = _makeWal(timerStart: now + 3600); // the clock rolled back after capture
+    final unsent = _makeWal(timerStart: now - 30);
+    sync.testWals = [
+      refused,
+      futureDated,
+      unsent,
+      _makeWal(timerStart: now - 90, status: WalStatus.synced),
+      _makeWal(timerStart: now - 20, storage: WalStorage.mem),
+    ];
+    expect(sync.getSessionUnsyncedWals(0), [unsent], reason: 'the session view: unsent and not in the future');
+    expect(sync.unacknowledgedDiskWals(), unorderedEquals([refused, futureDated, unsent]));
+  });
 }

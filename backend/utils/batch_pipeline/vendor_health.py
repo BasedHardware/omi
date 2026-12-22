@@ -284,9 +284,11 @@ class HealthStore(Protocol):
         limit: int,
         fresh: bool = False,
         expected_lease: float | None = None,
+        idle_start: bool = False,
     ) -> float | None: ...
     def release_slot_if(self, service: str, member: str, lease: float) -> None: ...
     def slots_in_use(self, service: str, now: float) -> int: ...
+    def slot_held(self, service: str, member: str, now: float) -> bool: ...
 
 
 def _day(now: float) -> int:
@@ -384,6 +386,7 @@ class MemoryStore:
         limit: int,
         fresh: bool = False,
         expected_lease: float | None = None,
+        idle_start: bool = False,
     ) -> float | None:
         with self._lock:
             slots = self._slots.setdefault(service, {})
@@ -393,6 +396,8 @@ class MemoryStore:
             if expected_lease is not None and held != expected_lease:
                 return None
             if held is not None and fresh:
+                return None
+            if held is not None and idle_start and len(slots) > 1:
                 return None
             if held is None and len(slots) >= limit:
                 return None
@@ -412,6 +417,10 @@ class MemoryStore:
     def slots_in_use(self, service: str, now: float) -> int:
         with self._lock:
             return sum(1 for expires in self._slots.get(service, {}).values() if expires > now)
+
+    def slot_held(self, service: str, member: str, now: float) -> bool:
+        with self._lock:
+            return self._slots.get(service, {}).get(member, 0.0) > now
 
 
 # Atomic across pods: refuse at either cap, else count the reservation on every usage key.
@@ -442,6 +451,9 @@ if ARGV[7] ~= '' and (not held or tonumber(held) ~= tonumber(ARGV[7])) then
   return false
 end
 if held and ARGV[6] == '1' then
+  return false
+end
+if held and ARGV[8] == '1' and redis.call('ZCARD', KEYS[1]) > 1 then
   return false
 end
 if not held and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
@@ -566,6 +578,7 @@ class RedisStore:
         limit: int,
         fresh: bool = False,
         expected_lease: float | None = None,
+        idle_start: bool = False,
     ) -> float | None:
         key = self._key(service, 'inflight')
         args = [
@@ -576,6 +589,7 @@ class RedisStore:
             int(2 * SLOT_LEASE_SECONDS),
             '1' if fresh else '0',
             '' if expected_lease is None else repr(expected_lease),
+            '1' if idle_start else '0',
         ]
         result = self.client.eval(_TAKE_SLOT_LUA, 1, key, *args)
         return None if result is None else float(result)
@@ -585,6 +599,10 @@ class RedisStore:
 
     def slots_in_use(self, service: str, now: float) -> int:
         return int(self.client.zcount(self._key(service, 'inflight'), f'({now}', '+inf'))
+
+    def slot_held(self, service: str, member: str, now: float) -> bool:
+        lease = self.client.zscore(self._key(service, 'inflight'), member)
+        return lease is not None and float(lease) > now
 
 
 # --- service --------------------------------------------------------------------------------------
@@ -795,7 +813,13 @@ class VendorHealthService:
         return self.acquire_slot(service, member)
 
     def acquire_slot(
-        self, service: str, member: str, *, adopt: bool = False, expected_lease: float | None = None
+        self,
+        service: str,
+        member: str,
+        *,
+        adopt: bool = False,
+        expected_lease: float | None = None,
+        idle_only: bool = False,
     ) -> float | None:
         """Return the written generation. Adoption is for a claimed overflow delivery only."""
         if service == contracts.GPU:
@@ -806,12 +830,23 @@ class VendorHealthService:
             limit = config.in_flight_limit(service, self.settings().for_vendor(service))
             if limit <= 0:
                 return NO_LEASE
+            # An old unit may start only in an empty fleet slot set. Use
+            # the same atomic check-and-reserve, including on failover.
+            if idle_only:
+                limit = 1
             if self.shared is None and self.fleet_slots:
                 return None
             now = self.clock()
             store = self.shared if self.shared is not None else self.local
             return store.take_slot(
-                service, member, now, limit, fresh=not adopt and expected_lease is None, expected_lease=expected_lease
+                service,
+                member,
+                now,
+                limit,
+                fresh=not adopt and expected_lease is None,
+                expected_lease=expected_lease,
+                # A pre-rollout overflow reservation is not an active call.
+                idle_start=idle_only and expected_lease is None,
             )
         except Exception as error:
             logger.warning('event=batch_vendor_slot outcome=unavailable exception_type=%s', type(error).__name__)
@@ -826,6 +861,26 @@ class VendorHealthService:
             store.release_slot_if(service, member, lease)
         except Exception as error:
             logger.warning('event=batch_vendor_slot outcome=release_failed exception_type=%s', type(error).__name__)
+
+    def slots_full(self, service: str, member: str) -> bool:
+        """True only when the store answers that every in-flight slot of the vendor is taken by someone
+        other than ``member`` (a member holding a slot, such as an overflow reservation, may adopt it).
+
+        False on any doubt (GPU, kill switch off, no limit, a fleet cap without the shared store,
+        store failure), so a caller that skips work on True never strands a unit. Never raises."""
+        try:
+            if service == contracts.GPU or service not in contracts.VENDOR_SERVICES or not self.enabled():
+                return False
+            if self.shared is None and self.fleet_slots:
+                return False
+            limit = config.in_flight_limit(service, self.settings().for_vendor(service))
+            if limit <= 0:
+                return False
+            store = self.shared if self.shared is not None else self.local
+            now = self.clock()
+            return store.slots_in_use(service, now) >= limit and not store.slot_held(service, member, now)
+        except Exception:
+            return False
 
     def free_slots(self, service: str) -> int:
         """Slots the vendor has free now; 0 on any failure or with the kill switch off. Never raises."""

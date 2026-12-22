@@ -16,6 +16,10 @@ class SummaryVectorIndex:
     def __init__(self, index: Any):
         self.index = index
 
+    def describe_index_stats(self) -> Any:
+        # Read-only control call; the first-seen-owner route probe needs the dimension.
+        return self.index.describe_index_stats()
+
     def query(self, *, _request_timeout: float, **kwargs: Any) -> Any:
         async def request() -> Any:
             # Pinecone 7.3.0's aiohttp transport ignores _request_timeout. The

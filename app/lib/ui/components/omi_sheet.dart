@@ -163,6 +163,7 @@ class OmiSheetScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasHeader = title != null || showCloseButton;
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     return Padding(
       padding: EdgeInsets.only(bottom: keyboard),
@@ -176,14 +177,22 @@ class OmiSheetScaffold extends StatelessWidget {
               Padding(
                 padding: const EdgeInsetsDirectional.only(start: OmiSpacing.md, end: OmiSpacing.xxs),
                 child: Row(
+                  crossAxisAlignment: largeText ? CrossAxisAlignment.start : CrossAxisAlignment.center,
                   children: [
                     Expanded(
                       child: title == null
                           ? const SizedBox.shrink()
-                          : Semantics(
-                              header: true,
-                              child:
-                                  Text(title!, style: OmiType.headline, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          : Padding(
+                              padding: EdgeInsets.symmetric(vertical: largeText ? OmiSpacing.xs : 0),
+                              child: Semantics(
+                                header: true,
+                                child: Text(
+                                  title!,
+                                  style: OmiType.headline,
+                                  maxLines: largeText ? null : 2,
+                                  overflow: largeText ? null : TextOverflow.ellipsis,
+                                ),
+                              ),
                             ),
                     ),
                     if (showCloseButton) OmiCloseButton(onPressed: onClose, color: OmiColors.textSecondary),

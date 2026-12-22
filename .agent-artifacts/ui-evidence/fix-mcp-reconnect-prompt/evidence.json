@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-mcp-reconnect-prompt.png",
+      "platform": "mobile-ios",
+      "description": "MCP app detail page showing notice and Reconnect button when stored sign-in was refused",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-mcp-reconnected.png",
+      "platform": "mobile-ios",
+      "description": "MCP app detail page after fresh sign-in clears the mark and hides Reconnect",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

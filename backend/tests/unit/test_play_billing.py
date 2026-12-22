@@ -171,6 +171,9 @@ class FakeUsers:
     def get_stripe_customer_id(self, uid):
         return self.customers.get(uid)
 
+    def get_user_subscription_promo(self, uid):
+        return None
+
 
 @pytest.fixture
 def env(monkeypatch):
@@ -192,6 +195,12 @@ def env(monkeypatch):
             play_billing, name, SimpleNamespace(**{label: lambda uid, label=label: effects.append(label)})
         )
     monkeypatch.setattr(play_billing, 'clear_fair_use_on_upgrade', lambda uid: effects.append('fair_use'))
+    releases = []
+    monkeypatch.setattr(
+        play_billing,
+        'go_paid_release',
+        SimpleNamespace(stored_plan=users.get_user_subscription, after_paid_save=lambda *args: releases.append(args)),
+    )
     stripe_subs = []
 
     def stripe_list(limit=10, status=None, **_):
@@ -205,7 +214,9 @@ def env(monkeypatch):
         if name.startswith('PLAY_') or name in (config.ANDROID_BILLING_ENV, config.MIN_BUILD_ENV):
             monkeypatch.delenv(name)
     monkeypatch.setenv(config.ACCOUNT_ID_KEY_ENV, TEST_ACCOUNT_KEY)
-    return SimpleNamespace(store=store, users=users, publisher=publisher, effects=effects, stripe_subs=stripe_subs)
+    return SimpleNamespace(
+        store=store, users=users, publisher=publisher, effects=effects, stripe_subs=stripe_subs, releases=releases
+    )
 
 
 def _row(env, uid=UID):
@@ -239,6 +250,10 @@ def test_active_purchase_acknowledges_binds_and_grants_omi_pro(env):
         'unlock_all_action_items',
         'fair_use',
     ]
+    # A free owner's parked Go chunks are released after the write, as on Stripe (F6).
+    [(uid, source, previous, granted)] = env.releases
+    assert (uid, source) == (UID, f'play:{play_db.token_key(TOKEN)}:{NOW + 30 * DAY}')
+    assert previous.plan == PlanType.basic and granted.plan == PlanType.unlimited_v2
     doc = env.store.docs[play_db.token_key(TOKEN)]
     assert doc['uid'] == UID and doc['base_plan_id'] == 'monthly' and doc['auto_renewing'] is True
     assert doc['obfuscated_account_id'] == play_billing.obfuscated_account_id(UID)
@@ -856,3 +871,61 @@ def test_publisher_rest_urls_and_missing_token_mapping():
         ('GET', f'{base}/purchases/subscriptionsv2/tokens/missing%2Ftoken'),
         ('POST', f'{base}/purchases/subscriptions/omi_pro/tokens/tok:acknowledge'),
     ]
+
+
+@pytest.mark.parametrize('case', ['disabled', 'active', 'expired', 'revoked', 'conflict', 'malformed', 'bound'])
+def test_restore_hint_requires_current_unambiguous_access(env, monkeypatch, play_routes, case):
+    monkeypatch.setenv('ANDROID_PLAY_RESTORE_HINT', '0' if case == 'disabled' else '1')
+    account = play_billing.obfuscated_account_id(OTHER)
+    data = resource(
+        account='invalid' if case == 'malformed' else account, expiry=NOW - 1 if case == 'expired' else NOW + DAY
+    )
+    if case == 'bound':
+        data['externalAccountIdentifiers'] = {}
+    env.publisher.resources[TOKEN] = data
+    if case in ('revoked', 'conflict', 'bound'):
+        env.store.docs[play_db.token_key(TOKEN)] = {
+            'uid': UID if case == 'conflict' else OTHER,
+            'revoked': case == 'revoked',
+        }
+    with pytest.raises(play_billing.PlayBillingError) as error:
+        _verify()
+    response = play_routes._error(error.value)
+    assert json.loads(response.body)['detail'] == 'purchase_owned_elsewhere'
+    assert (response.headers.get('X-Omi-Play-Restore') == 'entitled') == (case in ('active', 'bound'))
+    assert not env.publisher.acks and not env.users.writes
+
+
+def test_restore_counter_has_bounded_retention(monkeypatch):
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    from database import play_restore_counts as counts
+
+    bucket = Mock()
+    monkeypatch.setattr(counts, '_bucket', bucket)
+    before = datetime.now(timezone.utc)
+    counts.increment('hint_shown')
+    write = bucket.return_value.set.call_args
+    assert write.kwargs == {'merge': True}
+    assert set(write.args[0]) == {'hint_shown', 'expires_at'}
+    recorded = write.args[0]['expires_at'] - timedelta(days=90)
+    assert before <= recorded <= datetime.now(timezone.utc)
+    bucket.assert_called_once_with(recorded.date())
+
+
+def test_restore_counts_suppress_before_division(monkeypatch):
+    from datetime import date
+    from database import play_restore_counts as counts
+
+    row = {'hint_shown': 11, 'restore_succeeded': 9}
+    first = date(2026, 12, 1)
+    monkeypatch.setattr(
+        counts,
+        '_bucket',
+        lambda day: SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: row if day == first else {})),
+    )
+    assert counts.fortnight(first)['restore_succeeded'] is None
+    assert counts.fortnight(first)['restore_per_hint'] is None
+    row['restore_succeeded'] = 10
+    assert counts.fortnight(first)['restore_per_hint'] == 10 / 11

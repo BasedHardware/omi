@@ -1,20 +1,24 @@
 package apix
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -26,20 +30,25 @@ const writeGrace = 10 * time.Second
 
 // exchange is one request moving through the pipeline. It lives on the request goroutine.
 type exchange struct {
-	s         *Server
-	m         *mounted
-	w         http.ResponseWriter
-	r         *http.Request
-	requestID string
-	start     time.Time
-	principal Principal
-	authed    bool
+	s            *Server
+	m            *mounted
+	w            http.ResponseWriter
+	r            *http.Request
+	requestID    string
+	start        time.Time
+	principal    Principal
+	authed       bool
+	gated        bool // the deletion gate read the tenant's marker and admitted it
+	cancelStream context.CancelFunc
 
 	status     int
 	reason     Reason
 	undeclared bool
 	committed  bool
 	stack      string
+	// late is set when the response failed after its status was sent: a body write or a
+	// stream that ended in error. QuietSuccess still logs such a request.
+	late bool
 }
 
 // serveAPI is the API handler: CORS first, because a preflight has no route, then the mux.
@@ -79,7 +88,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	s.record(r.Context(), rules.LogFacts{
 		RequestID: newRequestID(), Unit: unitNone, Route: routeUnmatched, Method: r.Method,
 		Status: cors.Status, Reason: string(reason),
-	}, start)
+	}, start, reason == ReasonClientClosed)
 }
 
 // unmatched answers a request no route serves: 405 with Allow when the path exists under
@@ -107,7 +116,7 @@ func (s *Server) unmatched(w http.ResponseWriter, r *http.Request) {
 	s.record(r.Context(), rules.LogFacts{
 		RequestID: newRequestID(), Unit: unitNone, Route: routeUnmatched, Method: r.Method,
 		Status: x.status, Reason: string(x.reason),
-	}, start)
+	}, start, x.late)
 }
 
 func (s *Server) lookup(pattern string) *mounted {
@@ -127,6 +136,11 @@ func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, m *mounted) 
 	// The request's own context is passed down explicitly: the handler's deadline and a
 	// stream's bound are both derived from it, and the log line outlives it.
 	request := r.Context()
+	if scope := s.cfg.RequestScope; scope != nil {
+		var done func(int)
+		request, done = scope(request, m.route.Method, m.route.Pattern)
+		defer func() { done(x.status) }()
+	}
 	defer x.finish(request)
 	defer x.recovered(request)
 	x.run(request)
@@ -142,11 +156,32 @@ func (x *exchange) run(request context.Context) {
 	}
 	// The deadline is armed before anything that can wait, so it bounds the body read,
 	// authentication, the gate, the fences and the limiter as well as the handler.
+	split := x.s.cfg.MCPFallback != nil && x.m.unit == "mcp-hosted" && x.m.route.Method == http.MethodPost && (x.m.route.Pattern == "/v1/mcp" || x.m.route.Pattern == "/v1/mcp/sse")
+	// The incumbent can spend 45s on one mutation. Preserve the 120s
+	// request budget for fallback. Native reads have a shorter RPC deadline.
 	ctx, cancel := context.WithTimeout(request, x.m.timeout)
 	defer cancel()
 	x.connectionDeadline(ctx, writeGrace)
 
+	if policy.StreamUpload {
+		x.upload(ctx)
+		return
+	}
 	body, refusal := x.readBody(policy.MaxBodyBytes)
+	if refusal == nil && split {
+		if handler := x.s.cfg.MCPFallback(body); handler != nil {
+			// The incumbent owns admission, activity and rate charging for the
+			// whole request. Never retry an admitted native call at this boundary.
+			req := x.r.WithContext(ctx)
+			req.Body = io.NopCloser(bytes.NewReader(body))
+			req.GetBody = nil
+			handler.ServeHTTP(proxyWriter{x.w, x}, req)
+			return
+		}
+	}
+	if refusal == nil && policy.JSONBody {
+		refusal = checkJSON(x.r.Header.Get("Content-Type"), body)
+	}
 	if refusal == nil {
 		refusal = x.admit(ctx, body)
 	}
@@ -154,8 +189,32 @@ func (x *exchange) run(request context.Context) {
 		x.write(x.orInterrupted(ctx, *refusal))
 		return
 	}
-	call := x.requestCall(ctx)
-	out, err := x.m.route.Handle(ctx, call, x.input(body))
+	if policy.Timeout == TimeoutStream {
+		upstream, stop := context.WithCancel(request)
+		defer stop()
+		x.cancelStream = stop
+		ctx = context.WithValue(ctx, streamContextKey{}, upstream)
+	}
+	x.handle(request, ctx, body)
+}
+
+func (x *exchange) handle(request, ctx context.Context, body []byte) {
+	in := x.input(body)
+	in.CanForwardDetail = x.s.cfg.DetailFallback != nil && x.authed && x.gated && !x.m.records &&
+		x.m.unit == "conversations" && x.m.route.Pattern == "/v1/conversations/{conversation_id}" &&
+		x.r.Method == http.MethodGet && x.r.URL.RawQuery == "" && x.m.route.Policy.Effect == EffectPureRead
+	out, err := x.m.route.Handle(ctx, x.requestCall(ctx), in)
+	if in.CanForwardDetail && errors.Is(err, ErrForwardDetail) {
+		if stopped := x.interrupted(ctx); stopped != nil {
+			x.write(*stopped)
+			return
+		}
+		// Stay inside the outer 30s LB budget, including admission and the snapshot.
+		upstream, cancel := context.WithDeadline(ctx, x.start.Add(25*time.Second))
+		defer cancel()
+		x.s.cfg.DetailFallback.ServeHTTP(proxyWriter{x.w, x}, x.r.WithContext(upstream))
+		return
+	}
 	if err != nil {
 		x.write(x.classify(ctx, err))
 		return
@@ -253,7 +312,7 @@ func (x *exchange) serve(request context.Context, out Output) {
 		reason = ReasonAdminImpersonation
 	}
 	undeclared := false
-	if out.Reason != "" && reason != ReasonAdminImpersonation {
+	if out.Reason != "" && out.Reason != ReasonOK && reason != ReasonAdminImpersonation {
 		reason = out.Reason
 		if !x.m.reasons[reason] {
 			reason, undeclared = ReasonUnknown, true
@@ -270,13 +329,18 @@ func (x *exchange) serve(request context.Context, out Output) {
 // input is the handler's view: the body, and only the headers its Policy lists.
 func (x *exchange) input(body []byte) Input {
 	var query url.Values
+	var queryErr error
+	params := func() url.Values {
+		if query == nil {
+			query, queryErr = url.ParseQuery(x.r.URL.RawQuery)
+		}
+		return query
+	}
 	return Input{
-		Path: x.r.PathValue,
-		Query: func(name string) []string {
-			if query == nil {
-				query = x.r.URL.Query()
-			}
-			return query[name]
+		Path:  x.r.PathValue,
+		Query: func(name string) []string { return params()[name] },
+		QueryNames: func() ([]string, error) {
+			return slices.Collect(maps.Keys(params())), queryErr
 		},
 		Header: func(name string) string {
 			if !x.m.headers[http.CanonicalHeaderKey(name)] {
@@ -343,14 +407,18 @@ func (x *exchange) finish(ctx context.Context) {
 		facts.Auth = x.principal.Class.String()
 		facts.TenantHash = x.s.tenantHash(x.principal.Tenant)
 	}
-	x.s.record(ctx, facts, x.start)
+	x.s.record(ctx, facts, x.start, x.late)
 }
 
-// record observes one finished request and writes its line.
-func (s *Server) record(ctx context.Context, facts rules.LogFacts, start time.Time) {
+// record observes one finished request and writes its line. late marks a response that
+// failed after its status was sent, which QuietSuccess must still log.
+func (s *Server) record(ctx context.Context, facts rules.LogFacts, start time.Time, late bool) {
 	elapsed := s.clock.Now().Sub(start)
 	facts.DurationMillis = elapsed.Milliseconds()
 	s.metrics.observe(facts.Unit, facts.Route, facts.Method, facts.Status, Reason(facts.Reason), elapsed.Seconds())
+	if s.cfg.QuietSuccess && !late && facts.Status < http.StatusBadRequest && facts.Stack == "" && !facts.Undeclared {
+		return
+	}
 	level := slog.LevelInfo
 	if facts.Status >= http.StatusInternalServerError {
 		level = slog.LevelError
@@ -387,4 +455,46 @@ func newRequestID() string {
 // unixSeconds is t as Python's time.time() reports it: whole seconds plus the fraction.
 func unixSeconds(t time.Time) float64 {
 	return float64(t.Unix()) + float64(t.Nanosecond())/float64(time.Second)
+}
+
+// FastAPI parses nonempty JSON before solve_dependencies. Missing bodies,
+// other media types and schema errors are validated after admission.
+func checkJSON(contentType string, body []byte) *reply {
+	if len(body) == 0 {
+		return nil
+	}
+	if contentType != "" {
+		media, _, _ := strings.Cut(contentType, ";")
+		main, sub, _ := strings.Cut(strings.ToLower(strings.TrimSpace(media)), "/")
+		if main != "application" || (sub != "json" && !strings.HasSuffix(sub, "+json")) {
+			return nil
+		}
+	}
+	// Starlette passes bytes to json.loads, which strips a leading UTF-8 BOM.
+	body = bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})
+	if !utf8.Valid(body) {
+		r := fromError(&Error{Status: 400, Reason: ReasonBadJSON, Detail: "There was an error parsing the body"}, nil)
+		return &r
+	}
+	if json.Valid(body) {
+		return nil
+	}
+	// FastAPI answers with Python's decoder message and character position.
+	if msg, pos, ok := pyDecodeError([]rune(string(body))); ok {
+		r := fromError(&Error{Status: 422, Reason: ReasonBadJSON, Detail: []issueWire{{
+			Type: "json_invalid", Loc: []any{"body", pos}, Msg: "JSON decode error", Input: struct{}{},
+			Context: map[string]any{"error": msg},
+		}}}, nil)
+		return &r
+	}
+	// NaN and Infinity decode in Python and not in Go. FastAPI uses zero-based character positions. Go counts bytes through
+	// the offending byte, except at EOF where the position is already past it.
+	var raw json.RawMessage
+	err := json.Unmarshal(body, &raw)
+	offset := int64(len(body))
+	if syntax, ok := errors.AsType[*json.SyntaxError](err); ok && syntax.Error() != "unexpected end of JSON input" {
+		offset = syntax.Offset - 1
+	}
+	r := fromError(BadJSON(int64(utf8.RuneCount(body[:offset]))), nil)
+	return &r
 }

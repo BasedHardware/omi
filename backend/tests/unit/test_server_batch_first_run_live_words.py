@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -24,6 +24,42 @@ def fresh_onboarded_cache():
 from config import server_batch
 from routers.listen import conversations
 from tests.unit.test_server_batch_auto_language import admission_env, mobile  # noqa: F401  (autouse env)
+from utils.conversations import lifecycle
+
+
+@pytest.fixture
+def first_run_capture():
+    now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    h, row = mobile(language='en', expected=('en',))
+    h.language_profile.primary = 'en'
+    h.language_profile.source = 'declared'
+    h.first_run_live_words = True
+    h.request.websocket = SimpleNamespace(close=AsyncMock())
+    h.client_device_context.client_device_id = None
+    h.conversation_creation_timeout = 120
+    h.client_conversation_id = None
+    h.recording_session_id = 'session'
+    h.recording_session_ids_by_conversation = {}
+    h.speakers = None
+    h.server_batch_only = False
+    h.server_batch_initialized = False
+    h.state = SimpleNamespace(active=True, close_code=None, current_conversation_id=None)
+    row.update(started_at=now, finished_at=now)
+    controller = conversations.LiveConversationController(h, clock=lambda: now)
+    controller._claim_batch_producer = AsyncMock(return_value=True)
+    controller._persist_policy_and_arm_quiet_check = AsyncMock()
+    controller._refresh_speakers = AsyncMock()
+    controller.send_conversation_session = Mock()
+    return h, row, controller
+
+
+def _resume_binding(row):
+    return {
+        'requires_rollover': False,
+        'conversation_id': row['id'],
+        'conversation_snapshot_known': True,
+        'conversation_snapshot': row,
+    }
 
 
 @pytest.mark.parametrize(
@@ -75,46 +111,85 @@ def test_first_run_policy_keeps_existing_batch_custody():
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('path', ['client_id', 'legacy', 'continuation'])
-async def test_batch_only_resume_closes_on_unowned_live_capture(path):
-    now = datetime(2026, 12, 9, tzinfo=timezone.utc)
-    h, row = mobile(language='en', expected=('en',))
+@pytest.mark.parametrize('path', ['client_id', 'legacy'])
+async def test_prepare_resumes_live_capture_before_stt_admission(path, first_run_capture):
+    h, row, controller = first_run_capture
     row.pop('record_lane_owner')
-    row.update(started_at=now, finished_at=now, external_data={})
+    row['external_data'] = {}
     h.batch_record_capture = None
-    h.server_batch_only = True
-    h.request.websocket = SimpleNamespace(close=AsyncMock())
-    h.client_device_context.client_device_id = None
-    h.conversation_creation_timeout = 120
-    h.client_conversation_id = None if path == 'legacy' else row['id']
-    h.recording_session_id = 'session'
-    h.recording_session_ids_by_conversation = {}
-    h.state = SimpleNamespace(active=True, close_code=None, current_conversation_id=None)
+    if path == 'client_id':
+        h.client_conversation_id = row['id']
     h._policy_resume_candidate = row
-    binding = {
-        'requires_rollover': False,
-        'conversation_id': row['id'],
-        'conversation_snapshot_known': True,
-        'conversation_snapshot': row,
-    }
-    h.persistence = SimpleNamespace(call=AsyncMock(side_effect=[binding]))
-    controller = conversations.LiveConversationController(h, clock=lambda: now)
-    controller._claim_batch_producer = AsyncMock()
+    h.persistence = SimpleNamespace(call=AsyncMock(side_effect=[_resume_binding(row), None]))
 
-    if path == 'continuation':
-        controller._continuation = AsyncMock(
-            return_value={'conversation_id': row['id'], 'recording_session_id': h.recording_session_id}
-        )
-        await controller.create_new_in_progress_conversation(rollover=True)
-    else:
-        await controller.prepare()
+    await controller.prepare()
+
+    assert h.state.current_conversation_id == row['id']
+    assert h.state.active
+    h.request.websocket.close.assert_not_awaited()
+    assert not server_batch.suppress_live(h)  # The receiver can initialize a live provider.
+
+
+@pytest.mark.anyio
+async def test_batch_only_rollover_refuses_unowned_continuation(first_run_capture):
+    h, owned, controller = first_run_capture
+    h.server_batch_only = server_batch.suppress_live(h)
+    h.server_batch_initialized = True
+    assert h.server_batch_only
+    h.state.current_conversation_id = owned['id']
+    h.client_conversation_id = owned['id']
+    row = dict(owned, id='unowned', external_data={})
+    row.pop('record_lane_owner')
+    pointer = {'conversation_id': row['id'], 'recording_session_id': 'other-session'}
+    h.persistence = SimpleNamespace(call=AsyncMock(side_effect=[pointer, _resume_binding(row)]))
+
+    await controller.create_new_in_progress_conversation(rollover=True)
 
     h.request.websocket.close.assert_awaited_once_with(code=1013, reason='Capture policy changed; reconnect')
     assert h.state.close_code == 1013
     assert not h.state.active
-    assert h.state.current_conversation_id is None
+    controller.send_conversation_session.assert_not_called()
+    controller._persist_policy_and_arm_quiet_check.assert_not_awaited()
     controller._claim_batch_producer.assert_not_awaited()
-    h.persistence.call.assert_awaited_once()
+    assert h.persistence.call.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_first_run_batch_only_rollover_reserves_successor(first_run_capture, monkeypatch):
+    h, row, controller = first_run_capture
+    h.server_batch_only = server_batch.suppress_live(h)
+    h.server_batch_initialized = True
+    assert h.server_batch_only
+    assert not server_batch.request_eligible(h)
+    h.state.current_conversation_id = row['id']
+    h.request.conversation_role = None
+    h.request.geolocation = None
+    controller._active_calendar_meeting = AsyncMock(return_value=None)
+    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'false')
+    monkeypatch.setattr(conversations.redis_db, 'get_user_data_protection_level', lambda _uid: 'standard')
+    save = Mock()
+    monkeypatch.setattr(lifecycle.conversations_db, 'upsert_conversation_with_lifecycle', save)
+
+    async def call(fn, *args, **kwargs):
+        if fn is lifecycle.open_live_recording_session:
+            return {'requires_rollover': False, 'conversation_id': args[2]}
+        if fn is lifecycle.create_in_progress_conversation:
+            return fn(*args, **kwargs)
+        assert fn is conversations.redis_db.set_in_progress_conversation_id
+
+    h.persistence = SimpleNamespace(call=call)
+
+    await controller.create_new_in_progress_conversation(rollover=True)
+
+    save.assert_called_once()
+    successor = save.call_args.args[1]
+    assert successor['id'] != row['id']
+    assert successor['record_lane_owner'] == 'batch_live_v1'
+    assert successor['external_data'][server_batch.MARKER] is True
+    assert server_batch.owned(h.batch_record_capture)
+    assert h.state.current_conversation_id == successor['id']
+    assert h.state.active
+    h.request.websocket.close.assert_not_awaited()
 
 
 def test_flag_must_be_exactly_true():

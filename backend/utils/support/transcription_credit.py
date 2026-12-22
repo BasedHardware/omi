@@ -2,8 +2,9 @@
 
 A grant gives one account extra managed transcription seconds, spent only after
 the plan's monthly allowance runs out, live and batch alike, until it expires
-(default 30 days, at most 90). It is the only writer of
-``users/{uid}.support_transcription_credit``; admission reads it in
+(default 30 days, at most 90). It writes
+``users/{uid}.support_transcription_credit`` (the one other writer is the automatic
+grace, ``utils/batch_pipeline/allowance_grace.py``); admission reads it in
 ``utils.subscription.resolve_transcription_allowance`` and the batch hold
 controller re-offers cap-held work at the owner's next check (about 5
 minutes) because a grant changes the owner's entitlement generation. This

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -60,13 +61,18 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
 
   /// A missing Bluetooth (or, on Android 11 and older, location) permission goes through the one
   /// global recovery prompt, [BluetoothGuidanceListener]: "Permissions required" with Open
-  /// Settings. This page never draws its own Bluetooth dialog (onboarding-home #12).
+  /// Settings. This page never draws its own Bluetooth dialog (onboarding-home #12). Android's
+  /// Nearby devices block is the exception: the pairing card already carries its way out (Try Again
+  /// while Android can still ask, Open Settings once it will not), and the prompt covered it.
   Future<void> _scanDevices() async {
     void publishGuidance() {
       if (mounted) unawaited(BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery));
     }
 
-    await _provider?.scanDevices(onShowDialog: publishGuidance, onShowLocationDialog: publishGuidance);
+    await _provider?.scanDevices(
+      onShowDialog: defaultTargetPlatform == TargetPlatform.android ? () {} : publishGuidance,
+      onShowLocationDialog: publishGuidance,
+    );
   }
 
   Future<void> _scanAgain() async {

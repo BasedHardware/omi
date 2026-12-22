@@ -171,6 +171,8 @@ def fingerprint_cases():
         "ids": entry(f"ERROR db.users: load failed for {uid} {doc} {letters} {uuid} {hex_id}"),
         "quotes-number-ip": entry("ERROR db: rejected 'text' and \"quoted\" 32 3.14 from 127.0.0.1"),
         "slug": entry("INFO job: retry log-shard-20261101-ghi and 8777"),
+        "trailing-dash": entry("ERROR db: shard-20261210- failed"),
+        "dash-before-unicode": entry("ERROR db: shard-20261210-é failed"),
         "unicode-mail": entry(f"ERROR api: mail to {mail} failed"),
         "unicode-space": entry("INFO api: a\u00a0b\u202fc १२३"),
         "long-template": entry("ERROR db: " + "猫 " * 123),

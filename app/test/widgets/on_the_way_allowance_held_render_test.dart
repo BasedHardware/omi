@@ -53,15 +53,15 @@ class _Connectivity extends ChangeNotifier implements ConnectivityProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Wal _held(DateTime start, int seconds) => Wal(
+Wal _held(DateTime start, int seconds, {DateTime? uploadedAt, DateTime? heldUntil}) => Wal(
       timerStart: start.millisecondsSinceEpoch ~/ 1000,
       codec: BleAudioCodec.opus,
       seconds: seconds,
       status: WalStatus.uploaded,
-      uploadedAt: _now.millisecondsSinceEpoch ~/ 1000,
+      uploadedAt: (uploadedAt ?? _now).millisecondsSinceEpoch ~/ 1000,
       storage: WalStorage.disk,
       device: 'omi',
-      allowanceHeldUntil: DateTime(2026, 12, 1).millisecondsSinceEpoch ~/ 1000,
+      allowanceHeldUntil: (heldUntil ?? DateTime(2026, 12, 1)).millisecondsSinceEpoch ~/ 1000,
     );
 
 Future<void> _loadFonts() async {
@@ -146,20 +146,18 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('a hold that has ended reads Processing, not Transcribing (contract §5)', (tester) async {
+  // Captured in the last minute of a month and read in the first minute of the next one.
+  final lastMinute = DateTime.utc(2026, 12, 31, 23, 59);
+  final next = DateTime.utc(2027, 1, 1, 0, 1);
+
+  Future<void> pumpAt(WidgetTester tester, Wal wal) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     OmiColors.active = OmiColors.forBrightness(Brightness.dark);
-    final after = DateTime(2026, 12, 2, 9);
     await tester.pumpWidget(MultiProvider(
       providers: [
-        // Uploaded a minute ago; its hold ended on Dec 1.
-        ChangeNotifierProvider<SyncProvider>.value(
-            value: _FakeSync([
-          _held(DateTime(2026, 11, 19, 15, 10), 3 * 3600)
-            ..uploadedAt = after.subtract(const Duration(minutes: 1)).millisecondsSinceEpoch ~/ 1000,
-        ])),
+        ChangeNotifierProvider<SyncProvider>.value(value: _FakeSync([wal])),
         ChangeNotifierProvider<ConnectivityProvider>.value(value: _Connectivity()),
       ],
       child: MaterialApp(
@@ -167,12 +165,63 @@ void main() {
         theme: buildOmiTheme(brightness: Brightness.dark),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: OnTheWayPage(multiFileSync: true, clock: () => after),
+        home: OnTheWayPage(multiFileSync: true, clock: () => next),
       ),
     ));
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(find.text('Processing'), findsOneWidget);
+  }
+
+  void expectWaiting(WidgetTester tester) {
+    final notice = find.byKey(const Key('on_the_way_allowance_held'));
+    expect(notice, findsOneWidget);
+    // The notice title plus the recording's row; nothing claims progress.
+    expect(find.text('Waiting to process'), findsNWidgets(2));
+    expect(find.text('Processing'), findsNothing);
     expect(find.text('Transcribing'), findsNothing);
+    // The notice still opens the plans, as before the month closed.
+    expect(tester.widget<OmiSettingsRow>(notice).onTap, isNotNull);
+  }
+
+  testWidgets('a hold persisted with the old month-end date still waits after that date', (tester) async {
+    // Polled while the server still sent retry_after: the date it gave was the 1st, now past.
+    await pumpAt(tester,
+        _held(lastMinute, 600, uploadedAt: lastMinute.add(const Duration(seconds: 30)), heldUntil: DateTime.utc(2027)));
+    expectWaiting(tester);
+  });
+
+  testWidgets('a hold the server reports without retry_after waits after the month closes', (tester) async {
+    await pumpAt(
+        tester,
+        _held(lastMinute, 600, uploadedAt: lastMinute.add(const Duration(seconds: 30)))
+          ..allowanceHeldUntil = 0
+          ..allowanceHeld = true);
+    expectWaiting(tester);
+  });
+
+  // The server re-asks about a held job every 5 minutes, and reconcile passes land 20-120 s apart.
+  Wal oldHeld(int confirmedAgo) => _held(lastMinute, 600, uploadedAt: next.subtract(const Duration(days: 2)))
+    ..allowanceHeldUntil = 0
+    ..allowanceHeld = true
+    ..jobPendingConfirmedAt = next.millisecondsSinceEpoch ~/ 1000 - confirmedAgo;
+
+  testWidgets('a held upload older than a day, confirmed 400 s ago, still waits', (tester) async {
+    await pumpAt(tester, oldHeld(400));
+    expectWaiting(tester);
+    expect(find.text('Uploads waiting on the server'), findsNothing);
+  });
+
+  testWidgets('a held upload confirmed 902 s ago counts as waiting on the server', (tester) async {
+    await pumpAt(tester, oldHeld(902));
+    expect(find.textContaining('waiting on the server'), findsWidgets);
+  });
+
+  testWidgets('an upload the server no longer holds reads Transcribing, with no allowance row', (tester) async {
+    await pumpAt(
+        tester, _held(lastMinute, 600, uploadedAt: next.subtract(const Duration(minutes: 1)))..allowanceHeldUntil = 0);
+    expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
+    expect(find.text('Transcribing'), findsOneWidget);
+    expect(find.text('Waiting to process'), findsNothing);
+    expect(find.text('Processing'), findsNothing);
   });
 }

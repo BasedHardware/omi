@@ -13,6 +13,15 @@ from utils.llm import known_spellings as hints
 from utils.llm import conversation_prompt_context as context
 
 
+@pytest.fixture(autouse=True)
+def other_vocabulary_sources(monkeypatch):
+    """Preference terms and memory nouns are covered in test_user_vocabulary.py."""
+    monkeypatch.setattr(hints, 'get_user_transcription_preferences', lambda uid: {'vocabulary': []})
+    monkeypatch.setattr(hints, '_memory_terms', lambda uid: [])
+    monkeypatch.setattr(hints.redis_db, 'get_generic_cache', lambda path: None)
+    monkeypatch.setattr(hints.redis_db, 'set_generic_cache', lambda path, data, ttl: None)
+
+
 @pytest.fixture
 def sources(monkeypatch):
     monkeypatch.delenv('CONVERSATION_KNOWN_SPELLINGS', raising=False)

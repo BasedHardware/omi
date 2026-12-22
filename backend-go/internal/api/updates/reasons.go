@@ -32,9 +32,6 @@ const (
 	ReasonNoFeed apix.Reason = "no_feed"
 	// ReasonPreviewNotFound: no published preview for the slug or artifact.
 	ReasonPreviewNotFound apix.Reason = "preview_not_found"
-	// ReasonReleasesUnavailable: the release list could not be read and no last-known-good
-	// copy exists. The client is told to ask again; it is never told "nothing".
-	ReasonReleasesUnavailable apix.Reason = "releases_unavailable"
 	// ReasonStoreUnavailable: a document the answer depends on could not be read.
 	ReasonStoreUnavailable apix.Reason = "store_unavailable"
 )
@@ -44,16 +41,8 @@ func Reasons() []apix.Reason {
 	return []apix.Reason{
 		ReasonDeviceUnknown, ReasonCurrentVersionUnparseable, ReasonTargetVersionUnparseable, ReasonNoReleases,
 		ReasonNoCandidate, ReasonVersionNotFound, ReasonAssetMissing, ReasonAssetURLMissing, ReasonNoLiveRelease,
-		ReasonNoInstaller, ReasonNoFeed, ReasonPreviewNotFound, ReasonReleasesUnavailable, ReasonStoreUnavailable,
+		ReasonNoInstaller, ReasonNoFeed, ReasonPreviewNotFound, ReasonStoreUnavailable,
 		ReasonRegistryConflict, ReasonManifestNotFound,
-	}
-}
-
-// unavailable is the answer when the release list cannot be read: not an empty list.
-func unavailable() *apix.Error {
-	return &apix.Error{
-		Status: 503, Reason: ReasonReleasesUnavailable, Detail: "Release information is temporarily unavailable",
-		Header: map[string]string{"Retry-After": "60"},
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 const (
@@ -75,7 +76,7 @@ func decodeWireFields(t *testing.T, row map[string]any) {
 func open(t *testing.T) (docstoretest.Bench, conversations.Store, queue.Guarded) {
 	t.Helper()
 	b := docstoretest.Open(t)
-	return b, conversations.Store{Docs: b.Store, Codec: crypt.New(key)}, queue.GuardedForTest(t, owner, "finalization")
+	return b, conversations.Store{Docs: b.Store, Codec: crypt.New(key)}, queuetest.Guarded(t, owner, "finalization")
 }
 
 func seed(t *testing.T, b docstoretest.Bench, id string, row map[string]any) conversations.Ref {
@@ -301,7 +302,7 @@ func TestDeletionMarkerAndGuardFenceReadsAndWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	patch := conversations.Finalization{Status: new(conversations.Completed)}
-	other := queue.GuardedForTest(t, "other", "finalization")
+	other := queuetest.Guarded(t, "other", "finalization")
 	_, err = s.Load(t.Context(), other, ref)
 	assertOutcome(t, err, docstore.ErrOwnerMismatch, queue.Fail(conversations.CauseRejected))
 	err = s.ApplyFinalization(t.Context(), other, before.Revision, patch)

@@ -1,8 +1,7 @@
 """#20185 — X connector OAuth hardening.
 
-sanitize_redirect_url: scheme allowlist + control-char + length bounds, fail
-closed on build. _redirect_html: HTML-attribute + JS-string escaping for both
-contexts the deep link lands in, and sanitized exception logging.
+Authorize and consume state with registered application callback URLs.
+Verify both HTML redirect contexts and the provider error response.
 """
 
 import os
@@ -12,20 +11,67 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 
 import pytest
 from unittest.mock import Mock
+from fakeredis import FakeRedis
 
 import routers.x_connector as x_router
 from utils.x_connector import sanitize_redirect_url
+from utils import x_connector
 
 
 @pytest.mark.parametrize(
     'url',
     [
+        'omi-omi-subagent-test://x/callback',
+        'omi-omi-e2e-1://x/callback',
+        'omi-omi-9://x/callback',
+        'omi-foo://x/callback',
+        'omi-omi-://x/callback',
+        'omi-omi--test://x/callback',
+        'omi-omi-test-://x/callback',
+        'omi-omi-test--one://x/callback',
+        'omi-omi-Test://x/callback',
+        'omi-omi_test://x/callback',
+        'omi-omi-test.1://x/callback',
+        'omi-omi-test+one://x/callback',
+        'omi://other/callback',
+        'omi://x/other',
+        'omi://x/callback/',
+        'omi://x/callback?',
+        'omi://x/callback?next=https://evil.example',
+        'omi://x/callback#',
+        'omi://x/callback#fragment',
+        'omi://user@x/callback',
+        'omi://x:80/callback',
+        'omi://X/callback',
+        'omi://x/%63allback',
+        'omi://x/call\nback',
+        'https://x/callback',
+        'http://localhost/x/callback',
+        'omi-omi-' + 'a' * 2048 + '://x/callback',
         'javascript:alert(1)',
         'javascript://x%0aalert(1)',
         'data:text/html,<script>alert(1)</script>',
         'vbscript:msgbox(1)',
         'file:///etc/passwd',
         'ftp://x.test',
+        'https://evil.example/land',
+        'https://omi.me.evil.example/land',
+        'https://omi.me@evil.example/land',
+        'https://evil.example@omi.me/land',
+        r'https://evil.example\.omi.me/land',
+        'https://notomi.me/land',
+        'https://omi.me:65536/land',
+        'http://omi.me/land',
+        'http://localhost.evil.example/land',
+        'https://localhost/land',
+        'omi-computer-dev://done',
+        'https://omi.me/x/done',
+        'https://app.omi.me/x/done',
+        'https://h.omi.me/x/done',
+        'http://127.0.0.1:3000/cb',
+        'https://example.test/x/callback',
+        'http://localhost:3000/cb',
+        'omi://oauth/success',
         'omi://done\nX-Injected: 1',  # CRLF injection into the redis state field
         'omi://done\r\nsmi://evil',
         'omi://a\tb',  # embedded control char
@@ -43,13 +89,11 @@ def test_unsafe_redirect_urls_rejected(url):
 @pytest.mark.parametrize(
     'url',
     [
-        'omi://oauth/success',
+        'omi://x/callback',
         # signed/production macOS build registers this scheme — dropping it
         # breaks X connect on release builds (dev builds use -dev).
         'omi-computer://x/callback',
-        'omi-computer-dev://done',
-        'https://h.omi.me/x/done',
-        'http://localhost:3000/cb',
+        'omi-computer-dev://x/callback',
     ],
 )
 def test_safe_redirect_urls_pass(url):
@@ -69,6 +113,31 @@ def test_redirect_html_escapes_meta_and_js_contexts():
 def test_redirect_html_round_trip_clean():
     body = x_router._redirect_html('omi://done?x=1&y=2', True, 'Linked').body.decode()
     assert 'omi://done?x=1&amp;y=2' in body  # & escaped in the attribute context
+
+
+def test_stored_state_hands_the_registered_callback_to_one_consumer(monkeypatch):
+    cache = FakeRedis()
+    cache.set('x_oauth_state:fixture', 'owner\nverifier\nomi-computer-dev://x/callback')
+    monkeypatch.setattr(x_connector.redis_db, 'r', cache)
+
+    assert x_connector.consume_oauth_state('fixture')['success_redirect_url'] == 'omi-computer-dev://x/callback'
+    assert x_connector.consume_oauth_state('fixture') is None
+
+
+def test_stored_legacy_state_uses_the_default_callback(monkeypatch):
+    cache = FakeRedis()
+    cache.set('x_oauth_state:legacy', 'owner\nverifier\nhttps://example.test/x/callback')
+    monkeypatch.setattr(x_connector.redis_db, 'r', cache)
+
+    assert x_connector.consume_oauth_state('legacy')['success_redirect_url'] == ''
+
+
+@pytest.mark.asyncio
+async def test_provider_errors_return_a_stable_callback_code():
+    response = await x_router.x_oauth_callback(None, code=None, state=None, error='provider_error')
+
+    assert 'omi://x/callback?error=access_denied' in response.body.decode()
+    assert 'provider_error' not in response.body.decode()
 
 
 def test_build_authorize_url_fails_closed_on_bad_redirect(monkeypatch):

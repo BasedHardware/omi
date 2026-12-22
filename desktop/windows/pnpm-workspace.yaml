@@ -27,6 +27,7 @@ overrides:
   axios: '~1.20.0'
   'brace-expansion@5': '~5.0.12'
   builder-util-runtime: '~9.7.0'
+  'cross-spawn@7': '~7.1.2'
   esbuild: '>=0.28.1'
   fast-uri: '~3.1.9'
   form-data: '>=4.0.6'
@@ -42,7 +43,9 @@ overrides:
   tar: '~7.5.18'
   'undici@<8': '^7.30.1'
   'undici@8': '^8.12.2'
-  websocket-driver: '>=0.7.5'
+  websocket-driver: '~0.8.3'
+  # Tinypool 2 drops Node 18. The desktop suite runs on Node 22.
+  'vitest@3>tinypool@1': '2.1.2'
   '@modelcontextprotocol/sdk': '^1.32.0'
   '@xmldom/xmldom@0.8': '~0.8.15'
   '@xmldom/xmldom@0.9': '~0.9.12'

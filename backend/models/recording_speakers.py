@@ -36,6 +36,13 @@ class RecordingSelection(BaseModel):
     voice: Optional[RecordingVoice] = None
 
 
+class RecordingTappedLine(BaseModel):
+    """The line the user opened the naming sheet on; one of the selected lines."""
+
+    conversation_id: str = Field(min_length=1, max_length=200)
+    segment_id: str = Field(min_length=1, max_length=200)
+
+
 class RecordingSpeakerRequest(BaseModel):
     person_id: Optional[str] = None
     is_user: bool = False
@@ -43,6 +50,9 @@ class RecordingSpeakerRequest(BaseModel):
     voice: Optional[RecordingVoice] = None
     whole_recording: bool = True
     use_for_speech_training: bool = True
+    # Whole voice: only this line and lines carrying its label or the new one may be overwritten; another
+    # selected named or wearer line is kept. Absent (released clients), every selected line may be.
+    tapped_line: Optional[RecordingTappedLine] = None
 
     @model_validator(mode='after')
     def one_identity(self):
@@ -50,6 +60,11 @@ class RecordingSpeakerRequest(BaseModel):
             raise ValueError('Supply selected lines or one recording voice')
         if self.is_user and self.person_id:
             raise ValueError('Choose a person or the account owner')
+        if self.tapped_line and not any(
+            s.conversation_id == self.tapped_line.conversation_id and self.tapped_line.segment_id in s.segment_ids
+            for s in self.selections
+        ):
+            raise ValueError('The tapped line must be one of the selected lines')
         return self
 
 

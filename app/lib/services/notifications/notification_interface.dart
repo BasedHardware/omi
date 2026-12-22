@@ -7,6 +7,7 @@ import 'package:omi/backend/schema/message.dart';
 /// Common interface for notification services across all platforms
 abstract class NotificationInterface {
   Future<void> initialize();
+  Future<void> setActionListener(ActionHandler listener);
 
   Future<void> showNotification({
     required int id,

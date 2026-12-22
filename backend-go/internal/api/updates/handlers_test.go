@@ -131,20 +131,8 @@ func listRoutes() []request {
 	}
 }
 
-func TestWhenTheReleaseListIsUnavailableEveryRouteSaysAskAgainAndNeverNothing(t *testing.T) {
-	for _, mode := range updates.PointerModes() {
-		for _, r := range listRoutes() {
-			w := &world{mode: mode, unavailable: map[updates.Feed]bool{updates.FeedFirmware: true, updates.FeedDesktop: true}}
-			got := w.serve(t, r)
-			if got.status != 503 || got.reason != updates.ReasonReleasesUnavailable || got.header["Retry-After"] != "60" ||
-				got.detail != "Release information is temporarily unavailable" {
-				t.Errorf("mode %d %s %v: got %d %q reason %q header %v; want 503 with Retry-After", mode, r.pattern, r.query,
-					got.status, got.detail, got.reason, got.header)
-			}
-		}
-	}
-}
-
+// A refresh that fails with no last good list reaches the routes as the list it read, possibly
+// empty (updatesstore ListPartial), so these are also its answers (U1, as Python).
 func TestWhenTheReleaseListIsEmptyTheAnswerIsPythonsNothing(t *testing.T) {
 	want := map[string]struct {
 		status int
@@ -171,7 +159,7 @@ func TestWhenTheReleaseListIsEmptyTheAnswerIsPythonsNothing(t *testing.T) {
 func pointerWorld(t *testing.T, channels ...rules.Channel) *world {
 	t.Helper()
 	v := load(t)
-	w := &world{pointers: make(map[rules.Channel]updates.PointerLookup), unavailable: make(map[updates.Feed]bool)}
+	w := &world{pointers: make(map[rules.Channel]updates.PointerLookup)}
 	for _, c := range v.Desktop {
 		for channel, doc := range c.Pointers {
 			for _, wanted := range channels {
@@ -194,9 +182,9 @@ func pointerWorld(t *testing.T, channels ...rules.Channel) *world {
 	return w
 }
 
-func TestAChannelServedFromItsPointerIsAnsweredWhileGitHubIsDownAndTheOtherChannelSaysAskAgain(t *testing.T) {
+func TestAChannelServedFromItsPointerIsAnsweredWhileGitHubIsDownAndTheOtherAnswersFromWhatWasRead(t *testing.T) {
 	w := pointerWorld(t, rules.Stable)
-	w.unavailable[updates.FeedDesktop] = true
+	// GitHub is down with no last good list: the store serves what it read, here nothing.
 	stable := w.serve(t, get("/v2/desktop/appcast.xml", "identity", "stable"))
 	if stable.status != 200 || !strings.Contains(stable.text, "<item>") {
 		t.Errorf("stable identity with a stable pointer: %d %q %.80q", stable.status, stable.detail, stable.text)
@@ -204,15 +192,15 @@ func TestAChannelServedFromItsPointerIsAnsweredWhileGitHubIsDownAndTheOtherChann
 	if got := w.serve(t, get("/v2/desktop/download/latest", "channel", "stable")); got.status != 200 {
 		t.Errorf("stable download with a stable pointer: %d %q", got.status, got.detail)
 	}
-	// The beta channel has no pointer and its legacy list cannot be read: an empty feed would
-	// tell the Beta app it is current.
+	// The beta channel has no pointer: it answers as Python does from an empty legacy list,
+	// never 503 (U1).
 	for _, r := range []request{
 		get("/v2/desktop/appcast.xml", "identity", "beta"),
 		get("/v2/desktop/download/latest", "channel", "beta"),
 		get("/v2/desktop/download/beta"),
 	} {
-		if got := w.serve(t, r); got.status != 503 || got.reason != updates.ReasonReleasesUnavailable {
-			t.Errorf("%s %v: got %d %q reason %q, want 503", r.pattern, r.query, got.status, got.detail, got.reason)
+		if got := w.serve(t, r); got.status >= 500 {
+			t.Errorf("%s %v: got %d %q reason %q, want Python's answer for an empty list", r.pattern, r.query, got.status, got.detail, got.reason)
 		}
 	}
 }

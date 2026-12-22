@@ -130,6 +130,9 @@ class MigrationOrigin:
     so its own create time is genuine.
     """
 
+    # An operator-approved origin (SCA-6348 ruling) may erase a receipt whose recording lane is unproven.
+    erase_unproven_lane = False
+
     def __init__(self, source: Any, commit_time: datetime, epoch: datetime | None = None):
         self.client = source
         self.commit_time = commit_time
@@ -679,7 +682,12 @@ def _run(client, event, now, origin=None):
                 changes = park({'execute_at': pending + PAGE_RETRY})
                 _advance(client, event.reference, authority, event, uid, reason, changes)
                 return 'waiting_for_upload'
-            if reason == 'recording_policy' and not source and receipt.get('record_lane_owner') != 'batch_live_v1':
+            if (
+                reason == 'recording_policy'
+                and not source
+                and receipt.get('record_lane_owner') != 'batch_live_v1'
+                and not (origin is not None and origin.erase_unproven_lane)
+            ):
                 error = PermanentSweepError('recording_lane_unproven')
                 return _receipt_failure(client, event, authority, uid, reason, now, snapshot, error, changed_at, origin)
             uri = None

@@ -9,6 +9,7 @@ import uuid
 
 from config import enrichment as enrichment_config
 from config.summary_guarantee import first_week_open
+from config import held_backlog
 
 logger = logging.getLogger(__name__)
 REASON = 'age_gate_72h'
@@ -109,7 +110,9 @@ def conversation_created_at(row, client, *, transaction=None):
     return data.get('created_at')
 
 
-def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], object] | None = None):
+def expiration_patch(
+    row, client, *, now: float, load_created_at: Callable[[], object] | None = None, allow_pilot: bool = True
+):
     """Return a parking update for the caller's current, unleased row."""
     if parked(row):
         return park_row(row, now=now) if needs_park_repair(row) else None
@@ -117,7 +120,7 @@ def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], o
     if seconds == 0 or now <= seconds or first_week_open(row, now=now):
         return None
     if expired(row, now=now):
-        return park_row(row, now=now)
+        return None if allow_pilot and held_backlog.candidate(row) else park_row(row, now=now)
     if load_created_at is None:
         if client is None:
             from utils.enrichment import outbox
@@ -127,7 +130,7 @@ def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], o
     else:
         created_at = load_created_at()
     if expired(row, created_at, now=now):
-        return park_row(row, now=now)
+        return None if allow_pilot and held_backlog.candidate(row) else park_row(row, now=now)
     return None
 
 
@@ -135,11 +138,13 @@ def record_parked() -> None:
     logger.info('event=enrichment_age_gate outcome=parked reason=%s', REASON)
 
 
-def park_if_expired(row_id: str, token: str | None, *, now: float | None = None, client=None) -> bool:
+def park_if_expired(
+    row_id: str, token: str | None, *, now: float | None = None, client=None, allow_pilot: bool = True
+) -> bool:
     """CAS park only this unleased wake. True means it is durably parked.
 
-    Created time is immutable scheduling metadata. No transcript or account
-    profile is read. A missing timestamp cannot prove that work is historical.
+    HTTP preflight can nominate a marked row for a budgeted direct claim. Demand
+    admission must disable this exemption before it can schedule another wake.
     """
     seconds = max_age_seconds()
     current = time.time() if now is None else now
@@ -158,7 +163,7 @@ def park_if_expired(row_id: str, token: str | None, *, now: float | None = None,
             return old, True
         if old.get('dormant') or not owns_wake or not unleased:
             return old, False
-        updated = expiration_patch(old, client, now=current)
+        updated = expiration_patch(old, client, now=current, allow_pilot=allow_pilot)
         return (updated, True) if updated else (old, False)
 
     result = outbox.mutate_row(row_id, update, client=client)

@@ -9,7 +9,7 @@ It renders the day with the recap's own deserializer, char budget and
 renderer — the same *view* of the day, though not a byte-identical shared
 prompt prefix (the recap's system prompt and eligibility filter differ, so
 no prompt-cache prefix is actually shared) — then invokes the usage-tracked
-``open_loop_daily`` model, with one fallback attempt on provider timeout, to produce a result that:
+``open_loop_daily`` model, one attempt inside the dispatcher budget, to produce a result that:
 
 1. decides statuses for carried loops, open tasks and today's extractions —
    only loops with signal come back;
@@ -47,8 +47,6 @@ from time import monotonic
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
-from openai import APITimeoutError
-
 from config.open_loops import open_loops_enabled
 import database.action_items as action_items_db
 import database.conversations as conversations_db
@@ -59,7 +57,6 @@ from utils.conversations.media_consumers import eligible_conversations
 from utils.conversations.render import conversations_to_string
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
-from utils.observability.fallback import record_fallback
 from utils.other.daily_summary_budget import DEFAULT_MAX_HISTORY_CHARS, select_conversations_within_budget
 from utils.open_loops.card import build_review_card, llm_polisher
 from utils.open_loops.prompts import OPEN_LOOPS_DAILY_RULES
@@ -73,11 +70,11 @@ SKIPPED_ALREADY_RAN = 'skipped_already_ran'
 SKIPPED_CLAIMED = 'skipped_claimed'
 SKIPPED_NO_SIGNAL = 'skipped_no_signal'
 
-# Keep the existing 30s model window inside the default 45s dispatcher budget.
-# Reserve 10s for the faster model when the primary hits its request timeout.
-_MODEL_BUDGET_SECONDS = 30
-_PRIMARY_TIMEOUT_SECONDS = 20
-_FALLBACK_TIMEOUT_CAP_SECONDS = 15
+# One Luna attempt inside the default 45s dispatcher budget: 40s is the cap,
+# and the attempt is shortened to whatever the pass has left after its reads
+# and rendering, keeping a reserve for parsing and the store writes.
+_PRIMARY_TIMEOUT_SECONDS = 40
+_POST_CALL_RESERVE_SECONDS = 3
 
 # The model may decide exactly these statuses (the offline-validated set).
 DECIDABLE_STATUSES = frozenset({'opened', 'progressing', 'stale', 'due_soon', 'resolved'})
@@ -92,6 +89,26 @@ def _zone(tz: Optional[str]) -> ZoneInfo:
 
 def local_today(tz: Optional[str], now: Optional[datetime] = None) -> date:
     return (now or datetime.now(timezone.utc)).astimezone(_zone(tz)).date()
+
+
+def _model_timeout(deadline: Optional[float], *, now: Optional[float] = None) -> float:
+    """The single Luna attempt's timeout.
+
+    ``deadline`` is the dispatcher's absolute monotonic deadline for the whole
+    pass. The attempt gets at most ``_PRIMARY_TIMEOUT_SECONDS``, and less when
+    the pass's reads and rendering already used part of the budget, so parsing
+    and the store writes keep ``_POST_CALL_RESERVE_SECONDS`` to finish. The
+    value is whole seconds: the gateway client cache is keyed on the timeout,
+    so a fractional remainder would create one cached client per pass. ``0``
+    means the budget is already spent and the model call must be skipped.
+    Without a deadline (direct callers and tests) the cap applies unchanged.
+    """
+    if deadline is None:
+        return float(_PRIMARY_TIMEOUT_SECONDS)
+    remaining = deadline - (monotonic() if now is None else now) - _POST_CALL_RESERVE_SECONDS
+    if remaining <= 0:
+        return 0.0
+    return float(min(_PRIMARY_TIMEOUT_SECONDS, int(remaining)))
 
 
 def _iso(value: Any) -> Optional[str]:
@@ -385,11 +402,14 @@ def run_daily_pass(
     firestore_client: Any = None,
     llm: Optional[Any] = None,
     polisher: Optional[Callable] = None,
+    model_deadline: Optional[float] = None,
 ) -> str:
     """Run (or skip) one user's daily pass for one local day. Never serves cards.
 
     ``start_utc``/``end_utc`` are the local day's UTC bounds, as the recap
-    computes them. Returns ``RAN`` or a ``SKIPPED_*`` reason; raises on
+    computes them. ``model_deadline`` is the dispatcher's absolute monotonic
+    deadline for this pass, used to keep the model attempt inside the budget.
+    Returns ``RAN`` or a ``SKIPPED_*`` reason; raises on
     infrastructure/model failure — the dispatching sibling step owns the
     fail-open catch, and a raised pass releases its claim so the day may
     retry exactly once.
@@ -448,6 +468,7 @@ def run_daily_pass(
             firestore_client=firestore_client,
             llm=llm,
             polisher=polisher,
+            model_deadline=model_deadline,
         )
     except Exception:
         # Release for exactly one bounded retry (see claim_daily_pass); the
@@ -470,6 +491,7 @@ def _run_claimed_pass(
     firestore_client: Any,
     llm: Optional[Any],
     polisher: Optional[Callable],
+    model_deadline: Optional[float],
 ) -> str:
     """Build the prompt, obtain one result and persist it under this claim."""
     carried = sorted(open_loops, key=store.carried_relevance)[: store.CARRIED_LOOPS_PROMPT_CAP]
@@ -499,37 +521,27 @@ def _run_claimed_pass(
         default=str,
     )
 
+    timeout_seconds = _model_timeout(model_deadline)
+    if timeout_seconds <= 0:
+        raise TimeoutError('open-loops pass budget is spent before the model call')
     model = (
-        llm if llm is not None else get_llm('open_loop_daily', request_timeout=_PRIMARY_TIMEOUT_SECONDS, max_retries=0)
+        llm
+        if llm is not None
+        else get_llm(
+            'open_loop_daily',
+            request_timeout=timeout_seconds,
+            max_retries=0,
+        )
     )
     messages = [
         {'role': 'system', 'content': OPEN_LOOPS_DAILY_RULES},
         {'role': 'user', 'content': user_content},
     ]
-    used_fallback = False
     with track_usage(uid, Features.OPEN_LOOP_DAILY):
-        started = monotonic()
-        try:
-            response = model.invoke(messages)
-        except APITimeoutError:
-            # Round down to stay within budget and bound the cached client variants.
-            remaining = int(_MODEL_BUDGET_SECONDS - (monotonic() - started))
-            if remaining <= 0:
-                raise
-            if llm is None:
-                # Keep both attempts attributed to OPEN_LOOP_DAILY.
-                model = get_llm(
-                    'open_loop_daily_fallback',
-                    request_timeout=min(_FALLBACK_TIMEOUT_CAP_SECONDS, remaining),
-                    max_retries=0,
-                )
-                used_fallback = True
-            response = model.invoke(messages)
+        response = model.invoke(messages)
     parsed = parse_model_output(response) or {}
     raw_loops = parsed.get('loops')
     raw_surface = parsed.get('surface')
-    if used_fallback and not (isinstance(raw_loops, list) and isinstance(raw_surface, list)):
-        raise ValueError('open-loops fallback returned an invalid result')
     model_loops: List[Any] = list(raw_loops) if isinstance(raw_loops, list) else []
     surface_entries: List[Any] = list(raw_surface) if isinstance(raw_surface, list) else []
     # Defensive output caps: the prompt asks for ≤3 surface entries and a
@@ -589,14 +601,6 @@ def _run_claimed_pass(
         open_loops_db.upsert_loop(uid, loop, firestore_client=firestore_client)
     open_loops_db.set_cards(uid, date_str, cards, firestore_client=firestore_client)
     open_loops_db.mark_daily_pass_ran(uid, date_str, firestore_client=firestore_client)
-    if used_fallback:
-        record_fallback(
-            component='daily_summary',
-            from_mode='open_loops_daily_pass',
-            to_mode='open_loop_daily_fallback',
-            reason='timeout',
-            outcome='recovered',
-        )
     logger.info(
         'open_loops_daily_pass uid=%s date=%s loops_written=%d cards=%d',
         uid,

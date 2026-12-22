@@ -11,6 +11,7 @@ import time
 import secrets
 import html
 import json
+import asyncio
 from urllib.parse import quote, urlparse
 from fastapi import FastAPI, Request, HTTPException, Query
 try:
@@ -43,6 +44,19 @@ except (ImportError, AttributeError):
         session_matches,
         session_value,
     )
+_PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+if _PLUGIN_DIR not in sys.path:
+    sys.path.insert(0, _PLUGIN_DIR)
+from omi_plugin_auth import (
+    clear_oauth,
+    finish_oauth,
+    page_account,
+    require_status,
+    session_uid,
+    signin_required_page,
+    start_oauth,
+    start_session,
+)
 from github_client import GitHubClient
 from issue_detector import ai_select_labels
 from models import ChatToolResponse
@@ -71,9 +85,6 @@ app = FastAPI(
     description="GitHub issue management via Omi chat tools",
     version="2.0.0"
 )
-
-# Store OAuth states temporarily (in production, use Redis or similar)
-oauth_states = {}
 
 
 # ============================================
@@ -884,7 +895,7 @@ async def tool_add_comment(request: Request):
 # ============================================
 
 @app.get("/")
-async def root(uid: str = Query(None)):
+async def root(request: Request, uid: str = Query(None), omi_token: str = Query(None)):
     """Root endpoint - Homepage with repo selection (mobile-first UI)."""
     if not uid:
         return {
@@ -898,6 +909,11 @@ async def root(uid: str = Query(None)):
             }
         }
 
+    # The page shows the account's GitHub identity, repositories and masked agent
+    # keys, so it needs a fresh Omi launch grant or this browser's session.
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("GitHub")
+
     # Get user info
     user = SimpleUserStorage.get_user(uid)
 
@@ -905,7 +921,7 @@ async def root(uid: str = Query(None)):
         # Not authenticated - show auth page
         safe_uid = html.escape(quote(str(uid or ""), safe=""), quote=True)
         auth_url = f"/auth?uid={safe_uid}"
-        return HTMLResponse(content=f"""
+        return start_session(HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -971,7 +987,7 @@ async def root(uid: str = Query(None)):
                 </div>
             </body>
         </html>
-        """)
+        """), uid)
 
     # Authenticated - show repo selection page
     safe_uid = html.escape(quote(str(uid or ""), safe=""), quote=True)
@@ -1007,7 +1023,7 @@ async def root(uid: str = Query(None)):
         privacy = "Private" if repo.get('private') else "Public"
         repo_options += f'<option value="{repo["full_name"]}" {selected_attr}>{repo["full_name"]} ({privacy})</option>'
 
-    return HTMLResponse(content=f"""
+    return start_session(HTMLResponse(content=f"""
     <html>
         <head>
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1340,23 +1356,27 @@ async def root(uid: str = Query(None)):
             </script>
         </body>
     </html>
-    """)
+    """), uid)
 
 
 @app.get("/auth")
-async def auth_start(uid: str = Query(..., description="User ID from OMI")):
+async def auth_start(
+    request: Request,
+    uid: str = Query(..., description="User ID from OMI"),
+    omi_token: str = Query(None),
+):
     """Start OAuth flow for GitHub authentication."""
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("GitHub")
     redirect_uri = os.getenv("OAUTH_REDIRECT_URL", "http://localhost:8000/auth/callback")
 
     try:
-        # Generate state parameter for CSRF protection
+        # A random state bound to this browser and account by a signed cookie.
         state = secrets.token_urlsafe(32)
-        oauth_states[state] = uid
-
-        # Get authorization URL
         auth_url = github_client.get_authorization_url(redirect_uri, state)
-
-        return RedirectResponse(url=auth_url)
+        response = RedirectResponse(url=auth_url)
+        start_oauth(response, uid, state)
+        return start_session(response, uid)
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -1391,10 +1411,11 @@ async def auth_callback(
             status_code=400
         )
 
-    # Verify state and get uid
-    uid = oauth_states.get(state)
+    # The account comes from the signed state cookie of the browser that started
+    # this flow, never from the state value or the query.
+    uid = finish_oauth(request, state)
     if not uid:
-        return HTMLResponse(
+        return clear_oauth(HTMLResponse(
             content=f"""
             <html>
                 <head>
@@ -1412,7 +1433,7 @@ async def auth_callback(
             </html>
             """,
             status_code=400
-        )
+        ))
 
     try:
         # Exchange code for access token
@@ -1424,10 +1445,8 @@ async def auth_callback(
         github_username = user_info.get("login", "Unknown")
 
         # A uid that already has a stored token may only be rebound by a browser
-        # holding its signed settings session, or by re-authenticating the same
-        # GitHub identity. The identity check lets users who linked before this
-        # guard shipped recover access themselves, while a different GitHub
-        # account still cannot overwrite the existing binding.
+        # holding its signed settings or Omi plugin session, or by re-authenticating
+        # the same GitHub identity; a different GitHub account cannot overwrite it.
         existing_user = SimpleUserStorage.get_user(uid)
         if existing_user and existing_user.get("access_token"):
             stored_username = (existing_user.get("github_username") or "").casefold()
@@ -1437,9 +1456,8 @@ async def auth_callback(
                 and stored_username != "unknown"
                 and stored_username == new_username
             )
-            if not session_matches(request, uid) and not same_identity:
-                oauth_states.pop(state, None)
-                return HTMLResponse(
+            if not session_matches(request, uid) and session_uid(request) != uid and not same_identity:
+                return clear_oauth(HTMLResponse(
                     content="""
                     <html>
                         <head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
@@ -1454,7 +1472,7 @@ async def auth_callback(
                     </html>
                     """,
                     status_code=403,
-                )
+                ))
 
         # Get user's repositories
         repos = github_client.list_user_repos(access_token)
@@ -1467,10 +1485,6 @@ async def auth_callback(
             selected_repo=repos[0]["full_name"] if repos else None,
             available_repos=repos
         )
-
-        # Clean up state
-        if state in oauth_states:
-            del oauth_states[state]
 
         safe_username = html.escape(str(github_username), quote=True)
         safe_uid = html.escape(quote(str(uid or ""), safe=""), quote=True)
@@ -1526,7 +1540,7 @@ async def auth_callback(
             secure=True,
             path="/",
         )
-        return response
+        return clear_oauth(response)
 
     except Exception as e:
         import traceback
@@ -1555,8 +1569,9 @@ async def auth_callback(
 
 
 @app.get("/setup-completed")
-async def check_setup(uid: str = Query(..., description="User ID from OMI")):
+async def check_setup(request: Request, uid: str = Query(..., description="User ID from OMI")):
     """Check if user has completed setup (authenticated with GitHub)."""
+    require_status(request, uid)
     is_authenticated = SimpleUserStorage.is_authenticated(uid)
     has_repo = SimpleUserStorage.has_selected_repo(uid)
 

@@ -65,8 +65,12 @@ type GroupScan struct {
 	StartPath string
 }
 
+// maxPageRows is the largest page a scan may read: Python pages its largest reads (a
+// 500-item limit) with limit+1 windows, and a narrower window costs Go an extra query.
+const maxPageRows = 501
+
 func (s GroupScan) validPage() bool {
-	return s.Limit > 0 && s.Limit <= 500 && s.Offset >= 0 && s.Offset <= 500 &&
+	return s.Limit > 0 && s.Limit <= maxPageRows && s.Offset >= 0 && s.Offset <= 500 &&
 		(s.AfterPath != "" || len(s.After) == 0) && (s.Offset == 0 || s.AfterPath == "")
 }
 

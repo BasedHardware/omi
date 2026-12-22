@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any, cast
 
 from database.desktop_update_channels import get_channel_release, normalize_release_manifest
-from database.redis_db import get_generic_cache, set_generic_cache
+from database.redis_db import get_generic_cache, publish_beta_pointer_cache, set_generic_cache
 from utils.metrics import (
     DESKTOP_UPDATE_FEED_VALID,
     DESKTOP_UPDATE_LKG_AGE_SECONDS,
@@ -30,6 +30,16 @@ def live_cache_key(platform: str, channel: str) -> str:
 
 def lkg_cache_key(platform: str, channel: str) -> str:
     return f"{live_cache_key(platform, channel)}:lkg"
+
+
+def publish_beta_pointer_release(release: dict[str, Any]) -> dict[str, Any] | None:
+    return publish_beta_pointer_cache(
+        live_cache_key("macos", "beta"),
+        lkg_cache_key("macos", "beta"),
+        {**release, "cached_at": datetime.now(timezone.utc).isoformat()},
+        live_ttl=LIVE_TTL_SECONDS,
+        lkg_ttl=LKG_TTL_SECONDS,
+    )
 
 
 def _timestamp_age_seconds(value: Any) -> float | None:
@@ -96,9 +106,17 @@ def resolve_pointer_release(platform: str, channel: str) -> tuple[dict[str, Any]
     try:
         release = get_channel_release(platform, channel)
         if release is not None:
-            cache_value = {**release, "cached_at": datetime.now(timezone.utc).isoformat()}
-            set_generic_cache(live_key, cache_value, ttl=LIVE_TTL_SECONDS)
-            set_generic_cache(lkg_cache_key(platform, channel), cache_value, ttl=LKG_TTL_SECONDS)
+            if (platform, channel) == ("macos", "beta"):
+                published = publish_beta_pointer_release(release)
+                if published is not None and published["pointer"]["generation"] != release["pointer"]["generation"]:
+                    newer = _validate_cached_release(published, platform, channel)
+                    if newer is not None:
+                        _record_success(platform, channel, "pointer_cache", newer)
+                        return newer, "pointer_cache", None
+            else:
+                cache_value = {**release, "cached_at": datetime.now(timezone.utc).isoformat()}
+                set_generic_cache(live_key, cache_value, ttl=LIVE_TTL_SECONDS)
+                set_generic_cache(lkg_cache_key(platform, channel), cache_value, ttl=LKG_TTL_SECONDS)
             _record_success(platform, channel, "pointer", release)
             return release, "pointer", None
     except Exception as exc:

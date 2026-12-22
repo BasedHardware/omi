@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 
+import 'package:disk_space_2/disk_space_2.dart';
 import 'package:flutter_sound/flutter_sound.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -13,12 +14,22 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/utils/audio/wal_wav_worker.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/local_audio_retention.dart';
 import 'package:omi/services/wals/orphan_audio_export.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 
 export 'package:omi/utils/audio/wal_wav_worker.dart' show OpusFrameDecoder;
+
+/// Download all stopped before copying anything: the phone needs about [neededBytes] free.
+class AudioExportNoSpace implements Exception {
+  const AudioExportNoSpace(this.neededBytes);
+  final int neededBytes;
+
+  @override
+  String toString() => 'AudioExportNoSpace($neededBytes)';
+}
 
 class AudioPlayerUtils extends ChangeNotifier {
   // Singleton pattern
@@ -192,110 +203,220 @@ class AudioPlayerUtils extends ChangeNotifier {
   }
 
   /// One WAV per WAL, all in one system share sheet (Save to Files on iOS). Each file is decoded in a
-  /// background isolate. Reads only: the WALs and their files are left as they were. Throws when a
-  /// WAL has no audio on this phone or a WAV cannot be built. The WAVs go in one folder that the next
-  /// share empties first, so repeated saves of long recordings do not fill the phone.
+  /// background isolate and named for when its recording started. Reads only: the WALs and their
+  /// files are left as they were. Throws when a WAL has no audio on this phone or a WAV cannot be
+  /// built. The WAVs are deleted once the share sheet closes.
   Future<ShareResultStatus> shareWalsAsAudio(List<Wal> wals) async {
     if (wals.isEmpty || !wals.every(canPlayOrShare)) {
       throw Exception('Audio file not available for sharing');
     }
 
-    final shareDir = Directory('${(await getTemporaryDirectory()).path}/omi-shared-audio');
-    // The previous share's files: its share sheet has closed by the time another share starts.
-    if (await shareDir.exists()) await shareDir.delete(recursive: true);
-    await shareDir.create(recursive: true);
-
-    final files = <XFile>[];
-    for (final wal in wals) {
-      final audioFilePath = await _getOrCreateAudioFile(wal, forSharing: true, tempDir: shareDir);
-      if (audioFilePath == null) {
-        throw Exception('Unable to create shareable audio file');
+    final shareDir = await _openShareDir();
+    try {
+      final names = <String>{};
+      final files = <XFile>[];
+      for (final wal in wals) {
+        final audioFilePath = await _getOrCreateAudioFile(wal,
+            forSharing: true, tempDir: shareDir, outputPath: '${shareDir.path}/${datedWavName(wal.timerStart, names)}');
+        if (audioFilePath == null) {
+          throw Exception('Unable to create shareable audio file');
+        }
+        files.add(XFile(audioFilePath, mimeType: 'audio/wav'));
       }
-      files.add(XFile(audioFilePath, mimeType: 'audio/wav'));
-    }
 
-    String label(Wal wal) => DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toString().split('.')[0];
-    final result = await SharePlus.instance.share(ShareParams(
-      files: files,
-      text: wals.length == 1 ? 'Omi Audio Recording - ${label(wals.single)}' : 'Omi Audio Recordings (${wals.length})',
-      // No widget to anchor to here; the fallback is only required to be non-zero.
-      sharePositionOrigin: shareSheetOrigin(),
-    ));
+      String label(Wal wal) => DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toString().split('.')[0];
+      final result = await SharePlus.instance.share(ShareParams(
+        files: files,
+        text:
+            wals.length == 1 ? 'Omi Audio Recording - ${label(wals.single)}' : 'Omi Audio Recordings (${wals.length})',
+        // No widget to anchor to here; the fallback is only required to be non-zero.
+        sharePositionOrigin: shareSheetOrigin(),
+      ));
 
-    if (result.status == ShareResultStatus.success) {
-      Logger.debug('Audio file shared successfully');
+      if (result.status == ShareResultStatus.success) {
+        Logger.debug('Audio file shared successfully');
+      }
+      return result.status;
+    } finally {
+      await _closeShareDir(shareDir);
     }
-    return result.status;
   }
 
   /// The phone's one audio export (Save All): one WAV per WAL and per entry of [files] (audio with
-  /// no WAL, such as owner_unknown files), in one share sheet. Unlike [shareWalsAsAudio], an item
-  /// that cannot be decoded is skipped and counted, so one bad file never stops the rest. Reads
-  /// only. Throws when nothing could be built.
+  /// no WAL, such as owner_unknown files), in one share sheet, each named for when its recording
+  /// started. Unlike [shareWalsAsAudio], an item that cannot be decoded is skipped and counted, so
+  /// one bad file never stops the rest; the result counts both. [onProgress] reports items done of
+  /// the total as they are built. Reads only.
+  /// Throws [AudioExportNoSpace] before building anything when the phone lacks room for the WAVs,
+  /// and an [Exception] when nothing could be built. The WAVs are deleted once the share sheet closes.
   Future<({ShareResultStatus status, int saved, int skipped})> shareLocalAudio(
     List<Wal> wals,
     List<OrphanAudioExportFile> files, {
-    void Function(int skipped)? onPartial,
+    void Function(int done, int total)? onProgress,
   }) async {
-    final shareDir = Directory('${(await getTemporaryDirectory()).path}/omi-shared-audio');
-    // The previous share's files: its share sheet has closed by the time another share starts.
-    if (await shareDir.exists()) await shareDir.delete(recursive: true);
-    await shareDir.create(recursive: true);
+    // Opening the folder first clears copies earlier saves left, so they never count against the room.
+    final shareDir = await _openShareDir();
+    try {
+      // The copy must leave the phone above the floor where low storage starts deleting kept audio.
+      // Android's share plugin copies every file once more into its own folder before the chooser opens.
+      final needed =
+          await exportWavBytes(wals, files) * (Platform.isAndroid ? 2 : 1) + LocalAudioRetention.lowDiskFloorBytes;
+      final free = await _freeDiskBytes(shareDir.path);
+      if (free != null && free < needed) throw AudioExportNoSpace(needed);
 
-    final built = <XFile>[];
-    var skipped = 0;
-    for (final wal in wals) {
-      try {
-        final path = canPlayOrShare(wal) ? await _getOrCreateAudioFile(wal, forSharing: true, tempDir: shareDir) : null;
-        if (path == null) {
+      final total = wals.length + files.length;
+      final names = <String>{};
+      final built = <XFile>[];
+      var skipped = 0;
+      onProgress?.call(0, total);
+      for (final wal in wals) {
+        try {
+          final path = canPlayOrShare(wal)
+              ? await _getOrCreateAudioFile(wal,
+                  forSharing: true,
+                  tempDir: shareDir,
+                  outputPath: '${shareDir.path}/${datedWavName(wal.timerStart, names)}')
+              : null;
+          if (path == null) {
+            skipped++;
+          } else {
+            built.add(XFile(path, mimeType: 'audio/wav'));
+          }
+        } catch (e) {
           skipped++;
-        } else {
-          built.add(XFile(path, mimeType: 'audio/wav'));
+          Logger.error('Audio export: skipped a recording: $e');
         }
-      } catch (e) {
-        skipped++;
-        Logger.error('Audio export: skipped a recording: $e');
+        onProgress?.call(built.length + skipped, total);
       }
+      for (final file in files) {
+        try {
+          final isOpus = file.info.codec.isOpusSupported();
+          final result = await compute(
+            decodeWalWorkItemInIsolate,
+            WalWavWorkItem.decode(
+              walId: 'orphan_${built.length}_$skipped',
+              inputPath: file.path,
+              memoryFrames: const [],
+              tempDirectory: shareDir.path,
+              isOpus: isOpus,
+              sampleRate: file.info.sampleRate,
+              channels: 1,
+              bitsPerSample: isOpus ? 16 : (file.info.codec == BleAudioCodec.pcm16 ? 16 : 8),
+              opusFrameDecoder: debugOpusFrameDecoder,
+              outputPath: '${shareDir.path}/${datedWavName(file.info.timerStart, names)}',
+            ),
+            debugLabel: 'decodeOrphanAudio',
+          );
+          _lastWorkerIsolateName = result.isolateName;
+          if (result.path == null) {
+            skipped++;
+          } else {
+            built.add(XFile(result.path!, mimeType: 'audio/wav'));
+          }
+        } catch (e) {
+          skipped++;
+          Logger.error('Audio export: skipped a file: $e');
+        }
+        onProgress?.call(built.length + skipped, total);
+      }
+      if (built.isEmpty) throw Exception('No audio on this phone could be saved');
+
+      final result = await SharePlus.instance.share(ShareParams(
+        files: built,
+        text: built.length == 1 ? 'Omi Audio Recording' : 'Omi Audio Recordings (${built.length})',
+        sharePositionOrigin: shareSheetOrigin(),
+      ));
+      return (status: result.status, saved: built.length, skipped: skipped);
+    } finally {
+      await _closeShareDir(shareDir);
+    }
+  }
+
+  /// About how many bytes the WAVs of [wals] and [files] take: 16-bit samples for Opus and PCM16,
+  /// 8-bit for PCM8, over each recording's length. A file with no row has its length estimated from
+  /// its size, as the recording list does.
+  @visibleForTesting
+  static Future<int> exportWavBytes(List<Wal> wals, List<OrphanAudioExportFile> files) async {
+    int bytesPerSample(BleAudioCodec codec) => codec.isOpusSupported() || codec == BleAudioCodec.pcm16 ? 2 : 1;
+    var bytes = 0;
+    for (final wal in wals) {
+      bytes += 44 + wal.seconds * wal.sampleRate * wal.channel * bytesPerSample(wal.codec);
     }
     for (final file in files) {
-      try {
-        final isOpus = file.info.codec.isOpusSupported();
-        final result = await compute(
-          decodeWalWorkItemInIsolate,
-          WalWavWorkItem.decode(
-            walId: 'orphan_${built.length}_$skipped',
-            inputPath: file.path,
-            memoryFrames: const [],
-            tempDirectory: shareDir.path,
-            isOpus: isOpus,
-            sampleRate: file.info.sampleRate,
-            channels: 1,
-            bitsPerSample: isOpus ? 16 : (file.info.codec == BleAudioCodec.pcm16 ? 16 : 8),
-            opusFrameDecoder: debugOpusFrameDecoder,
-          ),
-          debugLabel: 'decodeOrphanAudio',
-        );
-        _lastWorkerIsolateName = result.isolateName;
-        if (result.path == null) {
-          skipped++;
-        } else {
-          built.add(XFile(result.path!, mimeType: 'audio/wav'));
+      var size = file.bytes;
+      if (size == null) {
+        try {
+          size = await File(file.path).length();
+        } catch (_) {
+          size = 0;
         }
-      } catch (e) {
-        skipped++;
-        Logger.error('Audio export: skipped a file: $e');
       }
+      if (size <= 0) continue;
+      bytes += 44 + file.info.estimateSeconds(size) * file.info.sampleRate * bytesPerSample(file.info.codec);
     }
-    if (built.isEmpty) throw Exception('No audio on this phone could be saved');
-    // A partial export says so before the share sheet opens, so a skipped file never reads as saved.
-    if (skipped > 0) onPartial?.call(skipped);
+    return bytes;
+  }
 
-    final result = await SharePlus.instance.share(ShareParams(
-      files: built,
-      text: built.length == 1 ? 'Omi Audio Recording' : 'Omi Audio Recordings (${built.length})',
-      sharePositionOrigin: shareSheetOrigin(),
-    ));
-    return (status: result.status, saved: built.length, skipped: skipped);
+  @visibleForTesting
+  Future<int?> Function()? debugFreeDiskBytes;
+
+  /// Free bytes on the volume holding [path], or null when unknown (the export then goes ahead).
+  Future<int?> _freeDiskBytes(String path) async {
+    final override = debugFreeDiskBytes;
+    if (override != null) return override();
+    try {
+      final mb = await DiskSpace.getFreeDiskSpaceForPath(path);
+      // The iOS plugin answers 0 when it cannot read the volume.
+      if (mb == null || mb <= 0) return null;
+      return (mb * 1024 * 1024).round();
+    } catch (e) {
+      Logger.debug('Audio export: free space unknown: $e');
+      return null;
+    }
+  }
+
+  /// Saved WAVs: one folder per save under this one, deleted when that save's share sheet closes.
+  static const _shareRoot = 'omi-shared-audio';
+  final Set<String> _openShareDirs = {};
+  int _shareDirCount = 0;
+
+  /// A new, empty folder for one save. Anything else under [_shareRoot] that no save in progress
+  /// owns is a copy an earlier save could not delete (the app closed while its share sheet was open,
+  /// or a version that kept it until the next save), so it is removed first.
+  Future<Directory> _openShareDir() async {
+    final root = Directory('${(await getTemporaryDirectory()).path}/$_shareRoot');
+    final dir = Directory('${root.path}/save-${DateTime.now().microsecondsSinceEpoch}-${_shareDirCount++}');
+    _openShareDirs.add(dir.path);
+    try {
+      if (await root.exists()) {
+        await for (final entry in root.list(followLinks: false)) {
+          if (_openShareDirs.contains(entry.path)) continue;
+          try {
+            await entry.delete(recursive: true);
+          } catch (e) {
+            Logger.debug('Audio export: could not remove an earlier saved copy: $e');
+          }
+        }
+      }
+      await dir.create(recursive: true);
+    } catch (_) {
+      _openShareDirs.remove(dir.path);
+      rethrow;
+    }
+    return dir;
+  }
+
+  /// Once the share sheet has closed the copies are not needed: iOS reports the result only after
+  /// the share sheet and its activity are gone, and Android's share plugin copied every file into its
+  /// own folder before the chooser opened.
+  Future<void> _closeShareDir(Directory dir) async {
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (e) {
+      Logger.debug('Audio export: could not remove the saved copy: $e');
+    } finally {
+      _openShareDirs.remove(dir.path);
+    }
   }
 
   /// One WAV for a whole recording, oldest file first: a recording can be hundreds of short files,
@@ -351,6 +472,7 @@ class AudioPlayerUtils extends ChangeNotifier {
     Wal wal, {
     required Directory tempDir,
     bool forSharing = false,
+    String? outputPath,
   }) async {
     final cacheKey = forSharing ? '${wal.id}_share' : wal.id;
 
@@ -391,15 +513,22 @@ class AudioPlayerUtils extends ChangeNotifier {
       channels: wal.channel,
       bitsPerSample: bitsPerSample,
       opusFrameDecoder: debugOpusFrameDecoder,
+      outputPath: outputPath,
     );
   }
 
-  Future<String?> _getOrCreateAudioFile(Wal wal, {bool forSharing = false, Directory? tempDir}) async {
+  /// [outputPath] names a saved copy; without it the WAV gets a unique temporary name.
+  Future<String?> _getOrCreateAudioFile(Wal wal,
+      {bool forSharing = false, Directory? tempDir, String? outputPath}) async {
     final cacheKey = forSharing ? '${wal.id}_share' : wal.id;
     tempDir ??= await getTemporaryDirectory();
-    final item = await _prepareWalWavWorkItem(wal, tempDir: tempDir, forSharing: forSharing);
+    final item = await _prepareWalWavWorkItem(wal, tempDir: tempDir, forSharing: forSharing, outputPath: outputPath);
     if (item == null) return null;
-    if (item.cachedWavPath != null) return item.cachedWavPath;
+    final cached = item.cachedWavPath;
+    if (cached != null) {
+      // A saved copy gets its own name and is deleted with its save; the playback file stays.
+      return outputPath == null ? cached : (await File(cached).copy(outputPath)).path;
+    }
 
     final result = await compute(
       decodeWalWorkItemInIsolate,

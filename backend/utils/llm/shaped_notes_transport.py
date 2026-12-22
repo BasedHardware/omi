@@ -78,7 +78,7 @@ async def _recap_request(request: httpx.Request) -> None:
 
 @asynccontextmanager
 async def isolated_notes_model(
-    model: BaseChatModel, *, finalization_notes: bool = False
+    model: BaseChatModel, *, finalization_notes: bool = False, max_output_tokens: int | None = None
 ) -> AsyncIterator[BaseChatModel]:
     """Copy model configuration, never reuse/mutate its cached async connection pool.
 
@@ -92,6 +92,9 @@ async def isolated_notes_model(
     """
     if not isinstance(model, (ChatOpenAI, ChatAnthropic)):
         raise TypeError('Shaped notes requires an OpenAI-compatible or Anthropic notes lane')
+    # A bounded call (a held-backlog summary) is one managed provider dispatch with a hard output cap.
+    if max_output_tokens is not None and not isinstance(model, GatewayContextChatOpenAI):
+        raise RuntimeError('bounded notes requires the managed gateway')
     keyed = finalization_notes and notes_operation_active()
     if keyed:
         if not isinstance(model, GatewayContextChatOpenAI):
@@ -109,7 +112,7 @@ async def isolated_notes_model(
             yield _isolated_anthropic(model, transport)
             return
         client = model.root_async_client.with_options(http_client=transport)
-        if keyed:
+        if keyed or max_output_tokens is not None:
             client = client.with_options(max_retries=0)
         updates: dict[str, Any] = {
             'http_async_client': transport,
@@ -118,4 +121,6 @@ async def isolated_notes_model(
         }
         if keyed:
             updates['include_response_headers'] = True
+        if max_output_tokens is not None:
+            updates.update(max_tokens=max_output_tokens, max_retries=0)
         yield model.model_copy(update=updates)

@@ -578,12 +578,8 @@ class ServerMessage {
       case 'memory_review_card':
       case 'followUp':
       case 'follow_up':
-        // Both render natively on mobile — MemoryReviewCard draws its own
-        // "Things I learned today" heading, and ChatFollowUpChip draws the
-        // question. Inventing the same words as fallback prose says them
-        // twice; and when the block is malformed enough that no card renders
-        // (MemoryReviewCardBlock.tryFromBlock returns null for an item-less
-        // block), a bare heading over nothing is worse than no heading.
+        // Memory review renders its own heading. Historical follow-up blocks
+        // are intentionally silent, including in fallback text.
         return '';
       case 'taskCard':
       case 'task_card':

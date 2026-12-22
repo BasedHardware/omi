@@ -13,12 +13,11 @@ import re
 import sys
 
 from mercury_costs import (
-    CODING_PLAN_VENDORS,
     classify,
-    coding_plan_rows,
     days,
     infra_rows,
     load_map,
+    saas_groups,
     spend_saas_rows,
 )
 import finops_config
@@ -87,6 +86,76 @@ def next_month(month: str) -> str:
     return (first.replace(day=28) + dt.timedelta(days=4)).strftime('%Y-%m')
 
 
+# Pinecone usage-export unit price, GCP us-central1 (evidence 2026-11-02-pinecone-cost.md:
+# "$16 per million RU and $4 per million WU ... storage $0.000452 per GB-hour").
+# Writes and storage have no Prometheus series in this repo, so they stay on the
+# invoice fallback whenever read-unit telemetry is absent or not positive.
+PINECONE_USD_PER_MILLION_RU = 16
+PINECONE_GMP_READ_UNITS_SERIES = 'd_gmp_pinecone_read_units'
+PINECONE_LOCAL_READ_UNITS_SERIES = 'd_pinecone_read_units'
+
+
+def _parse_daily_units_entry(entry: dict | None) -> tuple[bool, dict[str, float]]:
+    """Parse one `pull_prometheus.py` daily entry into (ok, {usage_day: positive_units})."""
+    result = entry.get('result') if isinstance(entry, dict) else None
+    if not isinstance(result, dict) or result.get('status') != 'success':
+        return False, {}
+    data = result.get('data')
+    series = data.get('result') if isinstance(data, dict) else None
+    if not isinstance(series, list):
+        return False, {}
+    totals: dict[str, float] = {}
+    for item in series:
+        values = item.get('values') if isinstance(item, dict) else None
+        if not isinstance(values, list):
+            continue
+        for sample in values:
+            if not isinstance(sample, (list, tuple)) or len(sample) < 2:
+                continue
+            try:
+                units = float(sample[1])
+                stamp = int(float(sample[0]))
+                day = (dt.datetime.fromtimestamp(stamp, dt.timezone.utc) - dt.timedelta(days=1)).date().isoformat()
+            except (TypeError, ValueError, OSError, OverflowError):
+                continue
+            if not math.isfinite(units) or units <= 0:
+                continue
+            totals[day] = totals.get(day, 0.0) + units
+    return True, {day: units for day, units in totals.items() if units > 0 and math.isfinite(units)}
+
+
+def pinecone_read_units_by_day(prom: dict | None) -> dict[str, float]:
+    """Positive daily read units combining disjoint Cloud Run (GMP) and GKE (local) series.
+
+    Cloud Run holds the primary Pinecone query volume and exports only to GMP
+    (`d_gmp_pinecone_read_units`, cluster="__run__"). Fail closed to {} whenever the GMP
+    Cloud Run query is missing or errored so a partial local-only series never replaces
+    the invoice carry with a fraction of real usage. When GMP succeeds (`status="success"`),
+    sum both GMP Cloud Run units and any disjoint local GKE units (`cluster!="__run__"`),
+    including GKE-only days where GMP legitimately reported zero units.
+    """
+    if not isinstance(prom, dict):
+        return {}
+    daily = prom.get('daily')
+    if not isinstance(daily, dict):
+        return {}
+    gmp_ok, gmp_totals = _parse_daily_units_entry(daily.get(PINECONE_GMP_READ_UNITS_SERIES))
+    if not gmp_ok:
+        return {}
+    local_ok, local_totals = _parse_daily_units_entry(daily.get(PINECONE_LOCAL_READ_UNITS_SERIES))
+    combined = dict(gmp_totals)
+    if local_ok:
+        for day, units in local_totals.items():
+            combined[day] = combined.get(day, 0.0) + units
+    return combined
+
+
+def pinecone_usage_price(units: float) -> tuple[float, str]:
+    """Read units x the usage-export contract rate. `units` must be finite and positive."""
+    usd = units * PINECONE_USD_PER_MILLION_RU / 1_000_000
+    return usd, 'prometheus omi_pinecone_read_units_total x $16/million RU'
+
+
 def pinecone_day(day: str, cash: dict[str, float], end: str) -> tuple[float, str] | None:
     """Pinecone usage for `day`: the invoice that covers its month ÷ that month's days.
 
@@ -121,7 +190,6 @@ def pinecone_day(day: str, cash: dict[str, float], end: str) -> tuple[float, str
     )
 
 
-SAAS_CLASSES = ('product_runtime', 'engineering_tooling', 'unknown', 'company_overhead')
 RUN_RATE_DAYS = 30.4375  # mercury_costs.DAYS_PER_MONTH: the run-rate divisor of saas_tooling
 
 
@@ -150,37 +218,30 @@ def one_time_day(rule: dict, day: str) -> float:
     return total
 
 
-def saas_split(rule: dict, day: str, saas_total: float, posthog_bank: float) -> dict | None:
-    """Split the Mercury SaaS run rate into the ruled classes (ruling 18, R4, 2026-11-22 shares).
-
-    PostHog is its own product-runtime line at its bank run rate; the listed one-time charges
-    leave all-in as a memo; the recurring remainder splits by the dated class shares, with
-    company overhead a memo. Pinecone is already outside saas_tooling (ruling i).
-    """
-    shares = {k: float(rule['shares'][k]) for k in SAAS_CLASSES}
-    if abs(sum(shares.values()) - 1) > 1e-6:
-        raise ValueError('SaaS class shares must sum to 1')
-    # PostHog is outside saas_total (spend_saas_rows filters it before cadence detection), so
-    # its bank rate is added once and never subtracted from other vendors' run rate.
-    one_time = one_time_day(rule['one_time'], day) if rule['one_time'].get('exclude') else 0.0
-    if one_time > saas_total + 0.01:
-        return None  # the list and the aggregate disagree: unavailable, never a shifted split
-    recurring = max(saas_total - one_time, 0.0)
-    out = {'saas_' + k: recurring * shares[k] for k in SAAS_CLASSES}
-    out['saas_posthog'] = posthog_bank
-    out['saas_one_time'] = one_time
-    return out
-
-
-def split_coding_plans(split: dict, day: str, daily: float, coding_one_time: dict) -> None:
-    """Move only the named recurring amount; listed one-time coding charges already sit in memo."""
-    recurring = round(max(0.0, daily - one_time_day(coding_one_time, day)), 2)
-    engineering = split["saas_engineering_tooling"]
-    if recurring > engineering:
-        sys.stderr.write(f"WARNING: SaaS coding-plan classification unavailable for {day}: exceeds engineering split\n")
-        return
-    split["saas_engineering_tooling"] = engineering - recurring
-    split["saas_coding_plans"] = recurring
+def saas_split(rule: dict, rate: dict, posthog_bank: float, config: dict) -> dict | None:
+    """Charge named vendors once, moving listed one-offs out of their own recurring group."""
+    groups = saas_groups(rule)
+    recurring = {group: amount(rate[group]) for group in groups}
+    one_time = rule['one_time']
+    day = rate['date']
+    memo = one_time_day(one_time, day) if one_time.get('exclude') else 0.0
+    if memo:
+        for charge in one_time['charges']:
+            deduction = one_time_day({'charges': [charge]}, day)
+            if deduction:
+                vendor, _ = classify({'kind': 'cardPayment', 'counterpartyName': charge['merchant']}, config)
+                for group, members in groups.items():
+                    if vendor in members:
+                        recurring[group] = max(0.0, recurring[group] - deduction)
+    overhead = amount(rate['amount_usd']) - memo - math.fsum(recurring.values())
+    if overhead < -0.01:
+        return None  # inconsistent one-time list; never shift a shortfall into Product COGS
+    return {
+        **{'saas_' + group: usd for group, usd in recurring.items()},
+        'saas_company_overhead': max(0.0, overhead),
+        'saas_posthog': posthog_bank,
+        'saas_one_time': memo,
+    }
 
 
 def assemble(
@@ -374,27 +435,10 @@ def assemble(
             by_vendor[r['date'], r['vendor']] += amount(r['amount_usd'])
         # The loader supplies the exact rates it just computed with retained annual
         # history. Offline assembly derives the same rates from the raw window alone.
-        rates = mercury_rates or {
-            'saas': spend_saas_rows(cash['rows'], window, config),
-            'coding_plans': coding_plan_rows(cash['rows'], window, config),
-            'infra': infra_rows(cash['rows'], window, config),
-        }
         saas_rule = basis['adjustments']['saas_classes']
-        one_time = saas_rule['one_time']
-        coding_one_time = {
-            **one_time,
-            'charges': [
-                charge
-                for charge in one_time['charges']
-                if one_time.get('exclude')
-                and classify({'kind': 'cardPayment', 'counterpartyName': charge['merchant']}, config)[0]
-                in CODING_PLAN_VENDORS
-            ],
-        }
-        coding_rates = {
-            r['date']: amount(r['amount_usd'])
-            for r in rates.get('coding_plans', [])
-            if r['coverage_days'] == 30 and r['inputs_complete']
+        rates = mercury_rates or {
+            'saas': spend_saas_rows(cash['rows'], window, config, saas_rule),
+            'infra': infra_rows(cash['rows'], window, config),
         }
         for kind in ('saas', 'infra'):
             for r in rates[kind]:
@@ -410,12 +454,10 @@ def assemble(
                 day = r['date']
                 trailing = days((dt.date.fromisoformat(day) - dt.timedelta(days=29)).isoformat(), day)
                 posthog = sum(by_vendor[d, 'posthog'] for d in trailing) / RUN_RATE_DAYS
-                split = saas_split(saas_rule, day, amount(r['amount_usd']), posthog)
+                split = saas_split(saas_rule, r, posthog, config)
                 if split is None:
                     sys.stderr.write('WARNING: SaaS class split unavailable for %s (one-time list > run rate)\n' % day)
                     continue
-                if day in coding_rates:
-                    split_coding_plans(split, day, coding_rates[day], coding_one_time)
                 for line, usd in split.items():
                     add(
                         day,
@@ -423,11 +465,18 @@ def assemble(
                         'mercury',
                         'measured' if line == 'saas_posthog' else 'estimate',
                         usd,
-                        note + '; class split %s (shares as of %s)' % (line, saas_rule['shares']['as_of']),
+                        note + '; named SaaS vendors; ' + line,
                     )
         prepaid = basis['adjustments']['prepaid_run_rate']
         run_days = int(prepaid['days'])
         pinecone_cash = {d: by_vendor[d, 'pinecone'] for d in days(cash['start'], cash['end'])}
+        # Pinecone uses one canonical source ('pinecone') so GMP+GKE RU pricing and
+        # monthly invoice reconciliation can never double-count the same day under two
+        # sources or disturb `source='prometheus'` Modulate rows. Closed months take the
+        # posted covering invoice; every open-month day in `window` takes measured RU
+        # ($16/M, pulled across the full open month by pull_prometheus.py) when positive,
+        # falling back to interim invoice carry whenever RU telemetry is absent.
+        pinecone_units = pinecone_read_units_by_day(read(raw, 'prom_stt_7d.json'))
         for day in window:
             # Memo cash: tooling and seats, outside both margins (rulings b, c).
             for vendor, line in (('anthropic', 'saas_anthropic_seats'), ('xai', 'xai'), ('replicate', 'replicate')):
@@ -446,8 +495,16 @@ def assemble(
                         '%d-day Mercury cash run rate (prepaid, no usage feed)' % run_days,
                     )
             priced = pinecone_day(day, pinecone_cash, cash['end'])
-            if priced is not None:
-                add(day, 'pinecone', 'mercury', 'estimate', priced[0], priced[1])
+            is_settled_invoice = priced is not None and not priced[1].startswith('interim:')
+            if is_settled_invoice:
+                add(day, 'pinecone', 'pinecone', 'measured', priced[0], priced[1])
+            else:
+                units = pinecone_units.get(day, 0.0)
+                if units > 0:
+                    ru_priced = pinecone_usage_price(units)
+                    add(day, 'pinecone', 'pinecone', 'measured', ru_priced[0], ru_priced[1])
+                elif priced is not None:
+                    add(day, 'pinecone', 'pinecone', 'estimate', priced[0], priced[1])
 
     fees = read(raw, 'stripe_fee_daily.json', {})
     if fees.get('status') == 'ready':

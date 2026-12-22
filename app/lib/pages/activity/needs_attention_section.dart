@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 
-import 'package:clock/clock.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/activity/seen_on_screen.dart';
 import 'package:omi/pages/held_audio/allowance_block_observation.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/http/api/conversations.dart';
@@ -91,7 +92,7 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
     final store = widget.store;
     final failedConversations = widget.failedConversations;
     final hasEligibleHeld = context.select<UsageProvider?, bool>(
-      (usage) => failedConversations.any((c) => _offersHeldRecordingUpgrade(c, usage, clock.now())),
+      (usage) => failedConversations.any((c) => _offersHeldRecordingUpgrade(c, usage)),
     );
     if (hasEligibleHeld) {
       _heldAllowancePresentation ??= AllowanceBlockPresentation();
@@ -175,14 +176,7 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
                   if (recordings > 0) ...[
                     if (store.attention.isNotEmpty || failedConversations.isNotEmpty)
                       Divider(height: 1, thickness: 1, indent: 64, color: OmiColors.surface2),
-                    _AttentionRow(
-                      key: const Key('activity_attention_recordings'),
-                      title: l.syncCardNeedsAttention(recordings),
-                      subtitle: l.syncDetailsTitle,
-                      busy: false,
-                      onRetry: null,
-                      onTap: () => openOfflineSyncDetails(context, sync!),
-                    ),
+                    _RecordingsRow(store: store, sync: sync!, recordings: recordings),
                   ],
                   if (acute != null) ...[
                     if (store.attention.isNotEmpty || failedConversations.isNotEmpty || recordings > 0)
@@ -282,10 +276,53 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
   }
 }
 
-bool _offersHeldRecordingUpgrade(ServerConversation conversation, UsageProvider? usage, DateTime now) {
-  return usage?.hasAllowanceLeft != true &&
-      heldRecordingUpgradeLimitMinutes(conversation, usage) != null &&
-      !heldFreeProcessingStarted(conversation.startedAt ?? conversation.createdAt, now);
+/// The recordings that need attention, in one row. Failures the signed-in owner can retry count as
+/// seen once the row is on screen.
+class _RecordingsRow extends StatelessWidget {
+  const _RecordingsRow({required this.store, required this.sync, required this.recordings});
+
+  final PendingWorkStore store;
+  final SyncProvider sync;
+  final int recordings;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = _AttentionRow(
+      key: const Key('activity_attention_recordings'),
+      title: context.l10n.syncCardNeedsAttention(recordings),
+      subtitle: context.l10n.syncDetailsTitle,
+      busy: false,
+      onRetry: null,
+      onTap: () {
+        if (ModalRoute.isCurrentOf(context) == false) return;
+        // Read at tap time: the live owner's retryable phone file opens Offline Sync even while an
+        // unrelated recording waits on a disconnected wearable. Device-only work keeps the gate.
+        openOfflineSyncDetails(context, sync,
+            phoneLocal: ownerHasPhoneRetry(sync.derivedWals, store.session?.ownerUid));
+      },
+    );
+    // The cached uid can be written after the session change that reset the store.
+    return StreamBuilder<void>(
+      stream: SharedPreferencesUtil().accountBtDeviceChanges,
+      builder: (context, _) => ValueListenableBuilder<int>(
+        valueListenable: store.failedConversationsSeen,
+        builder: (context, _, __) {
+          final session = store.session;
+          final failed = failedRecordings(sync.derivedWals, session?.ownerUid);
+          return SeenOnScreen(
+            onSeen: store.hasUnseenFailedRecording(failed)
+                ? () => store.markFailedRecordingsSeen(failed, session: session)
+                : null,
+            child: row,
+          );
+        },
+      ),
+    );
+  }
+}
+
+bool _offersHeldRecordingUpgrade(ServerConversation conversation, UsageProvider? usage) {
+  return usage?.hasAllowanceLeft != true && heldRecordingUpgradeLimitMinutes(conversation, usage) != null;
 }
 
 /// Whether [c] failed in a way Try Again can change: not waiting on the plan's allowance, not
@@ -294,7 +331,7 @@ bool canRetryFailedConversation(ServerConversation c) =>
     (isFailedConversation(c) || c.showsSummaryRetry) &&
     !c.isTranscriptionAllowanceHeld &&
     !c.isAdmittedForTranscription &&
-    !TranscriptionPendingConversations.contains(c.id);
+    !TranscriptionPendingConversations.shows(c);
 
 /// Try Again for a failed conversation: the existing fenced reprocess endpoint, with its answer
 /// applied to Home's list (a finished conversation, or the server's waiting state). Shows the
@@ -370,18 +407,16 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final l = context.l10n;
     final held = c.isTranscriptionAllowanceHeld;
     final admitted = c.isAdmittedForTranscription;
-    final pending = TranscriptionPendingConversations.contains(c.id);
+    final pending = TranscriptionPendingConversations.shows(c);
     final usage = held ? context.watch<UsageProvider?>() : null;
-    // SCA-6157 C: this month's minutes can process this conversation now.
-    // Contract v5: once its capture month has closed it processes free, so nothing is offered.
-    final now = clock.now();
-    final freeStarted = held && heldFreeProcessingStarted(at, now);
-    final canProcess = held && !freeStarted && (usage?.hasAllowanceLeft ?? false);
-    final canUpgrade = _offersHeldRecordingUpgrade(c, usage, now);
+    // SCA-6157 C: this month's minutes can process this conversation now. A held recording stays
+    // waiting until it is processed with minutes or a plan; a new month does not process it.
+    final canProcess = held && (usage?.hasAllowanceLeft ?? false);
+    final canUpgrade = _offersHeldRecordingUpgrade(c, usage);
     final title = c.structured.title.trim();
     final hasTitle = !c.isLocked && title.isNotEmpty && !TranscriptionPendingConversations.replacesTitle(c);
     final status = switch ((held, admitted, pending)) {
-      (true, _, _) => heldRecordingStatus(l, at, now),
+      (true, _, _) => l.heldAudioWaitingStatus,
       (_, true, _) => l.homeStepTranscribing,
       (_, _, true) => l.summaryTranscriptionPendingTitle,
       _ when c.showsSummaryRetry => l.conversationSummaryFailed,

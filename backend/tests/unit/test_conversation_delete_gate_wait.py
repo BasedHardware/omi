@@ -12,12 +12,14 @@ import asyncio
 import threading
 import time
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import InvalidArgument
 from google.cloud.firestore import DELETE_FIELD
 
 from database import conversation_batch_purge_jobs as purge_jobs
@@ -34,6 +36,8 @@ UID = 'uid1'
 
 
 class _Snapshot:
+    update_time = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
     def __init__(self, payload, reference=None):
         self._payload = payload
         self.exists = payload is not None
@@ -379,6 +383,65 @@ def _route_app(monkeypatch, body):
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     return app
+
+
+def test_expired_gate_transaction_returns_retryable_account_gate_response(monkeypatch, gate_client):
+    class ExpiredGate:
+        def __enter__(self):
+            raise InvalidArgument('The referenced transaction has expired or is no longer valid')
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: ExpiredGate())
+    body = MagicMock()
+    app = _route_app(monkeypatch, body)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.delete('/v1/conversations/c1?cascade=true')
+
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'account_gate_busy'}
+    assert response.headers['Retry-After'] == '2'
+    body.assert_not_called()
+
+
+def test_tombstone_commit_exhaustion_returns_retryable_account_gate_response(monkeypatch, gate_client):
+    monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
+    body = MagicMock(side_effect=ValueError('Failed to commit transaction in 5 attempts.'))
+    app = _route_app(monkeypatch, body)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.delete('/v1/conversations/c1?cascade=true')
+
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'account_gate_busy'}
+    assert response.headers['Retry-After'] == '2'
+    body.assert_called_once()
+
+
+def test_unrelated_value_error_keeps_its_server_error_classification(monkeypatch, gate_client):
+    monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
+    body = MagicMock(side_effect=ValueError('invalid delete state'))
+    app = _route_app(monkeypatch, body)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.delete('/v1/conversations/c1?cascade=true')
+
+    assert response.status_code == 500
+    body.assert_called_once()
+
+
+def test_delete_still_returns_204_after_successful_transaction(monkeypatch, gate_client):
+    monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
+    body = MagicMock()
+    app = _route_app(monkeypatch, body)
+
+    with TestClient(app) as client:
+        response = client.delete('/v1/conversations/c1?cascade=true')
+
+    assert response.status_code == 204
+    body.assert_called_once()
 
 
 def test_concurrent_same_account_cascade_deletes_all_return_204_serialized(monkeypatch, gate_client):
@@ -824,9 +887,11 @@ def test_wiped_account_completes_without_a_tombstone(monkeypatch, tombstone_db, 
     assert _obligation(tombstone_db, 'c1') is None
 
 
-def test_transaction_bodies_read_before_they_write():
+def test_transaction_bodies_read_before_they_write(monkeypatch):
     """Real ``@transactional`` bodies over the strict fixture (reads after a write fail)."""
-    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
+
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', _Snapshot.update_time, raising=False)
 
     job = purge_jobs.job_id(UID, 'c1')
     store = StrictFirestore({(purge_jobs.COLLECTION, job): purge_jobs.arm_fields(UID, 'c1')})

@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -102,8 +103,8 @@ func TestSessionSchemaErrorKeepsConnectionAndPrivilegeCauses(t *testing.T) {
 	}
 }
 
-// fakeGCS serves the two read-only calls the staging probe makes and refuses anything else.
-func fakeGCS(t *testing.T, listStatus int, granted []string) *httptest.Server {
+// fakeGCS serves the read-only calls the staging probe makes and refuses anything else.
+func fakeGCS(t *testing.T, listStatus int, granted []string, lifecycle string) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -113,6 +114,13 @@ func fakeGCS(t *testing.T, listStatus int, granted []string) *httptest.Server {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/storage/v1/b/staging":
+			if r.URL.Query().Get("fields") != "lifecycle,softDeletePolicy,retentionPolicy,defaultEventBasedHold" {
+				t.Error("expected lifecycle and retention metadata")
+			}
+			if _, err := io.WriteString(w, lifecycle); err != nil {
+				t.Error(err)
+			}
 		case "/storage/v1/b/staging/o":
 			query := r.URL.Query()
 			if query.Get("prefix") != "batch-pipeline/ns/session-staging/owners/" || query.Get("maxResults") != "1" ||
@@ -135,6 +143,56 @@ func fakeGCS(t *testing.T, listStatus int, granted []string) *httptest.Server {
 	return server
 }
 
+const stagingLifecycle = `{"lifecycle":{"rule":[{"action":{"type":"Delete"},"condition":{"age":7,"matchesPrefix":["batch-pipeline/ns/session-staging/"]}}]}}`
+
+func TestStagingRetention(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, fields string
+		valid        bool
+	}{
+		{"disabled", `"softDeletePolicy":{"retentionDurationSeconds":"0"},"retentionPolicy":{"retentionPeriod":"0","isLocked":false},"defaultEventBasedHold":false`, true},
+		{"soft delete", `"softDeletePolicy":{"retentionDurationSeconds":"604800"}`, false},
+		{"retention", `"retentionPolicy":{"retentionPeriod":"1"}`, false},
+		{"locked", `"retentionPolicy":{"isLocked":true}`, false},
+		{"hold", `"defaultEventBasedHold":true`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := fakeGCS(t, http.StatusOK, stagingPermissions, "{"+tc.fields+","+stagingLifecycle[1:])
+			err := probeStaging(t.Context(), "staging", "batch-pipeline/ns/session-staging/owners/",
+				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
+			if (tc.valid && err != nil) || (!tc.valid && !errors.Is(err, errProbeInvalid)) {
+				t.Fatalf("valid=%v, got %v", tc.valid, err)
+			}
+		})
+	}
+}
+
+func TestStagingRequiresSevenDayDeleteForAllVersions(t *testing.T) {
+	t.Parallel()
+	for name, policy := range map[string]string{
+		"missing":         "{}",
+		"wrong namespace": strings.ReplaceAll(stagingLifecycle, "/ns/", "/other/"),
+		"partial prefix":  strings.ReplaceAll(stagingLifecycle, "staging/", "staging/owners/one/"),
+		"wrong action":    strings.ReplaceAll(stagingLifecycle, "Delete", "SetStorageClass"),
+		"too late":        strings.ReplaceAll(stagingLifecycle, "7", "8"),
+		"too early":       strings.ReplaceAll(stagingLifecycle, "7", "1"),
+		"live only":       strings.ReplaceAll(stagingLifecycle, "7", `7,"isLive":true`),
+		"custom time":     strings.ReplaceAll(stagingLifecycle, "7", `7,"daysSinceCustomTime":0`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := fakeGCS(t, http.StatusOK, stagingPermissions, policy)
+			err := probeStaging(t.Context(), "staging", "batch-pipeline/ns/session-staging/owners/",
+				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
+			if status, cause := classifyProbe(err); status != statusFailed || cause != causeInvalid {
+				t.Fatalf("unexpected lifecycle result %s/%s (%v)", status, cause, err)
+			}
+		})
+	}
+}
+
 func TestStagingProbeIsReadOnlyAndNeedsObjectPermissions(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -153,7 +211,7 @@ func TestStagingProbeIsReadOnlyAndNeedsObjectPermissions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			server := fakeGCS(t, tc.listStatus, tc.granted)
+			server := fakeGCS(t, tc.listStatus, tc.granted, stagingLifecycle)
 			err := probeStaging(t.Context(), tc.bucket, "batch-pipeline/ns/session-staging/owners/",
 				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
 			if status, cause := classifyProbe(err); status != tc.status || cause != tc.cause {

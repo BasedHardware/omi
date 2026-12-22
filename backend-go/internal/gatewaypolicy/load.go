@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 
 	"github.com/BasedHardware/omi/backend-go/internal/gatewaypolicy/rules"
 )
@@ -83,14 +84,17 @@ func Load(document []byte, lookup Lookup) (*Snapshot, error) {
 	return &Snapshot{config: config, switches: switches, digest: "sha256:" + hex.EncodeToString(sum[:])}, nil
 }
 
-// Config is the validated configuration.
+// Config returns a deep copy of the validated configuration.
 func (s *Snapshot) Config() rules.Config {
-	return s.config
+	return s.config.Clone()
 }
 
-// Switches are the operator switches as parsed at load.
+// Switches returns a deep copy of the operator switches parsed at load.
 func (s *Snapshot) Switches() rules.Switches {
-	return s.switches
+	sw := s.switches
+	sw.FlexFirstLanes = maps.Clone(sw.FlexFirstLanes)
+	sw.PTOverrides = maps.Clone(sw.PTOverrides)
+	return sw
 }
 
 // Digest identifies the configuration document: "sha256:" and the hash of its bytes.

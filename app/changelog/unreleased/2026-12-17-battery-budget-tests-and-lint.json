@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "SCA-9455 prevention: battery and foreground work-budget tests, a battery lint and @hotPath annotations. Production code gains only @visibleForTesting int counters and a const annotation; no behavior changes."
+}

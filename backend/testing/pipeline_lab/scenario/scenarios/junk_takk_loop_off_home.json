@@ -1,0 +1,161 @@
+{
+  "name": "junk_takk_loop_off_home",
+  "description": "Quiet-audio recognizer loop, synthetic (incident shape 02-junk-noise-hallucination/07: eleven minutes of one repeated word made a card; here the placeholder \"Lantern.\"). Speech whose speaker identity is unresolved (as on card 973da180) says the one-word clause about forty times across seventeen segments, with another word between. Unresolved speech may be the wearer, so the projected transcript keeps every copy and Home's fragment floor counts every copy too (pre_filter and visibility._fragment_words discount short loops only for speakers positively proved not the owner). The card leaves Home as a hollow envelope (over ten minutes, under fifty words). The conversation and its recording are kept.",
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "T",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        690
+      ],
+      "transcript_at": 750,
+      "speech": [
+        {
+          "at": 1,
+          "end": 40,
+          "text": "Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Lantern. Harbor. Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 41,
+          "end": 43,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 81,
+          "end": 83,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 121,
+          "end": 123,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 161,
+          "end": 163,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 201,
+          "end": 203,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 241,
+          "end": 243,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 281,
+          "end": 283,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 321,
+          "end": 323,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 361,
+          "end": 363,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 401,
+          "end": 403,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 441,
+          "end": 443,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 481,
+          "end": 483,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 521,
+          "end": 523,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 561,
+          "end": 563,
+          "text": "Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 620,
+          "end": 625,
+          "text": "Lantern. Harbor.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        },
+        {
+          "at": 680,
+          "end": 689,
+          "text": "Lantern. Lantern.",
+          "speaker": "SPEAKER_00",
+          "is_user": false
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "label": "loop_card_kept_off_home",
+      "conversation_of": "T",
+      "recordings": [
+        "T"
+      ],
+      "on_home": false,
+      "min_words": 30,
+      "holders": 1
+    },
+    {
+      "label": "no_loop_on_home",
+      "quality": {
+        "consecutive_repeat_loops_shown": 0
+      }
+    }
+  ]
+}

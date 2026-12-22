@@ -252,20 +252,24 @@ class GeneratedAttentionRetryAllOperation {
 
 class GeneratedAttentionRetryAllResponse {
   final List<GeneratedAttentionRetryAllOperation> operations;
+  final int remaining;
 
   const GeneratedAttentionRetryAllResponse({
     required this.operations,
+    this.remaining = 0,
   });
 
   factory GeneratedAttentionRetryAllResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedAttentionRetryAllResponse(
       operations: _required(_readFieldValue<List<GeneratedAttentionRetryAllOperation>>(_readField(json, const ["operations"]), "operations", (value) => _readObjectList(value, GeneratedAttentionRetryAllOperation.fromJson), requiredField: true, nullable: false), "operations"),
+      remaining: _required(_readFieldValue<int>(_readField(json, const ["remaining"]), "remaining", _readInt, requiredField: false, nullable: false, defaultValue: 0), "remaining"),
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
       'operations': operations.map((value) => value.toJson()).toList(),
+      'remaining': remaining,
     };
   }
 }

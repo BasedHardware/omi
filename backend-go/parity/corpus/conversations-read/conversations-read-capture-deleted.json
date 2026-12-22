@@ -1,0 +1,903 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-08T12:00:00Z",
+    "env": {
+      "CONVERSATIONS_V3": "on",
+      "CONVERSATIONS_V3_LIVE_RECAP_COHORT": "",
+      "CONVERSATIONS_V3_STAGE": "all",
+      "FIRESTORE_READ_LEVERS": "{\"action_items_page\":100,\"action_items_ttl120\":100,\"backfill_task_reads\":100,\"bpp_decision_cache\":0,\"bpp_generation_memo\":100,\"candidates_page\":100,\"canonical_statuses_dedupe\":100,\"conversation_list_bookmark\":0,\"conversation_list_bookmark_shadow\":0,\"conversation_list_cursor\":100,\"deletion_marker_cache\":100,\"finjob_candidate_queries\":100,\"historical_scan_memo\":100,\"ledger_purge_coalesce\":100,\"lifecycle_record_pending_head\":100,\"mcp_conversation_cards_cache\":100,\"memory_list_index_window\":100,\"people_scan_dedupe\":100,\"privacy_checks_shadow\":0,\"privacy_ttl60\":0,\"queue_age_sample_budget\":100,\"request_read_dedupe\":100,\"serving_config_cache\":100,\"singleton_loops\":100,\"subscription_cache\":100,\"sync_snapshot_resolve_cache\":100,\"usage_month_cache\":100,\"usage_month_total\":100,\"privacy_negative_lookup_cache\":0,\"batch_timeliness_leader\":100,\"bpp_owner_memo_enforce\":100}",
+      "OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT": "100",
+      "OMI_HOME_VISIBILITY_INDEX_STAGE": "beta",
+      "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT": "2026-12-02T05:15:00Z"
+    },
+    "firestore": {
+      "users/uid-test-conv-capture-deleted": {
+        "fields": {
+          "language": {
+            "stringValue": "en"
+          },
+          "name": {
+            "stringValue": "Fixture"
+          },
+          "uid": {
+            "stringValue": "uid-test-conv-capture-deleted"
+          }
+        }
+      },
+      "users/uid-test-conv-capture-deleted/conversations/live": {
+        "fields": {
+          "app_id": {
+            "nullValue": null
+          },
+          "apps_results": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "arrival_at": {
+            "timestampValue": "2026-12-08T12:00:00Z"
+          },
+          "audio_files": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "audio_timeline": {
+            "nullValue": null
+          },
+          "backfilled": {
+            "nullValue": null
+          },
+          "calendar_event": {
+            "nullValue": null
+          },
+          "calendar_event_id": {
+            "nullValue": null
+          },
+          "call_id": {
+            "nullValue": null
+          },
+          "call_platform": {
+            "nullValue": null
+          },
+          "capture_coverage": {
+            "nullValue": null
+          },
+          "capture_group": {
+            "nullValue": null
+          },
+          "capture_time_trust": {
+            "nullValue": null
+          },
+          "capture_timezone": {
+            "nullValue": null
+          },
+          "client_device_id": {
+            "stringValue": "device-hash"
+          },
+          "client_platform": {
+            "stringValue": "ios"
+          },
+          "client_processing": {
+            "nullValue": null
+          },
+          "clock": {
+            "stringValue": "live_capture"
+          },
+          "content_kind": {
+            "nullValue": null
+          },
+          "content_word_units": {
+            "integerValue": "9"
+          },
+          "conversation_audio": {
+            "nullValue": null
+          },
+          "created_at": {
+            "timestampValue": "2026-12-08T10:00:00.123456Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "deferred": {
+            "booleanValue": false
+          },
+          "deleted": {
+            "booleanValue": true
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "excluded_speakers": {
+            "nullValue": null
+          },
+          "external_data": {
+            "nullValue": null
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-08T10:00:07.123456Z"
+          },
+          "folder_id": {
+            "nullValue": null
+          },
+          "geolocation": {
+            "nullValue": null
+          },
+          "geolocation_scope": {
+            "nullValue": null
+          },
+          "home_display": {
+            "stringValue": "X0xxEVnlIPrjxulKsONE/sDdvTELc5y0/CwUepLNrbZPgAlmPtv7eFqHqxL2Oxvc2nn3aUMFnXLfgmOdmPfVCYaNZUr9UXr6dFXYXgaN1T8ZZAn7QR96CGMaAddVuZQV/mYkH66OyEbVGXXwRIVlNjrafKIS/WmdC8SEixqEFv0SQZdc529SY0XFoSTZ57XgjQEmJDv+nBrfktxqS7SC"
+          },
+          "home_display_version": {
+            "stringValue": "35e6da02233d4818b725ab3a4545d21f"
+          },
+          "home_has_tasks": {
+            "booleanValue": false
+          },
+          "home_hidden": {
+            "nullValue": null
+          },
+          "home_hidden_reason": {
+            "nullValue": null
+          },
+          "home_list_visible": {
+            "booleanValue": true
+          },
+          "home_projection_schema": {
+            "integerValue": "1"
+          },
+          "home_sort_at": {
+            "timestampValue": "2026-12-08T10:00:00.123456Z"
+          },
+          "home_started_at": {
+            "timestampValue": "2026-12-08T10:00:00.123456Z"
+          },
+          "id": {
+            "stringValue": "live"
+          },
+          "imported": {
+            "booleanValue": false
+          },
+          "is_call": {
+            "nullValue": null
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "kind": {
+            "nullValue": null
+          },
+          "language": {
+            "stringValue": "en"
+          },
+          "manual_end": {
+            "nullValue": null
+          },
+          "meeting_dedup_speech_s": {
+            "nullValue": null
+          },
+          "meeting_duration_s": {
+            "nullValue": null
+          },
+          "meeting_treatment_eligible": {
+            "booleanValue": false
+          },
+          "meeting_treatment_reason": {
+            "nullValue": null
+          },
+          "other_participants_location": {
+            "nullValue": null
+          },
+          "outline_kind": {
+            "nullValue": null
+          },
+          "photos": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "plugins_results": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "private_cloud_sync_enabled": {
+            "booleanValue": true
+          },
+          "processing_conversation_id": {
+            "nullValue": null
+          },
+          "processing_memory_id": {
+            "nullValue": null
+          },
+          "record_audio_partial": {
+            "nullValue": null
+          },
+          "recorded_end": {
+            "timestampValue": "2026-12-08T10:00:07.123456Z"
+          },
+          "recorded_start": {
+            "timestampValue": "2026-12-08T10:00:00.123456Z"
+          },
+          "recording": {
+            "nullValue": null
+          },
+          "recording_pieces": {
+            "nullValue": null
+          },
+          "recording_speaker_scopes": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "screenshot_sharing_enabled": {
+            "booleanValue": true
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "speaker_resolution": {
+            "nullValue": null
+          },
+          "starred": {
+            "booleanValue": false
+          },
+          "started_at": {
+            "timestampValue": "2026-12-08T10:00:00.123456Z"
+          },
+          "status": {
+            "stringValue": "in_progress"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "action_items": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "category": {
+                  "stringValue": "other"
+                },
+                "emoji": {
+                  "stringValue": "💬"
+                },
+                "events": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "overview": {
+                  "stringValue": "Synthetic overview."
+                },
+                "sections": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "title": {
+                  "stringValue": "Synthetic live"
+                }
+              }
+            }
+          },
+          "suggested_summarization_apps": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "summary_covers_through": {
+            "nullValue": null
+          },
+          "summary_output_present": {
+            "booleanValue": true
+          },
+          "sync_content_revision": {
+            "nullValue": null
+          },
+          "sync_relevance": {
+            "nullValue": null
+          },
+          "tile_state": {
+            "nullValue": null
+          },
+          "title_locked": {
+            "nullValue": null
+          },
+          "transcript_segments": {
+            "bytesValue": "eJzVkkFLAzEQhf9KyLku2cUiePPQkxfRYykhZqc0NE6WzKRaxP9ukkLdutqLB/WU8N7M8OZjlq/S9fJaSO92cEFKzoRkeOEiPeyRN8DOCu8QhGqKSQOYLcTq3y1ubhf3WqmRoes4lQVHOlGt5JggCwNECngowOT9qMmbR/CaQooWRi6bWJKopswDLI1d/XM0SN6wC0hZXK4Os8Bu9BDD2nkorwUi6D8CEHORd66vsT5leDKc2ycZjmtpsmH40gFkx3ud43IqcWTd+20mTuG2Z+C238JtJ3DbE7hr4+lHdLtmfqR7Wf9/nS5uMTzjFHB3BnD3a9c7H13v1f+53tU7QSBdMw=="
+          },
+          "transcript_segments_compressed": {
+            "booleanValue": true
+          },
+          "updated_at": {
+            "nullValue": null
+          },
+          "user_corrections": {
+            "bytesValue": "eJyLjgUAARUAuQ=="
+          },
+          "user_corrections_compressed": {
+            "booleanValue": true
+          },
+          "user_overview": {
+            "nullValue": null
+          },
+          "uses_custom_stt": {
+            "booleanValue": false
+          },
+          "v3_derived": {
+            "nullValue": null
+          },
+          "v3_manual_cut_at": {
+            "nullValue": null
+          },
+          "v3_process_pending": {
+            "nullValue": null
+          },
+          "v3_recording_ids": {
+            "nullValue": null
+          },
+          "v3_rewrites": {
+            "nullValue": null
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      },
+      "users/uid-test-conv-capture-deleted/conversations/older": {
+        "fields": {
+          "app_id": {
+            "nullValue": null
+          },
+          "apps_results": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "arrival_at": {
+            "timestampValue": "2026-12-08T12:00:00Z"
+          },
+          "audio_files": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "audio_timeline": {
+            "nullValue": null
+          },
+          "backfilled": {
+            "nullValue": null
+          },
+          "calendar_event": {
+            "nullValue": null
+          },
+          "calendar_event_id": {
+            "nullValue": null
+          },
+          "call_id": {
+            "nullValue": null
+          },
+          "call_platform": {
+            "nullValue": null
+          },
+          "capture_coverage": {
+            "nullValue": null
+          },
+          "capture_group": {
+            "nullValue": null
+          },
+          "capture_time_trust": {
+            "nullValue": null
+          },
+          "capture_timezone": {
+            "nullValue": null
+          },
+          "client_device_id": {
+            "stringValue": "device-hash"
+          },
+          "client_platform": {
+            "stringValue": "ios"
+          },
+          "client_processing": {
+            "nullValue": null
+          },
+          "clock": {
+            "stringValue": "live_capture"
+          },
+          "content_kind": {
+            "nullValue": null
+          },
+          "content_word_units": {
+            "integerValue": "9"
+          },
+          "conversation_audio": {
+            "nullValue": null
+          },
+          "created_at": {
+            "timestampValue": "2026-12-08T09:00:00.123456Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "deferred": {
+            "booleanValue": false
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "excluded_speakers": {
+            "nullValue": null
+          },
+          "external_data": {
+            "nullValue": null
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-08T09:00:07.123456Z"
+          },
+          "folder_id": {
+            "nullValue": null
+          },
+          "geolocation": {
+            "nullValue": null
+          },
+          "geolocation_scope": {
+            "nullValue": null
+          },
+          "home_display": {
+            "stringValue": "oVlajcfNvgV1OHw4uYaDGef1JsZVIBg4VAAYrPpo0cvnJhHhhfsbH9ZS3Rk5YbNGP0HGrTqbh0QKyqYBnvn2wDIaLPKiAnsoxZeVE/obUzjUffaW0ZYqrMB8yeSz8Ws4vkpHoGiuAiVp5OFzwF+t0ZDWyLNFIIcyDBstbufiLDeSd7hK7x4B4e9nnmk0nwT0O0UqDy1JfalXZ12sOpvZBw=="
+          },
+          "home_display_version": {
+            "stringValue": "11eb40227d9348879cef50021313f7cb"
+          },
+          "home_has_tasks": {
+            "booleanValue": false
+          },
+          "home_hidden": {
+            "nullValue": null
+          },
+          "home_hidden_reason": {
+            "nullValue": null
+          },
+          "home_list_visible": {
+            "booleanValue": true
+          },
+          "home_projection_schema": {
+            "integerValue": "1"
+          },
+          "home_sort_at": {
+            "timestampValue": "2026-12-08T09:00:00.123456Z"
+          },
+          "home_started_at": {
+            "timestampValue": "2026-12-08T09:00:00.123456Z"
+          },
+          "id": {
+            "stringValue": "older"
+          },
+          "imported": {
+            "booleanValue": false
+          },
+          "is_call": {
+            "nullValue": null
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "kind": {
+            "nullValue": null
+          },
+          "language": {
+            "stringValue": "en"
+          },
+          "manual_end": {
+            "nullValue": null
+          },
+          "meeting_dedup_speech_s": {
+            "nullValue": null
+          },
+          "meeting_duration_s": {
+            "nullValue": null
+          },
+          "meeting_treatment_eligible": {
+            "booleanValue": false
+          },
+          "meeting_treatment_reason": {
+            "nullValue": null
+          },
+          "other_participants_location": {
+            "nullValue": null
+          },
+          "outline_kind": {
+            "nullValue": null
+          },
+          "photos": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "plugins_results": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "private_cloud_sync_enabled": {
+            "booleanValue": true
+          },
+          "processing_conversation_id": {
+            "nullValue": null
+          },
+          "processing_memory_id": {
+            "nullValue": null
+          },
+          "record_audio_partial": {
+            "nullValue": null
+          },
+          "recorded_end": {
+            "timestampValue": "2026-12-08T09:00:07.123456Z"
+          },
+          "recorded_start": {
+            "timestampValue": "2026-12-08T09:00:00.123456Z"
+          },
+          "recording": {
+            "nullValue": null
+          },
+          "recording_pieces": {
+            "nullValue": null
+          },
+          "recording_speaker_scopes": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "screenshot_sharing_enabled": {
+            "booleanValue": true
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "speaker_resolution": {
+            "nullValue": null
+          },
+          "starred": {
+            "booleanValue": false
+          },
+          "started_at": {
+            "timestampValue": "2026-12-08T09:00:00.123456Z"
+          },
+          "status": {
+            "stringValue": "in_progress"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "action_items": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "category": {
+                  "stringValue": "other"
+                },
+                "emoji": {
+                  "stringValue": "💬"
+                },
+                "events": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "overview": {
+                  "stringValue": "Synthetic overview."
+                },
+                "sections": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "title": {
+                  "stringValue": "Synthetic older"
+                }
+              }
+            }
+          },
+          "suggested_summarization_apps": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "summary_covers_through": {
+            "nullValue": null
+          },
+          "summary_output_present": {
+            "booleanValue": true
+          },
+          "sync_content_revision": {
+            "nullValue": null
+          },
+          "sync_relevance": {
+            "nullValue": null
+          },
+          "tile_state": {
+            "nullValue": null
+          },
+          "title_locked": {
+            "nullValue": null
+          },
+          "transcript_segments": {
+            "bytesValue": "eJzVkk9LAzEQxb9KyLku2cUiePPQkxfRYykhZqc0NE6WzEQt4nc3SaGu/XfpQT0lvDczvPkx8w/penkrZPA9xCtSciIkwzsX7WmDvAJ2VniHIFRTTBrArCFW/2F2dz971EqNDF3nqSw40olqJccEWRggUsBtASbvR03ePIPXFFK0MHLZxJJENWUeYGns6p+jQfKGXUDK4nyxnQV2pYcYls5DeS0QQf8dgJiL/Or6Gmsvw4vh3H6QYbeWJhuGow4gO97oHJdTiSPr3p8TsUe3PUO3PUm3PaDb/qC7NJ4uwts10x3e6/r/63hxjeENjxDuzhDufu1+p6P7vfk/97v4AuJyXmU="
+          },
+          "transcript_segments_compressed": {
+            "booleanValue": true
+          },
+          "updated_at": {
+            "nullValue": null
+          },
+          "user_corrections": {
+            "bytesValue": "eJyLjgUAARUAuQ=="
+          },
+          "user_corrections_compressed": {
+            "booleanValue": true
+          },
+          "user_overview": {
+            "nullValue": null
+          },
+          "uses_custom_stt": {
+            "booleanValue": false
+          },
+          "v3_derived": {
+            "nullValue": null
+          },
+          "v3_manual_cut_at": {
+            "nullValue": null
+          },
+          "v3_process_pending": {
+            "nullValue": null
+          },
+          "v3_recording_ids": {
+            "nullValue": null
+          },
+          "v3_rewrites": {
+            "nullValue": null
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "redis": {}
+  },
+  "id": "conversations-read-capture-deleted",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "note": "",
+  "python": {
+    "commit": "79afbb481ffd9e47def3c25903b5786c6a10c05d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "SCA-9191"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "app_id": null,
+        "apps_results": [],
+        "arrival_at": "2026-12-08T12:00:00Z",
+        "audio_files": [],
+        "audio_timeline": null,
+        "backfilled": null,
+        "calendar_event": null,
+        "calendar_event_id": null,
+        "call_id": null,
+        "call_platform": null,
+        "capture_coverage": null,
+        "capture_group": null,
+        "capture_time_trust": null,
+        "capture_timezone": null,
+        "client_device_id": "device-hash",
+        "client_platform": "ios",
+        "client_processing": null,
+        "clock": "live_capture",
+        "content_kind": null,
+        "conversation_audio": null,
+        "created_at": "2026-12-08T09:00:00.123456Z",
+        "data_protection_level": "standard",
+        "deferred": false,
+        "discarded": false,
+        "episode_id": null,
+        "excluded_speakers": null,
+        "external_data": null,
+        "finished_at": "2026-12-08T09:00:07.123456Z",
+        "folder_id": null,
+        "geolocation": null,
+        "geolocation_scope": null,
+        "home_hidden": null,
+        "home_hidden_reason": null,
+        "id": "older",
+        "imported": false,
+        "is_call": null,
+        "is_locked": false,
+        "kind": null,
+        "language": "en",
+        "manual_end": null,
+        "meeting_dedup_speech_s": null,
+        "meeting_duration_s": null,
+        "meeting_treatment_eligible": false,
+        "meeting_treatment_reason": null,
+        "other_participants_location": null,
+        "outline_kind": null,
+        "photos": [],
+        "plugins_results": [],
+        "private_cloud_sync_enabled": true,
+        "processing_conversation_id": null,
+        "processing_memory_id": null,
+        "processing_state": null,
+        "record_audio_partial": null,
+        "recorded_end": "2026-12-08T09:00:07.123456Z",
+        "recorded_start": "2026-12-08T09:00:00.123456Z",
+        "recording": null,
+        "recording_pieces": null,
+        "screenshot_sharing_enabled": true,
+        "source": "omi",
+        "speaker_resolution": null,
+        "starred": false,
+        "started_at": "2026-12-08T09:00:00.123456Z",
+        "status": "in_progress",
+        "structured": {
+          "action_items": [],
+          "category": "other",
+          "emoji": "💬",
+          "events": [],
+          "overview": "Synthetic overview.",
+          "sections": [],
+          "title": "Synthetic older"
+        },
+        "suggested_summarization_apps": [],
+        "summary_covers_through": null,
+        "summary_retryable": null,
+        "sync_content_revision": null,
+        "sync_relevance": null,
+        "tile_state": null,
+        "title_locked": null,
+        "transcript_segments": [
+          {
+            "end": 2.0,
+            "id": "older-s0",
+            "is_user": true,
+            "person_id": null,
+            "speaker": "SPEAKER_00",
+            "speaker_id": 0,
+            "speaker_id_scope": null,
+            "speaker_identity_status": "user",
+            "speaker_label_source": null,
+            "speaker_match_source": null,
+            "speech_profile_processed": true,
+            "start": 0.0,
+            "stt_provider": null,
+            "text": "Synthetic line 0.",
+            "translations": []
+          },
+          {
+            "end": 4.5,
+            "id": "older-s1",
+            "is_user": false,
+            "person_id": null,
+            "speaker": "SPEAKER_01",
+            "speaker_id": 1,
+            "speaker_id_scope": null,
+            "speaker_identity_status": "unknown",
+            "speaker_label_source": null,
+            "speaker_match_source": null,
+            "speech_profile_processed": true,
+            "start": 2.5,
+            "stt_provider": null,
+            "text": "Synthetic line 1.",
+            "translations": []
+          },
+          {
+            "end": 7.0,
+            "id": "older-s2",
+            "is_user": true,
+            "person_id": null,
+            "speaker": "SPEAKER_00",
+            "speaker_id": 0,
+            "speaker_id_scope": null,
+            "speaker_identity_status": "user",
+            "speaker_label_source": null,
+            "speaker_match_source": null,
+            "speech_profile_processed": true,
+            "start": 5.0,
+            "stt_provider": null,
+            "text": "Synthetic line 2.",
+            "translations": []
+          }
+        ],
+        "transcript_segments_compressed": true,
+        "updated_at": "<server-timestamp>",
+        "user_corrections": [],
+        "user_overview": null,
+        "uses_custom_stt": false,
+        "v3_derived": null,
+        "v3_manual_cut_at": null,
+        "v3_process_pending": null,
+        "v3_recording_ids": null,
+        "v3_rewrites": null,
+        "v3_title_repeats": null,
+        "visibility": "private"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json",
+      "x-omi-conversation-page-size": "2",
+      "x-omi-has-more": "true",
+      "x-omi-next-cursor": "6RmXZi9sExtWJ4NI5YqXsVLWvEr7atgJcQSfGC3n2zN7ImlkIjoib2xkZXIiLCJpc3N1ZWQiOjE3OTY3MzEyMDAsInNjb3BlIjoiZWJmNWRlZTBkMTc5MTkzNzg5NGFhMzhiYzg3NmJhNGM3NjI0NDc0YThiMWEzNTQ3MDVlMGEyNzMyN2UwZGY2YSIsInRzIjoiMjAyNi0xMi0wOFQwOTowMDowMC4xMjM0NTZaIiwidiI6MX0"
+    },
+    "redis_changed": {
+      "fsr:s4:v2:[\"deletion_marker_cache\",\"uid-test-conv-capture-deleted\"]:data:absent:[\"<project>\",\"(default)\"]": {
+        "ttl": 30,
+        "type": "string",
+        "value": "{\"generation\": \"09d098cec8834f169e67f184f729f7c9\", \"payload\": null}"
+      },
+      "fsr:s4:v2:[\"deletion_marker_cache\",\"uid-test-conv-capture-deleted\"]:generation": {
+        "ttl": 60,
+        "type": "string",
+        "value": "09d098cec8834f169e67f184f729f7c9"
+      }
+    },
+    "status": 200,
+    "taps": {
+      "count": 36,
+      "data": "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",
+      "encoding": "gzip+base64"
+    }
+  },
+  "unit": "conversations-read",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conv-capture-deleted"
+      ],
+      [
+        "X-Omi-Home-Ownership",
+        "1"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/conversations",
+    "query": [
+      [
+        "include_discarded",
+        "false"
+      ],
+      [
+        "limit",
+        "1"
+      ],
+      [
+        "offset",
+        "0"
+      ],
+      [
+        "statuses",
+        "in_progress"
+      ]
+    ]
+  }
+}

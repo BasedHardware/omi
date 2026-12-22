@@ -151,8 +151,8 @@ func open(t *testing.T, rt http.RoundTripper, cfg Config) bench {
 func (b bench) configure(t *testing.T, hook Webhook, status, setting string) {
 	t.Helper()
 	for key, value := range map[string]string{
-		"users:" + b.uid + ":developer:webhook_status:" + string(hook): status,
-		"users:" + b.uid + ":developer:webhook:" + string(hook):        setting,
+		webhookStatusKey(b.uid, hook):  status,
+		webhookSettingKey(b.uid, hook): setting,
 	} {
 		if value == "" {
 			continue
@@ -197,7 +197,7 @@ func (b bench) deadLetters(t *testing.T) []map[string]any {
 
 func (b bench) status(t *testing.T, hook Webhook) string {
 	t.Helper()
-	v, _, err := b.redis.Get(t.Context(), "users:"+b.uid+":developer:webhook_status:"+string(hook))
+	v, _, err := b.redis.Get(t.Context(), webhookStatusKey(b.uid, hook))
 	if err != nil {
 		t.Fatal(err)
 	}

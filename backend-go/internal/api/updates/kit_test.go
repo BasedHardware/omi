@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -21,10 +22,9 @@ var now = time.Date(2026, 12, 10, 21, 0, 0, 0, time.UTC)
 // calls; it decides nothing.
 type world struct {
 	updates.Registry
-	lists       map[updates.Feed][]rules.Release
-	unavailable map[updates.Feed]bool
-	listErr     error
-	loads       map[updates.Feed]int
+	lists   map[updates.Feed][]rules.Release
+	listErr error
+	loads   map[updates.Feed]int
 
 	pointers map[rules.Channel]updates.PointerLookup
 	resolves int
@@ -51,9 +51,6 @@ func (w *world) Load(_ context.Context, call apix.Call, feed updates.Feed) (upda
 	}
 	if w.listErr != nil {
 		return updates.ReleaseList{}, w.listErr
-	}
-	if w.unavailable[feed] {
-		return updates.ReleaseList{}, updates.ErrReleasesUnavailable
 	}
 	source := rules.ListFresh
 	if len(w.lists[feed]) == 0 {
@@ -160,7 +157,7 @@ func serveOn(ctx context.Context, t *testing.T, unit apix.Unit, r request) respo
 		if route.Method != r.method || route.Pattern != r.pattern {
 			continue
 		}
-		call := apix.CallForTest(t, apix.TestCall{
+		call := apixtest.NewCall(t.Context(), t, apixtest.Spec{
 			Principal: apix.Principal{Class: apix.AuthNone}, AudienceUID: r.uid,
 			Unit: unit.Name, Method: r.method, Pattern: r.pattern,
 		})

@@ -8,11 +8,32 @@ Two deterministic verdicts, both already computed by the server without a model:
 - ``short_owner_speech``: the owner spoke fewer than ``L1_MIN_OWNER_WORDS``
   words. "Thank you." yields no memory.
 
+The word floor is lower for what a person says on their first day with Omi: the
+first recording is usually one or two sentences, and answering it with no memory
+is what a new owner sees.
+
 Unknown owner attribution is never evidence of owner absence: a row whose owner
 cannot be identified still extracts.
 
 Kill switch: ``EPISODE_COMPOSER_REUSE`` (default on). An explicit false
 word restores one L1 call per processed conversation.
+
+Two memory guards live beside it, each default on with its own kill switch:
+
+- ``MEMORY_SOURCE_GUARD_ENABLED``: a ``voice_work`` card (dictation to agents,
+  design specs) yields no personal memory; a candidate that names no person and
+  prescribes ("the game should...") is dropped; a residence, origin, tenure,
+  employer, age or marital fact needs two transcript segments, or one owner
+  segment of at least three seconds.
+- ``MEMORY_CLAIM_DEDUPE_ENABLED``: a candidate that restates, or changes only the
+  number in, a claim already in the owner's recent memories is dropped.
+
+``MEMORY_BIOGRAPHY_GUARD_ENABLED`` (default on) widens the first guard: a
+biographical claim about the owner (the facts above plus education, vehicle or
+property, company and personal insurance) heard in one segment that is not the
+owner's is dropped at any length. It also adds the joke, self-introduction and
+insurance rules to the L1 prompt, writes learned company and product spellings
+over misheard ones, and compares "last did X N years ago" claims.
 """
 
 from __future__ import annotations
@@ -29,7 +50,32 @@ COMPOSER_REUSE_ENV = 'EPISODE_COMPOSER_REUSE'
 # the owner rather than an acknowledgement.
 L1_MIN_OWNER_WORDS = 30
 
+# First day after sign-up. "My dog is called Pepper" is five words and a fact;
+# the 12-word notes floor and the noise verdict still apply to the whole row.
+L1_FIRST_DAY_MIN_OWNER_WORDS = 5
+L1_FIRST_DAY_SECONDS = 24 * 60 * 60
+
 
 def noise_skip_enabled() -> bool:
     """Kill switch: skip L1 for noise rows and short owner speech. On unless explicitly false."""
     return default_on(COMPOSER_REUSE_ENV)
+
+
+MEMORY_SOURCE_GUARD_ENV = 'MEMORY_SOURCE_GUARD_ENABLED'
+MEMORY_CLAIM_DEDUPE_ENV = 'MEMORY_CLAIM_DEDUPE_ENABLED'
+MEMORY_BIOGRAPHY_GUARD_ENV = 'MEMORY_BIOGRAPHY_GUARD_ENABLED'
+
+
+def memory_source_guard_enabled() -> bool:
+    """Kill switch: voice-work skip, spec drop and identity corroboration. On unless explicitly false."""
+    return default_on(MEMORY_SOURCE_GUARD_ENV)
+
+
+def memory_claim_dedupe_enabled() -> bool:
+    """Kill switch: drop restated or number-changed claims of recent memories. On unless explicitly false."""
+    return default_on(MEMORY_CLAIM_DEDUPE_ENV)
+
+
+def memory_biography_guard_enabled() -> bool:
+    """Kill switch: owner evidence for biographical claims and the L1 fidelity rules. On unless explicitly false."""
+    return default_on(MEMORY_BIOGRAPHY_GUARD_ENV)

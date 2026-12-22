@@ -128,6 +128,8 @@ def wire_common_stubs(install) -> SimpleNamespace:
     handles a suite layers extra attributes onto.
     """
     sys.modules.pop('utils.chat_turn', None)
+    # Rebind the session resolver to this harness's database.chat stub.
+    sys.modules.pop('utils.chat_session_target', None)
     # These suites exercise chat responses, not the real billing observer.
     allowance = install('utils.stt.allowance_session', ModuleType('utils.stt.allowance_session'))
     allowance.operation = lambda *a, **kw: lambda endpoint: endpoint
@@ -151,7 +153,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     chat_db.get_chat_session = MagicMock(return_value=None)
     chat_db.get_messages = MagicMock(return_value=[])
     chat_db.get_cache_aligned_messages = MagicMock(return_value=[])
-    chat_db.add_message = MagicMock(side_effect=lambda uid, message_data: message_data)
+    chat_db.add_message = MagicMock(side_effect=lambda uid, message_data, *, voice_upload=False: message_data)
     chat_db.add_message_to_chat_session = MagicMock()
     install('database.conversations')
     apps_db = install('database.apps')
@@ -173,6 +175,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     product_metrics.extract_app_build = MagicMock(return_value='unknown')
     product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
+    install('database.voice_chat_wake').publish_voice_message = AsyncMock()
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)
     redis_db.check_rate_limit = MagicMock(return_value=(True, 99, 0))

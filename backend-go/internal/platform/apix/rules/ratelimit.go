@@ -1,16 +1,24 @@
 package rules
 
+import "math"
+
 // LimitKey is the Redis key of a rate counter (backend/database/redis_db.py:1222).
 func LimitKey(policy, key string) string { return "rl:" + policy + ":" + key }
 
 // EffectiveMax is the maximum a policy serves after the operator's boost
 // (get_effective_limit, backend/utils/rate_limit_config.py:342-353): the base for an exempt
 // policy, else max(1, int(base * boost)), truncating as Python's int() does.
+// A product past int64 (or NaN) clamps to math.MaxInt64 instead of wrapping negative,
+// where max(1, ...) would turn an enormous Python limit into one request.
 func EffectiveMax(base int, boost float64, exempt bool) int64 {
 	if exempt {
 		return int64(base)
 	}
-	return max(1, int64(float64(base)*boost))
+	product := float64(base) * boost
+	if !(product < math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return max(1, int64(product))
 }
 
 // LimitDecision is what the limiter's count means for one request.

@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,6 +16,7 @@ import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/experiments/watch_copy_dedupe.dart';
 import 'package:omi/utils/batch_recording.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 import 'legacy_recording_owners.dart';
 import 'native_custody_diagnostics.dart';
 
@@ -27,6 +30,41 @@ Future<Directory> nativeRecordingDirectory() async {
     await SharedPreferencesUtil().saveString('batchAudioDir', documents.path);
   }
   return documents;
+}
+
+const _parkPrefix = 'audio_omibatchpark';
+
+String _finalName(String name) => name.endsWith('.part') ? name.substring(0, name.length - 5) : name;
+
+/// A crash can leave a complete prefix and a torn final frame. Only inspect
+/// parts after native has released them. Never replace a finalized recording.
+Future<void> _recoverParkPart(File part, File target) async {
+  if (await target.exists()) return;
+  final prefix = await _readFraming(part.path);
+  if (prefix.frames == 0) return;
+  final handle = await part.open(mode: FileMode.append);
+  try {
+    if (prefix.bytes < await handle.length()) await handle.truncate(prefix.bytes);
+    await handle.flush();
+  } finally {
+    await handle.close();
+  }
+  await part.rename(target.path);
+}
+
+Future<({String job, int at})?> _parkReceipt(File file) async {
+  try {
+    final receipt = File('${file.path}.uploaded.json');
+    if (!await receipt.exists() || await receipt.length() > 4096) return null;
+    final raw = jsonDecode(await receipt.readAsString());
+    if (raw case {'syncJobId': String job, 'sha256': String digest, 'uploadedAt': int at}) {
+      if (at <= 0 || !RegExp(r'^[a-zA-Z0-9_-]{1,256}$').hasMatch(job)) return null;
+      if (digest == (await sha256.bind(file.openRead()).first).toString()) return (job: job, at: at);
+    }
+  } catch (_) {
+    // A torn receipt is not evidence of a job. Keep the original for retry.
+  }
+  return null;
 }
 
 /// The only native-file discovery and migration path. Serialized scans prevent
@@ -48,11 +86,27 @@ class NativeRecordingIntake {
   final WatchLiveCoverage coverage;
   final Future<bool> Function() dedupeOff;
   Future<void> _tail = Future.value();
+  // The scan queued behind the running one and not started yet. A burst of
+  // finalize notifications joins it: one walk runs, one trailing walk sees
+  // every file that arrived during it (M6B: 1.8% of locked CPU in directory
+  // iteration). Only a request for the same session and account joins.
+  ({Future<void> work, int generation, String uid})? _queued;
+
+  /// Directory walks started so far, for tests.
+  @visibleForTesting
+  int walksForTesting = 0;
 
   Future<void> scan() {
     final generation = ledger.sessionGeneration;
     final uid = SharedPreferencesUtil().uid;
-    final work = _tail.then((_) => _scan(generation, uid));
+    final queued = _queued;
+    if (queued != null && queued.generation == generation && queued.uid == uid) return queued.work;
+    late final Future<void> work;
+    work = _tail.then((_) {
+      if (identical(_queued?.work, work)) _queued = null;
+      return _scan(generation, uid);
+    });
+    _queued = (work: work, generation: generation, uid: uid);
     _tail = work.catchError((_) {});
     return work;
   }
@@ -61,6 +115,7 @@ class NativeRecordingIntake {
     if (uid.isEmpty || generation != ledger.sessionGeneration) return;
     final dir = await directory();
     if (!await dir.exists()) return;
+    walksForTesting++;
     final ownersFile = File('${dir.path}/omibatch_owners.json');
     final owners = await LegacyRecordingOwners.read(dir);
     final prefs = await SharedPreferences.getInstance();
@@ -76,13 +131,49 @@ class NativeRecordingIntake {
       jobs = {};
     }
     final files = <String, File>{};
-    await for (final entry in dir.list()) {
-      if (entry is! File) continue;
-      final name = entry.path.split('/').last;
-      if (name.startsWith('audio_omibatch') && name.endsWith('.bin')) files[name] = entry;
+    final parked = <String, File>{};
+    final listed = await _listBatchFileNames(dir.path);
+    // A file whose row is cold history (any owner) keeps that row's ownership:
+    // read those rows in before anything below resolves an owner (SCA-6336).
+    await ledger.readNativeFilesFromHistory([
+      for (final name in [for (final name in listed) _finalName(name), ...jobs.keys])
+        if (ledger.nativeWalForFileName(name) == null) name,
+    ]);
+    if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
+    var historyRead = ledger.coldHistoryRevision;
+    for (final name in listed) {
+      final entry = File('${dir.path}/$name');
+      if (name.startsWith(_parkPrefix) && (name.endsWith('.bin') || name.endsWith('.bin.part'))) {
+        final finalName = _finalName(name);
+        if (ledger.nativeWalForFileName(finalName) == null) {
+          parked[finalName] = entry;
+        } else if (name == finalName) {
+          files[name] = entry; // Retry a failed index save through the ordinary durable-row check.
+        }
+      } else if (name.startsWith('audio_omibatch') && name.endsWith('.bin')) {
+        files[name] = entry;
+      }
+    }
+    if (parked.isNotEmpty) {
+      // A foreground or headless scan can race a native burst. The native
+      // owner cancels outstanding transfers before the Dart uploader may run.
+      try {
+        const channel = MethodChannel('com.omi/capture_policy');
+        if (await channel.invokeMethod<bool>('claimLockedPark', parked.keys.toList()) == true) {
+          for (final entry in parked.entries) {
+            final target = File('${dir.path}/${entry.key}');
+            files[entry.key] = target;
+          }
+        }
+      } on PlatformException {
+        // Ownership unresolved. Leave the files untouched for the next scan.
+      } on MissingPluginException {
+        // An older or headless engine has no authority to take an active cut.
+      }
     }
     // A missing local file with a queued job still belongs to the shared poller.
     for (final name in jobs.keys) {
+      if (name.startsWith(_parkPrefix)) continue;
       files.putIfAbsent(name, () => File('${dir.path}/$name'));
     }
     var complete = true;
@@ -103,7 +194,14 @@ class NativeRecordingIntake {
         }
         continue;
       }
-      final existing = ledger.nativeWalForFileName(name);
+      var existing = ledger.nativeWalForFileName(name);
+      if (existing == null && ledger.coldHistoryRevision != historyRead) {
+        // Rows may have left RAM since the read above.
+        await ledger.readNativeFilesFromHistory([name]);
+        if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
+        historyRead = ledger.coldHistoryRevision;
+        existing = ledger.nativeWalForFileName(name);
+      }
       if (existing != null) {
         var needsPersist = false;
         if (existing.ownerUid == null || existing.ownerUid!.isEmpty || existing.ownerUid == 'legacy') {
@@ -141,9 +239,41 @@ class NativeRecordingIntake {
         jobs.remove(name);
         continue;
       }
-      final owner = info.isWatch
-          ? await watchRecordingOwner(dir, name)
-          : await owners.resolve(file, name, uid, timerStart: info.timerStart);
+      String? recording;
+      ({String job, int at})? receipt;
+      final String? owner;
+      if (name.startsWith(_parkPrefix)) {
+        try {
+          final meta = File('${file.path}.park.json');
+          if (await meta.length() > 4096) continue;
+          final stamp = jsonDecode(await meta.readAsString());
+          if (stamp['uid'] != uid) continue;
+          recording = stamp['recordingSessionId'] as String;
+          if (recording.isEmpty) continue;
+        } catch (_) {
+          continue; // Never assign an unstamped native cut to the current login.
+        }
+        owner = uid;
+        final part = parked[name];
+        if (part != null && part.path.endsWith('.part')) {
+          try {
+            await _recoverParkPart(part, file);
+          } on FileSystemException {
+            continue;
+          }
+        }
+        receipt = await _parkReceipt(file);
+      } else {
+        // A stored row (any owner) names this file but is not in RAM: it left during this scan.
+        // Never resolve an owner over it; the next scan reads that row in first (R2).
+        if (await WalFileManager.fileIndexed(name)) {
+          complete = false;
+          continue;
+        }
+        owner = info.isWatch
+            ? await watchRecordingOwner(dir, name)
+            : await owners.resolve(file, name, uid, timerStart: info.timerStart);
+      }
       if (owner == null || owner.isEmpty) {
         complete = false;
         continue;
@@ -165,7 +295,9 @@ class NativeRecordingIntake {
         } catch (_) {/* keep on flag failure */}
         if (!off &&
             frames > 0 &&
-            await coverage.covers(owner, info.timerStart.toDouble(), info.timerStart + duration)) {
+            (await coverage.covers(owner, info.timerStart.toDouble(), info.timerStart + duration) ||
+                await ledger.watchLiveCoversPastLookback(
+                    owner, info.timerStart.toDouble(), info.timerStart + duration))) {
           if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
           // The native receipt is deliberately retained: retransmission stays acknowledged.
           await file.delete();
@@ -188,7 +320,7 @@ class NativeRecordingIntake {
         complete = false;
         continue;
       }
-      final job = jobs[name];
+      final job = name.startsWith(_parkPrefix) ? receipt?.job : jobs[name];
       final wal = Wal(
           timerStart: info.timerStart,
           codec: info.codec,
@@ -197,7 +329,8 @@ class NativeRecordingIntake {
           totalFrames: frames,
           storage: WalStorage.disk,
           status: job == null ? WalStatus.miss : WalStatus.uploaded,
-          uploadedAt: job == null ? 0 : DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          uploadedAt: receipt?.at ?? (job == null ? 0 : DateTime.now().millisecondsSinceEpoch ~/ 1000),
+          recordingSessionId: recording,
           filePath: name,
           device: info.marker,
           ownerUid: owner,
@@ -230,7 +363,9 @@ class NativeRecordingIntake {
 /// loaded whole into memory, and only counts a frame once its full payload is
 /// present — a truncated tail frame (e.g. from a crash-recovered file) is not
 /// counted, keeping the duration exact.
-Future<int> countBatchRecordingFrames(String path) async {
+Future<int> countBatchRecordingFrames(String path) async => (await _readFraming(path)).frames;
+
+Future<({int frames, int bytes})> _readFraming(String path) async {
   final raf = await File(path).open();
   try {
     const chunkSize = 64 * 1024;
@@ -240,6 +375,8 @@ Future<int> countBatchRecordingFrames(String path) async {
     var remaining = 0; // payload bytes still to consume for the in-flight frame
     var inPayload = false;
     var frames = 0;
+    var completeBytes = 0;
+    var readBytes = 0;
     while (true) {
       final read = await raf.readInto(buf, 0, chunkSize);
       if (read <= 0) break;
@@ -252,6 +389,7 @@ Future<int> countBatchRecordingFrames(String path) async {
           remaining -= skip;
           if (remaining == 0) {
             frames++; // full payload consumed — frame is complete
+            completeBytes = readBytes + i;
             inPayload = false;
           }
         } else {
@@ -259,18 +397,31 @@ Future<int> countBatchRecordingFrames(String path) async {
           if (headerHave == 4) {
             headerHave = 0;
             final len = header[0] | (header[1] << 8) | (header[2] << 16) | (header[3] << 24);
-            if (len <= 0) return frames; // invalid/zero length — stop
+            if (len <= 0) return (frames: frames, bytes: completeBytes); // invalid/zero length — stop
             remaining = len;
             inPayload = true;
           }
         }
       }
+      readBytes += read;
     }
-    return frames; // any in-flight (truncated) frame is intentionally not counted
+    return (frames: frames, bytes: completeBytes); // any in-flight (truncated) frame is intentionally not counted
   } finally {
     await raf.close();
   }
 }
+
+/// The batch audio names in [dirPath], listed and filtered off the UI isolate: a
+/// retained native folder grows with every cut (M8b: per-entry path parsing hung the UI).
+Future<List<String>> _listBatchFileNames(String dirPath) => offUiIsolate(
+    () => [
+          // omi-perf-allow: sync-file-io -- runs on the offUiIsolate worker, never the UI isolate
+          for (final entry in Directory(dirPath).listSync())
+            if (entry is File) entry.path.substring(entry.path.lastIndexOf('/') + 1),
+        ].where((name) => name.startsWith('audio_omibatch')).toList(),
+    size: 1,
+    threshold: 0,
+    debugName: 'nativeIntakeList');
 
 Future<Map<String, String>> _decodeLegacyMap(String raw) =>
     offUiIsolate(() => Map<String, String>.from(jsonDecode(raw) as Map), size: raw.length, threshold: 16 * 1024);

@@ -5,14 +5,22 @@ no row is added. On, the first default Home page of the phone app carries one un
 has a stretch of waiting audio, and the read of that row by id answers it until the audio is merged.
 """
 
+from concurrent.futures import Future
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
-from fastapi import HTTPException, Response
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.testclient import TestClient
+from google.api_core.exceptions import DeadlineExceeded
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import firestore
 from starlette.requests import Request
 
 from config import reliability_experiments
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.conversation import Conversation
 from routers import conversations as routes
 from utils.conversations.v3 import pending_audio
@@ -129,11 +137,11 @@ def test_an_open_conversation_has_audio_within_the_gap_of_it():
 def readers(units, windows=(), calls=None):
     calls = calls if calls is not None else []
 
-    def read_units(uid, now):
+    def read_units(uid, now, *, deadline):
         calls.append('units')
         return units
 
-    def read_windows(uid, now, since):
+    def read_windows(uid, now, since, *, deadline):
         calls.append(('windows', since))
         return list(windows)
 
@@ -171,14 +179,15 @@ def test_conversations_are_read_only_when_a_stretch_qualifies():
     assert len(calls) == 2
 
 
-def test_a_failed_read_serves_no_card_and_is_counted(monkeypatch):
+def test_a_failed_read_preserves_the_home_page_and_is_counted(on, home, monkeypatch):
     seen = []
-    monkeypatch.setattr(pending_audio, 'record_fallback', lambda **labels: seen.append(labels))
+    monkeypatch.setattr(routes, 'record_fallback', lambda **labels: seen.append(labels))
 
-    def broken(uid, now):
-        raise TimeoutError('store')
+    def broken(uid):
+        raise pending_audio.CardReadError()
 
-    assert pending_audio.card(UID, now=NOW, read_units=broken) is None
+    monkeypatch.setattr(pending_audio, 'card', broken)
+    assert listing()[0] == ['listed']
     assert seen == [
         {
             'component': 'other',
@@ -212,6 +221,7 @@ def test_a_full_page_of_units_is_followed_to_the_newest_audio(monkeypatch):
     floors = []
 
     def recent_pending(client, namespace, owner, since, limit, *, timeout):
+        assert timeout == 1.5
         floors.append(since)
         return pages[len(floors) - 1]
 
@@ -227,28 +237,28 @@ def test_a_full_page_of_units_is_followed_to_the_newest_audio(monkeypatch):
     assert pending_audio.newest_stretch(units, T) == (T - 900, T - 700)
 
 
-def test_a_slow_conversation_read_serves_no_card(monkeypatch):
-    from concurrent.futures import Future
-    from unittest.mock import Mock
-
+def test_a_slow_conversation_read_raises_and_cancels_the_future(monkeypatch):
     future = Mock(spec=Future)
     future.result.side_effect = TimeoutError('conversation window read timed out')
-    monkeypatch.setattr(pending_audio, 'record_fallback', lambda **labels: None)
     monkeypatch.setattr(pending_audio.conversation_list_executor, 'submit', lambda *a, **k: future)
     kwargs, _ = readers([unit(900, 200.0)])
-    assert pending_audio.card(UID, now=NOW, read_units=kwargs['read_units']) is None
-    future.result.assert_called_once_with(timeout=pending_audio.READ_TIMEOUT_SECONDS)
+    with pytest.raises(pending_audio.CardReadError):
+        pending_audio.card(UID, now=NOW, read_units=kwargs['read_units'])
+    future.result.assert_called_once_with(timeout=1.5)
     future.cancel.assert_called_once_with()
 
 
-def test_a_failed_conversation_read_serves_no_card(monkeypatch):
-    monkeypatch.setattr(pending_audio, 'record_fallback', lambda **labels: None)
-
-    def broken(uid, now, since):
+def test_a_failed_conversation_read_is_retryable(on, stored, monkeypatch):
+    def broken(uid, now, since, *, deadline):
         raise TimeoutError('conversations')
 
     kwargs, _ = readers([unit(900, 200.0)])
-    assert pending_audio.card(UID, now=NOW, **{**kwargs, 'read_windows': broken}) is None
+    kwargs['read_windows'] = broken
+    monkeypatch.setattr(pending_audio, 'card', partial(pending_audio.card, now=NOW, **kwargs))
+    with pytest.raises(HTTPException) as failed:
+        detail(pending_audio.card_id(UID))
+    assert failed.value.status_code == 503
+    assert failed.value.headers['Retry-After'] == '2'
 
 
 def test_the_conversation_read_is_the_bounded_window_read(monkeypatch):
@@ -398,13 +408,100 @@ def stored(monkeypatch):
 
 
 def test_on_the_card_is_read_back_by_its_id_until_the_audio_is_merged(on, stored, monkeypatch):
-    waiting = [dict(CARD)]
-    monkeypatch.setattr(routes.v3_pending_audio, 'card', lambda uid: waiting[0])
-    assert detail(pending_audio.card_id(UID)) == CARD
-    waiting[0] = None
+    windows = []
+    kwargs, _ = readers([unit(900, 200.0)], windows)
+    monkeypatch.setattr(pending_audio, 'card', partial(pending_audio.card, now=NOW, **kwargs))
+    assert detail(pending_audio.card_id(UID))['status'] == 'processing'
+    windows.append(window(1000, 800))
     with pytest.raises(HTTPException) as gone:
         detail(pending_audio.card_id(UID))
     assert gone.value.status_code == 404
+
+
+@pytest.fixture
+def phone(on, stored):
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID
+    with TestClient(app, headers={'X-App-Platform': 'ios'}) as client:
+        yield client
+
+
+@pytest.mark.parametrize('delay', [0.5, 2.5, 4.5])
+def test_detail_shares_one_budget_across_pending_pages_and_windows(phone, monkeypatch, delay):
+    elapsed = 0.0
+    timeouts = []
+
+    def recent_pending(client, namespace, owner, since, limit, *, timeout):
+        nonlocal elapsed
+        timeouts.append(timeout)
+        if len(timeouts) == 1:
+            if delay > timeout:
+                raise DeadlineExceeded('pending units')
+            elapsed += delay
+            return [unit(7000 - i, 1.0) for i in range(limit)]
+        elapsed += 0.25
+        return [unit(900, 200.0)]
+
+    monkeypatch.setattr(pending_audio, 'monotonic', lambda: elapsed)
+    monkeypatch.setattr(pending_audio, 'current_stage', lambda: 'dev')
+    monkeypatch.setattr(pending_audio, 'card', partial(pending_audio.card, now=NOW))
+    monkeypatch.setattr(pending_audio.batch_pipeline_store, 'FirestoreStore', Mock())
+    monkeypatch.setattr(pending_audio.batch_pipeline_store, 'recent_pending', recent_pending)
+    future = Mock(spec=Future)
+    future.result.return_value = []
+    monkeypatch.setattr(pending_audio.conversation_list_executor, 'submit', Mock(return_value=future))
+
+    response = phone.get(f'/v1/conversations/{pending_audio.card_id(UID)}')
+    if delay > 4.0:
+        assert response.status_code == 503
+        assert response.headers['Retry-After'] == '2'
+        assert timeouts == [4.0]
+        future.result.assert_not_called()
+    else:
+        assert response.status_code == 200
+        assert response.json()['id'] == pending_audio.card_id(UID)
+        assert response.json()['tile_state'] == 'transcribing'
+        assert timeouts == [4.0, 4.0 - delay]
+        future.result.assert_called_once_with(timeout=4.0 - delay - 0.25)
+
+
+def test_detail_does_not_discard_the_card_when_an_empty_read_returns_too_late(phone, monkeypatch):
+    clock = Mock(return_value=0.0)
+
+    def late_empty(uid, now, *, deadline):
+        clock.return_value = deadline + 0.1
+        return []
+
+    monkeypatch.setattr(pending_audio, 'monotonic', clock)
+    monkeypatch.setattr(pending_audio, 'card', partial(pending_audio.card, read_units=late_empty))
+    response = phone.get(f'/v1/conversations/{pending_audio.card_id(UID)}')
+    assert response.status_code == 503
+    assert response.headers['Retry-After'] == '2'
+
+
+def test_detail_stream_failure_is_retryable_and_empty_result_is_gone(phone, monkeypatch, caplog):
+    # Keep the real Firestore stream and retry hook. Only the RPC transport is synthetic.
+    def interrupted():
+        yield from ()
+        raise DeadlineExceeded('injected deadline')
+
+    client = firestore.Client(project='synthetic-card', credentials=AnonymousCredentials())
+    run_query = Mock(side_effect=[interrupted(), iter(())])
+    client._firestore_api_internal = SimpleNamespace(run_query=run_query)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(pending_audio.batch_pipeline_store, 'get_data_plane_firestore_client', lambda: client)
+    path = f'/v1/conversations/{pending_audio.card_id(UID)}'
+    failed = phone.get(path)
+    assert failed.status_code == 503
+    assert failed.headers['Retry-After'] == '2'
+    assert 'injected deadline' not in failed.text
+    assert run_query.call_count == 1
+    assert any(
+        'outcome=read_failed type=DeadlineExceeded' in record.message and record.exc_info for record in caplog.records
+    )
+    assert phone.get(path).status_code == 404
+    assert run_query.call_count == 2
 
 
 @pytest.mark.parametrize('legacy', ['not_v3', 'held_out'])
@@ -475,5 +572,5 @@ def test_the_store_read_is_the_owner_pending_index_with_a_capture_floor():
         ('order_by', 'segment_id'),
         ('select', batch_pipeline_store.RECENT_PENDING_FIELDS),
         ('limit', 160),
-        ('stream', {'timeout': 1.5, 'retry': None}),
+        ('stream', {'timeout': 1.5, 'retry': FIRESTORE_NO_RETRY}),
     ]

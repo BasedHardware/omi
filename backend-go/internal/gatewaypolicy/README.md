@@ -27,6 +27,7 @@ Request bodies are `map[string]any` decoded by `DecodeBody`, which keeps numbers
 | Rule | Test |
 | --- | --- |
 | The compiled document loads, and with no switch set the defaults are Python's. | `TestCompiledConfigLoads` |
+| Changes to returned configuration, switches, and resolved routes leave the snapshot unchanged. | `TestSnapshotReturnsIndependentCopies` |
 | A field the loader does not know is refused, at any depth. | `TestLoadRefusesUnknownField` |
 | Only schema `gateway-policy-config/v1` loads. | `TestLoadRefusesUnknownSchema` |
 | A name outside a closed set (surface, rollout stage, failure class, cache mode, Flex gate) is refused. | `TestLoadRefusesUnknownClosedValue` |

@@ -7,22 +7,27 @@ user's product access (P7 Decision 4). Placement and release go through
 deletion and record ticket, actor, agent and reason on the hold and its event
 history.
 
-The batch staging bucket deletes every object at day 60 by lifecycle rule, which
-a Firestore hold cannot stop. ``place`` therefore also sets a GCS temporary hold
-and ``legal_hold_*`` custom metadata (the markers
+The batch staging bucket deletes every object at day 60 (and session-staging at
+day 7) by lifecycle rule, and the temporal sync bucket deletes objects with a
+``custom_time`` at ``daysSinceCustomTime: 0``, none of which a Firestore hold
+can stop. ``place`` therefore also sets a GCS temporary hold and
+``legal_hold_*`` custom metadata (the markers
 ``account_deletion_operational_holds.assert_no_protected_object_hold`` protects)
-on the account's live staging objects; ``release`` clears only objects carrying
-this hold's marker and restores an operational hold that was there first.
-Re-running ``place`` on an active hold is the idempotent backfill. Objects
-staged after a ``place`` are not covered until ``place`` runs again.
+on the account's live staging and ``syncing-local`` objects; ``release`` clears
+only objects carrying this hold's marker and restores an operational hold that
+was there first. Re-running ``place`` on an active hold is the idempotent
+backfill. Objects staged after a ``place`` are not covered until ``place`` runs
+again.
 """
 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import os
 from datetime import datetime, time, timedelta, timezone
-from typing import Any
+from typing import Any, Callable, Iterator
 
 from google.cloud import storage
 
@@ -43,10 +48,15 @@ _TOMBSTONE_PAGE = 500
 _HOLD_SCAN_LIMIT = 2000
 STAGING_BUCKET_ENV = "BUCKET_BATCH_PIPELINE"
 DEFAULT_STAGING_BUCKET = "based-hardware-batch-pipeline-staging"
+SYNCING_LOCAL_BUCKET_ENV = "BUCKET_TEMPORAL_SYNC_LOCAL"
+DEFAULT_SYNCING_LOCAL_BUCKET = "syncing-local"
 # Both namespaces' owner prefixes; one account's live staging objects only (no versions).
 STAGING_NAMESPACES = ("batch_pipeline_prod", "batch_pipeline_dev")
-# One account's staged audio; far above any real backlog. A capped scan refuses to report success.
-STAGING_SCAN_LIMIT = 50000
+# Paginated GCS listing and bounded concurrent metadata patching for large accounts.
+STAGING_PAGE_SIZE = 1000
+STAGING_PATCH_WORKERS = 32
+# Unlimited by default (paginated); setting a positive int enforces a scan cap that refuses silent success.
+STAGING_SCAN_LIMIT: int | None = None
 STAGING_MARKER_KEY = "legal_hold_owner"
 STAGING_MARKER = "support_legal_hold"
 STAGING_PRIOR_HOLD_KEY = "legal_hold_prior_temporary_hold"
@@ -68,7 +78,14 @@ def _firestore_client() -> Any:
 
 
 def _storage_client() -> Any:
-    return storage.Client()
+    client = storage.Client()
+    http = getattr(client, "_http", None)
+    get_adapter = getattr(http, "get_adapter", None)
+    mount = getattr(http, "mount", None)
+    if callable(get_adapter) and callable(mount):
+        adapter_cls: Any = type(get_adapter("https://"))
+        mount("https://", adapter_cls(pool_connections=STAGING_PATCH_WORKERS, pool_maxsize=STAGING_PATCH_WORKERS))
+    return client
 
 
 def _now() -> datetime:
@@ -134,6 +151,12 @@ def _held_deferred_deletes(client: Any, uid: str) -> dict[str, Any]:
     }
 
 
+def held_deferred_deletes(client: Any, uid: str) -> dict[str, Any]:
+    """Public wrapper around ``_held_deferred_deletes`` for support-tool callers."""
+
+    return _held_deferred_deletes(client, uid)
+
+
 def _state(client: Any, uid: str) -> dict[str, Any]:
     return {
         "hold": legal_holds.read_legal_hold(uid, firestore_client=client),
@@ -148,16 +171,43 @@ def _staging_bucket() -> str:
     return (os.getenv(STAGING_BUCKET_ENV) or "").strip() or DEFAULT_STAGING_BUCKET
 
 
-def _staging_prefixes(uid: str) -> tuple[str, ...]:
+def _syncing_local_bucket() -> str:
+    return (os.getenv(SYNCING_LOCAL_BUCKET_ENV) or "").strip() or DEFAULT_SYNCING_LOCAL_BUCKET
+
+
+def _session_staging_prefixes(uid: str) -> tuple[str, ...]:
     owner = privacy_owner_key(uid)
-    return tuple(
-        prefix
-        for namespace in STAGING_NAMESPACES
-        for prefix in (
-            f"batch-pipeline/{namespace}/owners/{owner}/",
-            f"batch-pipeline/{namespace}/session-staging/owners/{owner}/",
-        )
+    return tuple(f"batch-pipeline/{namespace}/session-staging/owners/{owner}/" for namespace in STAGING_NAMESPACES)
+
+
+def _owner_staging_prefixes(uid: str) -> tuple[str, ...]:
+    owner = privacy_owner_key(uid)
+    return tuple(f"batch-pipeline/{namespace}/owners/{owner}/" for namespace in STAGING_NAMESPACES)
+
+
+def _staging_prefixes(uid: str) -> tuple[str, ...]:
+    # Order urgency-first: all session-staging (7-day Delete) prefixes before all owners prefixes.
+    return _session_staging_prefixes(uid) + _owner_staging_prefixes(uid)
+
+
+def _syncing_local_prefixes(uid: str) -> tuple[str, ...]:
+    return (
+        f"syncing/{uid}/",
+        f"_incident-hold-1022/syncing/{uid}/",
+        f"/tmp/{uid}_",
     )
+
+
+def _syncing_local_blob_owned(name: str, uid: str) -> bool:
+    """Exact owner boundary check for ``syncing-local`` (prevents ``/tmp/{uid}_`` prefix collisions)."""
+    if name.startswith(f"syncing/{uid}/") or name.startswith(f"_incident-hold-1022/syncing/{uid}/"):
+        return True
+    parts = str(name).replace("\\", "/").split("/")
+    if len(parts) >= 3 and parts[:2] == ["", "tmp"]:
+        owner_uid, separator, filename = parts[2].rpartition("_")
+        if separator and owner_uid == uid and filename:
+            return True
+    return False
 
 
 def _ours(blob: Any, uid: str) -> bool:
@@ -165,85 +215,281 @@ def _ours(blob: Any, uid: str) -> bool:
     return metadata.get(STAGING_MARKER_KEY) == STAGING_MARKER and metadata.get("legal_hold_uid") == uid
 
 
-def _staging_scan(uid: str) -> dict[str, Any]:
-    """The account's live staging objects, by owner prefix, at most ``STAGING_SCAN_LIMIT``."""
+def _iter_blob_pages(client: Any, bucket: str, prefix: str, *, page_size: int) -> Iterator[list[Any]]:
+    """Yield live GCS blobs one page at a time without loading an entire account into memory."""
+    iterator = client.list_blobs(bucket, prefix=prefix, page_size=page_size)
+    pages = getattr(iterator, "pages", None)
+    if pages is not None:
+        for page in pages:
+            batch = list(page)
+            if batch:
+                yield batch
+        return
+    batch: list[Any] = []
+    for blob in iterator:
+        batch.append(blob)
+        if len(batch) >= page_size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
 
-    client = _storage_client()
-    bucket = _staging_bucket()
-    blobs: list[Any] = []
-    capped = False
-    for prefix in _staging_prefixes(uid):
-        remaining = STAGING_SCAN_LIMIT - len(blobs)
-        page = list(client.list_blobs(bucket, prefix=prefix, max_results=remaining + 1))
-        if len(page) > remaining:
-            blobs.extend(page[:remaining])
-            capped = True
-            break
-        blobs.extend(page)
-    return {"bucket": bucket, "blobs": blobs, "capped": capped}
+
+def _iter_limited_pages(
+    client: Any,
+    bucket: str,
+    prefixes: tuple[str, ...],
+    *,
+    page_size: int,
+    scan_limit: int | None,
+    blob_allowed: Callable[[str], bool] | None = None,
+) -> Iterator[tuple[list[Any], bool]]:
+    """Stream pages across ``prefixes``, enforcing an optional ``scan_limit`` without silent truncation."""
+    seen = 0
+    for prefix in prefixes:
+        for page in _iter_blob_pages(client, bucket, prefix, page_size=page_size):
+            if blob_allowed is not None:
+                page = [blob for blob in page if blob_allowed(blob.name)]
+                if not page:
+                    continue
+            if scan_limit is None:
+                seen += len(page)
+                yield page, False
+                continue
+            remaining = scan_limit - seen
+            if remaining <= 0:
+                yield [], True
+                return
+            if len(page) > remaining:
+                seen += remaining
+                yield page[:remaining], True
+                return
+            seen += len(page)
+            yield page, False
 
 
-def _staging_counts(uid: str, scan: dict[str, Any]) -> dict[str, Any]:
-    blobs = scan["blobs"]
-    ours = [blob for blob in blobs if _ours(blob, uid)]
-    return {
-        "bucket": scan["bucket"],
-        "objects": len(blobs),
-        "bytes": sum(int(getattr(blob, "size", 0) or 0) for blob in blobs),
-        "legal_held": sum(1 for blob in ours if getattr(blob, "temporary_hold", False)),
-        "marked_without_hold": sum(1 for blob in ours if not getattr(blob, "temporary_hold", False)),
-        "operational_temporary_holds": sum(
-            1 for blob in blobs if getattr(blob, "temporary_hold", False) and not _ours(blob, uid)
-        ),
-        "capped": scan["capped"],
+def _empty_bucket_counts(bucket: str, *, include_custom_time: bool = False) -> dict[str, Any]:
+    counts: dict[str, Any] = {
+        "bucket": bucket,
+        "objects": 0,
+        "bytes": 0,
+        "legal_held": 0,
+        "marked_without_hold": 0,
+        "operational_temporary_holds": 0,
+        "capped": False,
     }
+    if include_custom_time:
+        counts["custom_time_objects"] = 0
+    return counts
 
 
-def _hold_staging(uid: str, ctx: ActionContext, scan: dict[str, Any], now: datetime) -> dict[str, int]:
-    """Set the temporary hold and markers; skips objects this hold already holds (idempotent backfill)."""
+def _accumulate_counts(
+    counts: dict[str, Any], uid: str, blobs: list[Any], *, include_custom_time: bool = False
+) -> None:
+    for blob in blobs:
+        counts["objects"] += 1
+        counts["bytes"] += int(getattr(blob, "size", 0) or 0)
+        held = bool(getattr(blob, "temporary_hold", False))
+        if _ours(blob, uid):
+            if held:
+                counts["legal_held"] += 1
+            else:
+                counts["marked_without_hold"] += 1
+        elif held:
+            counts["operational_temporary_holds"] += 1
+        if include_custom_time and getattr(blob, "custom_time", None) is not None:
+            counts["custom_time_objects"] += 1
 
-    held = already = failed = 0
-    for blob in scan["blobs"]:
-        ours = _ours(blob, uid)
-        if ours and getattr(blob, "temporary_hold", False):
-            already += 1
-            continue
-        metadata = getattr(blob, "metadata", None) or {}
-        prior = metadata.get(STAGING_PRIOR_HOLD_KEY) if ours else str(bool(getattr(blob, "temporary_hold", False)))
-        blob.metadata = {
-            STAGING_MARKER_KEY: STAGING_MARKER,
-            "legal_hold_uid": uid,
-            "legal_hold_ticket": ctx.ticket,
-            "legal_hold_placed_at": now.isoformat(),
-            STAGING_PRIOR_HOLD_KEY: prior or "False",
+
+def _scan_bucket_counts(
+    client: Any,
+    uid: str,
+    bucket: str,
+    prefixes: tuple[str, ...],
+    *,
+    include_custom_time: bool = False,
+    blob_allowed: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    counts = _empty_bucket_counts(bucket, include_custom_time=include_custom_time)
+    for page, capped in _iter_limited_pages(
+        client,
+        bucket,
+        prefixes,
+        page_size=STAGING_PAGE_SIZE,
+        scan_limit=STAGING_SCAN_LIMIT,
+        blob_allowed=blob_allowed,
+    ):
+        if page:
+            _accumulate_counts(counts, uid, page, include_custom_time=include_custom_time)
+        if capped:
+            counts["capped"] = True
+            break
+    return counts
+
+
+def _patch_hold_blob(blob: Any, uid: str, ctx: ActionContext, now: datetime) -> bool:
+    ours = _ours(blob, uid)
+    metadata = getattr(blob, "metadata", None) or {}
+    prior = metadata.get(STAGING_PRIOR_HOLD_KEY) if ours else str(bool(getattr(blob, "temporary_hold", False)))
+    blob.metadata = {
+        STAGING_MARKER_KEY: STAGING_MARKER,
+        "legal_hold_uid": uid,
+        "legal_hold_ticket": ctx.ticket,
+        "legal_hold_placed_at": now.isoformat(),
+        STAGING_PRIOR_HOLD_KEY: prior or "False",
+    }
+    blob.temporary_hold = True
+    try:
+        blob.patch(if_metageneration_match=blob.metageneration)
+    except Exception:  # noqa: BLE001 - counted and reported; a rerun of place retries it
+        return False
+    return True
+
+
+def _patch_release_blob(blob: Any) -> bool:
+    prior = (getattr(blob, "metadata", None) or {}).get(STAGING_PRIOR_HOLD_KEY) == "True"
+    blob.metadata = {key: None for key in STAGING_METADATA_KEYS}
+    blob.temporary_hold = prior
+    try:
+        blob.patch(if_metageneration_match=blob.metageneration)
+    except Exception:  # noqa: BLE001 - counted and reported; a rerun of release retries it
+        return False
+    return True
+
+
+def _run_patch_batch(
+    blobs: list[Any], fn: Callable[[Any], bool], pool: ThreadPoolExecutor | None
+) -> tuple[int, list[str]]:
+    """Patch a bounded page of blobs using ``pool``; return ``(succeeded, failed_blob_names)``."""
+    if not blobs:
+        return 0, []
+    if pool is None or len(blobs) == 1:
+        results = [fn(blob) for blob in blobs]
+    else:
+        results = list(pool.map(fn, blobs))
+    ok = 0
+    failed_names: list[str] = []
+    for blob, succeeded in zip(blobs, results):
+        if succeeded:
+            ok += 1
+        else:
+            failed_names.append(blob.name)
+    return ok, failed_names
+
+
+def _patch_pool() -> Any:
+    if STAGING_PATCH_WORKERS <= 1:
+        return nullcontext(None)
+    return ThreadPoolExecutor(max_workers=STAGING_PATCH_WORKERS)
+
+
+def _hold_prefixes_into(
+    client: Any,
+    uid: str,
+    ctx: ActionContext,
+    bucket: str,
+    prefixes: tuple[str, ...],
+    now: datetime,
+    *,
+    state: dict[str, Any],
+    remaining_limit: int | None,
+    urgent_only: bool = False,
+    skip_names: set[str] | None = None,
+    count_scan: bool = True,
+    include_custom_time: bool = False,
+    blob_allowed: Callable[[str], bool] | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+) -> tuple[bool, set[str]]:
+    """Stream ``prefixes`` and patch unheld objects into mutable ``state``; returns ``(has_deferred, failed_names)``."""
+    has_deferred = False
+    failed_names_all: set[str] = set()
+    with _patch_pool() as pool:
+        try:
+            for page, capped in _iter_limited_pages(
+                client,
+                bucket,
+                prefixes,
+                page_size=STAGING_PAGE_SIZE,
+                scan_limit=remaining_limit,
+                blob_allowed=blob_allowed,
+            ):
+                if page:
+                    if count_scan:
+                        _accumulate_counts(state, uid, page, include_custom_time=include_custom_time)
+                    to_patch: list[Any] = []
+                    for blob in page:
+                        if skip_names and blob.name in skip_names:
+                            continue
+                        if _ours(blob, uid) and getattr(blob, "temporary_hold", False):
+                            if count_scan:
+                                state["already_held"] += 1
+                            continue
+                        if urgent_only:
+                            if getattr(blob, "custom_time", None) is not None:
+                                to_patch.append(blob)
+                            else:
+                                has_deferred = True
+                        else:
+                            to_patch.append(blob)
+                    ok, failed_names = _run_patch_batch(to_patch, lambda b: _patch_hold_blob(b, uid, ctx, now), pool)
+                    state["held"] += ok
+                    state["failed"] += len(failed_names)
+                    if not count_scan:
+                        # Pass 2 may encounter blobs uploaded or altered after Pass 1; keep counts coherent.
+                        state["objects"] = max(
+                            state["objects"], state["held"] + state["already_held"] + state["failed"]
+                        )
+                    failed_names_all.update(failed_names)
+                if capped:
+                    state["capped"] = True
+                    break
+        finally:
+            if on_progress is not None:
+                on_progress(state)
+    return has_deferred, failed_names_all
+
+
+def _release_bucket_prefixes(
+    client: Any,
+    uid: str,
+    bucket: str,
+    prefixes: tuple[str, ...],
+    *,
+    state: dict[str, Any] | None = None,
+    include_custom_time: bool = False,
+    blob_allowed: Callable[[str], bool] | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Paginate ``prefixes`` and clear only this hold's markers; operational holds stay intact."""
+    if state is None:
+        state = {
+            **_empty_bucket_counts(bucket, include_custom_time=include_custom_time),
+            "released": 0,
+            "failed": 0,
         }
-        blob.temporary_hold = True
+    with _patch_pool() as pool:
         try:
-            blob.patch(if_metageneration_match=blob.metageneration)
-        except Exception:  # noqa: BLE001 - counted and reported; a rerun of place retries it
-            failed += 1
-            continue
-        held += 1
-    return {"held": held, "already_held": already, "failed": failed}
-
-
-def _release_staging(uid: str, scan: dict[str, Any]) -> dict[str, int]:
-    """Clear only this hold's markers; an operational hold that predates it stays."""
-
-    released = failed = 0
-    for blob in scan["blobs"]:
-        if not _ours(blob, uid):
-            continue
-        prior = (getattr(blob, "metadata", None) or {}).get(STAGING_PRIOR_HOLD_KEY) == "True"
-        blob.metadata = {key: None for key in STAGING_METADATA_KEYS}
-        blob.temporary_hold = prior
-        try:
-            blob.patch(if_metageneration_match=blob.metageneration)
-        except Exception:  # noqa: BLE001 - counted and reported; a rerun of release retries it
-            failed += 1
-            continue
-        released += 1
-    return {"released": released, "failed": failed}
+            for page, capped in _iter_limited_pages(
+                client,
+                bucket,
+                prefixes,
+                page_size=STAGING_PAGE_SIZE,
+                scan_limit=STAGING_SCAN_LIMIT,
+                blob_allowed=blob_allowed,
+            ):
+                if page:
+                    _accumulate_counts(state, uid, page, include_custom_time=include_custom_time)
+                    to_release = [blob for blob in page if _ours(blob, uid)]
+                    ok, failed_names = _run_patch_batch(to_release, _patch_release_blob, pool)
+                    state["released"] += ok
+                    state["failed"] += len(failed_names)
+                if capped:
+                    state["capped"] = True
+                    break
+        finally:
+            if on_progress is not None:
+                on_progress(state)
+    return state
 
 
 def _audit(ctx: ActionContext, review_by: datetime | None) -> dict[str, Any]:
@@ -252,41 +498,92 @@ def _audit(ctx: ActionContext, review_by: datetime | None) -> dict[str, Any]:
 
 def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     client = _firestore_client()
+    storage_client = _storage_client()
     state = _state(client, args.uid)
     hold = state["hold"] or {}
-    staging = _staging_counts(args.uid, _staging_scan(args.uid))
+    staging = _scan_bucket_counts(storage_client, args.uid, _staging_bucket(), _staging_prefixes(args.uid))
+    syncing_local = _scan_bucket_counts(
+        storage_client,
+        args.uid,
+        _syncing_local_bucket(),
+        _syncing_local_prefixes(args.uid),
+        include_custom_time=True,
+        blob_allowed=lambda name: _syncing_local_blob_owned(name, args.uid),
+    )
     record.summary = {
         "hold_exists": state["hold"] is not None,
         "active": hold.get("active") is True,
         "staging_objects": staging["objects"],
         "staging_legal_held": staging["legal_held"],
+        "staging_capped": staging["capped"],
+        "syncing_local_objects": syncing_local["objects"],
+        "syncing_local_legal_held": syncing_local["legal_held"],
+        "syncing_local_capped": syncing_local["capped"],
     }
-    return {"uid": args.uid, **state, "staging": staging}
+    return {"uid": args.uid, **state, "staging": staging, "syncing_local": syncing_local}
+
+
+def _record_place_bucket_summary(
+    record: ActionRecord, prefix: str, state: dict[str, Any], *, include_custom_time: bool = False
+) -> None:
+    record.summary[f"{prefix}_objects"] = state["objects"]
+    record.summary[f"{prefix}_already_held"] = state["already_held"]
+    record.summary[f"{prefix}_held"] = state["held"]
+    record.summary[f"{prefix}_failed"] = state["failed"]
+    record.summary[f"{prefix}_capped"] = state["capped"]
+    if include_custom_time:
+        record.summary[f"{prefix}_custom_time"] = state["custom_time_objects"]
+
+
+def _record_release_bucket_summary(record: ActionRecord, prefix: str, state: dict[str, Any]) -> None:
+    record.summary[f"{prefix}_marked"] = state["legal_held"] + state["marked_without_hold"]
+    record.summary[f"{prefix}_released"] = state["released"]
+    record.summary[f"{prefix}_failed"] = state["failed"]
+    record.summary[f"{prefix}_capped"] = state["capped"]
 
 
 def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     client = _firestore_client()
+    storage_client = _storage_client()
     now = _now()
     review_by = _review_by(args.review_by, now)
     before = _state(client, args.uid)
-    scan = _staging_scan(args.uid)
-    staging = _staging_counts(args.uid, scan)
     record.before_digest = digest(before["hold"])
-    record.summary = {
-        "already_active": (before["hold"] or {}).get("active") is True,
-        "review_days": (review_by - now).days,
-        "staging_objects": staging["objects"],
-        "staging_already_held": staging["legal_held"],
-        "staging_capped": staging["capped"],
-    }
+    sync_allowed = lambda name: _syncing_local_blob_owned(name, args.uid)  # noqa: E731
     if not ctx.apply:
+        staging = _scan_bucket_counts(storage_client, args.uid, _staging_bucket(), _staging_prefixes(args.uid))
+        syncing_local = _scan_bucket_counts(
+            storage_client,
+            args.uid,
+            _syncing_local_bucket(),
+            _syncing_local_prefixes(args.uid),
+            include_custom_time=True,
+            blob_allowed=sync_allowed,
+        )
+        record.summary = {
+            "already_active": (before["hold"] or {}).get("active") is True,
+            "review_days": (review_by - now).days,
+            "staging_objects": staging["objects"],
+            "staging_already_held": staging["legal_held"],
+            "staging_capped": staging["capped"],
+            "syncing_local_objects": syncing_local["objects"],
+            "syncing_local_already_held": syncing_local["legal_held"],
+            "syncing_local_custom_time": syncing_local["custom_time_objects"],
+            "syncing_local_capped": syncing_local["capped"],
+        }
         return {
             "uid": args.uid,
             "dry_run": True,
             "would_place": {"issuer": HOLD_ISSUER, "review_by": review_by},
             "staging": {**staging, "would_hold": staging["objects"] - staging["legal_held"]},
+            "syncing_local": {**syncing_local, "would_hold": syncing_local["objects"] - syncing_local["legal_held"]},
             **before,
         }
+
+    record.summary = {
+        "already_active": (before["hold"] or {}).get("active") is True,
+        "review_days": (review_by - now).days,
+    }
     legal_holds.place_legal_hold(
         args.uid, issuer=HOLD_ISSUER, active=True, firestore_client=client, now=now, audit=_audit(ctx, review_by)
     )
@@ -295,53 +592,238 @@ def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) ->
     record.after_digest = digest(after["hold"])
     _assert_fence(args.uid, client, expect_active=True)
     record.summary["fence_verified"] = True
-    applied = _hold_staging(args.uid, ctx, scan, now)
-    record.summary.update({f"staging_{key}": value for key, value in applied.items()})
-    if applied["failed"] or scan["capped"]:
-        raise HoldCommandError(
-            f"the account hold is placed but {applied['failed']} staging object(s) could not be held"
-            f"{' and the staging scan hit its cap' if scan['capped'] else ''}; rerun hold place (idempotent)"
+
+    syncing_bucket = _syncing_local_bucket()
+    staging_bucket = _staging_bucket()
+    syncing_applied: dict[str, Any] = {
+        **_empty_bucket_counts(syncing_bucket, include_custom_time=True),
+        "held": 0,
+        "already_held": 0,
+        "failed": 0,
+    }
+    staging_applied: dict[str, Any] = {
+        **_empty_bucket_counts(staging_bucket),
+        "held": 0,
+        "already_held": 0,
+        "failed": 0,
+    }
+    bucket_errors: list[str] = []
+    has_regular_syncing = False
+    failed_urgent_syncing: set[str] = set()
+
+    # Urgency order:
+    # 1. syncing-local custom_time != None (daysSinceCustomTime: 0 Delete)
+    # 2. staging session-staging/ (7-day Delete)
+    # 3. syncing-local regular objects (custom_time is None)
+    # 4. staging owners/ (60-day Coldline / pipeline cleanup)
+    try:
+        has_regular_syncing, failed_urgent_syncing = _hold_prefixes_into(
+            storage_client,
+            args.uid,
+            ctx,
+            syncing_bucket,
+            _syncing_local_prefixes(args.uid),
+            now,
+            state=syncing_applied,
+            remaining_limit=STAGING_SCAN_LIMIT,
+            urgent_only=True,
+            count_scan=True,
+            include_custom_time=True,
+            blob_allowed=sync_allowed,
+            on_progress=lambda st: _record_place_bucket_summary(record, "syncing_local", st, include_custom_time=True),
         )
-    return {"uid": args.uid, "placed": True, "staging": {**staging, **applied}, **after}
+    except Exception as exc:  # noqa: BLE001 - continue protecting staging; audit + fail loudly afterwards
+        bucket_errors.append(f"syncing-local ({type(exc).__name__})")
+        record.summary["syncing_local_error"] = type(exc).__name__
+
+    try:
+        _hold_prefixes_into(
+            storage_client,
+            args.uid,
+            ctx,
+            staging_bucket,
+            _session_staging_prefixes(args.uid),
+            now,
+            state=staging_applied,
+            remaining_limit=STAGING_SCAN_LIMIT,
+            count_scan=True,
+            on_progress=lambda st: _record_place_bucket_summary(record, "staging", st),
+        )
+    except Exception as exc:  # noqa: BLE001 - audit committed progress and report failure
+        bucket_errors.append(f"staging session-staging ({type(exc).__name__})")
+        record.summary["staging_error"] = type(exc).__name__
+
+    if has_regular_syncing and "syncing_local_error" not in record.summary:
+        try:
+            _hold_prefixes_into(
+                storage_client,
+                args.uid,
+                ctx,
+                syncing_bucket,
+                _syncing_local_prefixes(args.uid),
+                now,
+                state=syncing_applied,
+                remaining_limit=STAGING_SCAN_LIMIT,
+                urgent_only=False,
+                skip_names=failed_urgent_syncing,
+                count_scan=False,
+                include_custom_time=True,
+                blob_allowed=sync_allowed,
+                on_progress=lambda st: _record_place_bucket_summary(
+                    record, "syncing_local", st, include_custom_time=True
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 - continue protecting staging owners; audit + fail loudly
+            bucket_errors.append(f"syncing-local ({type(exc).__name__})")
+            record.summary["syncing_local_error"] = type(exc).__name__
+
+    if not staging_applied["capped"] and "staging_error" not in record.summary:
+        remaining_staging = (
+            None if STAGING_SCAN_LIMIT is None else max(0, STAGING_SCAN_LIMIT - staging_applied["objects"])
+        )
+        try:
+            _hold_prefixes_into(
+                storage_client,
+                args.uid,
+                ctx,
+                staging_bucket,
+                _owner_staging_prefixes(args.uid),
+                now,
+                state=staging_applied,
+                remaining_limit=remaining_staging,
+                count_scan=True,
+                on_progress=lambda st: _record_place_bucket_summary(record, "staging", st),
+            )
+        except Exception as exc:  # noqa: BLE001 - audit committed progress and report failure
+            bucket_errors.append(f"staging owners ({type(exc).__name__})")
+            record.summary["staging_error"] = type(exc).__name__
+
+    total_failed = staging_applied["failed"] + syncing_applied["failed"]
+    any_capped = staging_applied["capped"] or syncing_applied["capped"]
+    if total_failed or any_capped or bucket_errors:
+        err_suffix = f" and storage errors on {', '.join(bucket_errors)}" if bucket_errors else ""
+        raise HoldCommandError(
+            f"the account hold is placed but {staging_applied['failed']} staging and "
+            f"{syncing_applied['failed']} syncing-local object(s) could not be held"
+            f"{' and a storage scan hit its cap' if any_capped else ''}{err_suffix}; rerun hold place (idempotent)"
+        )
+    return {
+        "uid": args.uid,
+        "placed": True,
+        "staging": staging_applied,
+        "syncing_local": syncing_applied,
+        **after,
+    }
 
 
 def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     client = _firestore_client()
+    storage_client = _storage_client()
     before = _state(client, args.uid)
     hold = before["hold"]
     active = bool(hold) and hold.get("active") is True
-    scan = _staging_scan(args.uid)
-    staging = _staging_counts(args.uid, scan)
-    marked = staging["legal_held"] + staging["marked_without_hold"]
-    # A released hold whose staging cleanup did not finish can be released again for the cleanup alone.
-    if not active and not marked:
-        raise HoldCommandError("no active legal hold to release")
     record.before_digest = digest(hold)
-    record.summary = {"was_active": active, "staging_marked": marked, "staging_capped": staging["capped"]}
+    sync_allowed = lambda name: _syncing_local_blob_owned(name, args.uid)  # noqa: E731
+
     if not ctx.apply:
+        staging = _scan_bucket_counts(storage_client, args.uid, _staging_bucket(), _staging_prefixes(args.uid))
+        syncing_local = _scan_bucket_counts(
+            storage_client,
+            args.uid,
+            _syncing_local_bucket(),
+            _syncing_local_prefixes(args.uid),
+            include_custom_time=True,
+            blob_allowed=sync_allowed,
+        )
+        staging_marked = staging["legal_held"] + staging["marked_without_hold"]
+        syncing_marked = syncing_local["legal_held"] + syncing_local["marked_without_hold"]
+        any_capped = staging["capped"] or syncing_local["capped"]
+        # A released hold whose storage cleanup did not finish (or was capped) can be released again for cleanup alone.
+        if not active and not (staging_marked + syncing_marked) and not any_capped:
+            raise HoldCommandError("no active legal hold to release")
+        record.summary = {
+            "was_active": active,
+            "staging_marked": staging_marked,
+            "staging_capped": staging["capped"],
+            "syncing_local_marked": syncing_marked,
+            "syncing_local_capped": syncing_local["capped"],
+        }
         return {
             "uid": args.uid,
             "dry_run": True,
             "would_release": active,
-            "staging": {**staging, "would_release": marked},
+            "staging": {**staging, "would_release": staging_marked},
+            "syncing_local": {**syncing_local, "would_release": syncing_marked},
             **before,
         }
+
+    record.summary = {"was_active": active}
     if active:
         legal_holds.place_legal_hold(
             args.uid, issuer=HOLD_ISSUER, active=False, firestore_client=client, now=_now(), audit=_audit(ctx, None)
         )
         record.summary["hold_written"] = True
-    after = _state(client, args.uid)
+        after = _state(client, args.uid)
+    else:
+        after = before
     record.after_digest = digest(after["hold"])
     _assert_fence(args.uid, client, expect_active=False)
     record.summary["fence_verified"] = True
-    # Account fence first: a staging object is never released while the account hold still stands.
-    cleared = _release_staging(args.uid, scan)
-    record.summary.update({f"staging_{key}": value for key, value in cleared.items()})
-    if cleared["failed"] or scan["capped"]:
+
+    # Account fence first: a storage object is never released while the account hold still stands.
+    staging_cleared: dict[str, Any] = {**_empty_bucket_counts(_staging_bucket()), "released": 0, "failed": 0}
+    syncing_cleared: dict[str, Any] = {
+        **_empty_bucket_counts(_syncing_local_bucket(), include_custom_time=True),
+        "released": 0,
+        "failed": 0,
+    }
+    bucket_errors: list[str] = []
+
+    try:
+        _release_bucket_prefixes(
+            storage_client,
+            args.uid,
+            _staging_bucket(),
+            _staging_prefixes(args.uid),
+            state=staging_cleared,
+            on_progress=lambda st: _record_release_bucket_summary(record, "staging", st),
+        )
+    except Exception as exc:  # noqa: BLE001 - continue releasing syncing-local; audit committed counts
+        bucket_errors.append(f"staging ({type(exc).__name__})")
+        record.summary["staging_error"] = type(exc).__name__
+
+    try:
+        _release_bucket_prefixes(
+            storage_client,
+            args.uid,
+            _syncing_local_bucket(),
+            _syncing_local_prefixes(args.uid),
+            state=syncing_cleared,
+            include_custom_time=True,
+            blob_allowed=sync_allowed,
+            on_progress=lambda st: _record_release_bucket_summary(record, "syncing_local", st),
+        )
+    except Exception as exc:  # noqa: BLE001 - audit committed counts and report failure
+        bucket_errors.append(f"syncing-local ({type(exc).__name__})")
+        record.summary["syncing_local_error"] = type(exc).__name__
+
+    total_marked = (
+        staging_cleared["legal_held"]
+        + staging_cleared["marked_without_hold"]
+        + syncing_cleared["legal_held"]
+        + syncing_cleared["marked_without_hold"]
+    )
+    total_failed = staging_cleared["failed"] + syncing_cleared["failed"]
+    any_capped = staging_cleared["capped"] or syncing_cleared["capped"]
+
+    if not active and total_marked == 0 and not any_capped and not bucket_errors:
+        raise HoldCommandError("no active legal hold to release")
+    if total_failed or any_capped or bucket_errors:
+        err_suffix = f" and storage errors on {', '.join(bucket_errors)}" if bucket_errors else ""
         raise HoldCommandError(
-            f"the account hold is released but {cleared['failed']} staging object(s) kept the legal hold"
-            f"{' and the staging scan hit its cap' if scan['capped'] else ''}; rerun hold release (idempotent)"
+            f"the account hold is released but {staging_cleared['failed']} staging and "
+            f"{syncing_cleared['failed']} syncing-local object(s) kept the legal hold"
+            f"{' and a storage scan hit its cap' if any_capped else ''}{err_suffix}; rerun hold release (idempotent)"
         )
     deferred = after["held_deferred_deletes"]
     record.summary["held_deferred_without_erasure"] = deferred["without_armed_erasure"]
@@ -358,7 +840,14 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
             "Escalate on SCA-3339 before closing the ticket."
         )
     follow_up = " ".join(notes) or None
-    return {"uid": args.uid, "released": True, "follow_up": follow_up, "staging": {**staging, **cleared}, **after}
+    return {
+        "uid": args.uid,
+        "released": True,
+        "follow_up": follow_up,
+        "staging": staging_cleared,
+        "syncing_local": syncing_cleared,
+        **after,
+    }
 
 
 def list_holds(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:

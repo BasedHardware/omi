@@ -31,6 +31,7 @@ FULL_TASKS = [
     'startup_stale_in_progress_reconcile',
     'startup_byok_abandonment_reconcile',
     'periodic_listen_finalization_reconcile',
+    'auto_monthly_reconcile',
     'startup_conversation_batch_purge_reconcile',
     'periodic_conversation_batch_purge_reconcile',
     'periodic_durable_queue_age_publish',
