@@ -365,67 +365,8 @@ jobs:
 
       - name: Install Redis server
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
-        # The harness spawns its own `redis-server` binary per test on an
-        # ephemeral port (see backend/testing/*/run.py), so this needs the
-        # actual package installed, not a `services:` container.
-        #
-        # Do not install through the runner's own apt sources. Hosted
-        # ubuntu-26.04 runners have come up with an empty
-        # /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501),
-        # which left apt reading only packages.microsoft.com and failed every
-        # distro install with "Package 'redis-server' has no installation
-        # candidate". Their regional EC2 mirror has also stalled mid-transfer
-        # (backend-emulator-proofs.yml, run 44575827290). A generated source
-        # list over the signed Ubuntu HTTPS archives avoids both and leaves
-        # the runner's own sources untouched. Bound every network call and cap
-        # the step itself as a backstop.
-        #
-        # A mirror also serves a stale index for the few seconds it needs to
-        # rsync, and apt then rejects it against the size and hash the release
-        # file published: "File has unexpected size ... Mirror sync in
-        # progress?" and exit 100 (run 49860701902 failed the sync job at
-        # 17:48:25Z, 33s in, then passed on a re-run). Acquire::Retries cannot
-        # help - it refetches the same pre-sync file - so re-run the refresh
-        # until the sync lands, inside a bound the step ceiling still covers.
-        # Each attempt is sliced below that ceiling, so a fetch that is slow yet
-        # still producing bytes resumes instead of the step clock killing it
-        # (FC-wall-clock-kill-of-progressing-install).
+        uses: ./.github/actions/install-redis-server
         timeout-minutes: 5
-        run: |
-          . /etc/os-release
-          cat > "$RUNNER_TEMP/redis-ubuntu.sources" <<EOF
-          Types: deb
-          URIs: https://archive.ubuntu.com/ubuntu
-          Suites: ${VERSION_CODENAME:?} ${VERSION_CODENAME}-updates
-          Components: main universe
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-
-          Types: deb
-          URIs: https://security.ubuntu.com/ubuntu
-          Suites: ${VERSION_CODENAME}-security
-          Components: main universe
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-          cat > "$RUNNER_TEMP/redis-apt.conf" <<EOF
-          Dir::Etc::sourcelist "$RUNNER_TEMP/redis-ubuntu.sources";
-          Dir::Etc::sourceparts "-";
-          APT::Install-Recommends "false";
-          EOF
-          refresh_deadline=$(( SECONDS + 180 ))
-          slice=60
-          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
-          do
-            remaining=$(( refresh_deadline - SECONDS ))
-            if (( remaining <= 0 )); then
-              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
-              exit 1
-            fi
-            if (( remaining < slice )); then slice=$remaining; fi
-            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
-            sleep 5
-          done
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
-          redis-server --version
 
       - name: Run listen to pusher stack gauntlet
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_listen != 'false') }}
@@ -538,67 +479,8 @@ jobs:
 
       - name: Install Redis server
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}
-        # The harness spawns its own `redis-server` binary per test on an
-        # ephemeral port (see backend/testing/*/run.py), so this needs the
-        # actual package installed, not a `services:` container.
-        #
-        # Do not install through the runner's own apt sources. Hosted
-        # ubuntu-26.04 runners have come up with an empty
-        # /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501),
-        # which left apt reading only packages.microsoft.com and failed every
-        # distro install with "Package 'redis-server' has no installation
-        # candidate". Their regional EC2 mirror has also stalled mid-transfer
-        # (backend-emulator-proofs.yml, run 44575827290). A generated source
-        # list over the signed Ubuntu HTTPS archives avoids both and leaves
-        # the runner's own sources untouched. Bound every network call and cap
-        # the step itself as a backstop.
-        #
-        # A mirror also serves a stale index for the few seconds it needs to
-        # rsync, and apt then rejects it against the size and hash the release
-        # file published: "File has unexpected size ... Mirror sync in
-        # progress?" and exit 100 (run 49860701902 failed the sync job at
-        # 17:48:25Z, 33s in, then passed on a re-run). Acquire::Retries cannot
-        # help - it refetches the same pre-sync file - so re-run the refresh
-        # until the sync lands, inside a bound the step ceiling still covers.
-        # Each attempt is sliced below that ceiling, so a fetch that is slow yet
-        # still producing bytes resumes instead of the step clock killing it
-        # (FC-wall-clock-kill-of-progressing-install).
+        uses: ./.github/actions/install-redis-server
         timeout-minutes: 5
-        run: |
-          . /etc/os-release
-          cat > "$RUNNER_TEMP/redis-ubuntu.sources" <<EOF
-          Types: deb
-          URIs: https://archive.ubuntu.com/ubuntu
-          Suites: ${VERSION_CODENAME:?} ${VERSION_CODENAME}-updates
-          Components: main universe
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-
-          Types: deb
-          URIs: https://security.ubuntu.com/ubuntu
-          Suites: ${VERSION_CODENAME}-security
-          Components: main universe
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-          cat > "$RUNNER_TEMP/redis-apt.conf" <<EOF
-          Dir::Etc::sourcelist "$RUNNER_TEMP/redis-ubuntu.sources";
-          Dir::Etc::sourceparts "-";
-          APT::Install-Recommends "false";
-          EOF
-          refresh_deadline=$(( SECONDS + 180 ))
-          slice=60
-          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
-          do
-            remaining=$(( refresh_deadline - SECONDS ))
-            if (( remaining <= 0 )); then
-              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
-              exit 1
-            fi
-            if (( remaining < slice )); then slice=$remaining; fi
-            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
-            sleep 5
-          done
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
-          redis-server --version
 
       - name: Run Sync Cloud Tasks stack gauntlet
         if: ${{ github.event_name != 'merge_group' || (steps.merge_group_scope.outputs.applies != 'false' || steps.merge_group_scope.outputs.full_ci != 'true' || steps.merge_group_scope.outputs.run_sync != 'false') }}

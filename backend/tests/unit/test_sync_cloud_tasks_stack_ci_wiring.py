@@ -18,25 +18,10 @@ from utils.cloud_tasks import DISPATCH_DEADLINE_SECONDS, SYNC_JOB_TASK_PAYLOAD_K
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# Keep in lockstep with test_listen_pusher_stack_ci_wiring: unbounded apt-get is
-# the hang that previously burned this job's timeout, and the install must not
-# read the runner's own apt sources - ubuntu-26.04 image 20261207.23.1 can boot
-# with an empty /etc/apt/sources.list.d/ubuntu.sources
-# (actions/runner-images#15501), which fails the install with "no installation
-# candidate". Each step generates its source list and passes an apt config that
-# disables /etc/apt/sources.list.d.
-_APT_ACQUIRE_BOUNDS = '-o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
-_REDIS_APT_CONFIG = '-c "$RUNNER_TEMP/redis-apt.conf"'
-# Each attempt is sliced (`timeout`) below the step ceiling: a slow but
-# progressing index fetch must resume on the next attempt instead of the step
-# clock killing it (FC-wall-clock-kill-of-progressing-install).
-_REDIS_APT_UPDATE = (
-    f'sudo timeout --kill-after=5s "${{slice}}s" apt-get {_REDIS_APT_CONFIG} {_APT_ACQUIRE_BOUNDS} update'
-)
-_REDIS_APT_INSTALL = (
-    f'sudo env DEBIAN_FRONTEND=noninteractive apt-get {_REDIS_APT_CONFIG} '
-    f'{_APT_ACQUIRE_BOUNDS} install --yes redis-server'
-)
+# Keep in lockstep with test_listen_pusher_stack_ci_wiring: the Redis install
+# lives in .github/actions/install-redis-server, whose bounded apt call and
+# isolated Ubuntu source list are pinned there, and each caller keeps its own
+# timeout-minutes ceiling.
 
 
 def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> None:
@@ -62,9 +47,7 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
     assert 'npm ci --ignore-scripts' in job
     assert 'uses: actions/setup-java@v5' in job
     assert "java-version: '21'" in job
-    assert _REDIS_APT_UPDATE in job
-    assert _REDIS_APT_INSTALL in job
-    assert 'Dir::Etc::sourceparts "-"' in job
+    assert 'uses: ./.github/actions/install-redis-server' in job
     assert 'timeout-minutes: 5' in job
     assert 'npm run test:sync-cloud-tasks-stack:emulator' in job
 

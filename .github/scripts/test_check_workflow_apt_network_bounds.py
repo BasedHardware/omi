@@ -113,10 +113,15 @@ class AptNetworkBoundsTests(unittest.TestCase):
         self.assertTrue(converted.issubset(seen), f"missing converted workflows: {converted - seen}")
 
         action = repo_root / ".github" / "actions" / "install-redis-server" / "action.yml"
-        if action.is_file():
-            text = action.read_text(encoding="utf-8")
-            self.assertIn("ubuntu-archive-keyring.gpg", text)
-            self.assertIn('Dir::Etc::sourceparts "-"', text)
+        self.assertTrue(action.is_file(), "the shared redis install action must exist")
+        text = action.read_text(encoding="utf-8")
+        self.assertIn("ubuntu-archive-keyring.gpg", text)
+        self.assertIn('Dir::Etc::sourceparts "-"', text)
+        self.assertIn("until sudo timeout", text)
+        self.assertEqual(guard.check_action(action), [])
+        document = guard.yaml.safe_load(text)
+        for step in document["runs"]["steps"]:
+            self.assertNotIn("timeout-minutes", step)
 
 
 class CompositeActionBoundsTests(unittest.TestCase):

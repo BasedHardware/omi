@@ -72,9 +72,7 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
     assert 'for attempt in 1 2 3' in job
     assert 'uses: actions/setup-java@v5' in job
     assert "java-version: '21'" in job
-    assert _REDIS_APT_UPDATE in job
-    assert _REDIS_APT_INSTALL in job
-    assert 'Dir::Etc::sourceparts "-"' in job
+    assert 'uses: ./.github/actions/install-redis-server' in job
     assert 'timeout-minutes: 5' in job
     assert 'npm run test:listen-pusher-stack:emulator -- --state-dir "$RUNNER_TEMP/listen-pusher-stack"' in job
     assert 'name: Show listen gauntlet process diagnostics on failure' in job
@@ -361,16 +359,20 @@ def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
 
 def test_hermetic_gauntlet_redis_apt_installs_are_bounded() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
+    action = (_REPO_ROOT / '.github' / 'actions' / 'install-redis-server' / 'action.yml').read_text(encoding='utf-8')
 
-    assert workflow.count(_REDIS_APT_UPDATE) == 2
-    assert workflow.count(_REDIS_APT_INSTALL) == 2
-    assert workflow.count('Dir::Etc::sourceparts "-"') == 2
-    assert 'sudo apt-get install --yes redis-server' not in workflow
+    # Both gauntlet jobs call the shared composite action and keep the step
+    # ceiling on the caller, where timeout-minutes is valid.
+    assert workflow.count('uses: ./.github/actions/install-redis-server\n        timeout-minutes: 5') == 2
+    assert action.count(_REDIS_APT_UPDATE) == 1
+    assert action.count(_REDIS_APT_INSTALL) == 1
+    assert action.count('Dir::Etc::sourceparts "-"') == 1
+    assert 'sudo apt-get install --yes redis-server' not in action
     # A mirror caught mid-rsync rejects its own index with "File has unexpected
     # size ... Mirror sync in progress?" and apt exits 100 (run 49860701902).
     # Acquire::Retries refetches the same pre-sync file, so the refresh itself has
-    # to be re-run; keep that loop wired in both gauntlet jobs.
-    assert workflow.count(f'until {_REDIS_APT_UPDATE}') == 2
+    # to be re-run; keep that loop wired in the shared action.
+    assert action.count(f'until {_REDIS_APT_UPDATE}') == 1
 
 
 def test_every_self_sourced_ubuntu_refresh_retries_a_mirror_sync() -> None:
@@ -405,7 +407,6 @@ def test_every_self_sourced_ubuntu_refresh_retries_a_mirror_sync() -> None:
         'android_internal_build.yml',
         'backend-edge.yml',
         'backend-emulator-proofs.yml',
-        'backend-hermetic-e2e.yml',
         'backend-slow-timing-tests.yml',
         'backend-unit-tests.yml',
         'desktop-windows-ci.yml',
