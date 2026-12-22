@@ -12,6 +12,7 @@ from uuid import uuid4
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from prometheus_client import Counter
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 
 from config.firestore_read_levers import lever_enabled
@@ -19,7 +20,6 @@ from config.record_audio import record_identity
 from config.record_wal_storage import new_record_wal_route
 from database.privacy_check_metrics import STATUS_SKIP
 from database._client import run_transactional, get_data_plane_firestore_client
-from database.batch_account_authority_schema import account_cloud_sync_setting
 from database.batch_engine_pin import read_pin
 from database.batch_pipeline_privacy import (
     assert_batch_write_allowed,

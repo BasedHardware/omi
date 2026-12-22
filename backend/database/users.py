@@ -1,6 +1,7 @@
 from database.people_generation import bump_people_generation, write_person
 from database.person_speech_samples import add_sample_transaction
 from database.people_projection import project_people
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.refactor_modes import serving_for
 from config.plan_catalog import PAID_PLAN_IDS
 from config.subscription_promo import (
@@ -37,7 +38,6 @@ from database.account_deletion_marker import (
 import database.account_deletion_grace as account_deletion_grace_db
 from database import guarded_scan, stripe_checkout
 from utils.observability.fallback import record_fallback
-from database.batch_account_authority_schema import account_cloud_sync_setting
 from database.batch_account_authority import (
     account_authority_writer_enabled,
     merge_account_authority,

@@ -15,6 +15,7 @@ import wave
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
 from config.batch_pipeline import python_intake_refused
 from config.batch_pipeline_language import (
@@ -42,7 +43,6 @@ from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_account_authority_schema import account_cloud_sync_setting
 from database.batch_engine_pin import EnginePin, requires_python_byok
 from database import record_wal_duplicate as wal_duplicate
 from database import record_wal_handoff as wal_receipts

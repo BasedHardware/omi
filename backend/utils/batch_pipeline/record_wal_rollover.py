@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from config import listen_reconnect, server_batch
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.capture_retention import RETAINED_AT
 from config.record_wal_packet_diff import selected_unsigned_owner
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
 from database import record_wal_duplicate as ledger, record_wal_handoff as receipts
-from database.batch_account_authority_schema import account_cloud_sync_setting
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, read_batch_owner_snapshot
 from database.batch_pipeline_record_lease_recovery import recovery_segment

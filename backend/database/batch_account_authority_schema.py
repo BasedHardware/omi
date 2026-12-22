@@ -1,6 +1,6 @@
 """Account authority paths and field roots shared by writers and Commit observers."""
 
-from collections.abc import Mapping
+from config.account_cloud_sync import account_cloud_sync_setting
 
 USER_COLLECTION = 'users'
 ACCOUNT_DELETION_COLLECTION = 'account_deletions'
@@ -33,11 +33,6 @@ def data_protection_denies(data: dict) -> bool:
         data.get('data_protection_level', 'enhanced') not in ('standard', 'enhanced')
         or data.get('migration_status') is not None
     )
-
-
-def account_cloud_sync_setting(data: Mapping[str, object]) -> object:
-    """Default only an absent account field. Recording and job flags must be explicit."""
-    return data.get('private_cloud_sync_enabled', True)
 
 
 def account_recording_policy_denies(data: dict) -> bool:
