@@ -12,7 +12,7 @@ import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from prometheus_client import CollectorRegistry
+from prometheus_client import CollectorRegistry, generate_latest
 import pytest
 import yaml
 
@@ -20,6 +20,7 @@ from diarizer import asr_spend
 from scripts import phrase_boost_canary as ops, phrase_boost_gate as gate
 from scripts.diff_prod_adapter import canary_overlay, canary_rules, CANARY_TARGETS
 from scripts.integration_canary_metrics import Refused
+from utils.batch_pipeline import worker_metrics
 
 CHART = Path(__file__).resolve().parents[2] / 'charts' / 'batch-pipeline-worker'
 START = 1797890000
@@ -238,16 +239,27 @@ def test_gate_breaches(change, status):
 def page(active):
     return (
         'omi_batch_pipeline_correctness_transitions_total{event="empty_asr_attempt",source="gpu_worker"} 0\n'
+        f'{gate.REQUESTS} {active}\n'
         + ''.join(
             f'{gate.BOOST}{key} {n}\n'
             for key, n in [
                 ('active', active),
-                ('requests_total', active),
                 ('reallocations_total', 0),
                 ('owner_mismatches_total', 0),
             ]
         )
     )
+
+
+def test_gate_requires_the_worker_io_request_counter():
+    registry = CollectorRegistry()
+    for collector in worker_metrics.COLLECTORS:
+        registry.register(collector)
+    metrics = page(1).replace(f'{gate.REQUESTS} 1\n', '')
+    with pytest.raises(Refused, match='incomplete_worker_scrape'):
+        gate.worker(metrics, 1, True)
+    values = gate.worker(metrics + generate_latest(registry).decode(), 1, True)
+    assert values['requests'] == registry.get_sample_value(gate.REQUESTS)
 
 
 def test_absolute_stops_do_not_wait_for_a_sample():

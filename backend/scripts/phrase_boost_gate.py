@@ -11,6 +11,7 @@ from scripts.integration_canary_metrics import PROJECT, Transport, require
 CAP = 4 * 3600
 ASR = 'omi_batch_asr_'
 BOOST = ASR + 'phrase_boost_'
+REQUESTS = 'omi_batch_pipeline_phrase_boost_requests_total'
 VOCAB = 'omi_batch_pipeline_admission_vocabulary'
 
 
@@ -27,15 +28,16 @@ def worker(page, processes, boosted):
                     require(value == int(boosted), 'wrong_decoder')
                 elif key in ('reallocations_total', 'owner_mismatches_total'):
                     require(value == 0, key)
-                elif key == 'requests_total':
-                    require(boosted or value == 0, 'control_vocabulary_request')
-                    totals['requests'] += value
                 elif key == 'lookups_total':
                     outcome = labels['outcome']
                     if outcome in ('hit', 'miss', 'failed'):
                         require(boosted or value == 0, 'control_lookup')
                         totals[outcome] += value
                 seen.add((labels.get('worker_process', '0'), key))
+            elif name == REQUESTS:
+                require(boosted or value == 0, 'control_vocabulary_request')
+                totals['requests'] += value
+                seen.add((labels.get('worker_process', '0'), 'requests'))
             elif labels.get('stage') == 'primary':
                 if name == ASR + 'windows_total':
                     totals['windows'] += value
@@ -52,7 +54,7 @@ def worker(page, processes, boosted):
                 totals['empty'] += value
                 seen.add((labels.get('worker_process', '0'), 'empty'))
     for process in range(processes):
-        for key in ('active', 'reallocations_total', 'owner_mismatches_total', 'requests_total', 'empty'):
+        for key in ('active', 'reallocations_total', 'owner_mismatches_total', 'requests', 'empty'):
             require((str(process), key) in seen, 'incomplete_worker_scrape')
     require(all(math.isfinite(x) and x >= 0 for x in totals.values()), 'invalid_counter')
     return totals
