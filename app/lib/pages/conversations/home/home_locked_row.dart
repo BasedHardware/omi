@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
@@ -15,8 +16,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 /// Everything a day holds over the plan's limit, as one row: locked conversations and held audio
-/// together. Unlock opens the plans (or the free-cap choice sheet while [PlanChoice] is active); a
-/// build that sells no plan says the recordings are kept, so the row is never a dead end.
+/// together. A build that sells no plan says the recordings are kept.
 class HomeLockedRowView extends StatefulWidget {
   const HomeLockedRowView({super.key, required this.row});
 
@@ -46,8 +46,10 @@ class _HomeLockedRowViewState extends State<HomeLockedRowView> {
     if (_opening) return;
     _opening = true;
     try {
-      final usage = context.read<UsageProvider?>();
-      if (PlanChoice.of(usage) != null) {
+      final choice = PlanChoice.of(context.read<UsageProvider?>());
+      // Android Unlock goes straight to plans. The adjacent choice row still offers phone
+      // transcription. Keep the card update path for a declined first charge.
+      if (choice != null && (defaultTargetPlatform != TargetPlatform.android || choice.trialChargeDeclined)) {
         await FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_audio');
       } else {
         await openHeldAudioPlansAsync(context);

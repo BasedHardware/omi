@@ -40,19 +40,22 @@ Map<String, dynamic> _price(String interval, int amount) => {
       'is_active': false,
     };
 
-UsageProvider _atCap({required bool trialEligible, TranscriptionAllowanceSnapshot? allowance}) => UsageProvider()
-  ..debugSetSubscription(UserSubscriptionResponse(
-    trialEligible: trialEligible,
-    subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
-    transcriptionSecondsUsed: 18000,
-    transcriptionSecondsLimit: 18000,
-    wordsTranscribedUsed: 0,
-    insightsGainedUsed: 0,
-    transcriptionAllowance: allowance,
-  ))
-  ..debugSetAvailablePlans({
-    'plans': <dynamic>[_price('month', 2999), _price('year', 26991)]
-  });
+UsageProvider _atCap(
+        {required bool trialEligible, TranscriptionAllowanceSnapshot? allowance, PaymentIssue? paymentIssue}) =>
+    UsageProvider()
+      ..debugSetSubscription(UserSubscriptionResponse(
+        trialEligible: trialEligible,
+        paymentIssue: paymentIssue,
+        subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+        transcriptionSecondsUsed: 18000,
+        transcriptionSecondsLimit: 18000,
+        wordsTranscribedUsed: 0,
+        insightsGainedUsed: 0,
+        transcriptionAllowance: allowance,
+      ))
+      ..debugSetAvailablePlans({
+        'plans': <dynamic>[_price('month', 2999), _price('year', 26991)]
+      });
 
 Future<RecordingAdapter> _tapUnlock(WidgetTester tester, UsageProvider usage, {bool doubleTap = false}) async {
   await tester.binding.setSurfaceSize(const Size(430, 2400));
@@ -78,10 +81,9 @@ Future<RecordingAdapter> _tapUnlock(WidgetTester tester, UsageProvider usage, {b
     ),
   ));
   await tester.pump();
-  await tester.tap(find.text('Unlock'));
-  if (doubleTap) {
-    await tester.tap(find.text('Unlock'));
-  }
+  final unlock = tester.getCenter(find.text('Unlock'));
+  await tester.tapAt(unlock);
+  if (doubleTap) await tester.tapAt(unlock);
   for (var i = 0; i < 20; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
@@ -121,11 +123,40 @@ void main() {
     expect(await _sources(adapter, 'Paywall Opened'), ['held_audio'], reason: 'counted once, with its entry');
   });
 
-  testWidgets('when PlanChoice is active, Unlock opens FreeCapSheet first and preserves held_audio on Upgrade',
-      (tester) async {
-    const capAllowance =
-        TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
-    final adapter = await _tapUnlock(tester, _atCap(trialEligible: true, allowance: capAllowance));
+  const cap =
+      TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
+  const credit =
+      TranscriptionAllowanceSnapshot(mode: 'managed', reason: PlanChoice.creditReason, remainingSeconds: 1800);
+
+  for (final allowance in [cap, credit]) {
+    testWidgets('Android Unlock opens the trial directly with an active ${allowance.reason} choice', (tester) async {
+      final usage = _atCap(trialEligible: true, allowance: allowance);
+      final adapter = await _tapUnlock(tester, usage);
+      expect(PlanChoice.of(usage), isNotNull, reason: 'the phone choice stays available on Home');
+      expect(find.byType(FreeCapSheet), findsNothing);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(await _sources(adapter, 'Paywall Variant Shown'), ['held_audio']);
+      expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
+    });
+  }
+
+  testWidgets('Android Unlock after a trial goes directly to plans even with an active choice', (tester) async {
+    final adapter = await _tapUnlock(tester, _atCap(trialEligible: false, allowance: cap));
+    expect(find.byType(FreeCapSheet), findsNothing);
+    expect(find.byType(PlansSheet), findsOneWidget);
+    expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
+  });
+
+  testWidgets('Android Unlock keeps card recovery for a declined first charge', (tester) async {
+    const issue = PaymentIssue(status: 'past_due', plan: PlanType.unlimited, kind: PaymentIssue.trialChargeDeclined);
+    final adapter = await _tapUnlock(tester, _atCap(trialEligible: false, allowance: cap, paymentIssue: issue));
+    expect(find.byType(FreeCapSheet), findsOneWidget);
+    expect(find.byType(PlansSheet), findsNothing);
+    expect(await _sources(adapter, 'Paywall Variant Shown'), isEmpty);
+  });
+
+  testWidgets('iOS Unlock keeps FreeCapSheet first and preserves held_audio on Upgrade', (tester) async {
+    final adapter = await _tapUnlock(tester, _atCap(trialEligible: true, allowance: cap));
     expect(find.byType(FreeCapSheet), findsOneWidget);
     expect(find.byType(TrialPaywallPage), findsNothing);
     expect(find.byType(PlansSheet), findsNothing);
@@ -138,41 +169,33 @@ void main() {
     expect(find.byType(TrialPaywallPage), findsOneWidget);
     expect(await _sources(adapter, 'Paywall Variant Shown'), ['held_audio']);
     expect(await _sources(adapter, 'Paywall Opened'), ['held_audio'], reason: 'sheet handoff counts once');
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
-  testWidgets('when PlanChoice is active via support_credit, Unlock still opens FreeCapSheet', (tester) async {
-    const creditAllowance =
-        TranscriptionAllowanceSnapshot(mode: 'managed', reason: PlanChoice.creditReason, remainingSeconds: 1800);
-    await _tapUnlock(tester, _atCap(trialEligible: true, allowance: creditAllowance));
+  testWidgets('iOS Unlock with support credit still opens FreeCapSheet', (tester) async {
+    await _tapUnlock(tester, _atCap(trialEligible: true, allowance: credit));
     expect(find.byType(FreeCapSheet), findsOneWidget);
     expect(find.byType(TrialPaywallPage), findsNothing);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('when PlanChoice was already made, Unlock keeps direct paywall routing', (tester) async {
     await PlanChoice.markMade();
-    const capAllowance =
-        TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
-    final adapter = await _tapUnlock(tester, _atCap(trialEligible: true, allowance: capAllowance));
+    final adapter = await _tapUnlock(tester, _atCap(trialEligible: true, allowance: cap));
     expect(find.byType(FreeCapSheet), findsNothing);
     expect(find.byType(TrialPaywallPage), findsOneWidget);
     expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
   });
 
-  testWidgets('double-tapping Unlock opens only one FreeCapSheet', (tester) async {
-    const capAllowance =
-        TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
-    final adapter = await _tapUnlock(tester, _atCap(trialEligible: true, allowance: capAllowance), doubleTap: true);
-    expect(find.byType(FreeCapSheet), findsOneWidget);
+  testWidgets('double-tapping Android Unlock opens only one paywall', (tester) async {
+    final adapter = await _tapUnlock(tester, _atCap(trialEligible: true, allowance: cap), doubleTap: true);
+    expect(find.byType(TrialPaywallPage), findsOneWidget);
+    expect(await _sources(adapter, 'Paywall Variant Shown'), ['held_audio']);
     expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
   });
 
-  testWidgets('concurrent calls across Unlock, PlanChoiceRow, and openHeldAudioPlansAsync open only one sheet',
-      (tester) async {
+  testWidgets('concurrent held upgrade, plan choice and direct paywall calls open only one sheet', (tester) async {
     await tester.binding.setSurfaceSize(const Size(430, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    const capAllowance =
-        TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
-    final usage = _atCap(trialEligible: true, allowance: capAllowance);
+    final usage = _atCap(trialEligible: true, allowance: cap);
     addTearDown(usage.dispose);
     final adapter = RecordingAdapter();
     AnalyticsManager.configure(adapter);
@@ -208,7 +231,7 @@ void main() {
     ));
     await tester.pump();
 
-    // Fire Unlock, adjacent PlanChoice, and legacy direct paywall in the same turn before awaits resolve.
+    // Fire held upgrade, adjacent PlanChoice, and direct paywall in the same turn before awaits resolve.
     unawaited(FreemiumSwitchHandler.openHeldRecordingUpgrade(homeContext, source: 'held_audio'));
     unawaited(PlanChoiceRow.open(homeContext));
     unawaited(openHeldAudioPlansAsync(homeContext));
