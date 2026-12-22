@@ -1,12 +1,14 @@
 """Go Batch Phase 2a Part 4: the Python native_record dual-route and its custody fence."""
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, cast
 import hashlib
 import io
 import json
 import logging
+import math
 from types import SimpleNamespace
 import wave
 
@@ -1399,7 +1401,10 @@ def record_ramp(external_record, monkeypatch):
         if control['percent'] is None:
             raise RuntimeError('unavailable')
         entry = {
-            'percents': {go_batch.GO_BATCH_BUCKET_PERCENT: control['percent']},
+            'percents': {
+                go_batch.GO_BATCH_BUCKET_PERCENT: control['percent'],
+                go_batch.GO_BATCH_DECLARED_RECORD_PERCENT: control.get('declared', 100),
+            },
             'legacy_sync': 'dark',
             'locked_by': None,
         }
@@ -2659,3 +2664,154 @@ def test_lookup_retention_reads_and_timing(external_record, monkeypatch, reuse, 
     else:
         assert result == 'retained'
         assert FENCE not in store.rows
+
+
+# Per-recording selector for new declared Record intake (go-batch-declared-record-percent).
+DECLARED_NAME = go_batch.GO_BATCH_DECLARED_RECORD_PERCENT
+
+
+def _declared_percent(monkeypatch, value):
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, env_default: value if name == DECLARED_NAME else 100)
+
+
+@pytest.mark.parametrize('value', [0, -1, 0.0, 101, math.nan, math.inf, True, None, '5'])
+def test_declared_selector_missing_or_invalid_is_zero(monkeypatch, value):
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, env_default: value)
+    assert not go_batch.declared_record_selected(OWNER, CONTENT)
+
+
+@pytest.mark.parametrize(('uid', 'content'), [(OWNER, ''), (OWNER, None), ('', CONTENT), ('_ramp', CONTENT)])
+def test_declared_selector_requires_stable_identity(monkeypatch, uid, content):
+    _declared_percent(monkeypatch, 100)
+    assert not go_batch.declared_record_selected(uid, content)
+
+
+def test_declared_selector_default_and_stale_grant_are_zero(monkeypatch):
+    from database import rollout_cohorts as ramp_store
+    from utils.rollout import runtime_percent as rp
+
+    assert DECLARED_NAME in ramp_store.RAMP_NAMES and DECLARED_NAME in ramp_store.FRESH_GRANT_RAMP_NAMES
+    fresh = rp.RampSnapshot(
+        revision=1,
+        percents={DECLARED_NAME: 100},
+        legacy_sync='dark',
+        locked_by=None,
+        source='firestore',
+        expires=float('inf'),
+    )
+    assert rp._snapshot_percent(fresh, DECLARED_NAME, 0.0) == 100
+    for stale in (
+        replace(fresh, source='lkg'),
+        replace(fresh, source='env_default'),
+        replace(fresh, source='pending'),
+        replace(fresh, expires=0.0),
+    ):
+        assert rp._snapshot_percent(stale, DECLARED_NAME, 0.0) == 0.0
+    assert rp._snapshot_percent(replace(fresh, percents={}), DECLARED_NAME, 0.0) == 0.0
+
+
+def test_declared_selector_is_stable_per_recording_and_near_its_share(monkeypatch):
+    _declared_percent(monkeypatch, 1)
+    first = [go_batch.declared_record_selected(OWNER, f'content-{i}') for i in range(20000)]
+    assert first == [go_batch.declared_record_selected(OWNER, f'content-{i}') for i in range(20000)]
+    assert 140 <= sum(first) <= 260  # 1% of 20,000 is 200; hashing gives only an expected share
+
+
+def _bucket():
+    from config.policy.batch import cohort_bucket
+
+    return cohort_bucket(f'{OWNER}/{CONTENT}', DECLARED_NAME)
+
+
+def _route_declared(store, monkeypatch, posts):
+    def call(method, path, uid, body=None, **kwargs):
+        if method == 'GET' and path == '/internal/batch/session-native-ready':
+            return {'version': 1, 'native_record': True, 'declared_server_batch': True}
+        return workerd(posts)(method, path, uid, body)
+
+    monkeypatch.setattr(go_session, '_call', call)
+    conv = conversation(server_batch_only=True, private_cloud_sync_enabled=True)
+    store.rows[TARGET] = conv
+    return asyncio.run(
+        go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1)
+    )
+
+
+@pytest.mark.parametrize('engine', ['python', 'to_go', 'go', 'to_python'])
+@pytest.mark.parametrize('share', ['zero', 'inside', 'outside', 'all'])
+def test_declared_selector_state_table(external_record, monkeypatch, engine, share):
+    """cr2-live.md table: outside or 0 stays reserved Python in all four pin states."""
+    from database import batch_engine_pin
+    from database.batch_engine_pin import read_pin
+
+    monkeypatch.setattr(batch_engine_pin, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(batch_engine_pin, 'legacy_sync_mode', lambda uid: 'dark')
+    monkeypatch.setattr(batch_engine_pin, 'account_authority_writer_enabled', lambda: True)
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    store.rows[PIN] = (
+        {'batch_engine': 'python', 'batch_engine_epoch': 9}
+        if engine == 'python'
+        else {'batch_engine': engine, 'batch_engine_epoch': 9, 'go_batch_external': True}
+    )
+    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: read_pin(store.rows[PIN]))
+    percent = {'zero': 0, 'inside': min(100, _bucket() + 1e-9), 'outside': _bucket(), 'all': 100}[share]
+    _declared_percent(monkeypatch, percent)
+    if share == 'outside' and percent == 0:
+        pytest.skip('this recording hashes to bucket 0')
+    posts = []
+    result = _route_declared(store, monkeypatch, posts)
+    selected = share in ('inside', 'all')
+    go = selected and engine != 'to_python'
+    assert bool(posts) is go
+    assert (store.rows.get(FENCE, {}).get('engine') == 'go') is go
+    if not go:
+        assert result is None and not store.rows.get(FENCE)
+        assert store.rows[PIN].get('batch_engine') == engine
+    elif engine == 'python':
+        assert store.rows[PIN]['batch_engine'] == 'to_go' and store.rows[PIN]['batch_engine_epoch'] == 10
+
+
+def test_declared_selector_rechecked_at_claim(external_record, monkeypatch):
+    # The share closes while audio is prepared: the claim refuses and no fence is written.
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    _declared_percent(monkeypatch, 100)
+    prepare = go_native_record.unit_wav
+
+    def closing(*args):
+        _declared_percent(monkeypatch, 0)
+        return prepare(*args)
+
+    monkeypatch.setattr(go_native_record, 'unit_wav', closing)
+    posts = []
+    assert _route_declared(store, monkeypatch, posts) is None
+    assert not posts and not store.rows.get(FENCE)
+
+
+def test_declared_selector_zero_takes_no_lookup_lease(declared_run, monkeypatch):
+    run = declared_run
+    run.python_allowed = True
+    _declared_percent(monkeypatch, 0)
+    run.drain()
+    assert go_native_record.MARKER not in run.store.rows[JOB]
+    assert not run.posts and run.python == [{}]
+
+
+@pytest.mark.parametrize('reseal', [False, True])
+def test_declared_selector_one_to_zero_keeps_go_recordings_on_go(declared_drains, monkeypatch, reseal):
+    run = declared_drains
+    store = run.store
+    _declared_percent(monkeypatch, 0)
+    if reseal:
+        run.drain()
+        assert store.rows[JOB]['state'] == 'committed'
+        store.rows[TARGET]['record_upload_revision'] = 4
+        store.rows[JOB]['state'] = 'record_pending'
+        run.drain()
+        assert store.rows[FENCE]['upload_revision'] == 4
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    assert len(run.posts) == 1 + int(reseal) and len(run.hourly) == 1 and not run.python

@@ -9,6 +9,8 @@ from config.policy.batch import cohort_bucket
 from config.rollout_cohorts import runtime_percent, valid_uid
 
 GO_BATCH_BUCKET_PERCENT = 'go-batch-bucket-percent'
+# New declared Record recordings only. Independent of the shared owner percent above.
+GO_BATCH_DECLARED_RECORD_PERCENT = 'go-batch-declared-record-percent'
 
 logger = logging.getLogger(__name__)
 
@@ -172,3 +174,19 @@ def record_wal_route_enabled() -> bool:
 def declared_server_batch_native_record_enabled() -> bool:
     """Opt in to new declared Record claims. Existing claims settle independently."""
     return os.getenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED') == 'true'
+
+
+def declared_record_selected(uid: str, content_id: object) -> bool:
+    """Whether a new declared Record recording may go to Go. Default 0: none.
+
+    Hashed on the recording's stable content identity, so every retry of one
+    recording chooses the same side. Only a fresh `_ramp` grant counts: a missing,
+    stale, unreadable or invalid value means 0. Recordings Go already owns resume
+    and settle without reading it.
+    """
+    if not valid_uid(uid) or not isinstance(content_id, str) or not content_id:
+        return False
+    percent = runtime_percent(GO_BATCH_DECLARED_RECORD_PERCENT, env_default=0.0)
+    if isinstance(percent, bool) or not isinstance(percent, (int, float)) or not 0 < percent <= 100:
+        return False
+    return cohort_bucket(f'{uid}/{content_id}', GO_BATCH_DECLARED_RECORD_PERCENT) < percent

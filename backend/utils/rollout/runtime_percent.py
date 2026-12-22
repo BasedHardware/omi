@@ -302,6 +302,12 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
         # Telemetry only. Go ordinary-sync admission is retired (Wave B2); nothing reads these to decide.
         'go-finalization': percent('go-finalization', 0.0),
         store.GO_FINALIZATION_BUCKET_PERCENT: percent(store.GO_FINALIZATION_BUCKET_PERCENT, 0.0),
+        # The cached control, like the shared percent; admission uses only a fresh grant.
+        store.GO_BATCH_DECLARED_RECORD_PERCENT: (
+            snapshot.percents.get(store.GO_BATCH_DECLARED_RECORD_PERCENT, 0.0)
+            if snapshot.source == 'firestore'
+            else (math.nan if snapshot.source == 'lkg' else 0.0)
+        ),
     }
 
 
@@ -398,7 +404,7 @@ def runtime_percent(name: str, *, env_default: float) -> float:
 
 
 def _snapshot_percent(snapshot: RampSnapshot, name: str, env_default: float) -> float:
-    if name == store.GO_BATCH_BUCKET_PERCENT and (
+    if name in store.FRESH_GRANT_RAMP_NAMES and (
         snapshot.source != 'firestore' or time.monotonic() >= snapshot.expires
     ):
         return env_default

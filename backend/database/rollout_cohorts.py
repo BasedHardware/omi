@@ -7,7 +7,7 @@ from typing import Any
 
 from google.cloud import firestore
 
-from config.go_batch import GO_BATCH_BUCKET_PERCENT
+from config.go_batch import GO_BATCH_BUCKET_PERCENT, GO_BATCH_DECLARED_RECORD_PERCENT
 from config.rollout_cohorts import COLLECTION, COHORT_ENVS, valid_uid
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.rollout_membership_cache import read_memberships_cached
@@ -91,7 +91,11 @@ RAMP_NAMES = (
     'go-finalization',
     GO_FINALIZATION_BUCKET_PERCENT,
     GO_BATCH_BUCKET_PERCENT,
+    # Write only after every `_ramp` reader serves a build with this name (see above).
+    GO_BATCH_DECLARED_RECORD_PERCENT,
 )
+# Admission grants: only a fresh Firestore read counts, otherwise the caller's default.
+FRESH_GRANT_RAMP_NAMES = (GO_BATCH_BUCKET_PERCENT, GO_BATCH_DECLARED_RECORD_PERCENT)
 # Names whose percent is a subset of the batch-pipeline bucket (same empty salt).
 BATCH_NESTED_RAMP_NAMES = ('batch-live-stt-retire', 'batch-vendor-routing')
 LEGACY_SYNC_MODES = ('on', 'draining', 'dark')

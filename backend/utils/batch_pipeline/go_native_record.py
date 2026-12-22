@@ -72,6 +72,7 @@ from prometheus_client import Counter
 from config.batch_pipeline import Priority
 from config.capture_retention import RETAINED_AT
 from config.go_batch import (
+    declared_record_selected,
     declared_server_batch_native_record_enabled,
     external_native_record_enabled,
     native_record_cohort_contains,
@@ -164,6 +165,7 @@ _DECLINES = {
         'profile_distrust',
         'server_batch_only_declared',
         'server_batch_only_auto',
+        'declared_unselected',
         'language',
         'units',
         'too_long',
@@ -515,6 +517,11 @@ def lookup_candidate(job) -> bool:
     )
 
 
+def declared_selected(job) -> bool:
+    """The per-recording share for new declared intake. Only first claims consult it."""
+    return declared_record_selected(job.get('owner_id'), job.get('record_content_id'))
+
+
 def prepare_drain_marker(tx, job, lookup):
     """Use the existing drain lease to index first submissions, even across rollback.
 
@@ -593,9 +600,10 @@ def _claim(
     ``retained`` prevents fallback to either engine.
     """
 
-    # Resolve the runtime bucket outside the Firestore transaction.
+    # Resolve the runtime buckets outside the Firestore transaction.
     external = external_native_record_enabled(uid)
     protected = protected_native_record_enabled(uid)
+    selected = declared_server_batch and declared_record_selected(uid, content)
 
     def body(tx):
         latest = tx.get('jobs', segment)
@@ -608,6 +616,9 @@ def _claim(
         continuing = (
             continuation and declared_server_batch and go_owned(fence) and fence.get('server_batch_only') is True
         )
+        if declared_server_batch and not fence and not selected:
+            # A first claim rechecks the per-recording share; any existing fence ignores it.
+            return 'stale'
         if fence.get('submit_state') == 'retry' and fence.get('upload_revision') == marker['upload_revision']:
             if marker['handle'] != fence.get('job_id'):
                 return 'stale'
@@ -1234,6 +1245,10 @@ async def route(
     reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin, continuation=continuation)
     if reason is not None:
         return await decline('ineligible', reason)
+    if not fence and _server_batch_marked(pending, current):
+        if not declared_selected(pending):
+            # Outside the per-recording share: stays on Python with no Firestore read.
+            return await decline('ineligible', 'declared_unselected')
     if not session_log_configured():
         return await decline('transport_unconfigured')
     if not await run_blocking(

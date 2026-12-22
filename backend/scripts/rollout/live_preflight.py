@@ -51,6 +51,7 @@ RAMP_NAMES = frozenset(
         'go-finalization',
         'go-finalization-bucket-percent',
         'go-batch-bucket-percent',
+        'go-batch-declared-record-percent',
     }
 )
 
@@ -791,7 +792,10 @@ class Prover:
         if not roster:
             return False, 'key_unread', {'key': key}
         commits = []
-        schema_name = 'GO_BATCH_BUCKET_PERCENT' if key == 'go-batch-bucket-percent' else key
+        schema_name = {
+            'go-batch-bucket-percent': 'GO_BATCH_BUCKET_PERCENT',
+            'go-batch-declared-record-percent': 'GO_BATCH_DECLARED_RECORD_PERCENT',
+        }.get(key, key)
         for args in (
             (
                 'log',
