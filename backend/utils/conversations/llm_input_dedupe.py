@@ -194,7 +194,9 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
     # still apply. A dependency bump deliberately recomputes once per input.
     implementations = {stable_implementation(feature), _legacy_implementation_digest(feature)}
     unscaled_notes = feature == 'notes' and isinstance(inputs, dict) and 'scaled_detail' not in inputs
-    compatibility_version = NOTES_UNSCALED_PREVIOUS_VERSION if unscaled_notes else prompt_version(feature)
+    compatible_versions = {NOTES_UNSCALED_PREVIOUS_VERSION if unscaled_notes else prompt_version(feature)}
+    if feature == 'l1':
+        compatible_versions.update(L1_REUSABLE_PREVIOUS_VERSIONS)
     if unscaled_notes:
         # Exact unchanged short/flag-off packets reuse notes-3 output, then are
         # restamped with the current digest. This never schedules any work.
@@ -203,7 +205,7 @@ def _matches(saved: str | None, feature: str, inputs: Any, digest: str) -> bool:
     if (
         INSTALLED_DEPENDENCY_VERSIONS == LEGACY_DEPENDENCY_VERSIONS
         and routing_digest() == LEGACY_ROUTING
-        and compatibility_version in LEGACY_PROMPT_VERSIONS[feature]
+        and compatible_versions.intersection(LEGACY_PROMPT_VERSIONS[feature])
     ):
         implementations.update(LEGACY_IMPLEMENTATIONS[feature])
         implementations.update(f'{version}:{routing_digest()}' for version in LEGACY_PROMPT_VERSIONS[feature])

@@ -149,6 +149,12 @@ _BIOGRAPHY = re.compile(
     r"\blegal name\b|\bcompany is\b|\b(?:co-?)?founded\b|\b(?:personal|auto|car) insurance\b",
     re.IGNORECASE,
 )
+# Joining a meeting is not joining an employer.
+_JOINED_EVENT = re.compile(
+    r"\bjoined (?:(?:the|a|an|his|her|their|our|this|that|today['’]s) )?(?:[\w-]+ )?"
+    r"(?:standup|stand-up|call|meeting|sync|chat|session|conversation|discussion|huddle|zoom)\b",
+    re.IGNORECASE,
+)
 _UNNAMED_COMPANY = re.compile(r"\blegal name of (?:the|our|my|his|her|their) company\b", re.IGNORECASE)
 # One segment this long states the fact on its own; a 2-second fragment does not.
 IDENTITY_MIN_SECONDS = 3.0
@@ -210,6 +216,7 @@ def _states_owner_biography(content: str, persisted_subject: Any, user_name: Any
 
     "Jan joined David's company" is about Jan; "David's company is Acme" is about David.
     """
+    content = _JOINED_EVENT.sub(' ', content)
     matches = [m for pattern in (_IDENTITY, _BIOGRAPHY) for m in pattern.finditer(content)]
     if not matches:
         return False
@@ -222,7 +229,8 @@ def _states_owner_biography(content: str, persisted_subject: Any, user_name: Any
         if opening or re.search(r"\blegal name\b", content, re.IGNORECASE):
             return True
     before = content[: max(m.start() for m in matches)]
-    return bool(re.search(rf"\b(?:{names})\b(?!['’]s)", before, re.IGNORECASE))
+    # Neither "David's friend Sam" nor "David Zhang's friend Sam" makes Sam's fact the owner's.
+    return bool(re.search(rf"\b(?:{names})\b(?!(?: (?:{names}))?['’]s)", before, re.IGNORECASE))
 
 
 def _owner_segment(segment: Any) -> bool:
@@ -270,8 +278,9 @@ def claim_match(new: Any, old: Any) -> str | None:
 # "Has not skied for about ten years" and "his last skiing was more than ten years ago" are one claim.
 _COUNT = rf"(?P<count>\d+|{'|'.join(sorted(_NUMBER_WORDS))})"
 _SPAN = rf"{_COUNT}\s+(?P<unit>year|month|week|winter|summer|season)s?\b"
+_ABOUT = r"(?:about|around|roughly|approximately|nearly|almost|over|under|more|less|than|at|least|just|the|last|past)"
 _ELAPSED = (
-    re.compile(rf"\bnot\s+(?P<verb>[a-z]+)\b(?P<rest>[^.;,]*?)\b(?:for|in)\s+(?:[a-z]+\s+){{0,3}}?{_SPAN}"),
+    re.compile(rf"\bnot\s+(?P<verb>[a-z]+)\b(?P<rest>[^.;,]*?)\b(?:for|in)\s+(?:{_ABOUT}\s+){{0,3}}{_SPAN}"),
     re.compile(rf"\blast\s+(?!time\b)(?P<verb>[a-z]+)\b(?P<rest>[^.;,]*?)\b{_SPAN}\s+ago\b"),
     re.compile(rf"\blast time\s+(?:he|she|they|\w+)\s+(?P<verb>[a-z]+)\b(?P<rest>[^.;,]*?)\b{_SPAN}\s+ago\b"),
 )

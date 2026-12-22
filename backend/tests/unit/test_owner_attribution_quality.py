@@ -54,7 +54,9 @@ def gate(monkeypatch, recent=()):
 
 
 def drops(monkeypatch, content, segments, subject='unknown', recent=()):
-    return gate(monkeypatch, recent).drop({'content': content}, subject, user_name='David', evidence_segments=segments)
+    return gate(monkeypatch, recent).drop(
+        {'content': content}, subject, user_name='David Zhang', evidence_segments=segments
+    )
 
 
 # --- memories: biography needs owner evidence ---------------------------------------------------------------------
@@ -109,6 +111,8 @@ def test_owner_voice_corroboration_and_imported_text_are_kept(monkeypatch, segme
         "Jan joined David's company in March.",
         'Coral attended Lakeside College.',
         "David's friend Sam lives in Boston.",
+        "David Zhang's friend Sam joined Acme.",
+        'David joined the standup and asked for a rollback plan.',
     ],
 )
 def test_other_memories_survive_an_unresolved_speaker(monkeypatch, content):
@@ -138,6 +142,13 @@ def test_elapsed_time_restatements_do_not_pile_up(monkeypatch, content, reason):
     batch = gate(monkeypatch)
     assert not batch.drop({'content': SKI}, 'unknown')
     assert batch.drop({'content': content}, 'unknown')
+
+
+def test_the_place_is_part_of_an_elapsed_claim(monkeypatch):
+    paris = 'David has not lived in Paris for ten years.'
+    assert not drops(monkeypatch, 'David has not lived in London for five years.', None, recent=[paris])
+    colorado = 'David has not skied in Colorado for more than ten years.'
+    assert drops(monkeypatch, 'David last skied in Colorado five years ago.', None, recent=[colorado])
 
 
 def test_a_different_activity_or_object_is_another_claim(monkeypatch):
@@ -262,6 +273,11 @@ def test_a_low_owner_share_reaches_the_prompt_with_the_neutral_rule(monkeypatch)
     monkeypatch.setenv(daily_synthesis.OWNER_SHARE_ENV, 'off')
     prompt = daily_synthesis.messages([episode(6, 21)], [], timezone.utc)
     assert 'owner_share' not in json.dumps(prompt)
+
+
+def test_a_share_just_under_the_threshold_is_not_rounded_up_to_it():
+    rows = [line('word ' * 37, is_user=True), line('word ' * 88)]
+    assert daily_synthesis.owner_share({'transcript_segments': rows}) == 0.29
 
 
 def test_an_unrecognised_owner_has_no_share_and_no_rule():

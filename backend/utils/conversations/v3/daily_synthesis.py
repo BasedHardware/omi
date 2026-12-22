@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -170,7 +171,8 @@ def owner_share(conversation: Any) -> float | None:
         words = len(str(_field(segment, 'text') or '').split())
         total += words
         owner += words if _field(segment, 'is_user') is True else 0
-    return round(owner / total, 2) if owner else None
+    # Rounded down, so a share just under LOW_OWNER_SHARE still reads as low.
+    return math.floor(100 * owner / total) / 100 if owner else None
 
 
 def messages(
