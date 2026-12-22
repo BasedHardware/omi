@@ -57,7 +57,7 @@ def test_all_role_is_exactly_todays_route_table():
 
 def test_harness_routers_stay_out_of_deployable_route_tables():
     harness = {m.key for m in app_roles.ROUTER_MOUNTS if m.harness_only}
-    assert harness == {'chat_first_e2e.router', 'daily_summary_e2e.router', 'candidates.control_harness'}
+    assert harness == {'chat_first_e2e.router', 'daily_summary_e2e.router'}
     for role in AppRole:
         assert not harness & {m.key for m in app_roles.mounts_for(role)}
     assert harness <= {m.key for m in app_roles.mounts_for(AppRole.ALL, include_harness=True)}
@@ -234,9 +234,7 @@ def test_conversation_action_items_delete_has_one_handler():
 def test_graduated_reads_are_absent_from_deployable_roles():
     graduated = {
         '/v1/users/private-cloud-sync',
-        '/v1/candidates/control',
         '/v1/jit/rollout-decision',
-        '/v1/static-map',
         '/v2/firmware/latest',
         '/v2/firmware/stable',
         '/v2/desktop/appcast.xml',
@@ -263,6 +261,8 @@ def _deployed_operations():
 def test_read_and_hosted_mcp_deletion_holds():
     """SCA-10339: release each operation explicitly, independent of the Go traffic percentage."""
     held = {
+        ('GET', '/v1/static-map'),
+        ('GET', '/v1/candidates/control'),
         ('GET', '/v1/daily-summaries/{summary_id}/shared'),
         ('GET', '/v1/action-items/shared/{token}'),
         ('GET', '/v1/trends'),

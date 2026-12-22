@@ -174,7 +174,7 @@
       "routes": [
         {"unit": "edge", "method": "GET", "pattern": "/v1/health"},
         {"unit": "edge", "method": "HEAD", "pattern": "/v1/health"},
-        {"unit": "edge", "method": "GET", "pattern": "/v1/static-map", "graduated": true},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/static-map"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/knowledge-ledger/prompt-snapshot"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/knowledge-ledger/mirror-snapshot"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/rollout-decision", "graduated": true},
@@ -193,7 +193,7 @@
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/canonical/list"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/daily-score"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/scores", "graduated": true},
-        {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control", "graduated": true},
+        {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control"},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/profile", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages", "graduated": true},
         {"unit": "action-items", "method": "GET", "pattern": "/v1/action-items/shared/{token}", "urlPath": "/v1/action-items/shared/*"},

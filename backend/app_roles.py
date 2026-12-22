@@ -46,6 +46,7 @@ from routers import (
     chat,
     chat_video,
     firmware,
+    static_map,
     transcribe,
     omni_relay,
     auto_model,
@@ -207,6 +208,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(summary_auto_retry, roles=API_WORKERS),  # Scheduler: /v2/summary-auto-retry/sweep
     Mount(app_review_config_sweep, roles=API_WORKERS),  # Scheduler: /v2/app-review-config/sweep
     Mount(transcribe, roles=API_REALTIME),  # /v4/listen websocket
+    Mount(static_map),
     Mount(omni_relay, roles=API_REALTIME),  # websockets
     Mount(auto_model),
     Mount(conversations),
@@ -218,8 +220,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(public_shared_conversation_chat),
     Mount(action_items),
     Mount(account_cutover),
-    # Register the literal control path before /v1/candidates/{candidate_id}.
-    Mount(candidates, attr='control_harness', harness_only=True),
     Mount(candidates),
     Mount(chat_first),
     Mount(chat_first_e2e, harness_only=True),

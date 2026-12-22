@@ -23,6 +23,7 @@ func routes(h handlers) []apix.Route {
 		// routers/other.py:8: one Python decorator, two methods.
 		{Method: "GET", Pattern: "/v1/health", Policy: public(apix.SurfaceMonitoring, apix.DomainMetrics), Handle: health},
 		{Method: "HEAD", Pattern: "/v1/health", Policy: public(apix.SurfaceMonitoring, apix.DomainMetrics), Handle: health},
+		// routers/static_map.py:31.
 		{
 			Method: "GET", Pattern: "/v1/static-map",
 			Policy: staticMap,
