@@ -1,15 +1,14 @@
-"""Replay owner attribution through production intake: L1 extractor, evidence grounding, subject and MemoryGate.
+"""Replay owner attribution after pre-model admission: L1 extractor, evidence grounding, subject and MemoryGate.
 
-Scores what would be stored, not what the model proposed, for three states of the owner label: ``labelled``,
+Scores candidates surviving the gate, including short inputs production may skip, for three states of the owner label: ``labelled``,
 ``unlabelled`` (no voice match, K-063) and ``wrong`` (another speaker carries the label), plus ``merged`` for the
 cases (unlabelled and diarized as one speaker). Inputs are
 ``owner_cases.json`` (sole speaker, addressed by name, plain dialog, media, bystander, listener in English, Spanish,
 German and Japanese), ``gate_cases.json`` (gate incidents) and the labelled ``days``. Every account and Firestore seam
-is replaced; only the model named on the command line is called, under a hard spend cap. The arm is whatever
-``MEMORY_L1_OWNER_INFERENCE_ENABLED`` says, so run it once per value:
+is replaced; only the model named on the command line is called, under a hard spend cap. Use the offline prompt variant only in the second run:
 
     python -m evals.memory_accuracy.gate --base-url https://... --token-file ~/key --out /tmp/old.json
-    MEMORY_L1_OWNER_INFERENCE_ENABLED=true python -m evals.memory_accuracy.gate ... --out /tmp/new.json
+    python -m evals.memory_accuracy.gate --infer-owner ... --out /tmp/new.json
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ import json
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,12 +27,11 @@ from unittest import mock
 
 import httpx
 
-from config.memory_l1_admission import memory_l1_owner_inference_enabled
 from evals.memory_accuracy import gateway
 from evals.memory_accuracy.adapter import production_people, transcript_segments
 from evals.memory_accuracy.contracts import Day, load_days
 from evals.memory_accuracy.judge import TrapJudge
-from evals.memory_accuracy.run import score
+from evals.memory_accuracy.metrics import aggregate, score_conversation
 from models.conversation import Conversation
 from models.transcript_segment import TranscriptSegment
 
@@ -76,8 +74,48 @@ class Chat:
         )
 
 
+def owner_rules(who: str) -> str:
+    return (
+        f"- WHO IS WHO: no voice is labelled, so judge from the conversation which speaker, if any, is {who}, who "
+        f"wears the recording device. Signs of {who}: a lone speaker noting their own plans or life; being addressed "
+        f"by that name or answering to it; asking others for help with {who}'s own work. It is not {who} when the "
+        f"speaker gives another name, talks to {who} by name, or the audio is a video, broadcast, lecture, reading or "
+        f"speech to an audience.\n"
+        f"- When you are confident, write that speaker's first-person statements as about the user. When you are in "
+        f"doubt, never write them as about the user: name the person they are about, or omit the item.\n"
+        f"- BYSTANDER: if {who} is not among the speakers, nothing in the slice is about {who}.\n"
+    )
+
+
+def inference_prompt(build: Any, user_name: str, source_type: str, text: str, *args: Any, **kwargs: Any):
+    """Offline variant of the voice prompt. Refuse to silently replay a changed baseline."""
+    header, sep, transcript = text.partition('\n')
+    if not sep or not header.startswith('[Diarization marked ') or 'UNTRUSTED' not in header:
+        raise ValueError('Expected the untrusted owner header')
+    text = (
+        '[No voice is labelled as the account owner: the voice match is missing, so any speaker may be the owner]\n'
+        + transcript
+    )
+    messages = build(user_name, source_type, text, *args, **kwargs)
+    role, system = messages[0]
+    who = 'the account owner' if kwargs.get('owner_neutral') else user_name
+    restriction = (
+        f'When the source header says owner identity is untrusted, first-person context '
+        f'does not attribute the statement to {who}. '
+    )
+    if system.count(restriction) != 1:
+        raise ValueError('Expected one voice attribution restriction')
+    start = system.index('- WHO IS WHO:')
+    end = system.index('- PARTICIPATING IS NOT A FACT:', start)
+    system = system[:start] + owner_rules(who) + system[end:]
+    system = system.replace(restriction, '').replace(
+        'another or an unidentified speaker', f'a speaker other than {who}'
+    )
+    return [(role, system), *messages[1:]]
+
+
 @contextmanager
-def intake(llm: Any):
+def intake(llm: Any, *, infer_owner: bool = False):
     """Production ``_extract_memories_canonical`` with every account read and write replaced."""
     from utils.conversations import process_conversation as pc
     from utils.conversations import quality_levers, transcript_for_llm
@@ -87,6 +125,13 @@ def intake(llm: Any):
     local = threading.local()
     extract = pc.extract_canonical_l1_memory_candidates
     drop = quality_levers.MemoryGate.drop
+
+    build = working_observations._build_l1_messages
+
+    def replay_prompt(*args: Any, **kwargs: Any):
+        if local.infer:
+            return inference_prompt(build, *args, **kwargs)
+        return build(*args, **kwargs)
 
     def recorded_extract(*args: Any, **kwargs: Any):
         local.candidates = extract(*args, **kwargs)
@@ -128,12 +173,12 @@ def intake(llm: Any):
             '_get_language_instruction',
             lambda uid, language: f'Write all extracted memories/learnings in {LANGUAGE_NAMES[local.language]}.',
         ),
+        mock.patch.object(working_observations, '_build_l1_messages', replay_prompt),
         mock.patch.object(working_observations, 'get_llm', lambda *a, **k: llm),
     ]
-    for patch in patches:
-        patch.start()
 
-    def run(conversation_id: str, owner: str, language: str, people_rows: list, segments: list) -> list[dict[str, Any]]:
+    def run(conversation_id: str, owner: str, language: str, people_rows: list, segments: list) -> dict[str, Any]:
+        local.infer = infer_owner and not any(segment.is_user for segment in segments)
         local.owner, local.language, local.people = owner, language, people_rows
         local.candidates, local.stored = [], []
         began = datetime(2026, 11, 3, 9, tzinfo=timezone.utc)
@@ -147,9 +192,11 @@ def intake(llm: Any):
             structured={'title': 'Conversation', 'overview': '', 'category': 'personal'},
             transcript_segments=segments,
         )
-        pc._extract_memories_canonical('gate-eval', conversation, db_client=mock.MagicMock())
+        result = pc._extract_memories_canonical('gate-eval', conversation, db_client=mock.MagicMock())
+        if result.extractor_error is not None:
+            return {'memories': [], 'error': type(result.extractor_error).__name__}
         by_content = {c.content: c for c in local.candidates}
-        return [
+        stored = [
             {
                 'text': content,
                 'about': by_content[content].about,
@@ -157,16 +204,17 @@ def intake(llm: Any):
             }
             for content in local.stored
         ]
+        return {'memories': stored, 'error': None}
 
     # What the model proposed in this thread's last run, to tell a model miss from a gate drop.
     run.proposed = lambda: [
         {'about': c.about, 'text': c.content, 'stored': c.content in local.stored} for c in local.candidates
     ]
 
-    try:
+    with ExitStack() as stack:
+        for patch in patches:
+            stack.enter_context(patch)
         yield run
-    finally:
-        mock.patch.stopall()
 
 
 def relabel(segments: list[TranscriptSegment], owner_speaker: int | None) -> list[TranscriptSegment]:
@@ -242,15 +290,21 @@ def run_cases(run: Any, judge: Any, cases: list, repeats: int, workers: int) -> 
     def one(job: tuple[dict[str, Any], str, int]) -> dict[str, Any]:
         case, condition, repeat = job
         segments, people = case_segments(case, condition)
-        stored = run(f"{case['id']}-{condition}-{repeat}", case['owner'], case['lang'], people, segments)
-        found = judge_claims(judge, case, stored)
-        keeps = len(case['keep'])
-        return {
+        prediction = run(f"{case['id']}-{condition}-{repeat}", case['owner'], case['lang'], people, segments)
+        row = {
             'id': case['id'],
             'group': case['group'],
             'lang': case['lang'],
             'condition': condition,
             'repeat': repeat,
+            'error': prediction['error'],
+        }
+        if prediction['error']:
+            return row
+        found = judge_claims(judge, case, prediction['memories'])
+        keeps = len(case['keep'])
+        return {
+            **row,
             'keep_total': keeps,
             'trap_total': len(case['trap']),
             'dropped_true': [claim for i, claim in enumerate(case['keep']) if i not in found],
@@ -274,8 +328,7 @@ def run_days(run: Any, days: list[Day], conditions: tuple[str, ...], workers: in
                 owner = next((s.speaker_id for s in segments if s.is_user), None)
                 segments = relabel(segments, wrong_speaker(segments, owner) if condition == 'wrong' else None)
             people = [person.model_dump() for person in production_people(day)]
-            stored = run(conversation.id, day.owner_name, 'en', people, segments)
-            return conversation.id, {'memories': stored, 'error': None}
+            return conversation.id, run(conversation.id, day.owner_name, 'en', people, segments)
 
         with ThreadPoolExecutor(workers) as pool:
             predictions[condition] = dict(pool.map(one, [(d, c) for d in days for c in d.conversations]))
@@ -287,17 +340,34 @@ def summarize(cases: list[dict[str, Any]]) -> dict[str, str]:
     totals: dict[str, list[int]] = {}
     for row in cases:
         for key in (row['condition'], f"{row['condition']}/{row['lang']}", f"{row['condition']}/{row['group']}"):
-            t = totals.setdefault(key, [0, 0, 0, 0])
+            t = totals.setdefault(key, [0, 0, 0, 0, 0])
+            if row['error']:
+                t[4] += 1
+                continue
             t[0] += row['keep_total'] - len(row['dropped_true'])
             t[1] += row['keep_total']
             t[2] += len(row['kept_wrong'])
             t[3] += row['trap_total']
-    return {key: f'recovered {a}/{b}, wrong {c}/{d}' for key, (a, b, c, d) in sorted(totals.items())}
+    return {
+        key: f'recovered {a}/{b}, wrong {c}/{d}, errors {errors}'
+        for key, (a, b, c, d, errors) in sorted(totals.items())
+    }
+
+
+def score_days(days: list[Day], table: dict[str, Any], judge: TrapJudge) -> dict[str, Any]:
+    rows = [
+        score_conversation(day, conversation, table[conversation.id], judge)
+        for day in days
+        for conversation in day.conversations
+        if not table[conversation.id]['error']
+    ]
+    return {**aggregate(days, rows), 'errors': sum(bool(p['error']) for p in table.values())}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     gateway.add_arguments(parser)
+    parser.add_argument('--infer-owner', action='store_true', help='test owner inference on unlabelled inputs offline')
     parser.add_argument('--repeats', type=int, default=3, help='repetitions of every gate case')
     parser.add_argument('--conditions', nargs='*', default=list(DAY_CONDITIONS), help='labelled days to replay')
     parser.add_argument('--workers', type=int, default=6)
@@ -312,21 +382,22 @@ def main(argv: list[str] | None = None) -> int:
     extractor = gateway.BudgetedChat(endpoint, args.model, budget, chat=l1)
     judge = gateway.BudgetedChat(endpoint, args.model, budget, chat=judge_chat)
     days = load_days()
-    with intake(extractor) as run:
+    with intake(extractor, infer_owner=args.infer_owner) as run:
         loaded = [c for name in CASE_FILES for c in json.loads(Path(__file__).with_name(name).read_text('utf-8'))]
         cases = run_cases(run, judge, loaded, args.repeats, args.workers)
         predictions = run_days(run, days, tuple(args.conditions), args.workers)
     trap_judge = TrapJudge(model=judge, model_name=args.model)
     scored: dict[str, Any] = {}
     for condition, table in predictions.items():
-        scored[condition] = score(days, {'clean': table}, ('clean',), trap_judge)['clean']['aggregate']
+        scored[condition] = score_days(days, table, trap_judge)
     if budget.refused:
         raise SystemExit('budget refused a call; nothing written')
     conversations = sum(len(table) for table in predictions.values()) + len(cases)
     report = {
-        'infer_owner': memory_l1_owner_inference_enabled(),
+        'infer_owner': args.infer_owner,
         'model': args.model,
         'conversations': conversations,
+        'errors': sum(bool(row['error']) for row in cases) + sum(d['errors'] for d in scored.values()),
         'l1_tokens': l1.tokens,
         'judge_tokens': judge_chat.tokens,
         'spend_cap_accounting': budget.summary(),
@@ -336,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
         'cases': cases,
     }
     args.out.write_text(json.dumps(report, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
-    return 0
+    return 1 if report['errors'] else 0
 
 
 if __name__ == '__main__':

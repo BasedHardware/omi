@@ -201,4 +201,7 @@ rewrite `manifest.json`. Results from different dataset digests are never compar
    use it to catch regressions, not to pick winners.
 
 `python -m evals.memory_accuracy.gate` replays owner attribution (labelled, unlabelled, wrongly labelled, merged
-speakers) through production intake; run it once per value of `MEMORY_L1_OWNER_INFERENCE_ENABLED`.
+speakers) after pre-model admission. Short examples may be skipped in production. Compare the baseline with
+`--infer-owner` using separate output files. The variant exists only in this replay. Extraction failures
+appear in case rows and day predictions, are excluded from scoring, and cause a nonzero exit after the report
+is written. Day conversation counts include only successfully scored inputs.
