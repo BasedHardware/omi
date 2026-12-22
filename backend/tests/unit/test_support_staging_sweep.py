@@ -233,3 +233,70 @@ def test_missing_authority_fails_closed(api, client, monkeypatch):
     monkeypatch.setattr(legal_holds, "read_legal_hold", lambda *a, **k: None)
     assert _post(api).status_code == 503
     assert blob.temporary_hold
+
+
+@pytest.mark.parametrize("cleanup", ["sweep", "release"])
+def test_placement_cannot_skip_a_mark_about_to_be_cleared(api, client, monkeypatch, cleanup):
+    blob = client.storage.add(SESSION)
+    clear = holds._patch_release_blob
+    attempts = []
+
+    def place_before_clear(target):
+        # The old mark is still visible to placement at the last possible moment.
+        try:
+            _run(holds.place, _ctx(apply=True, ticket="new"), review_by="2027-01-01")
+        except legal_holds.DestructiveOperationInProgress:
+            attempts.append("blocked")
+        else:
+            attempts.append("placed")
+        return clear(target)
+
+    monkeypatch.setattr(holds, "_patch_release_blob", place_before_clear)
+    if cleanup == "sweep":
+        patch = blob.patch
+
+        def release_during_mark(**kwargs):
+            if blob.temporary_hold:
+                client.docs[AUTHORITY]["active"] = False
+            patch(**kwargs)
+
+        with monkeypatch.context() as race:
+            race.setattr(blob, "patch", release_during_mark)
+            assert _post(api).status_code == 200
+    else:
+        assert _post(api).status_code == 200
+        _run(holds.release, _ctx(apply=True))
+
+    assert attempts == ["blocked"]
+    assert not client.docs[AUTHORITY]["active"] and not blob.temporary_hold
+    _run(holds.place, _ctx(apply=True, ticket="new"), review_by="2027-01-01")
+    assert client.docs[AUTHORITY]["active"] and blob.temporary_hold
+    assert blob.metadata["legal_hold_ticket"] == "new"
+
+
+@pytest.mark.parametrize("cleanup", ["sweep", "release"])
+def test_placement_winning_gate_keeps_sweep_mark(api, client, monkeypatch, cleanup):
+    blob = client.storage.add(SESSION)
+    patch = blob.patch
+    acquire = legal_holds.acquire_destructive_operation
+
+    def release_during_mark(**kwargs):
+        client.docs[AUTHORITY]["active"] = False
+        patch(**kwargs)
+
+    def place_before_rollback(*args, **kwargs):
+        _run(holds.place, _ctx(apply=True, ticket="new"), review_by="2027-01-01")
+        acquire(*args, **kwargs)
+
+    monkeypatch.setattr(legal_holds, "acquire_destructive_operation", place_before_rollback)
+    if cleanup == "sweep":
+        monkeypatch.setattr(blob, "patch", release_during_mark)
+        assert _post(api).json() == {"held": 1, "newly_marked": 1, "failed": 0}
+    else:
+        assert _post(api).status_code == 200
+        with pytest.raises(holds.HoldCommandError, match="new hold is active"):
+            _run(holds.release, _ctx(apply=True))
+    assert client.docs[AUTHORITY]["ticket"] == "new"
+    assert client.docs[AUTHORITY]["active"] and blob.temporary_hold
+    assert client.storage.patches == [SESSION]
+    assert not any(k.startswith("support_staging_pending/") for k in client.docs)

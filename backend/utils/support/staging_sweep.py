@@ -51,9 +51,11 @@ def _settle(db: Any, storage: Any, uid: str, pending: Any, token: str) -> int:
                     ours.append(blob)
                 if not ours:
                     continue
-                if _active(db, uid):
+                try:
+                    _, errors = holds._release_patch_batch(db, uid, ours, pool)
+                except legal_holds.LegalHoldActive:
+                    # Placement won the transaction. The new hold still needs these marks.
                     break
-                _, errors = holds._run_patch_batch(ours, holds._patch_release_blob, pool)
                 failed += len(errors)
     if not failed:
         pending.delete()

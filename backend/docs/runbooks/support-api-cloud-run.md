@@ -102,6 +102,10 @@ before marking. Each addition carries a unique `legal_hold_sweep` attempt and
 generation alongside the usual ownership metadata. On release during a scan,
 the service re-lists and clears just those additions, including an update
 whose reply was lost. Updates require the listed generation and metageneration.
+Sweep rollback and operator release hold the account deletion gate for each
+batch of storage updates. If placement encounters a busy gate, retry placement
+after cleanup finishes. If placement wins, cleanup leaves the marks intact.
+Do not retry an old release against a new hold.
 An unavailable authority or failed cleanup retains the recovery row for retry,
 including for inactive owners. A still-started audit blocks recovery of its
 own attempt for two hours to allow the one-hour service request to finish.

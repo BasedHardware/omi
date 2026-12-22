@@ -201,6 +201,8 @@ def client(monkeypatch):
     monkeypatch.setattr(legal_holds, "account_deletion_firestore_client", lambda firestore_client=None: fake)
     # The real writer runs inside Firestore's retrying decorator; drive its body directly.
     monkeypatch.setattr(legal_holds, "_place_legal_hold_transaction", legal_holds._place_legal_hold_transaction.to_wrap)
+    for name in ("_acquire_destructive_operation_transaction", "_finish_destructive_operation_transaction"):
+        monkeypatch.setattr(legal_holds, name, getattr(legal_holds, name).to_wrap)
     return fake
 
 

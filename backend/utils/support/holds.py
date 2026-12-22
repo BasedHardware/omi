@@ -455,12 +455,22 @@ def _hold_prefixes_into(
     return has_deferred, failed_names_all
 
 
+def _release_patch_batch(db: Any, uid: str, blobs: list[Any], pool: ThreadPoolExecutor | None) -> tuple[int, list[str]]:
+    if not blobs:
+        return 0, []
+    # Placement checks this same gate in its authority transaction. Keep it through
+    # the last PATCH so a new placement cannot skip a mark we are about to clear.
+    with legal_holds.destructive_operation_gate(uid, kind="support_hold_release", firestore_client=db):
+        return _run_patch_batch(blobs, _patch_release_blob, pool)
+
+
 def _release_bucket_prefixes(
     client: Any,
     uid: str,
     bucket: str,
     prefixes: tuple[str, ...],
     *,
+    firestore_client: Any,
     state: dict[str, Any] | None = None,
     include_custom_time: bool = False,
     blob_allowed: Callable[[str], bool] | None = None,
@@ -486,7 +496,7 @@ def _release_bucket_prefixes(
                 if page:
                     _accumulate_counts(state, uid, page, include_custom_time=include_custom_time)
                     to_release = [blob for blob in page if _ours(blob, uid)]
-                    ok, failed_names = _run_patch_batch(to_release, _patch_release_blob, pool)
+                    ok, failed_names = _release_patch_batch(firestore_client, uid, to_release, pool)
                     state["released"] += ok
                     state["failed"] += len(failed_names)
                 if capped:
@@ -791,9 +801,12 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
             args.uid,
             _staging_bucket(),
             _staging_prefixes(args.uid),
+            firestore_client=client,
             state=staging_cleared,
             on_progress=lambda st: _record_release_bucket_summary(record, "staging", st),
         )
+    except legal_holds.LegalHoldActive as exc:
+        raise HoldCommandError("a new hold is active. Cleanup stopped. Do not retry this release") from exc
     except Exception as exc:  # noqa: BLE001 - continue releasing syncing-local; audit committed counts
         bucket_errors.append(f"staging ({type(exc).__name__})")
         record.summary["staging_error"] = type(exc).__name__
@@ -804,11 +817,14 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
             args.uid,
             _syncing_local_bucket(),
             _syncing_local_prefixes(args.uid),
+            firestore_client=client,
             state=syncing_cleared,
             include_custom_time=True,
             blob_allowed=sync_allowed,
             on_progress=lambda st: _record_release_bucket_summary(record, "syncing_local", st),
         )
+    except legal_holds.LegalHoldActive as exc:
+        raise HoldCommandError("a new hold is active. Cleanup stopped. Do not retry this release") from exc
     except Exception as exc:  # noqa: BLE001 - audit committed counts and report failure
         bucket_errors.append(f"syncing-local ({type(exc).__name__})")
         record.summary["syncing_local_error"] = type(exc).__name__
