@@ -1,6 +1,6 @@
 {
   "name": "junk_unowned_loop_and_clip_off_home",
-  "description": "Owner feedback 2026-12-14..20, synthetic. L: six quiet minutes in one unresolved voice, the same two clauses in no fixed order with a kana run between (no run of three, so pre_filter keeps the text). K: a 35-second background clip of 126 words nobody is recognised on. Both leave Home with their transcripts kept (CONVERSATIONS_V3_UNRESOLVED_LOOP_GUARD). T: two voices, about 300 words, the owner not identified either: a missing owner alone never hides a conversation.",
+  "description": "Owner feedback 2026-12-14..20, synthetic. L: six quiet minutes in one unresolved voice, the same two clauses in no fixed order with a short filler phrase between (no run of three, so pre_filter keeps the text). K: a 35-second background clip of 126 words nobody is recognised on. Both leave Home with their transcripts kept (CONVERSATIONS_V3_UNRESOLVED_LOOP_GUARD). T: two voices, about 300 words, the owner not identified either: a missing owner alone never hides a conversation.",
   "origins": [
     {
       "id": "O",
@@ -21,7 +21,7 @@
         {
           "at": 1,
           "end": 383,
-          "text": "Willow saffron beacon thistle juniper quarry. Velvet. Lantern harbor maple pebble orchard canvas meadow copper. フフフフ。 Lantern harbor maple pebble orchard canvas meadow copper. Willow saffron beacon thistle juniper quarry. Lantern harbor maple pebble orchard canvas meadow copper. Lantern harbor maple pebble orchard canvas meadow copper. Cobalt fennel lantern marble. Lantern harbor maple pebble orchard canvas meadow copper. Quarry harbor.",
+          "text": "Willow saffron beacon thistle juniper quarry. Velvet. Lantern harbor maple pebble orchard canvas meadow copper. Hazel tundra. Lantern harbor maple pebble orchard canvas meadow copper. Willow saffron beacon thistle juniper quarry. Lantern harbor maple pebble orchard canvas meadow copper. Lantern harbor maple pebble orchard canvas meadow copper. Cobalt fennel lantern marble. Lantern harbor maple pebble orchard canvas meadow copper. Quarry harbor.",
           "speaker": "SPEAKER_00",
           "is_user": false
         }

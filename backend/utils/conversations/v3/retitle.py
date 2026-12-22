@@ -203,7 +203,8 @@ def mark_repeats(rows, existing):
         return '' if stale_title(title) else normalize(title)
 
     def owed(card):
-        return bool(card.get('v3_process_pending') and card.get('title_locked') and first_notes(card))
+        pending = card.get('v3_process_pending') or card.get('v3_backfill_process_pending')
+        return bool(pending and card.get('title_locked') and first_notes(card))
 
     enabled = _corrections_enabled()
     planned = {row.get('id') for row in rows}
