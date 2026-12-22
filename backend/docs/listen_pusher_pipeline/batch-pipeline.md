@@ -4,11 +4,8 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Batch Parakeet canary
 
-Only an armed decoder sends `X-Omi-Phrase-Vocabulary: 1` at authorization.
-The server still checks `batch_parakeet_phrase_boost` per owner. The temporary
-worker alone gets `BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT` (UTC epoch seconds).
-Malformed, future or four-hour-old values close requests and cached biasing.
-Absence preserves normal switch behavior. See the [Release procedure](../runbooks/phrase-boost-canary.md).
+Optional `BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT` limits vocabulary requests
+and cached bias to 4h from that Unix second. Invalid values disable both.
 
 ## Dev GPU feed replay
 
