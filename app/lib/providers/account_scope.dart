@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:provider/single_child_widget.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/mcp_provider.dart';
 import 'package:omi/providers/messaging_channels_provider.dart';
@@ -41,11 +42,22 @@ mixin AccountScoped on ChangeNotifier {
 
 /// Ends an account's life for every [AccountScopedProvider]; the next read builds a fresh instance.
 class AccountScope extends ChangeNotifier {
+  AccountScope([this._uid = '']);
+
+  String _uid;
   final _live = <AccountScoped>{};
 
   T _adopt<T extends AccountScoped>(T state) {
     _live.add(state);
     return state;
+  }
+
+  /// Leaving an account retires it again: sign-out clears state first and signs out last, so a
+  /// replacement built in between may hold the outgoing account's data.
+  void signedInAs(String? uid) {
+    final leaving = _uid.isNotEmpty && _uid != uid;
+    _uid = uid ?? '';
+    if (leaving) retireAccount();
   }
 
   void retireAccount() {
@@ -72,7 +84,7 @@ class AccountScopedProvider<T extends AccountScoped> extends ChangeNotifierProxy
 
 /// Every account-scoped provider the app mounts.
 List<SingleChildWidget> accountScopedProviders() => [
-      ChangeNotifierProvider(create: (_) => AccountScope()),
+      ChangeNotifierProvider(create: (_) => AccountScope(SharedPreferencesUtil().uid)),
       AccountScopedProvider(TaskIntegrationProvider.new),
       AccountScopedProvider(MessagingChannelsProvider.new),
       AccountScopedProvider(FolderProvider.new),

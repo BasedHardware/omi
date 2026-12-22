@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:provider/provider.dart';
+import 'package:omi/providers/account_scope.dart';
 import 'package:omi/services/billing/play_restore_flow.dart';
 import 'package:omi/backend/http/api/apps.dart' as apps_api;
 import 'package:omi/backend/http/api/notifications.dart';
@@ -144,6 +146,7 @@ class AuthenticationProvider extends BaseProvider {
           'DEBUG AuthProvider: authStateChanges fired - user=${user?.uid}, isAnonymous=${user?.isAnonymous}',
         );
         this.user = user;
+        globalNavigatorKey.currentContext?.read<AccountScope?>()?.signedInAs(user?.uid);
         if (user == null) {
           _deletionStatus = null;
           _deletionStatusUid = null;

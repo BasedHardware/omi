@@ -132,4 +132,36 @@ void main() {
     expect(builds, settled);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('a replacement built while A is still signing out does not reach the next account', (tester) async {
+    late BuildContext context;
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AccountScope('account-a')),
+        AccountScopedProvider(() => FolderProvider(foldersFetcher: () async => [_folder('account-a')])),
+      ],
+      child: Builder(builder: (c) {
+        context = c;
+        context.watch<FolderProvider>();
+        return const SizedBox();
+      }),
+    ));
+    // Sign-out clears, then waits for the recording to seal while A's token is still valid.
+    context.read<AccountScope>().retireAccount();
+    await tester.pump();
+    final during = context.read<FolderProvider>();
+    await during.loadFolders();
+    expect(during.folders, isNotEmpty);
+
+    context.read<AccountScope>().signedInAs(null);
+    await tester.pump();
+    final after = context.read<FolderProvider>();
+    expect(after, isNot(same(during)));
+    expect(after.folders, isEmpty);
+
+    context.read<AccountScope>().signedInAs('account-b');
+    await tester.pump();
+    expect(context.read<FolderProvider>(), same(after), reason: 'signing in retires nothing');
+    await tester.pumpWidget(const SizedBox());
+  });
 }
