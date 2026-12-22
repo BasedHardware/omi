@@ -602,7 +602,8 @@ def test_boosted_rate_limits_match_python():
             name = manifest.get((r["method"], r["pattern"]), {}).get("rate_limit", {}).get("policy_name")
             if r["unit"] == "mcp-hosted":
                 # backend-integration runs at 1x even while backend runs at 100x.
-                assert name in (None, "mcp:read", "mcp:sse")
+                expected = {("GET", "/v1/mcp/chat/wait"): "mcp:read", ("POST", "/v1/mcp"): "mcp:sse"}
+                assert name == expected.get((r["method"], r["pattern"]), None if r["pattern"].endswith("/sse") else "none")
                 assert "boostedRateLimit" not in r
                 continue
             if r["unit"] == "developer-cards":

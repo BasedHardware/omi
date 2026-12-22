@@ -736,7 +736,11 @@ Both MCP waves require explicit `off` for account cutover and directory routing,
 as does held-manifest. The integration revisions leave all three rate overrides
 unset. Keep `mcp:read` at 300/hour and `mcp:sse` at 2000/hour across the split.
 The main backend's 100x boost does not apply to these integration counters.
-Require a binary with this limit change before either MCP wave.
+Require a binary with this limit change before either MCP wave. Return both waves
+to zero before restoring an older binary. The allowlist alone cannot prove its limits.
+Hosted sizing uses a lower bound of 69,077 requests because the source aggregate
+does not distinguish explicit waits. Even all 13,740 waits would add fewer than
+one expected half-window sample at 10% after success sampling.
 
 The separate `mcp-read-post` wave matches POST on exactly `/v1/mcp` and
 `/v1/mcp/sse` at weight zero. Clients need no routing headers. The bounded
