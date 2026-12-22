@@ -196,6 +196,12 @@ jobs:
       - name: Install runtime environment validator dependency
         run: uv pip install --system pyyaml==6.0.1
 
+      - name: Install plugin Python dependencies for manifest checks
+        # Plugin tests load the vendored plugin_transport_wire.py, which imports
+        # PyJWT and cryptography at module load. Pin to plugins/requirements.txt
+        # so the manifest's bare python3 rows match the plugin deployments.
+        run: uv pip install --system PyJWT==2.15.1 cryptography==50.0.2
+
       - name: Set up Java for manifest-selected Firestore checks
         uses: actions/setup-java@v5
         with:
@@ -312,6 +318,12 @@ jobs:
 
       - name: Install runtime environment validator dependency
         run: uv pip install --system pyyaml==6.0.1
+
+      - name: Install plugin Python dependencies for manifest checks
+        # Plugin tests load the vendored plugin_transport_wire.py, which imports
+        # PyJWT and cryptography at module load. Pin to plugins/requirements.txt
+        # so the manifest's bare python3 rows match the plugin deployments.
+        run: uv pip install --system PyJWT==2.15.1 cryptography==50.0.2
 
       - name: Set up Java for manifest-selected Firestore checks
         uses: actions/setup-java@v5
