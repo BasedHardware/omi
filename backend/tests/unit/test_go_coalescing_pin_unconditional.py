@@ -16,4 +16,4 @@ def test_hold_behind_go_pin(monkeypatch, route, engine):
     s = store()
     s.rows['owners', 'owner-hash'] = {**PINNED, 'batch_engine': engine}
     result = rows.enqueue(s, member(X), 'key', 10)
-    assert result == 'wait' and not s.rows.get(('content', f'owner/{X}'))
+    assert result is None and not s.rows.get(('content', f'owner/{X}'))

@@ -601,6 +601,9 @@ def _claim(
         owner = tx.get('owners', privacy_owner_key(uid))
         pin = read_pin(owner)
         if enroll:
+            quota = tx.get('coalesce_quota', 'global')
+            if (quota or {}).get('owners', {}).get(privacy_owner_key(uid)):
+                return 'stale'  # A held Python group must drain first; as begin_go_handoff refuses.
             if (
                 pin.engine != 'python'
                 or pin.epoch + 1 != marker['engine_epoch']

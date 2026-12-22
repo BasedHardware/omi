@@ -8,6 +8,7 @@ changes a percent, a pin or any custody.
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,13 @@ from google.cloud import firestore
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config.rollout_cohorts import COLLECTION
 from database.firestore_target import resolve_database_id
-from database.rollout_cohorts import GO_BATCH_INCIDENT, GO_BATCH_INTAKE_DOCUMENT, go_batch_intake_open
+from database.rollout_cohorts import (
+    GO_BATCH_INCIDENT,
+    GO_BATCH_INTAKE_DOCUMENT,
+    RAMP_DOC_ID,
+    go_batch_intake_open,
+    normalize_ramp_document,
+)
 
 PROJECT = 'based-hardware'
 # Every service that serves uploads. An older revision on any of them parks enrolled owners at percent 0.
@@ -31,25 +38,34 @@ GKE_SERVICES = ('apid', 'backend-listen')
 UPLOAD_SERVICES = tuple(sorted(CLOUD_RUN_SERVICES + GKE_SERVICES))
 # Reviewed entry that opens intake. It is separate from the percent-increase entry (`... go-batch-bucket-percent
 # revision=...`) and from the HOLD line. The last non-empty line of incident-29267.txt must match it exactly.
+# One opening only: it names the ramp revision and the UTC date it is good for, and the script records its hash in the
+# document, so the same line cannot reopen intake after a pause.
 OPEN_ENTRY_RE = re.compile(
-    r'#29267 prod go-batch-intake OPEN actor=(?P<actor>[A-Za-z0-9][A-Za-z0-9_.:@|-]{0,63}) reason=(?P<reason>[^\n]{5,120})'
+    r'#29267 prod go-batch-intake OPEN actor=(?P<actor>[A-Za-z0-9][A-Za-z0-9_.:@|-]{0,63})'
+    r' ramp-revision=(?P<revision>[1-9][0-9]{0,9}) date=(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})'
+    r' reason=(?P<reason>[^\n]{5,120})'
 )
 _SHA_RE = re.compile(r'[0-9a-f]{12,40}')
 _ACTOR_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:@|-]{0,63}')
 _REASON_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 _.:,#/@|()-]{4,119}')
 
 
-def incident_allows_open(actor: str) -> bool:
-    """Fail closed: only an explicit reviewed OPEN entry by this actor as the last non-empty line releases it."""
+def incident_allows_open(actor: str, revision: int, today: str) -> str | None:
+    """Fail closed: the reviewed OPEN entry by this actor, for this ramp revision and UTC date, as the last
+    non-empty line. Returns that line, or None."""
     try:
         text = GO_BATCH_INCIDENT.read_text(encoding='utf-8')
     except (OSError, UnicodeError):
-        return False
+        return None
     lines = [line for line in text.split('\n') if line.strip()]
     if not text.endswith('\n') or not lines or any(not line.startswith('#') for line in lines[:-1]):
-        return False
+        return None
     entry = OPEN_ENTRY_RE.fullmatch(lines[-1])
-    return entry is not None and entry.group('actor') == actor
+    if entry is None or entry.group('actor') != actor:
+        return None
+    if int(entry.group('revision')) != revision or entry.group('date') != today:
+        return None
+    return lines[-1]
 
 
 def contains_change(sha: str, repo: Path | None = None) -> bool:
@@ -90,6 +106,7 @@ def main(
     allows=incident_allows_open,
     verify=serving_has,
     includes=contains_change,
+    ramp_revision=None,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state', choices=('open', 'paused'), required=True)
@@ -111,13 +128,6 @@ def main(
             confirmed = {}
         if sorted(confirmed) != sorted(UPLOAD_SERVICES) or not all(_SHA_RE.fullmatch(v) for v in confirmed.values()):
             print('Opening needs --confirmed-revisions SERVICE=SHA for every upload service.', file=sys.stderr)
-            return 2
-        if not allows(args.actor):
-            print(
-                'Refused: backend/config/incident-29267.txt does not end in a reviewed '
-                '"#29267 prod go-batch-intake OPEN actor=<actor> reason=<reason>" entry for this actor.',
-                file=sys.stderr,
-            )
             return 2
         old = [name for name, sha in sorted(confirmed.items()) if not includes(sha)]
         if old:
@@ -156,6 +166,30 @@ def main(
         snapshot = ref.get(timeout=5.0, retry=None)
         before = (snapshot.to_dict() or {}) if snapshot.exists else None
         print('before:', _show(before), '| currently', 'OPEN' if go_batch_intake_open(before) else 'PAUSED')
+        if args.state == 'open':
+            read_revision = ramp_revision or (
+                lambda c: normalize_ramp_document(c.collection(COLLECTION).document(RAMP_DOC_ID).get().to_dict())[
+                    'revision'
+                ]
+            )
+            revision = read_revision(client)
+            entry = allows(args.actor, revision, stamp[:10])
+            if not entry:
+                print(
+                    'Refused: backend/config/incident-29267.txt does not end in a reviewed "#29267 prod go-batch-intake '
+                    f'OPEN actor={args.actor} ramp-revision={revision} date={stamp[:10]} reason=<reason>" entry '
+                    '(this actor, the live ramp revision, today UTC).',
+                    file=sys.stderr,
+                )
+                return 2
+            entry_id = hashlib.sha256(str(entry).encode()).hexdigest()
+            if (before or {}).get('opened_by') == entry_id:
+                print(
+                    'Refused: this OPEN entry already opened intake once. Replace the line with a new review.',
+                    file=sys.stderr,
+                )
+                return 2
+            after['opened_by'], after['ramp_revision'] = entry_id, revision
         print('after :', _show(after))
         if not args.apply:
             print('Dry run: nothing written. Re-run with --apply.')

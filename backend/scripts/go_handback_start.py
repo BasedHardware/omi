@@ -23,6 +23,7 @@ from scripts.go_handback_continue import (
     production_store,
     read_control,
     require,
+    require_not_admitting,
     valid_cursor,
 )
 from utils.batch_pipeline.go_session import is_handle
@@ -69,6 +70,7 @@ def run(store, request, *, apply=False, terminal_screen=None):
     ref = fence.owner_reference(store, uid)
     control = read_control(store, revision)
     require(control['locked_by'] == 'lead')
+    require_not_admitting(store, uid, control)
     initial = fence.EnginePin('to_go', epoch)
     parked = fence.EnginePin('to_python', epoch)
     final = fence.EnginePin('python', epoch + 1)

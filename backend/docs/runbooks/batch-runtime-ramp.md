@@ -157,6 +157,21 @@ merge; deploy the Python services with `backend-sync` last, then `apid`; prove a
 upload services below; open. Target 30 minutes from merge to open, hard limit 6 hours.
 
 Conditions that must hold before opening, besides the proofs below:
+- The Go sync-target parity change (agent a102e78926da5ffa8, branch `lane/go-sync-target-parity`) must be
+  live before this deploys. Without it `go_record_target` refuses uploads from owners already on Go, and
+  because serving no longer starts a handback, percent 0 no longer gives them a way out. It makes Go accept
+  `batch_sync_v1` conversations (any lane, language, partial, failed or `server_batch_only`). Still refused,
+  by a counted cause (`omi_batch_pipeline_go_target_refusals_total{cause}`, log `event=go_target_refused`):
+  gone, discarded, privacy, custom_stt, custody, source, device, session, lock, desktop, end_checkpoint,
+  clock, outside_time, untrusted_clock, changed, unnamed_record, ineligible, byok, route_closed, other_owner.
+  Watch `caller_owner` answers (about 20,000 in the 8 hours to 14:00Z) as well as `go_record_target`.
+- Python upload coalescing stays off (`BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED` false or unset, and
+  `BATCH_PIPELINE_PYTHON_INTAKE_REFUSE=true`; read at ro-prod 2026-12-22 about 21:50Z on `backend`,
+  `backend-sync` and `backend-integration`) until a held group is checked by every first-move writer:
+  `enqueue` declines for a non-Python pin, and `_claim` (Python) and `Enroll` (apid) refuse a first move
+  while the owner's quota count is nonzero.
+- Operator handbacks (`go_handback_start.py`, `go_handback_continue.py`) refuse unless Go intake is paused or
+  the owner is outside the percent bucket.
 - Go saves playable audio for the uploads it transcribes. It never has: this is a new
   condition, and the fix is owned by agent a33e718bc05352265. Do not open before it is live.
 - Before apid takes the sync-upload wave, it must accept `batch_sync_v1` targets for owners already on
@@ -247,8 +262,14 @@ The opening entry is a line of its own, separate from the percent-increase entry
 (trailing text, a missing final newline, a different actor or an unreadable file all refuse):
 
 ```text
-#29267 prod go-batch-intake OPEN actor=<actor> reason=<ticket and why>
+#29267 prod go-batch-intake OPEN actor=<actor> ramp-revision=<live revision of rollout_cohorts/_ramp> date=<UTC YYYY-MM-DD> reason=<ticket and why>
 ```
+
+The line is good for one opening: the script refuses it unless the revision equals the live ramp revision and
+the date is today (UTC), and it records the line's hash in the document, so the same line cannot reopen intake after
+a pause. Write a new reviewed line for every opening. Replace the last line of the file; never add below it. The line
+starts `#29267`, not `# `, so if it stays above a later percent-increase entry the increase is refused (the
+percent guard requires every earlier line to start with `# `). Remove it when you write that entry.
 
 Before opening, re-read the `backend-sync-backfill` request count (Cloud Monitoring
 `run.googleapis.com/request_count`, `ro-prod`): it must still be 0, because the deploy

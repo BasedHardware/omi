@@ -52,7 +52,8 @@ def run(ref, *extra):
         ['--state', 'open', *ARGS, '--confirmed-revisions', CONFIRMED, *extra],
         client_factory=factory(ref),
         now=NOW,
-        allows=lambda actor: True,
+        allows=lambda *a: 'entry',
+        ramp_revision=lambda c: 9,
         includes=lambda sha: True,
         verify=lambda sha, name: True,
     )
@@ -107,7 +108,8 @@ def test_opening_needs_a_revision_for_every_upload_service(capsys):
                 ['--state', 'open', *ARGS, '--apply', *flags],
                 client_factory=factory(ref),
                 now=NOW,
-                allows=lambda actor: True,
+                allows=lambda *a: 'entry',
+                ramp_revision=lambda c: 9,
                 includes=lambda sha: True,
                 verify=lambda s, n: True,
             )
@@ -134,7 +136,8 @@ def test_opening_is_refused_while_the_incident_holds_the_ramp_or_a_service_serve
             common,
             client_factory=factory(ref),
             now=NOW,
-            allows=lambda actor: False,
+            allows=lambda *a: None,
+            ramp_revision=lambda c: 9,
             includes=lambda sha: True,
             verify=lambda s, n: True,
         )
@@ -146,7 +149,8 @@ def test_opening_is_refused_while_the_incident_holds_the_ramp_or_a_service_serve
             common,
             client_factory=factory(ref),
             now=NOW,
-            allows=lambda actor: True,
+            allows=lambda *a: 'entry',
+            ramp_revision=lambda c: 9,
             includes=lambda sha: True,
             verify=lambda s, n: n != 'apid',
         )
@@ -156,8 +160,11 @@ def test_opening_is_refused_while_the_incident_holds_the_ramp_or_a_service_serve
     assert ref.writes == []
 
 
-def entry(actor='ops.alice'):
-    return f'#29267 prod go-batch-intake OPEN actor={actor} reason=SCA-10339 resume enrolled owners\n'
+def entry(actor='ops.alice', revision=9, date='2026-12-22'):
+    return (
+        f'#29267 prod go-batch-intake OPEN actor={actor} ramp-revision={revision} date={date} '
+        'reason=SCA-10339 resume enrolled owners\n'
+    )
 
 
 def test_the_incident_check_fails_closed(tmp_path, monkeypatch):
@@ -171,17 +178,59 @@ def test_the_incident_check_fails_closed(tmp_path, monkeypatch):
         'trailing text after hold': '# note\n#29267 prod go-batch-bucket-percent HOLD released\n',
         'percent increase entry': '# note\n' + increase,
         'other actor': '# note\n' + entry('someone.else'),
+        'old ramp revision': '# note\n' + entry(revision=8),
+        'old date': '# note\n' + entry(date='2026-12-21'),
         'no final newline': '# note\n' + entry().rstrip('\n'),
         'non-note line before': 'stray\n' + entry(),
         'empty': '',
     }
     for name, text in cases.items():
         path.write_text(text)
-        assert script.incident_allows_open('ops.alice') is False, name
+        assert script.incident_allows_open('ops.alice', 9, '2026-12-22') is None, name
     path.write_text('# note\n' + hold + entry() + '\n')  # a reviewed entry, blank line after it
-    assert script.incident_allows_open('ops.alice') is True
+    assert script.incident_allows_open('ops.alice', 9, '2026-12-22') == entry().strip()
     monkeypatch.setattr(script, 'GO_BATCH_INCIDENT', tmp_path / 'missing.txt')
-    assert script.incident_allows_open('ops.alice') is False
+    assert script.incident_allows_open('ops.alice', 9, '2026-12-22') is None
+
+
+def test_one_entry_opens_intake_once(tmp_path, monkeypatch, capsys):
+    """After a pause the same line cannot reopen: the document remembers the entry that opened it."""
+    path = tmp_path / 'incident.txt'
+    path.write_text('# note\n' + entry())
+    monkeypatch.setattr(script, 'GO_BATCH_INCIDENT', path)
+    ref = Ref(None)
+
+    def open_it():
+        return script.main(
+            ['--state', 'open', *ARGS, '--confirmed-revisions', CONFIRMED, '--apply'],
+            client_factory=factory(ref),
+            now=NOW,
+            ramp_revision=lambda c: 9,
+            includes=lambda sha: True,
+            verify=lambda s, n: True,
+        )
+
+    assert open_it() == 0 and ref.data['open'] is True and ref.data['ramp_revision'] == 9
+    assert script.main(['--state', 'paused', *ARGS, '--apply'], client_factory=factory(ref), now=NOW) == 0
+    assert ref.data['open'] is False
+    ref.data = {**ref.data, 'opened_by': ref.writes[0][1]['opened_by']}  # a real update keeps unnamed fields
+    assert open_it() == 2 and 'already opened' in capsys.readouterr().err
+
+
+def test_the_percent_guard_accepts_the_increase_entry_that_replaces_the_open_line(tmp_path, monkeypatch):
+    """The OPEN line starts '#29267', not '# ', so it must be replaced, never left above the increase entry."""
+    from database import rollout_cohorts as store
+
+    path = tmp_path / 'incident.txt'
+    monkeypatch.setattr(store, 'GO_BATCH_INCIDENT', path)
+    before = {'percents': {store.GO_BATCH_BUCKET_PERCENT: 0.0}}
+    after = {'percents': {store.GO_BATCH_BUCKET_PERCENT: 1.0}}
+    increase = '#29267 prod go-batch-bucket-percent revision=9 percent=1.0 actor=ops.alice reason=SCA-10339 ramp\n'
+    path.write_text('# note\n' + increase)  # the OPEN line was replaced
+    store.require_go_batch_entry('prod', before, after, 9, 'ops.alice', 'SCA-10339 ramp')
+    path.write_text('# note\n' + entry() + increase)  # the OPEN line was left behind
+    with pytest.raises(store.RampDocumentError):
+        store.require_go_batch_entry('prod', before, after, 9, 'ops.alice', 'SCA-10339 ramp')
 
 
 def test_an_older_commit_is_refused_even_if_it_serves_everywhere(tmp_path, capsys):
@@ -213,7 +262,8 @@ def test_an_older_commit_is_refused_even_if_it_serves_everywhere(tmp_path, capsy
         ['--state', 'open', *ARGS, '--confirmed-revisions', everywhere, '--apply'],
         client_factory=factory(ref),
         now=NOW,
-        allows=lambda actor: True,
+        allows=lambda *a: 'entry',
+        ramp_revision=lambda c: 9,
         verify=lambda sha, name: True,  # serving_has says every service serves it
         includes=lambda sha: script.contains_change(sha, tmp_path),
     )

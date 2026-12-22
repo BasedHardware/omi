@@ -366,3 +366,16 @@ func TestExternalOwnerRoundTripAdmitsOneEngineAtEveryStep(t *testing.T) {
 		t.Fatalf("stale epoch handback: %v", err)
 	}
 }
+
+func TestExternalFirstMoveWaitsForAHeldPythonGroup(t *testing.T) {
+	f := newExternalFixture(t)
+	hash := strings.TrimPrefix(f.owner, "batch_pipeline_prod_owners/")
+	f.put(t, "batch_pipeline_prod_coalesce_quota/global", externalRow{"owners": map[string]any{hash: int64(1)}})
+	if _, err := f.Enroll(t.Context(), externalUID, f.upload); !errors.Is(err, queue.ErrState) {
+		t.Fatalf("first move past a held group: %v", err)
+	}
+	f.put(t, "batch_pipeline_prod_coalesce_quota/global", externalRow{"owners": map[string]any{hash: int64(0)}})
+	if epoch, err := f.Enroll(t.Context(), externalUID, f.upload); err != nil || epoch != 1 {
+		t.Fatalf("first move after the group drained: %d %v", epoch, err)
+	}
+}

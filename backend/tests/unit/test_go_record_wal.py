@@ -336,7 +336,7 @@ async def test_live_alias_needs_exact_completed_native_seal(monkeypatch, enabled
 def test_group_cannot_claim_after_pin(enabled):
     store = group_store()
     store.rows['owners', 'owner-hash'] = OWNER
-    assert groups.enqueue(store, member('one'), 'key', 10) == 'wait'
+    assert groups.enqueue(store, member('one'), 'key', 10) is None
     assert ('content', 'owner/one') not in store.rows
 
 

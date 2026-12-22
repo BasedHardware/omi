@@ -42,7 +42,9 @@ def enqueue(store, member, key, now):
         if read_pin(tx.get('owners', owner)).engine != 'python':
             # Whatever any route flag says: never mint a held receipt behind a Go epoch. A second ledger row
             # for an upload Go already holds makes handback refuse it on every retry (Dec 17 custody conflict).
-            return 'wait'
+            # Decline, never wait: ordinary admission reaches the owner fence, which answers paused for a
+            # Go owner and finishes a to_python handback. A wait here would strand a to_python owner.
+            return None
         join = bool(group and group['state'] == 'holding' and group['release_by'] > now)
         if group and not join and group['state'] != 'done':
             return 'wait'  # Do not overtake a sealed/draining predecessor.

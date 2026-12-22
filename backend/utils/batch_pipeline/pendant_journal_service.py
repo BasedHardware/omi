@@ -49,10 +49,12 @@ def python_owner_pin(client, tx, uid) -> bool:
 
     One owner-document point read inside the caller's transaction (the batch pipeline owner row).
     """
-    from database.batch_engine_pin import InvalidEnginePin, read_pin
+    from types import SimpleNamespace
+
+    from database.batch_engine_pin import InvalidEnginePin, owner_reference, read_pin
     from utils.sync.stage import current_stage
 
-    ref = client.collection(f'batch_pipeline_{current_stage()}_owners').document(privacy_owner_key(uid))
+    ref = owner_reference(SimpleNamespace(client=client, namespace=f'batch_pipeline_{current_stage()}'), uid)
     try:
         return read_pin(ref.get(transaction=tx).to_dict() or {}).engine == 'python'
     except InvalidEnginePin:

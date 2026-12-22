@@ -235,7 +235,29 @@ func externalFirstMove(tx *docstore.Tx, uid string, replay bool) error {
 	if replay {
 		return nil
 	}
+	// An upload Python already answered 202 and is holding must drain on Python first: moving the
+	// owner now would strand it behind a Go pin (as begin_go_handoff refuses in Python).
+	_, quota, err := externalRead(tx, "batch_pipeline_prod_coalesce_quota", "global")
+	if err != nil {
+		return err
+	}
+	owners, _ := quota["owners"].(map[string]any)
+	if held(owners[fmt.Sprintf("%x", sha256.Sum256([]byte(uid)))]) {
+		return queue.ErrState
+	}
 	return externalRamp(tx, uid, false)
+}
+
+func held(count any) bool {
+	switch n := count.(type) {
+	case int64:
+		return n != 0
+	case int:
+		return n != 0
+	case float64:
+		return n != 0
+	}
+	return false
 }
 
 func claimExternal(tx *docstore.Tx, ref docstore.Ref, owner externalRow) (int64, error) {

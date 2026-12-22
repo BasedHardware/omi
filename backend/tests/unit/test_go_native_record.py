@@ -1674,7 +1674,7 @@ def test_unready_record_handler_never_enrolls(live_only, monkeypatch, reply):
 
 
 @pytest.mark.parametrize(
-    'race', ['rollback', 'epoch', 'ledger', 'legacy', 'writer', 'byok', 'deletion', 'byok_receipt']
+    'race', ['rollback', 'epoch', 'ledger', 'legacy', 'writer', 'byok', 'deletion', 'byok_receipt', 'held_group']
 )
 def test_live_enrollment_claim_races_do_not_transfer_custody(live_only, monkeypatch, race):
     from database import batch_engine_pin
@@ -1690,6 +1690,8 @@ def test_live_enrollment_claim_races_do_not_transfer_custody(live_only, monkeypa
             store.rows[PIN].update(batch_engine='python', batch_engine_epoch=2)
         elif race == 'ledger':
             store.rows[FENCE] = {'job_id': 'python'}
+        elif race == 'held_group':
+            store.rows['coalesce_quota', 'global'] = {'owners': {PIN[1]: 1}}
         elif race == 'legacy':
             monkeypatch.setattr(batch_engine_pin, 'legacy_sync_mode', lambda uid: 'on')
         elif race == 'writer':

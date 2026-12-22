@@ -322,3 +322,12 @@ def test_partial_frame_timeout(monkeypatch):
         monkeypatch.setattr(tool, 'monotonic', lambda: next(times))
         with pytest.raises(ValueError):
             tool.frame(receiver.fileno())
+
+
+@pytest.mark.parametrize('percent,allowed', [(100, False), (0, True)])
+def test_handback_refused_while_intake_is_open_and_the_owner_is_in_the_percent(start, capsys, percent, allowed):
+    """A retry could be admitted to Go while the epoch seals: open intake plus an in-bucket owner refuses."""
+    start.rows[RAMP]['envs']['prod']['percents'] = {'go-batch-bucket-percent': percent}
+    start.rows[('rollout_cohorts', 'go-batch-intake')] = {'schema_version': 1, 'environment': 'prod', 'open': True}
+    invoke(capsys, request(), expected='eligible' if allowed else 'stopped')
+    start.seal.assert_not_called()
