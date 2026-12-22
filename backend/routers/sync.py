@@ -46,6 +46,8 @@ from config.reliability_experiments import enabled as experiment, warm as warm_e
 from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_store import FirestoreStore
+from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
@@ -1837,6 +1839,21 @@ async def sync_local_files_v2(
         _cleanup_files(paths)
 
 
+@router.post('/v2/sync-local-files/privacy-check')
+def check_sync_resume(body: ResumeCheck, uid: str = Depends(auth.get_current_user_uid)) -> dict[str, bool]:
+    if not admit_sync_job_poll(uid):
+        raise HTTPException(status_code=429, detail='Sync job polling too frequent; retry later')
+    try:
+        store = FirestoreStore(f'batch_pipeline_{sync_stage.current_stage()}')
+        return {'allowed': store.run_read_only(lambda view: may_resume(view, uid, body))}
+    except BatchPrivacyBlocked:
+        return {'allowed': False}
+    except Exception:
+        raise HTTPException(
+            status_code=503, detail='Sync privacy check unavailable', headers={'Retry-After': '60'}
+        ) from None
+
+
 @router.post('/v2/sync-local-files/{job_id}/release-hold', response_model=SyncUploadHoldReleaseResponse)
 def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Precise owner-authenticated user-open hint; no priority promotion.
@@ -1850,7 +1867,6 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
     if not job_id.startswith('bp_') or len(job_id) > 128 or '/' in job_id:
         raise HTTPException(status_code=404, detail='Sync job not found')
     from database.batch_pipeline_coalescing import release_for_open
-    from database.batch_pipeline_store import FirestoreStore
     from utils.sync.stage import current_stage
 
     try:
