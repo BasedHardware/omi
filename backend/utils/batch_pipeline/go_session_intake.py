@@ -326,7 +326,7 @@ async def resume_external_handback(uid, store, pin) -> EnginePin:
     raise GoReceiptPagePending('Go Batch receipt scan incomplete')
 
 
-def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, free_grant=None):
+def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, allowance_claim=None):
     """Recheck the cohort when the queued task runs, then send within the admission deadline (SCA-9064)."""
     # Taken before the check: a stall between the two can only shorten the deadline.
     admit_by = time.time() + go_session.ADMISSION_DEADLINE_SECONDS
@@ -341,7 +341,7 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, free_g
     if external:
         batch_rollout.go_external_submit_attempted.inc()
     try:
-        return upload.submit(total_files, lane, send_by=admit_by, byok=byok, grant=free_grant, **journal)
+        return upload.submit(total_files, lane, send_by=admit_by, byok=byok, grant=allowance_claim, **journal)
     except go_session.AdmissionNotSent:
         batch_rollout.go_intake_deadline.inc()
         if external:
@@ -352,22 +352,23 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, free_g
         raise BatchPrivacyBlocked('recording_privacy_changed') from None
 
 
-def free_monthly_grant(allowance, period):
-    """``(seconds, 'YYYY-MM')`` a free owner's sync audio may spend in Go this month, or None.
+def allowance_claim(allowance, period):
+    """``('funded'|seconds, 'YYYY-MM')``: the edge's allowance decision Go admission obeys, or None.
 
-    Only the sync edge's own resolution is trusted: managed under the plan's monthly
-    allowance (never support credit, grace, BYOK or a reviewer), so what Python lets
-    an owner transcribe is what Go may. The caller passes None when monthly admission
-    is retired for the owner.
+    ``funded`` is managed with no limit (paid unlimited, promo, reviewer, grace); seconds
+    is managed with that much left this month (free, Plus, support credit). Not managed,
+    BYOK and an unresolved answer sign nothing, so Go reads the plan itself as before.
+    ``period`` was taken before the allowance was read; Go refuses a claim for any other month.
     """
-    if allowance is None or not kill_switch('BATCH_FREE_MONTHLY_GRANT_ENABLED', log=False):
+    if allowance is None or not allowance.managed or allowance.reason == 'byok':
+        return None
+    if not kill_switch('BATCH_FREE_MONTHLY_GRANT_ENABLED', log=False):
         return None
     remaining = allowance.remaining_seconds
-    if not allowance.managed or allowance.reason != 'plan_within_allowance':
-        return None
+    if remaining is None:
+        return 'funded', period
     if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
         return None
-    # `period` was taken before the allowance was read; Go refuses a grant for any other month.
     return remaining, period
 
 
@@ -401,7 +402,7 @@ async def admit_session_upload(
     backfill=None,
     wal_target=None,
     byok=False,
-    free_grant=None,
+    allowance_claim=None,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
@@ -529,7 +530,7 @@ async def admit_session_upload(
             return sync_unavailable_response('go_content_missing')
         try:
             receipt = await run_blocking(
-                sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal, byok, free_grant
+                sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal, byok, allowance_claim
             )
         except BatchPrivacyBlocked:
             raise

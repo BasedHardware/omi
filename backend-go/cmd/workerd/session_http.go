@@ -58,31 +58,38 @@ type sessionOwnerProof struct {
 	// expires is the proof's own expiry. An admission must be accepted by then
 	// (SCA-9064): the caller anchors it to its send-time cohort check.
 	expires time.Time
-	// grant is the edge's signed bound on this owner's free monthly seconds. It
+	// allowance is the edge's signed allowance decision for this upload. It
 	// rides a header of its own, so an older workerd ignores it and an older
-	// edge sends none; either way the owner's audio is held, as before.
-	grant *session.FreeGrant
+	// edge sends none; either way the plan is read here, as before.
+	allowance *session.AllowanceClaim
 }
 
-const sessionGrantHeader = "X-Omi-Free-Grant"
+const sessionAllowanceHeader = "X-Omi-Allowance"
 
-// freeGrant reads "<seconds>:<period>.<signature>", signed over the request
-// and the owner proof's subject, so it cannot be moved to another owner, route
-// or proof window. Anything else is no grant.
-func (s sessionHTTP) freeGrant(r *http.Request, subject string) *session.FreeGrant {
-	claim, signature, ok := strings.Cut(r.Header.Get(sessionGrantHeader), ".")
-	seconds, period, found := strings.Cut(claim, ":")
+// allowanceClaim reads "<seconds|funded>:<period>.<signature>", signed over the
+// request and the owner proof's subject, so it cannot be moved to another owner,
+// route or proof window. Anything else is no claim.
+func (s sessionHTTP) allowanceClaim(r *http.Request, subject string) *session.AllowanceClaim {
+	claim, signature, ok := strings.Cut(r.Header.Get(sessionAllowanceHeader), ".")
+	amount, period, found := strings.Cut(claim, ":")
 	mac, decoded := base64.RawURLEncoding.DecodeString(signature)
-	n, parsed := strconv.ParseInt(seconds, 10, 64)
-	if !ok || !found || decoded != nil || parsed != nil || len(claim) > 32 || n <= 0 || len(period) != 7 {
+	if !ok || !found || decoded != nil || len(claim) > 32 || len(period) != 7 {
 		return nil
 	}
+	out := &session.AllowanceClaim{Period: period}
+	if amount == "funded" {
+		out.Funded = true
+	} else if n, err := strconv.ParseInt(amount, 10, 64); err != nil || n <= 0 {
+		return nil
+	} else {
+		out.Seconds = n
+	}
 	expected := hmac.New(sha256.New, s.secret)
-	expected.Write([]byte("grant\n" + r.Method + "\n" + r.URL.Path + "\n" + subject + "\n" + claim))
+	expected.Write([]byte("allowance\n" + r.Method + "\n" + r.URL.Path + "\n" + subject + "\n" + claim))
 	if !hmac.Equal(mac, expected.Sum(nil)) {
 		return nil
 	}
-	return &session.FreeGrant{Seconds: n, Period: period}
+	return out
 }
 
 func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
@@ -120,7 +127,7 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 		proved.funding = session.BYOKFunded
 	}
 	if admission && funding == "platform" {
-		proved.grant = s.freeGrant(r, encoded)
+		proved.allowance = s.allowanceClaim(r, encoded)
 	}
 	return proved
 }
@@ -211,7 +218,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return
 	}
 	details.AcceptBy = proof.expires
-	details.FreeGrant = proof.grant
+	details.Allowance = proof.allowance
 	input, spans, reason, detail := s.admissionChunks(uid, details.Kind, wire.Chunks, proof.funding)
 	if reason != "" {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, reason, detail)

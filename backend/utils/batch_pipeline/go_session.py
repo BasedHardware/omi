@@ -129,9 +129,9 @@ class Upload:
         ``byok`` signs BYOK funding into every request's owner proof; workerd
         stamps it on each chunk (#27933). No key is sent.
 
-        ``grant`` is ``(seconds, 'YYYY-MM')``: the free monthly seconds the edge's
-        one allowance resolution found left. Workerd reserves against it for an
-        owner without a paid plan; it is signed and ignored by an older workerd.
+        ``grant`` is ``('funded' | seconds, 'YYYY-MM')``: the edge's one allowance
+        decision. Workerd admits what it allows instead of reading the plan again; it
+        is signed in its own header and ignored by an older workerd.
         """
         keys = self.keys()
         handle = self.handle()
@@ -284,9 +284,11 @@ def _call(
     grant_header = {}
     if grant is not None and byok is False:
         # Its own header, signed over the proof's subject: an older workerd never reads it.
-        claim = f'{int(grant[0])}:{grant[1]}'
-        signature = _b64(hmac.digest(secret, f'grant\n{method}\n{path}\n{subject}\n{claim}'.encode(), hashlib.sha256))
-        grant_header = {'X-Omi-Free-Grant': f'{claim}.{signature}'}
+        claim = f'{grant[0]}:{grant[1]}'
+        signature = _b64(
+            hmac.digest(secret, f'allowance\n{method}\n{path}\n{subject}\n{claim}'.encode(), hashlib.sha256)
+        )
+        grant_header = {'X-Omi-Allowance': f'{claim}.{signature}'}
     status = 0
     reason = 'identity'
     detail = None

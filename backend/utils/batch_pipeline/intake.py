@@ -889,7 +889,7 @@ async def accept_upload(
     client_device_id: str | None,
     client_platform: str | None,
     byok_enabled: bool = False,
-    free_grant: tuple[int, str] | None = None,
+    allowance_claim: tuple[int, str] | None = None,
     intake_context: dict | None = None,
     routing_pin: EnginePin | None = None,
     record_router=None,
@@ -1133,7 +1133,7 @@ async def accept_upload(
                 content_id=content_id,
                 **({'backfill': backfill} if routed else {}),
                 byok=byok_enabled,
-                free_grant=free_grant,
+                allowance_claim=allowance_claim,
             )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark

@@ -1,4 +1,4 @@
-"""SCA-7612: a free owner's Go-held sync audio is bounded by the edge's monthly allowance."""
+"""SCA-7612: Go admission obeys the sync edge's one allowance decision."""
 
 from datetime import datetime, timezone
 import hashlib
@@ -23,26 +23,27 @@ def managed(seconds, reason='plan_within_allowance'):
 @pytest.mark.parametrize(
     'allowance, want',
     [
-        (managed(600), (600, PERIOD)),
+        (managed(600), (600, PERIOD)),  # free, Plus under its limit
         (managed(1), (1, PERIOD)),
+        (managed(600, 'support_transcription_credit'), (600, PERIOD)),
+        (managed(None, 'plan_unlimited'), ('funded', PERIOD)),
+        (managed(None, 'marketplace_reviewer'), ('funded', PERIOD)),
+        (managed(None, 'trial_charge_declined'), ('funded', PERIOD)),
+        (managed(None, 'plan_unlimited_promo'), ('funded', PERIOD)),
         (managed(0), None),
-        (managed(None), None),
-        (managed(600, 'support_transcription_credit'), None),
-        (managed(None, 'plan_unlimited'), None),
         (managed(None, 'byok'), None),
-        (managed(None, 'marketplace_reviewer'), None),
-        (managed(None, 'trial_charge_declined'), None),
         (TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted', limit_seconds=18000), None),
+        (TranscriptionAllowance('on_device', 0, 'allowance_unavailable', limit_seconds=0), None),
         (None, None),
     ],
 )
-def test_only_the_monthly_allowance_becomes_a_grant(allowance, want):
-    assert go_session_intake.free_monthly_grant(allowance, PERIOD) == want
+def test_the_edge_signs_its_whole_allowance_decision(allowance, want):
+    assert go_session_intake.allowance_claim(allowance, PERIOD) == want
 
 
-def test_the_ops_kill_stops_the_grant(monkeypatch):
+def test_the_ops_kill_stops_the_claim(monkeypatch):
     monkeypatch.setenv('BATCH_FREE_MONTHLY_GRANT_ENABLED', 'false')
-    assert go_session_intake.free_monthly_grant(managed(600), PERIOD) is None
+    assert go_session_intake.allowance_claim(managed(600), PERIOD) is None
 
 
 def sync_post(client, monkeypatch, *, gate, allowance):
@@ -59,19 +60,19 @@ def sync_post(client, monkeypatch, *, gate, allowance):
         '/v2/sync-local-files', files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))]
     )
     assert response.status_code == 202
-    return accept.await_args.kwargs['free_grant']
+    return accept.await_args.kwargs['allowance_claim']
 
 
 def test_the_sync_edge_hands_go_its_own_allowance_resolution(client, monkeypatch):
     assert sync_post(client, monkeypatch, gate=None, allowance=managed(900)) == (900, PERIOD)
 
 
-def test_the_grant_is_zero_wherever_the_cloud_admission_policy_covers_the_owner(client, monkeypatch):
-    assert sync_post(client, monkeypatch, gate='true', allowance=managed(900)) is None
+def test_an_unlimited_decision_is_signed_funded(client, monkeypatch):
+    assert sync_post(client, monkeypatch, gate=None, allowance=managed(None, 'plan_unlimited')) == ('funded', PERIOD)
 
 
-def test_support_credit_is_not_a_monthly_grant(client, monkeypatch):
-    assert sync_post(client, monkeypatch, gate=None, allowance=managed(900, 'support_transcription_credit')) is None
+def test_a_decision_under_the_cloud_admission_policy_is_signed_too(client, monkeypatch):
+    assert sync_post(client, monkeypatch, gate='true', allowance=managed(None, 'plan_unlimited')) == ('funded', PERIOD)
 
 
 def call_headers(monkeypatch, **kwargs):
@@ -100,12 +101,12 @@ def call_headers(monkeypatch, **kwargs):
     return seen
 
 
-def test_the_grant_is_signed_over_the_request_and_the_proof_subject(monkeypatch):
+def test_the_claim_is_signed_over_the_request_and_the_proof_subject(monkeypatch):
     seen = call_headers(monkeypatch, byok=False, grant=(600, '2026-12'))
     subject = seen['X-Omi-Session-Owner'].split('.')[0]
-    claim, signature = seen['X-Omi-Free-Grant'].split('.')
+    claim, signature = seen['X-Omi-Allowance'].split('.')
     mac = hmac.digest(
-        b'k' * 32, f'grant\nPOST\n{go_session.ADMISSION_PATH}\n{subject}\n{claim}'.encode(), hashlib.sha256
+        b'k' * 32, f'allowance\nPOST\n{go_session.ADMISSION_PATH}\n{subject}\n{claim}'.encode(), hashlib.sha256
     )
     assert claim == '600:2026-12' and signature == go_session._b64(mac)
 
@@ -113,9 +114,15 @@ def test_the_grant_is_signed_over_the_request_and_the_proof_subject(monkeypatch)
 @pytest.mark.parametrize(
     'kwargs', [{'byok': False}, {'byok': True, 'grant': (600, '2026-12')}, {'grant': (600, '2026-12')}]
 )
-def test_no_grant_header_without_a_platform_funded_grant(monkeypatch, kwargs):
-    assert 'X-Omi-Free-Grant' not in call_headers(monkeypatch, **kwargs)
+def test_no_allowance_header_without_a_platform_funded_claim(monkeypatch, kwargs):
+    assert 'X-Omi-Allowance' not in call_headers(monkeypatch, **kwargs)
 
 
-def test_the_grant_carries_the_month_taken_before_the_allowance_was_read():
-    assert go_session_intake.free_monthly_grant(managed(600), '2020-01') == (600, '2020-01')
+def test_the_claim_carries_the_month_taken_before_the_allowance_was_read():
+    assert go_session_intake.allowance_claim(managed(600), '2020-01') == (600, '2020-01')
+
+
+def test_a_funded_claim_is_signed_like_seconds(monkeypatch):
+    seen = call_headers(monkeypatch, byok=False, grant=('funded', '2026-12'))
+    claim = seen['X-Omi-Allowance'].split('.')[0]
+    assert claim == 'funded:2026-12'

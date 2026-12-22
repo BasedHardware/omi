@@ -132,7 +132,7 @@ func (s *Store) admissionPlan(ctx context.Context, a queue.Admitting, chunks []s
 	if err != nil {
 		return nil, err
 	}
-	bindGrant(plan, details.FreeGrant)
+	bindClaim(plan, details.Allowance)
 	return plan, nil
 }
 

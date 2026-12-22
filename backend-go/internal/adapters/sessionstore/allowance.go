@@ -9,7 +9,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -73,8 +72,8 @@ type AudioPlan struct {
 	PaidUntil int64
 	NewFree   bool
 	Now       time.Time
-	// Grant is the edge's bound on this month's free seconds. See bindGrant.
-	Grant int64
+	// Claim is the edge's allowance decision for this upload. See bindClaim.
+	Claim *session.AllowanceClaim
 }
 
 func (p AudioPlan) period() string { return p.Now.UTC().Format("2006-01") }
@@ -95,31 +94,46 @@ func available(ctx context.Context, tx database, uid string, plan AudioPlan, aut
 	return max(0, userstail.FreeSeconds-reserved), err
 }
 
-// The monthly free grant keeps one receipt in the reservation table, so no
-// schema changes: the audio it admitted this month.
+// The monthly claim keeps one receipt in the reservation table, so no schema
+// changes: the audio it admitted this month.
 const grantKey = "monthly:"
 
-// bindGrant attaches the edge's grant to an unpaid Basic observation of the
-// grant's own month. Anything else keeps the plan as observed: a paid plan,
-// the introductory grant and another month's grant are never widened by it.
-func bindGrant(plan *AudioPlan, g *session.FreeGrant) {
-	if plan == nil || g == nil || plan.paid() || plan.NewFree || plan.Plan != rules.Basic ||
-		g.Seconds <= 0 || g.Period != plan.period() {
+// bindClaim attaches the edge's decision when it is for the observation's own
+// month. A claim of another month, or an empty one, leaves the plan as observed.
+func bindClaim(plan *AudioPlan, c *session.AllowanceClaim) {
+	if plan == nil || c == nil || c.Period != plan.period() || (!c.Funded && c.Seconds <= 0) {
 		return
 	}
-	plan.Grant = min(g.Seconds, userstail.FreeSeconds)
+	plan.Claim = c
 }
 
-// grantLeft is what the monthly grant still admits, under the tenant lock. The
+// funded is true when the edge allowed the owner without limit.
+func (p AudioPlan) funded() bool { return p.Claim != nil && p.Claim.Funded }
+
+// metered is true when the edge allowed only some seconds.
+func (p AudioPlan) metered() bool { return p.Claim != nil && !p.Claim.Funded }
+
+// claimLeft is what a metered claim still admits, under the tenant lock. The
 // edge's remainder counts only usage Firestore holds, and no Go sync session
 // writes there, so everything this engine admitted this month is still to be
-// taken off the grant. Concurrent uploads each carry the same remainder and
-// are charged one after another against it.
-func grantLeft(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (float64, error) {
+// taken off it. Concurrent uploads each carry the same remainder and are
+// charged one after another against it.
+func claimLeft(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (float64, error) {
 	var spent float64
 	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations
  WHERE uid=$1 AND request_key=$2`, uid, grantKey+plan.period()).Scan(&spent)
-	return max(0, float64(plan.Grant)-spent), err
+	return max(0, float64(plan.Claim.Seconds)-spent), err
+}
+
+// The tenant lock protects the balance check and receipt in the same transaction.
+func reserve(ctx context.Context, tx pgx.Tx, uid, request, period, state string, seconds float64) error {
+	if _, err := tx.Exec(ctx, "INSERT INTO owner_usage(uid) VALUES ($1) ON CONFLICT DO NOTHING", uid); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ VALUES ($1,$2,$3,$4,$5) ON CONFLICT(uid,request_key) DO UPDATE
+ SET seconds=session_audio_reservations.seconds+excluded.seconds`, uid, request, period, state, seconds)
+	return err
 }
 
 const parkSQL = `WITH inputs AS (
@@ -147,26 +161,28 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 	var paidUntil int64
 	if plan != nil {
 		var err error
-		if plan.Grant > 0 && !plan.paid() && !plan.NewFree {
-			remaining, err = grantLeft(ctx, tx, uid, *plan)
-		} else {
+		switch {
+		case plan.funded():
+		case plan.metered():
+			remaining, err = claimLeft(ctx, tx, uid, *plan)
+		default:
 			remaining, err = available(ctx, tx, uid, *plan, true)
 		}
 		if err != nil {
 			return err
 		}
-		if plan.paid() {
+		if plan.paid() && !plan.metered() {
 			paidUntil = plan.PaidUntil
 		}
 	}
 	var seconds float64
-	err := tx.QueryRow(ctx, parkSQL, uid, keys, plan != nil, paidUntil, remaining).Scan(&seconds)
+	err := tx.QueryRow(ctx, parkSQL, uid, keys, plan != nil && !plan.funded(), paidUntil, remaining).Scan(&seconds)
 	if err != nil {
 		return err
 	}
-	if plan != nil && !plan.paid() && seconds > 0 {
+	if plan != nil && seconds > 0 && !plan.funded() && (plan.metered() || !plan.paid()) {
 		key := "intro:"
-		if plan.Grant > 0 && !plan.NewFree {
+		if plan.metered() {
 			key = grantKey
 		}
 		return reserve(ctx, tx, uid, key+plan.period(), plan.period(), "processing", seconds)

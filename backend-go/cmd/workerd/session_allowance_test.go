@@ -20,9 +20,9 @@ import (
 
 var grantSecret = []byte("synthetic-edge-key-at-least-32-bytes")
 
-func signGrant(method, path, subject, claim string) string {
+func signAllowance(method, path, subject, claim string) string {
 	mac := hmac.New(sha256.New, grantSecret)
-	mac.Write([]byte("grant\n" + method + "\n" + path + "\n" + subject + "\n" + claim))
+	mac.Write([]byte("allowance\n" + method + "\n" + path + "\n" + subject + "\n" + claim))
 	return claim + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
@@ -32,7 +32,7 @@ func signOwner(method, path, subject string) string {
 	return subject + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func TestSessionFreeGrantIsSignedToTheRequestOwnerAndProof(t *testing.T) {
+func TestSessionAllowanceIsSignedToTheRequestOwnerAndProof(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := sessionHTTP{secret: grantSecret, clock: clock.Fixed{T: now}, byok: true}
 	owner := base64.RawURLEncoding.EncodeToString([]byte("owner"))
@@ -41,35 +41,36 @@ func TestSessionFreeGrantIsSignedToTheRequestOwnerAndProof(t *testing.T) {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
 		r.Header.Set("X-Omi-Session-Owner", signOwner(http.MethodPost, path, subject))
 		if grant != "" {
-			r.Header.Set(sessionGrantHeader, grant)
+			r.Header.Set(sessionAllowanceHeader, grant)
 		}
 		return r
 	}
-	good := signGrant(http.MethodPost, sessionAdmissionPath, subject, "600:2026-12")
+	good := signAllowance(http.MethodPost, sessionAdmissionPath, subject, "600:2026-12")
 	for name, tc := range map[string]struct {
 		request *http.Request
-		want    *session.FreeGrant
+		want    *session.AllowanceClaim
 	}{
-		"signed":         {build(sessionAdmissionPath, subject, good), &session.FreeGrant{Seconds: 600, Period: "2026-12"}},
+		"funded":         {build(sessionAdmissionPath, subject, signAllowance(http.MethodPost, sessionAdmissionPath, subject, "funded:2026-12")), &session.AllowanceClaim{Funded: true, Period: "2026-12"}},
+		"signed":         {build(sessionAdmissionPath, subject, good), &session.AllowanceClaim{Seconds: 600, Period: "2026-12"}},
 		"absent":         {build(sessionAdmissionPath, subject, ""), nil},
 		"other seconds":  {build(sessionAdmissionPath, subject, "6000:2026-12"+good[len("600:2026-12"):]), nil},
 		"other period":   {build(sessionAdmissionPath, subject, "600:2026-11"+good[len("600:2026-12"):]), nil},
 		"other proof":    {build(sessionAdmissionPath, owner+":126:platform", good), nil},
 		"other owner":    {build(sessionAdmissionPath, base64.RawURLEncoding.EncodeToString([]byte("other"))+":125:platform", good), nil},
 		"no signature":   {build(sessionAdmissionPath, subject, "600:2026-12"), nil},
-		"zero seconds":   {build(sessionAdmissionPath, subject, signGrant(http.MethodPost, sessionAdmissionPath, subject, "0:2026-12")), nil},
-		"negative":       {build(sessionAdmissionPath, subject, signGrant(http.MethodPost, sessionAdmissionPath, subject, "-1:2026-12")), nil},
-		"not a number":   {build(sessionAdmissionPath, subject, signGrant(http.MethodPost, sessionAdmissionPath, subject, "x:2026-12")), nil},
-		"long period":    {build(sessionAdmissionPath, subject, signGrant(http.MethodPost, sessionAdmissionPath, subject, "600:2026-123")), nil},
+		"zero seconds":   {build(sessionAdmissionPath, subject, signAllowance(http.MethodPost, sessionAdmissionPath, subject, "0:2026-12")), nil},
+		"negative":       {build(sessionAdmissionPath, subject, signAllowance(http.MethodPost, sessionAdmissionPath, subject, "-1:2026-12")), nil},
+		"not a number":   {build(sessionAdmissionPath, subject, signAllowance(http.MethodPost, sessionAdmissionPath, subject, "x:2026-12")), nil},
+		"long period":    {build(sessionAdmissionPath, subject, signAllowance(http.MethodPost, sessionAdmissionPath, subject, "600:2026-123")), nil},
 		"another route":  {build(sessionPaidRelease, subject, good), nil},
-		"byok":           {build(sessionAdmissionPath, owner+":125:byok", signGrant(http.MethodPost, sessionAdmissionPath, owner+":125:byok", "600:2026-12")), nil},
+		"byok":           {build(sessionAdmissionPath, owner+":125:byok", signAllowance(http.MethodPost, sessionAdmissionPath, owner+":125:byok", "600:2026-12")), nil},
 		"garbage header": {build(sessionAdmissionPath, subject, "....."), nil},
 	} {
 		got := s.owner(tc.request)
 		if name == "another route" || name == "byok" {
 			// A grant belongs to a platform-funded admission only.
-			if got.grant != nil {
-				t.Errorf("%s: grant accepted: %+v", name, got.grant)
+			if got.allowance != nil {
+				t.Errorf("%s: grant accepted: %+v", name, got.allowance)
 			}
 			continue
 		}
@@ -77,18 +78,18 @@ func TestSessionFreeGrantIsSignedToTheRequestOwnerAndProof(t *testing.T) {
 			t.Errorf("%s: owner proof refused", name)
 		}
 		switch {
-		case tc.want == nil && got.grant != nil, tc.want != nil && (got.grant == nil || *got.grant != *tc.want):
-			t.Errorf("%s: grant = %+v, want %+v", name, got.grant, tc.want)
+		case tc.want == nil && got.allowance != nil, tc.want != nil && (got.allowance == nil || *got.allowance != *tc.want):
+			t.Errorf("%s: grant = %+v, want %+v", name, got.allowance, tc.want)
 		}
 	}
 }
 
-func TestSessionAdmissionAdmitsFreeAudioOnlyWithinTheSignedGrant(t *testing.T) {
+func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 	ctx := t.Context()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	now := time.Now().UTC()
 	db := docstoretest.Open(t)
-	for _, uid := range []string{"free-a", "free-b", "free-c"} {
+	for _, uid := range []string{"free-a", "free-b", "free-c", "free-d"} {
 		if _, err := db.Raw.Collection("users").Doc(uid).Set(ctx, map[string]any{}); err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +112,7 @@ func TestSessionAdmissionAdmitsFreeAudioOnlyWithinTheSignedGrant(t *testing.T) {
 		request := httptest.NewRequestWithContext(ctx, http.MethodPost, sessionAdmissionPath, bytes.NewReader(raw))
 		request.Header.Set("X-Omi-Session-Owner", signOwner(http.MethodPost, sessionAdmissionPath, subject))
 		if grant != "" {
-			request.Header.Set(sessionGrantHeader, signGrant(http.MethodPost, sessionAdmissionPath, subject, grant))
+			request.Header.Set(sessionAllowanceHeader, signAllowance(http.MethodPost, sessionAdmissionPath, subject, grant))
 		}
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, request)
@@ -134,7 +135,13 @@ func TestSessionAdmissionAdmitsFreeAudioOnlyWithinTheSignedGrant(t *testing.T) {
 	if got := claimable("free-a"); got != 60 {
 		t.Fatalf("granted owner claimable = %v, want 60", got)
 	}
-	// No grant, an old edge, or another month: held, as before.
+	// A funded decision admits an owner Go reads as plain Basic (a promo, say), unmetered.
+	post("free-d", 1000, "funded:"+period)
+	post("free-d", 2000, "funded:"+period)
+	if got := claimable("free-d"); got != 120 {
+		t.Fatalf("funded owner claimable = %v, want 120", got)
+	}
+	// No claim, an old edge, or another month: held, as before.
 	post("free-b", 1000, "")
 	post("free-c", 1000, "90:2020-01")
 	for _, uid := range []string{"free-b", "free-c"} {

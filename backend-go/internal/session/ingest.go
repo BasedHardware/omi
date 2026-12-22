@@ -59,16 +59,18 @@ type UploadDetails struct {
 	// Plan, when set, is the owner's plan from the edge's fenced read after
 	// every chunk was staged. The store then does not read the account again.
 	Plan *PlanObservation
-	// FreeGrant, when set, is the edge's signed bound on the free monthly audio
-	// an owner without a paid plan may have transcribed now. It never raises
-	// what a paid plan or the introductory grant already allow.
-	FreeGrant *FreeGrant
+	// Allowance, when set, is the edge's signed decision for this upload: it
+	// has already resolved the owner's plan, promo, credit and usage, so the
+	// store obeys it instead of working the plan out again.
+	Allowance *AllowanceClaim
 }
 
-// FreeGrant is the seconds of this calendar month (UTC, "2006-01") the owner's
-// monthly free allowance still covers, as the edge's single allowance
-// resolution read it. The store reserves against it under the tenant lock.
-type FreeGrant struct {
+// AllowanceClaim is the edge's one allowance decision for an upload. Funded
+// means managed with no limit. Otherwise Seconds is what the owner may still
+// have transcribed this month (UTC, "2006-01"), before any audio this engine
+// admitted, because no Go sync session writes the usage the edge reads.
+type AllowanceClaim struct {
+	Funded  bool
 	Seconds int64
 	Period  string
 }
