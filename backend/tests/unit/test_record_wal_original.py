@@ -205,7 +205,7 @@ def test_separate_original_defers_merge_and_is_erased_with_audio(chunks, world):
     result = chunks.post(headers=chunks.signed)
     assert result.status_code == 202
     row = chunks.rows[ROW_PATH]
-    assert row == {**row_before, original.ORIGINAL_FIELD: 1}
+    assert row == {**row_before, original.ORIGINAL_FIELD: 1, original.ORIGINAL_IDS_FIELD: [result.json()['job_id']]}
     with pytest.raises(record_wal_merge.RetainedMergeDeferred):
         record_wal_merge.plan_retention({CID: row})
     with pytest.raises(record_wal_merge.RetainedMergeDeferred):
@@ -215,6 +215,7 @@ def test_separate_original_defers_merge_and_is_erased_with_audio(chunks, world):
     assert result_claim.custody_invalidated and result_claim.intakes == 'inline'
     # StrictFirestore preserves the sentinel. The emulator test verifies field removal.
     assert chunks.rows[ROW_PATH][original.ORIGINAL_FIELD] is original.firestore.DELETE_FIELD
+    assert chunks.rows[ROW_PATH][original.ORIGINAL_IDS_FIELD] is original.firestore.DELETE_FIELD
     with pytest.raises(receipts.BatchPrivacyBlocked):
         receipts.read_status(world.client, NS, UID, result.json()['job_id'], poll=True)
 
@@ -273,6 +274,10 @@ def test_already_proved_original_still_uses_replay(selected_s1, world, monkeypat
         'purge',
         'changed_during_read',
         'changed_during_get',
+        'locked',
+        'quarantined',
+        'unlisted',
+        'duplicate_id',
         'metadata',
         'binding',
     ],
@@ -294,6 +299,13 @@ def test_status_rechecks_storage_and_authority(chunks, world, monkeypatch, chang
         blob['generation'] += 1
     elif change == 'receipt':
         chunks.rows[(NS + '_intakes', job)].pop('receipt')
+    elif change == 'locked':
+        chunks.rows[ROW_PATH]['is_locked'] = True
+    elif change == 'quarantined':
+        chunks.rows[ROW_PATH]['pre_pairing_quarantined'] = True
+    elif change in ('unlisted', 'duplicate_id'):
+        chunks.rows[ROW_PATH]['record_wal_original_ids_v1'] = [] if change == 'unlisted' else [job, job]
+        assert chunks.post(headers=chunks.signed).status_code == 503
     elif change == 'metadata':
         blob['metadata']['channels'] = 'unknown'
     elif change == 'binding':
@@ -386,3 +398,119 @@ def test_cleanup_cannot_erase_a_concurrent_accepted_original(chunks, world, monk
     assert 'original_cleanup_at' not in chunks.rows[(NS + '_intakes', job)]
     assert receipts.read_status(world.client, NS, UID, job, poll=True)['status'] == 'completed'
     assert len(world.bucket.rows) == 1
+
+
+@pytest.fixture
+def original_audio(chunks, world, monkeypatch):
+    from routers import sync
+
+    monkeypatch.setattr(sync, 'FirestoreStore', lambda _: world.store)
+    monkeypatch.setattr(sync.conversations_db, 'get_conversation', lambda *_a, **_kw: deepcopy(chunks.rows[ROW_PATH]))
+    return lambda job: f'/v1/sync/audio/{CID}/{job}'
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+def test_play_original_separately_from_live_audio(chunks, world, client, monkeypatch, original_audio, route):
+    import io
+    import wave
+
+    from utils.other.raw_audio import WAL_FORMAT, decode_capture
+
+    job = chunks.post(headers=chunks.signed, route=route).json()['job_id']
+    from routers import sync
+
+    monkeypatch.setattr(sync.sync_playback, 'close_fast_path_enabled', lambda: False)
+    monkeypatch.delenv(KEY)
+    listing = client.get(f'/v1/sync/audio/{CID}/urls').json()
+    assert listing['audio_files'] == [] and listing['original_file_ids'] == [job]
+    url = original_audio(listing['original_file_ids'][0])
+    chunks.rows[ROW_PATH]['audio_files'] = [{'id': 'existing-live'}]
+    expected = decode_capture(
+        _make_opus_pack_bytes(chunks.payloads[1:-1]),
+        dict(format=WAL_FORMAT, sample_rate='16000', channels='1', codec='opus'),
+    )
+    before = deepcopy(chunks.rows)
+    wav = client.get(url)
+    assert wav.status_code == 200, wav.content[:100]
+    assert wav.headers['cache-control'] == 'private, no-store'
+    assert wav.headers['content-type'] == 'audio/wav'
+    with wave.open(io.BytesIO(wav.content)) as decoded:
+        assert decoded.getframerate() == 16000 and decoded.getnchannels() == 1
+        assert decoded.readframes(decoded.getnframes()) == expected
+    partial = client.get(url + '?format=pcm', headers={'Range': 'bytes=10-39'})
+    assert partial.status_code == 206 and partial.content == expected[10:40]
+    assert partial.headers['content-range'] == f'bytes 10-39/{len(expected)}'
+    assert partial.headers['cache-control'] == 'private, no-store'
+    assert client.get(url, headers={'Range': 'bytes=999999999-'}).status_code == 416
+    assert chunks.rows == before and world.bucket.attempts == 1
+    chunks.rows[ROW_PATH]['audio_files'] = []
+    assert client.get(url + '?format=pcm').content == expected
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        'owner',
+        'conversation',
+        'locked',
+        'quarantined',
+        'removed',
+        'purge',
+        'corrupt',
+        'uncommitted',
+        'wrong_kind',
+        'first_locked',
+        'during_get',
+        'during_delete',
+        'during_quarantine',
+    ],
+)
+def test_original_playback_refusals(chunks, world, client, monkeypatch, original_audio, change):
+    from routers import sync
+    from tests.unit.test_record_wal_rollover import FIRST
+
+    job = chunks.post(headers=chunks.signed).json()['job_id']
+    url = original_audio(job)
+    doc = chunks.rows[ROW_PATH]
+    receipt = chunks.rows[(NS + '_intakes', job)]
+    expected = 404
+    if change == 'owner':
+        client.app.dependency_overrides[sync.auth.get_current_user_uid] = lambda: 'different-owner'
+    elif change == 'conversation':
+        url = url.replace(CID, 'wrong-conversation')
+    elif change == 'locked':
+        doc['is_locked'] = True
+        expected = 402
+    elif change == 'quarantined':
+        doc['pre_pairing_quarantined'] = True
+    elif change == 'removed':
+        doc.pop('record_wal_original_v1')
+    elif change == 'purge':
+        doc['record_audio_removal_pending'] = True
+    elif change == 'corrupt':
+        blob = next(iter(world.bucket.rows.values()))
+        blob['raw'] = bytes(len(blob['raw']))
+    elif change == 'uncommitted':
+        receipt['state'] = 'preparing'
+    elif change == 'wrong_kind':
+        receipt['schema'] = receipts.SCHEMA
+    elif change == 'first_locked':
+        chunks.rows[FIRST]['is_locked'] = True
+    download = Blob.download_as_bytes
+    reads = []
+
+    def observe(self, **opts):
+        reads.append(True)
+        if change == 'during_get':
+            chunks.rows[('users', UID)]['private_cloud_sync_enabled'] = False
+        elif change == 'during_delete':
+            doc['deleted'] = True
+        elif change == 'during_quarantine':
+            doc['pre_pairing_quarantined'] = True
+        return download(self, **opts)
+
+    monkeypatch.setattr(Blob, 'download_as_bytes', observe)
+    response = client.get(url)
+    assert response.status_code == expected
+    assert len(reads) == int(change in ('corrupt', 'during_get', 'during_delete', 'during_quarantine'))
+    assert world.bucket.attempts == 1

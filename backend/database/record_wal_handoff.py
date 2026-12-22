@@ -6,14 +6,23 @@ are committed with the bundle, and survive admission rollback and phone loss.
 
 import hashlib
 import json
+import re
 import time
 from uuid import uuid4
 
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from prometheus_client import Counter
 from config.account_cloud_sync import account_cloud_sync_setting
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, ORIGINAL_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
+from config.record_wal_duplicate import (
+    MAX_ORIGINALS,
+    MERGE_TARGET_FIELD,
+    ORIGINAL_FIELD,
+    ORIGINAL_IDS_FIELD,
+    RETAINED_DONORS_FIELD,
+    SETTLED_FIELD,
+)
 
 from config.firestore_read_levers import lever_enabled
 from config.record_audio import record_identity
@@ -572,11 +581,41 @@ def accepted_bundle(view, uid, cid, files, generation, revision, source, device)
     return status(bundle)
 
 
+def original_ids(row):
+    """Only list accepted handles. The count also covers in-flight reservations."""
+    ids = row.get(ORIGINAL_IDS_FIELD, [])
+    count = row.get(ORIGINAL_FIELD, 0)
+    if (
+        type(count) is not int
+        or not isinstance(ids, list)
+        or not 0 <= len(ids) <= count <= MAX_ORIGINALS
+        or not all(isinstance(key, str) and re.fullmatch(rf'{JOB_PREFIX}[0-9a-f]{{64}}', key) for key in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise HandoffConflict('invalid original index')
+    return ids
+
+
 def read_status(client, namespace, uid, job_id, *, poll: bool = False):
+    return _read_verified(client, namespace, uid, job_id, poll=poll, playback_cid=None)
+
+
+def read_original_audio(client, namespace, uid, cid, job_id) -> bytes | None:
+    """Only an owner's separate accepted original may supply playback bytes."""
+    if not cid:
+        return None
+    return _read_verified(client, namespace, uid, job_id, poll=False, playback_cid=cid)
+
+
+def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid):
     @firestore.transactional
     def read(tx):
         receipt = _ref(client, namespace, job_id).get(transaction=tx).to_dict() or {}
         if receipt.get('owner_id') != uid or receipt.get('state') != 'accepted':
+            return None
+        if playback_cid is not None and (
+            receipt.get('conversation_id') != playback_cid or receipt.get('schema') != ORIGINAL_ONLY
+        ):
             return None
         if receipt.get('version') != VERSION:
             raise HandoffConflict('unsupported custody receipt version')
@@ -601,14 +640,15 @@ def read_status(client, namespace, uid, job_id, *, poll: bool = False):
                 )
                 if (
                     protection != receipt['data_protection_level']
+                    or row.get('is_locked')
+                    or is_pre_pairing_quarantined(row)
                     or row.get('v3_audio_purge_pending')
                     or row.get('record_audio_removal_pending')
                 ):
                     raise HandoffConflict('original no longer available')
             binding = row.get('external_data') or {}
             if (
-                type(row.get(ORIGINAL_FIELD)) is not int
-                or row[ORIGINAL_FIELD] < 1
+                job_id not in original_ids(row)
                 or binding.get('recording_session_id') != receipt.get('recording_session_id')
                 or binding.get('recording_origin_id') != receipt.get('recording_origin_id')
                 or row.get('record_upload_revision') != receipt.get('upload_revision')
@@ -632,15 +672,15 @@ def read_status(client, namespace, uid, job_id, *, poll: bool = False):
     result = run_transactional(client, read)
     if not result or result.get('schema') != ORIGINAL_ONLY:
         return result
-    from utils.other.record_wal_readback import retained_original
+    from utils.other.record_wal_readback import retained_pcm
 
     try:
-        retained_original(result)
+        pcm = retained_pcm(result)
     except Exception as error:
         raise HandoffConflict('retained original verification failed') from error
     if run_transactional(client, read) != result:
         raise HandoffConflict('retained original authority changed during verification')
-    return status(result)
+    return pcm if playback_cid is not None else status(result)
 
 
 @read_origin('job:record_wal_handoff:pending_sample')

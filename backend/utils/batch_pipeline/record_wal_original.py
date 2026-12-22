@@ -9,7 +9,7 @@ from typing import Callable
 
 from google.cloud import firestore
 
-from config.record_wal_duplicate import ORIGINAL_FIELD
+from config.record_wal_duplicate import MAX_ORIGINALS, ORIGINAL_FIELD, ORIGINAL_IDS_FIELD
 from config.record_wal_packet_diff import selected_original_owner
 from config.record_wal_storage import new_record_wal_route
 from database import record_wal_capacity as capacity, record_wal_handoff as receipts
@@ -67,12 +67,14 @@ class Original:
             snap = ref.get(transaction=tx)
             if not selected_original_owner(uid) or not self.authorized(view, snap.exists):
                 raise receipts.HandoffConflict('original authority changed')
+            target = store.client.collection('users').document(uid).collection('conversations').document(cid)
+            current = target.get(transaction=tx).to_dict() or {}
+            ids = receipts.original_ids(current)
+            count = current.get(ORIGINAL_FIELD, 0)
             if not snap.exists:
                 if receipt is not None:
                     raise receipts.HandoffConflict('reservation missing')
-                target = store.client.collection('users').document(uid).collection('conversations').document(cid)
-                count = (target.get(transaction=tx).to_dict() or {}).get(ORIGINAL_FIELD, 0)
-                if type(count) is not int or count < 0:
+                if count >= MAX_ORIGINALS or job in ids:
                     raise receipts.HandoffConflict('invalid original count')
                 destination = new_record_wal_route(uid) or storage.private_cloud_sync_bucket
                 checkpoint = view._ref('control', slot_checkpoint(destination))
@@ -98,7 +100,7 @@ class Original:
             if receipt is CHECK:
                 return row
             if row.get('state') == 'accepted' and row.get('kind') == receipts.FILE_KIND and row.get('receipt'):
-                if receipt is not None and receipt != row['receipt']:
+                if job not in ids or (receipt is not None and receipt != row['receipt']):
                     raise receipts.HandoffConflict('original replaced')
                 return row
             if row.get('state') == 'retiring' and receipt is None and row.get('kind') == capacity.RESERVATION_KIND:
@@ -118,6 +120,10 @@ class Original:
                 f"gs://{row['archive_bucket']}/record-wal/{uid}/{cid}/{key}/{row['reservation_id']}/"
             ):
                 raise receipts.HandoffConflict('original route changed')
+            # Publish a discoverable handle in the same transaction as the receipt.
+            # This list never participates in the merged conversation's playback timeline.
+            if len(ids) >= count or job in ids:
+                raise receipts.HandoffConflict('invalid original index')
             refs, counts = capacity.read_ledgers(store.client, tx, uid)
             capacity.write_release(tx, refs, counts, [row.pop('quota_bytes')])
             row.pop('original_cleanup_at')
@@ -131,6 +137,7 @@ class Original:
                 settled_at=time.time(),
                 settlement=PURPOSE,
             )
+            tx.update(target, {ORIGINAL_IDS_FIELD: [*ids, job]})
             tx.set(ref, accepted)
             return accepted
 

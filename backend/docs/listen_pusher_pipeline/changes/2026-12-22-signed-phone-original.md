@@ -43,3 +43,20 @@ emulator tests](../../../tests/unit/test_record_wal_handoff_emulator.py)
 exercise contention and deletion during late writes. Release requires two
 playable device successes with local cleanup after acceptance, plus a forced
 failure with the local file intact. Unsigned uploads stay out of scope.
+
+## Playing a separate original
+
+Deploy the playback and erasure readers before enabling the single-owner
+writer. At most 128 original files (including reservations) can occupy a
+conversation. Further uploads stay on the phone. Acceptance publishes the
+handle on the target in the receipt transaction. Audio removal clears the
+index. A missing or inconsistent index prevents completion.
+
+The signed-in web conversation panel lists these handles from
+`GET /v1/sync/audio/{conversation_id}/urls` under `original_file_ids`.
+Opening a file requests WAV through the authenticated download endpoint.
+The server verifies the receipt and both conversations again after decoding.
+The response is private and uncached. The player releases its local URL on
+switch or unmount. The file stays separate from live playback, transcript
+timings and billing. Previously shipped mobile clients ignore the extra
+field. Clearing the writer key retains access to verified copies.

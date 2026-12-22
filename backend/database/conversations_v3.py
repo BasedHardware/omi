@@ -80,6 +80,7 @@ from config.record_wal_duplicate import (
     RETAINED_DONORS_FIELD,
     AUDIO_PURGE_CUSTODY_FIELDS,
     ORIGINAL_FIELD,
+    ORIGINAL_IDS_FIELD,
     SETTLED_FIELD,
     has_retained_custody,
 )
@@ -3604,6 +3605,7 @@ def _custody_clear(row):
     """
     clear = {
         ORIGINAL_FIELD: firestore.DELETE_FIELD,
+        ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
         SETTLED_FIELD: firestore.DELETE_FIELD,
         RETAINED_DONORS_FIELD: firestore.DELETE_FIELD,
         MERGE_TARGET_FIELD: firestore.DELETE_FIELD,

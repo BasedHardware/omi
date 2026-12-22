@@ -1598,7 +1598,7 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
 )
 def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkeypatch, tmp_path, erase):
     from database import conversations_v3
-    from utils.batch_pipeline.record_wal_original import Original, ORIGINAL_FIELD
+    from utils.batch_pipeline.record_wal_original import Original, ORIGINAL_FIELD, ORIGINAL_IDS_FIELD
     import hashlib
 
     client, namespace, uid, cid, conversation, files, _, _ = world
@@ -1697,6 +1697,7 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
         assert not list(handoff.intake_collection(client, namespace).stream())
         assert capacity.sample(client) == {'bytes': 0, 'files': 0}
         assert ORIGINAL_FIELD not in conversation.get().to_dict()
+        assert ORIGINAL_IDS_FIELD not in conversation.get().to_dict()
         return
     slot = bucket.blob(path)
     slot.metadata = {'wal_slot': rows[0]['reservation_id']}
@@ -1707,10 +1708,12 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
         with ThreadPoolExecutor(max_workers=2) as pool:
             answers = list(pool.map(lambda row: item.archive(store, row, raw), rows))
         assert answers[0] == answers[1]
+        assert conversation.get().to_dict()[ORIGINAL_IDS_FIELD] == [answers[0]['job_id']]
         assert capacity.sample(client)['files'] == 0
         conversation.update(dict(status='completed', recording=True, v3_audio_purge_pending=True))
         assert conversations_v3.claim_audio_purge(uid, cid, firestore_client=client).intakes == 'inline'
         assert ORIGINAL_FIELD not in conversation.get().to_dict()
+        assert ORIGINAL_IDS_FIELD not in conversation.get().to_dict()
     elif erase == 'conversation':
         client.collection('users').document(uid).collection('deleted_conversations').document(cid).set(
             {'deleted': True}

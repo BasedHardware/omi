@@ -15,6 +15,12 @@ from utils.other.private_sync_get_metrics import Reader, object_get_reader
 
 
 def verified_original(bucket, path, uid, entry, expected, protection, existing):
+    receipt, _ = _verified_audio(bucket, path, uid, entry, expected, protection, existing)
+    return receipt
+
+
+def _verified_audio(bucket, path, uid, entry, expected, protection, existing):
+    pcm = None
     blob = bucket.blob(path)
     blob.reload(timeout=10, retry=None)
     generation = int(blob.generation or 0)
@@ -55,7 +61,7 @@ def verified_original(bucket, path, uid, entry, expected, protection, existing):
         'stored_size': len(stored),
         'crc32c': checksum,
         'uri': f'gs://{bucket.name}/{path}#{generation}',
-    }
+    }, pcm
 
 
 def _destination(row):
@@ -79,8 +85,20 @@ def _destination(row):
     return storage._get_storage_client().bucket(destination), path
 
 
-@object_get_reader(Reader.SYNC_RECOVERY)
 def retained_original(row, raw=None, authorize=None):
+    receipt, _ = _retained_audio(row, raw, authorize)
+    return receipt
+
+
+def retained_pcm(row):
+    _, pcm = _retained_audio(row, None, None)
+    if not pcm:
+        raise ValueError('missing original audio')
+    return pcm
+
+
+@object_get_reader(Reader.SYNC_RECOVERY)
+def _retained_audio(row, raw, authorize):
     """Only a live empty slot can become audio. Deleting the slot fences late payload writes."""
     from utils.other import storage
 
@@ -138,10 +156,10 @@ def retained_original(row, raw=None, authorize=None):
                     pass  # The winning retry still has to pass complete readback.
     elif row['state'] != 'accepted' or not existing:
         raise ValueError('missing original receipt')
-    receipt = verified_original(bucket, path, uid, entry, expected, protection, existing)
+    receipt, pcm = _verified_audio(bucket, path, uid, entry, expected, protection, existing)
     if existing is not None and (receipt != existing or receipt['uri'] != row.get('uri')):
         raise ValueError('retained original receipt changed')
-    return receipt
+    return receipt, pcm
 
 
 def discard_original(row):

@@ -32,6 +32,7 @@ import { ConversationActionsMenu } from './ConversationActionsMenu';
 import { EditableTitle } from './EditableTitle';
 import { SpeakerTagSheet } from './SpeakerTagSheet';
 import { ManagePeopleModal } from './ManagePeopleModal';
+import { OriginalAudio } from './OriginalAudio';
 import { AudioPlayer, AudioPlayerRef } from './AudioPlayer';
 import { ConversationScreenFrameBanner } from './ConversationScreenFrameBanner';
 import { ConversationScreenFrameCarousel } from './ConversationScreenFrameCarousel';
@@ -551,6 +552,7 @@ export function ConversationDetailPanel({
 
   // Audio state
   const audioPlayerRef = useRef<AudioPlayerRef>(null);
+  const [originals, setOriginals] = useState<{ conversationId: string; ids: string[] }>();
   const [audioAvailable, setAudioAvailable] = useState(false);
   const [fetchedAudioFiles, setFetchedAudioFiles] = useState<AudioFileUrlInfo[]>([]);
   const [currentPlaybackTime, setCurrentPlaybackTime] = useState<number | undefined>(
@@ -565,6 +567,12 @@ export function ConversationDetailPanel({
     if (!conversation) return;
     const abortController = new AbortController();
     const signal = abortController.signal;
+
+    const loadUrls = () =>
+      getConversationAudioUrls(conversationId, signal, (ids) => {
+        if (!signal.aborted)
+          setOriginals(ids.length ? { conversationId, ids } : undefined);
+      });
 
     async function checkAudioAvailability() {
       // Helper to map audio URLs to AudioFile format
@@ -581,7 +589,7 @@ export function ConversationDetailPanel({
         setAudioAvailable(true);
 
         // Try to get URLs immediately (might already be cached)
-        const cachedUrls = await getConversationAudioUrls(conversationId, signal);
+        const cachedUrls = await loadUrls();
         if (signal.aborted) return;
 
         // Check if we got valid signed URLs
@@ -595,7 +603,7 @@ export function ConversationDetailPanel({
         if (signal.aborted) return;
 
         // Fetch signed URLs after precaching
-        const audioUrls = await getConversationAudioUrls(conversationId, signal);
+        const audioUrls = await loadUrls();
         if (signal.aborted) return;
 
         if (audioUrls && audioUrls.length > 0) {
@@ -611,7 +619,7 @@ export function ConversationDetailPanel({
           await new Promise((resolve) => setTimeout(resolve, 500));
         }
 
-        const audioUrls = await getConversationAudioUrls(conversationId, signal);
+        const audioUrls = await loadUrls();
         if (signal.aborted) return;
 
         if (audioUrls && audioUrls.length > 0) {
@@ -996,6 +1004,13 @@ export function ConversationDetailPanel({
 
       {/* Tab content */}
       <div className="flex-1 overflow-y-auto p-4 lg:p-6">
+        {originals?.conversationId === conversationId && (
+          <OriginalAudio
+            key={conversationId}
+            conversationId={conversationId}
+            ids={originals.ids}
+          />
+        )}
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
