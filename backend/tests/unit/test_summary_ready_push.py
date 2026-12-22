@@ -787,6 +787,11 @@ def test_a_stamp_in_the_future_is_not_fresh():
     assert push.conversation_refusal(_conv('c1', summary_ago=timedelta(seconds=-5)), NOW) == 'summary_not_fresh'
 
 
+def test_a_recording_released_days_later_is_never_announced_as_new():
+    assert push.conversation_refusal(_conv('c1', created_ago=timedelta(hours=25)), NOW) == 'recording_old'
+    assert push.conversation_refusal(_conv('c1', created_ago=timedelta(hours=23)), NOW) is None
+
+
 def test_the_row_read_running_out_is_counted(world: World, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(push, '_FIRST_ROWS', 4)
     world.rows[UID] = [_conv(f'h{n}', created_ago=timedelta(hours=5 - n), hidden=True) for n in range(4)] + [

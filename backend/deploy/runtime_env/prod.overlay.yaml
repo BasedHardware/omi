@@ -813,7 +813,9 @@ overlay:
           # SCA-4373: BYOK sync uploads enter Go only inside this percent; 0 keeps them on Python.
           GO_BATCH_BYOK_SYNC_PERCENT: &go_batch_byok_sync_percent {value: '100', category: rollout}
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
-          # SCA-7612: dry run first. The review logs event=go_cover_review totals, releases nothing.
+          # SCA-7612: dry run. The review logs event=go_cover_review totals and releases nothing.
+          # Do not turn any group on until the change that keeps a released chunk's staged audio is live:
+          # today workerd deletes the server's only copy once a chunk settles.
           BATCH_GO_COVER_RELEASE_ENABLED: &go_cover_release {value: 'false', category: ops_kill}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
           GO_QUEUE_ERASE_URL: &go_queue_erase_url {value: 'https://workerd-erase.internal.omi.me/internal/v1/tenant-erase', category: service_discovery}

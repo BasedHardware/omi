@@ -383,8 +383,11 @@ still stored. It resolves each owner again, so a writer that never asked cannot 
 audio is gone, the conversation was deleted, privacy changed, a recording retention hold applies,
 or the handback to Python may have finished.
 
-**Bounds.** Released audio is paced at 4 seconds per second, at most 8 h per call, and the review
-stops at 100 h a day. `BATCH_GO_COVER_RELEASE_ENABLED=false` makes the review a dry run that logs
+**Before any group is turned on**, workerd must keep the staged audio of a released chunk. Today it
+deletes that only server copy once the chunk settles.
+
+**Bounds.** Released audio is paced at 4 seconds per second, at most 8 h per call and about 100 h
+a day for plan saves and the review together; past that the audio waits for a later pass. `BATCH_GO_COVER_RELEASE_ENABLED=false` makes the review a dry run that logs
 `event=go_cover_review` totals per group. `BATCH_GO_COVER_RELEASE_GROUPS` limits it to named groups
 (`billed`, `prepaid`, `granted`, `metered_plan`, `support_credit`, `marketplace_reviewer`,
 `trial_charge_declined`).

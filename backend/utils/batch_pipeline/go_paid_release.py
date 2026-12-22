@@ -52,9 +52,10 @@ GIVE_UP_SECONDS = 6 * 24 * 3600
 REVIEW_STATE = 'go_cover_review'
 REVIEW_EVERY_SECONDS = 6 * 3600
 REVIEW_PAGE = 25
-# One workerd call releases at most 8 h, so a day stays under 108 h: $13 if every hour went to the
-# dearest vendor at $0.12.
-REVIEW_DAILY_SECONDS = 100 * 3600
+# Audio released per UTC day by plan saves and the review together. One workerd call releases at
+# most 8 h, so a day stays under 108 h: $13 if every hour went to the dearest vendor at $0.12.
+# Past it, an intent is deferred and the review only counts; the audio stays held or stored.
+DAILY_SECONDS = 100 * 3600
 
 REVIEWED = Counter(
     'omi_go_cover_review_total', 'Owners and chunks seen by the Go held-audio review', ['mode', 'group', 'unit']
@@ -98,6 +99,20 @@ def _release(uid: str, key: str, claim: tuple | None, *, dry_run: bool = False) 
     return reply
 
 
+def _released_key(now: float) -> str:
+    return f'go_cover_released:{int(now // 86400)}'
+
+
+def _day_open(now: float) -> bool:
+    return int(redis_db.r.get(_released_key(now)) or 0) < DAILY_SECONDS
+
+
+def _count_released(now: float, reply: dict | None) -> None:
+    if reply and reply['seconds'] > 0:
+        redis_db.r.incrby(_released_key(now), int(reply['seconds']))
+        redis_db.r.expire(_released_key(now), 2 * 86400)
+
+
 def _answer_intent(uid: str, key: str) -> dict | None:
     if not kill_switch(SWITCH, log=False):
         return _release(uid, key, None)
@@ -121,7 +136,11 @@ def reconcile(limit: int = 4) -> int:
             store.finish(snapshot)
             continue
         try:
+            if not _day_open(now):
+                store.defer(snapshot, due_at=now + MAX_RETRY_WAIT_SECONDS, attempts=attempts - 1)
+                continue
             reply = _answer_intent(uid, key)
+            _count_released(now, reply)
         except Exception as error:  # noqa: BLE001 - one owner must not stop the rest; the intent stays
             logger.warning('event=go_paid_release outcome=unavailable uid=%s error=%s', uid, type(error).__name__)
             if attempts == 1:
@@ -151,9 +170,6 @@ def review(now: float) -> None:
     state = json.loads(redis_db.r.get(REVIEW_STATE) or '{}')
     if now < state.get('next_at', 0):
         return
-    day = int(now // 86400)
-    if state.get('day') != day:
-        state.update(day=day, released=0)
     started = state.setdefault('started', int(now))
     totals = Tally(state.get('totals'))
     enabled = kill_switch(SWITCH, log=False)
@@ -166,7 +182,7 @@ def review(now: float) -> None:
             if claim is None:
                 totals['not_covered owners'] += 1
                 continue
-            apply = enabled and (not allowed or group in allowed) and state['released'] < REVIEW_DAILY_SECONDS
+            apply = enabled and (not allowed or group in allowed) and _day_open(now)
             reply = _release(uid, f'cover-review:{started}', claim, dry_run=not apply)
         except Exception as error:  # noqa: BLE001 - one owner must not stop the rest; the next review retries
             logger.warning('event=go_cover_review outcome=owner_failed uid=%s error=%s', uid, type(error).__name__)
@@ -181,10 +197,10 @@ def review(now: float) -> None:
             totals[f'{mode} {group} {unit}'] += count
             REVIEWED.labels(mode=mode, group=group, unit=unit).inc(count)
         if apply:
-            state['released'] += int(reply['seconds'])
+            _count_released(now, reply)
     if len(owners) < REVIEW_PAGE:
         logger.info('event=go_cover_review outcome=complete totals=%s', json.dumps(totals, sort_keys=True))
-        state = {'day': day, 'released': state['released'], 'next_at': now + REVIEW_EVERY_SECONDS}
+        state = {'next_at': now + REVIEW_EVERY_SECONDS}
     else:
         state['totals'] = totals
     redis_db.r.set(REVIEW_STATE, json.dumps(state), ex=2 * 86400)

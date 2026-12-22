@@ -149,7 +149,12 @@ def workerd(monkeypatch):
     monkeypatch.setattr(
         go_paid_release.redis_db,
         'r',
-        SimpleNamespace(get=fake.redis.get, set=lambda key, value, ex: fake.redis.update({key: value})),
+        SimpleNamespace(
+            get=fake.redis.get,
+            set=lambda key, value, ex: fake.redis.update({key: value}),
+            incrby=lambda key, n: fake.redis.update({key: fake.redis.get(key, 0) + n}),
+            expire=lambda key, seconds: None,
+        ),
     )
     return fake
 
@@ -231,14 +236,18 @@ def test_the_review_pages_every_owner_then_rests(workerd, monkeypatch):
         go_paid_release.reconcile()
     assert [call[0] for call in workerd.calls] == ['a', 'c']
     state = json.loads(workerd.redis[go_paid_release.REVIEW_STATE])
-    assert state['next_at'] == NOW + go_paid_release.REVIEW_EVERY_SECONDS and state['released'] == 120
+    assert state['next_at'] == NOW + go_paid_release.REVIEW_EVERY_SECONDS
+    assert workerd.redis[go_paid_release._released_key(NOW)] == 120
 
 
-def test_the_review_stops_releasing_at_its_daily_bound(workerd, monkeypatch):
-    monkeypatch.setattr(go_paid_release, 'REVIEW_DAILY_SECONDS', 200)
-    workerd.due = ['a', 'b', 'c']
+def test_saves_and_the_review_share_one_daily_bound_and_fail_nothing(workerd, monkeypatch):
+    monkeypatch.setattr(go_paid_release, 'DAILY_SECONDS', 200)
+    workerd.rows, workerd.due = [Snapshot('buyer')], ['a', 'b']
     go_paid_release.reconcile()
-    assert workerd.calls == [('a', 'funded', False), ('b', 'funded', False), ('c', 'funded', True)]
+    assert workerd.calls == [('buyer', 'funded', False), ('a', 'funded', False), ('b', 'funded', True)]
+    workerd.rows, workerd.settled = [Snapshot('next')], []
+    go_paid_release.reconcile()
+    assert workerd.settled == [('defer', 'next', go_paid_release.MAX_RETRY_WAIT_SECONDS)]
 
 
 def test_a_staged_run_releases_only_the_named_group(workerd, monkeypatch):
