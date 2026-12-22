@@ -17,6 +17,7 @@ A link's ``guess`` and the Review journal are encrypted like other Review conten
 
 import hashlib
 import json
+import logging
 from datetime import datetime, timezone
 from itertools import product
 from typing import Any, Iterable
@@ -29,7 +30,12 @@ from database.read_boundary import parse_payload_strict
 from models.relations import normalized_relation_words
 from models.review import ReviewChange
 
+logger = logging.getLogger(__name__)
+
 MAX_LINKS_PER_SIDE = 100
+VISIBLE_LINK_STATES = ('confirmed', 'proposed')
+# Caps get_all fan-out at MAX_IDENTITIES**2 (100 docs) per pair; heavily merged
+# people beyond this cap are logged so truncation is never silent.
 MAX_IDENTITIES = 10
 # The fields a Review answer owns; sources may grow underneath it.
 _OWNED = ('a', 'b', 'relation', 'kind', 'state', 'decided_by_user')
@@ -61,9 +67,25 @@ def rejection_id(a: str, b: str, kind: str, relation: str) -> str:
     return _hash([a, b, kind, normalized_relation_words(relation)])
 
 
+def bound_identities(ids: Iterable[str], *, context: str) -> list[str]:
+    """Deduplicate and cap merged identities, logging when older merged ids are truncated."""
+    unique = list(dict.fromkeys(ids))
+    if len(unique) > MAX_IDENTITIES:
+        logger.warning(
+            'person_relations.%s: truncating %d merged identities to MAX_IDENTITIES=%d; '
+            'older merged links or rejections outside the cap may be missed',
+            context,
+            len(unique),
+            MAX_IDENTITIES,
+        )
+        return unique[:MAX_IDENTITIES]
+    return unique
+
+
 def rejection_ids(a_ids: Iterable[str], b_ids: Iterable[str], kind: str, relation: str) -> list[str]:
     """Every id a rejection of these words for this pair may be stored under."""
-    a_ids, b_ids = list(a_ids)[:MAX_IDENTITIES], list(b_ids)[:MAX_IDENTITIES]
+    a_ids = bound_identities(a_ids, context='rejection_ids')
+    b_ids = bound_identities(b_ids, context='rejection_ids')
     return list(dict.fromkeys(rejection_id(a, b, kind, relation) for a, b in product(a_ids, b_ids)))
 
 
@@ -105,18 +127,19 @@ def _write(uid: str, tx: Any, ref: Any, row: dict) -> None:
 
 
 def links_touching(uid: str, entity_ids: list[str], *, firestore_client: Any = None) -> list[dict]:
-    """Links whose a or b is one of these ids, newest first, bounded per side."""
+    """Visible (confirmed/proposed) links whose a or b is one of these ids, newest first, bounded per side and state."""
     ids = sorted(set(entity_ids))[:30]
     if not ids:
         return []
     collection = _links(uid, _client(firestore_client))
     rows: dict[str, dict] = {}
-    for spec in (review_queries.RELATION_LINKS_BY_A, review_queries.RELATION_LINKS_BY_B):
-        query = spec.build(collection, {'entity_ids': ids}, field_filter_factory=FieldFilter)
-        for snapshot in query.order_by('updated_at', direction='DESCENDING').limit(MAX_LINKS_PER_SIDE).stream():
-            data = store.decode_doc(uid, snapshot.to_dict()) or {}
-            if data.get('a') and data.get('b') and data.get('relation') and data.get('updated_at'):
-                rows[snapshot.id] = {**data, 'link_id': snapshot.id}
+    for state in VISIBLE_LINK_STATES:
+        for spec in (review_queries.RELATION_LINKS_BY_A, review_queries.RELATION_LINKS_BY_B):
+            query = spec.build(collection, {'state': state, 'entity_ids': ids}, field_filter_factory=FieldFilter)
+            for snapshot in query.order_by('updated_at', direction='DESCENDING').limit(MAX_LINKS_PER_SIDE).stream():
+                data = store.decode_doc(uid, snapshot.to_dict()) or {}
+                if data.get('a') and data.get('b') and data.get('relation') and data.get('updated_at'):
+                    rows[snapshot.id] = {**data, 'link_id': snapshot.id}
     return sorted(rows.values(), key=lambda row: (row['updated_at'], row['link_id']), reverse=True)
 
 
@@ -128,7 +151,8 @@ def pair_links(
     Link ids are deterministic over (a, b), so no listing is needed and no
     older row of the pair can fall outside a page.
     """
-    a_ids, b_ids = list(a_ids)[:MAX_IDENTITIES], list(b_ids)[:MAX_IDENTITIES]
+    a_ids = bound_identities(a_ids, context='pair_links')
+    b_ids = bound_identities(b_ids, context='pair_links')
     client = _client(firestore_client)
     keys = list(dict.fromkeys(link_id(a, b) for a, b in product(a_ids, b_ids)))
     rows = []

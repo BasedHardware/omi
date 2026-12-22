@@ -104,7 +104,9 @@ def relation_endpoint(uid: str, entity_id: str) -> dict:
         'entity_id': node['entity_id'],
         'name': node['name'],
         'is_placeholder': bool(node.get('is_placeholder')),
-        'identities': [node['entity_id'], *node.get('merged_entity_ids', [])][:10],
+        'identities': person_relations.bound_identities(
+            [node['entity_id'], *node.get('merged_entity_ids', [])], context='relation_endpoint'
+        ),
     }
 
 
@@ -139,6 +141,16 @@ def _relations_of(uid: str, person: dict) -> list[RelationResponse]:
             continue
         if pair not in pairs or person_relations.precedence(row) > person_relations.precedence(pairs[pair][0]):
             pairs[pair] = (row, ends)
+    # links_touching queries only visible (confirmed/proposed) rows so rejected links
+    # cannot push older confirmed ones off the page. For pairs with merged identities,
+    # also inspect exact pair_links so a newer rejection on the canonical id still
+    # supersedes an older link stored under a merged id.
+    for pair, (winner, ends) in list(pairs.items()):
+        if len(ends[0]['identities']) > 1 or len(ends[1]['identities']) > 1:
+            for candidate in person_relations.pair_links(uid, ends[0]['identities'], ends[1]['identities']):
+                if person_relations.precedence(candidate) > person_relations.precedence(winner):
+                    winner = candidate
+            pairs[pair] = (winner, ends)
     result = [
         RelationResponse(
             link_id=row['link_id'],
@@ -466,7 +478,9 @@ def get_entity_page(uid: str, entity_id: str) -> EntityPage:
                     'entity_id': entity_id,
                     'name': node['name'],
                     'is_placeholder': bool(node.get('is_placeholder')),
-                    'identities': identities,
+                    'identities': person_relations.bound_identities(
+                        [entity_id, *node.get('merged_entity_ids', [])], context='entity_page'
+                    ),
                 },
             )
             if node['type'] == 'person'

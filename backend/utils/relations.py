@@ -9,14 +9,21 @@ cannot bring back a decision made under an older id.
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import logging
 from uuid import uuid4
 
-from database import people as people_db, person_relations, review_store as store
+from database import people as people_db, person_relations, review_store as store, users as users_db
 from database.entities import person_entity_id
 from models.agent_refs import base_ref
 from models.relations import RelationCreate, RelationResponse
 from models.review import ChangeRef, EntitySummary, RelationItem, ReviewChange
 from utils import entity_pages
+
+logger = logging.getLogger(__name__)
+
+# Cap active people when POST /v1/relations creates a brand-new placeholder so
+# fail_open write rate limits cannot flood users/{uid}/people with placeholders.
+MAX_PLACEHOLDERS = 200
 
 
 @dataclass(frozen=True)
@@ -46,17 +53,34 @@ def suggestion_key(a: str, b: str, kind: str, relation: str) -> str:
     return 'relation:' + person_relations.rejection_id(a, b, kind, relation)
 
 
-def _placeholder_or_person(uid: str, name: str) -> str:
+def _placeholder_or_person(uid: str, name: str, *, created_placeholders: list[str] | None = None) -> str:
     """The person with this name, else a placeholder people doc for them.
 
     A placeholder is an ordinary person row, so rename, speaker labelling and
-    same-person merge all keep working on it.
+    same-person merge all keep working on it. Reusing an existing person by
+    name never counts against MAX_PLACEHOLDERS.
     """
+    existing = users_db.get_person_by_name(uid, name)
+    if existing is not None:
+        return person_entity_id(existing['id'])
+    if users_db.count_people(uid) >= MAX_PLACEHOLDERS:
+        raise store.ReviewConflict('Placeholder person limit reached')
     now = datetime.now(timezone.utc)
+    new_id = str(uuid4())
     person = people_db.get_or_create_person_by_name(
-        uid, {'id': str(uuid4()), 'name': name, 'created_at': now, 'updated_at': now, 'is_placeholder': True}
+        uid, {'id': new_id, 'name': name, 'created_at': now, 'updated_at': now, 'is_placeholder': True}
     )
+    if created_placeholders is not None and person.id == new_id:
+        created_placeholders.append(new_id)
     return person_entity_id(person.id)
+
+
+def _cleanup_orphan_placeholders(uid: str, placeholder_ids: list[str]) -> None:
+    for person_id in placeholder_ids:
+        try:
+            users_db.delete_person(uid, person_id)
+        except Exception:
+            logger.warning('relations.create_link: failed to clean up orphan placeholder %s', person_id, exc_info=True)
 
 
 def _response(row: dict, a: dict, b: dict) -> RelationResponse:
@@ -82,17 +106,30 @@ def create_link(uid: str, request: RelationCreate) -> RelationResponse:
         entity_pages.relation_endpoint(uid, request.a)
     if request.b is not None:
         entity_pages.relation_endpoint(uid, request.b)
-    a_id = request.a if request.a is not None else _placeholder_or_person(uid, request.a_name or '')
-    b_id = request.b if request.b is not None else _placeholder_or_person(uid, request.b_name or '')
-    pair = resolve_pair(uid, a_id, b_id)
-    row = person_relations.set_user_link(
-        uid,
-        a=pair.a['entity_id'],
-        b=pair.b['entity_id'],
-        relation=request.relation,
-        kind=request.kind,
-        superseded=pair.row_ids,
-    )
+    created_placeholders: list[str] = []
+    try:
+        a_id = (
+            request.a
+            if request.a is not None
+            else _placeholder_or_person(uid, request.a_name or '', created_placeholders=created_placeholders)
+        )
+        b_id = (
+            request.b
+            if request.b is not None
+            else _placeholder_or_person(uid, request.b_name or '', created_placeholders=created_placeholders)
+        )
+        pair = resolve_pair(uid, a_id, b_id)
+        row = person_relations.set_user_link(
+            uid,
+            a=pair.a['entity_id'],
+            b=pair.b['entity_id'],
+            relation=request.relation,
+            kind=request.kind,
+            superseded=pair.row_ids,
+        )
+    except Exception:
+        _cleanup_orphan_placeholders(uid, created_placeholders)
+        raise
     return _response(row, pair.a, pair.b)
 
 

@@ -41,20 +41,30 @@ PROJECT_TASKS = Q(
     (F('workstream_id', '==', 'entity_id'),),
     (I('workstream_id', order='ASCENDING'), I('created_at', order='DESCENDING'), I('__name__', order='DESCENDING')),
 )
-# Relation links touching any identity of a person, newest first.
+# Visible relation links touching any identity of a person, newest first per state.
 RELATION_LINKS_BY_A = Q(
     'review_relation_links_by_a',
     'person_relations',
     'COLLECTION',
-    (F('a', 'in', 'entity_ids'),),
-    (I('a', order='ASCENDING'), I('updated_at', order='DESCENDING'), I('__name__', order='DESCENDING')),
+    (F('state', '==', 'state'), F('a', 'in', 'entity_ids')),
+    (
+        I('state', order='ASCENDING'),
+        I('a', order='ASCENDING'),
+        I('updated_at', order='DESCENDING'),
+        I('__name__', order='DESCENDING'),
+    ),
 )
 RELATION_LINKS_BY_B = Q(
     'review_relation_links_by_b',
     'person_relations',
     'COLLECTION',
-    (F('b', 'in', 'entity_ids'),),
-    (I('b', order='ASCENDING'), I('updated_at', order='DESCENDING'), I('__name__', order='DESCENDING')),
+    (F('state', '==', 'state'), F('b', 'in', 'entity_ids')),
+    (
+        I('state', order='ASCENDING'),
+        I('b', order='ASCENDING'),
+        I('updated_at', order='DESCENDING'),
+        I('__name__', order='DESCENDING'),
+    ),
 )
 REVIEW_QUERY_SPECS = (
     PROPOSALS,

@@ -6409,6 +6409,10 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
           "fieldPath": "a",
           "order": "ASCENDING"
         },
@@ -6426,6 +6430,10 @@
       "collectionGroup": "person_relations",
       "queryScope": "COLLECTION",
       "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
         {
           "fieldPath": "b",
           "order": "ASCENDING"

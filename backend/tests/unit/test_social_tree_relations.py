@@ -56,12 +56,21 @@ def harness(monkeypatch):
     )
 
     def links_touching(uid, entity_ids, **kwargs):
-        rows = [
-            {**store.decode_doc(uid, row), 'link_id': path[-1]}
-            for path, row in db.rows.items()
-            if path[:-1] == ('users', uid, 'person_relations') and (row['a'] in entity_ids or row['b'] in entity_ids)
-        ]
-        return sorted(rows, key=lambda row: (row['updated_at'], row['link_id']), reverse=True)
+        ids = set(entity_ids)
+        collected = {}
+        for state in person_relations.VISIBLE_LINK_STATES:
+            for side in ('a', 'b'):
+                matching = [
+                    {**store.decode_doc(uid, row), 'link_id': path[-1]}
+                    for path, row in db.rows.items()
+                    if path[:-1] == ('users', uid, 'person_relations')
+                    and row.get('state') == state
+                    and row.get(side) in ids
+                ]
+                matching.sort(key=lambda row: (row['updated_at'], row['link_id']), reverse=True)
+                for row in matching[: person_relations.MAX_LINKS_PER_SIDE]:
+                    collected[row['link_id']] = row
+        return sorted(collected.values(), key=lambda row: (row['updated_at'], row['link_id']), reverse=True)
 
     monkeypatch.setattr(person_relations, 'links_touching', links_touching)
     monkeypatch.setattr(
@@ -75,13 +84,34 @@ def harness(monkeypatch):
         lambda uid, key: store.user(uid).collection('people').document(key).get().to_dict(),
     )
 
-    def get_or_create_person_by_name(uid, data):
+    def get_person_by_name(uid, name):
         for path, row in db.rows.items():
-            if path[:-1] == ('users', uid, 'people') and row.get('name') == data['name']:
-                return PersonEntity(**{**row, 'id': path[-1]})
+            if path[:-1] == ('users', uid, 'people') and row.get('is_dismissed') is not True and row.get('name') == name:
+                return {**row, 'id': path[-1]}
+        return None
+
+    def count_people(uid):
+        return len(
+            [
+                path
+                for path, row in db.rows.items()
+                if path[:-1] == ('users', uid, 'people') and row.get('is_dismissed') is not True
+            ]
+        )
+
+    def delete_person(uid, person_id):
+        db.rows.pop(('users', uid, 'people', person_id), None)
+
+    def get_or_create_person_by_name(uid, data):
+        existing = get_person_by_name(uid, data['name'])
+        if existing is not None:
+            return PersonEntity(**existing)
         store.user(uid).collection('people').document(data['id']).set({**data, 'is_user_created': True})
         return PersonEntity(**data)
 
+    monkeypatch.setattr(relations.users_db, 'get_person_by_name', get_person_by_name)
+    monkeypatch.setattr(relations.users_db, 'count_people', count_people)
+    monkeypatch.setattr(relations.users_db, 'delete_person', delete_person)
     monkeypatch.setattr(relations.people_db, 'get_or_create_person_by_name', get_or_create_person_by_name)
     for key, name in (('a', 'Asha'), ('b', 'Bilal')):
         store.user(UID).collection('people').document(key).set({'id': key, 'name': name})
@@ -749,3 +779,122 @@ def test_a_pair_is_read_exactly_by_id_however_many_links_its_people_have(harness
     assert added.status_code == 200, added.text
     pair_rows = [row for row in link_rows(db).values() if row['b'] == 'person:a']
     assert len(pair_rows) == 1 and store.decode_doc(UID, pair_rows[0])['relation'] == 'elder brother'
+
+
+def test_truncating_merged_identities_logs_a_warning(harness, caplog):
+    _, db = harness
+    merged_ids = [f'person:old-{index}' for index in range(person_relations.MAX_IDENTITIES + 3)]
+    store.user(UID).collection('knowledge_nodes').document('person:a').set({'merged_entity_ids': merged_ids})
+    with caplog.at_level('WARNING', logger=person_relations.__name__):
+        endpoint = entity_pages.relation_endpoint(UID, 'person:a')
+    assert len(endpoint['identities']) == person_relations.MAX_IDENTITIES
+    assert 'truncating' in caplog.text and 'MAX_IDENTITIES' in caplog.text
+
+
+def test_many_removed_links_do_not_push_older_confirmed_links_off_the_page(harness):
+    client, db = harness
+    old = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    confirmed_id = person_relations.link_id('person:a', 'user')
+    store.user(UID).collection('person_relations').document(confirmed_id).set(
+        store.encode_doc(
+            UID,
+            {
+                'a': 'person:a',
+                'b': 'user',
+                'relation': 'sister',
+                'kind': 'sibling',
+                'state': 'confirmed',
+                'decided_by_user': True,
+                'guess': None,
+                'sources': [],
+                'updated_at': old,
+            },
+        )
+    )
+    now = datetime.now(timezone.utc)
+    for index in range(person_relations.MAX_LINKS_PER_SIDE + 20):
+        other = f'person:removed-{index}'
+        store.user(UID).collection('person_relations').document(person_relations.link_id('person:a', other)).set(
+            store.encode_doc(
+                UID,
+                {
+                    'a': 'person:a',
+                    'b': other,
+                    'relation': 'friend',
+                    'kind': 'friend',
+                    'state': 'rejected',
+                    'decided_by_user': True,
+                    'guess': None,
+                    'sources': [],
+                    'updated_at': now,
+                },
+            )
+        )
+    assert [(row['link_id'], row['relation']) for row in listed(client, 'person:a')] == [(confirmed_id, 'sister')]
+
+
+def test_placeholder_creation_cleans_up_orphan_on_failure_and_enforces_cap(harness, monkeypatch):
+    client, db = harness
+    # Creating two placeholders together succeeds.
+    both = client.post(
+        '/v1/relations',
+        json={'a_name': 'Uncle', 'b_name': 'Aunt', 'relation': 'husband', 'kind': 'partner'},
+    )
+    assert both.status_code == 200, both.text
+    assert both.json()['a']['is_placeholder'] is True and both.json()['b']['is_placeholder'] is True
+    assert people_count(db) == 4
+
+    # If creating b fails after a is created, the new a placeholder is cleaned up (no orphan).
+    real_create = relations.people_db.get_or_create_person_by_name
+
+    def fail_on_b(uid, data):
+        if data['name'] == 'BrokenB':
+            raise RuntimeError('simulated write failure')
+        return real_create(uid, data)
+
+    monkeypatch.setattr(relations.people_db, 'get_or_create_person_by_name', fail_on_b)
+    with pytest.raises(RuntimeError, match='simulated write failure'):
+        client.post(
+            '/v1/relations',
+            json={'a_name': 'TempA', 'b_name': 'BrokenB', 'relation': 'friend', 'kind': 'friend'},
+        )
+    assert people_count(db) == 4
+    monkeypatch.setattr(relations.people_db, 'get_or_create_person_by_name', real_create)
+
+    # Enforces MAX_PLACEHOLDERS and leaves no orphan if b hits the cap after a is created.
+    monkeypatch.setattr(relations, 'MAX_PLACEHOLDERS', 5)
+    capped = client.post(
+        '/v1/relations',
+        json={'a_name': 'FirstNew', 'b_name': 'SecondOverCap', 'relation': 'friend', 'kind': 'friend'},
+    )
+    assert capped.status_code == 409, capped.text
+    assert people_count(db) == 4
+
+    # Linking an existing person by name still works even at the cap.
+    monkeypatch.setattr(relations, 'MAX_PLACEHOLDERS', 4)
+    existing = client.post(
+        '/v1/relations',
+        json={'a_name': 'Asha', 'b_name': 'Bilal', 'relation': 'colleague', 'kind': 'colleague'},
+    )
+    assert existing.status_code == 200, existing.text
+    assert people_count(db) == 4
+
+
+def test_another_user_cannot_list_or_delete_a_link(harness):
+    client, db = harness
+    created = add(client, relation='sister')
+    assert created.status_code == 200, created.text
+    link_id = created.json()['link_id']
+
+    other_uid = 'synthetic-social-tree-other'
+    store.user(other_uid).collection('people').document('a').set({'id': 'a', 'name': 'Other Asha'})
+    client.app.dependency_overrides[router.auth.get_current_user_uid] = lambda: other_uid
+    try:
+        assert listed(client, 'person:a') == []
+        assert listed(client, 'user') == []
+        assert client.delete(f'/v1/relations/{link_id}').status_code == 404
+    finally:
+        client.app.dependency_overrides[router.auth.get_current_user_uid] = lambda: UID
+
+    assert [(row['link_id'], row['relation']) for row in listed(client, 'person:a')] == [(link_id, 'sister')]
+    assert pair_link(db)['state'] == 'confirmed'
