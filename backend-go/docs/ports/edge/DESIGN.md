@@ -108,7 +108,7 @@ No Firestore write, no tenant data, no object, no job. `POST /v1/proactivity/ite
 | 4 | nothing outside the process | the same |
 | 5–14 | nothing in the handler | the same |
 | 15 | per process, not per request: one Redis GET every 15 s and one Firestore read (`omi_flags_meta/state`) every 60 s; `1 + N` reads (N = number of rules) on a cold process and after each version change | the same cadence and the same reads |
-| 16 | per request, uncached: `C` reads for the `trends` documents plus `T` reads for every topic document under the kept categories | the same reads |
+| 16 | per process, at most once every 60 s: `C` reads for the `trends` documents plus `T` reads for every topic document under the kept categories | the same cadence and the same reads |
 | auth for 3, 5–15 | the dependency's reads (deletion marker and the rest of `_resolve_current_user_uid`, `endpoints.py:339`) | the shell's; out of this unit's scope |
 
 ## The production number that would prove it
