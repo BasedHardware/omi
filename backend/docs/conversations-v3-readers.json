@@ -743,6 +743,10 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/batch_pipeline/record_wal_cleanup.py:collection": {
+    "policy": "storage",
+    "reason": "Reads the owner-scoped recording marker to release an unaccepted original reservation and its quota in one transaction."
+  },
   "backend/utils/batch_pipeline/record_wal_original.py:collection": {
     "policy": "storage",
     "reason": "Marks a single owner-scoped recording in the same transaction that verifies the source sessions and reserves its private original."
