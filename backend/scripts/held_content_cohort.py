@@ -10,6 +10,7 @@ from google.cloud import firestore
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config.rollout_cohorts import COLLECTION, parse_cohort
+from database.firestore_target import resolve_database_id
 from database.rollout_cohorts import HELD_CONTENT_DOCUMENT
 
 
@@ -47,7 +48,8 @@ def main(argv=None, *, client_factory=None) -> int:
         print('Select the matching GCP operator tier before applying.', file=sys.stderr)
         return 2
     try:
-        client = (client_factory or firestore.Client)(project=args.project)
+        # Production has only named databases (omi-uc1, omi-flags); (default) does not exist there.
+        client = (client_factory or firestore.Client)(project=args.project, database=resolve_database_id(args.project))
         client.collection(COLLECTION).document(HELD_CONTENT_DOCUMENT).set(
             {'environment': args.environment, 'tokens': tokens}, timeout=3.0, retry=None
         )
