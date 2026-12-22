@@ -783,6 +783,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         entries = ',\n'.join(
             '        ' + json.dumps({'name': name, 'value': bindings[name]['value']})
             for name in (
+                *(('STRIPE_DUNNING_GRACE_ENABLED',) if service == 'backend' else ()),
                 'HOSTED_LID_API_URL',
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED',
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT',
@@ -3781,7 +3782,7 @@ def test_prod_experiment_capture_token_is_only_on_backend_and_notifications_job(
     assert job_env['OMI_FLAGS_FIRESTORE_PROJECT']['value'] == 'based-hardware'
     assert job_env['OMI_FLAGS_FIRESTORE_DATABASE']['value'] == 'omi-flags'
     assert job_env['FIRST_WEEK_SILENCE_PUSH_MODE']['value'] == 'on'
-    assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'dry_run'
+    assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'on'
 
     classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
     assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' in classification['kinds']['config']

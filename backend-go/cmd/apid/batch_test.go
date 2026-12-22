@@ -35,6 +35,15 @@ import (
 
 const batchUnits = "--allowlist=edge,updates,appscatalog,desktop"
 
+func TestQuietSuccessDefaultsOn(t *testing.T) {
+	t.Parallel()
+	for value, quiet := range map[string]bool{"": true, "off": true, "true": true, "on": false} {
+		if got := quietSuccess(func(string) string { return value }); got != quiet {
+			t.Errorf("APID_LOG_SUCCESS_REQUESTS=%q: quiet %v, want %v", value, got, quiet)
+		}
+	}
+}
+
 func TestBatchManifest(t *testing.T) {
 	dump := func(units string) []byte {
 		t.Helper()

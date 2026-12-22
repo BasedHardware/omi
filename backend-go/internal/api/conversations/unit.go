@@ -18,6 +18,8 @@ var (
 	ErrLocked = errors.New("conversation locked")
 	// ErrUnsupported reports a projection unavailable in the draft.
 	ErrUnsupported = errors.New("conversation projection unavailable")
+	// ErrPendingAudio marks a failed lookup of the synthetic processing row.
+	ErrPendingAudio = errors.New("pending audio temporarily unavailable")
 	// ErrSource reports an unsupported provenance constraint.
 	ErrSource = errors.New("unsupported conversation source")
 	// ErrRefused reports a row Python serves whose bytes Go cannot prove: the request answers
@@ -115,10 +117,12 @@ type Reader interface {
 
 // DetailRead is a detail request on a shape the unit serves (see detailShape).
 type DetailRead struct {
+	CanForwardDetail bool
 	ID               string
 	Source           *string
 	IncludeDiscarded *bool // nil = omitted
 	StatusPoll       bool
+	Platform         string
 }
 
 const (
@@ -145,7 +149,7 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	// (ErrUnsupported), so the route is a pure read.
 	detail := policy
 	detail.Effect = apix.EffectPureRead
-	detail.Headers = []string{explicitOpenHeader}
+	detail.Headers = []string{explicitOpenHeader, platformHeader, DetailFallbackHeader}
 	routes := append(collectionRoutes(reader, policy, clk), apix.Route{
 		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: detail,
 		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailRead) (json.RawMessage, error) {
@@ -158,6 +162,9 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	routes = append(routes, mediaRoutes(reader, policy)...)
 	return apix.Unit{Name: "conversations", Reasons: Reasons(), Routes: routes}
 }
+
+// DetailFallbackHeader routes the second hop to Python. It grants no authority.
+const DetailFallbackHeader = "X-Omi-Apid-Fallback"
 
 // explicitOpenHeader is the phone app's explicit open of a conversation (X-Omi-Recording-Detail: 1).
 const explicitOpenHeader = "X-Omi-Recording-Detail"
@@ -176,13 +183,14 @@ func detailShape(in apix.Input) (poll, ok bool) {
 	case len(values) == 1 && values[0] == "1":
 		return true, true
 	case len(values) == 0:
-		return false, in.Header(explicitOpenHeader) != "1"
+		// Fail closed if a missing or stale LB guard sends our handoff back to Go.
+		return false, in.Header(explicitOpenHeader) != "1" && in.Header(DetailFallbackHeader) == ""
 	}
 	return false, false
 }
 
 func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
-	query := DetailRead{ID: in.Path("conversation_id")}
+	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader)}
 	if value, ok := queryValue(in, "source"); ok {
 		query.Source = &value
 	}
@@ -195,6 +203,7 @@ func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 		return DetailRead{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	}
 	query.IncludeDiscarded, query.StatusPoll = discarded, poll
+	query.CanForwardDetail = in.CanForwardDetail && !poll
 	return query, nil
 }
 
@@ -215,6 +224,8 @@ func responseError(err error) error {
 		return &apix.Error{Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation."}
 	case errors.Is(err, ErrScanBudget):
 		return &apix.Error{Status: 503, Reason: scanBudget, Detail: "Filtered conversation count exceeds scan budget"}
+	case errors.Is(err, ErrPendingAudio):
+		return &apix.Error{Status: 503, Reason: refused, Detail: "Pending audio temporarily unavailable", Header: map[string]string{"Retry-After": "2"}}
 	case errors.Is(err, ErrUnsupported):
 		return &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	case errors.Is(err, ErrRefused):

@@ -170,6 +170,27 @@ void main() {
     owner.savedReconnect.stop();
   });
 
+  test('Home offers the pendant this service connects, and not one it cannot', () async {
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveString('uid', 'u1');
+    await prefs.saveStringList('pairedDeviceIds:u1', [a, b]);
+    await prefs.btDeviceSet(pendant(a));
+    await prefs.btDeviceSet(pendant(b));
+    final owner = service();
+    expect(prefs.accountBtDevice?.device.id, b);
+    expect(owner.savedReconnect.target(), b);
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls.where((call) => call.startsWith('manage:')), ['manage:$b']);
+
+    // Without a locator the service has no target, so a Connect here would only wait and fail.
+    await prefs.btDeviceSet(BtDevice(id: a, name: 'Omi', type: DeviceType.omi, rssi: -50));
+    calls.clear();
+    expect(prefs.accountBtDevice, isNull);
+    expect(owner.savedReconnect.target(), isNull);
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls.where((call) => call.startsWith('manage:')), isEmpty);
+  });
+
   test('user-initiated reconnect still respects DFU pause and stale-bond recovery', () async {
     await SharedPreferencesUtil().btDeviceSet(pendant(a));
     final owner = service();

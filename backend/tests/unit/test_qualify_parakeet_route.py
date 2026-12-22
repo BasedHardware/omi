@@ -512,7 +512,7 @@ async def test_actual_main_handler_flushes_before_transport_finish(monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_bounded_production_cleanup_cancellation_is_reported(monkeypatch, fast_clock):
+async def test_bounded_production_cleanup_cancellation_is_reported(monkeypatch, fast_clock, capsys):
     original_wait = asyncio.wait_for
 
     async def short_wait(awaitable, timeout):
@@ -537,8 +537,10 @@ async def test_bounded_production_cleanup_cancellation_is_reported(monkeypatch, 
     transport = ClientClosesTransport()
     monkeypatch.setattr(streaming.websockets, 'connect', transport.connect)
     _, pcm = probe.load_corpus()
-    result = await probe.stream_check(streaming, 'http://legacy', pcm)
-    assert result['close_code'] == 1000
+    # A receiver cancelled before the provider closed never proved the tail flushed: the socket is dead.
+    assert not await probe.receipt('v3', lambda: probe.stream_check(streaming, 'http://legacy', pcm), 5, {})
+    result = json.loads(capsys.readouterr().out)
+    assert result['reason'] == 'connection dead during finalize' and result['finalize_sent'] is True
     assert result['receiver_task']['state'] == 'cancelled'
     assert result['sender_task']['state'] in {'completed', 'cancelled'}
     assert not transport.open

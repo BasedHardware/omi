@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
@@ -52,6 +53,7 @@ func openSessionReplay(ctx context.Context, k *replayDatabase, corpus batchstub.
 		erased: make(map[string]bool),
 		claims: make(map[string]replayClaim), paused: make(map[string]bool),
 	}
+	r.privacy.DiscardProvisional = batchconv.SessionWriter{Docs: k.docs}.ProvisionalCleanup(k.queue)
 	r.attempts = r.SessionMaxAttempts()
 	if r.attempts <= 0 {
 		r.attempts = sessionstore.DefaultMaxAttempts

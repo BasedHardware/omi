@@ -724,22 +724,31 @@ def test_quarantine_legal_hold_no_ttl_and_magicmock_truthiness():
 
 def test_device_pairing_state_read_only_idempotent_hash_and_http_contract(monkeypatch):
     created_at = datetime(2026, 12, 16, 8, 0, tzinfo=timezone.utc)
+    t_seen = datetime(2026, 12, 16, 9, 0, tzinfo=timezone.utc)
     t1 = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
     t2 = datetime(2026, 12, 16, 11, 0, tzinfo=timezone.utc)
     db = _FakeFirestore(users={'owner-synth': {'created_at': created_at}})
     raw_mac = 'AA:BB:CC:DD:EE:FF'
 
-    # 1. Read-only check before clearing ring: ZERO writes
+    # 1. Pre-pairing check on account with no prior trusted conversations stamps first_pairing_seen_at (not paired_pendants)
     state0 = device_pairing_state_db.get_or_update_device_pairing_state(
-        'owner-synth', raw_mac, firmware_version='3.0.24', mark_paired=False, firestore_client=db
+        'owner-synth', raw_mac, firmware_version='3.0.24', mark_paired=False, now=t_seen, firestore_client=db
     )
-    assert db.transactions == []
     assert state0 == {
         'previously_paired': False,
         'first_paired_at': None,
         'first_device_paired_at': None,
         'account_created_at': created_at.isoformat(),
+        'is_first_time_buyer': True,
+        'first_pairing_seen_at': t_seen.isoformat(),
     }
+    assert 'paired_pendants' not in db.users['owner-synth']
+    tx_count_after_seen = len(db.transactions)
+    state0_repeat = device_pairing_state_db.get_or_update_device_pairing_state(
+        'owner-synth', raw_mac, firmware_version='3.0.24', mark_paired=False, firestore_client=db
+    )
+    assert len(db.transactions) == tx_count_after_seen
+    assert state0_repeat == state0
 
     # 2. First mark_paired=True records hashed device key + first_device_paired_at
     state1 = device_pairing_state_db.get_or_update_device_pairing_state(
@@ -750,6 +759,8 @@ def test_device_pairing_state_read_only_idempotent_hash_and_http_contract(monkey
         'first_paired_at': t1.isoformat(),
         'first_device_paired_at': t1.isoformat(),
         'account_created_at': created_at.isoformat(),
+        'is_first_time_buyer': False,
+        'first_pairing_seen_at': t_seen.isoformat(),
     }
     stored_user = db.users['owner-synth']
     assert raw_mac not in json.dumps(stored_user, default=str)
@@ -762,6 +773,7 @@ def test_device_pairing_state_read_only_idempotent_hash_and_http_contract(monkey
     )
     assert state2['previously_paired'] is True
     assert state2['first_paired_at'] == t1.isoformat()
+    assert state2['is_first_time_buyer'] is False
 
     # 4. Idempotent second mark_paired preserves original first_paired_at & updates firmware_version
     state3 = device_pairing_state_db.get_or_update_device_pairing_state(
@@ -770,6 +782,7 @@ def test_device_pairing_state_read_only_idempotent_hash_and_http_contract(monkey
     assert state3['previously_paired'] is False
     assert state3['first_paired_at'] == t2.isoformat()
     assert state3['first_device_paired_at'] == t1.isoformat()
+    assert state3['is_first_time_buyer'] is False
 
     # 4b. When users/{uid}.created_at is absent, falls back to Firebase Auth account_created_at
     from database import sync_capture_clock
@@ -778,7 +791,7 @@ def test_device_pairing_state_read_only_idempotent_hash_and_http_contract(monkey
     auth_created = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
     with patch.object(sync_capture_clock, 'account_created_at', return_value=auth_created.timestamp()):
         state_fallback = device_pairing_state_db.get_or_update_device_pairing_state(
-            'owner-synth', raw_mac, mark_paired=False, firestore_client=db_no_created
+            'owner-synth', raw_mac, mark_paired=False, now=t_seen, firestore_client=db_no_created
         )
     assert state_fallback['account_created_at'] == auth_created.isoformat()
 
@@ -793,16 +806,16 @@ def test_device_pairing_state_read_only_idempotent_hash_and_http_contract(monkey
             'first_paired_at': t1.isoformat(),
             'first_device_paired_at': t1.isoformat(),
             'account_created_at': created_at.isoformat(),
+            'is_first_time_buyer': False,
+            'first_pairing_seen_at': t_seen.isoformat(),
         },
     )
     req = users_router.DevicePairingStateRequest(device_key=raw_mac, firmware_version='3.0.24', mark_paired=False)
     resp = asyncio.run(users_router.device_pairing_state(req, uid='owner-synth'))
-    assert resp == {
-        'previously_paired': True,
-        'first_paired_at': t1.isoformat(),
-        'first_device_paired_at': t1.isoformat(),
-        'account_created_at': created_at.isoformat(),
-    }
+    validated = users_router.DevicePairingStateResponse.model_validate(resp)
+    assert validated.previously_paired is True
+    assert validated.is_first_time_buyer is False
+    assert validated.first_pairing_seen_at == t_seen.isoformat()
     with pytest.raises(ValidationError):
         users_router.DevicePairingStateRequest(device_key='   ', mark_paired=False)
 

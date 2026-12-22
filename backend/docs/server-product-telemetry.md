@@ -120,7 +120,9 @@ takes the 2% default.
 
 ## Hosted MCP success
 
-`MCP Tool Use Succeeded` schema **2** emits on **every** authenticated,
+The server no longer emits `MCP Tool Use Succeeded` (MCP-RAW-100); the
+`MCP Daily Activity` rollup below is the PostHog record, and historical raw rows
+remain. The rollup counts what that event did: schema **2** covered **every** authenticated,
 authorized application-successful registered `tools/call`, unsampled. Empty
 successful reads and registered list tools count. Protocol initialize,
 `tools/list`, notifications, validation/auth/rate-limit errors, JSON-RPC failures
@@ -186,14 +188,13 @@ capture is requeued. Redis and scheduling failures emit the shared
 more qualifying calls (raw on a tie; the largest snapshot by `raw_calls`). The
 counts and the UTC day match the raw stream (the day comes from the success
 time). Gaps use Redis TIME, one clock ordered across instances, so they can
-differ from the raw event clock by queue delay; the first full day's comparison
-against the raw reader gates switching the raw event off.
+differ from the raw event clock by queue delay.
 
 Kill switch: `MCP_DAILY_ROLLUP_ENABLED` (on unless `0`/`false`/`off`/`no`).
-Redis errors fail open and never touch the raw event. The server keeps emitting
-the raw event. `contracts/analytics/posthog.json` already drops it at ingestion;
-the release owner applies that only after the first full UTC day of snapshots
-matches the raw-row reader.
+Redis errors fail open. With the rollup on, the server does not emit the raw event;
+`contracts/analytics/posthog.json` also drops it at ingestion for replicas that
+still run older code. With the rollup off, the server falls back to the raw event:
+re-enable it at ingestion first, or MCP DAU/WAU/MAU go blind.
 
 From `web/admin`, use the existing read-only PostHog credential and set
 `OMI_TV_MCP_RECONCILE_DAY` to the first UTC date served by the rollup from

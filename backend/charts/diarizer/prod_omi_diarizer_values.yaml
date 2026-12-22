@@ -2,8 +2,10 @@
 # This is a YAML-formatted file.
 # Declare variables to be passed into your templates.
 
-# This will set the replicaset count more information can be found here: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
-replicaCount: 1
+# SCA-5987 step 2: the live T4 is stopped; /v2/embedding is served by the batch L4
+# live-embedding clients (liveEmbeddingL4.percent 100, below). Rollback, in one render:
+# replicaCount 1, autoscaling.enabled true, liveEmbeddingL4.percent 0.
+replicaCount: 0
 
 # This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
 image:
@@ -137,7 +139,8 @@ startupProbe:
 
 # This section is for setting up autoscaling more information can be found here: https://kubernetes.io/docs/concepts/workloads/autoscaling/
 autoscaling:
-  enabled: true
+  # SCA-5987 step 2: off with the T4 at zero (a kept HPA would scale the zero back to its minimum).
+  enabled: false
   minReplicas: 1
   maxReplicas: 10
   behavior:
@@ -231,12 +234,22 @@ gateway:
   enabled: true
   name: prod-omi-internal-gateway
 
-# SCA-5987: share of /v2/embedding on the batch L4 MPS clients. Ramp 0 -> 10 -> 100
-# only while prod-omi-batch-pipeline-worker-live-embedding has ready endpoints;
-# 10 moves Cloud Run callers (shared Gateway) only, 100 also moves in-cluster
-# callers. Auto-rollback trigger and readback: the PR for SCA-5987. Rollback: 0.
+# SCA-5987: share of /v2/embedding on the batch L4 MPS clients. 10 moves Cloud
+# Run callers (shared Gateway) only, 100 also moves in-cluster callers.
+# Step 1: 100 with the live T4 still up (serving 2026-12-20 04:02Z). On a live install the chart
+# refuses to raise percent above the live route unless the L4 Service has a
+# ready endpoint in every requiredZones entry, and refuses a zero T4 while
+# percent > 0 unless at least 2 of them are ready (templates/_helpers.tpl).
+# Holding or lowering percent and restoring T4 replicas are never gated.
+# Release order: step 1, then step 2, with the batch L4 floor still at 6; the
+# node-pool min moves 6 -> 3 only after the cutover holds. Falsifier: /v2/embedding p95 above 150 ms or 5xx
+# above 0.5% for 15 minutes. Rollback: percent 0 (the T4 is serving).
+# Step 2 (this file, after 100 held clean): replicaCount 0 and autoscaling.enabled
+# false; the chart refuses it until the live route is at 100.
+# Rollback from step 2: replicaCount 1, autoscaling.enabled true, percent 0.
 liveEmbeddingL4:
-  percent: 0
+  percent: 100
+  requiredZones: [us-central1-a, us-central1-b, us-central1-c]
   serviceName: prod-omi-batch-pipeline-worker-live-embedding
   servicePort: 8080
   targetPort: embedding

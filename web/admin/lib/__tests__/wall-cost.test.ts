@@ -777,6 +777,60 @@ describe("FinOps book history: customer counts and fee coverage", () => {
   });
 });
 
+describe("FinOps book history: failed-run gaps", () => {
+  const book = (entries: [string, number][]) =>
+    parseFinopsHistory(
+      JSON.stringify({
+        mrr: entries.map(([day, mrr_usd]) => ({
+          day,
+          plan: "unlimited",
+          mrr_usd,
+          paying_subs: 10,
+          paying_customers: 10,
+          refreshed: `${day}T15:50:00Z`,
+        })),
+      })
+    );
+
+  it("repeats the earlier book across a missing run of up to 3 days, marked", () => {
+    // 12-16 and 12-17 runs failed (2026-12-16/17); the book moved +1.9%.
+    const h = book([
+      ["2026-12-15", 102_845],
+      ["2026-12-18", 104_760],
+    ]);
+    expect(h.mrr["2026-12-16"]).toEqual({ unlimited: 102_845 });
+    expect(h.mrr["2026-12-17"]).toEqual({ unlimited: 102_845 });
+    expect(h.carriedFrom).toEqual({
+      "2026-12-16": "2026-12-15",
+      "2026-12-17": "2026-12-15",
+    });
+    // Only the book is carried: the counts and the watermark stay real.
+    expect(h.payingCustomers["2026-12-16"]).toBeUndefined();
+    expect(h.refreshed["2026-12-16"]).toBeUndefined();
+  });
+
+  it("keeps a hole longer than 3 days, and never extends past the latest book", () => {
+    const h = book([
+      ["2026-10-06", 70_000],
+      ["2026-11-08", 70_500],
+      ["2026-11-09", 70_600],
+    ]);
+    expect(h.mrr["2026-10-07"]).toBeUndefined();
+    expect(h.mrr["2026-11-07"]).toBeUndefined();
+    expect(h.mrr["2026-11-10"]).toBeUndefined();
+    expect(h.carriedFrom).toEqual({});
+  });
+
+  it("keeps a short gap the book moved more than 3% across (a real move)", () => {
+    const h = book([
+      ["2026-12-04", 100_000],
+      ["2026-12-06", 103_500],
+    ]);
+    expect(h.mrr["2026-12-05"]).toBeUndefined();
+    expect(h.carriedFrom).toEqual({});
+  });
+});
+
 describe("STT vendor lines: Soniox balance deltas and Modulate modelled", () => {
   const bal = (
     over: Partial<Parameters<typeof sttLineFor>[1]["sonioxBalance"]> = {}

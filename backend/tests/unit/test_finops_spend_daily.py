@@ -7,6 +7,8 @@ import pathlib
 import re
 import shutil
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from types import SimpleNamespace
 
@@ -141,17 +143,15 @@ def test_fixture_replays_the_2026_11_28_basis(modules, tmp_path):
             'stripe_fees_subscription': 30.0,
         }
     )
-    basis = json.loads(modules.assemble.basis_path().read_text())
-    saas = modules.assemble.saas_split(basis['adjustments']['saas_classes'], DAY, 200.0, 0.0)
-    assert sum(saas.values()) == pytest.approx(200.0)  # the split preserves the SaaS run rate
+    assert 'saas_unknown' not in rows
     fixed = {line: r['usd'] for line, r in rows.items() if r['in_all_in'] and not r['in_margin_basis']}
     assert fixed == pytest.approx(
         {
             'gcp:app_engine': 0,
             'gcp:compute_engine': 300.0,
             'infra_non_gcp': 10.0,
-            'saas_product_runtime': saas['saas_product_runtime'],
-            'saas_posthog': saas['saas_posthog'],
+            'saas_product_runtime': 0,
+            'saas_posthog': 0,
         }
     )
     memo = {line: r['usd'] for line, r in rows.items() if not r['in_all_in']}
@@ -164,13 +164,11 @@ def test_fixture_replays_the_2026_11_28_basis(modules, tmp_path):
             'saas_coding_plans': 0,
             'xai': 0,
             'replicate': 0,
-            'saas_company_overhead': saas['saas_company_overhead'],
-            'saas_engineering_tooling': saas['saas_engineering_tooling'],
-            'saas_unknown': saas['saas_unknown'],
-            'saas_one_time': saas['saas_one_time'],
+            'saas_company_overhead': 190,
+            'saas_engineering_tooling': 0,
+            'saas_one_time': 10,
         }
     )
-    assert saas['saas_company_overhead'] == pytest.approx((200.0 - saas['saas_one_time']) * 0.40)
     assert all(r['basis_class'] == 'memo' for r in rows.values() if not r['in_all_in'])
     assert 'pinecone' not in rows  # no Pinecone invoice in the window: unavailable, never a rate card
     assert rows['llm_anthropic_api']['status'] == 'measured'
@@ -586,7 +584,14 @@ def test_incomplete_mercury_rate_with_full_coverage_never_publishes(modules, tmp
     rates = {
         name: [
             dict(
-                date=DAY, amount_usd='800', coverage_days=30, annual_history_complete=True, inputs_complete=name != kind
+                date=DAY,
+                amount_usd='800',
+                product_runtime='76',
+                engineering_tooling='3',
+                coding_plans='1',
+                coverage_days=30,
+                annual_history_complete=True,
+                inputs_complete=name != kind,
             )
         ]
         for name in ('saas', 'infra')
@@ -652,6 +657,98 @@ def test_source_scoped_replacement_is_idempotent_and_preserves_live_writer(modul
         modules.loader.load_spend_daily(FIXTURE, tmp_path, 'run', 't', lambda _: None, replace)
 
 
+@pytest.mark.parametrize('failure', ['create', 'load', 'dml'])
+@pytest.mark.parametrize('trial', [False, True])
+def test_stage_cleanup_uses_real_stub_flags_and_preserves_primary_failure(
+    modules, monkeypatch, tmp_path, capsys, trial, failure
+):
+    loader, stub = modules.loader, load('bq_stub')
+    monkeypatch.setattr(loader, 'AUTH_MODE', 'cloudrun')
+    monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', loader.PROJECT)
+    deleted = []
+
+    def delete_table(ref, *, not_found_ok):
+        assert not_found_ok
+        deleted.append(ref)
+        raise PermissionError('denied')
+
+    monkeypatch.setattr(stub, 'client', lambda: SimpleNamespace(delete_table=delete_table))
+
+    def run(cmd, **kwargs):
+        assert cmd[-4:-1] == ['rm', '-f', '-t'] and kwargs['check']
+        with pytest.raises(PermissionError):
+            stub.cmd_rm(stub.parse_args(cmd[-3:]))
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(loader.subprocess, 'run', run)
+    stages = []
+    expected = 1 if trial else 2
+
+    def bq(args, stdin=None):
+        if args[0] == 'query' and stdin.startswith('CREATE TABLE'):
+            if failure == 'create' and len(stages) == expected - 1:
+                raise RuntimeError('primary failure')
+            stages.append(stdin.split('`')[1])
+        elif args[0] == 'load':
+            assert args[3].replace(':', '.', 1) == stages[-1]
+            if failure == 'load' and len(stages) == expected:
+                raise RuntimeError('primary failure')
+        else:
+            assert failure == 'dml'
+            raise RuntimeError('primary failure')
+
+    monkeypatch.setattr(loader, 'bq', bq)
+    with pytest.raises(RuntimeError, match='primary failure'):
+        if trial:
+            write(tmp_path / 'trial_conversion_daily.json', dict(status='ready', rows=[dict(date=DAY)]))
+            loader.update_plan_revenue_trials(tmp_path, lambda _: None, bq)
+        else:
+            loader.load_replace(
+                'spend_daily', [dict(date=DAY)], [DAY], related=('spend_daily_gcp_sku', [dict(date=DAY)], [DAY])
+            )
+    assert len(stages) == expected - (failure == 'create')
+    assert sorted(deleted) == sorted(stages)
+    assert capsys.readouterr().err.count('WARNING: FinOps stage cleanup failed') == len(stages)
+
+
+def test_stub_load_appends_only_to_the_existing_expiring_stage(modules, monkeypatch, tmp_path):
+    stub = load('bq_stub')
+    monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', 'example')
+    bigquery = SimpleNamespace(
+        LoadJobConfig=SimpleNamespace,
+        SourceFormat=SimpleNamespace(NEWLINE_DELIMITED_JSON='NEWLINE_DELIMITED_JSON'),
+        CreateDisposition=SimpleNamespace(CREATE_NEVER='CREATE_NEVER'),
+        WriteDisposition=SimpleNamespace(WRITE_APPEND='WRITE_APPEND'),
+    )
+    monkeypatch.setitem(sys.modules, 'google.cloud', SimpleNamespace(bigquery=bigquery))
+    jobs = []
+
+    def load_file(fh, ref, *, job_config, job_id_prefix):
+        assert json.load(fh) == {'date': DAY}
+        assert ref == 'example.omi_finops._stage_spend_daily_123456789abc'
+        assert job_config.create_disposition == 'CREATE_NEVER'
+        assert job_config.write_disposition == 'WRITE_APPEND'
+        return SimpleNamespace(result=lambda: jobs.append(ref))
+
+    monkeypatch.setattr(stub, 'client', lambda: SimpleNamespace(load_table_from_file=load_file))
+    path = tmp_path / 'rows.json'
+    write(path, dict(date=DAY))
+    flags = ['--source_format=NEWLINE_DELIMITED_JSON', '--noautodetect']
+    stub.cmd_load(stub.parse_args([*flags, 'example:omi_finops._stage_spend_daily_123456789abc', str(path)]))
+    assert len(jobs) == 1
+    with pytest.raises(SystemExit):
+        stub.cmd_load(stub.parse_args([*flags, 'example:omi_finops.spend_daily', str(path)]))
+
+
+def test_stub_rm_refuses_permanent_table_or_different_project(modules, monkeypatch):
+    stub = load('bq_stub')
+    monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', 'example')
+    monkeypatch.setattr(stub, 'client', lambda: pytest.fail('unexpected delete'))
+    for ref in ('example:omi_finops.spend_daily', 'other:omi_finops._stage_spend_daily_123456789abc'):
+        with pytest.raises(SystemExit):
+            stub.cmd_rm(stub.parse_args(['-f', '-t', ref]))
+
+
 def test_load_replace_sql_scopes_deletion_and_cleans_provisionals_inside_transaction(modules, monkeypatch):
     queries = []
     monkeypatch.setattr(modules.loader, 'bq', lambda args, stdin=None: queries.append((args, stdin)) or '')
@@ -675,7 +772,16 @@ def test_loader_uses_exact_mercury_rates_with_retained_annual_history(modules, t
     replay(modules, tmp_path)
     rates = {
         'saas': [
-            dict(date=DAY, amount_usd='800', coverage_days=30, annual_history_complete=True, inputs_complete=True)
+            dict(
+                date=DAY,
+                amount_usd='800',
+                product_runtime='76',
+                engineering_tooling='3',
+                coding_plans='1',
+                coverage_days=30,
+                annual_history_complete=True,
+                inputs_complete=True,
+            )
         ],
         'infra': [dict(date=DAY, amount_usd='4', coverage_days=30, annual_history_complete=True, inputs_complete=True)],
     }
@@ -686,6 +792,7 @@ def test_loader_uses_exact_mercury_rates_with_retained_annual_history(modules, t
     )
     saas = [r['usd'] for r in written if r.get('line', '').startswith('saas_') and r['line'] != 'saas_anthropic_seats']
     assert sum(saas) == pytest.approx(800)
+    assert next(r['usd'] for r in written if r.get('line') == 'saas_product_runtime') == 76
     assert next(r['usd'] for r in written if r.get('line') == 'infra_non_gcp') == 4
 
 
@@ -817,6 +924,32 @@ def test_publication_order_keeps_failed_spend_visible_to_gap_fill(modules, monke
     )
     loader.main()
     assert order[0] == 'spend' and order[-1] == 'unit_cost_daily'
+
+
+def test_book_only_load_writes_only_that_dates_plan_book(modules, monkeypatch, tmp_path):
+    loader = modules.loader
+    loaded = []
+    monkeypatch.setattr(loader, 'assert_writer_identity', lambda: 'test-writer')
+    monkeypatch.setattr(loader, 'ensure_dataset', lambda: None)
+    monkeypatch.setattr(loader, 'ensure_table', lambda _: None)
+    monkeypatch.setattr(loader, 'build_rows', lambda *a: pytest.fail('book-only must not build unit-cost rows'))
+    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a, **kw: pytest.fail('book-only wrote spend'))
+    monkeypatch.setattr(
+        loader, 'load_plan_revenue', lambda rows, dates, snap, *a: loaded.append((rows, dates, snap)) or len(rows)
+    )
+    book = {'plan': 'unlimited_v2', 'paying_subs': 3, 'trialing_subs': 1, 'mrr_usd': 90.0, 'arpu_usd': 30.0}
+    write(tmp_path / 'stripe_plan_mrr.json', {'by_plan': [book, dict(book, plan='unmapped:price_x')]})
+    import sys
+
+    argv = ['load_bigquery.py', '--raw', str(tmp_path), '--run-id', 'book-only_r', '--book-only', DAY]
+    monkeypatch.setattr(sys, 'argv', argv)
+    loader.main()
+    [(rows, dates, snap)] = loaded
+    assert dates == [DAY]
+    assert [(r['date'], r['plan'], r['mrr_usd'], r['run_id']) for r in rows] == [
+        (DAY, 'unlimited_v2', 90.0, 'book-only_r')
+    ]
+    assert rows[0]['snapshot_date'] == snap
 
 
 def test_spend_only_load_writes_no_unit_cost_drivers_or_mrr_rows(modules, monkeypatch, tmp_path):
@@ -1089,7 +1222,15 @@ def test_billing_and_sku_detail_commit_in_the_same_transaction(modules, monkeypa
         extra_delete=" AND source = 'billing_export'",
         related=('spend_daily_gcp_sku', detail, [DAY]),
     )
-    assert [call[0][0] for call in calls] == ['load', 'load', 'query']
+    assert [call[0][0] for call in calls] == ['query', 'load', 'query', 'load', 'query']
+    for create, load_call in (calls[:2], calls[2:4]):
+        args = load_call[0]
+        assert args[1:3] == ['--source_format=NEWLINE_DELIMITED_JSON', '--noautodetect']
+        stage = args[3].replace(':', '.', 1)
+        assert stage.startswith('based-hardware.omi_finops._stage_spend_daily_')
+        assert create[1].startswith(f'CREATE TABLE `{stage}` (`date` DATE, ')
+        assert 'expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)' in create[1]
+        assert f'FROM `{stage}`' in calls[-1][1]
     sql = calls[-1][1]
     assert sql.count('BEGIN TRANSACTION') == sql.count('COMMIT TRANSACTION') == 1
     assert 'INSERT INTO `based-hardware.omi_finops.spend_daily`' in sql
@@ -1192,13 +1333,17 @@ def test_posthog_is_added_once_and_never_shifts_other_vendors(modules, tmp_path)
         if r['date'] == DAY
     }
     assert rows['saas_posthog'] == pytest.approx(1200 / 30.4375)
-    for line in ('saas_product_runtime', 'saas_engineering_tooling', 'saas_unknown', 'saas_company_overhead'):
+    for line in ('saas_product_runtime', 'saas_engineering_tooling', 'saas_company_overhead'):
         assert rows[line] == pytest.approx(baseline[line])
 
 
 def test_saas_split_is_unavailable_when_the_one_time_list_exceeds_the_run_rate(modules):
     basis = json.loads(modules.assemble.basis_path().read_text())
-    assert modules.assemble.saas_split(basis['adjustments']['saas_classes'], DAY, 0.0, 5.0) is None
+    rate = dict(date=DAY, amount_usd=0, product_runtime=0, engineering_tooling=0, coding_plans=0)
+    assert (
+        modules.assemble.saas_split(basis['adjustments']['saas_classes'], rate, 5.0, modules.assemble.load_map())
+        is None
+    )
 
 
 def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(modules, monkeypatch):
@@ -1392,15 +1537,61 @@ def test_settlement_query_rejects_out_of_bounds_dates():
         allocator.settlement_query('example', 'dataset', [f'2026-11-0{day}' for day in range(1, 9)])
 
 
-def test_coding_plan_memo_debits_engineering_once_and_leaves_one_time_memo(modules, capsys):
-    split = {'saas_engineering_tooling': 25.25, 'saas_one_time': 5.0}
-    coding_one_time = {'charges': [{'posted': DAY, 'usd': modules.assemble.RUN_RATE_DAYS, 'ledger': 'monthly'}]}
-    modules.assemble.split_coding_plans(split, DAY, 11.0, coding_one_time)
-    assert split == {'saas_engineering_tooling': 15.25, 'saas_one_time': 5.0, 'saas_coding_plans': 10.0}
-    previous = dict(split)
-    modules.assemble.split_coding_plans(split, DAY, 40.0, coding_one_time)
-    assert split == previous
-    assert 'coding-plan classification unavailable' in capsys.readouterr().err
+def test_coding_and_one_time_memos_are_disjoint_from_named_runtime(modules):
+    rule = json.loads(modules.assemble.basis_path().read_text())['adjustments']['saas_classes']
+    rule['one_time']['charges'] = [dict(merchant='Cursor', posted=DAY, usd=30.4375, ledger='monthly')]
+    rate = dict(date=DAY, amount_usd=50, product_runtime=20, engineering_tooling=5, coding_plans=11)
+    split = modules.assemble.saas_split(rule, rate, 2.0, modules.assemble.load_map())
+    assert split == dict(
+        saas_product_runtime=20,
+        saas_coding_plans=10,
+        saas_one_time=1,
+        saas_engineering_tooling=5,
+        saas_company_overhead=14,
+        saas_posthog=2,
+    )
+
+
+def test_named_runtime_uses_retained_history_and_ignores_unrelated_spend(modules, tmp_path):
+    raw = tmp_path / 'raw'
+    shutil.copytree(FIXTURE, raw)
+    filename = raw / 'mercury_vendor_spend_daily.json'
+    cash = json.loads(filename.read_text())
+
+    def charge(day, vendor, usd):
+        return dict(date=day, vendor=vendor, category='saas', amount_usd=str(usd), transaction_count=1)
+
+    cash['rows'] += [
+        charge(DAY, 'sample_saas_a', 304.375),
+        charge('2026-10-15', 'sample_saas_a', 304.375),
+        charge(DAY, 'sample_saas_c', 365.25),
+        charge(DAY, 'mercury_category', 36525),
+    ]
+    write(filename, cash)
+    out = tmp_path / 'derived'
+
+    def lines(**kwargs):
+        artifact = modules.assemble.assemble(raw, out, DAY, DAY, DAY, **kwargs)
+        return {r['line']: r['usd'] for r in artifact['rows'] if r['date'] == DAY}
+
+    assert lines()['saas_product_runtime'] == pytest.approx(20)
+    history = [charge('2026-02-01', 'sample_saas_b', 3652.50)]
+    modules.assemble.load_mercury.load(
+        raw, 'run', 't', lambda _: None, lambda *args: 0, lambda *args, **kw: json.dumps(history), derived=out
+    )
+    rows = lines(mercury_rates=json.loads((out / 'mercury_run_rates.json').read_text()))
+    assert rows['saas_product_runtime'] == pytest.approx(30)
+    assert rows['saas_engineering_tooling'] == pytest.approx(1)
+    assert rows['saas_company_overhead'] == pytest.approx(290)
+    assert 'saas_unknown' not in rows
+
+
+@pytest.mark.parametrize('members', [[], ['posthog'], ['cursor'], ['sample_saas_c'], ['unmapped'], ['missing']])
+def test_named_runtime_refuses_empty_overlapping_or_unmapped_members(modules, tmp_path, members):
+    basis = json.loads(modules.assemble.basis_path().read_text())
+    basis['adjustments']['saas_classes']['product_runtime_vendors'] = members
+    with pytest.raises((ValueError, modules.assemble.load_mercury.MercuryError), match='vendor'):
+        modules.assemble.assemble(FIXTURE, tmp_path, DAY, DAY, DAY, basis=basis)
 
 
 def test_plan_settlement_fingerprint_uses_the_same_accounting_payload_as_tv():

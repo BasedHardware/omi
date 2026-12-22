@@ -931,7 +931,15 @@ def build(
     prior = existing or {}
     structured = prior.get('structured', {})
     # A rebuilt card that lost the speech its notes describe is written again from its own outline.
-    stale_notes = bool(existing and not retained and _notes_lost_span(existing, start, end))
+    # The first stored speech replaces any legacy live-only notes, even
+    # when the retained window has exactly the same boundaries.
+    stale_notes = bool(
+        existing
+        and (
+            (policy.awaiting_end_transcript(existing) and segments)
+            or (not retained and _notes_lost_span(existing, start, end))
+        )
+    )
     if stale_notes:
         logger.info('event=v3_stale_notes_reset')
         structured = {k: v for k, v in structured.items() if k not in _NOTES_FIELDS}
@@ -992,6 +1000,9 @@ def build(
         own_words=own_words,
         uncertain_background_min_words=uncertain_background_min_words(),
         list_short=home_lists_short(),
+        clip_seconds=(
+            None if user_curated(prior) else visibility.unowned_clip_seconds(segments, (end - start).total_seconds())
+        ),
     )
     quality_hide = (
         None
@@ -1003,6 +1014,11 @@ def build(
             seconds=(end - start).total_seconds(),
             manual_end=manual_end or keeps_native_visibility,  # a valid native-Finish receipt counts as manual
             outline_kind=outline_kind,
+        )
+        or (
+            None
+            if manual_end or keeps_native_visibility
+            else visibility.unowned_junk(segments, prior.get('language') or first.get('language'))
         )
     )
     if quality_hide and not user_curated(prior):
@@ -1122,7 +1138,9 @@ def build(
             row[SIZE_EXTENDED_FIELD] = True  # kept across live rewrites: the prior's fields carry into each build
     if prior.get(policy.LIVE_TITLE_STATE) == 'published' and not keep_live_title:
         row[policy.LIVE_TITLE_STATE] = 'attempted'
-    if not prior.get('summary_covers_through'):
+    # Stored sections have no line anchors. Keep the original metadata only on its own card.
+    reused_outline = window.get('_deferred_outline_owner') == cid
+    if not prior.get('summary_covers_through') and not reused_outline:
         row['structured']['sections'] = [
             {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
             for s in section_clip.own(window.get('sections'), lines)

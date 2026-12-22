@@ -1,9 +1,12 @@
 """Indexed, capped reads for lifecycle alarms. No identity leaves these functions."""
 
 import os
+from datetime import datetime, timezone
 
+from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from config.capture_retention import RETAINED_AT
 from config.firestore_read_levers import lever_enabled
 
 from utils.lifecycle_metrics import PAGE_LIMIT, COHORT_SECONDS, COHORT_START, cohort_age
@@ -218,20 +221,44 @@ def provider_stage(client, namespace, now):
     return rows
 
 
+STOCK_LIMIT = 10_001
+RETAINED_LIMIT = 500_000
+
+
 def in_progress_capture_stock(client, now):
-    """Indexed point-in-time stock, capped to bound each aggregation."""
-    from datetime import datetime, timezone
+    """Count missing markers, including legacy captures, in one read-only snapshot.
 
-    def count(query):
-        return int(query.limit(10001).count().get(timeout=10, retry=None)[0][0].value)
+    order_by requires field presence. For exactly M marked rows, counting at most
+    M + K total gives min(total - M, K) after subtraction. Never subtract a
+    truncated M. Leave the sample stale instead if the one-time bound is broken.
+    """
 
-    captures = _where(client.collection_group('conversations'), 'status', '==', 'in_progress')
-    counts = {('all', 'all'): count(captures)}
-    for audio, query in (
-        ('all', captures),
-        ('closed', _where(captures, 'record_audio_closed', '==', True)),
-    ):
-        for age, seconds in (('over_1h', 3600), ('over_2h', 7200)):
-            cutoff = datetime.fromtimestamp(now - seconds, timezone.utc)
-            counts[audio, age] = count(_where(query, 'finished_at', '<=', cutoff))
-    return counts
+    @firestore.transactional
+    def sample(transaction):
+        def count(query, limit):
+            return int(query.limit(limit).count().get(transaction=transaction, timeout=10, retry=None)[0][0].value)
+
+        def unmarked(query):
+            marked = count(query.order_by(RETAINED_AT), RETAINED_LIMIT + 1)
+            if marked > RETAINED_LIMIT:
+                raise ValueError('retained capture stock exceeded migration bound')
+            return count(query, marked + STOCK_LIMIT) - marked
+
+        captures = _where(client.collection_group('conversations'), 'status', '==', 'in_progress')
+        counts = {('all', 'all'): unmarked(captures)}
+        oldest = datetime.fromtimestamp(now - 7200, timezone.utc)
+        recent = datetime.fromtimestamp(now - 3600, timezone.utc)
+        for audio, query in (
+            ('all', captures),
+            ('closed', _where(captures, 'record_audio_closed', '==', True)),
+        ):
+            # Scan the historical index range only once per audio cohort.
+            aged = query.order_by('finished_at')
+            clocks = _where(aged, 'finished_at', '>=', datetime.min.replace(tzinfo=timezone.utc))
+            overdue = unmarked(_where(clocks, 'finished_at', '<=', oldest))
+            middle = unmarked(_where(_where(aged, 'finished_at', '>', oldest), 'finished_at', '<=', recent))
+            counts[audio, 'over_2h'] = overdue
+            counts[audio, 'over_1h'] = min(STOCK_LIMIT, overdue + middle)
+        return counts
+
+    return sample(client.transaction(read_only=True))

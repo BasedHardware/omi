@@ -2,6 +2,9 @@ replicaCount: 0
 image: listend:local
 upstream: ws://backend-listen:8080
 edgePercent: 0
+# No runtime identity is granted to this chart. The protected image and
+# edge writer must preserve the zero direct percentage and the live manifest.
+directPercent: 0
 firebaseProject: ""
 podMonitoring: true
 negName: ""

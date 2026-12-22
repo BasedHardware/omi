@@ -76,13 +76,58 @@ jobs:
             exit 1
           fi
 
+      # Production runs only merged main: branch=main pins the dispatching
+      # workflow commit, and an exact SHA must be an ancestor of main.
+      - name: Resolve production deploy source
+        id: deploy_source
+        if: github.event.inputs.environment == 'prod'
+        env:
+          DISPATCH_REF: ${{ github.ref }}
+          BRANCH_INPUT: ${{ github.event.inputs.branch }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$DISPATCH_REF" != refs/heads/main ]]; then
+            echo "::error title=Main-only production deploy::Production deploys must be dispatched from main." >&2
+            exit 1
+          fi
+          if [[ "$BRANCH_INPUT" == main ]]; then
+            source_sha="$WORKFLOW_SHA"
+          elif [[ "$BRANCH_INPUT" =~ ^[0-9a-f]{40}$ && "$BRANCH_INPUT" != 0000000000000000000000000000000000000000 ]]; then
+            source_sha="$BRANCH_INPUT"
+          else
+            echo "::error title=Main-only production deploy::Production branch must be main or a full lowercase commit SHA." >&2
+            exit 1
+          fi
+          echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
+
       - name: Delete huge unnecessary tools folder
         run: rm -rf /opt/hostedtoolcache
 
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.inputs.branch }}
+          ref: ${{ github.event.inputs.environment == 'prod' && steps.deploy_source.outputs.sha || github.event.inputs.branch }}
+          fetch-depth: ${{ github.event.inputs.environment == 'prod' && '0' || '1' }}
+
+      - name: Verify production source is merged main
+        env:
+          DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
+          ADMITTED_SHA: ${{ steps.deploy_source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$DEPLOY_ENVIRONMENT" == prod ]]; then
+            head_sha="$(git rev-parse 'HEAD^{commit}')"
+            if [[ "$head_sha" != "$ADMITTED_SHA" ]]; then
+              echo "ERROR: checked-out HEAD $head_sha does not match the admitted production source." >&2
+              exit 1
+            fi
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if ! git merge-base --is-ancestor "$head_sha" origin/main; then
+              echo "ERROR: checked-out HEAD $head_sha is not an ancestor of origin/main; only merged code may deploy to production." >&2
+              exit 1
+            fi
+          fi
 
       - name: Google Auth (development WIF)
         id: auth-wif
@@ -185,6 +230,7 @@ jobs:
         env:
           FIRESTORE_DATABASE_ID: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
           FIRESTORE_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+          DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
         run: |
           # Required mounts: a missing resource here must fail the deploy.
           secrets=/run/secrets/finops/OMI_PROMETHEUS_TOKEN/OMI_PROMETHEUS_TOKEN=OMI_PROMETHEUS_TOKEN:latest
@@ -200,7 +246,7 @@ jobs:
           # key, and a required mount would fail `gcloud run jobs deploy`
           # during secret resolution before the job could start. The Stripe
           # legs then skip as unavailable. Existence only: no payload is read.
-          if [[ "${{ github.event.inputs.environment }}" == "prod" ]] || \
+          if [[ "$DEPLOY_ENVIRONMENT" == "prod" ]] || \
              gcloud secrets describe STRIPE_READ_API_KEY --project="${{ vars.GCP_PROJECT_ID }}" --format='value(name)' >/dev/null 2>&1; then
             secrets+=,/run/secrets/finops/STRIPE_READ_API_KEY/STRIPE_READ_API_KEY=STRIPE_READ_API_KEY:latest
           else
@@ -220,7 +266,7 @@ jobs:
             fi
           done
           # INV-DATA-1: the database switch may only name a production database in based-hardware (SCA-6184).
-          if [[ "${{ github.event.inputs.environment }}" == "prod" || "$FIRESTORE_PROJECT" == "based-hardware" ]] &&
+          if [[ "$DEPLOY_ENVIRONMENT" == "prod" || "$FIRESTORE_PROJECT" == "based-hardware" ]] &&
              [[ "$FIRESTORE_DATABASE_ID" != "omi-uc1" ]]; then
             echo "FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID is not the production database omi-uc1" >&2
             exit 1
@@ -265,12 +311,19 @@ jobs:
 
       - name: Deployment summary
         if: always()
+        env:
+          DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
+          PROVISION_SCHEDULER: ${{ github.event.inputs.provision_scheduler }}
         run: |
+          scheduler=unchanged
+          if [[ "$PROVISION_SCHEDULER" == true ]]; then
+            scheduler="${SCHEDULER_JOB} 30 10 * * * America/New_York"
+          fi
           {
             echo "### FinOps unit-cost job deploy"
-            echo "- Environment: ${{ github.event.inputs.environment }}"
+            echo "- Environment: ${DEPLOY_ENVIRONMENT}"
             echo "- Image: ${{ steps.digest.outputs.image || 'not verified' }} (revision ${{ steps.image-tag.outputs.full_sha }})"
-            echo "- Scheduler: ${{ github.event.inputs.provision_scheduler == 'true' && format('{0} 30 10 * * * America/New_York', env.SCHEDULER_JOB) || 'unchanged' }}"
+            echo "- Scheduler: ${scheduler}"
             echo "- Rollback: re-enable the m4-air Hermes cron d23863b14bf7 (untouched)"
           } >> "$GITHUB_STEP_SUMMARY"
 

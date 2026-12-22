@@ -625,6 +625,7 @@ def test_a_play_build_keeps_stripe_management(routes):
     from routers import payment
 
     routes.monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid, **k: Subscription())
+    routes.monkeypatch.setattr(payment.stripe_utils, 'plan_cancellation_ids', lambda uid, customers: (set(), True))
     cancel = _call(routes, 'delete', '/v1/payments/subscription', headers=ANDROID_PLAY)
     assert cancel.status_code == 400 and cancel.json() != REFUSED
     stay = _call(routes, 'post', '/v1/payments/retention-offer', headers=ANDROID_PLAY)

@@ -17,21 +17,54 @@ type sessionPurger struct {
 	objects batchobjects.SessionObjects
 	queue   *queue.Store
 	docs    *docstore.Store
-	age     prometheus.Gauge
+	purgeMetrics
+}
+
+type purgeMetrics struct {
+	age      prometheus.Gauge
+	byKind   *prometheus.GaugeVec
+	failures *prometheus.CounterVec
+}
+
+func newPurgeMetrics(reg *prometheus.Registry) purgeMetrics {
+	m := purgeMetrics{
+		age: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "omi_session_privacy_oldest_pending_purge_age_seconds",
+			Help: "Age of the oldest pending Go session privacy purge, zero when none is pending.",
+		}),
+		byKind: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "omi_session_privacy_pending_age_seconds",
+			Help: "Oldest unfinished age by kind, zero when empty.",
+		}, []string{"kind"}),
+		failures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_session_privacy_purge_failures_total",
+			Help: "Failed purge passes, including age read errors.",
+		}, []string{"stage", "cause"}),
+	}
+	reg.MustRegister(m.age, m.byKind, m.failures)
+	return m
 }
 
 func (p sessionPurger) pass(ctx context.Context) error {
 	pass, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	age, err := p.store.OldestPendingAge(pass)
+	ages, err := p.store.OldestPendingAges(pass)
 	if err != nil {
+		p.failures.WithLabelValues("age_read", sessionFailureCause(err)).Inc()
 		return err
 	}
-	p.age.Set(age.Seconds())
+	p.age.Set(ages.Oldest().Seconds())
+	p.byKind.WithLabelValues("account").Set(ages.Account.Seconds())
+	p.byKind.WithLabelValues("conversation").Set(ages.Conversation.Seconds())
+	p.byKind.WithLabelValues("staging").Set(ages.Staging.Seconds())
 	for range 32 {
 		worked, err := p.store.Purge(pass, p.objects.RemoveStaged, p.verifyDeleted)
-		if err != nil || !worked {
+		if err != nil {
+			p.failures.WithLabelValues("cleanup", sessionFailureCause(err)).Inc()
 			return err
+		}
+		if !worked {
+			return nil
 		}
 	}
 	return nil

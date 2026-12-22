@@ -121,7 +121,7 @@ class _Query:
             rows.sort(key=lambda row: row[self._order_field], reverse=True)
         return rows
 
-    def stream(self):
+    def stream(self, **kwargs):
         self.events.append(("stream",))
         self.observations.append(self)
         rows = self._matching_rows()

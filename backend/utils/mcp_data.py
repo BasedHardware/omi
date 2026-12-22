@@ -62,6 +62,7 @@ def clean_action_item(item: Dict[str, Any]) -> Dict[str, Any]:
         "completed_at": item.get("completed_at"),
         "conversation_id": item.get("conversation_id"),
         "source": action_item_source(item),
+        "owner": item.get("owner") if isinstance(item.get("owner"), str) else None,
     }
     for field in ("due", "reminder_origin", "creation_receipt"):
         if item.get(field) is not None:

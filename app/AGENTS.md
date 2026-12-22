@@ -119,6 +119,7 @@ The UI isolate never scans, deletes or hydrates history; persistence, indexing a
 - All user-facing strings use `context.l10n.keyName`. Template: `lib/l10n/app_en.arb`. Never hardcode a locale count; `python3 scripts/l10n.py template` lists every locale the tree has.
 - Add/change/remove a key with `scripts/l10n.py` (`add`/`set`/`remove`). Do not edit ARB files by hand or with `jq`. The caller supplies translations (no network); the tool writes every locale, runs `flutter gen-l10n`, formats generated Dart, and refuses a partial or placeholder-mismatched change.
 - `python3 scripts/l10n.py check` is the fast consistency gate (parse, key-set, placeholders, generated freshness).
+- Copy tests need no build: the `mobile-remote-copy` flag payload replaces a message by key ([runbook](docs/remote-copy.md)); `l10n.py` generates its seam, `lib/l10n/remote_copy_overrides.g.dart`.
 
 ## Auth & Security
 

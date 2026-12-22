@@ -284,14 +284,8 @@ Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversat
       body: '');
   if (response == null) return (items: <ServerConversation>[], ok: false, truncated: false);
   if (response.statusCode == 200) {
-    final bodyBytes = response.bodyBytes;
-    // Unlocked rows carry full transcripts, so a page can be megabytes; parse
-    // it off the UI isolate (this runs on resume, right as the user scrolls).
-    final memories = await offUiIsolate(
-        () => parseConversationListBody(jsonDecode(utf8.decode(bodyBytes)) as List<dynamic>),
-        size: bodyBytes.length,
-        threshold: conversationListBackgroundParseBytes,
-        debugName: 'conversation_list_parse');
+    final memories = await decodeConversationListPage(response.bodyBytes);
+    if (memories == null) return (items: <ServerConversation>[], ok: false, truncated: false);
     onStorageCount?.call(int.tryParse(response.headers['x-omi-conversation-page-size'] ?? '') ?? memories.length);
     onPageHeaders?.call(ConversationPageHeaders.parse(response.headers));
     // Preserve an exact local fallback for each server omission. If a later
@@ -303,6 +297,22 @@ Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversat
   }
   Logger.debug('getConversations error ${response.statusCode}');
   return (items: <ServerConversation>[], ok: false, truncated: false);
+}
+
+/// Decodes a 200 list page, or returns null when the body is malformed so the
+/// caller reports a failed fetch instead of throwing.
+@visibleForTesting
+Future<List<ServerConversation>?> decodeConversationListPage(Uint8List bodyBytes) async {
+  try {
+    // Unlocked rows carry full transcripts, so a page can be megabytes; parse
+    // it off the UI isolate (this runs on resume, right as the user scrolls).
+    return await offUiIsolate(() => parseConversationListBody(jsonDecode(utf8.decode(bodyBytes)) as List<dynamic>),
+        size: bodyBytes.length, threshold: conversationListBackgroundParseBytes, debugName: 'conversation_list_parse');
+  } catch (e) {
+    // Type only: the body holds the user's conversations.
+    Logger.debug('getConversations malformed 200 body: ${e.runtimeType}');
+    return null;
+  }
 }
 
 /// Response bodies at or above this size are parsed on a background isolate.
@@ -1239,13 +1249,14 @@ Future<String?> _probeWalCoverage(
       503,
       'Recording custody is pending',
       reasonCode: recordCapturePending,
+      localWait: true,
       recordingWaitSeconds: max(1, (retryAt - nowMs) ~/ 1000),
     );
   }
   final recovering = recoveryAt <= nowMs;
   if (recovering && (claims.length != 1 || !await _walCoverageWaits.reserveRecovery(owner, claims.single))) {
     throw const SyncUploadHttpException(503, 'Recording recovery is pending',
-        reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+        reasonCode: recordCapturePending, localWait: true, recordingWaitSeconds: 30);
   }
   final ticket = _walCoverageWaits.ticketFor(owner, bundleKey);
   if (!recovering && ticket == null) return null;
@@ -1292,6 +1303,7 @@ Future<String?> _probeWalCoverage(
     'Recording custody is pending',
     reasonCode: recordCapturePending,
     recordingWaitSeconds: delay,
+    retryAfterSeconds: syncRetryAfterSeconds(probe),
   );
 }
 
@@ -1339,6 +1351,7 @@ Future<({String? manifest, String key})> _createSyncCaptureManifest(
         'Recording custody is pending',
         reasonCode: recordCapturePending,
         recordingWaitSeconds: syncUploadServerWaitSeconds(probe!),
+        retryAfterSeconds: syncRetryAfterSeconds(probe),
       );
     }
   }
@@ -1705,11 +1718,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     } else if (response.statusCode >= 500) {
       throw SyncUploadHttpException.server(response);
     }
-    throw SyncUploadHttpException(
-      response.statusCode,
-      'Upload failed unexpectedly',
-      serverCode: syncUploadRefusalServerCode(response),
-    );
+    throw SyncUploadHttpException.refused(response);
   } finally {
     lagWork.end(work);
   }

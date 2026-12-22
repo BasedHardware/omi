@@ -22,12 +22,24 @@ import 'package:omi/utils/other/temp.dart';
 
 /// Shows the card when [AgentCardGate] allows it and a conversation exists; otherwise [fallback].
 class HomeAgentCard extends StatefulWidget {
-  const HomeAgentCard(
-      {super.key, required this.fallback, this.gate, this.openConnect, this.hasConversation, this.choose});
+  const HomeAgentCard({
+    super.key,
+    required this.fallback,
+    this.gate,
+    this.openConnect,
+    this.hasConversation,
+    this.choose,
+    this.title,
+    this.subtitle,
+  });
 
   /// What the slot shows when the card does not.
   final Widget fallback;
   final Widget Function(Widget? agent)? choose;
+
+  /// The card's text when its rule sends one; the app's own title otherwise.
+  final String? title;
+  final String? subtitle;
 
   /// Test seam; defaults to [AgentCardGate.instance].
   final AgentCardGate? gate;
@@ -90,8 +102,15 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
       future: gate.nothingConnected(),
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) return widget.fallback;
-        final agent =
-            snapshot.data == true && !gate.isDone ? _AgentCard(onOpen: _open, onDismiss: _dismiss, gate: gate) : null;
+        final agent = snapshot.data == true && !gate.isDone
+            ? _AgentCard(
+                onOpen: _open,
+                onDismiss: _dismiss,
+                gate: gate,
+                title: widget.title,
+                subtitle: widget.subtitle,
+              )
+            : null;
         return widget.choose?.call(agent) ?? agent ?? widget.fallback;
       },
     );
@@ -99,11 +118,13 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
 }
 
 class _AgentCard extends StatefulWidget {
-  const _AgentCard({required this.onOpen, required this.onDismiss, required this.gate});
+  const _AgentCard({required this.onOpen, required this.onDismiss, required this.gate, this.title, this.subtitle});
 
   final VoidCallback onOpen;
   final VoidCallback onDismiss;
   final AgentCardGate gate;
+  final String? title;
+  final String? subtitle;
 
   @override
   State<_AgentCard> createState() => _AgentCardState();
@@ -121,7 +142,8 @@ class _AgentCardState extends State<_AgentCard> {
     return HomePromptCardRow(
       key: const ValueKey('home_agent_card'),
       icon: Icons.link,
-      label: context.l10n.connectAgentIntroTitle,
+      label: widget.title ?? context.l10n.connectAgentIntroTitle,
+      subtitle: widget.subtitle,
       onTap: widget.onOpen,
       onDismiss: widget.onDismiss,
     );

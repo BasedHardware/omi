@@ -1,0 +1,7 @@
+{
+  "version": "0.12.589",
+  "date": "2026-12-20",
+  "changes": [
+    "Fixed missing notes when opening a recording from chat or a daily recap"
+  ]
+}

@@ -89,6 +89,9 @@ class GateReportsEverywhere(unittest.TestCase):
         self.assertIn('scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA"', pull_request)
         self.assertIn('echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"', pull_request)
         self.assertNotIn("gh api", pull_request)  # every pull request runs this: no API quota
+        # The fetch-depth 0 checkout already fetched every branch head; a
+        # redundant live fetch on this hot path is a github.com outage timeout.
+        self.assertNotIn("git fetch", pull_request)
         self.assertIn('echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"', steps["merge-group-scope"]["run"])
 
     def test_make_check_runs_in_scope_and_skips_only_on_a_literal_verdict(self):

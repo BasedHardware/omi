@@ -557,6 +557,8 @@ class Conversation(BaseModel):
     v3_recording_ids: SkipJsonSchema[Optional[List[str]]] = None
     v3_process_pending: SkipJsonSchema[Optional[bool]] = None
     v3_rewrites: SkipJsonSchema[Optional[int]] = None
+    # The outline title repeats a neighbouring card's: the first notes may replace it (v3/retitle.mark_repeats).
+    v3_title_repeats: SkipJsonSchema[Optional[bool]] = None
     backfilled: SkipJsonSchema[Optional[bool]] = None
     # Server-authored at create, never changed: old backfill (T1+, config/historical_tier.py)
     # carries a transcript and deterministic title; its summary runs only on open.

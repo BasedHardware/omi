@@ -1,16 +1,18 @@
-"""Retained record-barrier dead letters: private requeue and aggregate stock.
+"""Retained record dead letters: private requeue and aggregate stock.
 
 No audio, conversation, custody or provider operations belong here. The normal
 store commit boundary supplies the same privacy fence as record admission.
 """
 
+RECORD_DEAD_LETTER_REASONS = ('record_barrier_aged', 'record_admission_refused')
+
 
 def requeue_record(store, segment_id, now):
-    """CAS only our terminal reason back to admission; usable with expiry off."""
+    """CAS only retained record dead letters back to admission, even with expiry off."""
 
     def commit(tx):
         job = tx.get('jobs', segment_id)
-        if job.get('state') != 'dead' or job.get('dead_letter_reason') != 'record_barrier_aged':
+        if job.get('state') != 'dead' or job.get('dead_letter_reason') not in RECORD_DEAD_LETTER_REASONS:
             return False
         job.update(
             state='record_pending',
@@ -28,6 +30,5 @@ def requeue_record(store, segment_id, now):
 
 def record_dead_letter_stock(client, namespace):
     query = client.collection(f'{namespace}_jobs').where('state', '==', 'dead')
-    return (
-        query.where('dead_letter_reason', '==', 'record_barrier_aged').count().get(timeout=10, retry=None)[0][0].value
-    )
+    query = query.where('dead_letter_reason', 'in', list(RECORD_DEAD_LETTER_REASONS))
+    return query.count().get(timeout=10, retry=None)[0][0].value

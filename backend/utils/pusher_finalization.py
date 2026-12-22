@@ -8,6 +8,7 @@ from typing import Any, Dict, Literal, Optional
 from fastapi.websockets import WebSocket
 
 from database import conversation_finalization_jobs as finalization_jobs_db
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
 from services.conversation_finalization import final_attempt_failed
 from utils.byok import set_validated_byok_keys
@@ -16,8 +17,8 @@ from utils.llm.finalization_notes_operation import finalization_notes_operation
 from utils.llm.gateway_error_contract import byok_failure_class_of
 from utils.metrics import LISTEN_FINALIZATION_RETRIES_TOTAL
 from config.conversation_processing_retry import (
-    DETERMINISTIC_PROCESSING_FAILURE,
-    PROCESSING_BURST_ATTEMPTS,
+    TRANSIENT_PROCESSING_FAILURE,
+    finalization_attempt_is_terminal,
 )
 from utils.conversations.processing_retry import processing_failure_code
 from utils.conversations import lifecycle as lifecycle_service
@@ -29,6 +30,7 @@ from utils.conversations.finalizer import (
 from utils.durable_queue_policy import ProcessOutcome, QueuePolicy, decide_attempt
 from utils.executors import db_executor, run_blocking
 from utils.observability.fallback import record_fallback
+from utils.observability.finalization import finalization_diagnostic_id
 from utils.observability.journeys import (
     record_capture_finalization_terminal,
     record_conversation_finalization_client_terminal,
@@ -49,13 +51,22 @@ def _processing_attempt_number(failed_processing_attempts: int) -> int:
     return max(int(failed_processing_attempts), 0) + 1
 
 
-def _finalization_attempt_decision(attempt_count: int, *, reason: str):
-    return decide_attempt(
-        attempt_count=_processing_attempt_number(attempt_count),
-        outcome=ProcessOutcome.retry(reason, reason=reason),
-        policy=QueuePolicy(max_attempts=get_listen_finalization_tasks_max_attempts()),
+def _attempt_is_terminal(attempt_count: int, failure_code: str) -> bool:
+    """One terminality rule for the dead-letter decision and the fanout's drop guard.
+
+    The queue substrate owns the attempt budget; the shared processing rule adds
+    the deterministic burst, so both must agree or a guard keyed on one misses
+    the dead-letter decided by the other.
+    """
+    this_try = _processing_attempt_number(attempt_count)
+    max_attempts = get_listen_finalization_tasks_max_attempts()
+    budget_spent = decide_attempt(
+        attempt_count=this_try,
+        outcome=ProcessOutcome.retry(failure_code, reason=failure_code),
+        policy=QueuePolicy(max_attempts=max_attempts),
         now=datetime.now(timezone.utc),
-    )
+    ).terminal
+    return budget_spent or finalization_attempt_is_terminal(this_try, max_attempts, failure_code)
 
 
 async def process_conversation_task(
@@ -69,6 +80,7 @@ async def process_conversation_task(
     client_kind: str = 'unknown',
     finalization_result_protocol: int = FINALIZATION_RESULT_PROTOCOL_LEGACY,
     *,
+    background_rollover: bool = False,
     on_result: Callable[[Dict[str, Any]], Awaitable[None]] | None = None,
 ) -> None:
     """Process a leased conversation job and send a minimal result to listen.
@@ -133,9 +145,7 @@ async def process_conversation_task(
         if job_id is None or generation is None or lease_epoch is None:
             return 'conflict'
         this_try = _processing_attempt_number(attempt_count)
-        terminal = _finalization_attempt_decision(attempt_count, reason=failure_code).terminal or (
-            failure_code == DETERMINISTIC_PROCESSING_FAILURE and this_try >= PROCESSING_BURST_ATTEMPTS
-        )
+        terminal = _attempt_is_terminal(attempt_count, failure_code)
         try:
             if terminal:
                 return await run_blocking(
@@ -232,16 +242,45 @@ async def process_conversation_task(
             await send_result({'conversation_id': conversation_id, 'error': 'processing_failed'})
             return
 
-        with finalization_notes_operation(job_id, claim.get('notes_gateway_protocol'), claim.get('created_at')):
-            disposition = await finalize_persisted_conversation(
-                uid,
-                conversation_id,
-                language,
-                finalization_job_id=job_id,
-                dispatch_generation=generation,
-                lease_epoch=lease_epoch,
-                final_attempt=_finalization_attempt_decision(attempt_count, reason='finalization_preflight').terminal,
+        try:
+            with finalization_notes_operation(job_id, claim.get('notes_gateway_protocol'), claim.get('created_at')):
+                disposition = await finalize_persisted_conversation(
+                    uid,
+                    conversation_id,
+                    language,
+                    finalization_job_id=job_id,
+                    dispatch_generation=generation,
+                    lease_epoch=lease_epoch,
+                    background_structure=background_rollover and not byok_keys,
+                    # A retryable app-delivery failure classifies transient: drop it
+                    # on exactly the attempt where it would otherwise dead-letter.
+                    final_attempt=_attempt_is_terminal(attempt_count, TRANSIENT_PROCESSING_FAILURE),
+                )
+        except (BatchPrivacyBlocked, ConversationFinalizationError) as error:
+            refusal = error if isinstance(error, BatchPrivacyBlocked) else error.__cause__
+            if not isinstance(refusal, BatchPrivacyBlocked):
+                raise
+            completed = await run_blocking(
+                db_executor,
+                finalization_jobs_db.mark_finalization_fenced,
+                job_id,
+                generation,
+                lease_epoch,
+                privacy_reason=refusal.reason,
             )
+            if not completed:
+                await send_result({'conversation_id': conversation_id, 'error': 'job_completion_conflict'})
+                return
+            logger.warning(
+                'pusher finalization dropped job_hash=%s failure=%s reason=%s',
+                finalization_diagnostic_id(job_id),
+                finalization_jobs_db.BATCH_PRIVACY_BLOCKED,
+                refusal.reason.value,
+            )
+            delivered = claim.get('fanout_completed', False)
+            record_completed('success' if delivered else 'stale', claim)
+            await send_result({'conversation_id': conversation_id, 'success' if delivered else 'fenced': True})
+            return
 
         if disposition == ConversationFinalizationDisposition.deferred:
             await send_result({'conversation_id': conversation_id, 'error': 'job_queued', 'terminal': False})

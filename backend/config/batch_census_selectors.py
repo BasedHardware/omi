@@ -105,12 +105,12 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'da2b485ed38e298907a382661ed5a05399d922ee1c3f06a5281cf54f1108d879',
         owner='omi-pipeline',
     ),
-    'database.batch_census_export.sample_entry': _legacy(
+    'database.batch_census_export._oldest_clock': _legacy(
         'A single clock-only row accompanies the aggregate stock count',
         1,
         'census publisher tick',
         'Replace with a stamped stock age counter',
-        '6e3f0ba3083cd2b13eeba440b2592bb7eafd516e34a0f1d9877aa049efc11bd9',
+        'd68670ac38a68537de2504e3907f83edd4a3c6cfb41f721375c9cd409174f8ca',
     ),
     'database.batch_pipeline_allowance_migration.apply_page': _legacy(
         'Legacy allowance migration checkpoints progress after successful fenced work',
