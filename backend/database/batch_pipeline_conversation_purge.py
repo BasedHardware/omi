@@ -230,6 +230,7 @@ def purge_conversations(
         )
         if not tombstone.get().exists:
             raise PurgeIntentMissing('conversation deletion intent required before batch purge')
+    wal_scan_started = time.time()
     default_storage_cleanup = delete_uri is None
     if delete_uri is None:
         from utils.batch_pipeline.retention import delete_batch_object
@@ -327,6 +328,9 @@ def purge_conversations(
             for uri in _references(data):
                 remote_delete(authority)(uid, uri)
             if table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:
+                if data.get('wal_write_until', 0) >= wal_scan_started:
+                    # A create may have landed after the prefix scan, even on a lost reply.
+                    raise ArtifactUploadPending()
                 record_wal_capacity.erase_file(client, snapshot.reference, uid, fence=authority.fence)
             else:
                 _fenced_delete(client, snapshot.reference, authority.fence)

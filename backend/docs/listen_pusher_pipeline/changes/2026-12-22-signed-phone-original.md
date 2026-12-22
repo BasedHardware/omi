@@ -1,0 +1,24 @@
+# Retain a signed phone original when a closed job only references processed chunks (#29267)
+
+The [separate archive](../sync-and-recovery.md#signed-phone-original-retention)
+keeps both copies. Chunk timing and decoded audio cannot establish the original
+Opus bytes. The phone file is decoded and checked before reservation, then
+stored create-only under its conversation and verified by generation, length,
+CRC32C and plaintext SHA-256. Retry reads an accepted generation without
+recreating it. Only the final completed response counts as `s1_stored`.
+This counts responses and makes no claim about transcript coverage or local cleanup.
+
+The reservation and conversation marker precede storage. A failed write can
+leave a charged reservation and defer merges until a retry succeeds or erasure
+runs. Merges for retained originals remain deferred. Purge repeats a prefix
+scan after the 120-second write window. Existing account grace and legal holds
+apply. Turning sync off stops new admissions and preserves earlier originals.
+Deploy erasure readers first. Keep the separate owner key empty until QA.
+Roll back by clearing that key and retaining the readers.
+
+[Multipart tests](../../../tests/unit/test_record_wal_original.py) cover
+both routes, corruption, permission changes and lost replies. [Firestore
+emulator tests](../../../tests/unit/test_record_wal_handoff_emulator.py)
+exercise contention and deletion during late writes. Release requires two
+playable device successes with local cleanup after acceptance, plus a forced
+failure with the local file intact. Unsigned uploads stay out of scope.

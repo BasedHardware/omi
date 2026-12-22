@@ -1063,8 +1063,16 @@ async def _registered_record_response(
                     unsigned=rollover_unsigned,
                     proof=proof,
                 )
+                if outcome == 'privacy_blocked':
+                    return _privacy_blocked()
+                if outcome == 'storage_failed':
+                    return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content, path='retain_original')
                 if status:
                     response = start_response(status)
+                    if outcome == 'stored':
+                        handoff_committed()
+                        upload_response_attribution.mark_rollover(response, 'stored', s1=True)
+                        return response
                     receipt_replayed()
                     upload_response_attribution.mark_rollover(
                         response, 'replayed', s1=rollover_s1, unsigned=rollover_unsigned is not None

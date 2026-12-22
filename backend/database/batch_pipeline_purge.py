@@ -378,6 +378,7 @@ def purge_batch_owner(
         )
         if not tombstone.get().exists:
             raise RuntimeError('conversation deletion intent required before batch purge')
+    wal_scan_started = datetime.now(timezone.utc).timestamp()
     default_storage_cleanup = delete_uri is None
     if delete_uri is None:
         from utils.batch_pipeline.retention import delete_batch_object
@@ -449,6 +450,9 @@ def purge_batch_owner(
                     elif table == 'results' and conversation_id is not None:
                         _erase_result(client, namespace, snapshot)
                     elif table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:
+                        if data.get('wal_write_until', 0) >= wal_scan_started:
+                            # Leave the privacy fence and quota intact for a fresh prefix sweep.
+                            raise RuntimeError('WAL upload erasure still pending')
                         record_wal_capacity.erase_file(client, snapshot.reference, uid)
                     elif table == 'coalesce_groups':
                         from database.batch_pipeline_coalescing import purge_group

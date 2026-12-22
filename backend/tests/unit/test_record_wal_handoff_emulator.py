@@ -1590,3 +1590,76 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
         assert live_upload.RECOVERY_HEADER not in response.headers
         assert not case.store.run(lambda tx: tx.get('content', key))
     forbidden.assert_not_called()
+
+
+@pytest.mark.parametrize('erase', ['account', 'conversation', 'manual'])
+def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkeypatch, tmp_path, erase):
+    from database import conversations_v3
+    from utils.batch_pipeline.record_wal_original import Original, ORIGINAL_FIELD
+    import hashlib
+
+    client, namespace, uid, cid, conversation, files, _, _ = world
+    store = FirestoreStore(namespace, firestore_client=client)
+    for key in ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY'):
+        monkeypatch.setenv(key, privacy_owner_key(uid))
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'enforce')
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', '10')
+    monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'synthetic-wal-private')
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'synthetic-wal-private')
+    objects = LocalStorageClient(tmp_path)
+    bucket = objects.bucket('synthetic-wal-private')
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: objects)
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *_: False)
+    monkeypatch.setattr(local_storage, 'create_storage_client', lambda: objects)
+    monkeypatch.setattr(record_wal_erasure, 'create_storage_client', lambda: objects)
+    monkeypatch.setattr(conversation_purge, 'NAMESPACES', (namespace,))
+    monkeypatch.setattr(conversation_purge, 'purge_jobstore_owner', lambda *_: None)
+    raw = b'example'
+    entry = dict(files[0], size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    item = Original(uid, cid, 0, 'standard', entry, {}, lambda view, reserved: True)
+    rows = [item.transaction(store), item.transaction(store)]
+    assert capacity.sample(client)['files'] == 1
+    if erase == 'manual':
+        # Simulate an already landed object with the Firestore reply outstanding.
+        # The local adapter publishes bytes and metadata in separate syscalls.
+        storage.archive_record_wal_bytes(uid, cid, raw, dict(entry, file_id=rows[0]['file_id']), 'standard')
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            answers = list(pool.map(lambda row: item.archive(store, row, raw), rows))
+        assert answers[0] == answers[1]
+        assert capacity.sample(client)['files'] == 0
+        conversation.update(dict(status='completed', recording=True, v3_audio_purge_pending=True))
+        assert conversations_v3.claim_audio_purge(uid, cid, firestore_client=client).intakes == 'inline'
+        assert ORIGINAL_FIELD not in conversation.get().to_dict()
+    elif erase == 'conversation':
+        client.collection('users').document(uid).collection('deleted_conversations').document(cid).set(
+            {'deleted': True}
+        )
+    if erase == 'conversation':
+        progress = SyntheticProgress()
+
+        def sweep():
+            conversation_purge.purge_conversation(uid, cid, progress, firestore_client=client)
+
+        pending = conversation_purge.ArtifactUploadPending
+    else:
+
+        def sweep():
+            purge.purge_batch_owner(
+                uid,
+                conversation_id=cid if erase == 'manual' else None,
+                namespaces=(namespace,),
+                firestore_client=client,
+            )
+
+        pending = RuntimeError
+    with pytest.raises(pending):
+        sweep()
+    # A remote commit with a lost reply arrives after the purge's prefix scan.
+    bucket.blob(f'record-wal/{uid}/{cid}/late.bin').upload_from_string(raw)
+    (receipt,) = handoff.intake_collection(client, namespace).stream()
+    receipt.reference.update({'wal_write_until': time.time() - 1})
+    sweep()
+    assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
+    assert not list(handoff.intake_collection(client, namespace).stream())
+    assert capacity.sample(client) == {'bytes': 0, 'files': 0}

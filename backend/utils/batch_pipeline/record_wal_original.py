@@ -1,0 +1,157 @@
+"""Store a separate phone original without appending to, or billing, a closed recording."""
+
+import hashlib
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from google.cloud import firestore
+
+from config.record_wal_duplicate import ORIGINAL_FIELD
+from config.record_wal_packet_diff import selected_original_owner
+from config.record_wal_storage import new_record_wal_route
+from database import record_wal_capacity as capacity, record_wal_handoff as receipts
+from database._client import run_transactional
+from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_store import FirestoreTransaction
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
+from utils.other.raw_audio import WAL_FORMAT, decode_capture
+from utils.other import storage
+
+PURPOSE = receipts.ORIGINAL_ONLY
+# Purge must repeat its prefix scan after any possibly outstanding create.
+WRITE_WINDOW = 120
+
+
+@dataclass(frozen=True)
+class Original:
+    uid: str
+    cid: str
+    generation: int
+    protection: str
+    file: dict
+    binding: dict
+    authorized: Callable[[FirestoreTransaction, bool], bool]
+
+    def transaction(self, store, receipt=None):
+        """Reserve before writing. Re-read both conversations and the complete job at commit."""
+        uid, cid = self.uid, self.cid
+        key = receipts.identity([PURPOSE, uid, cid, self.generation, self.file])
+        job = receipts.JOB_PREFIX + key
+        ref = FirestoreTransaction.intake_reference(store.client, store.namespace, job)
+        identity = dict(
+            schema=receipts.SCHEMA,
+            version=receipts.VERSION,
+            purpose=PURPOSE,
+            owner_id=uid,
+            owner_key=privacy_owner_key(uid),
+            conversation_id=cid,
+            privacy_generation=self.generation,
+            file_id=key,
+            job_id=job,
+            data_protection_level=self.protection,
+            files=[self.file],
+            **self.binding,
+        )
+
+        @firestore.transactional
+        def update(tx):
+            view = FirestoreTransaction(
+                store.client, store.namespace, tx, read_budget=ArtifactReadBudget(time.monotonic() + 3, 0, 0)
+            )
+            snap = ref.get(transaction=tx)
+            if not selected_original_owner(uid) or not self.authorized(view, snap.exists):
+                raise receipts.HandoffConflict('original authority changed')
+            if not snap.exists:
+                if receipt is not None:
+                    raise receipts.HandoffConflict('reservation missing')
+                capacity.reserve(store.client, tx, uid, [self.file])
+                row = dict(
+                    **identity,
+                    kind=capacity.RESERVATION_KIND,
+                    state='preparing',
+                    archive_bucket=new_record_wal_route(uid) or storage.private_cloud_sync_bucket,
+                    wal_write_until=time.time() + WRITE_WINDOW,
+                    quota_bytes=self.file['size'] + capacity.ENCRYPTION_OVERHEAD,
+                )
+                target = store.client.collection('users').document(uid).collection('conversations').document(cid)
+                tx.update(target, {ORIGINAL_FIELD: True})
+                tx.set(ref, row)
+                return row
+            row = snap.to_dict()
+            if any(row.get(k) != v for k, v in identity.items()):
+                raise receipts.HandoffConflict('original identity changed')
+            if row.get('state') == 'accepted' and row.get('kind') == receipts.FILE_KIND and row.get('receipt'):
+                if receipt is not None and receipt != row['receipt']:
+                    raise receipts.HandoffConflict('original replaced')
+                return row
+            if row.get('state') != 'preparing' or row.get('kind') != capacity.RESERVATION_KIND:
+                raise receipts.HandoffConflict('invalid reservation')
+            if receipt is None:
+                row['wal_write_until'] = max(row['wal_write_until'], time.time() + WRITE_WINDOW)
+                tx.set(ref, row)
+                return row
+            if (
+                not receipt.get('generation')
+                or not receipt.get('crc32c')
+                or receipt.get('file_id') != key
+                or any(receipt.get(k) != self.file[k] for k in ('name', 'sha256', 'size'))
+            ):
+                raise receipts.HandoffConflict('unverified original')
+            if not receipt['uri'].startswith(f"gs://{row['archive_bucket']}/record-wal/{uid}/{cid}/{key}/"):
+                raise receipts.HandoffConflict('original route changed')
+            refs, counts = capacity.read_ledgers(store.client, tx, uid)
+            capacity.write_release(tx, refs, counts, [row.pop('quota_bytes')])
+            # No provider work, revision change, wake, transcript or projection.
+            accepted = dict(
+                row,
+                kind=receipts.FILE_KIND,
+                state='accepted',
+                receipt=receipt,
+                uri=receipt['uri'],
+                settled_at=time.time(),
+                settlement=PURPOSE,
+            )
+            tx.set(ref, accepted)
+            return accepted
+
+        return run_transactional(store.client, update, transient=True)
+
+    def playable(self, path):
+        entry = self.file
+        if (
+            self.protection not in ('standard', 'enhanced')
+            or entry['size'] > 16 * 1024 * 1024
+            or entry['sample_count'] > 16000 * 300
+        ):
+            raise ValueError('unsupported original')
+        raw = Path(path).read_bytes()
+        if len(raw) != entry['size'] or hashlib.sha256(raw).hexdigest() != entry['sha256']:
+            raise ValueError('original changed')
+        # Decode all packets. The archive reader must prove the identical plaintext
+        # on readback, including any packets absent from the live conversation.
+        pcm = decode_capture(raw, dict(format=WAL_FORMAT, sample_rate='16000', channels='1', codec='opus'))
+        if not pcm or len(pcm) != entry['sample_count'] * 2:
+            raise ValueError('incomplete original')
+        return raw
+
+    def archive(self, store, row, raw):
+        # Finish the authority check even if the caller disconnects during the storage write.
+        entry = dict(
+            self.file,
+            file_id=row['file_id'],
+            archive_bucket=row['archive_bucket'],
+            wal_write_until=row['wal_write_until'],
+        )
+        receipt = storage.archive_record_wal_bytes(
+            self.uid, self.cid, raw, entry, self.protection, existing=row.get('receipt')
+        )
+        return self.transaction(store, receipt)
+
+    async def retain(self, store, path):
+        raw = await run_blocking(sync_executor, self.playable, path)
+        row = await run_blocking(db_executor, self.transaction, store)
+        accepted = await run_blocking(storage_executor, self.archive, store, row, raw)
+        return receipts.status(accepted)
