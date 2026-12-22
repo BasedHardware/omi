@@ -159,7 +159,7 @@ def cloud_admission_enabled(uid: str) -> bool:
     Allowance, funded processing, batch intake, listen and support credit all read this and nothing
     else, so a named account gets one answer everywhere. The rollout percentage is never consulted.
     """
-    if not uid or not isinstance(uid, str):
+    if not uid:
         return False
     rule = _cloud_admission_rule()
     return bool(rule and uid in rule.allow_uids and uid not in rule.deny_uids)
@@ -171,7 +171,7 @@ def cloud_admission_upload_scope(uid: str, phone_first: bool) -> str | None:
     A percentage user is enrolled for the upload gate alone, and only when the request proves the
     phone can keep the audio (``X-Omi-Phone-First: 1``). Everything else stays as today for them.
     """
-    if not uid or not isinstance(uid, str):
+    if not uid:
         return None
     if cloud_admission_enabled(uid):
         return 'named'

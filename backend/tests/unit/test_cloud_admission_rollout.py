@@ -81,13 +81,14 @@ def test_stale_snapshot_turns_both_scopes_off_at_the_bound(monkeypatch):
 
 def test_snapshot_age_tracks_last_successful_refresh(monkeypatch):
     cache = omi_flags._SnapshotCache()
-    assert cache._refreshed_ok_at == float('-inf')
+    assert cache.age_seconds() == float('inf')  # never refreshed: off
     monkeypatch.setattr(omi_flags.store, 'store_target', lambda: ('p', 'd'))
     monkeypatch.setattr(omi_flags.store, 'read_redis_version', lambda: None)
     monkeypatch.setattr(omi_flags.store, 'flags_client', lambda: object())
     monkeypatch.setattr(omi_flags.store, 'read_all', lambda c: (1, {}))
     cache._refresh(100.0)
-    assert cache._refreshed_ok_at == 100.0
+    monkeypatch.setattr(omi_flags.time, 'monotonic', lambda: 1000.0)
+    assert cache.age_seconds() == 900.0
 
     def boom(client):
         raise RuntimeError('down')
@@ -95,4 +96,4 @@ def test_snapshot_age_tracks_last_successful_refresh(monkeypatch):
     monkeypatch.setattr(omi_flags.store, 'read_all', boom)
     monkeypatch.setattr(omi_flags.store, 'read_version', boom)
     cache._refresh(500.0)
-    assert cache._refreshed_ok_at == 100.0  # failed refresh does not freshen the snapshot
+    assert cache.age_seconds() == 900.0  # failed refresh does not freshen the snapshot

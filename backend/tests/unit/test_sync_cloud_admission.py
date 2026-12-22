@@ -190,6 +190,7 @@ def test_percentage_user_is_refused_only_when_free_with_header(
     monkeypatch.setattr(sync, 'resolve_transcription_allowance', seen)
     subscription = None if plan is None else SimpleNamespace(plan=plan)
     monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=subscription))
+    monkeypatch.setattr(sync.users_db, 'is_byok_active', Mock(return_value=False))
     monkeypatch.setattr(sync, 'lever_enabled', lambda *args: True)
     begin = AsyncMock()
     stage = Mock(wraps=sync._retrieve_file_paths_v2)

@@ -1115,7 +1115,7 @@ async def sync_local_files_v2(
             cloud_trace_context=x_cloud_trace_context if isinstance(x_cloud_trace_context, str) else None,
         )
 
-    phone_first = (x_omi_phone_first or '').strip() == '1'
+    phone_first = isinstance(x_omi_phone_first, str) and x_omi_phone_first.strip() == '1'
     upload_scope = cloud_admission_upload_scope(uid, phone_first)
     gate = (
         await run_blocking(critical_executor, _enrolled_upload_allowance, uid, upload_scope, has_byok_keys())

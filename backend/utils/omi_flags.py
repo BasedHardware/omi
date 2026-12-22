@@ -135,6 +135,9 @@ class _SnapshotCache:
             self._snapshot = EMPTY
             self._redis_checked_at = self._store_checked_at = self._refreshed_ok_at = float('-inf')
 
+    def age_seconds(self) -> float:
+        return time.monotonic() - self._refreshed_ok_at
+
     def get(self) -> Snapshot:
         now = time.monotonic()
         if now - self._redis_checked_at < REDIS_CHECK_SECONDS and now - self._store_checked_at < STORE_POLL_SECONDS:
@@ -207,7 +210,7 @@ def snapshot() -> Snapshot:
 def snapshot_age_seconds() -> float:
     """Seconds since a refresh last succeeded (inf if never). Other flags keep serving the last good
     snapshot regardless; a policy that must not outlive an "off" bounds this itself."""
-    return time.monotonic() - _cache._refreshed_ok_at
+    return _cache.age_seconds()
 
 
 def resolve(key: str, uid: str) -> Resolved | None:
