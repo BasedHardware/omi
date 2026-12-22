@@ -498,7 +498,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
                 script = next(step["script"] for step in workflow["scripts"] if publish in step["script"])
                 self.assertLess(script.index("bash scripts/admit_android_source.sh"), script.index(publish))
 
-    def test_ios_shorebird_base_uses_the_fixed_engine_revision(self):
+    def test_ios_shorebird_base_pins_worker_patch_load_fallback(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "scripts").mkdir()
@@ -507,7 +507,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
             cli.parent.mkdir(parents=True)
             cli.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
             cli.chmod(0o755)
-            for platform, version in (("ios", "0cae2fc0a4b0c190d9f9090ad731b28cc6fb85df"), ("android", "3.44.5")):
+            for platform, version in (("ios", "1e52a892ab205ac8e6a0f3305efb206a2a08ff55"), ("android", "3.44.5")):
                 with self.subTest(platform=platform):
                     result = subprocess.run(
                         ["bash", str(ROOT / "app/scripts/shorebird_release.sh"), platform, "1.0.615", "1815"],
