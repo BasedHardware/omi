@@ -160,7 +160,9 @@ func TestMonthlyGrantNeedsTheCurrentPeriodAndAFreeOwner(t *testing.T) {
 func TestMonthlyGrantRenewsWithTheMonthAndIsBoundedByTheMonthlyPool(t *testing.T) {
 	s, _ := audioStore(t, grantNow)
 	// A grant above the monthly allowance is clamped to it.
-	admitGranted(t, s, "existing", 1000, 18000, &session.FreeGrant{Seconds: 99999, Period: "2026-12"})
+	for i := range 3 {
+		admitGranted(t, s, "existing", float64(1000+10000*i), 6000, &session.FreeGrant{Seconds: 99999, Period: "2026-12"})
+	}
 	admitGranted(t, s, "existing", 30000, 10, &session.FreeGrant{Seconds: 99999, Period: "2026-12"})
 	if got := chunkSeconds(t, s, "existing", false); got != 18000 {
 		t.Fatalf("claimable = %v, want 18000", got)

@@ -396,7 +396,9 @@ def require_ready_transport(uid):
 
 def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, grant=None):
     bound = {} if send_by is None else {'send_by': send_by}
-    reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, grant=grant, **bound)
+    if grant is not None:
+        bound['grant'] = grant
+    reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None
