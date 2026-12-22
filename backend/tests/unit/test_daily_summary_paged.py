@@ -368,7 +368,6 @@ def test_a_restart_from_a_stalled_frontier_replays_finished_rows_without_sending
         n.release_daily_summary_lock = lambda uid, date_str: world['locks'].discard((uid, date_str))
         n._deliver_current_day_summary = deliver
         n.daily_summaries_db.mark_daily_summary_delivery_completed = receipt
-        n._backfill_recent_daily_summaries = lambda *_args: None
         n._deliver_day_summary_webhook = lambda *_args: None
         n._start_open_loops_passes = lambda *_args: []
 
