@@ -121,6 +121,18 @@ def delivery(monkeypatch, pending):  # noqa: F811
     store.rows[('users', 'u', 'conversations', 'live')].update(live_row('completed'), recording=True)
     process = MagicMock()
     monkeypatch.setattr(callback, 'process_conversation', process)
+    # The gates before process_conversation need Firestore and the privacy certificate; they pass here.
+    from contextlib import nullcontext
+
+    from database import batch_privacy_cert
+    from utils.sync import go_finalization
+
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *args, **kwargs: True)
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: MagicMock())
+    permit = MagicMock()
+    permit.denied = None
+    monkeypatch.setattr(batch_privacy_cert, 'authorize_precall', lambda *args, **kwargs: permit)
+    monkeypatch.setattr(go_finalization, 'notes_for_processing', lambda *args, **kwargs: nullcontext())
 
     def call():
         context = {}
