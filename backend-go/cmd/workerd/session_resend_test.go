@@ -104,7 +104,7 @@ func TestVendorCallFinishesAndSettlesAfterShutdownStarts(t *testing.T) {
 	f.admitVendor(session.Modulate)
 	f.gpu.logger = slog.Default()
 	vendor := cancellableVendor{make(chan struct{}, 4), 300 * time.Millisecond}
-	runtime := sessionRuntime{gpu: f.gpu, vendorConcurrency: 1, vendors: map[session.Route]sessionVendor{session.Modulate: vendor}}
+	runtime := sessionRuntime{gpu: f.gpu, vendorConcurrency: 1, vendors: onlyVendor(session.Modulate, vendor)}
 	signalled, sigterm := context.WithCancel(t.Context())
 	defer sigterm()
 	var group sync.WaitGroup
@@ -133,9 +133,15 @@ func TestShutdownClaimsNothingFromAFreedSlot(t *testing.T) {
 	f.want(session.Pending, session.Modulate)
 }
 
+func onlyVendor(route session.Route, vendor sessionVendor) map[session.Route]sessionVendor {
+	vendors := make(map[session.Route]sessionVendor, 1)
+	vendors[route] = vendor
+	return vendors
+}
+
 func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
-	other := map[session.Route]session.Route{session.Modulate: session.Soniox, session.Soniox: session.Modulate}
-	for first, second := range other {
+	for _, order := range [][2]session.Route{{session.Modulate, session.Soniox}, {session.Soniox, session.Modulate}} {
+		first, second := order[0], order[1]
 		for reason, tc := range map[string]struct {
 			vendor sessionVendor
 		}{
@@ -332,7 +338,7 @@ func TestShutdownRecordsACallItCutsOff(t *testing.T) {
 			f.admitVendor(tc.route)
 			f.gpu.logger, f.gpu.shutdownCall = slog.Default(), 50*time.Millisecond
 			vendor := &stuckVendor{started: make(chan struct{}, 1), store: f.gpu.store, job: tc.job}
-			runtime := sessionRuntime{gpu: f.gpu, vendorConcurrency: 1, vendors: map[session.Route]sessionVendor{tc.route: vendor}}
+			runtime := sessionRuntime{gpu: f.gpu, vendorConcurrency: 1, vendors: onlyVendor(tc.route, vendor)}
 			signalled, sigterm := context.WithCancel(t.Context())
 			defer sigterm()
 			var group sync.WaitGroup

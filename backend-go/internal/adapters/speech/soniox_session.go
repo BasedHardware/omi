@@ -307,24 +307,29 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 		return nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		cause := rejection(resp.StatusCode, raw, false)
-		err := failure(cause)
-		if cause == CauseProviderRateLimit {
-			err = rateLimitedError{err}
-		}
-		if resp.StatusCode >= http.StatusInternalServerError {
-			err = lostReplyError{err}
-		}
-		if path == "/transcriptions" && method == http.MethodPost &&
-			(resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests) {
-			err = unbilledSendError{err}
-		}
-		return err
+		return refusedCall(method, path, resp.StatusCode, raw)
 	}
 	if dst != nil && json.Unmarshal(raw, dst) != nil {
 		return failure(CauseInvalidReply)
 	}
 	return nil
+}
+
+// refusedCall marks which refusals may still have an answer and which cost nothing.
+func refusedCall(method, path string, status int, raw []byte) error {
+	cause := rejection(status, raw, false)
+	err := failure(cause)
+	if cause == CauseProviderRateLimit {
+		err = rateLimitedError{err}
+	}
+	if status >= http.StatusInternalServerError {
+		err = lostReplyError{err}
+	}
+	if path == "/transcriptions" && method == http.MethodPost &&
+		(status == http.StatusPaymentRequired || status == http.StatusTooManyRequests) {
+		err = unbilledSendError{err}
+	}
+	return err
 }
 
 func (s *ReservedSoniox) remove(ctx context.Context, path string) {
