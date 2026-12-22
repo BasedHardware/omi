@@ -35,7 +35,7 @@ func TestNamedDeletionBeforeFirstInitialize(t *testing.T) {
 	f.checkPurged("recording")
 }
 
-func lostDeviceBinding(t *testing.T) (*recordFixture, sessionAdmissionWire) {
+func openDeviceUpload(t *testing.T) (*recordFixture, sessionAdmissionWire) {
 	t.Helper()
 	f, wire := closedUpload(t, false)
 	data := f.recording()
@@ -47,6 +47,12 @@ func lostDeviceBinding(t *testing.T) (*recordFixture, sessionAdmissionWire) {
 		t.Fatal(code)
 	}
 	f.settle()
+	return f, wire
+}
+
+func lostDeviceBinding(t *testing.T) (*recordFixture, sessionAdmissionWire) {
+	t.Helper()
+	f, wire := openDeviceUpload(t)
 	if err := f.publishExternal(lostInitialize{f.runtime.writer, func() {}}); !errors.Is(err, context.DeadlineExceeded) ||
 		f.recording()["sync_batch_session_id"] != f.sid {
 		t.Fatalf("expected a committed device match: %v", err)
@@ -158,4 +164,76 @@ func TestDevicePurgeBeforeFirstFlushRetriesCleanup(t *testing.T) {
 		t.Fatalf("device witness survived cleanup: %v", err)
 	}
 	f.checkPurged("recording")
+}
+
+func TestCancelledOwnerDeletion(t *testing.T) {
+	for _, stage := range []string{"initialize", "recover", "flush", "delete before recovery"} {
+		t.Run(stage, func(t *testing.T) {
+			setup := lostDeviceBinding
+			if stage == "initialize" {
+				setup = openDeviceUpload
+			}
+			f, wire := setup(t)
+			if stage == "flush" {
+				if err := f.publishExternal(f.runtime.writer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.db.Mark(t, f.uid, map[string]any{"wipe_status": "pending"})
+			err := f.publishExternal(f.runtime.writer)
+			if err == nil || errors.Is(err, session.ErrDeleted) ||
+				f.count("SELECT count(*) FROM sessions WHERE deleted_at IS NULL") != 1 ||
+				f.count("SELECT count(*) FROM session_chunks WHERE result IS NOT NULL") != 1 ||
+				f.count("SELECT count(*) FROM session_privacy_purges") != 0 {
+				t.Fatalf("account fence must defer publication and keep speech: %v", err)
+			}
+			if (stage == "initialize") != (f.count("SELECT count(*) FROM sessions WHERE initialize_started_at IS NULL") == 1) {
+				t.Fatal("lost initialization attempt state")
+			}
+			f.db.Mark(t, f.uid, map[string]any{"wipe_status": "cancelled"})
+			if stage != "delete before recovery" {
+				if stage != "flush" {
+					if err := f.publishExternal(f.runtime.writer); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := f.publishExternal(f.runtime.writer); err != nil || f.state().flushed != 1 {
+					t.Fatalf("failed to resume publication: %v", err)
+				}
+			}
+			checkRecordingRemoval(t, f, wire, stage == "delete before recovery")
+		})
+	}
+}
+
+func checkRecordingRemoval(t *testing.T, f *recordFixture, wire sessionAdmissionWire, pendingRecovery bool) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording").Delete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.writeTombstone("recording")
+	if err := f.privacy.EnqueueConversation(ctx, f.uid, "recording"); err != nil {
+		t.Fatal(err)
+	}
+	if pendingRecovery {
+		if err := f.publishExternal(f.runtime.writer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 {
+		if err := f.purgePass(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.count("SELECT count(*) FROM sessions") != 0 || f.count("SELECT count(*) FROM session_chunks") != 0 ||
+		f.db.Exists(t, "users/"+f.uid+"/sync_device_bindings/"+f.sid) {
+		t.Fatal("deleted recording left speech or a device binding")
+	}
+	if code := f.post(f.uid, wire); code != http.StatusGone {
+		t.Fatalf("replay after deletion: %d", code)
+	}
+	if drained, err := f.store.SealEpoch(ctx, f.uid, 1<<40); err != nil || !drained {
+		t.Fatalf("epoch blocked: %v", err)
+	}
 }

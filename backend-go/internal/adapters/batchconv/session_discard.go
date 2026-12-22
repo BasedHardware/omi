@@ -26,7 +26,7 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 		return err
 	}
 	const path = "discard_empty"
-	return s.tx(ctx, a, path, func(tx *docstore.Tx) error {
+	discard := func(tx *docstore.Tx) error {
 		var fields map[string]any
 		s.count(path, "read", 1)
 		created, updated, err := tx.GetTimestamps(ref, &fields)
@@ -48,7 +48,11 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 			return tx.Update(ref, map[string]any{sessionBinding: nil})
 		}
 		return tx.Delete(ref)
-	})
+	}
+	if provisional {
+		return s.tx(ctx, a, path, discard)
+	}
+	return s.publicationTx(ctx, a, row.Kind, path, discard)
 }
 
 // ProvisionalCleanup retires a fenced session's device witness or named

@@ -15,6 +15,10 @@ alone leaves speech and the attempt marker pending. Recovery reads again
 without creating another conversation. A migration or protection refusal
 before commit permits a fresh attempt only after a single callback.
 
+A pending account deletion defers external publication. Cancellation
+allows the same session to resume. Only a refusal before any initialization
+callback clears the attempt marker for this fence.
+
 Named initialization checks the tombstone even for a missing target.
 A device match saves its conversation ID with the binding in one owner-fenced
 transaction. A confirmed deletion purges by session ID even after the native

@@ -15,6 +15,7 @@
 | Privacy fences and GPU entitlement checks apply before the batch limit, with BYOK still eligible | `TestPublicationTargetsFilterBeforeLimit` |
 | Bounded worker discovery matches replay eligibility and walks beyond refused rows | `TestPublicationPageMatchesReplayEligibility` |
 | A parked (free-plan or unfunded) chunk opens no placeholder until released, and never lets drain retire an existing one | `TestPublicationSkipsParkedCompute` |
+| A pending Firestore account deletion defers external publication. Cancellation permits publication and a later recording purge still drains. | `TestCancelledOwnerDeletion` in workerd |
 | A conversation purge pages its chunks by owner, never joining or sorting the whole chunk table | `TestPurgeChunksPlan` |
 | Each discovery window uses its existing Postgres index | `TestPublicationPageBoundsDiscovery` |
 | Purging a named recording after an unacknowledged initialization retires all untouched placeholders and preserves edits across cleanup retries | `TestNamedPurgeAfterLostInitialize` in workerd |

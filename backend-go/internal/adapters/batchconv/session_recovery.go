@@ -120,7 +120,7 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 		return session.Conversation{}, err
 	}
 	var target session.Conversation
-	err = s.tx(ctx, a, recoveryPath, func(tx *docstore.Tx) error {
+	err = s.publicationTx(ctx, a, row.Kind, recoveryPath, func(tx *docstore.Tx) error {
 		if fenceErr := s.journal(tx, row, recoveryPath); fenceErr != nil {
 			return fenceErr
 		}
