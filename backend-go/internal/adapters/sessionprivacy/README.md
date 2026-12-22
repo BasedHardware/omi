@@ -4,6 +4,7 @@
 | --- | --- |
 | Newer Firestore revisions win over late notices of the same generation | `TestLatestNoticeWins` |
 | The backstop visits owners with unpublished work or deferred staging cleanup, including a paid chunk fenced by a legacy notice on a published session | `TestRefreshSelectsOnlyInflightOwners` |
+| An owner whose settled chunks keep staged audio is read once every four hours, so a lost refusal still erases that audio | `TestRefreshFindsLostRefusalForRetainedAudio` |
 | A conversation purge keeps retryable SQL references until storage is gone, preserves other owners, and fences replayed captures | `TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay` |
 | Account deletion queues an owner prefix purge even if no session was committed | `TestDeletingNoticeQueuesOwnerWithoutSessionRows` |
 | E2EE and sync-off retire outstanding chunks, retain upload receipts, and retry chunk-scoped staging cleanup after a restore | `TestWorkerPurgesRefusedStaging` in workerd |
