@@ -16,14 +16,14 @@ from database.sync_ledger import LEDGER_RETENTION_DAYS, is_valid_completed_sync_
 def manifest(group):
     if group is None or group['mode'] != 'merged':
         return {}
-    return {
-        'coalescing': {
-            'group_id': group['id'],
-            'members': [
-                {key: member[key] for key in ('job_id', 'content_id', 'original_units')} for member in group['members']
-            ],
-        }
-    }
+    members = []
+    for original in group['members']:
+        member = {key: original[key] for key in ('job_id', 'content_id', 'original_units')}
+        # Partial publication only reads this ledger, never the original intakes.
+        if read_pair.CONTROL_PERCENT:
+            member['accepted_at'] = original.get('accepted_at')
+        members.append(member)
+    return {'coalescing': {'group_id': group['id'], 'members': members}}
 
 
 def prepare(client, namespace, transaction, binding, ledger):

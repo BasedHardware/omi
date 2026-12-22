@@ -198,6 +198,23 @@ def rows(paths, caller, outcome, origin):
         _inc(ROWS, assignment(uid), writer, source, outcome)
 
 
+def projection_terminals(uid, previous, result, end, *, completed_members=None):
+    # A partial settles the merged ledger first. Its originals remain processing
+    # until upgrade, so their individual states cannot identify that transition.
+    if not CONTROL_PERCENT or previous.get('status') != 'processing':
+        return
+    outcome = 'partial' if result.get('outcome') == 'partial' else 'complete'
+    if result.get('reason_code') in ('source_deleted', 'conversation_deleted'):
+        outcome = 'deleted'
+    originals = (previous,)
+    manifest = previous.get('coalescing')
+    if manifest is not None:
+        # Full completion has validated intake clocks, even for older manifests.
+        originals = completed_members if completed_members is not None else manifest.get('members', ())
+    for original in originals:
+        terminal(uid, original, outcome, end)
+
+
 def terminal(uid, row, outcome, end):
     """After the winning commit only. A partial -> complete upgrade is not a second terminal."""
     if (
