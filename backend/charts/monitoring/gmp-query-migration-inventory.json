@@ -627,6 +627,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "histogram_quantile(0.95, sum by (le) (rate(omi_batch_pipeline_owner_wait_seconds_bucket{namespace=\"prod-omi-backend\",relet=\"false\",priority=\"fresh\"}[30m])))",
+      "file": "alerts/batch-gpu-capacity.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_owner_wait_seconds_bucket"
+      ],
+      "owner_title": "Fresh batch audio is waiting longer for a GPU worker",
+      "owner_uid": "omi-batch-gpu-fresh-wait-rising",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "max(omi_batch_held_expired_units and (time() - omi_batch_held_expired_observed_at_seconds < 900)) or vector(0)",
       "file": "alerts/batch-held-dead-letter.json",
       "issues": [],
@@ -7334,7 +7347,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 475
+    "query_consumers": 476
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"
