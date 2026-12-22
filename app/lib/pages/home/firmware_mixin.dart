@@ -218,7 +218,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
   Future<bool> _prepareDfu(FirmwareUpdateTelemetry attempt) async {
     final provider = Provider.of<DeviceProvider>(context, listen: false);
     try {
-      // Keep the existing radio settling delay, but never start DFU on an unreleased link.
+      // Wait for the disconnect call and keep the settling delay for asynchronous radio teardown.
       await Future.wait([
         provider.prepareDFU().timeout(mcuCleanupTimeout),
         Future<void>.delayed(const Duration(seconds: 2)),
