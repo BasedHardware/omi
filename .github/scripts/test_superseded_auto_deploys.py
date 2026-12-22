@@ -94,18 +94,20 @@ def test_dispatch_rechecks_accept_merged_ancestors():
         assert rejected.returncode == 1
         assert "not an ancestor of origin/main" in rejected.stderr
 
-        serving_tag = f"gcr.io/based-hardware/day3-reengagement-email-job:{tip[:7]}"
+        serving = "gcr.io/based-hardware/day3-reengagement-email-job:"
         # (admitted SHA, serving image, expected GITHUB_OUTPUT); "refused" fails the step.
+        # Unknown lineage refuses: nothing but a tag naming an ancestor admits.
         cases = (
-            (admitted, "", ""),
-            (tip, "", ""),
-            (admitted, serving_tag, "refused"),
-            (tip, serving_tag, ""),
-            (admitted, f"gcr.io/based-hardware/day3-reengagement-email-job:{admitted[:7]}", ""),
-            (admitted, "gcr.io/based-hardware/day3-reengagement-email-job@sha256:" + "0" * 64, ""),
-            (admitted, "gcr.io/based-hardware/day3-reengagement-email-job:latest", ""),
-            (admitted, "gcr.io/based-hardware/day3-reengagement-email-job:0000000", ""),
-            (unmerged, "", "superseded=true"),
+            (admitted, serving + admitted[:7], ""),
+            (tip, serving + admitted[:7], ""),
+            (tip, serving + tip[:7], ""),
+            (admitted, serving + tip[:7], "refused"),
+            (admitted, serving + "latest", "refused"),
+            (admitted, serving + "@sha256:" + "0" * 64, "refused"),
+            (admitted, serving + "0000000", "refused"),
+            (admitted, "", "refused"),
+            (tip, "", "refused"),
+            (unmerged, serving + admitted[:7], "superseded=true"),
         )
         output = Path(directory) / "output"
         for phase in ("image publication", "Cloud Run deployment"):
@@ -119,17 +121,31 @@ def test_dispatch_rechecks_accept_merged_ancestors():
                                         capture_output=True, text=True)
                 if expected == "refused":
                     assert result.returncode == 1, (phase, sha, serving_image)
-                    assert "Rollback refused" in result.stderr, (phase, sha)
+                    assert "::error title=" in result.stderr, (phase, sha)
                     assert output.read_text().strip() == "", (phase, sha)
                     continue
                 assert result.returncode == 0, (phase, sha, serving_image, result.stderr)
                 assert output.read_text().strip() == expected, (phase, sha, serving_image)
 
-        serving = steps["Read serving job image"]
-        assert serving["id"] == "serving_image"
-        assert serving["continue-on-error"] == "true"
-        assert "gcloud run jobs describe" in serving["run"]
-        assert " apply" not in serving["run"] and " update" not in serving["run"]
+        # The serving-image read fails the run. A stub gcloud pins both directions.
+        read_step = steps["Read serving job image"]
+        assert read_step["id"] == "serving_image"
+        assert "continue-on-error" not in read_step
+        assert "gcloud run jobs describe" in read_step["run"]
+        assert " apply" not in read_step["run"] and " update" not in read_step["run"]
+        stub_dir = Path(directory) / "stub-bin"
+        stub_dir.mkdir()
+        stub = stub_dir / "gcloud"
+        read = read_step["run"].replace("${{ vars.GCP_PROJECT_ID }}", "based-hardware")
+        read_env = dict(env, PATH=f"{stub_dir}{os.pathsep}{env['PATH']}", SERVICE="day3-reengagement-email-job",
+                        REGION="us-central1", GITHUB_OUTPUT=str(output))
+        for describe, code in ((f"echo '{serving}{admitted[:7]}'", 0), ("exit 7", 7), ("echo ''", 1)):
+            stub.write_text(f"#!/bin/sh\n{describe}\n")
+            stub.chmod(0o755)
+            output.write_text("")
+            result = subprocess.run(["bash", "-c", read], cwd=directory, env=read_env, capture_output=True, text=True)
+            assert result.returncode == code, (describe, result.returncode, result.stderr)
+            assert output.read_text().strip() == (f"image={serving}{admitted[:7]}" if code == 0 else ""), describe
 
 
 if __name__ == "__main__":
