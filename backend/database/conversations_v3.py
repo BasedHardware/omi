@@ -579,9 +579,8 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     closure parks with the usual backoff and reports it.
 
     ``head`` names the pending recording a closure-budget park is pinned on (service._load_live_batch). Once its
-    run is long enough (HEAD_SET_ASIDE_PASSES over HEAD_SET_ASIDE_SPAN) it is set aside the same way, but only
-    when no other pending recording's time meets its own (_head_check, run only on a park that could set it
-    aside). A head whose earlier hold lapsed and that fails the same way again is set aside on that attempt. A
+    run is long enough it is set aside when isolated or, for a derived budget, with its complete group
+    of stable contained peers. A lapsed hold for the same reason can be renewed on that attempt. A
     run, or a lapsed hold, from before the recording last became pending proves nothing about it now: it starts
     over. Never for an owner on the locked-closure allowlist: its budget is larger while the day's allowance
     lasts, so an overflow after the allowance is spent is not the head's. A ``target_deleted`` park names its
@@ -602,7 +601,8 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
-    verdict, pended, peers = _head_check(client, uid, head) if due else (None, None, ())
+    revisions = {} if reason == 'v3_derived_budget' else None
+    verdict, pended, peers = _head_check(client, uid, head, revisions=revisions) if due else (None, None, ())
 
     @firestore.transactional
     def park(tx):
@@ -663,9 +663,8 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
                 lapsed = [rid for rid in lapsed if rid != head]
             ripe = relisted or (passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN)
             ripe = ripe and reasons.get(head) != PULLED_BACK
-            # Hold copies with a deleted target. Skipping just the head would immediately pull it
-            # back through _heads_met. Never convert a size hold, another reason or a pull-back mark.
-            group = reason == 'target_deleted' and verdict == 'overlap' and bool(peers)
+            # Skipping just the head would immediately pull it back through _heads_met.
+            group = verdict == 'overlap' and bool(peers) and (reason == 'target_deleted' or bool(revisions))
             added = [head, *peers] if group else [head]
             others = [rid for rid in (*held, *lapsed) if rid not in added]
             heads = sum(reasons.get(rid) in HEAD_SET_ASIDE_REASONS for rid in others)
@@ -673,6 +672,14 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
                 room = len(others) + len(added) <= SIZE_QUARANTINE_MAX and heads + len(added) <= HEAD_SET_ASIDE_MAX
                 if group and any(rid in stored and reasons.get(rid) != reason for rid in added):
                     outcome = 'overlap'
+                elif (
+                    group
+                    and revisions
+                    and room
+                    and (any(rid in held for rid in added) or not _budget_group_current(client, uid, tx, revisions))
+                ):
+                    # Never renew another live hold, or rely on the pre-transaction scan after a late edit.
+                    outcome = 'unproven'
                 else:
                     outcome = 'set_aside' if room else 'full'
             elif ripe:
@@ -780,18 +787,45 @@ def _head_due(row, head, reason, now):
     return listed == reason or (passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN)
 
 
-def _head_check(client, uid, head):
+def _budget_group_current(client, uid, tx, revisions):
+    """One masked BatchGet of at most HEAD_SET_ASIDE_MAX sources. Fence edits until the lease write."""
+    coll = user_conversations(client, uid)
+    refs = [coll.document(rid) for rid in revisions]
+    docs = client.get_all(refs, field_paths=['v3_pending'], transaction=tx)
+    return {
+        d.id: d.update_time for d in docs if d.exists and (d.to_dict() or {}).get('v3_pending') is True
+    } == revisions
+
+
+def _stable_budget_member(row, revision, cutoff):
+    """A new or changing source has not waited out the backoff ladder."""
+    return (
+        policy.builder_eligible(row)
+        and row.get('v3_pending') is True
+        and row.get('status') == 'completed'
+        and isinstance(row.get('finished_at'), datetime)
+        and row['finished_at'] >= row['started_at']
+        and isinstance(row.get('v3_pending_since'), datetime)
+        and isinstance(revision, datetime)
+        and row['v3_pending_since'] <= revision <= cutoff
+        and not policy.awaiting_batch_transcript(row)
+        and (not row.get(policy.SETTLE_UNTIL_FIELD) or row[policy.SETTLE_UNTIL_FIELD] <= cutoff)
+    )
+
+
+def _head_check(client, uid, head, *, revisions=None):
     """Return the verdict, pending timestamp and ids of completed overlapping peers.
 
-    An empty peer list on overlap means the group cannot safely be held (open peer or truncated
-    window). Only a deleted target may take a group. The loader still fences every held id.
+    Deleted targets take completed overlaps. For a derived budget fill revisions only for a complete,
+    stable group contained in the head's time. The loader still fences every held id.
     """
     pended = None
     try:
         coll = user_conversations(client, uid)
         snapshot = coll.document(head).get()
         pended = (snapshot.to_dict() or {}).get('v3_pending_since') if snapshot.exists else None
-        span = _speech_span(recording_input(uid, snapshot))
+        source = recording_input(uid, snapshot)
+        span = _speech_span(source)
         if span is None or span[1] == FOREVER:
             return 'unproven', pended, ()
         window = _pending_started_between(
@@ -800,14 +834,38 @@ def _head_check(client, uid, head):
         peers = list(window.stream())
         overlaps = []
         truncated = len(peers) > HEAD_PEERS_LIMIT + 1
+        cutoff = datetime.now(timezone.utc) - HEAD_SET_ASIDE_SPAN
+        complete = revisions is not None and _stable_budget_member(
+            source, getattr(snapshot, 'update_time', None), cutoff
+        )
         for doc in peers:
-            other = None if doc.id == head else _speech_span(recording_input(uid, doc, skip_terminal=True))
+            if doc.id == head:
+                if revisions is not None and complete and doc.update_time == snapshot.update_time:
+                    revisions[head] = doc.update_time
+                continue
+            peer = recording_input(uid, doc, skip_terminal=True)
+            other = _speech_span(peer)
+            if other is None and not terminal_recording(doc.to_dict() or {}):
+                complete = False
             # A terminal or unreadable peer is never placed; one that becomes readable is checked when loaded.
             if other is not None and not terminal_recording(doc.to_dict() or {}) and _spans_meet(span, other):
                 if truncated or other[1] == FOREVER:
                     return 'overlap', pended, ()
                 overlaps.append(doc.id)
+                # Extending the span could require peers outside this read. A claimed peer has
+                # a closure of its own. Neither is evidence for setting the whole group aside.
+                if (
+                    revisions is not None
+                    and complete
+                    and peer is not None
+                    and span[0] <= other[0] <= other[1] <= span[1]
+                    and not peer.get('claims')
+                    and _stable_budget_member(peer, doc.update_time, cutoff)
+                ):
+                    revisions[doc.id] = doc.update_time
         if overlaps:
+            if revisions is not None and not (complete and set(revisions) == {head, *overlaps}):
+                return 'overlap', pended, ()
             return 'overlap', pended, tuple(overlaps)
         return ('unproven' if truncated else 'alone'), pended, ()
     except Exception as error:

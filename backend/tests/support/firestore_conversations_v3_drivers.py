@@ -209,6 +209,9 @@ def entries():
         DriverEntry(
             'database.conversations_v3._head_check',
             base={'uid': SHAPE_UID, 'head': 'source'},
+            neutrals={
+                'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence')
+            },
             setup=_pending_head,
             patchers=(_decode,),
         ),
