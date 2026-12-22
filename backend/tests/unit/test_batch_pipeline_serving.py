@@ -746,7 +746,6 @@ def test_held_partial_log_lines_carry_only_counts_never_ids(monkeypatch, caplog)
 def test_recovery_is_scheduled_inside_service_but_metrics_reconcile_does_not_dispatch(monkeypatch):
     from unittest.mock import Mock
 
-    monkeypatch.setenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', 'false')
     recovery = Mock()
     service = Serving(MemoryStore(), recovery=recovery)
     service.reconcile()
@@ -1208,20 +1207,16 @@ def test_recovery_dispatch_tick_runs_only_recovery_on_the_maintenance_leader():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'interval,inline_flag,dispatches,recovers_inline',
-    [('1', None, True, True), ('1', 'true', True, True), ('1', 'false', True, False), ('off', 'false', False, True)],
+    'interval,dispatches,recovers_inline',
+    [('1', True, False), ('off', False, True)],
 )
 async def test_serving_runtime_dispatches_recovery_beside_the_serving_pass(
-    monkeypatch, interval, inline_flag, dispatches, recovers_inline
+    monkeypatch, interval, dispatches, recovers_inline
 ):
     from utils.batch_pipeline import serving
 
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS', interval)
-    if inline_flag is None:
-        monkeypatch.delenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', raising=False)
-    else:
-        monkeypatch.setenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', inline_flag)
     observe = AsyncMock(wraps=serving.observe_stock_pass)
     monkeypatch.setattr(serving, 'observe_stock_pass', observe)
     passes = asyncio.Event()

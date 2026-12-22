@@ -56,7 +56,6 @@ def enabled(monkeypatch):
     monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', 'on')
     monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
     monkeypatch.setattr(go_batch, 'production_session_cohort', lambda: True)
-    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
     monkeypatch.setattr(go_session, 'status', lambda *a: pytest.fail('no Go status for these records'))
 

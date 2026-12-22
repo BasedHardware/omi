@@ -15,7 +15,6 @@ from config import batch_pipeline_protected_share as protected_share
 from config.batch_pipeline import (
     batch_held_dead_letter_enabled,
     held_partial_enabled,
-    inline_quarantine_sweep_enabled,
     owner_chain_projection_enabled,
     owner_drain_enabled,
     recovered_merge_release_enabled,
@@ -950,7 +949,7 @@ def start_serving_from_env():
         while not stop.is_set():
             try:
                 service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-                recover_inline = recovery_dispatch_interval_seconds() == 0 or inline_quarantine_sweep_enabled()
+                recover_inline = recovery_dispatch_interval_seconds() == 0
                 # Publishes the custody rows this pass already read, by lane; reads nothing itself.
                 await observe_stock_pass(
                     service.reconcile_async(recover_quarantine=recover_inline, periodic=True, run_held_expiry=False)

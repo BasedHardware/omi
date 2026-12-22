@@ -8,7 +8,6 @@ import json
 
 import pytest
 
-from config import go_batch
 from config.policy import BatchUnitPolicy, ProjectionPolicy
 from config.record_audio import record_identity
 from database import conversations
@@ -45,7 +44,6 @@ async def _sync_upload_response(monkeypatch, uid, store, owner, *, lookup, recei
         monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', lookup)
     monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
     monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_ROUTE', raising=False)
-    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
     monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
     monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)

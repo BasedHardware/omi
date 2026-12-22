@@ -754,6 +754,7 @@ def test_upload_pin_read_is_cohort_only_and_disabled_transport_does_not_clear_go
     monkeypatch.delenv('GO_BATCH_SESSION_EDGE_KEY', raising=False)
     point_read = MagicMock(return_value=EnginePin('go', 4))
     monkeypatch.setattr(go_session_intake, 'owner_pin', point_read)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     assert asyncio.run(go_session_intake.admission_pin('ordinary-python')) == EnginePin()
     point_read.assert_not_called()
     assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
@@ -775,7 +776,8 @@ def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypa
     limit_before = go_session_intake.GO_STEP0_REFUSALS.labels('daily_attempt_limit')._value.get()
     unavail_before = go_session_intake.GO_STEP0_REFUSALS.labels('counter_unavailable')._value.get()
 
-    assert asyncio.run(go_session_intake.admission_pin('ordinary-python')) == EnginePin()
+    assert asyncio.run(go_session_intake.admission_pin('ordinary-python')) == EnginePin('go', 4)
+    point_read.reset_mock()
     attempts.assert_not_called()
 
     assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
@@ -796,35 +798,23 @@ def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypa
     assert all(OWNER not in rec.message for rec in caplog.records)
 
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', f'{OWNER},other')
-    assert asyncio.run(go_session_intake.admission_pin('other')) == EnginePin()
-    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin()
+    assert asyncio.run(go_session_intake.admission_pin('other')) == EnginePin('go', 4)
+    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
     assert attempts.call_count == 3
 
 
-def test_external_ramp_uses_one_point_read_for_members_and_no_step0_budget(monkeypatch):
-    from config import go_batch
-
+def test_external_owner_uses_one_point_read_without_step0_budget(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
-    percent = [10]
-    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: percent[0])
-    monkeypatch.setattr(go_batch, 'cohort_bucket', lambda uid, salt: {'inside': 1, 'outside': 10}[uid])
     point_read = MagicMock(return_value=EnginePin('go', 4))
     reserve = MagicMock()
     monkeypatch.setattr(go_session_intake, 'owner_pin', point_read)
     monkeypatch.setattr(go_session_intake, '_reserve_step0_attempt', reserve)
-
-    assert asyncio.run(go_session_intake.admission_pin('outside')) == EnginePin()
+    assert asyncio.run(go_session_intake.admission_pin('_ramp')) == EnginePin()
     point_read.assert_not_called()
-    assert asyncio.run(go_session_intake.admission_pin('inside')) == EnginePin('go', 4)
-    point_read.assert_called_once_with('inside', None)
+    assert asyncio.run(go_session_intake.admission_pin('external')) == EnginePin('go', 4)
+    point_read.assert_called_once_with('external', None)
     reserve.assert_not_called()
-
-    percent[0] = 0
-    assert asyncio.run(go_session_intake.admission_pin('inside')) == EnginePin()
-    point_read.assert_called_once()
-    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
-    reserve.assert_called_once_with(OWNER)
 
 
 @pytest.mark.parametrize('engine', ['to_go', 'go', 'to_python'])

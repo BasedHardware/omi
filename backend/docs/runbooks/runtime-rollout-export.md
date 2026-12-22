@@ -8,10 +8,9 @@ new-owner-cell1, go-finalization, go-finalization-bucket-percent, and
 go-batch-bucket-percent. Enable switches, explicit owner allowlists and the
 legacy mode remain separate controls.
 
-For `go-batch-bucket-percent`, an idle process can report the last cached
-control with `source="firestore"` after its 30-second TTL expires while a
-refresh is pending. A fresh scrape alone cannot prove admission eligibility.
-Admission uses the environment fallback at expiry until a fresh read succeeds.
+`go-batch-bucket-percent` is retained for stored document compatibility and
+Go apid. Its gauge does not describe Python routing. Keep it at 100 throughout
+mixed versions. See [Go Batch graduation](go-batch-python-sweep-retirement.md).
 
 `go-finalization` and `go-finalization-bucket-percent` are retired and inert.
 Go ordinary-sync admission was removed in Wave B2, so no serving code reads either

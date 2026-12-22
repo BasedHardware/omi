@@ -1060,10 +1060,9 @@ daily audio ceiling) and never draw on the backfill speech budget.
 
 ### Recovery dispatch loop
 
-`BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED` defaults on. Only explicit
-`false` skips the inline quarantine scan while the dedicated interval is
-positive. Restore `true` to resume both scans. Stock observation, explicit
-reconcile and the inline fallback with dispatch disabled remain active.
+Only the dedicated dispatcher schedules quarantine recovery when enabled.
+Stock observation and explicit reconcile remain independent. See the
+[caller inventory and recovery procedure](runbooks/go-batch-python-sweep-retirement.md).
 
 `BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS` (default `5`; `off` or
 `<= 0` dispatches only from the serving pass): the serving runtime runs the

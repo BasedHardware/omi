@@ -70,7 +70,6 @@ def enabled(monkeypatch):
     monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'synthetic')
     monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'x' * 32)
     monkeypatch.setattr(go_batch, 'production_session_cohort', lambda: True)
-    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
 
 
