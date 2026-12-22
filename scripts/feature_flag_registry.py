@@ -25,6 +25,7 @@ LIFECYCLES = {"experiment", "rollout", "ops_kill", "config_switch"}
 SURFACES = {"backend", "macos", "windows", "web-app", "web-admin", "web-frontend", "mobile", "llm-gateway"}
 FAILS = {"open", "closed", "inverted"}
 DECISIONS = {"pending", "graduate", "ship", "kill", "kill_after_readout", "keep", "with_legacy"}
+SETTLED_DECISIONS = {"graduate", "ship", "kill"}
 TERMINALS = {"on", "off", "keep", "undecided"}
 REVIEW_GRACE_DAYS = 7
 RAMP_REQUIRED_FROM = date(2026, 10, 21)
@@ -240,7 +241,7 @@ def _validate_shadow(entry: dict[str, Any], label: str, errors: list[str]) -> No
             created >= SHADOW_REQUIRED_FROM
             and SHADOW_KEY.search(entry.get("key", ""))
             and entry.get("lifecycle") in {"rollout", "experiment"}
-            and entry.get("decision") in {"pending", "undecided", "kill_after_readout"}
+            and entry.get("decision") not in SETTLED_DECISIONS
         ):
             errors.append(
                 f"{label}: shadow is required for new _MODE rollout rows created on or after "
@@ -262,7 +263,7 @@ def _validate_shadow(entry: dict[str, Any], label: str, errors: list[str]) -> No
     except (KeyError, TypeError, ValueError):
         errors.append(f"{label}: shadow.readout_by must be an ISO date")
         return
-    if entry.get("decision") not in {"kill", "graduate", "ship"} and not 0 <= (readout_by - created).days <= EXPIRY_DAYS:
+    if entry.get("decision") not in SETTLED_DECISIONS and not 0 <= (readout_by - created).days <= EXPIRY_DAYS:
         errors.append(f"{label}: shadow.readout_by must be 0 to {EXPIRY_DAYS} days after created")
 
 
@@ -282,7 +283,7 @@ def settlement_dates(registry: dict[str, Any]) -> dict[str, str]:
     return {
         row["key"]: expiry_deadline(row).isoformat()
         for row in registry["flags"]
-        if row.get("decision") in {"pending", "undecided", "kill_after_readout"}
+        if row.get("decision") not in SETTLED_DECISIONS
         and row.get("lifecycle") in {"rollout", "experiment"}
         and (
             row.get("shadow") or row.get("partial") or row.get("intent") == "cohort_feature"

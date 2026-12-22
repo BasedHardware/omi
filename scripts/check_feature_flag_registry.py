@@ -23,6 +23,7 @@ from feature_flag_registry import (
     RAMP_REQUIRED_FROM,
     ROOT,
     Read,
+    SETTLED_DECISIONS,
     SETTLEMENT_PATH,
     SHADOW_EXPIRY_PATH,
     _ramp_applies_to,
@@ -272,7 +273,11 @@ def check_settlements(registry, today, errors, *, base=None):
         if previous and key in dates and row["created"] != previous["created"]:
             errors.append(f"{key}: cannot reset the shadow or partial rollout start")
         if key not in dates:
-            if key in former_dates and row.get("decision") in {"pending", "undecided", "kill_after_readout"}:
+            if (
+                key in former_dates
+                and row.get("lifecycle") in {"rollout", "experiment"}
+                and row.get("decision") not in SETTLED_DECISIONS
+            ):
                 errors.append(f"{key}: cannot drop partial before promotion or retirement")
             continue
         if date.fromisoformat(row["created"]) > today:

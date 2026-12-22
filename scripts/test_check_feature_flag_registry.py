@@ -840,6 +840,26 @@ class RegistryFixture(unittest.TestCase):
         direct["shadow"] = {"readout_by": "2026-12-01", "metric": "omi_thing_total"}
         self.assertIn("only for config.refactor_modes", self._shadow_errors(direct))
 
+    def test_keep_cannot_remove_shadow_or_partial_deadline(self):
+        kept = flag("TEST_MODE", decision="keep", terminal="keep", created="2026-12-01", review_by="2026-12-15")
+        self.assertIn("shadow is required", self._shadow_errors(kept))
+        kept["shadow"] = {"readout_by": "2026-12-03", "metric": "test_total"}
+        errors = []
+        check_settlements({"flags": [kept]}, date(2026, 12, 8), errors)
+        self.assertIn("promote or delete", errors[0])
+        for lifecycle in ("rollout", "experiment"):
+            old = flag("CUSTOM", lifecycle=lifecycle, partial=True, created="2026-12-01")
+            new = dict(old, decision="keep", terminal="keep")
+            del new["partial"]
+            errors = []
+            check_settlements({"flags": [new]}, date(2026, 12, 2), errors, base={"flags": [old]})
+            self.assertIn("cannot drop partial", errors[0])
+
+    def test_settlement_mirror_drift_fails_registry_check(self):
+        self.write_flags([flag("TEST_PERCENT", created="2026-11-07", ramp=ramp_plan(done_by="2026-11-15"))])
+        self.write("config/feature-flag-settlements.json", "{}")
+        self.assertIn("settlement drift", "\n".join(self.errors()))
+
     def test_settlement_deadline_includes_day_seven_without_review_grace(self):
         for row in (
             flag("TEST_MODE", shadow={"readout_by": "2026-12-03", "metric": "test_total"}),
@@ -1428,7 +1448,11 @@ class RegistryFixture(unittest.TestCase):
         )
         self.write(
             "config/feature-flags.yaml",
-            self.yaml([flag(), flag("EXAMPLE_PERCENT"), flag("EXAMPLE_UID_ALLOWLIST")]),
+            self.yaml([
+                flag(),
+                flag("EXAMPLE_PERCENT", created="2026-09-30"),
+                flag("EXAMPLE_UID_ALLOWLIST", created="2026-09-30"),
+            ]),
         )
         self.write(
             "backend/deploy/runtime_env/_base.yaml",
@@ -1447,7 +1471,7 @@ class RegistryFixture(unittest.TestCase):
         self.assertIn("duplicate declaration: EXAMPLE_UID_ALLOWLIST for backend-listen/prod", "\n".join(errors))
 
     def duplicate_fixture(self, key="EXAMPLE_PERCENT") -> None:
-        self.write_flags([flag(key)])
+        self.write_flags([flag(key, created="2026-11-07", ramp=ramp_plan(done_by="2026-11-15"))])
 
     def manifest_flag(
         self,
