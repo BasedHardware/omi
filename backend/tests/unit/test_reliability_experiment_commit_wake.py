@@ -475,7 +475,7 @@ def test_a_wake_after_the_last_try_started_still_gets_its_own_round(on, wake_cou
     calls = []
 
     class Service:
-        async def drain_settled_async(self, owner_id, *, origin, started):
+        async def drain_settled_async(self, owner_id, *, origin, started, claim_first=False):
             started()
             calls.append(owner_id)
             if len(calls) == 1:
@@ -491,7 +491,7 @@ def test_a_retrying_owner_holds_no_drain_slot_while_it_waits(on, wake_counts, mo
     order = []
 
     class Service:
-        async def drain_settled_async(self, owner_id, *, origin, started):
+        async def drain_settled_async(self, owner_id, *, origin, started, claim_first=False):
             started()
             order.append(owner_id)
             return BUSY if owner_id == 'owner-a' and order.count('owner-a') == 1 else WROTE
