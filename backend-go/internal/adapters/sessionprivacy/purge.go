@@ -324,15 +324,33 @@ func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error
 	return err
 }
 
-// OldestPendingAge reports the age of the oldest unfinished purge.
+// PendingAges separates deletion requests from refused staging cleanup.
+type PendingAges struct {
+	Account, Conversation, Staging time.Duration
+}
+
+// Oldest is the age behind the existing alert gauge.
+func (a PendingAges) Oldest() time.Duration {
+	return max(a.Account, a.Conversation, a.Staging)
+}
+
+// OldestPendingAge reports the age of the oldest unfinished purge of any kind.
 func (s Store) OldestPendingAge(ctx context.Context) (time.Duration, error) {
-	var seconds float64
-	err := s.pool.QueryRow(ctx, `SELECT COALESCE(GREATEST(0,EXTRACT(epoch FROM
-		clock_timestamp()-min(enqueued_at))),0)::double precision
-		FROM (
-			SELECT enqueued_at FROM session_privacy_purges WHERE finished_at IS NULL
-			UNION ALL
-			SELECT settled_at FROM session_chunks WHERE staging_purge_at IS NOT NULL
-		) pending`).Scan(&seconds)
-	return time.Duration(seconds * float64(time.Second)), err
+	ages, err := s.OldestPendingAges(ctx)
+	return ages.Oldest(), err
+}
+
+// OldestPendingAges keeps the original age clocks and reads all kinds at one snapshot.
+func (s Store) OldestPendingAges(ctx context.Context) (PendingAges, error) {
+	var account, conversation, staging float64
+	err := s.pool.QueryRow(ctx, `SELECT
+ GREATEST(0,extract(epoch FROM statement_timestamp()-min(enqueued_at) FILTER (WHERE conversation_id='')))::float8,
+ GREATEST(0,extract(epoch FROM statement_timestamp()-min(enqueued_at) FILTER (WHERE conversation_id<>'')))::float8,
+ GREATEST(0,extract(epoch FROM statement_timestamp()-(SELECT min(settled_at) FROM session_chunks WHERE staging_purge_at IS NOT NULL)))::float8
+ FROM session_privacy_purges WHERE finished_at IS NULL`).Scan(&account, &conversation, &staging)
+	return PendingAges{
+		Account:      time.Duration(account * float64(time.Second)),
+		Conversation: time.Duration(conversation * float64(time.Second)),
+		Staging:      time.Duration(staging * float64(time.Second)),
+	}, err
 }
