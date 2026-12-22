@@ -1072,7 +1072,7 @@ async def _registered_record_response(
                     return response
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
             if proof is not None and outcome == 'not_attested':
-                response.s1_proof = proof.reason
+                setattr(response, 's1_proof', proof.reason)
             upload_response_attribution.mark_rollover(
                 response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
             )
