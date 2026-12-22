@@ -15,7 +15,8 @@ _YAML_LOADER = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
 
 RECONCILE_SCRIPT = 'reconcile_firestore_indexes.py'
 FIELD_EXEMPTION_SCRIPT = 'reconcile_firestore_field_exemptions.py'
-FIRESTORE_SCHEMA_SCRIPTS = frozenset({RECONCILE_SCRIPT, FIELD_EXEMPTION_SCRIPT})
+COMPOSITE_PRUNE_SCRIPT = 'prune_firestore_composite_indexes.py'
+FIRESTORE_SCHEMA_SCRIPTS = frozenset({RECONCILE_SCRIPT, FIELD_EXEMPTION_SCRIPT, COMPOSITE_PRUNE_SCRIPT})
 FIRESTORE_MUTATION_VERBS = frozenset({'create', 'delete', 'update'})
 
 
@@ -56,7 +57,7 @@ class ReconciliationInvocation:
 
     @property
     def mutates_schema(self) -> bool:
-        if any(token.endswith(FIELD_EXEMPTION_SCRIPT) for token in self.tokens):
+        if any(token.endswith((FIELD_EXEMPTION_SCRIPT, COMPOSITE_PRUNE_SCRIPT)) for token in self.tokens):
             return '--apply' in self.tokens
         return (
             '--check-only' not in self.tokens
@@ -250,13 +251,12 @@ _CUTOVER = re.compile(r'sync_ledger_fence_cutover\.py\s+(?:stage|activate)')
 _CUTOVER_WORKFLOW = 'sync_ledger_fence_cutover.yml'
 _LISTEN_REPLAY = re.compile(r'BACKEND_LISTEN_IMAGE_TAG|\brollback\b')
 _LISTEN_MUTATION_RUN = re.compile(
-    r'deploy-backend-config\.sh|deploy-backend-secrets\.sh|listen_overlay_evidence\.py apply-image-only'
-    r'|\bhelm\s+(?:[^\s]+\s+){0,4}(?:upgrade|rollback)\b'
+    r'deploy-backend-config\.sh|deploy-backend-secrets\.sh' r'|\bhelm\s+(?:[^\s]+\s+){0,4}(?:upgrade|rollback)\b'
 )
 _LISTEN_SELECT_STEP = 'Resolve backend-listen image tag'
 _LISTEN_DEPLOY_IF = {
     "${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}",
-    "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'image-only' }}",
+    "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' }}",
 }
 _DOCKER_PUSH = re.compile(r'\b(?:docker|podman)\s+push\s+([^\s;&|]+)')
 _DOCKER_BUILD = re.compile(r'\b(?:docker|podman)\s+(?:buildx\s+)?build\b')
@@ -277,6 +277,9 @@ _KNOWN_NAME_BOUNDARY = r'(?<![A-Za-z0-9_-]){}(?![A-Za-z0-9_-])'
 # env.BACKEND_LISTEN_SOURCE_SHA != '' and rollback gains no new failure mode.
 LISTEN_WORKFLOW = 'gcp_backend_listen_helm.yml'
 _LISTEN_SOURCE_ATOM = ('env.BACKEND_LISTEN_SOURCE_SHA', '!=', '')
+# Only the manual route stop may succeed without a healthy index. It ships no image.
+PUSHD_ROUTE_STOP_GUARD = "inputs.mode != 'pushd-python'"
+_PUSHD_FORWARD_ATOM = ('inputs.mode', '!=', 'pushd-python')
 _NOTIFICATIONS_FORWARD_ATOM = ('inputs.mode', '!=', 'image-only-rollback')
 _PUSHER_IMAGE_ONLY_FORWARD_ATOM = ('inputs.pusher_image_only', '!=', 'rollback')
 _SUPPORTED_GATE_ATOMS = frozenset(
@@ -453,6 +456,8 @@ def _gate_scope(step: dict):
     condition = step.get('if')
     if condition is None:
         return frozenset()
+    if condition == PUSHD_ROUTE_STOP_GUARD:
+        return frozenset({_PUSHD_FORWARD_ATOM})
     if re.search(r'\b(?:always|failure|cancelled)\(\)', str(condition)):
         return None
     atoms, supported = _condition_atoms(condition)
@@ -737,17 +742,25 @@ def _step_shipments(
     return shipments, unregistered, published
 
 
-def _environment_ok(environment) -> bool:
+_PUSHER_IMAGE_ONLY_ENVIRONMENT = "${{ github.event_name == 'workflow_run' && 'pusher-prod-auto' || 'prod' }}"
+_PUSHER_IMAGE_ONLY_AUTO_SOURCE = (
+    "${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.branch }}"
+)
+
+
+def _environment_ok(environment, *, is_pusher_image_only: bool = False) -> bool:
     if isinstance(environment, dict):
         environment = environment.get('name', '')
+    if is_pusher_image_only and environment == _PUSHER_IMAGE_ONLY_ENVIRONMENT:
+        return True
     value = str(environment).strip()
     return value in {'prod', 'development'} or bool(DEPLOY_ENVIRONMENT.fullmatch(value))
 
 
-def runtime_database_input(environment) -> str:
+def runtime_database_input(environment, *, is_pusher_image_only: bool = False) -> str:
     if isinstance(environment, dict):
         environment = environment.get('name', '')
-    if environment == 'prod':
+    if environment == 'prod' or (is_pusher_image_only and environment == _PUSHER_IMAGE_ONLY_ENVIRONMENT):
         return PROD_DATABASE_INPUT
     if environment == 'development':
         return DEV_DATABASE_INPUT
@@ -793,10 +806,17 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
     gate_key = _gate_scope(step)
     if gate_key is None:
         errors.append('readiness gate condition must be unconditional or a supported lane predicate')
+    elif _PUSHD_FORWARD_ATOM in gate_key and (pathlib.Path(name).name, job_id) != (
+        'gcp_backend.yml',
+        'firestore_readiness',
+    ):
+        errors.append('pushd-python index exclusion is only valid in the manual backend readiness job')
     elif _LISTEN_SOURCE_ATOM in gate_key and not is_listen:
         errors.append('env.BACKEND_LISTEN_SOURCE_SHA gating is only valid in gcp_backend_listen_helm.yml')
     is_notifications_image_only = pathlib.Path(name).name == 'gcp_notifications_job.yml' and job_id == 'image-only'
     is_pusher_image_only = pathlib.Path(name).name == 'gcp_backend_pusher.yml' and job_id == 'pusher-image-only'
+    with_block = step.get('with') or {}
+    source_sha = str(with_block.get('source_sha', ''))
     if is_notifications_image_only:
         if gate_key != frozenset({_NOTIFICATIONS_FORWARD_ATOM}):
             errors.append('notifications image-only readiness must gate validate and apply while allowing rollback')
@@ -807,14 +827,15 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
     if is_pusher_image_only:
         if gate_key != frozenset({_PUSHER_IMAGE_ONLY_FORWARD_ATOM}):
             errors.append('pusher image-only readiness must gate forward operations while allowing rollback')
-        if (step.get('with') or {}).get('source_sha') != '${{ inputs.branch }}':
-            errors.append('pusher image-only readiness must use inputs.branch')
-    elif gate_key and _PUSHER_IMAGE_ONLY_FORWARD_ATOM in gate_key:
-        errors.append('pusher image-only forward gating is only valid in the pusher-image-only job')
+        if source_sha not in {'${{ inputs.branch }}', _PUSHER_IMAGE_ONLY_AUTO_SOURCE}:
+            errors.append('pusher image-only readiness must use inputs.branch or the qualified workflow_run source')
+    else:
+        if gate_key and _PUSHER_IMAGE_ONLY_FORWARD_ATOM in gate_key:
+            errors.append('pusher image-only forward gating is only valid in the pusher-image-only job')
+        if source_sha == _PUSHER_IMAGE_ONLY_AUTO_SOURCE:
+            errors.append('pusher image-only workflow_run source is only valid in the pusher-image-only job')
     if is_listen and gate_key != frozenset({_LISTEN_SOURCE_ATOM}):
         errors.append('listen readiness gate must be conditioned on env.BACKEND_LISTEN_SOURCE_SHA != \'\'')
-    with_block = step.get('with') or {}
-    source_sha = str(with_block.get('source_sha', ''))
     if not source_sha:
         errors.append('readiness gate requires a source_sha input')
     elif 'github.workflow_sha' in source_sha:
@@ -835,7 +856,7 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
     project = str(with_block.get('project_id', ''))
     database = str(with_block.get('database', ''))
     if project == RUNTIME_PROJECT_INPUT:
-        expected_database = runtime_database_input(job.get('environment'))
+        expected_database = runtime_database_input(job.get('environment'), is_pusher_image_only=is_pusher_image_only)
         if database != expected_database:
             errors.append(f'readiness gate on the runtime project must use the runtime database {expected_database}')
     elif project == QA_PROJECT_INPUT:
@@ -845,7 +866,7 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
         errors.append('readiness gate project_id must be vars.RUNTIME_GCP_PROJECT_ID or env.QA_PROJECT')
     if is_listen and source_sha != '${{ env.BACKEND_LISTEN_SOURCE_SHA }}':
         errors.append('listen readiness gate source_sha must be env.BACKEND_LISTEN_SOURCE_SHA')
-    if not _environment_ok(job.get('environment')):
+    if not _environment_ok(job.get('environment'), is_pusher_image_only=is_pusher_image_only):
         errors.append('readiness gate must run inside a prod/development deployment environment')
 
     control_index = -1
@@ -973,6 +994,14 @@ def _unwrap_outer(expression: str) -> str:
     return text
 
 
+def _requires_shipment_mode(job: dict) -> bool:
+    condition = _unwrap_outer(str(job.get('if', '')))
+    return len(_split_top_level(condition, '|')) == 1 and any(
+        _unwrap_outer(part) in {"github.event.inputs.mode == 'deploy'", "github.event.inputs.mode == 'build-only'"}
+        for part in _split_top_level(condition, '&')
+    )
+
+
 def _dependency_allows(job: dict, dep_condition_atoms, dep_id: str) -> bool:
     raw = re.sub(r'\$\{\{|\}\}', '', str(job.get('if', '') or '')).strip()
     if not raw:
@@ -1049,6 +1078,7 @@ def workflow_gate_violations(
             )
 
     gate_jobs: set[str] = set()
+    route_stop_gates: set[str] = set()
     listen_mutation_jobs: set[str] = set()
     uncovered: dict[str, list[frozenset[str]]] = {}
     job_if_atoms: dict[str, frozenset | None] = {}
@@ -1102,6 +1132,8 @@ def workflow_gate_violations(
                 scope = _gate_scope(step) or frozenset()
                 valid_gates.append((index, step, scope))
                 # This job can succeed in rollback mode without running readiness.
+                if _PUSHD_FORWARD_ATOM in scope:
+                    route_stop_gates.add(job_id)
                 if _NOTIFICATIONS_FORWARD_ATOM not in scope or is_pusher_image_only:
                     gate_jobs.add(job_id)
 
@@ -1153,6 +1185,10 @@ def workflow_gate_violations(
             if job_id in protected or not isinstance(job, dict):
                 continue
             for dep in _job_needs(job) & protected:
+                # A successful route stop is not an index receipt. Only a job pinned to a
+                # shipment mode can inherit the conditional gate, never an unguarded consumer.
+                if dep in route_stop_gates and not _requires_shipment_mode(job):
+                    continue
                 if _dependency_allows(job, job_if_atoms.get(dep) or frozenset(), dep):
                     protected.add(job_id)
                     changed = True

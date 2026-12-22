@@ -47,12 +47,13 @@ const (
 	SummaryUnconfigured
 	SummaryAccepted
 	SummaryAlreadyAccepted
+	SummaryParked
 )
 
-// Terminal permits handback only on positive evidence of acceptance.
+// Terminal permits handback only on confirmed acceptance or an explicit outbox stop.
 func (d SummaryDisposition) Terminal() bool {
 	switch d {
-	case SummaryAccepted, SummaryAlreadyAccepted:
+	case SummaryAccepted, SummaryAlreadyAccepted, SummaryParked:
 		return true
 	case SummaryDeferred, SummaryUnconfigured:
 		return false
@@ -60,7 +61,7 @@ func (d SummaryDisposition) Terminal() bool {
 	return false
 }
 
-// SummaryOutbox must confirm dispatch on retries. A staged row alone is insufficient.
+// SummaryOutbox must confirm dispatch on active retries. A staged row alone is insufficient.
 type SummaryOutbox interface {
 	EnqueueSession(context.Context, queue.Admitting, Session, time.Time) (SummaryDisposition, error)
 }

@@ -47,6 +47,7 @@ function renderSheet() {
         status: 'active',
         is_unlimited: true,
         cancel_at_period_end: false,
+        stripe_subscription_id: 'sub_plus_month',
         current_price_id: 'price_plus_month',
         current_period_end: Math.floor(Date.UTC(2026, 11, 20) / 1000),
         features: [],

@@ -166,6 +166,7 @@ func (s service) mount(r route) apix.Route {
 	}
 	if r.method == "POST" {
 		policy.MaxBodyBytes = 4096
+		policy.JSONBody = true
 	}
 	switch r.auth {
 	case apix.AuthAdminKey, apix.AuthSupportCaller:

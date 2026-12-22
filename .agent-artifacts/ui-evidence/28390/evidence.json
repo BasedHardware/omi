@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-annual-active.png",
+      "platform": "mobile-ios",
+      "description": "Studio iPhone 16 Pro immediately after confirming a simulated annual offer. Yearly is Active and Monthly is clear.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

@@ -3,6 +3,8 @@
 // the server is processing it, so this section is where waiting audio lives; Home's alert card
 // (phone_only_alert.dart) speaks up only when waiting has become a problem.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:clock/clock.dart';
@@ -57,11 +59,21 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
   bool _sending = false;
   bool _saving = false;
 
+  /// Download all's files built of the total, once it knows the total.
+  ({int done, int total})? _saveProgress;
+
   Future<void> _saveAll(LocalRecordingsProvider provider, List<LocalRecording> recordings) async {
     if (_saving) return;
     setState(() => _saving = true);
-    await savePhoneAudio(context, provider, recordings, source: 'all');
-    if (mounted) setState(() => _saving = false);
+    await savePhoneAudio(context, provider, recordings, source: 'all', onProgress: (done, total) {
+      if (mounted) setState(() => _saveProgress = (done: done, total: total));
+    });
+    if (mounted) {
+      setState(() {
+        _saving = false;
+        _saveProgress = null;
+      });
+    }
   }
 
   Future<void> _transcribeAll(LocalRecordingsProvider provider, List<LocalRecording> recordings) async {
@@ -134,9 +146,15 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
         : savable.isNotEmpty || provider.hasOwnerUnknownAudio
             ? OmiButton.tertiary(
                 key: const Key('activity_save_all'),
-                label: l.phoneOnlyDownloadAll,
-                isLoading: _saving,
-                onPressed: _saving ? null : () => _saveAll(provider, savable),
+                // A long export counts its files in the button; the spinner covers finding them.
+                label: switch (_saveProgress) {
+                  (:final done, :final total) => l.phoneOnlySavePreparing(done, total),
+                  null => l.phoneOnlyDownloadAll,
+                },
+                isLoading: _saving && _saveProgress == null,
+                // Not returned: the button would spin over the count until the share sheet closed.
+                // savePhoneAudio reports every failure itself.
+                onPressed: _saving ? null : () => unawaited(_saveAll(provider, savable)),
               )
             : null;
     return Column(

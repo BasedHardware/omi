@@ -173,7 +173,8 @@ func (s Store) Status(ctx context.Context, call apix.Call, id string, expected i
 		if err := readGeneration(tx, owner, expected); err != nil {
 			return err
 		}
-		row = screenframes.FrameRequest{State: screenframes.Requested, Cleanup: "not_required"}
+		// Python supplies the snapshot ID when request_id is absent.
+		row = screenframes.FrameRequest{ID: id, State: screenframes.Requested, Cleanup: "not_required"}
 		found, err := tx.Get([]string{requestCollection, id}, &row)
 		if err == nil && (!found || row.ID != id || row.Owner != owner || row.Generation != expected) {
 			return screenframes.ErrMissing

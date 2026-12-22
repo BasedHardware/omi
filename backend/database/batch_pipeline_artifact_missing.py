@@ -15,7 +15,7 @@ from utils.batch_pipeline.scheduler import owner_key
 from database.sync_ledger import LEDGER_RETENTION_DAYS
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
 from utils.batch_pipeline.input_retention import artifact_missing as artifact_missing
-from utils.batch_pipeline.input_retention import input_expiring
+from utils.batch_pipeline.input_retention import input_expiring, sync_input_age_deleted
 
 REASON_CODE = 'batch_artifact_missing'
 PROOF_MAX_AGE_SECONDS = 30
@@ -143,6 +143,7 @@ class ArtifactMissingStore:
                 retire_upload_reservation(reservation)
                 tx.put('artifacts', artifact_id(sid, uri), reservation)
                 job['audio_uri'] = uri
+                sync_input_age_deleted(job)
                 job['audio_staged_at'] = now
                 job['artifact_disposition'] = {
                     **(job.get('artifact_disposition') or {}),

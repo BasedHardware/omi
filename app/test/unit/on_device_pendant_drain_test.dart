@@ -124,6 +124,23 @@ void main() {
     expect(drained('b.bin', 1).toJson().containsKey('allowance_held_until'), isFalse);
   });
 
+  test('the allowance hold flag survives save and load and is absent when not held', () {
+    final wal = drained('a.bin', 1700000000)..allowanceHeld = true;
+    final restored = Wal.fromJson(jsonDecode(jsonEncode(wal.toJson())) as Map<String, dynamic>);
+    expect(restored.allowanceHeld, isTrue);
+    expect(restored.allowanceHeldByServer, isTrue);
+    expect(drained('b.bin', 1).toJson().containsKey('allowance_held'), isFalse);
+  });
+
+  test('a held upload sent back for a new upload drops the hold flag', () {
+    final wal = drained('a.bin', 1700000000)
+      ..status = WalStatus.uploaded
+      ..allowanceHeld = true;
+    wal.status = WalStatus.miss;
+    expect(wal.allowanceHeld, isFalse);
+    expect(wal.allowanceHeldByServer, isFalse);
+  });
+
   test('on-device selection transcribes drained audio newest first and releases it after confirmation', () async {
     await selectOnDevice();
     recording('old.bin');
@@ -442,6 +459,40 @@ void main() {
     now = now.add(const Duration(minutes: 30));
     await sync.reconcileUploadedWals();
     expect(wal.allowanceHeldUntil, 0);
+    await sync.stop();
+  });
+
+  test('an allowance-held reply without retry_after still marks the upload held until a reply clears it', () async {
+    var now = DateTime.utc(2027, 1, 1, 0, 1);
+    var status = SyncJobStatusResponse(jobId: 'job-1', status: 'queued', reasonCode: 'allowance_held');
+    final sync = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (_) async {},
+        jobStatusFetcher: (_) async => SyncJobFetch(SyncJobFetchOutcome.ok, status));
+    recording('a.bin');
+    // Polled before the server stopped sending retry_after: its old date is already past.
+    final wal = Wal(
+        timerStart: 1700000000,
+        codec: BleAudioCodec.pcm16,
+        seconds: 60,
+        status: WalStatus.uploaded,
+        storage: WalStorage.disk,
+        device: 'omi',
+        filePath: 'a.bin',
+        allowanceHeldUntil: DateTime.utc(2027, 1, 1).millisecondsSinceEpoch ~/ 1000)
+      ..jobId = 'job-1';
+    expect(wal.allowanceHeldByServer, isTrue);
+    sync.testWals = [wal];
+    SyncJobPoller.instance.resetForTesting(clock: () => now);
+    await sync.reconcileUploadedWals();
+    expect(wal.allowanceHeld, isTrue);
+    expect(wal.allowanceHeldUntil, 0);
+    expect(wal.allowanceHeldByServer, isTrue);
+    status = SyncJobStatusResponse(jobId: 'job-1', status: 'processing');
+    now = now.add(const Duration(minutes: 30));
+    await sync.reconcileUploadedWals();
+    expect(wal.allowanceHeld, isFalse);
+    expect(wal.allowanceHeldByServer, isFalse);
     await sync.stop();
   });
 }

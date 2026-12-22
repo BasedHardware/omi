@@ -179,26 +179,6 @@ try:
             for _provider in ('soniox', 'modulate', 'deepgram'):
                 BATCH_WIRE_AUDIO.labels(provider=_provider, batch_cohort=_cohort, origin=_origin)
                 WIRE_AUDIO.labels(provider=_provider, demand_cohort=_cohort, origin=_origin)
-        for _reason in (
-            'first_text_deadline',
-            'capacity_full',
-            'replay_ring_overflow',
-            'gate_unavailable',
-            'send_queue_full',
-            'replay_send_stalled',
-            'delivery_expired',
-            'other',
-        ):
-            _subtypes = (
-                ('buffer_cap', 'span_cap', 'admission', 'queue_timeout', 'unknown')
-                if _reason == 'capacity_full'
-                else ('none',)
-            )
-            for _subtype in _subtypes:
-                for _outcome in ('recovered', 'degraded', 'exhausted'):
-                    FAILURE_DETAIL.labels(
-                        demand_cohort=_cohort, reason=_reason, capacity_subtype=_subtype, outcome=_outcome
-                    )
         for _outcome in ('yes', 'no'):
             # A batch preview can move an admitted session into the ineligible
             # cohort after admission, with no exclusion reason: that series

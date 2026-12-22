@@ -701,7 +701,10 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     BleAudioCodec? codec,
     bool playResponseAudio = false,
   }) async {
-    if (chatAtCap != null) return const VoiceQuestionResult.failed(VoiceQuestionFailure.quota);
+    if (chatAtCap != null) {
+      _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.chatQuota);
+      return const VoiceQuestionResult.failed(VoiceQuestionFailure.quota);
+    }
     // Re-entry guard so a duplicated end-of-session signal from the device
     // button can't kick off two parallel voice replies.
     if (_voiceSendInFlight || sendingMessage || showTypingIndicator) {
@@ -929,7 +932,10 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     // If Omi was still speaking a prior voice reply, stop it — the user's
     // typed message takes precedence.
     if (OmiVoicePlaybackService.instance.isSpeaking) {
-      await OmiVoicePlaybackService.instance.interrupt(source: VoiceReplyPlaybackInterruptSource.userTyped);
+      // A failed TTS stop must never abort the send or leave the composer locked.
+      try {
+        await OmiVoicePlaybackService.instance.interrupt(source: VoiceReplyPlaybackInterruptSource.userTyped);
+      } catch (_) {} // omi-ux-allow: silent-catch -- best-effort TTS interrupt stop before starting new utterance
     }
     setShowTypingIndicator(true);
     var currentAppId = appProvider?.selectedChatAppId;

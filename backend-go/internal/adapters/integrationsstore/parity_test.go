@@ -188,7 +188,7 @@ func fixtureHandler(t *testing.T, docs *docstore.Store, client *redisx.Client, c
 	unit := integrationapi.Unit(integrationsstore.Bind(store, owners, policies, integrationsstore.Views{Memories: owners, Conversations: owners, Tasks: owners}))
 	auth := make(apix.Authenticators)
 	auth[apix.AuthDevAPIKey] = store
-	return apitest.Open(t, unit, apitest.Deps{
+	return apitest.Open(t, unit, apitest.Deps{ActivityHook: apitest.IgnoreActivity,
 		Gate: deletionGate, Limiter: apitest.Unlimited{}, Auth: auth,
 	}).Handler()
 }

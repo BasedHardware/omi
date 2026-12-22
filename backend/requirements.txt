@@ -38,11 +38,11 @@ decorator==5.1.1
 deepgram-sdk==4.8.1
 deprecation==2.1.0
 distro==1.9.0
-dnspython==2.9.0
+dnspython==2.9.2
 docopt==0.6.2
 email_validator==2.2.0
 executing==2.0.1
-fastapi==0.121.0
+fastapi==0.135.4
 fastapi-cli==0.0.5
 fastapi-utilities==0.2.0
 filetype==1.2.0
@@ -157,10 +157,7 @@ proto-plus==1.24.0
 protobuf==5.29.6
 ptyprocess==0.7.0
 pure_eval==0.2.3
-# TODO(#12758): pin for GCP Functions Framework buildpack (rmgpgab) — pyarrow>=23
-# only ships manylinux_2_28 wheels so the builder falls back to sdist and fails.
-# Remove this pin when rmgpgab is retargeted/disabled to backend/Dockerfile (uv/pylock).
-pyarrow==19.0.1
+pyarrow==23.0.1
 pyasn1==0.6.5
 pyasn1_modules==0.4.0
 pycparser==2.22
@@ -197,7 +194,7 @@ rsa==4.9
 ruamel.yaml==0.18.6
 ruamel.yaml.clib==0.2.8
 scikit-learn==1.5.1
-semver==3.0.2
+semver==3.1.3
 shellingham==1.5.4
 six==1.16.0
 smmap==5.0.1
@@ -208,7 +205,7 @@ soundfile==0.12.1
 soxr==0.4.0
 SQLAlchemy==2.0.32
 stack-data==0.6.3
-starlette==0.49.3
+starlette==1.3.1
 streamlit==1.66.1
 tabulate==0.9.0
 tenacity==8.2.3

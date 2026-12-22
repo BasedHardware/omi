@@ -38,18 +38,25 @@ UsageProvider _usage(PlanType plan, {TranscriptionAllowanceSnapshot? allowance =
       transcriptionSecondsUsed: 19200,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: allowance));
 
-ServerConversation _recording({String? admission = 'allowance_held', String homeStep = 'failed', String? title}) =>
+ServerConversation _recording(
+        {String? admission = 'allowance_held', String homeStep = 'failed', String? title, DateTime? capturedAt}) =>
     ServerConversation.fromJson({
       ...heldListRowJson(),
       'transcription_admission': admission,
       'home_step': homeStep,
       if (title != null) 'structured': {...heldListRowJson()['structured'] as Map<String, dynamic>, 'title': title},
+      if (capturedAt != null) ...{
+        'created_at': capturedAt.toIso8601String(),
+        'started_at': capturedAt.toIso8601String(),
+      },
     });
+
+/// Captured in the last minute of a month and read in the first minute of the next one.
+final _lastMinute = DateTime.utc(2026, 12, 31, 23, 59);
+final _nextMonth = DateTime.utc(2027, 1, 1, 0, 1);
 
 void main() {
   setUp(() async {
@@ -196,19 +203,35 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('an older server\'s overdue-only row keeps Retry without an allowance claim', (tester) async {
+  testWidgets('an overdue-only row says not transcribed yet, with no Retry and no allowance claim', (tester) async {
     await pump(tester, _usage(PlanType.basic), _recording(admission: null));
-    expect(find.text('Try Again'), findsOneWidget);
+    // A summary retry on it can only be answered 409 transcription_pending.
+    expect(find.text('Not transcribed yet'), findsOneWidget);
+    expect(find.text('Try Again'), findsNothing);
     expect(find.text('Upgrade'), findsNothing);
     expect(find.textContaining('300 minutes'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('once its capture month has closed the held row is processing free, with no action', (tester) async {
-    await pump(tester, _usage(PlanType.basic, allowance: _left), _recording(), at: DateTime.utc(2026, 12, 3));
-    expect(find.textContaining('Processing'), findsOneWidget);
+  testWidgets('after its capture month closes the held row still waits and still offers Upgrade', (tester) async {
+    final attempts = await pump(tester, _usage(PlanType.basic), _recording(capturedAt: _lastMinute), at: _nextMonth);
+    expect(find.byKey(const Key('activity_held_$heldConversationId')), findsOneWidget);
+    expect(find.textContaining('Waiting to process'), findsOneWidget);
+    expect(find.textContaining('Processing'), findsNothing);
+    expect(find.text('Upgrade'), findsOneWidget);
     expect(find.text('Process Now'), findsNothing);
-    expect(find.text('Upgrade'), findsNothing);
+    expect(find.text('Try Again'), findsNothing);
+    await tester.tap(find.text('Upgrade'));
+    await tester.pump(const Duration(seconds: 3));
+    expect(attempts(), 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('after its capture month closes the held row still offers Process Now with minutes left', (tester) async {
+    await pump(tester, _usage(PlanType.basic, allowance: _left), _recording(capturedAt: _lastMinute), at: _nextMonth);
+    expect(find.textContaining('Waiting to process'), findsOneWidget);
+    expect(find.textContaining('Processing'), findsNothing);
+    expect(find.text('Process Now'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });

@@ -118,6 +118,26 @@ def test_routes_come_from_the_api_host_matcher_most_specific_first():
     ]
 
 
+def test_route_rule_map_routes_every_path_as_its_path_rule_form_did():
+    # Fixtures cut from the live map and its SCA-9172 route-rule conversion.
+    fixtures = Path(__file__).resolve().parents[3] / "backend/tests/unit/fixtures/urlmap_route_rules"
+    before = json.loads((fixtures / "before.json").read_text())
+    converted = json.loads((fixtures / "converted.json").read_text())
+    old_routes, old_default = prod_snapshot._routes(before)
+    new_routes, new_default = prod_snapshot._routes(converted)
+    assert new_default == old_default == "backend"
+    assert sorted(new_routes) == sorted(old_routes)
+    samples = {pattern.replace("*", "url-map-sample") for pattern, _ in old_routes} | {"/v4/listen", "/other"}
+    for path in sorted(samples):
+        assert edge_router.upstream_for_routes(new_routes, new_default, path) == edge_router.upstream_for_routes(
+            old_routes, old_default, path
+        ), path
+    api = next(m for m in converted["pathMatchers"] if m["name"] == "api-omi-me")
+    api["routeRules"][0]["matchRules"][0]["headerMatches"] = [{"headerName": ":method", "exactMatch": "GET"}]
+    with pytest.raises(ValueError, match="unsupported route rule match"):
+        prod_snapshot._routes(converted)
+
+
 def test_live_queue_settings_keep_productions_retry_contract_and_cap_concurrency():
     live = {
         "batch-quarantine-recovery": {

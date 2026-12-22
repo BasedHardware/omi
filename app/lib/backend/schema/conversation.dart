@@ -462,8 +462,8 @@ class ServerConversation {
   /// 'writing_notes' or 'failed'. Null on finished rows and from older servers.
   final String? homeStep;
 
-  /// Server-authored read projection: 'overdue' when the transcription wait ran out with no failure
-  /// receipt, so the audio is kept and still waiting. Null on every other row and from older servers.
+  /// Server-authored read projection: 'overdue' for an expired wait without a failure receipt,
+  /// or 'failed' for a failure receipt that blocks summary retry.
   final String? transcriptionWait;
 
   /// Server-authored admission for this recording. Older servers omit it.
@@ -929,6 +929,7 @@ class ServerConversation {
 
 class SyncLocalFilesResponse {
   final List<wire.GeneratedFrameProcessingRange>? frameOutcomes;
+  final bool speechDetectedNoText;
   List<String> newConversationIds = [];
   List<String> updatedConversationIds = [];
   int failedSegments;
@@ -952,6 +953,7 @@ class SyncLocalFilesResponse {
 
   SyncLocalFilesResponse({
     this.frameOutcomes,
+    this.speechDetectedNoText = false,
     required this.newConversationIds,
     required this.updatedConversationIds,
     this.failedSegments = 0,
@@ -972,6 +974,7 @@ class SyncLocalFilesResponse {
   factory SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse generated) {
     return SyncLocalFilesResponse(
       frameOutcomes: generated.frameOutcomesV1,
+      speechDetectedNoText: generated.speechDetectedNoText == true,
       newConversationIds: generated.newMemories ?? [],
       updatedConversationIds: generated.updatedMemories ?? [],
       failedSegments: generated.failedSegments,

@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import database.conversations as conversations_db
 import database.daily_summaries as daily_summaries_db
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 logger = logging.getLogger(__name__)
 
@@ -140,11 +141,14 @@ def read_window_conversations(
     uid: str, start: datetime, end: datetime, carry_ids: List[str]
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Window inputs, plus the ids still unfinished now (the next recap carries them)."""
-    by_id: Dict[str, Dict[str, Any]] = {str(row.get('id')): row for row in _read_all(uid, start, end)}
+    by_id: Dict[str, Dict[str, Any]] = {
+        str(row.get('id')): row for row in _read_all(uid, start, end) if not is_pre_pairing_quarantined(row)
+    }
     missing = [cid for cid in carry_ids if cid not in by_id]
     if missing:
         for row in conversations_db.get_conversations_by_id(uid, missing) or []:
-            by_id.setdefault(str(row.get('id')), row)
+            if not is_pre_pairing_quarantined(row):
+                by_id.setdefault(str(row.get('id')), row)
     rows = sorted(by_id.values(), key=lambda r: parse_utc(r.get('started_at')) or end)
     unfinished = [str(r.get('id')) for r in rows if r.get('status') in _UNFINISHED][:MAX_CARRY]
     return rows, unfinished

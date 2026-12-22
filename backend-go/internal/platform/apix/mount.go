@@ -29,6 +29,18 @@ type mounted struct {
 	timeout  time.Duration
 	headers  map[string]bool
 	fences   []Admit
+	// records runs the activity hook on this read-only route (Config.RecordsActivity).
+	records bool
+	uploads chan struct{}
+}
+
+func (s *Server) routeTimeout(p Policy) time.Duration {
+	// A proxied transfer retains backend-sync's request timeout.
+	// Go custody has its own shorter budget from request entry.
+	if p.StreamUpload && s.cfg.UploadProxy != nil {
+		return time.Hour
+	}
+	return s.cfg.Timeouts[p.Timeout]
 }
 
 // Mount adds a unit's routes. It refuses, and mounts nothing of the unit, on: a duplicate
@@ -42,11 +54,15 @@ func (s *Server) Mount(u Unit) error {
 	if s.started {
 		return &MountError{Unit: u.Name, Problems: []string{"units are mounted before Serve"}}
 	}
+	u.Routes = slices.Clone(u.Routes)
+	for i := range u.Routes {
+		u.Routes[i].Policy.Auth = slices.Clone(u.Routes[i].Policy.Auth)
+	}
 	problems := s.unitProblems(u)
 	facts := make([]rules.RouteFacts, len(u.Routes))
 	for i, route := range u.Routes {
 		facts[i] = s.facts(route)
-		problems = append(problems, routeProblems(route, facts[i])...)
+		problems = append(problems, s.routeProblems(route, facts[i])...)
 	}
 	problems = append(problems, s.sharedProblems(u, facts)...)
 	if len(problems) == 0 {
@@ -72,11 +88,16 @@ func (s *Server) Mount(u Unit) error {
 		m := &mounted{
 			unit: u.Name, route: route, reasons: reasons,
 			identity: routeIdentity{unit: u.Name, method: route.Method, pattern: route.Pattern},
-			timeout:  s.cfg.Timeouts[route.Policy.Timeout], headers: map[string]bool{},
+			timeout:  s.routeTimeout(route.Policy), headers: map[string]bool{},
+		}
+		if route.Policy.StreamUpload {
+			m.uploads = make(chan struct{}, 3)
 		}
 		if fences != nil {
 			m.fences = fences[i]
 		}
+		m.records = route.Policy.AuthActivity == AuthReadOnly && s.cfg.ActivityHook != nil &&
+			s.cfg.RecordsActivity != nil && s.cfg.RecordsActivity(route.Method, route.Pattern)
 		for _, header := range route.Policy.Headers {
 			m.headers[http.CanonicalHeaderKey(header)] = true
 		}
@@ -230,11 +251,20 @@ func (s *Server) facts(r Route) rules.RouteFacts {
 	return f
 }
 
-func routeProblems(route Route, facts rules.RouteFacts) []string {
+func (s *Server) routeProblems(route Route, facts rules.RouteFacts) []string {
 	prefix := route.Method + " " + route.Pattern + ": "
 	var problems []string
+	if route.Policy.StreamUpload && (route.Policy.JSONBody || route.Policy.MaxBodyBytes <= 0 || slices.Contains(route.Policy.Auth, AuthSignedToken)) {
+		problems = append(problems, prefix+"streaming requires body-independent auth")
+	}
+	if err := route.Policy.validateActivity(s.cfg.ActivityHook); err != nil {
+		problems = append(problems, prefix+err.Error())
+	}
 	if !route.Policy.Effect.Valid() {
 		problems = append(problems, prefix+"invalid Policy.Effect")
+	}
+	if problem := admissionOnlyProblem(route); problem != "" {
+		problems = append(problems, prefix+problem)
 	}
 	if route.Policy.BYOK != BYOKValidate && route.Policy.BYOK != BYOKRecovery {
 		problems = append(problems, prefix+"invalid Policy.BYOK")

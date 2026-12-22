@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-held-sync-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync with 2m held for a manual upload, light. Main: 'All recordings synced' and row 'Couldn't process, retrying'. This change (round 2, bd83bddd69): '2m audio saved locally' and row 'Saved on this phone' after the read-only file check.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-held-sync-dark-ax5.png",
+      "platform": "mobile-ios",
+      "description": "Same held state, round 2 build: main vs this change in dark, then main vs this change at the largest accessibility text size (headline; the vertical storage label is pre-existing).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-held-sync-classic.png",
+      "platform": "mobile-ios",
+      "description": "Classic single-file Offline Sync, held state, round 2 build: main light, this change light and dark.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-held-sync-transitions.png",
+      "platform": "mobile-ios",
+      "description": "This change, round 2 build: hold released with Auto-Sync off (2m ready to sync, unchanged), held again (a new hold, read again, saved), and the negative control with the files deleted: main says retrying, this change says Waiting to sync and keeps the old card (no saved claim).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-held-sync-locales.png",
+      "platform": "mobile-ios",
+      "description": "This change in German, Spanish and Japanese (default and 2x text), rendered from the real AutoSyncPage in a Flutter widget test with system fonts, not the simulator: card and rows use the existing translated strings. Squares are icon glyphs (icon fonts not loaded in the test).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

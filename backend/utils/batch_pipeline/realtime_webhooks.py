@@ -11,6 +11,9 @@ committed segments (the assignment's survivors) to those sinks, at no extra STT 
   record-origin parts whose capture a live STT stream already delivered (no ``server_batch_only``).
 - Delivery runs on one lazily started daemon event loop with at most 64 parts in flight, so a
   slow partner endpoint never holds a projection worker, and loop-bound HTTP clients stay valid.
+- App shutdown awaits ``drain_batch_realtime_webhooks`` before the shared executors close at
+  interpreter exit: new parts are refused (``dropped_shutdown``) and in-flight ones get
+  ``DRAIN_TIMEOUT_SECONDS``, after which they are cancelled.
 - A Redis ``SET NX`` claim per ``(segment_id, part_index)`` makes delivery at most once.
 """
 
@@ -42,6 +45,8 @@ logger = logging.getLogger(__name__)
 
 MAX_AGE_SECONDS = 7200.0
 MAX_IN_FLIGHT = 64
+# Cloud Run kills ten seconds after SIGTERM; earlier shutdown drains spend part of that.
+DRAIN_TIMEOUT_SECONDS = 3.0
 
 OMI_BATCH_REALTIME_WEBHOOK_DISPATCH_TOTAL = Counter(
     'omi_batch_realtime_webhook_dispatch_total',
@@ -134,57 +139,104 @@ class _Dispatcher:
         self._max_in_flight = max_in_flight
         self._lock = threading.Lock()
         self._in_flight = 0
+        self._closed = False
+        self._tasks: set[asyncio.Task[None]] = set()  # touched only on the dispatcher loop
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
 
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
-        with self._lock:
-            if self._loop is not None and self._thread is not None and self._thread.is_alive():
-                return self._loop
-            loop = asyncio.new_event_loop()
-            thread = threading.Thread(target=loop.run_forever, name='batch-realtime-webhooks', daemon=True)
-            thread.start()
-            if self._thread is None:
-                atexit.register(self.shutdown)
-            self._loop, self._thread = loop, thread
-            return loop
+        # Caller holds self._lock.
+        if self._loop is not None and self._thread is not None and self._thread.is_alive():
+            return self._loop
+        loop = asyncio.new_event_loop()
+        thread = threading.Thread(target=loop.run_forever, name='batch-realtime-webhooks', daemon=True)
+        thread.start()
+        if self._thread is None:
+            atexit.register(self.shutdown)
+        self._loop, self._thread = loop, thread
+        return loop
 
     def _release(self) -> None:
         with self._lock:
             self._in_flight = max(0, self._in_flight - 1)
 
-    def submit(self, coro_factory: Callable[[], Awaitable[Any]]) -> bool:
-        with self._lock:
-            if self._in_flight >= self._max_in_flight:
-                return False
-            self._in_flight += 1
-
-        async def guarded() -> None:
-            try:
-                await coro_factory()
-            except Exception as exc:  # noqa: BLE001 - detached work logs, never raises
-                logger.error('batch realtime webhook task failed type=%s', type(exc).__name__)
-            finally:
-                self._release()
-
+    async def _guarded(self, coro_factory: Callable[[], Awaitable[Any]]) -> None:
         try:
-            asyncio.run_coroutine_threadsafe(guarded(), self._ensure_loop())
-        except BaseException:
+            await coro_factory()
+        except Exception as exc:  # noqa: BLE001 - detached work logs, never raises
+            logger.error('batch realtime webhook task failed type=%s', type(exc).__name__)
+        finally:
             self._release()
-            raise
+
+    def _start(self, coro_factory: Callable[[], Awaitable[Any]]) -> None:
+        # On the dispatcher loop, in submission order, so a later drain sees this task.
+        task = asyncio.get_running_loop().create_task(self._guarded(coro_factory))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def submit(self, coro_factory: Callable[[], Awaitable[Any]]) -> bool:
+        """False when the cap is full or shutdown has begun (``closed``)."""
+        with self._lock:
+            if self._closed or self._in_flight >= self._max_in_flight:
+                return False
+            # Queued under the lock: a drain either finds this part on the loop or refuses it.
+            self._ensure_loop().call_soon_threadsafe(self._start, coro_factory)
+            self._in_flight += 1
         return True
 
-    def shutdown(self) -> None:
+    async def _settle(self, timeout: float) -> int:
+        """Runs on the dispatcher loop: wait for in-flight parts, then cancel what is left."""
+        tasks = set(self._tasks)
+        if not tasks:
+            return 0
+        _, pending = await asyncio.wait(tasks, timeout=timeout)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.wait(pending, timeout=0.5)
+            logger.warning('batch realtime webhook drain timed out cancelled=%d', len(pending))
+        return len(pending)
+
+    async def drain(self, timeout: float = DRAIN_TIMEOUT_SECONDS) -> int:
+        """Refuse new parts, give in-flight ones ``timeout`` seconds, cancel the rest; returns parts cancelled."""
+        with self._lock:
+            self._closed = True
+            loop = self._loop if self._thread is not None and self._thread.is_alive() else None
+        cancelled = 0
+        if loop is not None and not loop.is_closed():
+            try:
+                settled = asyncio.run_coroutine_threadsafe(self._settle(timeout), loop)
+                cancelled = await asyncio.wait_for(asyncio.wrap_future(settled), timeout + 1.0)
+            except Exception as exc:  # noqa: BLE001 - shutdown continues whatever the drain hit
+                logger.warning('batch realtime webhook drain failed type=%s', type(exc).__name__)
+        self._stop_loop(join_timeout=None)
+        return cancelled
+
+    def _stop_loop(self, join_timeout: float | None) -> None:
         with self._lock:
             loop, thread = self._loop, self._thread
             self._loop = None
         if loop is not None and not loop.is_closed():
             loop.call_soon_threadsafe(loop.stop)
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=2.0)
+        if join_timeout is not None and thread is not None and thread.is_alive():
+            thread.join(timeout=join_timeout)
+
+    def shutdown(self) -> None:
+        with self._lock:
+            self._closed = True
+        self._stop_loop(join_timeout=2.0)
 
 
 _dispatcher = _Dispatcher()
+
+
+async def drain_batch_realtime_webhooks(timeout: float = DRAIN_TIMEOUT_SECONDS) -> int:
+    """App-shutdown hook: deliveries borrow ``db_executor``, which interpreter exit shuts down."""
+    return await _dispatcher.drain(timeout)
 
 
 def dispatch_batch_realtime_webhooks(
@@ -251,6 +303,8 @@ def dispatch_batch_realtime_webhooks(
             )
 
         if not (submit_fn or _dispatcher.submit)(make):
+            if _dispatcher.closed:
+                return _record(BatchRealtimeWebhookOutcome.DROPPED_SHUTDOWN)
             return _record(BatchRealtimeWebhookOutcome.DROPPED_FULL)
         return 'queued'
     except Exception as exc:  # noqa: BLE001 - projection correctness and progress always win

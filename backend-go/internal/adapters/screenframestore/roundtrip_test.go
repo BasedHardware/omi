@@ -43,7 +43,7 @@ func makeRig(t *testing.T) rig {
 		Activity: store, Requests: store, Promotions: store, Screenshots: store,
 		Objects: objects, Bucket: testBucket, NewID: func() string { return "test-id" },
 	})
-	kit, err := apitest.Mount(unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	kit, err := apitest.Mount(unit, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,5 +301,15 @@ func TestDedupeUsesOriginalTargetBeforeNormalization(t *testing.T) {
 	second := create(`{"device_id":"desktop","dedupe_key":"key","screenshot_id":"1"}`)
 	if first.Request.Screenshot == nil || *first.Request.Screenshot != "1" || second.Deduplicated || first.Request.ID == second.Request.ID {
 		t.Fatal("target normalization changed the queue identity")
+	}
+}
+
+func TestStatusUsesDocumentIDWhenFieldMissing(t *testing.T) {
+	r := makeRig(t)
+	stamp := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	r.seed(t, "users/"+testOwner+"/frame_requests/local", map[string]any{"uid": testOwner, "device_id": "local", "dedupe_key": "local", "created_at": stamp, "expires_at": stamp.Add(time.Minute)})
+	out := jsonBody[screenframes.Envelope](t, r.want(t, "GET", "/v1/frame-requests/status/local", testOwner, "", 200))
+	if out.Request.ID != "local" {
+		t.Fatalf("request id %q", out.Request.ID)
 	}
 }

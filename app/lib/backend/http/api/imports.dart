@@ -12,7 +12,8 @@ enum ImportJobStatus {
   pending,
   processing,
   completed,
-  failed;
+  failed,
+  cancelled;
 
   static ImportJobStatus fromString(String status) {
     switch (status) {
@@ -24,6 +25,8 @@ enum ImportJobStatus {
         return ImportJobStatus.completed;
       case 'failed':
         return ImportJobStatus.failed;
+      case 'cancelled':
+        return ImportJobStatus.cancelled;
       default:
         return ImportJobStatus.pending;
     }
@@ -61,6 +64,7 @@ enum ImportJobSource {
 class ImportJobResponse {
   final String jobId;
   final ImportJobStatus status;
+  final bool cancellationPending;
   final ImportJobSource source;
   final int? totalFiles;
   final int? processedFiles;
@@ -72,6 +76,7 @@ class ImportJobResponse {
   ImportJobResponse({
     required this.jobId,
     required this.status,
+    this.cancellationPending = false,
     this.source = ImportJobSource.limitless,
     this.totalFiles,
     this.processedFiles,
@@ -89,6 +94,7 @@ class ImportJobResponse {
     return ImportJobResponse(
       jobId: generated.jobId,
       status: ImportJobStatus.fromString(generated.status),
+      cancellationPending: generated.cancellationPending,
       source: ImportJobSource.fromWire(generated.sourceType),
       totalFiles: generated.totalFiles,
       processedFiles: generated.processedFiles,
@@ -116,6 +122,7 @@ class ImportJobResponse {
     return wire.GeneratedImportJobResponse(
       jobId: jobId,
       status: status.name,
+      cancellationPending: cancellationPending,
       sourceType: source.wireValue,
       totalFiles: totalFiles,
       processedFiles: processedFiles,
@@ -131,6 +138,7 @@ class ImportJobResponse {
     return (processedFiles ?? 0) / totalFiles!;
   }
 
+  bool get isCancelling => status == ImportJobStatus.cancelled && cancellationPending;
   bool get isCompleted => status == ImportJobStatus.completed;
   bool get isFailed => status == ImportJobStatus.failed;
   bool get isProcessing => status == ImportJobStatus.processing || status == ImportJobStatus.pending;
@@ -228,24 +236,37 @@ Future<ImportJobResponse?> startLimitlessImport(File zipFile, {String language =
 }
 
 /// Get all import jobs for the current user
+/// A failed read is not an empty history. Callers retain their last rows and offer retry.
 Future<List<ImportJobResponse>> getImportJobs({int limit = 50}) async {
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v1/import/jobs?limit=$limit',
+    headers: {},
+    method: 'GET',
+    body: '',
+  );
+  if (response == null || response.statusCode != 200) {
+    throw const HttpException('Import history could not be loaded');
+  }
+  return ImportJobResponse.fromGeneratedWireJsonList(response.body);
+}
+
+/// Cancel a pending or processing import job. Conversations already imported stay.
+/// Returns the confirmed job, or null when cancellation was not confirmed.
+Future<ImportJobResponse?> cancelImportJob(String jobId) async {
   try {
-    var response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/import/jobs?limit=$limit',
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/import/jobs/$jobId/cancel',
       headers: {},
-      method: 'GET',
+      method: 'POST',
       body: '',
     );
-
-    if (response != null && response.statusCode == 200) {
-      return ImportJobResponse.fromGeneratedWireJsonList(response.body);
-    } else {
-      Logger.debug('Failed to get import jobs. Response: ${response?.body}');
-      return [];
-    }
+    if (response == null || response.statusCode != 200) return null;
+    final receipt = wire.GeneratedImportJobResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    final job = ImportJobResponse.fromGenerated(receipt);
+    return job.jobId == jobId && job.status == ImportJobStatus.cancelled ? job : null;
   } catch (e) {
-    Logger.debug('Error getting import jobs: $e');
-    return [];
+    Logger.debug('Error cancelling import job: $e');
+    return null;
   }
 }
 

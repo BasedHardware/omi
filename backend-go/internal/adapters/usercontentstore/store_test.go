@@ -212,9 +212,13 @@ func TestPatchProfileInvalidatesAfterCommit(t *testing.T) {
 		t.Fatal("absent owner accepted patch")
 	}
 	b.assertRedis(t, key, "stale", true)
-	b.setDoc(t, "users/"+owner, map[string]any{"keep": true})
-	if _, err := store.PatchProfile(t.Context(), call, patch); err != nil {
+	b.setDoc(t, "users/"+owner, map[string]any{"ai_user_profile": map[string]any{"source_memory_ids": []string{"old"}}})
+	profile, err := store.PatchProfile(t.Context(), call, patch)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if _, stale := profile["source_memory_ids"]; stale {
+		t.Fatal("profile edit retained previous synthesis inputs")
 	}
 	b.assertRedis(t, key, "", false)
 }
@@ -225,6 +229,10 @@ func TestRecapLearningSchemaAndOffset(t *testing.T) {
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: b.owner}})
 	path := "users/" + b.owner + "/daily_summaries/one"
 	ctx := t.Context()
+	b.setDoc(t, path, map[string]any{"date": "2026-01-01", "created_at": "invalid"})
+	if _, err := b.base.Recap(ctx, call, "one"); !errors.Is(err, usercontent.ErrRecap) {
+		t.Fatalf("malformed recap timestamp: %v", err)
+	}
 	for _, bad := range []any{nil, []any{map[string]any{"content": "missing id"}}, []any{map[string]any{"memory_id": "missing content"}}} {
 		b.setDoc(t, path, map[string]any{"date": "2026-01-01", "memories_learned": bad})
 		if _, err := b.base.Recap(ctx, call, "one"); !errors.Is(err, usercontent.ErrRecap) {

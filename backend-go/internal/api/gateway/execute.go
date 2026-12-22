@@ -40,6 +40,7 @@ type job struct {
 	send    send
 	read    read
 	trace   *trace
+	stream  *chatStream
 }
 
 // runRoute tries the route's providers in order. A later provider is tried only after a
@@ -149,18 +150,30 @@ func (u *unit) dispatch(ctx context.Context, call apix.Call, j job, route PlanRo
 		Provider: step.Ref.Provider, ConfiguredModel: step.Ref.Model, RouteArtifactID: route.ArtifactID,
 		FallbackReason: string(reason), RetryOrdinal: retry, LaneID: j.lane,
 	}
-	response, fault := j.send(ctx, call, step, j.cred, remaining)
-	if fault == nil {
-		receipt, cacheMode, ok := j.read(step, response)
-		if ok {
-			attempt.Outcome, attempt.ErrorClass, attempt.Receipt, attempt.CacheMode = rules.OutcomeSuccess, "none", receipt, cacheMode
-			j.trace.add(attempt, "")
-			return response, nil
+	var fault *rules.ProviderFault
+	if j.stream != nil {
+		j.stream.events, fault = u.ports.Streams.OpenChat(ctx, call, step, j.cred, remaining)
+		if fault == nil {
+			attempt.CacheMode = rules.ChatCacheMode(step.Request)
+			j.stream.attempt = attempt
+			j.stream.cacheRequested = rules.CacheRequested(step.Request)
+			return rules.Value{}, nil
 		}
-		// A 200 that is not the promised shape is a provider fault, not a result.
-		fault = &rules.ProviderFault{Class: rules.Provider5xxOmiPaid, UpstreamStatus: 200}
-	}
+	} else {
+		var response rules.Value
+		response, fault = j.send(ctx, call, step, j.cred, remaining)
+		if fault == nil {
+			receipt, cacheMode, ok := j.read(step, response)
+			if ok {
+				attempt.Outcome, attempt.ErrorClass, attempt.Receipt, attempt.CacheMode = rules.OutcomeSuccess, "none", receipt, cacheMode
+				j.trace.add(attempt, "")
+				return response, nil
+			}
+			// A 200 that is not the promised shape is a provider fault, not a result.
+			fault = &rules.ProviderFault{Class: rules.Provider5xxOmiPaid, UpstreamStatus: 200}
+		}
 
+	}
 	if ctx.Err() != nil || call.Err() != nil {
 		attempt.Outcome, attempt.ErrorClass = rules.OutcomeCancelled, "client_cancelled"
 		j.trace.add(attempt, rules.UsageIndeterminate)

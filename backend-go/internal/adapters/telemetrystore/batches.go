@@ -296,14 +296,13 @@ func planWrites(owner string, plan rules.BatchPlan, add func(collection, id stri
 func (s *Store) Days(ctx context.Context, _ apix.Call, days []string) (map[string]rules.QueryDay, error) {
 	out := map[string]rules.QueryDay{}
 	for _, day := range days {
-		doc, found, err := s.global(ctx, dayCollection, day)
+		summary, err := s.daySummary(ctx, day)
 		if err != nil {
 			return nil, fault(err)
 		}
-		if !found {
+		if summary == nil {
 			continue
 		}
-		summary := rules.DayFromDoc(doc)
 		shards, err := s.shards(ctx, day, summary)
 		if err != nil {
 			return nil, fault(err)
@@ -313,16 +312,27 @@ func (s *Store) Days(ctx context.Context, _ apix.Call, days []string) (map[strin
 	return out, nil
 }
 
+func (s *Store) daySummary(ctx context.Context, day string) (*rules.Day, error) {
+	if s.docs == nil {
+		return nil, errNotOpened
+	}
+	if _, ok := rules.ParseDay(day); !ok {
+		return nil, docstore.ErrPath
+	}
+	doc, found, err := s.docs.TelemetryDay(ctx, day)
+	if err != nil || !found {
+		return nil, err
+	}
+	return rules.DayFromDoc(doc), nil
+}
+
 // shards reads the day's shard documents and keeps the ones the summary's manifest names.
 func (s *Store) shards(ctx context.Context, day string, summary *rules.Day) (map[string]*rules.Shard, error) {
 	out := map[string]*rules.Shard{}
 	if len(summary.Shards) == 0 {
 		return out, nil
 	}
-	rows, err := s.collection(ctx, docstore.GroupScan{
-		Collection: shardCollection, Filters: []docstore.Filter{equal("day", day)},
-		Fields: []string{"day", "shard_id", "series", "voice"}, Limit: scanPage,
-	})
+	rows, err := s.docs.TelemetryDayShards(ctx, day)
 	if err != nil {
 		return nil, err
 	}

@@ -17,6 +17,12 @@ from config.home_processing import ownership_enabled
 from database import processing_attention as store
 from database import sync_jobs
 from database._client import db, run_transactional
+from utils.other.request_deadline import (
+    REPROCESS_REQUEST_BUDGET_SECONDS,
+    request_deadline_absolute,
+    reset_request_deadline,
+    set_request_deadline,
+)
 from models.pending_work import (
     AttentionItemsPage,
     AttentionRetryAllResponse,
@@ -40,7 +46,7 @@ def pending_work(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     home_ownership: Optional[str] = Header(None, alias=OWNERSHIP_HEADER),
 ):
-    attention = store.list_items(uid, limit=store.LIMIT, hide_aged=True)
+    attention = store.list_items(uid, scan_limit=store.LIMIT)
     conversations = store.pending_conversations(uid)
     if ownership_enabled(uid):
         represented = {cid for item in conversations for cid in item['conversation_ids']}
@@ -57,7 +63,7 @@ def pending_work(
 
 @router.get('/v1/attention-items', response_model=AttentionItemsPage)
 def attention_items(uid: str = Depends(auth.get_current_user_uid)):
-    items = store.list_items(uid, hide_aged=True)
+    items = store.list_items(uid)
     return {'enabled': True, 'items': items, 'unseen_count': sum(not item['seen'] for item in items)}
 
 
@@ -96,18 +102,26 @@ def run_claimed_retry(
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
             return
-        result = execute_reprocess(
-            uid,
-            conversation.id,
-            conversation,
-            conversation.language or 'en',
-            None,
-            None,
-            bool(raw.get('discarded')),
-            background_tasks,
-            None,
-            first_party_only=first_party_only,
+        # The same synchronous budget as a user's Reprocess, unless the caller already set a tighter one.
+        deadline = (
+            None if request_deadline_absolute() is not None else set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
         )
+        try:
+            result = execute_reprocess(
+                uid,
+                conversation.id,
+                conversation,
+                conversation.language or 'en',
+                None,
+                None,
+                bool(raw.get('discarded')),
+                background_tasks,
+                None,
+                first_party_only=first_party_only,
+            )
+        finally:
+            if deadline is not None:
+                reset_request_deadline(deadline)
         state = 'failed' if not result.structured.overview else 'succeeded'
     except Exception:
         store.finish(uid, operation, 'failed', item_id)
@@ -128,12 +142,26 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
         raise HTTPException(status_code=409, detail='not_retryable') from error
 
 
+# Each claimed retry runs inline and serially under its own 165 s reprocess budget, and this POST has
+# no path override of the 600 s HTTP_POST_TIMEOUT, so one Retry All claims at most three (495 s); the
+# rest are counted in `remaining` and stay retryable for the next tap.
+RETRY_ALL_LIMIT = 3
+
+
 @router.post('/v1/attention-items/retry-all', response_model=AttentionRetryAllResponse)
 def retry_all(
     request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
 ):
-    # Retry only what Activity shows; aged items stay hidden and unpaid.
-    items = [item for item in store.list_items(uid, hide_aged=True) if item['retryable']]
+    # Read the same full active set as GET /v1/attention-items so >100 failing rows cannot hide later items.
+    listed = store.list_items(uid)
+    retryable = [item for item in listed if item['retryable']]
+    # Never-tried rows first, the rest rotated by the tap's key: rows that keep failing cannot hold the
+    # front of the list, so `remaining` rows reach a later tap. A replayed key picks the same rows.
+    if retryable:
+        offset = int(hashlib.sha256(request.idempotency_key.encode()).hexdigest(), 16) % len(retryable)
+        retryable = retryable[offset:] + retryable[:offset]
+        retryable.sort(key=lambda item: bool(item.get('retry')))
+    items, deferred = retryable[:RETRY_ALL_LIMIT], retryable[RETRY_ALL_LIMIT:]
     request_ref = (
         db.collection('users')
         .document(uid)
@@ -175,16 +203,28 @@ def retry_all(
                 owned.append((item['id'], operation))
         for method, args, kwargs in writes:
             getattr(transaction, method)(*args, **kwargs)
-        response = {'operations': operations}
+        response = {'operations': operations, 'remaining': len(deferred)}
         transaction.set(request_ref, {'response': response})
         return response, owned
 
     response, owned = run_transactional(db, reserve)
+    if not owned:
+        return response
+    by_id = {entry['id']: entry for entry in response['operations']}
     for item_id, operation in owned:
         try:
             run_claimed_retry(uid, item_id, operation, background_tasks)
         except Exception:
             logging.getLogger(__name__).error('Attention retry failed operation_id=%s', operation['operation_id'])
+            operation['state'] = 'failed'
+        by_id[item_id]['state'] = operation['state']
+
+    # Only the reserving request runs work. Persist its terminal receipt without recreating a deleted batch.
+    @firestore.transactional
+    def complete(transaction):
+        transaction.update(request_ref, {'response': response})
+
+    run_transactional(db, complete)
     return response
 
 

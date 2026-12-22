@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -44,6 +45,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, lookup lookupEnv, stdout io.Writer, logger *slog.Logger) error {
+	if len(args) > 0 && args[0] == "--probe" {
+		return apix.Probe(ctx, defaultOpsAddr, args[1:])
+	}
 	flags := flag.NewFlagSet("gatewayd", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	printEnv := flags.Bool("print-env", false, "print every configuration key the binary reads, then exit")
@@ -104,18 +108,22 @@ func mountGateway(cfg config, docs *docstore.Store, client *http.Client, clk clo
 	if err != nil {
 		return apix.Unit{}, err
 	}
+	credentials := make(map[string]bool, len(cfg.providers.Endpoints))
+	for name, endpoint := range cfg.providers.Endpoints {
+		credentials[name] = strings.TrimSpace(endpoint.APIKey) != ""
+	}
 	resolver, err := gatewaypolicybridge.Load(func(key string) (string, bool) {
 		if cfg.policyLookup == nil {
 			return "", false
 		}
 		return cfg.policyLookup(key)
-	}, clk, cfg.providers.Endpoints["openai"].APIKey != "")
+	}, clk, credentials)
 	if err != nil {
 		return apix.Unit{}, err
 	}
 	return gateway.New(cfg.unit, gateway.Ports{
 		Resolver:  resolver,
-		Providers: providers, Operations: store, Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clk,
+		Providers: providers, Streams: providers, Operations: store, Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clk,
 	}), nil
 }
 

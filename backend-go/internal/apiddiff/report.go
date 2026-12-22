@@ -18,18 +18,23 @@ const (
 
 // Eligible requires both manifest approval and a safe verb.
 func (r Route) Eligible() bool {
-	switch r.Method {
-	case getMethod, headMethod:
-		return r.Mountable && (r.Effect == "pure_read" || r.Effect == "read_with_cache")
+	return r.initialState() == "uncovered"
+}
+
+func (r Route) initialState() string {
+	if !r.Mountable || (r.Effect != "pure_read" && r.Effect != "read_with_cache") {
+		return "excluded"
 	}
-	return false
+	if r.Method != getMethod && r.Method != headMethod {
+		return "unsupported_method"
+	}
+	return "uncovered"
 }
 
 // Result identifies a case by its one-based input position.
 type Result struct {
 	Case        int      `json:"case"`
 	RouteIndex  int      `json:"route_index"`
-	Tags        []string `json:"tolerance_tags,omitempty"`
 	Python      Response `json:"python"`
 	Go          Response `json:"go"`
 	Differences []string `json:"differences,omitempty"`
@@ -47,9 +52,10 @@ type Summary struct {
 
 // Report keeps manifest and input order independent of worker scheduling.
 type Report struct {
-	Routes  []Summary `json:"routes"`
-	Results []Result  `json:"results"`
-	Failed  int       `json:"failed"`
+	Uncovered int       `json:"uncovered"`
+	Routes    []Summary `json:"routes"`
+	Results   []Result  `json:"results"`
+	Failed    int       `json:"failed"`
 }
 
 type samples struct{ python, goTimes []int64 }
@@ -59,11 +65,7 @@ func Summarize(routes []Route, results []Result) Report {
 	r := Report{Routes: make([]Summary, len(routes)), Results: results}
 	times := make([]samples, len(routes))
 	for i, route := range routes {
-		state := "excluded"
-		if route.Eligible() {
-			state = "uncovered"
-		}
-		r.Routes[i] = Summary{Route: route, State: state}
+		r.Routes[i] = Summary{Route: route, State: route.initialState()}
 	}
 	for _, v := range results {
 		s := &r.Routes[v.RouteIndex]
@@ -81,6 +83,9 @@ func Summarize(routes []Route, results []Result) Report {
 	for i, t := range times {
 		s := &r.Routes[i]
 		if s.Cases == 0 {
+			if s.State == "uncovered" {
+				r.Uncovered++
+			}
 			continue
 		}
 		s.State = "match"

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import '../../helpers/sfpro_font_fixtures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,9 +22,11 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart' show RecordingBlocksMemo;
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/wals/device_capture_clock.dart' show deviceCaptureFutureToleranceSeconds;
 import 'package:omi/services/wals/local_wal_sync.dart' show PhoneRecordingReview;
 import 'package:omi/services/wals/server_cancel_pause.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -96,12 +100,22 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   _Sync(this.wals, {this.removeOnDelete = true, this.relistOnDiscover = const []});
 
   PhoneRecordingReview? review;
+  List<Wal> candidates = const [];
+  final requested = <List<Wal>>[];
   final confirmed = <PhoneRecordingReview>[];
 
   @override
   bool get canReviewPhoneRecordings => review != null;
   @override
-  PhoneRecordingReview? reviewPhoneRecordings() => review;
+  List<Wal> get phoneReviewCandidates => candidates;
+  @override
+  Wal? phoneReviewCandidate(String id) => null;
+  @override
+  PhoneRecordingReview? reviewPhoneRecordings(Iterable<Wal> selected) {
+    requested.add(selected.toList());
+    return review;
+  }
+
   @override
   Future<bool> confirmPhoneRecordings(PhoneRecordingReview snapshot) async {
     confirmed.add(snapshot);
@@ -133,7 +147,7 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   Future<void> retryNeedsAttentionWals() async => retried++;
 
   @override
-  SyncState get syncState => const SyncState();
+  SyncState syncState = const SyncState();
   @override
   List<Wal> get allWals => wals;
   @override
@@ -236,16 +250,21 @@ Future<_Sync> _pump(
   List<Wal> relistOnDiscover = const [],
   bool render = false,
   double textScale = 1,
+  Size size = const Size(393, 852),
+  Locale? locale,
+  Brightness brightness = Brightness.dark,
+  SyncState syncState = const SyncState(),
 }) async {
-  final sync = _Sync(wals, removeOnDelete: removeOnDelete, relistOnDiscover: relistOnDiscover);
-  tester.view.physicalSize = render ? const Size(393, 852) : const Size(1170, 4000);
+  final sync = _Sync(wals, removeOnDelete: removeOnDelete, relistOnDiscover: relistOnDiscover)..syncState = syncState;
+  tester.view.physicalSize = render ? size : const Size(1170, 4000);
   tester.view.devicePixelRatio = render ? 1 : 3;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(RepaintBoundary(
       key: _boundary,
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: buildOmiTheme(brightness: Brightness.dark).copyWith(
+        locale: locale,
+        theme: buildOmiTheme(brightness: brightness).copyWith(
           appBarTheme: const AppBarTheme(
               titleTextStyle: TextStyle(
                   fontFamily: 'SF Pro Display', fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white)),
@@ -270,6 +289,30 @@ Future<_Sync> _pump(
       )));
   await tester.pump();
   return sync;
+}
+
+Wal _spentRecording() => Wal(
+      timerStart: DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000,
+      codec: BleAudioCodec.opus,
+      seconds: 60,
+      status: WalStatus.miss,
+      storage: WalStorage.disk,
+      device: 'pendant',
+    )..retryCount = walMaxAutoRetries;
+
+/// Words the paragraph breaks across two lines.
+List<String> _brokenWords(WidgetTester tester, Finder text) {
+  final paragraph = tester.renderObject<RenderParagraph>(find.descendant(of: text, matching: find.byType(RichText)));
+  return [
+    for (final word in RegExp(r'\S+').allMatches(paragraph.text.toPlainText()))
+      if (paragraph
+              .getBoxesForSelection(TextSelection(baseOffset: word.start, extentOffset: word.end))
+              .map((box) => box.top.round())
+              .toSet()
+              .length >
+          1)
+        word[0]!,
+  ];
 }
 
 void main() {
@@ -316,7 +359,7 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
-  testWidgets('phone-only recordings stay on the phone unless the reviewed subset is confirmed', (tester) async {
+  testWidgets('phone-only recordings stay on the phone unless the user picks and confirms them', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     final start = DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
     Wal phone(int offset, int seconds) => Wal(
@@ -329,7 +372,8 @@ void main() {
           filePath: 'fixture-$offset.pcm',
           onDeviceOnly: true,
         );
-    final sync = await _pump(tester, [phone(600, 120), phone(0, 60)], render: true);
+    final newer = phone(600, 120), older = phone(0, 60);
+    final sync = await _pump(tester, [newer, older], render: true);
     expect(find.text('All recordings synced'), findsNothing);
     expect(find.textContaining('3m on this phone'), findsOneWidget);
     expect(find.text('Waiting to sync'), findsNothing);
@@ -337,31 +381,61 @@ void main() {
 
     final review = _Review();
     sync.review = review;
+    sync.candidates = [newer, older];
     sync.notifyListeners();
     await tester.pumpAndSettle();
     await _frame(tester, 'phone-recordings');
     await tester.tap(find.text('Review recordings'));
     await tester.pumpAndSettle();
+
+    // A list to pick from, with nothing picked: the send button cannot send.
+    expect(find.text('On-device recordings'), findsOneWidget);
+    expect(find.byKey(ValueKey('phone_recording_${newer.id}')), findsOneWidget);
+    expect(find.byKey(ValueKey('phone_recording_${older.id}')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('phone_recordings_send')));
+    await tester.pumpAndSettle();
+    expect(sync.requested, isEmpty);
+
+    // Search by day or time; a miss says so.
+    await tester.enterText(find.byType(TextField), 'zzz');
+    await tester.pumpAndSettle();
+    expect(find.text('No results found'), findsOneWidget);
+    final weekday = DateFormat.EEEE('en').format(DateTime.fromMillisecondsSinceEpoch(newer.timerStart * 1000));
+    await tester.enterText(find.byType(TextField), weekday.toLowerCase());
+    await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey('phone_recording_${newer.id}')), findsOneWidget);
+
+    await tester.tap(find.byKey(ValueKey('phone_recording_${newer.id}')));
+    await tester.pumpAndSettle();
+    expect(find.text('1 recording selected'), findsOneWidget);
+    expect(find.text('Send 2m to Cloud'), findsOneWidget);
+    await _frame(tester, 'phone-recordings-picker');
+    await tester.tap(find.byKey(const Key('phone_recordings_send')));
+    await tester.pumpAndSettle();
+    expect(find.text('Send 1 recording to the cloud?'), findsOneWidget);
     expect(find.textContaining('Send 1 min of recordings'), findsOneWidget);
     expect(find.textContaining('This uses cloud minutes.'), findsOneWidget);
     await _frame(tester, 'phone-recordings-confirm');
     await tester.tap(find.text('Keep on phone'));
     await tester.pumpAndSettle();
     expect(sync.confirmed, isEmpty);
+    expect(sync.requested.single, [newer], reason: 'only the picked recording is reviewed');
 
-    await tester.tap(find.text('Review recordings'));
+    await tester.tap(find.byKey(const Key('phone_recordings_send')));
     await tester.pumpAndSettle();
-    sync.review = _Review();
     await tester.tap(find.text('Send to cloud'));
     await tester.pumpAndSettle();
     expect(sync.confirmed.single, same(review));
     expect(sync.manuallyRetried, isEmpty);
+    expect(find.text('1 recording selected'), findsNothing, reason: 'a sent pick is cleared');
 
-    // Eligibility can change between drawing the row and opening the review.
+    // Eligibility can change between drawing the row and confirming it.
     sync.review = null;
-    await tester.tap(find.text('Review recordings'));
+    await tester.tap(find.byKey(ValueKey('phone_recording_${newer.id}')));
     await tester.pumpAndSettle();
-    final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+    await tester.tap(find.byKey(const Key('phone_recordings_send')));
+    await tester.pumpAndSettle();
+    final l = AppLocalizations.of(tester.element(find.byType(Scaffold).last));
     expect(find.text(l.syncPhoneReviewFailed), findsOneWidget);
     expect(find.text('Send to cloud'), findsNothing);
     expect(sync.confirmed, hasLength(1));
@@ -412,6 +486,60 @@ void main() {
     expect(find.text("Too old to sync — Omi can't accept it"), findsOneWidget);
     expect(find.text('Delete'), findsOneWidget);
     expect(find.textContaining('30m'), findsOneWidget, reason: 'ten 3 min files read as one 30 min recording');
+  });
+
+  testWidgets('a sync tick that changes no file groups the recordings zero more times', (tester) async {
+    final sync = await _pump(tester, _tooOldAfternoon());
+    expect(find.textContaining('30m'), findsOneWidget);
+    RecordingBlocksMemo.groupings = 0;
+    AutoSyncPage.dayFlattenings = 0;
+    for (var i = 0; i < 5; i++) {
+      sync.notifyListeners();
+      await tester.pump();
+    }
+    expect(RecordingBlocksMemo.groupings, 0, reason: 'five progress ticks, the same files');
+    expect(AutoSyncPage.dayFlattenings, 0, reason: 'the same recordings reuse their day rows');
+    expect(find.textContaining('30m'), findsOneWidget);
+    sync.wals.removeLast();
+    sync.notifyListeners();
+    await tester.pump();
+    expect(RecordingBlocksMemo.groupings, 1, reason: 'one file left: regroup once');
+    expect(AutoSyncPage.dayFlattenings, 1, reason: 'new recordings: one new flattening');
+  });
+
+  testWidgets('a recording just past the clock-skew limit gets its day once now reaches it, the same day',
+      (tester) async {
+    var now = DateTime(2026, 6, 15, 12);
+    await withClock(Clock(() => now), () async {
+      final startSeconds = now.millisecondsSinceEpoch ~/ 1000 + deviceCaptureFutureToleranceSeconds + 60;
+      final sync = await _pump(tester, [
+        Wal(
+          timerStart: startSeconds,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'pendant',
+          filePath: 'fixture.pcm',
+        ),
+      ]);
+      expect(find.text('No date'), findsOneWidget);
+      AutoSyncPage.dayFlattenings = 0;
+      now = now.add(const Duration(seconds: 30));
+      sync.notifyListeners();
+      await tester.pump();
+      expect(AutoSyncPage.dayFlattenings, 0, reason: 'still before the boundary: the cached rows');
+      expect(find.text('No date'), findsOneWidget);
+
+      now = now.add(const Duration(seconds: 31)); // 12:01:01, the same calendar day
+      sync.notifyListeners();
+      await tester.pump();
+      expect(AutoSyncPage.dayFlattenings, 1, reason: 'the boundary passed: one new flattening');
+      expect(find.text('No date'), findsNothing);
+      sync.notifyListeners();
+      await tester.pump();
+      expect(AutoSyncPage.dayFlattenings, 1, reason: 'no boundary left: cached again');
+    });
   });
 
   testWidgets("the recording's Delete removes every file it is made of", (tester) async {
@@ -474,7 +602,7 @@ void main() {
     // #21177 follow-up: the card offered Sync for these, and Sync skipped them.
     await _pump(tester, _tooOldAfternoon());
 
-    expect(find.textContaining('need attention'), findsWidgets);
+    expect(find.text('Needs attention · 1 recording'), findsOneWidget);
     expect(find.text('Sync'), findsNothing);
     expect(find.byKey(const Key('offline_sync_card_retry_attention')), findsNothing);
   });
@@ -499,6 +627,78 @@ void main() {
     await tester.pump();
 
     expect(sync.retried, 1);
+  });
+
+  group('status card heading', () {
+    const largest = 3.12;
+    final retry = find.byKey(const Key('offline_sync_card_retry_attention'));
+
+    for (final (width, scale, locale) in [
+      (393.0, largest, 'en'),
+      (320.0, largest, 'en'),
+      (320.0, 1.0, 'de'),
+    ]) {
+      for (final brightness in Brightness.values) {
+        testWidgets('keeps words whole and retries ($locale, $width wide, text $scale, ${brightness.name})',
+            (tester) async {
+          final sync = await _pump(tester, [_spentRecording()],
+              render: true, textScale: scale, size: Size(width, 852), locale: Locale(locale), brightness: brightness);
+          final l = lookupAppLocalizations(Locale(locale));
+          final title = find.text('${l.activityNeedsAttention} · ${l.captureRecordingsCount(1)}');
+
+          expect(tester.takeException(), isNull);
+          expect(_brokenWords(tester, title), isEmpty);
+          expect(tester.getRect(retry).bottom, lessThan(852));
+          expect(tester.getRect(title).overlaps(tester.getRect(retry)), isFalse);
+          await tester.tap(retry);
+          await tester.pump();
+          expect(sync.retried, 1);
+        });
+      }
+    }
+
+    for (final locale in ['ta', 'de', 'fr', 'ar', 'ja']) {
+      testWidgets('the longest labels stay inside the card at the largest text ($locale)', (tester) async {
+        final sync = await _pump(tester, [_spentRecording()],
+            render: true, textScale: largest, size: const Size(320, 852), locale: Locale(locale));
+        expect(tester.takeException(), isNull);
+        await tester.ensureVisible(retry);
+        await tester.pump();
+        expect(tester.getRect(retry).left, greaterThanOrEqualTo(36));
+        expect(tester.getRect(retry).right, lessThanOrEqualTo(320 - 36));
+        await tester.tap(retry);
+        await tester.pump();
+        expect(sync.retried, 1);
+      });
+    }
+
+    testWidgets('keeps the action beside the title at the default text size', (tester) async {
+      await _pump(tester, [_spentRecording()], render: true);
+      final title = tester.getRect(find.text('Needs attention · 1 recording'));
+      expect(tester.getRect(retry).left, greaterThan(title.right));
+      expect(tester.getRect(retry).right, 393 - 36);
+      expect(tester.getRect(retry).center.dy, title.center.dy);
+    });
+
+    testWidgets('keeps Cancel reachable while syncing at the largest text', (tester) async {
+      await _pump(tester, [_spentRecording()],
+          render: true,
+          textScale: largest,
+          size: const Size(320, 852),
+          syncState: const SyncState(status: SyncStatus.syncing));
+      expect(tester.takeException(), isNull);
+      expect(_brokenWords(tester, find.text('Syncing your recordings')), isEmpty);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Cancel Sync'), findsWidgets);
+    });
+
+    testWidgets('a card with no action fits at the largest text', (tester) async {
+      await _pump(tester, [], render: true, textScale: largest, size: const Size(320, 852));
+      expect(tester.takeException(), isNull);
+      expect(retry, findsNothing);
+      expect(find.text('Sync details').hitTestable(), findsOneWidget);
+    });
   });
 
   testWidgets('a persisted HTTP refusal hides Retry and keeps Share Recording reachable', (tester) async {

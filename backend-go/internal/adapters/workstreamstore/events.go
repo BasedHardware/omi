@@ -74,6 +74,12 @@ func (s *Store) AppendEvent(ctx context.Context, call apix.Call, in workstreams.
 	return result, err
 }
 
+// WorkflowControlError reports malformed stored state without exposing its contents.
+type WorkflowControlError struct{}
+
+func (*WorkflowControlError) Error() string { return "malformed workflow control" }
+func (*WorkflowControlError) Unwrap() error { return workstreams.ErrWorkflowConflict }
+
 func checkGeneration(tx *docstore.Tx, owner string, expected int64) error {
 	ref, err := docstore.Doc("users", owner, "task_intelligence_control", "state")
 	if err != nil {
@@ -90,15 +96,17 @@ func checkGeneration(tx *docstore.Tx, owner string, expected int64) error {
 		case "account_generation":
 			number, ok := value.(int64)
 			if !ok || number < 0 {
-				return errors.New("invalid workflow generation")
+				return &WorkflowControlError{}
 			}
 			generation = number
 		case "workflow_mode":
-			if value != "off" && value != "shadow" && value != "write" {
-				return errors.New("invalid workflow mode")
+			switch value {
+			case "off", "shadow", "read", "write":
+			default:
+				return &WorkflowControlError{}
 			}
 		default:
-			return errors.New("invalid workflow control field")
+			return &WorkflowControlError{}
 		}
 	}
 	if generation != expected {

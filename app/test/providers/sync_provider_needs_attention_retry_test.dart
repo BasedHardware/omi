@@ -192,8 +192,10 @@ void main() {
     await syncProvider.drainForTesting();
     expect(uploads, isEmpty);
     expect(stores.passes, 0, reason: 'no eligible files means no empty sync pass');
-    expect(syncProvider.phoneOnlyPendingSeconds, 120);
-    final review = syncProvider.reviewPhoneRecordings()!;
+    // The linked copy is a backup of a saved conversation, never audio waiting on the phone.
+    expect(syncProvider.phoneOnlyPendingSeconds, 60);
+    expect(syncProvider.derivedWals.phoneBackupSeconds, 60);
+    final review = syncProvider.reviewPhoneRecordings(syncProvider.phoneReviewCandidates)!;
     expect(review.seconds, 60);
     expect(await syncProvider.confirmPhoneRecordings(review), isTrue);
     expect(uploads, [

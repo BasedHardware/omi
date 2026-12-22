@@ -9,7 +9,8 @@ from database.outbox_provider_stt import REWAKE_AFTER_SECONDS, _held_inside_rete
 from utils.batch_pipeline.input_retention import STAGING_BUCKET
 
 NOW = 100_000_000.0
-STAGED = f'gs://{STAGING_BUCKET}/u/segment.enc'
+STAGED = f'gs://{STAGING_BUCKET}/owners/synthetic/segment.enc'
+AGE_DELETED = f'gs://{STAGING_BUCKET}/session-staging/owners/synthetic/segment.enc'
 
 
 def held(redrive_at, **fields):
@@ -40,10 +41,13 @@ def test_only_overdue_holds_are_rewoken(job, overdue):
     [
         ({'audio_uri': STAGED, 'enqueued_at': NOW - 86400}, True),  # legacy admission: enqueue clock
         ({'audio_uri': STAGED, 'audio_staged_at': NOW - 86400, 'enqueued_at': NOW - 86400}, True),
-        # Audio staged before the cutoff is expired even when a newer enqueue time would look fresh.
-        ({'audio_uri': STAGED, 'audio_staged_at': NOW - LIFECYCLE_SECONDS - 1, 'enqueued_at': NOW - 60}, False),
-        ({'audio_uri': STAGED, 'audio_staged_at': NOW - LIFECYCLE_SECONDS, 'enqueued_at': NOW - 60}, False),
-        ({'audio_uri': STAGED, 'enqueued_at': NOW - LIFECYCLE_SECONDS}, False),
+        # Kept audio is re-armed at any age (#27930).
+        ({'audio_uri': STAGED, 'audio_staged_at': NOW - LIFECYCLE_SECONDS, 'enqueued_at': NOW - 60}, True),
+        ({'audio_uri': STAGED, 'enqueued_at': NOW - 2 * LIFECYCLE_SECONDS}, True),
+        # Audio the bucket deletes by age is expired even when a newer enqueue time would look fresh.
+        ({'audio_uri': AGE_DELETED, 'audio_staged_at': NOW - LIFECYCLE_SECONDS + 1, 'enqueued_at': NOW - 60}, True),
+        ({'audio_uri': AGE_DELETED, 'audio_staged_at': NOW - LIFECYCLE_SECONDS, 'enqueued_at': NOW - 60}, False),
+        ({'audio_uri': AGE_DELETED, 'enqueued_at': NOW - LIFECYCLE_SECONDS}, False),
         # Invalid staging clocks cannot prove retention, whatever the enqueue time says.
         ({'audio_uri': STAGED, 'audio_staged_at': math.nan, 'enqueued_at': NOW - 60}, False),
         ({'audio_uri': STAGED, 'audio_staged_at': 'yesterday', 'enqueued_at': NOW - 60}, False),

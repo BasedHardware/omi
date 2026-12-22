@@ -4,9 +4,82 @@ import asyncio
 
 import pytest
 from redis.exceptions import ConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 import database.redis_db as redis_db
 from database import redis_connection
+
+
+@pytest.mark.parametrize(
+    'configured,expected', [(None, 2.0), ('0.25', 0.25), ('0', None), ('-1', 2.0), ('nan', 2.0), ('bad', 2.0)]
+)
+def test_primary_socket_timeout_preserves_pool_profile(monkeypatch, configured, expected):
+    monkeypatch.delenv('SYNC_REDIS_SOCKET_TIMEOUT_S', raising=False)
+    if configured is not None:
+        monkeypatch.setenv('SYNC_REDIS_SOCKET_TIMEOUT_S', configured)
+    kwargs = redis_connection.redis_connection_kwargs()
+    pool = redis_connection.create_shared_redis_client(**kwargs).connection_pool
+    assert pool is redis_connection.create_shared_redis_client(**kwargs).connection_pool
+    assert pool.max_connections == 32
+    assert pool.timeout == 0.1
+    connection = pool.make_connection()
+    assert connection.socket_timeout == connection.socket_connect_timeout == expected
+    assert not connection.retry_on_timeout
+    assert connection._retry_delays == (0.05, 0.1, 0.2)
+    # Even equal deadlines must not merge the primary and auxiliary pools.
+    bounded = redis_db.create_bounded_redis_client(expected or 1.0).connection_pool
+    assert bounded is not pool
+    assert bounded.max_connections == 4
+
+
+async def _read_command(reader):
+    line = await reader.readline()
+    args = []
+    if line:
+        for _ in range(int(line[1:])):
+            length = int((await reader.readline())[1:])
+            args.append((await reader.readexactly(length + 2))[:-2])
+    return args
+
+
+@pytest.mark.asyncio
+async def test_shared_redis_times_out_one_unanswered_get_on_warm_connection(monkeypatch):
+    reads = []
+
+    async def serve(reader, writer):
+        try:
+            while args := await _read_command(reader):
+                if args[0] == b'GET':
+                    reads.append(args[1])
+                    if args[1] == b'stalled':
+                        # Leave the peer open and silent, with a backstop for a missing timeout.
+                        await asyncio.wait_for(reader.read(), timeout=3)
+                        return
+                    writer.write(b'$2\r\nok\r\n')
+                else:
+                    writer.write(b'+OK\r\n')
+                await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(serve, '127.0.0.1', 0)
+    async with server:
+        monkeypatch.setenv('OMI_HERMETIC_ALLOW_FAKE_REDIS', '1')
+        monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
+        monkeypatch.setenv('REDIS_DB_PORT', str(server.sockets[0].getsockname()[1]))
+        monkeypatch.setenv('REDIS_DB_PASSWORD', 'synthetic-password')
+        monkeypatch.setenv('SYNC_REDIS_SOCKET_TIMEOUT_S', '0.5')
+        client = redis_connection.create_shared_redis_client(**redis_connection.redis_connection_kwargs())
+        monkeypatch.setattr(redis_db, 'r', client)
+        try:
+            assert await asyncio.to_thread(redis_db.r.get, 'warm') == b'ok'
+            with pytest.raises(RedisTimeoutError):
+                await asyncio.wait_for(asyncio.to_thread(redis_db.r.get, 'stalled'), timeout=1.5)
+            assert await asyncio.to_thread(redis_db.r.get, 'recovered') == b'ok'
+        finally:
+            client.connection_pool.disconnect()
+    assert reads == [b'warm', b'stalled', b'recovered']
 
 
 @pytest.mark.asyncio
@@ -85,11 +158,7 @@ async def test_maxclients_handshake_retries_but_an_unanswered_write_is_not_repla
         connections += 1
         refused = connections == 1
         try:
-            while line := await reader.readline():
-                args = []
-                for _ in range(int(line[1:])):
-                    length = int((await reader.readline())[1:])
-                    args.append((await reader.readexactly(length + 2))[:-2])
+            while args := await _read_command(reader):
                 if refused:
                     writer.write(b'-ERR max number of clients reached\r\n')
                     await writer.drain()

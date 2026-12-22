@@ -1,6 +1,7 @@
 package workstreamstore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -128,7 +129,8 @@ func (s *Store) ListCheckpoints(ctx context.Context, call apix.Call, id string) 
 		checkpoints = []workstreams.Checkpoint{}
 		scan := docstore.GroupScan{
 			Collection: checkpointCollection, Limit: 500,
-			Fields: []string{"runtime_id", "last_event_sequence", "context_summary", "evidence_refs", "checkpoint_id", "workstream_id", "updated_at"},
+			// Projecting known fields would hide extras forbidden by ContinuationCheckpoint.
+			FullDocument: true,
 		}
 		for {
 			rows, scanErr := tx.ScanChildren([]string{workstreamCollection, id}, scan)
@@ -157,7 +159,9 @@ func decodeCheckpointRow(fields map[string]any) (workstreams.Checkpoint, bool) {
 	}
 	var checkpoint workstreams.Checkpoint
 	normalizeCheckpoint(&checkpoint)
-	if err := json.Unmarshal(raw, &checkpoint); err != nil || !checkpoint.Valid() {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&checkpoint); err != nil || !checkpoint.Valid() {
 		return workstreams.Checkpoint{}, false
 	}
 	return checkpoint, true

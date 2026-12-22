@@ -222,7 +222,7 @@ def test_personal_uid_still_requires_owner_role(api):
 def test_sync_routes_enforce_auth_byok_validation(api, monkeypatch, endpoint):
     enroll(api)
     api.app.dependency_overrides.clear()
-    monkeypatch.setattr(auth, 'verify_token', lambda token: api.sid)
+    monkeypatch.setattr(auth, 'verify_token', lambda token, **_: api.sid)
     for name in [
         'enforce_account_deletion_http_access',
         '_enforce_cutover_http_if_request',

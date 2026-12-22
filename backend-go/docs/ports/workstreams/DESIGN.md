@@ -9,12 +9,10 @@ their models and the storage implementations in backend/database/{focus_sessions
 processing_attention,workstreams}.py match the integration corpus revision
 `6b5014f8b5` at main `a4d6bca7aa`.
 
-## D4 admission at bc6ed5f363
+## [Admission](../apix/readonly-unlock-inventory.md)
 
-The complete composition includes the optional PATCH below, for 15 routes.
-All 15 require the write gate. Python's `require_canonical_task_user` delegates
-to `get_current_user_uid`, which can register a device before validation.
-The following five handlers only read after authentication.
+The full composition includes the optional PATCH below, for 15 routes.
+Five GETs require activity hooks. Attention listing can also mutate its ledger.
 
 ## Handler reads
 

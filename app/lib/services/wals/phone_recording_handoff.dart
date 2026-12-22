@@ -40,7 +40,7 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
         if (validate != null || !_claimedForOnDevice(w)) w: w.processing
     };
     if (selected.isEmpty) return 0;
-    final before = <Wal, ({bool? captured, bool kept, int retries})>{};
+    final before = <Wal, ({bool? captured, bool kept, int retries, String? reclaimedJobId})>{};
 
     bool prepare() {
       if (owner != _currentWalOwnerUid() || validate?.call() == false) return false;
@@ -50,11 +50,17 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
         if (!active.contains(w) || w.processing != entry.value || _claimedForOnDevice(w)) return false;
       }
       for (final w in selected.keys) {
-        before[w] = (captured: w.capturedOnDeviceOnly, kept: w.keptForAllowance, retries: w.retryCount);
+        before[w] = (
+          captured: w.capturedOnDeviceOnly,
+          kept: w.keptForAllowance,
+          retries: w.retryCount,
+          reclaimedJobId: w.reclaimedServerJobId,
+        );
         w.stageCloudRelease();
         if (selected[w] == WalProcessing.phoneDrain) w.capturedOnDeviceOnly = false;
         if (selected[w] == WalProcessing.phoneAllowance) {
           w.keptForAllowance = false;
+          w.reclaimedServerJobId = null;
           w.retryCount = 0;
         }
       }
@@ -68,6 +74,7 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
           w.capturedOnDeviceOnly = entry.value.captured;
           w.keptForAllowance = entry.value.kept;
           w.retryCount = entry.value.retries;
+          w.reclaimedServerJobId = entry.value.reclaimedJobId;
         }
         w.finishCloudRelease(saved: saved);
       }

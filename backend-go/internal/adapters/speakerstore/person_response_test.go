@@ -2,6 +2,7 @@ package speakerstore
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
@@ -36,5 +37,34 @@ func TestPinPersonPublicProjection(t *testing.T) {
 	delete(row, "name")
 	if _, err := projectPerson(row, "person"); !errors.Is(err, speakers.ErrPersonMissing) {
 		t.Fatalf("invalid person = %v", err)
+	}
+}
+
+func TestPersonLaxScalars(t *testing.T) {
+	for _, tc := range []struct {
+		key         string
+		input, want any // nil want means validation failure
+	}{
+		{"pinned", "true", true}, {"pinned", 1, true}, {"pinned", "1", true},
+		{"pinned", int64(0), false}, {"pinned", 1.0, true}, {"pinned", "OfF", false},
+		{"pinned", []byte("y"), true}, {"pinned", 2, nil}, {"pinned", " true ", nil},
+		{"pinned", "1.0", nil}, {"pinned", nil, nil}, {"pinned", 0.5, nil},
+		{"speech_samples_version", "3", int64(3)}, {"speech_samples_version", 3.0, int64(3)},
+		{"speech_samples_version", " +1_000.00 ", int64(1000)}, {"speech_samples_version", true, int64(1)},
+		{"speech_samples_version", nil, nil}, {"speech_samples_version", "1e2", nil},
+		{"speech_samples_version", "1__2", nil}, {"speech_samples_version", "1.1", nil},
+		{"speech_samples_version", 1.5, nil}, {"speech_samples_version", math.NaN(), nil},
+		{"speech_samples_version", math.Inf(1), nil}, {"speech_samples_version", 0x1p63, nil},
+		{"conversation_count", "-2", int64(-2)}, {"auto_conversation_count", 2.0, int64(2)},
+		{"labels_to_confirm", "4", int64(4)}, {"labels_to_confirm", "4.", nil},
+	} {
+		view, err := projectPerson(fields{"name": "P", "confidence": "unknown", tc.key: tc.input}, "id")
+		if tc.want == nil {
+			if !errors.Is(err, speakers.ErrPersonMissing) {
+				t.Errorf("%s=%v: expected rejection, got %v", tc.key, tc.input, err)
+			}
+		} else if err != nil || view[tc.key] != tc.want {
+			t.Errorf("%s=%v: got %v, %v, want %v", tc.key, tc.input, view[tc.key], err, tc.want)
+		}
 	}
 }

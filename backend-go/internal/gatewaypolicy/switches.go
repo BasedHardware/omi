@@ -19,6 +19,7 @@ const (
 	EnvFlexFirstTimeoutMs    = "LLM_GATEWAY_FLEX_FIRST_TIMEOUT_MS"
 	EnvBackgroundFlexRetry   = "LLM_GATEWAY_BACKGROUND_FLEX_RETRY"
 	EnvBackgroundOutlineFlex = "LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX"
+	EnvBackgroundSummaryFlex = "LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX"
 	EnvPTModel               = "OMI_VERTEX_PT_MODEL"
 	EnvReservationStates     = "OMI_VERTEX_RESERVATION_STATES"
 )
@@ -127,8 +128,11 @@ func ParseSwitches(config rules.Config, lookup Lookup) (rules.Switches, error) {
 	if sw.BackgroundFlexRetry, err = onOff(lookup, EnvBackgroundFlexRetry, true, enabled, disabled); err != nil {
 		return rules.Switches{}, err
 	}
+	if sw.BackgroundOutlineFlex, err = onOff(lookup, EnvBackgroundOutlineFlex, true, enabled, disabled); err != nil {
+		return rules.Switches{}, err
+	}
 	on, off := []string{"on", "true", "1", "yes"}, []string{"", "off", "false", "0", "no"}
-	if sw.BackgroundOutlineFlex, err = onOff(lookup, EnvBackgroundOutlineFlex, false, on, off); err != nil {
+	if sw.BackgroundSummaryFlex, err = onOff(lookup, EnvBackgroundSummaryFlex, false, on, off); err != nil {
 		return rules.Switches{}, err
 	}
 	if sw.FlexFirstLanes, sw.FlexFirstOverride, err = flexFirstLanes(config, lookup); err != nil {

@@ -16,7 +16,7 @@ import (
 func TestUnitMountsDirectRoutes(t *testing.T) {
 	t.Parallel()
 	unit := Unit(Ports{})
-	if _, err := apitest.Mount(unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}); err != nil {
+	if _, err := apitest.Mount(unit, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(unit.Routes) != 17 {

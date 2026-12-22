@@ -7,6 +7,8 @@ Imports stay lazy because refactor_modes itself imports config.policy.batch.
 
 from collections.abc import Mapping
 
+from config.flag_evaluations import record as record_evaluation
+
 
 def _enabled(uid: str | None, environ: Mapping[str, str] | None) -> bool:
     from config.refactor_modes import serving_for
@@ -18,11 +20,17 @@ def default_on(name: str, legacy: bool, *, uid: str | None = None, environ=None)
     from config.refactor_modes import default_on as parse
 
     # refactor: superseded by config.refactor_modes when CAPTURE_COVERAGE_MODE=serve
-    return parse(name, environ=environ) if _enabled(uid, environ) else legacy
+    if _enabled(uid, environ):
+        return parse(name, environ=environ)  # counted by config.refactor_modes
+    record_evaluation(name, legacy)
+    return legacy
 
 
 def default_off(name: str, legacy: bool, *, uid: str | None = None, environ=None) -> bool:
     from config.refactor_modes import default_off as parse
 
     # refactor: superseded by config.refactor_modes when CAPTURE_COVERAGE_MODE=serve
-    return parse(name, environ=environ) if _enabled(uid, environ) else legacy
+    if _enabled(uid, environ):
+        return parse(name, environ=environ)  # counted by config.refactor_modes
+    record_evaluation(name, legacy)
+    return legacy

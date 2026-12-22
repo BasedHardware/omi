@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -13,6 +14,10 @@ import 'package:omi/pages/paywall/superwall_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
 import 'package:omi/services/billing/superwall_session.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
+
+import '../support/recording_analytics.dart';
 
 // Superwall only changes what the reader sees. A purchase the SDK asks for (its purchase
 // controller) opens the shipped Stripe checkout with today's catalog price and today's 7-day
@@ -31,9 +36,7 @@ UserSubscriptionResponse _response({bool trialEligible = true}) => UserSubscript
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       showSubscriptionUi: true,
     );
 
@@ -47,10 +50,27 @@ class _Checkout {
   }
 }
 
+/// The catalog as the server lists it: the page builds its own offer from this when none is injected.
+const _catalog = {
+  'plans': [
+    {'id': 'price_year', 'plan_id': 'unlimited_v2', 'interval': 'year', 'unit_amount': 26991, 'currency': 'usd'},
+    {'id': 'price_month', 'plan_id': 'unlimited_v2', 'interval': 'month', 'unit_amount': 2999, 'currency': 'usd'},
+  ]
+};
+
+/// A provider whose catalog read never answers with plans.
+class _NoCatalog extends UsageProvider {
+  int loads = 0;
+
+  @override
+  Future<void> loadAvailablePlans() async => loads++;
+}
+
 class _Harness {
   late SuperwallPaywallCallbacks callbacks;
   Object? popped = 'not popped';
   int presented = 0;
+  int prepared = 0;
   int declineAsked = 0;
   bool declineBuys = false;
   RestoreOutcome restoreOutcome = RestoreOutcome.free;
@@ -65,9 +85,14 @@ Future<_Harness> _pump(
   bool present = true,
   bool ready = true,
   String? placement,
+  UsageProvider? usage,
+  bool injectOffer = true,
+  Future<bool> Function(BuildContext context, String source)? decline,
+  ValueListenable<bool>? hold,
 }) async {
   final harness = _Harness();
-  final usage = UsageProvider()..debugSetSubscription(_response(trialEligible: trialEligible));
+  usage ??= UsageProvider();
+  usage.debugSetSubscription(_response(trialEligible: trialEligible));
   await tester.pumpWidget(
     ChangeNotifierProvider.value(
       value: usage,
@@ -81,18 +106,22 @@ Future<_Harness> _pump(
                 builder: (_) => SuperwallPaywallPage(
                   source: 'onboarding',
                   placement: placement,
-                  offer: _offer,
+                  offer: injectOffer ? _offer : null,
+                  hold: hold,
                   checkout: checkout.call,
                   loadTimeout: loadTimeout,
                   onPresented: () => harness.presented++,
-                  prepare: (_) async => ready,
+                  prepare: (_) async {
+                    harness.prepared++;
+                    return ready;
+                  },
                   restore: () async {
                     harness.restores++;
                     return harness.restoreOutcome;
                   },
                   decline: (context, source) async {
                     harness.declineAsked++;
-                    return harness.declineBuys;
+                    return decline == null ? harness.declineBuys : await decline(context, source);
                   },
                   paywall: (callbacks) {
                     harness.callbacks = callbacks;
@@ -111,7 +140,7 @@ Future<_Harness> _pump(
   // Not pumpAndSettle: the loading spinner animates, and settling would run past the load timeout.
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
-  if (present && ready) {
+  if (present && ready && injectOffer) {
     harness.callbacks.onPresent(101, 202);
     await tester.pump();
   }
@@ -220,6 +249,20 @@ void main() {
     expect(find.text('superwall paywall'), findsOneWidget);
   });
 
+  testWidgets('leaving the yearly checkout a second time in the same visit does not ask for the decline paywall again',
+      (tester) async {
+    final checkout = _Checkout()..outcome = PaywallCheckoutOutcome.cancelled;
+    final harness = await _pump(tester, checkout);
+    await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+    expect(harness.declineAsked, 1);
+    expect(await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct)),
+        isA<sw.PurchaseResultCancelled>());
+    expect(checkout.calls, hasLength(2), reason: 'the reader can still start the yearly checkout again');
+    expect(harness.declineAsked, 1, reason: 'one decline offer per visit, like today\'s monthly offer');
+    expect(harness.popped, 'not popped');
+    expect(find.text('superwall paywall'), findsOneWidget);
+  });
+
   testWidgets('a plan bought on the decline paywall closes this paywall as bought', (tester) async {
     final checkout = _Checkout()..outcome = PaywallCheckoutOutcome.cancelled;
     final harness = await _pump(tester, checkout);
@@ -273,6 +316,68 @@ void main() {
     expect(harness.popped, isFalse);
   });
 
+  group('a hard paywall (onboarding)', () {
+    final releasedClose = find.byKey(const Key('superwall_paywall_released_close'));
+
+    test('is registered with omi_hard; any other paywall is registered without it', () {
+      Map<String, Object> params({required bool hard}) => SuperwallPaywallPage.placementParams(
+          source: 'onboarding', placement: SuperwallService.onboardingPlacement, hard: hard, offer: _offer);
+      expect(params(hard: true)['omi_hard'], isTrue);
+      expect(params(hard: false).containsKey('omi_hard'), isFalse);
+      expect(params(hard: true)['source'], 'onboarding');
+      expect(params(hard: true)['omi_yearly_price'], params(hard: false)['omi_yearly_price']);
+    });
+
+    testWidgets('system back does nothing while it holds, and the page adds no close of its own', (tester) async {
+      final hold = ValueNotifier<bool>(true);
+      final harness = await _pump(tester, _Checkout(), hold: hold);
+      expect(releasedClose, findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(harness.popped, 'not popped');
+      expect(find.text('superwall paywall'), findsOneWidget);
+    });
+
+    testWidgets('a purchase and a restore still close it as bought', (tester) async {
+      final harness = await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(true));
+      harness.callbacks.onFinished(SuperwallPaywallFinish.purchased);
+      await tester.pumpAndSettle();
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('released while open: the page draws a close control, which closes as not bought', (tester) async {
+      final hold = ValueNotifier<bool>(true);
+      final harness = await _pump(tester, _Checkout(), hold: hold);
+      hold.value = false;
+      await tester.pump();
+      expect(releasedClose, findsOneWidget);
+      // Held again before the reader used it: gone.
+      hold.value = true;
+      await tester.pump();
+      expect(releasedClose, findsNothing);
+      hold.value = false;
+      await tester.pump();
+      await tester.tap(releasedClose);
+      await tester.pumpAndSettle();
+      expect(harness.popped, isFalse);
+    });
+
+    testWidgets('opened soft, it is today\'s paywall: back closes it and the page adds no close', (tester) async {
+      final harness = await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(false));
+      expect(releasedClose, findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(harness.popped, isNot('not popped'));
+    });
+
+    testWidgets('while it is still loading there is nothing to hold the reader on', (tester) async {
+      final harness = await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(true), present: false);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(harness.popped, isNot('not popped'));
+    });
+  });
+
   for (final failure in ['skip', 'error']) {
     testWidgets('a paywall that reports $failure hands the reader back to today\'s paywall', (tester) async {
       final harness = await _pump(tester, _Checkout(), present: false);
@@ -311,6 +416,55 @@ void main() {
       expect(harness.popped, isTrue);
     });
 
+    testWidgets('reach the paywall again after a decline paywall opened over it has closed', (tester) async {
+      // The decline paywall is a second page of the same kind and takes the actions while it is
+      // open. Closing it used to leave nobody listening: the first paywall's buy buttons were dead.
+      final checkout = _Checkout()..outcome = PaywallCheckoutOutcome.cancelled;
+      final declineCheckout = _Checkout()..outcome = PaywallCheckoutOutcome.cancelled;
+      late SuperwallPaywallCallbacks declinePaywall;
+      await _pump(
+        tester,
+        checkout,
+        decline: (context, source) async {
+          final bought = await Navigator.of(context).push<Object?>(MaterialPageRoute(
+            builder: (_) => SuperwallPaywallPage(
+              source: source,
+              placement: SuperwallService.checkoutAbandonedPlacement,
+              offer: _offer,
+              checkout: declineCheckout.call,
+              prepare: (_) async => true,
+              paywall: (callbacks) {
+                declinePaywall = callbacks;
+                return const Text('decline paywall');
+              },
+            ),
+          ));
+          return bought == true;
+        },
+      );
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyYearly, platformUsesActions: true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('decline paywall'), findsOneWidget);
+      declinePaywall.onPresent(0, 0);
+      await tester.pump();
+
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyMonthly, platformUsesActions: true);
+      await tester.pump();
+      expect(declineCheckout.calls, ['unlimited_v2:price_month:month'], reason: 'the open decline paywall sells');
+      expect(checkout.calls, ['unlimited_v2:price_year:year']);
+
+      declineCheckout.calls.clear();
+      declinePaywall.onFinished(SuperwallPaywallFinish.declined);
+      await tester.pumpAndSettle();
+      expect(find.text('decline paywall'), findsNothing);
+
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyMonthly, platformUsesActions: true);
+      await tester.pump();
+      expect(checkout.calls, ['unlimited_v2:price_year:year', 'unlimited_v2:price_month:month']);
+      expect(declineCheckout.calls, isEmpty);
+    });
+
     testWidgets('are ignored on iOS, where the purchase controller is the only way to buy', (tester) async {
       final checkout = _Checkout();
       final harness = await _pump(tester, checkout);
@@ -341,7 +495,7 @@ void main() {
     final reported = <String>[];
     final shipped = SuperwallPurchases.report;
     addTearDown(() => SuperwallPurchases.report = shipped);
-    SuperwallPurchases.report = (id) async => reported.add(id);
+    SuperwallPurchases.report = (id, {sessionId}) async => reported.add(id);
     SuperwallPurchases.completed(null);
     SuperwallPurchases.completed('');
     SuperwallPurchases.completed('2000001234567890');
@@ -349,9 +503,126 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(reported, ['F0B37B0B-D322-4E1B-A586-31B820EFB144']);
 
-    SuperwallPurchases.report = (id) async => throw StateError('route not live yet');
+    SuperwallPurchases.report = (id, {sessionId}) async => throw StateError('route not live yet');
     SuperwallPurchases.completed('F0B37B0B-D322-4E1B-A586-31B820EFB144');
     await Future<void>.delayed(Duration.zero);
+  });
+
+  group('the Checkout session of a finished purchase goes with its transaction id', () {
+    const uuid = 'F0B37B0B-D322-4E1B-A586-31B820EFB144';
+    late List<(String, String?)> reported;
+    late Future<void> Function(String, {String? sessionId}) shipped;
+
+    setUp(() {
+      reported = [];
+      shipped = SuperwallPurchases.report;
+      SuperwallPurchases.report = (id, {sessionId}) async => reported.add((id, sessionId));
+    });
+    tearDown(() {
+      SuperwallPurchases.completed(null); // forget any session a test left behind
+      SuperwallPurchases.report = shipped;
+    });
+
+    /// A checkout that opened Stripe Checkout session [session] and ended as [checkout] says.
+    Future<void> buy(WidgetTester tester, _Checkout checkout, String? session) async {
+      final harness = _Harness();
+      await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: UsageProvider()..debugSetSubscription(_response()),
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: SuperwallPaywallPage(
+            source: 'onboarding',
+            offer: _offer,
+            prepare: (_) async => true,
+            checkout: (context, price, tierId) {
+              if (session != null) SuperwallPurchases.checkoutSession(session);
+              return checkout.call(context, price, tierId);
+            },
+            paywall: (callbacks) {
+              harness.callbacks = callbacks;
+              return const Text('superwall paywall');
+            },
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      harness.callbacks.onPresent(101, 202);
+      await tester.pump();
+      await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+    }
+
+    testWidgets('sent once, with the purchase that opened it', (tester) async {
+      await buy(tester, _Checkout(), 'cs_test_1');
+      SuperwallPurchases.completed(uuid);
+      await tester.pump();
+      expect(reported, [(uuid, 'cs_test_1')]);
+      SuperwallPurchases.completed(uuid);
+      await tester.pump();
+      expect(reported.last, (uuid, null), reason: 'a session is reported with one transaction only');
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('a checkout the reader left keeps no session for a later purchase', (tester) async {
+      await buy(tester, _Checkout()..outcome = PaywallCheckoutOutcome.cancelled, 'cs_test_abandoned');
+      SuperwallPurchases.completed(uuid);
+      await tester.pump();
+      expect(reported, [(uuid, null)]);
+    });
+
+    testWidgets('a purchase with no Checkout session (a reactivation) reports the id alone', (tester) async {
+      await buy(tester, _Checkout(), null);
+      SuperwallPurchases.completed(uuid);
+      await tester.pump();
+      expect(reported, [(uuid, null)]);
+      await tester.pump(const Duration(seconds: 5));
+    });
+  });
+
+  // The router builds the page with no offer: the page reads the catalog itself, then readies
+  // Superwall. These pin that path, which every test above skips by injecting the offer.
+  group('with no injected offer', () {
+    late RecordingAnalytics analytics;
+
+    setUp(() async {
+      PlatformManager.initializeForLocalHarness();
+      AnalyticsManager.resetForTesting();
+      analytics = RecordingAnalytics();
+      AnalyticsManager.configure(analytics.adapter);
+      await AnalyticsManager.init();
+    });
+    tearDown(AnalyticsManager.resetForTesting);
+
+    testWidgets('a provider that holds the catalog readies Superwall and the paywall renders', (tester) async {
+      final checkout = _Checkout();
+      final harness =
+          await _pump(tester, checkout, injectOffer: false, usage: UsageProvider()..debugSetAvailablePlans(_catalog));
+      expect(harness.prepared, 1);
+      expect(find.text('superwall paywall'), findsOneWidget);
+      expect(harness.popped, 'not popped');
+      harness.callbacks.onPresent(101, 202);
+      await tester.pump();
+      final result = await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+      expect(result, isA<sw.PurchaseResultPurchased>());
+      expect(checkout.calls, ['unlimited_v2:price_year:year'], reason: 'the catalog\'s own yearly price is sold');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a catalog that never loads hands the reader back as not ready, with Superwall never asked',
+        (tester) async {
+      final usage = _NoCatalog();
+      final harness = await _pump(tester, _Checkout(), injectOffer: false, usage: usage);
+      await tester.pumpAndSettle();
+      expect(usage.loads, 1, reason: 'the page asks for the catalog once before giving up');
+      expect(usage.availablePlans, isNull);
+      expect(harness.prepared, 0);
+      expect(find.text('superwall paywall'), findsNothing);
+      expect(harness.popped, SuperwallPaywallPage.notShown, reason: 'the opener then shows today\'s paywall');
+      await AnalyticsManager.flushPending(force: true);
+      analytics.expectSingle('Superwall Paywall Fallback', {'reason': 'not_ready'});
+    });
   });
 
   test('each opener source maps to its placement', () {

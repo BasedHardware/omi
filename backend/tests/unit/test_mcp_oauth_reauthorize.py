@@ -40,6 +40,7 @@ def _registered(uid='owner') -> dict[str, Any]:
     return {
         'id': 'app-1',
         'uid': uid,
+        'private': True,
         'status': 'pending_mcp_auth',
         'external_integration': {
             'mcp_server_url': 'https://mcp.example.test/mcp',

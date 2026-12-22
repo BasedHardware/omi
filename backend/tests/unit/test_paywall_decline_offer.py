@@ -137,10 +137,12 @@ def test_ineligible_readers_are_left_out_of_every_arm(kwargs, reason):
     assert _decide(**kwargs) == decline.Decision(reason=reason)
 
 
-def test_the_unconfigured_offer_leaves_everyone_out(monkeypatch):
-    """Arm C needs the coupon; without it no arm runs, so the three arms keep the same readers."""
-    monkeypatch.delenv(new_owner_offer.COUPON_ENV)
-    assert _decide() == decline.Decision(reason='offer_unconfigured')
+@pytest.mark.parametrize('setting', [new_owner_offer.COUPON_ENV, new_owner_offer.PRICE_ID_ENV])
+@pytest.mark.parametrize('arm', decline.ARMS)
+def test_only_first_year_requires_the_coupon_and_price(monkeypatch, arm, setting):
+    monkeypatch.delenv(setting)
+    expected = decline.Decision(reason='offer_unconfigured') if arm == decline.FIRST_YEAR else decline.Decision(arm=arm)
+    assert _decide(uid_in(arm)) == expected
 
 
 @pytest.mark.parametrize('other', [None, omi_flags.Resolved(False)])
@@ -235,15 +237,17 @@ def test_an_arm_c_reader_keeps_their_own_window():
 class Store:
     def __init__(self):
         self.records = {}
+        self.creates = 0
 
     def read(self, uid):
         return self.records.get(uid)
 
     def create(self, uid, record):
+        self.creates += 1
         return self.records.setdefault(uid, record)
 
 
-def _ask(uid, store, *, reader=NEW_OWNER, rules=None, play_client=False):
+def _ask(uid, store, *, reader=NEW_OWNER, rules=None, play_client=False, legacy=False, shown=False):
     rules = {decline.DECLINE_FLAG_KEY: ON} if rules is None else rules
     with (
         patch.object(offer_router.omi_flags, 'resolve', side_effect=lambda key, _uid: rules.get(key)),
@@ -253,9 +257,10 @@ def _ask(uid, store, *, reader=NEW_OWNER, rules=None, play_client=False):
         patch.object(new_owner_offer, 'create_record', side_effect=store.create),
         patch.object(new_owner_offer, 'checkout_currency', return_value='usd'),
     ):
-        return offer_router.paywall_decline_offer_endpoint(
-            uid=uid, x_app_platform='ios', x_app_build='1000', x_storefront_region=None
-        )
+        args = dict(uid=uid, x_app_platform='ios', x_app_build='1000', x_storefront_region=None)
+        if legacy:
+            return offer_router.paywall_decline_offer_endpoint(**args)
+        return offer_router.paywall_decline_offer_v2_endpoint(shown=shown, **args)
 
 
 def _checkout(uid, store, *, promotion_code=None, trial_days=None, reader=NEW_OWNER, customer=None):
@@ -294,22 +299,37 @@ def test_control_gets_no_offer_payload():
     assert (response.arm, response.trial_days, response.new_owner_offer) == (decline.CONTROL, None, None)
 
 
-def test_arm_c_opens_their_own_window_and_checkout_applies_the_coupon():
+def test_arm_c_assignment_leaves_no_window_until_the_sheet_is_shown():
     uid, store = uid_in(decline.FIRST_YEAR), Store()
-    response = _ask(uid, store)
-    assert response.arm == decline.FIRST_YEAR
-    assert response.new_owner_offer.state == new_owner_offer.STATE_OPEN
-    assert (response.new_owner_offer.offer_amount, response.new_owner_offer.regular_amount) == (19900, 26991)
+    preview = _ask(uid, store)
+    assert preview.arm == decline.FIRST_YEAR
+    assert preview.new_owner_offer.state == new_owner_offer.STATE_AVAILABLE
+    assert preview.new_owner_offer.expires_at is not None
+    assert (preview.new_owner_offer.offer_amount, preview.new_owner_offer.regular_amount) == (19900, 26991)
+    assert store.records == {}
+
+    confirmed = _ask(uid, store, shown=True)
+    assert confirmed.new_owner_offer.state == new_owner_offer.STATE_OPEN
     assert store.records[uid]['source'] == decline.WINDOW_SOURCE
     assert _checkout(uid, store, promotion_code=new_owner_offer.CHECKOUT_TOKEN)['coupon_id'] == COUPON
 
 
-def test_arm_c_gets_one_window_only():
+def test_legacy_arm_c_assignment_uses_monthly_without_opening_a_window():
     uid, store = uid_in(decline.FIRST_YEAR), Store()
-    first = _ask(uid, store).new_owner_offer.expires_at
+    response = _ask(uid, store, legacy=True)
+    assert (response.arm, response.new_owner_offer) == (None, None)
+    assert store.records == {}
+
+
+def test_arm_c_confirmation_is_idempotent_and_does_not_reopen_expired_windows():
+    uid, store = uid_in(decline.FIRST_YEAR), Store()
+    first = _ask(uid, store, shown=True).new_owner_offer.expires_at
+    assert _ask(uid, store, shown=True).new_owner_offer.expires_at == first
     assert _ask(uid, store).new_owner_offer.expires_at == first
+    assert store.creates == 1
     store.records[uid]['expires_at'] = datetime.now(timezone.utc) - timedelta(seconds=1)
-    assert _ask(uid, store).new_owner_offer.state == new_owner_offer.STATE_EXPIRED
+    assert _ask(uid, store, shown=True).new_owner_offer.state == new_owner_offer.STATE_EXPIRED
+    assert store.creates == 1
     with pytest.raises(HTTPException) as refused:
         _checkout(uid, store, promotion_code=new_owner_offer.CHECKOUT_TOKEN)
     assert refused.value.detail == 'This offer has ended.'
@@ -318,7 +338,7 @@ def test_arm_c_gets_one_window_only():
 def test_a_reader_outside_arm_c_cannot_get_the_coupon():
     for uid in (uid_in(decline.CONTROL), uid_in(decline.LONG_TRIAL), 'not-enrolled'):
         store = Store()
-        _ask(uid, store, rules={} if uid == 'not-enrolled' else None)
+        _ask(uid, store, shown=True, rules={} if uid == 'not-enrolled' else None)
         assert store.records == {}
         with pytest.raises(HTTPException) as refused:
             _checkout(uid, store, promotion_code=new_owner_offer.CHECKOUT_TOKEN)
@@ -342,7 +362,7 @@ def test_the_old_start_route_still_opens_nothing_while_the_switch_is_off():
 
 def test_arm_c_coupon_is_never_combined_with_a_trial():
     uid, store = uid_in(decline.FIRST_YEAR), Store()
-    _ask(uid, store)
+    _ask(uid, store, shown=True)
     with pytest.raises(HTTPException) as refused:
         _checkout(uid, store, promotion_code=new_owner_offer.CHECKOUT_TOKEN, trial_days=30)
     assert refused.value.status_code == 400

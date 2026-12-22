@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -23,9 +22,10 @@ const (
 	prefix        = "omi_dev_"
 )
 
-// TouchKey updates metadata within the owner’s deletion fence. An absent document returns
-// docstore.ErrMissing. The scopes argument preserves null versus an empty array.
-type TouchKey func(ctx context.Context, owner, id string, at time.Time, scopes []string) error
+// TouchKey sets last_used_at within the owner’s deletion fence and writes nothing else. An
+// absent document returns docstore.ErrMissing. A blocked owner is not written and not
+// refused here: apix's deletion gate answers Python's 403.
+type TouchKey func(ctx context.Context, owner, id string, at time.Time) error
 
 // Authenticator verifies Developer API bearer credentials before apix's deletion gate.
 type Authenticator struct {
@@ -57,7 +57,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, _ apix.AuthClass, in a
 	if refusal != nil {
 		return apix.Principal{}, refusal
 	}
-	key, refusal := a.lookup(ctx, hash)
+	key, refusal := a.lookup(ctx, hash, true)
 	if refusal != nil {
 		return apix.Principal{}, refusal
 	}
@@ -92,12 +92,22 @@ func lowerHex(value string, size int) bool {
 	}) < 0
 }
 
-func (a *Authenticator) lookup(ctx context.Context, hash string) (credential, *apix.Error) {
-	entry := a.cache.marker(ctx, hash)
-	if entry == revoked {
+// lookup follows Python's _get_api_key_auth_result (dev_api_key.py:221-336). useCache is its
+// cache_available: an unreadable revocation marker reloads the lookup once without the
+// positive cache. After that reload an unknown key gets 401 and a key whose revocation status
+// is still indeterminate gets 503; this differs from Python on two replay vectors by design
+// (SCA-9223). A readable marker refuses at each checkpoint: entry, after a cache hit, after
+// the Firestore read, in the atomic fill, and after the stamp.
+func (a *Authenticator) lookup(ctx context.Context, hash string, useCache bool) (credential, *apix.Error) {
+	switch a.cache.marker(ctx, hash) {
+	case revoked:
 		return credential{}, unknownKey()
+	case unknown:
+		if useCache {
+			return a.lookup(ctx, hash, false)
+		}
+	case active:
 	}
-	useCache := entry == active
 	if useCache {
 		key, state, hit := a.cache.read(ctx, hash)
 		if state == revoked {
@@ -105,56 +115,75 @@ func (a *Authenticator) lookup(ctx context.Context, hash string) (credential, *a
 		}
 		useCache = state == active
 		if hit {
-			return a.finishLookup(ctx, hash, key)
+			switch a.cache.marker(ctx, hash) {
+			case revoked:
+				return credential{}, unknownKey()
+			case active:
+				return key, nil
+			case unknown:
+				// An unreadable marker after a hit: read Firestore without the cache.
+				useCache = false
+			}
 		}
 	}
 	return a.lookupDocument(ctx, hash, useCache)
 }
 
+// checkpoint reads the revocation marker after the Firestore read and after the stamp, and
+// reports whether the lookup ends there: 401 for a revoked key; for an unreadable marker,
+// Python's one reload without the cache, or 503 once the cache is already off.
+func (a *Authenticator) checkpoint(ctx context.Context, hash string, useCache bool) (credential, *apix.Error, bool) {
+	switch a.cache.marker(ctx, hash) {
+	case revoked:
+		return credential{}, unknownKey(), true
+	case unknown:
+		if useCache {
+			key, refusal := a.lookup(ctx, hash, false)
+			return key, refusal, true
+		}
+		return credential{}, unavailable(), true
+	case active:
+	}
+	return credential{}, nil, false
+}
+
 func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCache bool) (credential, *apix.Error) {
 	rows, err := a.scan(ctx, hash)
 	if err != nil {
-		return credential{}, unavailable()
+		return credential{}, internalError()
 	}
 	if len(rows) == 0 {
 		return credential{}, unknownKey()
 	}
-	checkpoint := a.cache.marker(ctx, hash)
-	if checkpoint == revoked {
-		return credential{}, unknownKey()
+	if answer, refusal, done := a.checkpoint(ctx, hash, useCache); done {
+		return answer, refusal
 	}
 	row := rows[0]
 	key, _ := decodeCredential(row.Fields, rowID(row.Path))
 	if !validIdentity(key) {
 		return credential{}, unknownKey()
 	}
-	switch err := a.touch(ctx, key.UserID, key.KeyID, a.now.Now(), key.Scopes); {
-	case errors.Is(err, docstore.ErrMissing), errors.Is(err, docstore.ErrOwnerDeleting):
+	if useCache {
+		// The Lua fill never writes over a marker, and as in Python its outcome, a Redis
+		// error included, does not decide the answer: cache_dev_api_key fails open
+		// (redis_db.py:145-160, :918) and the marker read after the stamp decides.
+		a.cache.fill(ctx, hash, key)
+	}
+	// Python fills, then stamps (dev_api_key.py:302-324).
+	switch err := a.touch(ctx, key.UserID, key.KeyID, a.now.Now()); {
+	case errors.Is(err, docstore.ErrMissing):
 		return credential{}, unknownKey()
+	case errors.Is(err, docstore.ErrPath):
+		// The uid is not a document id, so no deletion fence can guard a write. Python's
+		// fence raises reading it and answers 503 (endpoints.py:103-118); apix's gate does
+		// the same, so the key is admitted unstamped.
 	case err != nil:
-		return credential{}, unavailable()
+		return credential{}, internalError()
 	}
-	// Never publish a positive entry for a credential that disappeared during lookup.
-	if useCache && checkpoint == active && a.cache.fill(ctx, hash, key) == revoked {
-		// An empty marker is unreadable. Never admit a key refused at the atomic fence.
-		if a.cache.marker(ctx, hash) == unknown {
-			return credential{}, unavailable()
-		}
-		return credential{}, unknownKey()
+	if answer, refusal, done := a.checkpoint(ctx, hash, useCache); done {
+		return answer, refusal
 	}
-	return a.finishLookup(ctx, hash, key)
-}
-
-func (a *Authenticator) finishLookup(ctx context.Context, hash string, key credential) (credential, *apix.Error) {
-	switch a.cache.marker(ctx, hash) {
-	case active:
-		return key, nil
-	case revoked:
-		return credential{}, unknownKey()
-	case unknown:
-		return credential{}, unavailable()
-	}
-	return credential{}, unavailable()
+	return key, nil
 }
 
 func decodeCredential(fields map[string]any, id string) (credential, bool) {
@@ -163,9 +192,10 @@ func decodeCredential(fields map[string]any, id string) (credential, bool) {
 	return credential{UserID: uid, KeyID: id, AppID: appID, Scopes: scopes, Version: cacheVersion}, reusable
 }
 
-func decodeCache(raw string) (credential, bool) {
-	var data map[string]any
-	if json.Unmarshal([]byte(raw), &data) != nil || data["auth_context_version"] != float64(cacheVersion) || data["app_id"] != appID {
+// decodeCache validates a cached JSON object as _valid_cached_auth_context does. An invalid
+// one is a miss, refilled from Firestore.
+func decodeCache(data map[string]any) (credential, bool) {
+	if data["auth_context_version"] != float64(cacheVersion) || data["app_id"] != appID {
 		return credential{}, false
 	}
 	id := textField(data, "key_id")
@@ -173,10 +203,11 @@ func decodeCache(raw string) (credential, bool) {
 	return key, validIdentity(key) && validScopes
 }
 
+// validIdentity is api_key_auth_user_id plus a non-empty key id (api_key_metadata.py:209-216,
+// dev_api_key.py:284-287). A uid that is not a document id passes, as in Python, and meets
+// the deletion gate's 503.
 func validIdentity(key credential) bool {
-	_, err := docstore.Doc("users", key.UserID)
-	_, keyErr := docstore.Doc(devCollection, key.KeyID)
-	return err == nil && keyErr == nil && strings.TrimSpace(key.UserID) == key.UserID && !containsSecret(key.UserID)
+	return key.UserID != "" && key.KeyID != "" && strings.TrimSpace(key.UserID) == key.UserID && !containsSecret(key.UserID)
 }
 
 func containsSecret(value string) bool {
@@ -201,6 +232,17 @@ func unknownKey() *apix.Error {
 	return unauthenticated("Unknown or revoked Developer API key. Check the full secret or create a new key.")
 }
 
+// unavailable refuses a key whose revocation marker cannot be read.
 func unavailable() *apix.Error {
 	return &apix.Error{Status: 503, Reason: apix.ReasonAuthUnavailable, Detail: "Authentication temporarily unavailable"}
+}
+
+// internalError is FastAPI's answer to an exception nothing handles, which is what Python's
+// key check raises on a Firestore failure in the lookup or the stamp:
+// 500, text/plain "Internal Server Error" (Starlette's ServerErrorMiddleware).
+func internalError() *apix.Error {
+	return &apix.Error{
+		Status: 500, Reason: apix.ReasonAuthUnavailable, Raw: []byte("Internal Server Error"),
+		Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"},
+	}
 }

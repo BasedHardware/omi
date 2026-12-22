@@ -55,6 +55,62 @@ describe("accessFor", () => {
     expect(ROLES.admin.scopes).not.toContain("team:manage");
     expect(ROLES.deputy.scopes).toContain("team:manage");
   });
+
+  it("grants user conversation content only to owner, deputy, admin and legacy", () => {
+    expect(accessFor({ owner: true }).scopes).toContain("users:content:read");
+    expect(LEGACY_SCOPES).toContain("users:content:read");
+    for (const role of ["deputy", "admin"] as const) {
+      expect(ROLES[role].scopes).toContain("users:content:read");
+    }
+    for (const role of ["support", "finance", "viewer"] as const) {
+      expect(ROLES[role].scopes).not.toContain("users:content:read");
+    }
+    expect(ROLES.support.scopes).toEqual([
+      "analytics:read",
+      "users:read",
+      "users:write",
+      "apps:read",
+      "content:read",
+    ]);
+  });
+});
+
+describe("users:content:read is a sub-scope of users:read", () => {
+  it.each(["deputy", "admin"] as const)(
+    "an existing %s denial of users:read also denies conversation content",
+    (role) => {
+      const { scopes } = accessFor({
+        accessRole: role,
+        scopeOverrides: { deny: ["users:read"] },
+      });
+      expect(scopes).not.toContain("users:read");
+      expect(scopes).not.toContain("users:content:read");
+    }
+  );
+
+  it("denying users:content:read alone keeps users:read", () => {
+    const { scopes } = accessFor({
+      accessRole: "deputy",
+      scopeOverrides: { deny: ["users:content:read"] },
+    });
+    expect(scopes).toContain("users:read");
+    expect(scopes).not.toContain("users:content:read");
+  });
+
+  it("a grant cannot hand out conversation content without users:read", () => {
+    expect(
+      accessFor({
+        accessRole: "viewer",
+        scopeOverrides: { grant: ["users:content:read"] },
+      }).scopes
+    ).not.toContain("users:content:read");
+    expect(
+      accessFor({
+        accessRole: "support",
+        scopeOverrides: { grant: ["users:content:read"] },
+      }).scopes
+    ).toContain("users:content:read");
+  });
 });
 
 describe("pageScope", () => {

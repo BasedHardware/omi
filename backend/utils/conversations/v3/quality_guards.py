@@ -127,7 +127,7 @@ def trim_echoes(
     return kept, changed
 
 
-def _owner_compared(resolution: Any) -> bool:
+def compared_owner(resolution: Any) -> bool:
     if resolution is None:
         return False
     status = segment_field(resolution, 'status')
@@ -141,7 +141,7 @@ def project_segments(segments: Sequence[Any], *, language: Any = None, resolutio
     """The card projection's guards in order: ``pre_filter.collapse_segments`` (repeat loops and script
     islands), then the echo trim."""
     collapsed, removed = pre_filter.collapse_segments(
-        segments, language=language, owner_compared=_owner_compared(resolution)
+        segments, language=language, owner_compared=compared_owner(resolution)
     )
     trimmed, changed = trim_echoes(collapsed)
     return trimmed, removed + changed

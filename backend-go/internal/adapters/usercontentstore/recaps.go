@@ -236,10 +236,8 @@ func recapFields(row record, public bool) (record, bool) {
 		if public && (name == "created_at" || strings.HasPrefix(name, "window_")) {
 			value = nil
 		}
-		if value != nil {
-			if _, ok := value.(string); !ok && !isTimestamp(name, value) {
-				return nil, false
-			}
+		if !validRecapValue(name, value) {
+			return nil, false
 		}
 		result[name] = value
 	}
@@ -390,7 +388,74 @@ func recapMatches(row record, terms []string, fold cases.Caser) bool {
 	return len(terms) > 0
 }
 
-func isTimestamp(name string, value any) bool {
-	_, ok := value.(time.Time)
-	return ok && (name == "created_at" || name == "window_start" || name == "window_end")
+func validRecapValue(name string, value any) bool {
+	if value == nil {
+		return true
+	}
+	_, isText := value.(string)
+	if name != "created_at" && !strings.HasPrefix(name, "window_") {
+		return isText
+	}
+	_, ok := RecapTime(value)
+	return ok
+}
+
+// RecapTime accepts both Firestore timestamps and the ISO strings written by
+// the recap window producer. Legacy dates without an offset are UTC.
+func RecapTime(value any) (time.Time, bool) {
+	if stamp, ok := value.(time.Time); ok {
+		return stamp, true
+	}
+	text, ok := value.(string)
+	if !ok {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.DateOnly, "2006-01-02T15:04:05", time.DateTime} {
+		if stamp, err := time.Parse(layout, text); err == nil {
+			return stamp, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// MCPRecap projects a read-masked recap. Memory fields require both the
+// credential's scope and its current persisted grant, including on legacy rows.
+func MCPRecap(raw map[string]any, memories bool) (map[string]any, bool) {
+	row, ok := recapProjection(raw, false)
+	if !ok {
+		return nil, false
+	}
+	for k := range strings.FieldsSeq("hidden suppressed is_locked deleted pre_pairing_quarantined home_hidden_reason") {
+		delete(row, k)
+	}
+	stats, valid := row["stats"].(record)
+	if !valid || stats == nil {
+		stats = record{}
+		row["stats"] = stats
+	}
+	if !memories {
+		for _, key := range []string{"memories_learned", "memories_learned_count", "memories_learned_coverage"} {
+			delete(row, key)
+		}
+		delete(stats, "memories_learned_count")
+		delete(stats, "memories_created")
+	} else {
+		learned, valid := row["memories_learned"].([]record)
+		if !valid {
+			return nil, false
+		}
+		row["memories_learned_count"] = len(learned)
+		if row["memories_learned_coverage"] == nil {
+			row["memories_learned_coverage"] = "not_recorded_by_legacy_producer; creations_not_reconstructed"
+			if _, found := raw["memories_learned"]; found {
+				row["memories_learned_coverage"] = "legacy_review_selection; coverage_unknown; not all stored memories"
+			}
+		}
+		stats["memories_learned_count"] = len(learned)
+		stats["stored_memories_created"] = stats["memories_created"]
+		stats["fetchable_memories_created"] = nil
+		stats["fetchable_memory_count_status"] = "not_measured; storage total is not a visible-memory count"
+		stats["memory_count_basis"] = "storage_created_in_window; may include memories ineligible for review"
+	}
+	return row, true
 }

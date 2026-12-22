@@ -16,6 +16,7 @@ from fastapi import HTTPException
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 import routers.payment as payment  # noqa: E402
+from models.users import PlanType  # noqa: E402
 import routers.paywall_tests as paywall_tests_router  # noqa: E402
 from routers.payment import CreateCheckoutRequest  # noqa: E402
 from utils import new_owner_offer, omi_flags  # noqa: E402
@@ -403,3 +404,301 @@ def test_a_trial_request_never_reactivates_a_cancel_scheduled_subscription(price
         result = payment.create_checkout_session_endpoint(CreateCheckoutRequest(price_id=YEARLY), uid='uid_1')
         assert result['status'] == 'reactivated'
         reactivate.assert_called_once()
+
+
+# --- hard or soft, start or end ---------------------------------------------------------------------
+
+FOUR_ARMS = '{"arms": {"soft_start": 25, "hard_start": 25, "soft_end": 25, "hard_end": 25}}'
+
+
+def _hard_rules(payload=FOUR_ARMS, *also):
+    def resolve(key, uid):
+        if key == tests.HARD_POSITION_FLAG_KEY:
+            return omi_flags.Resolved(enabled=True, payload=payload)
+        return omi_flags.Resolved(enabled=True) if key in also else None
+
+    return resolve
+
+
+def _uid_in_paywall_arm(name, payload=FOUR_ARMS):
+    arms = tests.paywall_arms(payload)
+    for i in range(1000):
+        if tests.paywall_arm_for(arms, f'uid_{i}').name == name:
+            return f'uid_{i}'
+    raise AssertionError(name)
+
+
+def test_payload_names_the_four_built_in_arms_by_weight():
+    arms = tests.paywall_arms(FOUR_ARMS)
+    assert [(a.name, a.position, a.dismissible, a.weight) for a in arms] == [
+        ('soft_start', 'start', True, 25.0),
+        ('hard_start', 'start', False, 25.0),
+        ('soft_end', 'end', True, 25.0),
+        ('hard_end', 'end', False, 25.0),
+    ]
+
+
+def test_payload_can_define_a_new_arm_without_code():
+    payload = '{"arms": {"soft_start": 1, "late_lock": {"weight": 3, "position": "end", "dismissible": false}}}'
+    arms = tests.paywall_arms(payload)
+    assert arms[1] == tests.PaywallArm('late_lock', 3.0, 'end', False)
+    # A built-in arm's behaviour can be restated but an unknown arm must say both.
+    assert tests.paywall_arms('{"arms": {"late_lock": {"weight": 3, "position": "end"}}}') == ()
+    assert tests.paywall_arms('{"arms": {"late_lock": 3}}') == ()
+
+
+@pytest.mark.parametrize(
+    'payload',
+    [
+        None,
+        '',
+        'not json',
+        '[]',
+        '{}',
+        '{"arms": {}}',
+        '{"arms": []}',
+        '{"arms": {"soft_start": 0, "hard_start": 0}}',
+        '{"arms": {"soft_start": -1, "hard_start": 2}}',
+        '{"arms": {"soft_start": "25"}}',
+        '{"arms": {"soft_start": true}}',
+        '{"arms": {"soft_start": 50, "hard_strat": 50}}',
+        '{"arms": {"soft_start": 1, "x": {"weight": 1, "position": "middle", "dismissible": true}}}',
+        '{"arms": {"soft_start": 1, "x": {"weight": 1, "position": "end", "dismissible": "no"}}}',
+    ],
+)
+def test_a_wrong_payload_enrolls_nobody(payload):
+    assert tests.paywall_arms(payload) == ()
+    arms, store, calls = _assign(resolve=_hard_rules(payload))
+    assert arms == tests.Arms()
+    assert store.writes == [] and calls == []
+
+
+def test_no_rule_or_an_inactive_rule_enrolls_nobody_in_the_hard_position_test():
+    stored = _Store({'hard_position': {'arm': 'hard_end'}})
+    arms, store, _ = _assign(resolve=_rules(inactive=(tests.HARD_POSITION_FLAG_KEY,)), store=stored)
+    assert arms == tests.Arms() and store.writes == []
+    arms, store, _ = _assign(resolve=_rules(), store=_Store({'hard_position': {'arm': 'hard_end'}}))
+    assert arms == tests.Arms() and store.writes == []
+
+
+def test_an_eligible_reader_is_assigned_once_and_told_position_and_dismissible():
+    uid = _uid_in_paywall_arm('hard_end')
+    arms, store, calls = _assign(uid, resolve=_hard_rules())
+    assert arms.hard_position == tests.PaywallArm('hard_end', 25.0, 'end', False)
+    assert store.writes == [('hard_position', {'arm': 'hard_end', 'assigned_at': NOW})]
+    assert calls == ['reader']
+    # The stored arm is returned later with no eligibility read, even to a reader who has paid since.
+    paid = new_owner_offer.Reader(plan_is_free=False, stripe_customer=True, play_history=False, trial_eligible=False)
+    arms, store, calls = _assign(uid, resolve=_hard_rules(), store=store, reader=paid, create=False)
+    assert arms.hard_position.name == 'hard_end'
+    assert len(store.writes) == 1 and calls == []
+
+
+def test_weights_decide_the_shares_and_zero_weight_gets_no_new_reader():
+    arms = tests.paywall_arms('{"arms": {"soft_start": 70, "hard_start": 0, "soft_end": 10, "hard_end": 20}}')
+    names = [tests.paywall_arm_for(arms, f'uid_{i}').name for i in range(8000)]
+    assert names.count('hard_start') == 0
+    assert abs(names.count('soft_start') / len(names) - 0.70) < 0.03
+    assert abs(names.count('soft_end') / len(names) - 0.10) < 0.03
+    assert abs(names.count('hard_end') / len(names) - 0.20) < 0.03
+    even = tests.paywall_arms(FOUR_ARMS)
+    names = [tests.paywall_arm_for(even, f'uid_{i}').name for i in range(8000)]
+    for name in tests.BUILT_IN_PAYWALL_ARMS:
+        assert abs(names.count(name) / len(names) - 0.25) < 0.03
+    assert tests.HARD_POSITION_ARM_SALT not in (tests.HARD_POSITION_FLAG_KEY, tests.PLACEMENT_ARM_SALT)
+
+
+def test_a_stored_arm_survives_weight_zero_and_ends_when_the_payload_drops_it():
+    uid = _uid_in_paywall_arm('hard_start')
+    stored = _Store({'hard_position': {'arm': 'hard_start'}})
+    frozen = '{"arms": {"soft_start": 50, "hard_start": 0, "soft_end": 50}}'
+    arms, store, _ = _assign(uid, resolve=_hard_rules(frozen), store=stored)
+    assert arms.hard_position.name == 'hard_start' and not arms.hard_position.dismissible
+    # The arm is removed: its readers are on the shipped flow and are never moved to another arm.
+    dropped = '{"arms": {"soft_start": 50, "soft_end": 50}}'
+    arms, store, calls = _assign(uid, resolve=_hard_rules(dropped), store=stored)
+    assert arms == tests.Arms()
+    assert store.writes == [] and calls == []
+
+
+@pytest.mark.parametrize(
+    'reader',
+    [
+        new_owner_offer.Reader(plan_is_free=False, stripe_customer=False, play_history=False, trial_eligible=True),
+        new_owner_offer.Reader(plan_is_free=True, stripe_customer=True, play_history=False, trial_eligible=True),
+        new_owner_offer.Reader(plan_is_free=True, stripe_customer=False, play_history=True, trial_eligible=True),
+        new_owner_offer.Reader(plan_is_free=True, stripe_customer=False, play_history=False, trial_eligible=False),
+    ],
+)
+def test_hard_position_keeps_the_first_assignment_eligibility(reader):
+    arms, store, _ = _assign(resolve=_hard_rules(), reader=reader)
+    assert arms == tests.Arms() and store.writes == []
+
+
+def test_hard_position_leaves_out_play_builds_and_reads_never_enroll():
+    arms, store, _ = _assign(resolve=_hard_rules(), play_client=True)
+    assert arms == tests.Arms() and store.writes == []
+    arms, store, calls = _assign(resolve=_hard_rules(), create=False)
+    assert arms == tests.Arms() and store.writes == [] and calls == []
+
+
+@pytest.mark.parametrize('platform', ['ios', 'android', None])
+def test_hard_position_includes_readers_superwall_reserves(ios_superwall, platform):
+    uid = _uid_in_paywall_arm('hard_start')
+    resolve = _hard_rules(FOUR_ARMS, tests.TRIAL_TERMS_KEY)
+    arms, store, _ = _assign(uid, resolve=resolve, platform=platform)
+    assert arms.hard_position.name == 'hard_start'
+    # Test 1 still leaves the reserved platform alone.
+    assert (arms.trial_terms is None) == (platform != 'android')
+
+
+def test_hard_position_takes_placement_from_test_3_new_and_stored():
+    uid = _uid_in_paywall_arm('soft_end')
+    resolve = _hard_rules(FOUR_ARMS, tests.PLACEMENT_KEY, tests.TRIAL_TERMS_KEY)
+    arms, store, _ = _assign(uid, resolve=resolve)
+    assert arms.hard_position.name == 'soft_end'
+    assert arms.placement is None
+    assert arms.trial_terms == tests.arm_for(tests.TRIAL_TERMS, uid)
+    assert [field for field, _ in store.writes] == ['hard_position', 'trial_terms']
+    # An account Test 3 stored earlier: the new test still decides, and the old arm is left as it was.
+    stored = _Store({'placement': {'arm': tests.BOTH}})
+    arms, store, _ = _assign(uid, resolve=resolve, store=stored)
+    assert arms.hard_position.name == 'soft_end' and arms.placement is None
+    assert store.record['placement'] == {'arm': tests.BOTH}
+
+
+def test_test_3_keeps_its_readers_where_the_hard_position_test_has_none():
+    resolve = _hard_rules(FOUR_ARMS, tests.PLACEMENT_KEY)
+    paid = new_owner_offer.Reader(plan_is_free=True, stripe_customer=True, play_history=False, trial_eligible=False)
+    stored = _Store({'placement': {'arm': tests.AFTER_CONNECT}})
+    arms, _, _ = _assign(resolve=resolve, store=stored, reader=paid)
+    assert arms == tests.Arms(placement=tests.AFTER_CONNECT)
+
+
+def _endpoint(
+    rule_doc,
+    *,
+    platform,
+    stored=None,
+    assign=True,
+    monkeypatch,
+    hidden_versions=(),
+    version='1.0.700',
+    paywall_plan=True,
+    subscription=None,
+):
+    rule = omi_flags.FlagRule.from_doc(tests.HARD_POSITION_FLAG_KEY, rule_doc)
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={rule.key: rule}))
+    writes = []
+    with (
+        patch.object(
+            paywall_tests_router,
+            'should_hide_subscription_ui',
+            side_effect=lambda uid, platform, version: version in hidden_versions,
+        ),
+        patch.object(paywall_tests_router.play_billing_config, 'client_uses_play', return_value=False),
+        patch.object(paywall_tests_router.new_owner_offer, 'reader_for', return_value=FREE),
+        patch.object(paywall_tests_router.users_db, 'get_onboarding_paywall_test_arms', return_value=stored or {}),
+        patch.object(
+            paywall_tests_router.users_db,
+            'set_paywall_test_arm',
+            side_effect=lambda uid, test, record: writes.append((test, record['arm'])),
+        ),
+        patch.object(
+            paywall_tests_router.users_db,
+            'get_user_valid_subscription',
+            side_effect=subscription if callable(subscription) else lambda uid: subscription,
+        ),
+    ):
+        response = paywall_tests_router.onboarding_paywall_tests_endpoint(
+            assign=assign,
+            paywall_plan=paywall_plan,
+            uid='uid_3',
+            x_app_platform=platform,
+            x_app_build='1000',
+            x_app_version=version,
+        )
+    return response, writes
+
+
+def test_endpoint_never_assigns_a_build_that_cannot_place_the_paywall(monkeypatch):
+    """Store builds from before the test ask the same endpoint: they get no arm and none is stored."""
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': FOUR_ARMS}
+    response, writes = _endpoint(doc, platform='ios', paywall_plan=False, monkeypatch=monkeypatch)
+    assert response.model_dump(exclude_none=True) == {} and writes == []
+    response, writes = _endpoint(doc, platform='ios', paywall_plan=True, monkeypatch=monkeypatch)
+    assert response.hard_position in tests.BUILT_IN_PAYWALL_ARMS and len(writes) == 1
+
+
+def test_endpoint_never_holds_a_reader_who_has_a_plan(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': '{"arms": {"hard_end": 1}}'}
+    stored = {'hard_position': {'arm': 'hard_end'}}
+
+    def failing(uid):
+        raise RuntimeError('firestore down')
+
+    for subscription, dismissible in (
+        (None, False),
+        (SimpleNamespace(plan=PlanType.basic), False),
+        (SimpleNamespace(plan=PlanType.unlimited), True),
+        (failing, True),
+    ):
+        response, _ = _endpoint(
+            doc, platform='ios', stored=stored, assign=False, subscription=subscription, monkeypatch=monkeypatch
+        )
+        assert (response.hard_position, response.paywall_position) == ('hard_end', 'end')
+        assert response.paywall_dismissible is dismissible
+
+
+def test_endpoint_answers_arm_position_and_dismissible(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': '{"arms": {"hard_end": 1}}'}
+    response, writes = _endpoint(doc, platform='ios', monkeypatch=monkeypatch)
+    assert (response.hard_position, response.paywall_position, response.paywall_dismissible) == (
+        'hard_end',
+        'end',
+        False,
+    )
+    assert response.placement is None
+    assert writes == [('hard_position', 'hard_end')]
+    assert response.model_dump(exclude_none=True) == {
+        'hard_position': 'hard_end',
+        'paywall_position': 'end',
+        'paywall_dismissible': False,
+    }
+
+
+def test_endpoint_rule_switched_off_frees_a_stored_hard_reader(monkeypatch):
+    stored = {'hard_position': {'arm': 'hard_end'}}
+    for doc in (
+        {'active': False, 'rollout_percentage': 100, 'payload': FOUR_ARMS},
+        {'active': True, 'rollout_percentage': 0, 'payload': FOUR_ARMS},
+    ):
+        response, writes = _endpoint(doc, platform='ios', stored=stored, assign=False, monkeypatch=monkeypatch)
+        assert response.model_dump(exclude_none=True) == {} and writes == []
+
+
+def test_endpoint_honours_the_rule_platform_limit_and_its_allow_list(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'platforms': ['android'], 'payload': FOUR_ARMS}
+    response, writes = _endpoint(doc, platform='ios', monkeypatch=monkeypatch)
+    assert response.hard_position is None and writes == []
+    response, writes = _endpoint(doc, platform='android', monkeypatch=monkeypatch)
+    assert response.hard_position in tests.BUILT_IN_PAYWALL_ARMS and len(writes) == 1
+    # 0% with an allow list: only the listed account, which is how the rule is checked before launch.
+    doc = {'active': True, 'rollout_percentage': 0, 'allow_uids': ['uid_3'], 'payload': FOUR_ARMS}
+    response, writes = _endpoint(doc, platform='ios', monkeypatch=monkeypatch)
+    assert response.hard_position in tests.BUILT_IN_PAYWALL_ARMS and len(writes) == 1
+
+
+def test_endpoint_keeps_app_review_builds_out_and_never_holds_them(monkeypatch):
+    doc = {'active': True, 'rollout_percentage': 100, 'payload': '{"arms": {"hard_start": 1}}'}
+    hidden = ('1.0.700',)
+    response, writes = _endpoint(doc, platform='ios', monkeypatch=monkeypatch, hidden_versions=hidden)
+    assert response.model_dump(exclude_none=True) == {} and writes == []
+    # A reader enrolled on an earlier build is not held on a build whose paywalls are hidden.
+    stored = {'hard_position': {'arm': 'hard_start'}}
+    response, writes = _endpoint(
+        doc, platform='ios', stored=stored, assign=False, monkeypatch=monkeypatch, hidden_versions=hidden
+    )
+    assert response.model_dump(exclude_none=True) == {} and writes == []
+    response, writes = _endpoint(doc, platform='ios', stored=stored, assign=False, monkeypatch=monkeypatch)
+    assert response.hard_position == 'hard_start' and response.paywall_dismissible is False

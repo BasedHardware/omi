@@ -25,34 +25,59 @@ compare-and-set on the owner's memory state and repeat their model calls
 import logging
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from time import monotonic
 from uuid import uuid4
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from config import historical_tier
 from database import conversations_v3_processing as writers
 from database.conversation_effect_fence import ConversationEffectFenced, ConversationEffectSource
 from database.conversation_revisions import firestore_revision_datetime
 from models.conversation import Conversation
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import funded_processing
 from utils.conversations.process_conversation import extract_memories
 from utils.conversations.v3 import handoff, metrics, pass_budget, triggers
 from utils.executors import db_executor, postprocess_executor, run_blocking
+from utils.llm.background_flex import MAX_WORKER_SECONDS, MEMORY_FEATURES, background_flex
 
 logger = logging.getLogger(__name__)
 
 RETRY = timedelta(minutes=5)
+# Gateway lane omi:auto:memory-l1 needs a 24s Standard reserve plus a 12s Flex attempt, and transport.
+_FLEX_PASS_SECONDS = 42
+# Leave the pass this long after the Flex budget ends.
+_PASS_RESERVE_SECONDS = 3
+
+
+def flex_scope(closed_at):
+    """Memory extraction may try Flex first only while the pass can still wait out the Flex budget plus the
+    Standard reserve: the budget is capped at what is left of the pass, so it never outlives the pass.
+    With less than ``_FLEX_PASS_SECONDS`` left it stays on Standard, as before."""
+    cap = {}
+    deadline = pass_budget.deadline()
+    if deadline is not None:
+        remaining = deadline - monotonic()
+        if remaining < _FLEX_PASS_SECONDS:
+            closed_at = None
+        cap['max_seconds'] = min(remaining - _PASS_RESERVE_SECONDS, MAX_WORKER_SECONDS)
+    return background_flex(closed_at, features=MEMORY_FEATURES, after_deadline=True, **cap)
 
 
 def _extract(uid, cid, row):
+    if is_pre_pairing_quarantined(row) or historical_tier.is_historical(row):
+        return
     writers.require_memory_source_active(uid, cid)
     conversation = Conversation(**row)
     effect_source = ConversationEffectSource(
         cid, conversation.sync_content_revision, conversation.finalization_owner_epoch
     )
     # The same usage scope the summary pass runs its derived effects under.
-    with funded_processing.processing_usage_scope(uid):
-        extract_memories(uid, conversation, effect_source=effect_source)
+    with funded_processing.processing_usage_scope(uid), flex_scope(conversation.finished_at):
+        # A provider failure must leave the marker owed, not finish it as extracted.
+        extract_memories(uid, conversation, effect_source=effect_source, raise_when_extractor_unavailable=True)
 
 
 async def extract(uid, cid):

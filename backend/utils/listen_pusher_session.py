@@ -142,6 +142,7 @@ class ListenPusherSessionConfig:
     audio_timeline_v2: bool = False
     audio_timeline_spans: bool = False
     pushd_url: str | None = None
+    mirror_url: str | None = None
 
 
 @dataclass
@@ -195,6 +196,7 @@ class ListenPusherSession:
         self.config = config
         self.deps = deps
         self.pusher_ws: Optional[WebSocketClientProtocol] = None
+        self._ever_connected = False
         self.pusher_connect_lock = asyncio.Lock()
         self.transcript_flush_lock = asyncio.Lock()
         self.audio_flush_lock = asyncio.Lock()
@@ -322,6 +324,8 @@ class ListenPusherSession:
         conversation_id: str,
         finalization_job_id: Optional[str] = None,
         dispatch_generation: Optional[int] = None,
+        *,
+        background_rollover: bool = False,
     ):
         """Request pusher to process a conversation through its durable lease."""
         terminal = self.terminal_conversation_requests.get(conversation_id)
@@ -359,6 +363,9 @@ class ListenPusherSession:
                 payload['finalization_job_id'] = pending['finalization_job_id']
                 payload['dispatch_generation'] = pending.get('dispatch_generation') or 1
                 payload['finalization_result_protocol'] = FINALIZATION_RESULT_PROTOCOL
+                # Reconnect and retry frames default to realtime.
+                if background_rollover and not payload['byok_keys']:
+                    payload['background_rollover'] = True
             data.extend(bytes(json.dumps(payload), "utf-8"))
             await self.pusher_ws.send(cast(bytes, data))
             logger.info(f"Sent process_conversation request to pusher: {conversation_id} {self.uid} {self.session_id}")
@@ -1338,6 +1345,8 @@ class ListenPusherSession:
             }
             if self.config.pushd_url is not None:
                 connect_kwargs['pushd_url'] = self.config.pushd_url
+            elif self.config.mirror_url:
+                connect_kwargs.update(mirror_url=self.config.mirror_url, reconnect=self._ever_connected)
             wants_timeline = self.config.audio_timeline_v2 or self.config.audio_timeline_spans
             self.record_close_supported = False
             self.record_close_abort_supported = False
@@ -1406,6 +1415,7 @@ class ListenPusherSession:
                     logger.info(
                         f"Pusher did not acknowledge audio timeline v2; replaced socket with v1 audio {self.uid} {self.session_id}"
                     )
+            self._ever_connected = True
             self.pusher_connected = True
             self.reconnect_state = PusherReconnectState.CONNECTED
             self.reconnect_attempts = 0

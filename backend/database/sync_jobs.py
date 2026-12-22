@@ -453,6 +453,7 @@ _TERMINAL_RESULT_FIELDS = frozenset(
         'repeat_failure_key',
         'repeat_failure_fingerprint',
         'frame_outcomes_v1',
+        'speech_detected_no_text',
     )
 )
 

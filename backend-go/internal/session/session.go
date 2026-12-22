@@ -108,6 +108,7 @@ type Session struct {
 	DirtySince          time.Time
 	LastResultAt        time.Time
 	Revision            int64
+	RetentionGeneration int64 // Locked native Record permission for summary dispatch.
 	Flushed             int64
 	DeletedAt           time.Time
 	SummaryAt           time.Time
@@ -143,15 +144,19 @@ type Conversation struct {
 
 // Result carries settled recognition output and usage evidence.
 type Result struct {
-	Payload       json.RawMessage
-	SpeechSeconds float64
-	Paid          bool
-	Failed        bool
+	SpeechDetectedNoText bool
+	Payload              json.RawMessage
+	SpeechSeconds        float64
+	Paid                 bool
+	Failed               bool
 }
 
 var (
 	// ErrInvalid indicates invalid session input.
 	ErrInvalid = errors.New("session: invalid input")
+	// ErrExpired reports an admission refused because it could not commit by
+	// UploadDetails.AcceptBy. Nothing was written.
+	ErrExpired = errors.New("session: admission deadline passed")
 	// ErrAbsent indicates that the requested session or chunk is missing.
 	ErrAbsent = errors.New("session: row absent")
 	// ErrLease indicates a missing or superseded compute reservation.
@@ -166,6 +171,10 @@ const CaptureGap = 2 * time.Minute
 // Metadata carries edge facts needed by compute and conversation publication.
 // The owner comes exclusively from the tenant scope.
 type Metadata struct {
+	JournalGeneration *int64       `json:"journal_generation,omitempty"`
+	HoldContent       string       `json:"hold_content,omitempty"`
+	HoldPeriod        string       `json:"hold_period,omitempty"`
+	HoldRelease       string       `json:"hold_release,omitempty"`
 	EngineEpoch       int64        `json:"engine_epoch"`
 	PrivacyGeneration int64        `json:"privacy_generation"`
 	Language          string       `json:"language"`

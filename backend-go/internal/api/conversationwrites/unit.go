@@ -130,7 +130,7 @@ func (p Ports) route(kind Kind, limit int64) apix.Route {
 		Policy: apix.Policy{Effect: apix.EffectMutation,
 			Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 			Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-			MaxBodyBytes: limit, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations},
+			MaxBodyBytes: limit, JSONBody: limit != apix.BodyNone, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations},
 		Handle: apix.Typed(func(in apix.Input) (Edit, *apix.Error) { return decode(in, kind) }, p.apply,
 			func(body map[string]any) apix.Output { return apix.Output{Body: body} }),
 	}

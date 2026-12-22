@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Store) Read(ctx context.Context, call apix.Call, req goals.Read) (any, error) {
-	now := s.clock.Now().UTC()
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	var read func(docstore.TenantReadTx) (any, error)
 	switch req.Operation {
 	case goals.Scores:
@@ -92,7 +92,14 @@ func list(tx docstore.TenantReadTx, req goals.Read, now time.Time) (any, error) 
 }
 
 func compareCreated(a, b goals.Document) int {
-	return stamp(a["created_at"], time.Time{}).Compare(stamp(b["created_at"], time.Time{}))
+	// Python's _coerce_created_at treats even parseable strings as dateless.
+	created := func(g goals.Document) time.Time {
+		if t, ok := g["created_at"].(time.Time); ok {
+			return t
+		}
+		return time.Time{}
+	}
+	return created(a).Compare(created(b))
 }
 
 func focusPriority(g goals.Document) int {
@@ -237,4 +244,35 @@ func taskDefaults(v goals.Document) {
 			v[key] = fallback
 		}
 	}
+}
+
+// MCPGoals reads the whole visible goal set or refuses the page. There is no
+// client cursor on this tool. Ordering in memory keeps dateless legacy goals.
+func MCPGoals(tx docstore.TenantReadTx, inactive bool) ([]goals.Document, error) {
+	scan := goalScan(inactive)
+	scan.Limit = 501
+	flags := []string{"deleted", "hidden", "suppressed", "pre_pairing_quarantined", "home_hidden_reason", "is_locked"}
+	scan.Fields = append(scan.Fields, flags...)
+	docs, err := tx.ScanChildren(nil, scan)
+	if err != nil {
+		return nil, err
+	}
+	if len(docs) == scan.Limit {
+		return nil, goals.Refuse(503, goals.Unavailable, "Goal list exceeds the read budget")
+	}
+	out := []goals.Document{}
+	for _, d := range docs {
+		if d.Fields["is_locked"] == true || d.Fields["deleted"] == true || d.Fields["hidden"] == true || d.Fields["suppressed"] == true || d.Fields["pre_pairing_quarantined"] == true || d.Fields["home_hidden_reason"] == "pre_account_untrusted_capture" {
+			continue
+		}
+		g := normalized(rowID(d), d.Fields)
+		for _, field := range flags {
+			delete(g, field)
+		}
+		if inactive || g["is_active"] == true {
+			out = append(out, g)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b goals.Document) int { return compareCreated(b, a) })
+	return out, nil
 }

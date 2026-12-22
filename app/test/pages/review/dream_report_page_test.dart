@@ -120,6 +120,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('explains what Dream does and what a pass is, before and after the first pass', (tester) async {
+    for (final runs in [
+      <Map<String, dynamic>>[],
+      [_runJson('r1')]
+    ]) {
+      await tester.pumpWidget(_app(DreamReportPage(
+        key: ValueKey(runs.length),
+        loadReport: () async => ApiSuccess(_report(runs: runs)),
+      )));
+      await tester.pumpAndSettle();
+      final explainer = find.byKey(const Key('dream_report_explainer'));
+      expect(explainer, findsOneWidget);
+      expect(find.descendant(of: explainer, matching: find.textContaining('in the background')), findsOneWidget);
+      expect(find.descendant(of: explainer, matching: find.textContaining('Each run is a pass')), findsOneWidget);
+      // It sits above Run Now, so it reads first.
+      expect(tester.getTopLeft(explainer).dy, lessThan(tester.getTopLeft(find.byKey(const Key('dream_run_now'))).dy));
+      if (runs.isEmpty) {
+        expect(find.text('No passes yet'), findsOneWidget);
+        expect(find.textContaining('or whenever you tap Run Now'), findsOneWidget);
+        expect(find.textContaining('about once an hour'), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   group('wire parsing', () {
     test('keeps well-formed runs and drops a run without an id or timestamp', () {
       final report = _report(runs: [

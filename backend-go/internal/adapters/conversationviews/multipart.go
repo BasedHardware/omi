@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"io"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -22,44 +24,53 @@ const (
 
 // readMultipart opens the standard multipart form under the same snapshot as its
 // parent. Each referenced blob must match its immutable content address.
-func readMultipart(tx docstore.TenantReadTx, id string, manifest map[string]any) ([]any, error) {
+func readMultipart(tx docstore.TenantReadTx, owner, id string, manifest map[string]any, codec crypt.Codec) (readmodel.Transcript, error) {
 	partIDs, ok := manifest["parts"].([]any)
 	if manifest["format"] != multipartFormat || manifest["conversation_id"] != id ||
-		manifest["body_codec"] != nil || !ok || len(partIDs) == 0 || len(partIDs) > maxParts {
-		return nil, crypt.ErrUnreadable
+		!ok || len(partIDs) == 0 || len(partIDs) > maxParts {
+		return readmodel.Transcript{}, crypt.ErrUnreadable
+	}
+	var aad []byte
+	if kind := manifest["body_codec"]; kind != nil {
+		if kind != "owner_encrypted_binary_v2" {
+			return readmodel.Transcript{}, crypt.ErrUnreadable
+		}
+		aad = storedcodec.MultipartAAD(owner, id)
 	}
 	limits, err := partLimits(manifest["decoded_sizes"], len(partIDs)+1)
 	if err != nil {
-		return nil, err
+		return readmodel.Transcript{}, err
 	}
 	parts := make([]any, 0)
+	ends := make([]int, 0, len(partIDs)+1)
 	seen := make(map[string]bool, len(partIDs))
 	total := 0
 	for i, raw := range partIDs {
 		key, isString := raw.(string)
 		if !isString || len(key) != 2*sha256.Size || seen[key] {
-			return nil, crypt.ErrUnreadable
+			return readmodel.Transcript{}, crypt.ErrUnreadable
 		}
 		if _, err := hex.DecodeString(key); err != nil {
-			return nil, crypt.ErrUnreadable
+			return readmodel.Transcript{}, crypt.ErrUnreadable
 		}
 		seen[key] = true
 		blob, err := checkedPart(tx, id, key)
 		if err != nil {
-			return nil, err
+			return readmodel.Transcript{}, err
 		}
-		if err := appendPart(&parts, &total, blob, limits[i]); err != nil {
-			return nil, err
+		if err := appendPart(&parts, &total, blob, limits[i], codec, owner, aad); err != nil {
+			return readmodel.Transcript{}, err
 		}
+		ends = append(ends, len(parts))
 	}
 	tail, ok := manifest["tail"].([]byte)
-	if !ok {
-		return nil, crypt.ErrUnreadable
+	if !ok || len(tail) > maxEncodedPart {
+		return readmodel.Transcript{}, crypt.ErrUnreadable
 	}
-	if err := appendPart(&parts, &total, tail, limits[len(partIDs)]); err != nil {
-		return nil, err
+	if err := appendPart(&parts, &total, tail, limits[len(partIDs)], codec, owner, aad); err != nil {
+		return readmodel.Transcript{}, err
 	}
-	return parts, nil
+	return readmodel.Transcript{Outcome: "ok", Form: "multipart", Segments: parts, PartEnds: append(ends, len(parts))}, nil
 }
 
 func partLimits(raw any, count int) ([]int, error) {
@@ -84,8 +95,18 @@ func partLimits(raw any, count int) ([]int, error) {
 	return limits, nil
 }
 
-func appendPart(parts *[]any, total *int, blob []byte, limit int) error {
-	if len(blob) == 0 || len(blob) > maxEncodedPart {
+func appendPart(parts *[]any, total *int, blob []byte, limit int, codec crypt.Codec, owner string, aad []byte) error {
+	atomic := len(blob) > maxEncodedPart
+	if aad != nil {
+		if len(blob) > 896<<10 {
+			return crypt.ErrUnreadable
+		}
+		var err error
+		blob, err = codec.OpenBinaryAAD(owner, blob, aad)
+		if err != nil {
+			return err
+		}
+	} else if len(blob) == 0 || len(blob) > maxEncodedPart {
 		return crypt.ErrUnreadable
 	}
 	input := bytes.NewReader(blob)
@@ -98,13 +119,30 @@ func appendPart(parts *[]any, total *int, blob []byte, limit int) error {
 	if closeErr := reader.Close(); err != nil || closeErr != nil || len(data) > limit || input.Len() != 0 {
 		return crypt.ErrUnreadable
 	}
-	var decoded []any
-	if err := json.Unmarshal(data, &decoded); err != nil || decoded == nil {
+	decoded, err := partTurns(data, aad != nil)
+	if err != nil || (atomic && len(decoded) != 1) {
 		return crypt.ErrUnreadable
 	}
 	*parts = append(*parts, decoded...)
 	*total += len(data)
 	return nil
+}
+
+func partTurns(data []byte, encrypted bool) ([]any, error) {
+	if !encrypted {
+		var decoded []any
+		if err := json.Unmarshal(data, &decoded); err != nil || decoded == nil {
+			return nil, crypt.ErrUnreadable
+		}
+		return decoded, nil
+	}
+	// Keep integer speaker IDs as integers for manual assignment keys.
+	raw, err := storedcodec.PartJSON(data)
+	decoded, ok := raw.([]any)
+	if err != nil || !ok {
+		return nil, crypt.ErrUnreadable
+	}
+	return decoded, normalizeEncryptedTurns(decoded)
 }
 
 func checkedPart(tx docstore.TenantReadTx, id, key string) ([]byte, error) {
@@ -121,4 +159,17 @@ func checkedPart(tx docstore.TenantReadTx, id, key string) ([]byte, error) {
 		return nil, crypt.ErrUnreadable
 	}
 	return row.Blob, nil
+}
+
+func normalizeEncryptedTurns(decoded []any) error {
+	for _, item := range decoded {
+		turn, ok := item.(map[string]any)
+		if !ok {
+			return crypt.ErrUnreadable
+		}
+		if _, present := turn["is_user"]; !present {
+			turn["is_user"] = false
+		}
+	}
+	return nil
 }

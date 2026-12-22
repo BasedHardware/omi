@@ -51,3 +51,33 @@ func TestJournalReplayAndConcurrentSequence(t *testing.T) {
 		t.Fatalf("stale generation: %v", conflict)
 	}
 }
+
+func TestJournalWorkflowControl(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	s := New(b.Store, clock.System{}, nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	state := b.Raw.Doc("users/owner/task_intelligence_control/state")
+	if _, err := b.Raw.Doc("users/owner/workstreams/stream").Set(t.Context(), map[string]any{"account_generation": 0}); err != nil {
+		t.Fatal(err)
+	}
+	in := workstreams.EventAppend{WorkstreamID: "stream", Key: "event", Proposal: workstreams.EventProposal{Kind: "user_note", Summary: "Test", Sensitivity: "normal"}}
+	for _, row := range []map[string]any{
+		{"workflow_mode": "invalid"}, {"workflow_mode": []string{"read"}}, {"account_generation": -1},
+		{"account_generation": "0"}, {"unknown": true},
+	} {
+		if _, err := state.Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+		var malformed *WorkflowControlError
+		if _, err := s.AppendEvent(t.Context(), call, in); !errors.As(err, &malformed) || !errors.Is(err, workstreams.ErrWorkflowConflict) {
+			t.Fatalf("%v: %v", row, err)
+		}
+	}
+	if _, err := state.Set(t.Context(), map[string]any{"workflow_mode": "read"}); err != nil {
+		t.Fatal(err)
+	}
+	if event, err := s.AppendEvent(t.Context(), call, in); err != nil || event.Sequence != 1 {
+		t.Fatalf("read mode: %v, %v", event, err)
+	}
+}

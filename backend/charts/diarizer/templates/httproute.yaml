@@ -10,6 +10,33 @@ spec:
     - name: {{ required "gateway.name is required when gateway.enabled=true" .Values.gateway.name | quote }}
       sectionName: {{ .Values.gateway.listenerName | quote }}
   rules:
+    {{- $l4 := .Values.liveEmbeddingL4 | default dict }}
+    {{- $percent := int ($l4.percent | default 0) }}
+    {{- if or (lt $percent 0) (gt $percent 100) }}
+    {{- fail "liveEmbeddingL4.percent must be in [0, 100]" }}
+    {{- end }}
+    {{- if gt $percent 0 }}
+    # SCA-5987: the more specific prefix wins; only /v2/embedding is weighted.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ printf "%s/v2/embedding" .Values.gateway.pathPrefix | quote }}
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /v2/embedding
+      backendRefs:
+        {{- if lt $percent 100 }}
+        - name: {{ printf "%s-gw" (include "diarizer.fullname" . | trunc 60 | trimSuffix "-") }}
+          port: {{ .Values.service.port }}
+          weight: {{ sub 100 $percent }}
+        {{- end }}
+        - name: {{ required "liveEmbeddingL4.serviceName is required when percent > 0" $l4.serviceName | quote }}
+          port: {{ int $l4.servicePort }}
+          weight: {{ $percent }}
+    {{- end }}
     - matches:
         - path:
             type: PathPrefix

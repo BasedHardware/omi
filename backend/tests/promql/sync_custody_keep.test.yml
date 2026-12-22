@@ -1,0 +1,55 @@
+# Evaluate only after checking the serving configuration and target coverage in the change note.
+evaluation_interval: 2m
+tests:
+  - interval: 2m
+    input_series:
+      - series: 'omi_sync_bridge_kept_source_total{cluster="__run__",namespace="backend-sync",admission="percent",reason="v3_custody"}'
+        values: '10+0x28 509 510'
+      - series: 'omi_sync_bridge_kept_source_total{cluster="__run__",namespace="backend",admission="fixed_tag",reason="v3_custody"}'
+        values: '0+10x30'
+      - series: 'omi_sync_bridge_kept_source_total{cluster="__run__",namespace="backend-integration",admission="percent",reason="v3_custody"}'
+        values: '600+0x28 0 1'
+      - series: 'omi_sync_custody_cohort_signals_total{cluster="__run__",namespace="backend-sync",cohort="percent",signal="manual_end_home_visible"}'
+        values: '0+1x30'
+      - series: 'omi_sync_custody_cohort_signals_total{cluster="__run__",namespace="backend-sync",cohort="percent",signal="manual_end_home_hidden"}'
+        values: '0+0x30'
+      - series: 'omi_sync_custody_telemetry_errors_total{cluster="__run__",namespace="backend-sync"}'
+        values: '0+0x30'
+    promql_expr_test:
+      # No edge extrapolation. Discard reset series before summing individual target deltas.
+      - expr: &keeps |
+          sum(
+            (max_over_time(omi_sync_bridge_kept_source_total{cluster="__run__",namespace=~"backend|backend-sync|backend-sync-backfill|backend-integration",admission="percent",reason="v3_custody"}[60m])
+            - min_over_time(omi_sync_bridge_kept_source_total{cluster="__run__",namespace=~"backend|backend-sync|backend-sync-backfill|backend-integration",admission="percent",reason="v3_custody"}[60m]))
+            unless (resets(omi_sync_bridge_kept_source_total{cluster="__run__",namespace=~"backend|backend-sync|backend-sync-backfill|backend-integration",admission="percent",reason="v3_custody"}[60m]) > 0)
+          )
+        eval_time: 58m
+        exp_samples: [{labels: '{}', value: 499}]
+      - expr: *keeps
+        eval_time: 60m
+        exp_samples: [{labels: '{}', value: 500}]
+      # A zero share requires actual settlements and no observed telemetry loss.
+      - expr: &hidden |
+          (sum(increase(omi_sync_custody_cohort_signals_total{cluster="__run__",namespace=~"backend|backend-sync|backend-sync-backfill|backend-integration",cohort="percent",signal="manual_end_home_hidden"}[60m]))
+          / (sum(increase(omi_sync_custody_cohort_signals_total{cluster="__run__",namespace=~"backend|backend-sync|backend-sync-backfill|backend-integration",cohort="percent",signal=~"manual_end_home_(visible|hidden)"}[60m])) > 0))
+          and (max(max_over_time(omi_sync_custody_telemetry_errors_total{cluster="__run__",namespace=~"backend|backend-sync|backend-sync-backfill|backend-integration"}[60m])) == 0)
+        eval_time: 60m
+        exp_samples: [{labels: '{}', value: 0}]
+  - interval: 2m
+    input_series:
+      - series: 'omi_sync_custody_cohort_signals_total{cluster="__run__",namespace="backend-sync",cohort="percent",signal="manual_end_home_visible"}'
+        values: '0+0x30 1'
+      - series: 'omi_sync_custody_cohort_signals_total{cluster="__run__",namespace="backend-sync",cohort="percent",signal="manual_end_home_hidden"}'
+        values: '0+0x31'
+      - series: 'omi_sync_custody_telemetry_errors_total{cluster="__run__",namespace="backend-sync"}'
+        values: '0+0x30 1'
+    promql_expr_test:
+      - expr: *keeps
+        eval_time: 60m
+        exp_samples: []
+      - expr: *hidden
+        eval_time: 60m
+        exp_samples: []
+      - expr: *hidden
+        eval_time: 62m
+        exp_samples: []

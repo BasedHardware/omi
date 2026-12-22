@@ -3,8 +3,13 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/experiments/superwall_gate.dart';
+import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 
 // The one switch for Superwall fails closed, never makes an account it leaves out wait, and lets a
 // rule turned off reach a running app within the freshness window plus one capped read.
@@ -193,4 +198,117 @@ void main() {
     });
     expect(recorded, ['superwall-paywalls=superwall']);
   });
+
+  test('mayRouteToSuperwall fails closed until refresh confirms the rule is off for that account', () async {
+    final identity = ValueNotifier<String?>('uid-a');
+    var revisions = 0;
+    void onRev() => revisions++;
+    SuperwallGate.stateRevision.addListener(onRev);
+    addTearDown(() => SuperwallGate.stateRevision.removeListener(onRev));
+
+    expect(SuperwallGate.mayRouteToSuperwall('', readCached: (_) => true, identity: identity), isFalse);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a', readCached: (_) => false, identity: identity), isTrue,
+        reason: 'launch refresh has not confirmed the rule is off yet');
+    expect(SuperwallGate.mayRouteToSuperwall('uid-b', readCached: (_) => false, identity: identity), isTrue,
+        reason: 'unsettled identity fails closed');
+
+    // Enrolled refresh keeps mayRouteToSuperwall true.
+    expect(await SuperwallGate.refresh('uid-a', readFresh: (_) async => true, identity: identity), isTrue);
+    expect(revisions, 1);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a', readCached: (_) => true, identity: identity), isTrue);
+
+    // Confirmed-off refresh lets non-Superwall callers know Superwall will not take over.
+    expect(await SuperwallGate.refresh('uid-a', readFresh: (_) async => false, identity: identity), isFalse);
+    expect(revisions, 2);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a', readCached: (_) => false, identity: identity), isFalse);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a', readCached: (_) => true, identity: identity), isTrue,
+        reason: 'a cached flag flip to true immediately re-engages Superwall');
+
+    // A failed refresh clears the confirmed-off stamp and fails closed again.
+    expect(await SuperwallGate.refresh('uid-a', readFresh: (_) async => throw StateError('net'), identity: identity),
+        isFalse);
+    expect(revisions, 3);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a', readCached: (_) => false, identity: identity), isTrue);
+  });
+
+  test('failed AnalyticsManager reload with stale cached true fails closed on refresh and mayRouteToSuperwall',
+      () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    AnalyticsManager.resetForTesting();
+    addTearDown(AnalyticsManager.resetForTesting);
+    SharedPreferences.setMockInitialValues({});
+    PackageInfo.setMockInitialValues(
+        appName: 'Omi Test', packageName: 'com.omi.test', version: '1', buildNumber: '1', buildSignature: '');
+    await SharedPreferencesUtil.init();
+    final adapter = _StaleFlagAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    AnalyticsManager().bindIdentity('uid-a');
+    await pumpEventQueue();
+
+    // Cached value is true (e.g. before a rollback), but reloadFeatureFlags fails: must NOT enroll
+    // from stale cache (fail-closed rollback), and mayRouteToSuperwall must stay true.
+    adapter.cached = true;
+    adapter.reloadSucceeds = false;
+    expect(await SuperwallGate.refresh('uid-a'), isFalse);
+    expect(await SuperwallGate.enrolled('uid-a'), isFalse);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a'), isTrue);
+
+    // Once reload succeeds and the flag is absent/false (rolled back or platform-excluded),
+    // refresh stays false and mayRouteToSuperwall clears to false.
+    adapter.cached = false;
+    adapter.reloadSucceeds = true;
+    expect(await SuperwallGate.refresh('uid-a'), isFalse);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a'), isFalse);
+
+    // A subsequent failed reload while cached is false clears confirmed-off and fails closed again.
+    adapter.reloadSucceeds = false;
+    expect(await SuperwallGate.refresh('uid-a'), isFalse);
+    expect(SuperwallGate.mayRouteToSuperwall('uid-a'), isTrue);
+  });
+}
+
+class _StaleFlagAdapter
+    implements
+        AnalyticsAdapter,
+        AnalyticsIdentityAdapter,
+        AnalyticsFeatureFlagAdapter,
+        AnalyticsBooleanFlagAdapter,
+        AnalyticsResolvedFlagAdapter {
+  bool _initialized = false;
+  bool cached = false;
+  bool reloadSucceeds = false;
+
+  @override
+  bool get isInitialized => _initialized;
+
+  @override
+  Future<void> init() async => _initialized = true;
+
+  @override
+  Future<String> settleIdentity(String? identity, {required bool reset}) async => identity ?? 'anon';
+
+  @override
+  bool isBooleanFeatureEnabledCached(String key) => cached;
+
+  @override
+  Future<bool> isBooleanFeatureEnabled(String key) async => cached;
+
+  @override
+  Future<bool> isFeatureEnabled(String key) async => cached;
+
+  @override
+  Future<bool?> resolvedFeatureEnabled(String key) async => cached ? true : null;
+
+  @override
+  Future<bool> reloadFeatureFlags() async => reloadSucceeds;
+
+  @override
+  Future<Object?> getFeatureFlagPayload(String key) async => null;
+
+  @override
+  Future<String?> getFeatureFlagVariant(String key) async => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }

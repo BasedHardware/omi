@@ -41,6 +41,7 @@ import logging
 import time
 from typing import Any, Callable, cast
 
+from config import batch_pipeline_ambient as ambient
 from config.batch_pipeline import (
     FRESH_CAPTURE_LAG_SECONDS,
     Priority,
@@ -135,6 +136,7 @@ def movable(job: dict, now: float, cutoff: float) -> bool:
         and job.get('state') == 'ready'
         and job.get('priority') != Priority.BACKLOG
         and not job.get('idle_backlog')
+        and not ambient.late(job)
         and isinstance(job.get(OVERFLOW_LANGUAGE_FIELD), str)
         and bool(job[OVERFLOW_LANGUAGE_FIELD])
         and (job.get('compute_decision') or {}).get('outcome') == 'unattempted'

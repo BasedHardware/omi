@@ -41,9 +41,10 @@ served yet; Review surfacing and the mobile UI arrive in PR 3.
   (re-armed by due_soon), snoozes, and the slot ranking (value ≥ 3, due_soon
   first, work first, at most 3).
 - `daily.py` — the daily pass: one structured result per user per local day
-  (feature key `open_loop_daily`, gpt-6-luna, usage-tracked), with one
-  provider-timeout retry on Claude Haiku 5.5 via `open_loop_daily_fallback`
-  under the same claim and within the 30-second model budget. The pass fails open
+  (feature key `open_loop_daily`, gpt-6-luna, usage-tracked), one attempt
+  capped at 40 seconds, shortened to what the 45-second dispatcher budget
+  still leaves after the pass's reads and rendering, and skipped when the
+  budget is spent. The pass fails open
   and runs **off the recap critical path**: the recap worker finishes summary, push,
   backfill and webhook first and only returns a pass request, which the
   coordinator dispatches onto the dedicated `open_loops_executor` under

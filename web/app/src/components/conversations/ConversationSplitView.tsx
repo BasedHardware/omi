@@ -66,7 +66,7 @@ import {
 const DEFAULT_PANEL_WIDTH = 480;
 
 type Selection =
-  | { kind: 'conversation'; id: string }
+  | { kind: 'conversation'; id: string; userOpen?: boolean }
   | { kind: 'recap'; id: string }
   | null;
 
@@ -212,7 +212,9 @@ export function ConversationSplitView() {
     error: detailError,
     refresh: retryDetail,
     update: updateSelectedConversation,
-  } = useConversation(selectedConversationId);
+  } = useConversation(selectedConversationId, {
+    userOpen: selection?.kind === 'conversation' && selection.userOpen,
+  });
 
   // Update chat context when the selected tile changes. Recaps and
   // conversations both feed "ask about this", so both write the same context.
@@ -426,7 +428,7 @@ export function ConversationSplitView() {
   }
 
   const handleConversationClick = useCallback((conversation: Conversation) => {
-    setSelection({ kind: 'conversation', id: conversation.id });
+    setSelection({ kind: 'conversation', id: conversation.id, userOpen: true });
     setSelectedRecap(null);
     preventAutoSelect.current = false; // Re-enable auto-select for future visits
   }, []);
@@ -956,7 +958,7 @@ export function ConversationSplitView() {
               {...attention}
               onRetry={attention.retry}
               onOpen={(id) => {
-                setSelection({ kind: 'conversation', id });
+                setSelection({ kind: 'conversation', id, userOpen: true });
                 setSelectedRecap(null);
                 preventAutoSelect.current = false;
               }}

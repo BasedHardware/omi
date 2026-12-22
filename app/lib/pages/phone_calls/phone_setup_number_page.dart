@@ -71,31 +71,40 @@ class _PhoneSetupNumberPageState extends State<PhoneSetupNumberPage> {
       _errorMessage = null;
     });
 
-    var provider = context.read<PhoneCallProvider>();
-    var success = await provider.startVerification(_fullNumber);
+    try {
+      var provider = context.read<PhoneCallProvider>();
+      var success = await provider.startVerification(_fullNumber);
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    if (success) {
-      if (provider.verificationStatus == 'verified') {
-        await provider.loadVerifiedNumbers();
-        if (!mounted) return;
-        Navigator.of(context).pushAndRemoveUntil(
-          omiPageRoute(builder: (_) => const _AlreadyVerifiedRedirect()),
-          (route) => route.isFirst,
+      if (success) {
+        if (provider.verificationStatus == 'verified') {
+          await provider.loadVerifiedNumbers();
+          if (!mounted) return;
+          Navigator.of(context).pushAndRemoveUntil(
+            omiPageRoute(builder: (_) => const _AlreadyVerifiedRedirect()),
+            (route) => route.isFirst,
+          );
+          return;
+        }
+
+        setState(() => _isLoading = false);
+        routeToPage(
+          context,
+          PhoneSetupVerifyPage(phoneNumber: _fullNumber, validationCode: provider.validationCode),
         );
-        return;
+      } else {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = provider.error ?? context.l10n.failedToStartVerification;
+        });
       }
-
-      setState(() => _isLoading = false);
-      routeToPage(
-        context,
-        PhoneSetupVerifyPage(phoneNumber: _fullNumber, validationCode: provider.validationCode),
-      );
-    } else {
+    } catch (_) {
+      // A throw must not leave Continue disabled for the life of the page.
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = provider.error ?? context.l10n.failedToStartVerification;
+        _errorMessage = context.l10n.failedToStartVerification;
       });
     }
   }

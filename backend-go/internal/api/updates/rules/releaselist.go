@@ -30,8 +30,9 @@ const (
 	FetchCapped
 	// FetchEmpty: every page arrived and no release matched.
 	FetchEmpty
-	// FetchFailed: some page did not arrive, or arrived as something other than a list. What
-	// was collected is partial and must not be used.
+	// FetchFailed: some page did not arrive. What was collected before it is partial: it is
+	// never recorded as last good, and it is served only when no last good list exists, as
+	// Python does (utils/github_releases.py).
 	FetchFailed
 )
 
@@ -53,8 +54,9 @@ const (
 	CauseRateLimited FetchCause = "rate_limited"
 	// CauseStatus: GitHub answered another status that is not 200.
 	CauseStatus FetchCause = "status"
-	// CauseNotAList: GitHub answered 200 with a body that is not a list of releases.
-	CauseNotAList FetchCause = "not_a_list"
+	// CauseNotJSON: GitHub answered 200 with a body that is not JSON. (JSON that is not a list
+	// ends the list, as in Python.)
+	CauseNotJSON FetchCause = "not_json"
 	// CauseCancelled: the request the refresh was for ended first.
 	CauseCancelled FetchCause = "cancelled"
 )
@@ -62,7 +64,7 @@ const (
 // FetchCauses lists every FetchCause value.
 func FetchCauses() []FetchCause {
 	return []FetchCause{
-		CauseNone, CauseBreakerOpen, CauseTransport, CauseRateLimited, CauseStatus, CauseNotAList, CauseCancelled,
+		CauseNone, CauseBreakerOpen, CauseTransport, CauseRateLimited, CauseStatus, CauseNotJSON, CauseCancelled,
 	}
 }
 
@@ -70,9 +72,8 @@ func FetchCauses() []FetchCause {
 type Refresh struct {
 	Outcome Fetch
 	// Raw holds each kept release exactly as GitHub sent it, so a cache shared with another
-	// runtime keeps fields this module does not read. It is empty unless Outcome is
-	// FetchComplete or FetchCapped: a failed refresh carries nothing, so a partial list cannot
-	// leak.
+	// runtime keeps fields this module does not read. For FetchFailed it is what the pages
+	// read before the failure kept, possibly nothing.
 	Raw []json.RawMessage
 	// Cause is set when Outcome is FetchFailed.
 	Cause FetchCause
@@ -89,14 +90,15 @@ const (
 	ListLastGood
 	// ListEmpty: GitHub answered and has nothing; that is an answer.
 	ListEmpty
-	// ListUnavailable: no refresh and no last-known-good list. Not an answer: the caller
-	// must be told to ask again, never "nothing for you".
-	ListUnavailable
+	// ListPartial: a failed refresh with no last-known-good list serves what it collected,
+	// possibly nothing, as Python does: cached briefly under the live key, never recorded as
+	// last good.
+	ListPartial
 )
 
 // ListSources lists every ListSource value.
 func ListSources() []ListSource {
-	return []ListSource{ListFresh, ListLastGood, ListEmpty, ListUnavailable}
+	return []ListSource{ListFresh, ListLastGood, ListEmpty, ListPartial}
 }
 
 // ListPlan is what to serve and what to cache after a refresh.
@@ -110,7 +112,8 @@ type ListPlan struct {
 
 // PlanReleaseList decides what a refresh means. Only a complete list is ever recorded as
 // good. A failed refresh serves the last good list, briefly cached so GitHub is not asked on
-// every request; with no last good list there is nothing truthful to serve.
+// every request; with no last good list it serves what it collected, briefly cached, as Python
+// does (utils/github_releases.py: the 60 s write of `collected` and its return).
 func PlanReleaseList(fetch Fetch, hasLastGood bool) ListPlan {
 	switch fetch {
 	case FetchComplete, FetchCapped:
@@ -124,9 +127,9 @@ func PlanReleaseList(fetch Fetch, hasLastGood bool) ListPlan {
 		if hasLastGood {
 			return ListPlan{Serve: ListLastGood, LiveTTL: ReleaseListNegativeTTL}
 		}
-		return ListPlan{Serve: ListUnavailable}
+		return ListPlan{Serve: ListPartial, LiveTTL: ReleaseListNegativeTTL}
 	}
-	return ListPlan{Serve: ListUnavailable}
+	return ListPlan{Serve: ListPartial, LiveTTL: ReleaseListNegativeTTL}
 }
 
 // ClassifyPages turns the facts of a paginated refresh into its outcome. matched is how

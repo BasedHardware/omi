@@ -42,10 +42,11 @@ func NewWindowBuffer(sampleRate int, root string, timelineV2 bool) *WindowBuffer
 // closed windows it retains.
 func (b *WindowBuffer) Bytes() int { return len(b.window.PCM) }
 
-// Append copies one run and returns all windows closed by it, oldest first.
-// The 60-second threshold is checked after appending the entire run so its
-// checkpoint stays intact. An invalid run leaves the open window untouched.
-func (b *WindowBuffer) Append(run CustodyRun) ([]Window, error) {
+// Append copies one run and returns all windows closed by it, oldest first, each
+// sealed. The 60-second threshold is checked after appending the entire run so its
+// checkpoint stays intact. An invalid run leaves the open window untouched. A window
+// that fails its seal is an error, after which the buffer must not be used.
+func (b *WindowBuffer) Append(run CustodyRun) ([]SealedWindow, error) {
 	if len(run.PCM) == 0 {
 		return nil, nil
 	}
@@ -65,9 +66,12 @@ func (b *WindowBuffer) Append(run CustodyRun) ([]Window, error) {
 		return nil, err
 	}
 
-	var closed []Window
+	var closed []SealedWindow
 	if cutBefore {
-		previous, _ := b.Cut()
+		previous, _, sealErr := b.Cut()
+		if sealErr != nil {
+			return nil, sealErr
+		}
 		closed = append(closed, previous)
 	}
 	if len(w.PCM) == 0 {
@@ -88,19 +92,27 @@ func (b *WindowBuffer) Append(run CustodyRun) ([]Window, error) {
 	w.Frames = append(w.Frames, frame)
 	b.nextSequence++
 	if len(w.PCM) >= flushBytes {
-		window, _ := b.Cut()
+		window, _, sealErr := b.Cut()
+		if sealErr != nil {
+			return nil, sealErr
+		}
 		closed = append(closed, window)
 	}
 	return closed, nil
 }
 
-// Cut hands off the open window at a control or tail boundary. The buffer no
-// longer retains the payload or checkpoints, and the next sequence is preserved.
-func (b *WindowBuffer) Cut() (Window, bool) {
+// Cut seals and hands off the open window at a control or tail boundary. The buffer
+// no longer retains the payload or checkpoints, and the next sequence is preserved.
+// A window that fails its seal stays in the buffer and is returned as an error.
+func (b *WindowBuffer) Cut() (SealedWindow, bool, error) {
 	w := b.window
 	if len(w.PCM) == 0 {
-		return Window{}, false
+		return SealedWindow{}, false, nil
+	}
+	sealed, err := Seal(w)
+	if err != nil {
+		return SealedWindow{}, false, err
 	}
 	b.window = Window{SampleRate: w.SampleRate, SourceRoot: w.SourceRoot, TimelineV2: w.TimelineV2}
-	return w, true
+	return sealed, true, nil
 }

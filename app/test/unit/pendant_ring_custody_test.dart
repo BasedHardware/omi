@@ -585,5 +585,46 @@ void main() {
       expect(replayed, isFalse);
       expect(await tmp.list().toList(), isEmpty);
     });
+
+    test('canHandLiveToNativePark blocks while pre-park ring records are unread or unproven', () async {
+      // Pre-connection disconnect left unread records [10..50) on the ring before live capture anchored at 50.
+      await custody.beginConnection('dev', 1, info(readSeq: 10, writeSeq: 50));
+      custody.setLivePersistEnabled('dev', 1, true);
+      custody.observeLiveMark('dev', 1, RingProtocol.parseLiveMarkNotification(liveMark(42, 50, 0))!);
+      custody.observeLiveFrame('dev', 1, 0, 0);
+      custody.observeLiveFrame('dev', 1, 1, 0);
+      custody.observeLiveMark('dev', 1, RingProtocol.parseLiveMarkNotification(liveMark(42, 51, 2))!);
+      custody.noteInfo('dev', 1, info(readSeq: 10, writeSeq: 51));
+
+      expect(
+        custody.canHandLiveToNativePark('dev', requireProvedToWriteHead: false),
+        isFalse,
+        reason: 'pre-park unread ring range [10..50) could be overwritten if native park skips ring ADVANCE',
+      );
+      expect(custody.canHandLiveToNativePark('dev'), isFalse);
+
+      // Even after pre-park records advance to anchor 50, an unproven live record [50..51) blocks full handoff.
+      custody.noteInfo('dev', 1, info(readSeq: 50, writeSeq: 51));
+      expect(custody.canHandLiveToNativePark('dev', requireProvedToWriteHead: false), isTrue);
+      expect(
+        custody.canHandLiveToNativePark('dev'),
+        isFalse,
+        reason: 'live record [50..51) not yet durably proved on disk',
+      );
+
+      // Once the sealed live cut proves [50..51), native park is safe to engage.
+      await custody.recordDurableLiveFrames(
+        'dev',
+        1,
+        0,
+        2,
+        const CustodyWalRef(fileName: 'w.bin', bytes: 1, frames: 2, liveRingId: 42),
+      );
+      expect(custody.canHandLiveToNativePark('dev'), isTrue);
+
+      // A newer unmarked ring write (writeSeq 52 > last mark 51) blocks again.
+      custody.noteInfo('dev', 1, info(readSeq: 50, writeSeq: 52));
+      expect(custody.canHandLiveToNativePark('dev'), isFalse);
+    });
   });
 }

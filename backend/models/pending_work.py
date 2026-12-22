@@ -61,6 +61,8 @@ class AttentionRetryAllOperation(AttentionRetryResponse):
 
 class AttentionRetryAllResponse(BaseModel):
     operations: list[AttentionRetryAllOperation]
+    # Retryable items past this batch's bound, within one bounded read; they stay retryable for the next tap.
+    remaining: int = 0
 
 
 class RetryAllRequest(BaseModel):

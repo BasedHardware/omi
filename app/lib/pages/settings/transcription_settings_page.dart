@@ -39,7 +39,9 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -564,6 +566,15 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       await PhoneTranscriptionChoice.adopt(onPhone, prefs);
     } else {
       await prefs.saveCustomSttConfig(onPhone);
+    }
+    if (ServiceManager.isInitialized) {
+      final phoneSync = ServiceManager.instance().wal.getSyncs().phone;
+      if (phoneSync is LocalWalSyncImpl) {
+        final reclaimed = await phoneSync.reclaimAllowanceHeldForOnDevice();
+        if (reclaimed > 0) {
+          unawaited(OnDeviceTranscriptionController.instance.runPending?.call(false));
+        }
+      }
     }
   }
 

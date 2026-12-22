@@ -34,14 +34,20 @@ func Reasons() []apix.Reason {
 
 // Unit declares the integration surface.
 func Unit(h Handlers) apix.Unit {
-	return apix.Unit{Name: "integrations", Reasons: Reasons(),
-		Routes: append(h.userRoutes(), h.appRoutes()...)}
+	u := UserUnit(h)
+	u.Routes = append(u.Routes, h.appRoutes()...)
+	return u
+}
+
+// UserUnit declares only first-party routes, without developer-key admission.
+func UserUnit(h Handlers) apix.Unit {
+	return apix.Unit{Name: "integrations", Reasons: Reasons(), Routes: h.userRoutes()}
 }
 
 func userPolicy() apix.Policy {
 	return apix.Policy{
 		// Python get_current_user_uid can record device activity and recover content.
-		Effect:   apix.EffectMutation,
+		Effect: apix.EffectPureRead, AuthActivity: apix.AuthWithActivityHooks,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
 		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
@@ -53,12 +59,14 @@ func appPolicy(domain apix.DataDomain, maxBody int64) apix.Policy {
 		Effect:   apix.EffectPureRead,
 		Auth:     []apix.AuthClass{apix.AuthDevAPIKey},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: maxBody, Surface: apix.SurfaceDeveloperAPI, DataDomain: domain,
+		MaxBodyBytes: maxBody, JSONBody: maxBody != apix.BodyNone, Surface: apix.SurfaceDeveloperAPI, DataDomain: domain,
 	}
 }
 
 func (h Handlers) userRoutes() []apix.Route {
 	policy := userPolicy()
+	links := policy
+	links.Effect = apix.EffectReadWithCache
 
 	return []apix.Route{
 		{Method: "GET", Pattern: "/v1/integrations/{app_key}", Policy: policy,
@@ -73,7 +81,7 @@ func (h Handlers) userRoutes() []apix.Route {
 			Handle: h.Meeting},
 		{Method: "GET", Pattern: "/v1/calendar/meetings", Policy: policy,
 			Handle: h.Meetings},
-		{Method: "GET", Pattern: "/v1/messaging/links", Policy: policy,
+		{Method: "GET", Pattern: "/v1/messaging/links", Policy: links,
 			Handle: h.Links},
 		{Method: "GET", Pattern: "/v1/import/jobs", Policy: policy,
 			Handle: h.Jobs},

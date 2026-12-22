@@ -290,3 +290,62 @@ def test_notes_step_completes_on_the_zdr_eligible_route(monkeypatch):
     assert result.title == 'ZDR Route Retry'
     assert model.calls == [OPENROUTER_MODEL, BYOK_OPENROUTER_ZDR_NOTES_MODEL]
     assert 'provider_route_excluded' in [record['reason'] for record in records]
+
+
+def test_zdr_reroute_recovery_suppresses_false_alarm_byok_notification_and_exhausted_notifies(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from utils.byok import set_byok_uid, set_validated_byok_keys
+    from utils.llm import byok_errors
+
+    class _CallbackByokModel(_ByokNotesModel):
+        def model_copy(self, update):
+            clone = _CallbackByokModel(self._replies)
+            clone.model_name = update.get('model_name', self.model_name)
+            clone.calls = self.calls
+            return clone
+
+        async def ainvoke(self, messages):
+            self.calls.append(self.model_name)
+            reply = self._replies.pop(0)
+            if isinstance(reply, Exception):
+                byok_errors.handle_llm_error(reply, 'openrouter', feature='conv_structure', model=self.model_name)
+                raise reply
+            return SimpleNamespace(content=reply)
+
+    notify = MagicMock()
+    monkeypatch.setattr(byok_errors, '_send_byok_llm_error_notification', notify)
+    monkeypatch.setattr('utils.observability.fallback.record_fallback', lambda **_kwargs: None)
+    set_validated_byok_keys({'openrouter': 'sk-or-byok-zdr'}, 'uid-zdr')
+    try:
+        recovered = _CallbackByokModel([_zdr_route_404(), _NOTES_JSON])
+        reply = asyncio.run(provider_route_errors.invoke_notes_model_with_route_fallback(recovered, [{'role': 'user'}]))
+        assert reply.content == _NOTES_JSON
+        assert not provider_route_errors.openrouter_route_reroute_pending()
+        notify.assert_not_called()
+
+        workspace_404 = _RouteError(
+            {
+                'error': {
+                    'message': 'No endpoints found that can be served by your own provider keys. '
+                    'This workspace is restricted to BYOK capacity.',
+                    'code': 404,
+                    'metadata': {'failed_routing_step': 'Add BYOK Endpoints'},
+                }
+            }
+        )
+        non_zdr = _CallbackByokModel([workspace_404])
+        with pytest.raises(_RouteError):
+            asyncio.run(provider_route_errors.invoke_notes_model_with_route_fallback(non_zdr, [{'role': 'user'}]))
+        assert not provider_route_errors.openrouter_route_reroute_pending()
+        notify.assert_called_once_with('uid-zdr', 'openrouter', 'permission')
+        notify.reset_mock()
+
+        exhausted = _CallbackByokModel([_zdr_route_404(), _zdr_route_404()])
+        with pytest.raises(_RouteError):
+            asyncio.run(provider_route_errors.invoke_notes_model_with_route_fallback(exhausted, [{'role': 'user'}]))
+        assert not provider_route_errors.openrouter_route_reroute_pending()
+        notify.assert_called_once_with('uid-zdr', 'openrouter', 'permission')
+    finally:
+        set_validated_byok_keys({}, 'uid-zdr')
+        set_byok_uid(None)

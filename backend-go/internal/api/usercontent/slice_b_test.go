@@ -83,7 +83,7 @@ func (closedGate) Status(context.Context, string) (apix.Marker, error) {
 
 func mountSliceB(t *testing.T, ports *stagedPorts, gate apix.Gate) *apitest.Kit {
 	t.Helper()
-	kit, err := apitest.Mount(usercontent.SliceBUnit(ports, ports), apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}})
+	kit, err := apitest.Mount(usercontent.SliceBUnit(ports, ports), apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: gate, Limiter: apitest.Unlimited{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestSliceBRefusals(t *testing.T) {
 		{"adapter unavailable", "GET", statusPath, "", usercontent.ErrUnavailable, 503, `{"detail":"User content unavailable"}`, ""},
 		{"adapter error", "GET", statusPath, "", errors.New("private diagnostics"), 500, "Internal Server Error", ""},
 		{"unknown type on set", "POST", strings.Replace(webhookPath, "audio_bytes", "bad", 1), `{"url":""}`, nil, 422, `"type":"enum"`, ""},
-		{"unknown type on get", "GET", strings.Replace(webhookPath, "audio_bytes", "bad", 1), "", nil, 422, `"type":"enum"`, ""},
+		{"unknown type on get", "GET", strings.Replace(webhookPath, "audio_bytes", "bad", 1), "", nil, 422, `"ctx":{"expected":"'audio_bytes',`, ""},
 		{"unknown type on enable", "POST", strings.Replace(webhookPath, "audio_bytes", "bad", 1) + "/enable", "", nil, 422, `"type":"enum"`, ""},
 		{"unknown type on disable", "POST", strings.Replace(webhookPath, "audio_bytes", "bad", 1) + "/disable", "", nil, 422, `"type":"enum"`, ""},
 		{"no body", "POST", webhookPath, "", nil, 422, `"type":"missing"`, ""},

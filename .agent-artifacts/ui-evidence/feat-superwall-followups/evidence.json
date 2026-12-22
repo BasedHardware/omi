@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-decline-offer-first-abandon.png",
+      "platform": "mobile-ios",
+      "description": "Rule superwall-paywalls active, new account, yearly checkout left once: the decline paywall (Superwall 303755, placement omi_checkout_abandoned) is offered. iOS simulator iPhone 17 Pro, local backend",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-second-abandon-no-second-offer.png",
+      "platform": "mobile-ios",
+      "description": "Same visit, after Not now: the yearly checkout is started and left a second time. The reader is back on the main paywall and the decline paywall is not offered again",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-after-purchase-onboarding-continues.png",
+      "platform": "mobile-ios",
+      "description": "Same visit, third try bought yearly (local test stand-in for Stripe): the paywall closed as purchased and onboarding continues; plan read back as unlimited_v2",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-android-onboarding-superwall-paywall.png",
+      "platform": "mobile-android",
+      "description": "Android emulator (Android 15, Google Play image), rule superwall-paywalls active for android in the local flag store, new account: the paywall after sign-up comes from Superwall (Android paywall 303787), prices from our catalog",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-android-decline-offer-first-abandon.png",
+      "platform": "mobile-android",
+      "description": "Android emulator, same visit: the yearly checkout (opened by the custom action omi_buy_yearly) was left once and the decline paywall (303788) is offered",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-android-buy-works-after-decline-closed.png",
+      "platform": "mobile-android",
+      "description": "Android emulator, same visit, after Not now on the decline paywall: Start free trial on the first paywall opens the yearly checkout again (local test stand-in for Stripe). Before this change the button did nothing here",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

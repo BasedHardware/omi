@@ -1,0 +1,1 @@
+{"kind": "none", "reason": "CI performance regression guards only (Swift main-thread I/O ratchet and production-scale operation-counter suite); no runtime app changes."}

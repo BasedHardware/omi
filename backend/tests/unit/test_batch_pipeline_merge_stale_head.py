@@ -13,7 +13,7 @@ from utils.batch_pipeline.scheduler import Scheduler
 
 ENV = 'BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST'
 NOW = 1_000_000.0
-W = 60
+W = 10  # Fresh ambient cap, even when the ordinary wait is 60 s.
 
 
 def world(*, head_age=7200.0, units=('first',), native=True, head_state='retry'):
@@ -26,7 +26,7 @@ def world(*, head_age=7200.0, units=('first',), native=True, head_state='retry')
     for i, sid in enumerate(units):
         queue.enqueue(item(sid, owner='owner', capture=NOW - 300 + i), NOW)
         store.rows['jobs', sid].update(projection_binding=asdict(binding), fresh_capture=True)
-    return store, OrderedMerge(store, head_wait_seconds=W)
+    return store, OrderedMerge(store, head_wait_seconds=60)
 
 
 def ready(store, sid, at):

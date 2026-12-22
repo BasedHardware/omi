@@ -22,6 +22,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
@@ -86,10 +87,15 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
 }
 
 class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
-  _Sync({this.wals = const [], this.state = const SyncState(), this.failing = false});
+  _Sync({this.wals = const [], this.state = const SyncState(), this.failing = false, this.pausedFor});
   List<Wal> wals;
   SyncState state;
   bool failing;
+
+  /// A server cooldown in force, as [SyncRateLimiter] reports it.
+  RateLimitReason? pausedFor;
+  @override
+  RateLimitReason? get rateLimitReason => pausedFor;
   @override
   bool get uploadsFailing => failing;
   @override
@@ -103,9 +109,14 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> get displaySortedWals => wals;
   @override
-  bool get isRateLimited => false;
+  bool get isRateLimited => pausedFor != null;
   @override
   int get missingWalsInSeconds => wals.fold(0, (v, w) => v + w.seconds);
+  void pause(RateLimitReason? reason) {
+    pausedFor = reason;
+    notifyListeners();
+  }
+
   void update(List<Wal> next, {SyncState? state}) {
     wals = next;
     if (state != null) this.state = state;
@@ -145,6 +156,7 @@ void main() {
   Future<PendingWorkStore> pump(WidgetTester tester, _Sync sync,
       {List<PendingWorkItem> pending = const [],
       List<ServerConversation> conversations = const [],
+      Brightness brightness = Brightness.dark,
       Map<String, Object> prefs = const {}}) async {
     SharedPreferences.setMockInitialValues(prefs);
     await SharedPreferencesUtil.init();
@@ -175,7 +187,7 @@ void main() {
           ChangeNotifierProvider<HomeProvider>.value(value: home),
         ],
         child: MaterialApp(
-            theme: buildOmiTheme(),
+            theme: buildOmiTheme(brightness: brightness),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: DeviceSettings(pendingWork: store))));
@@ -368,6 +380,146 @@ void main() {
       await pump(tester, _Sync(wals: [_phone(minutes: 20, conversationId: 'conv-1')]), prefs: customStt);
       expect(off, findsNothing);
       expect(find.text('Automatic upload off'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  // A server cooldown is a pause, not an upload: the tile and On the Way say what Offline Sync says.
+  group('server pause', () {
+    final uploading = find.byKey(const Key('device_stat_uploading'));
+    const paused = 'Uploads paused for now';
+
+    void expectReadable(WidgetTester tester, String text) {
+      final color = tester.widget<Text>(find.text(text)).style!.color!;
+      final surface = OmiPalette.light.surface0;
+      final ink = Color.alphaBlend(color, surface);
+      expect((surface.computeLuminance() + 0.05) / (ink.computeLuminance() + 0.05), greaterThanOrEqualTo(4.5),
+          reason: text);
+    }
+
+    testWidgets('phone audio reads paused with its amount, On the Way agrees, and expiry restores Uploading',
+        (tester) async {
+      final sync = _Sync(wals: [_phone(minutes: 2)], pausedFor: RateLimitReason.backendBusy);
+      await pump(tester, sync, brightness: Brightness.light);
+      // The amount is recordings, labelled as such; the pause is its own caption, not the amount's label.
+      expect(find.descendant(of: uploading, matching: find.text('Recordings')), findsOneWidget);
+      expect(find.descendant(of: uploading, matching: find.text(paused)), findsOneWidget);
+      expect(valueOf(tester, uploading), '2m');
+      expectReadable(tester, 'Recordings');
+      expectReadable(tester, paused);
+      expect(find.text('Uploading'), findsNothing);
+      await tester.tap(uploading);
+      await tester.pumpAndSettle();
+      expect(find.byType(OnTheWayPage), findsOneWidget);
+      expect(find.text(paused), findsOneWidget);
+      expectReadable(tester, paused);
+      expect(find.textContaining('Uploads by itself'), findsNothing);
+      // The cooldown ends: the limiter's expiry notify flips both screens back.
+      sync.pause(null);
+      await tester.pump();
+      expect(find.text('Uploads by itself. Conversations fill in as it lands.'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: uploading, matching: find.text('Uploading')), findsOneWidget);
+      expect(valueOf(tester, uploading), '2m');
+      expect(find.descendant(of: uploading, matching: find.text('Recordings')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('with pendant audio too, the phone amount is labelled and reads paused', (tester) async {
+      await pump(
+          tester,
+          _Sync(
+              wals: [_wal(minutes: 180), _phone(minutes: 20)..timerStart += 4 * 3600],
+              pausedFor: RateLimitReason.backendBusy),
+          brightness: Brightness.light);
+      expect(valueOf(tester, onDevice), '3h');
+      expect(find.descendant(of: onDevice, matching: find.text('Recordings 20m · $paused')), findsOneWidget);
+      expect(find.text('20m uploading'), findsNothing);
+      expectReadable(tester, 'Recordings 20m · $paused');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    // Recordings kept on this phone do not hide the cloud queue's pause, and never earn the promise.
+    testWidgets('a mixed queue shows the pause and the phone-only notice, then no promise once it clears',
+        (tester) async {
+      final sync = _Sync(wals: [
+        _phone(minutes: 2),
+        _phone(minutes: 5)
+          ..timerStart += 3600
+          ..onDeviceOnly = true
+      ], pausedFor: RateLimitReason.backendBusy);
+      await pump(tester, sync);
+      await tester.tap(uploading);
+      await tester.pumpAndSettle();
+      expect(find.byType(OnTheWayPage), findsOneWidget);
+      expect(find.text(paused), findsOneWidget);
+      expect(find.textContaining('5m on this phone without confirmed transcription'), findsOneWidget);
+      expect(find.textContaining('Uploads by itself'), findsNothing);
+      sync.pause(null);
+      await tester.pump();
+      expect(find.text(paused), findsNothing);
+      expect(find.textContaining('Uploads by itself'), findsNothing);
+      expect(find.textContaining('5m on this phone without confirmed transcription'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('phone-only recordings alone stay as they were during a pause', (tester) async {
+      await pump(
+          tester, _Sync(wals: [_phone(minutes: 5)..onDeviceOnly = true], pausedFor: RateLimitReason.backendBusy));
+      expect(find.text(paused), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    for (final pendant in [false, true]) {
+      testWidgets('at the largest text on a small screen the paused tile wraps and reads its amount (pendant=$pendant)',
+          (tester) async {
+        await tester.pumpWidget(MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(320, 844), textScaler: TextScaler.linear(3.1)),
+              child: Scaffold(
+                  body: SizedBox(
+                      width: 320,
+                      child: SingleChildScrollView(
+                          child: DeviceStatsRow(
+                        batteryLevel: 72,
+                        isCharging: false,
+                        heardTodaySeconds: 33 * 60,
+                        onDeviceSeconds: pendant ? 3 * 3600 : 0,
+                        pipeline: const AudioPipelineStatus(state: AudioPipelineState.uploading, phoneSeconds: 20 * 60),
+                        uploadsPausedTitle: paused,
+                        onOpenCatchUp: () {},
+                      )))),
+            )));
+        expect(tester.takeException(), isNull);
+        final target = pendant ? onDevice : uploading;
+        expect(find.descendant(of: target, matching: find.textContaining(paused)), findsOneWidget);
+        expect(tester.getSize(target).width, lessThanOrEqualTo(320));
+        expect(tester.getSize(target).height, greaterThanOrEqualTo(44));
+        // Spoken with the long duration and the amount named, never a bare "20m" after the pause.
+        final semantics = tester.ensureSemantics();
+        expect(tester.getSemantics(target).label,
+            pendant ? 'On Device, 3h, to sync, Recordings, 20 mins, $paused' : 'Recordings, 20 mins, $paused');
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('a transfer or failing uploads keep their own tiles', (tester) async {
+      await pump(tester, _Sync(wals: [_wal()], state: _transferring, pausedFor: RateLimitReason.backendBusy));
+      expect(tile, findsOneWidget);
+      expect(find.text(paused), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pump(tester, _Sync(wals: [_phone(minutes: 20)], failing: true, pausedFor: RateLimitReason.backendBusy));
+      expect(notUploading, findsOneWidget);
+      expect(find.text(paused), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('an edge throttle clears by itself and stays Uploading', (tester) async {
+      await pump(tester, _Sync(wals: [_phone(minutes: 2)], pausedFor: RateLimitReason.edgeThrottle));
+      expect(find.descendant(of: uploading, matching: find.text('Uploading')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });

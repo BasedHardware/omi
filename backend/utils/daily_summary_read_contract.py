@@ -115,3 +115,35 @@ def summary_read_payload(row: dict) -> dict:
     stats['watching_minutes_unit'] = 'minutes'
     result['stats'] = stats
     return result
+
+
+_MEMORY_SUMMARY_TOP_LEVEL_KEYS = ('memories_learned', 'memories_learned_count', 'memories_learned_coverage')
+_MEMORY_SUMMARY_STATS_KEYS = (
+    'memories_learned_count',
+    'memories_created',
+    'stored_memories_created',
+    'fetchable_memories_created',
+    'fetchable_memory_count_status',
+    'memory_count_basis',
+)
+
+
+def redact_daily_summary_memories_dict(payload: dict, *, keep_empty_list: bool = False) -> dict:
+    """Strip memory-derived entries, counts, and coverage from a daily summary dict.
+
+    Called at external Developer API and MCP read boundaries when the caller lacks
+    memory read authorization (scope and persisted grant). Set ``keep_empty_list=True``
+    for schemas that declare ``memories_learned`` as a non-null list.
+    """
+    redacted = dict(payload)
+    for key in _MEMORY_SUMMARY_TOP_LEVEL_KEYS:
+        redacted.pop(key, None)
+    if keep_empty_list:
+        redacted['memories_learned'] = []
+    stats = redacted.get('stats')
+    if isinstance(stats, dict):
+        clean_stats = dict(stats)
+        for key in _MEMORY_SUMMARY_STATS_KEYS:
+            clean_stats.pop(key, None)
+        redacted['stats'] = clean_stats
+    return redacted

@@ -41,9 +41,7 @@ void main() {
             transcriptionSecondsUsed: 3600,
             transcriptionSecondsLimit: 3600,
             wordsTranscribedUsed: 0,
-            wordsTranscribedLimit: 0,
-            insightsGainedUsed: 0,
-            insightsGainedLimit: 0));
+            insightsGainedUsed: 0));
       late BuildContext context;
       await tester.pumpWidget(ChangeNotifierProvider.value(
           value: usage,

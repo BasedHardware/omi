@@ -72,7 +72,7 @@ def test_summary_reuses_composer_gather_and_bounds_rendered_tokens(monkeypatch):
 
 def test_short_and_covered_rows_do_not_retrieve_context(context_notes_seam, monkeypatch):
     monkeypatch.setattr(context, 'summary', lambda *a: pytest.fail('no summary, no context'))
-    monkeypatch.setattr(service.models, 'short_tasks', lambda *a: Structured())
+    monkeypatch.setattr(service.models, 'short_tasks', lambda *a, **kw: Structured())
     short = conversation().model_copy(update={'transcript_segments': conversation().transcript_segments[:1]})
     short.transcript_segments[0].text = 'useful speech ' * 40
     process._get_structured('u', 'en', short)
@@ -365,3 +365,34 @@ def test_short_tasks_action_items_reject_retries(reply):
 
     with pytest.raises(ValueError):
         v3_models._action_items(reply)
+
+
+@pytest.mark.asyncio
+async def test_legacy_end_first_landing_reopens_notes_on_same_row(builder, monkeypatch):
+    from utils.conversations.v3 import end_record, policy, summary
+
+    committed, _ = builder
+    recording = source()
+    end = recording['finished_at']
+    start = AT.timestamp()
+    cut = {
+        'at': end,
+        'lines': [[['live words for this synthetic recording', start, start + 9]]],
+        'recording': recording,
+    }
+    (prior,) = end_record.rows('u', [cut], [], {})
+    prior.update(
+        status='completed',
+        tile_state='done',
+        v3_notes_written=True,
+        summary_covers_through=end,
+        structured={'title': 'Old', 'overview': 'Live only'},
+    )
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {prior['id']: prior}, []))
+    await service.reconcile('u')
+    (rebuilt,) = committed[-1][4]
+    assert rebuilt['id'] == prior['id']
+    assert rebuilt['transcript_segments'] and not rebuilt[policy.END_RECORD]
+    assert rebuilt['v3_process_pending'] and not rebuilt['v3_notes_written']
+    assert not rebuilt['structured']['overview']
+    assert summary.summary_eligible(rebuilt) and not summary.fresh(rebuilt)

@@ -115,7 +115,12 @@ it.each([true, false])(
       void result.current.search('B');
     });
     await act(async () => (fail ? more.reject(Error('late')) : more.resolve(page)));
-    expect(result.current).toMatchObject({ loading: true, results: [], error: null });
+    expect(result.current).toMatchObject({
+      loading: true,
+      results: [{ id: 'A' }],
+      error: null,
+      totalPages: 0,
+    });
     act(() => result.current.clear());
     await act(async () => (fail ? next.reject(Error('late')) : next.resolve(page)));
     expect(result.current).toMatchObject({

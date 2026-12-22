@@ -29,6 +29,7 @@ func Unit(store Store) apix.Unit {
 	}
 	create := list
 	create.MaxBodyBytes = 1 << 20
+	create.JSONBody = true
 	return apix.Unit{Name: "pilot", Reasons: Reasons(), Routes: []apix.Route{
 		{Method: "GET", Pattern: "/v3/memories", Policy: list, Handle: withDevice(store, func(ctx context.Context, call apix.Call, in apix.Input, device Device) (*Reply, error) {
 			req, refused := DecodeList(in.Query, device)

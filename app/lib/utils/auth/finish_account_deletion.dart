@@ -8,6 +8,7 @@ import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/auth/clear_deleted_account_session.dart';
@@ -105,6 +106,10 @@ Future<void> clearFinishedDeletion(BuildContext context) async {
       } finally {
         await retirement;
         await phone.purgeAccountWals(uid);
+        if (uid.isNotEmpty) {
+          await PendantJournal.instance
+              .erase(uid, pendingOnly: false, authorized: () => SharedPreferencesUtil().uid == uid);
+        }
       }
     },
     clearUserState: () async {

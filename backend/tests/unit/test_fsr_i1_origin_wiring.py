@@ -9,7 +9,7 @@ import desktop_backend
 import llm_gateway.main as llm_gateway_main
 import pusher.main as pusher_main
 from database.firestore_tier_context import FirestoreTierMiddleware
-from routers import candidate_integration_sweep, dream_sweep, feedback_admin, sync
+from routers import candidate_integration_sweep, dream_sweep, sync
 from utils.cloud_tasks import verify_cloud_tasks_oidc
 
 
@@ -37,18 +37,6 @@ def _route(router, path: str) -> APIRoute:
             '/v2/candidate-integrations/sweep',
             '_retry_count',
             verify_cloud_tasks_oidc,
-        ),
-        (
-            feedback_admin.router,
-            '/v1/admin/feedback/reports/{report_date}/generate',
-            'admin_id',
-            feedback_admin._verify_admin_key,
-        ),
-        (
-            feedback_admin.router,
-            '/v1/admin/feedback/reports/generate-yesterday',
-            'admin_id',
-            feedback_admin._verify_admin_key,
         ),
     ],
 )

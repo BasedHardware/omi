@@ -46,3 +46,6 @@ comes first under `make -j` and when a check runs alone; the checks themselves a
 
 Each test creates its own database and its own Firestore project, so two checkouts on one machine
 do not disturb each other.
+
+An integrator checking a merged batch before promoting it runs `scripts/verify-pr-ready.sh [BASE]`:
+the same two steps as CI's `Backend Go gate`, migrations frozen since BASE and then `make check`.

@@ -481,7 +481,14 @@ def test_kill_switch_log_on_change_keeps_first_transition_and_rollback(monkeypat
         for _ in range(2):
             assert kill_switch(name, policy_id='third', flags={**flags, setting: 'false'})
 
+        monkeypatch.setattr(kill_switches, '_last_logged', OrderedDict())
+        for _ in range(3):
+            assert kill_switch(name, policy_id='unset', flags={name: 'true'})
+
     lines = [record.message for record in caplog.records if 'event=batch_policy_kill_switch' in record.message]
+    unset = [line for line in lines if 'policy_id=unset' in line]
+    assert unset == [f'event=batch_policy_kill_switch policy_id=unset switch={name} enabled=True count=1 changed=false']
+    lines = [line for line in lines if line not in unset]
     assert len(lines) == 6
     assert lines[0].endswith('enabled=True count=1 changed=false')
     assert lines[1].endswith('enabled=False count=1 changed=true')

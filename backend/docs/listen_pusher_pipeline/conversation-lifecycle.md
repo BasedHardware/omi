@@ -2,6 +2,15 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Empty recording retention log
+
+After the empty conversation transaction commits, photo cleanup still runs.
+The [retention log](changes/2026-12-18-record-read-cost.md) reports
+`retained_raw_objects=unmeasured` without listing object versions.
+`RECORD_READ_CUT_ENABLED=off` restores the exact diagnostic count.
+Neither mode deletes audio.
+
+
 ## Conversation ownership after End
 
 For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.
@@ -485,6 +494,10 @@ into independent field writes.
 Listen persists a Firestore finalization job before dispatch. Python owns
 live-capture finalization. In inline mode, pusher claims the job and runs it at
 process scope after opcode 104, so the listener can disconnect after handoff.
+For a new server silence rollover without BYOK, listen may include the
+boolean `background_rollover: true` on that internal frame. Only the durable
+claim owner may use it for scoped notes Flex. Missing fields, retries and
+older readers keep realtime routing. It grants no finalization authority.
 Cloud Tasks passes only the job ID and dispatch generation to backend-sync.
 A gated, key-bearing listener can run the same Python claim and finalizer at
 process scope using its validated BYOK keys. The Firestore job is authoritative
@@ -677,6 +690,14 @@ work. It does not undo prior transfers. Declare it on backend, backend-sync,
 backend-sync-backfill, backend-integration, pusher and backend-listen. The content-free
 `event=action_item_identity mode=preserve` log and `omi_action_item_refresh_total`
 count kept_existing, added_new, transferred_from_donor, skipped_duplicate and disabled.
+
+Automatic export on first processing and on refresh skips conversations that ended more
+than 3 days ago, judged by the conversation's own clock (`recorded_end`, else
+`finished_at`, else `started_at`), never processing time. Tasks stay in Omi; manual
+creation and manual export are unaffected; an untrusted or unreadable clock exports as
+before. `ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED` (default on) turns the guard off.
+Skips log `event=task_auto_export outcome=skipped_old` and count
+`omi_task_auto_export_skipped_total{path}`.
 
 For N existing rows and A additions, reconciliation reads two control/conversation
 documents, N projected query results and N full rows, plus A collision reads; it writes
@@ -913,70 +934,13 @@ The orphan-processing sweep retains its status-only scan so legacy rows lacking
 `processing_admitted_at` are still discovered and stamped. BYOK activity age
 continues to use its existing precedence, including legacy timestamp fallbacks.
 
-A stale `in_progress` row with content can also be finalized by the always-on
-backend reconciliation sweep (or the opt-in self-heal sweep) as a
-`SERVER_RECOVERY` admission on the same conversation id —
-never a new conversation — through this same durable job ledger. The recovery
-run reuses normal persistence but is fenced by a pre-persist structured guard:
-kept output carrying only the deterministic minimum raises before the
-completed-status transaction. A kept, plain, decoded conversation whose enrichment
-returned no structure at all completes on the deterministic minimum unless
-`LISTEN_FINALIZATION_EMPTY_STRUCTURE_MINIMUM_ENABLED` is off (default on; see
-`changes/2026-11-12-capfix-finalization.md`). With quiet recovery enabled, an
-eligible kept short capture can also settle on the minimum before paid notes
-and records `kept_minimum/content_below_floor`.
-An explicit relevance discard is a valid
-terminal outcome without rich structure only when the sweep verifies its
-persisted server-recovery verdict and preserved transcript and audio IDs. With
-`LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED`, a clear rule-level
-ordinary discard (empty transcript, filler, mic check) skips the paid notes
-model and is recorded as an explicit server-recovery discard, the same verdict
-capture-end processing reaches; it stays restorable through Show discarded.
-That discard requires strict decoding of the stored transcript and never
-writes its blob or compression marker. The persistence transaction rechecks
-protected structure, user title and `sync_relevance_user_kept`. A post-admission
-edit or restore refuses the discard before any content or decision write and
-takes the existing typed-minimum terminal path: the row remains visible,
-the job is dead-lettered, and self-heal reports `dead_letter` rather than
-verifying a contradictory discard. The finalizer also carries the stored
-restore marker into relevance assessment, so a restored row never receives
-a discard decision.
-The sweep verification queue has a one-hour admission deadline. It releases
-expired queued jobs, expired leases, and completed jobs whose conversation
-never completed before scanning for new admissions in the same tick. A live
-lease remains protected. Legacy entries use job creation time; entries without
-a timestamp receive a fixed first-observation deadline. BYOK-blocked jobs
-never occupy verification slots. Expiry does not verify content, clear job
-ownership, or mint another recovery generation: the durable reconciler owns
-platform-key replay and the BYOK policy owns blocked jobs. Completed-job
-timeouts page once per tick with an aggregate critical alert; content shrinkage,
-job-binding and other completion refusals still page individually.
+### One-time capped stale-orphan pilot
 
-Any other minimal result ends the job on its first occurrence instead of
-retrying the same content. That lease-fenced terminal write sets a still-bound
-conversation to completed and visible with its transcript retained; explicit
-reprocess remains available. Provider and parser failures
-stay on the ordinary retry budget. Turning the flag off restores the previous
-retry behavior.
-
-Failure terminals publish completed rows with an explicit relevance verdict in
-the same transaction. Valid prior decisions survive. Missing decisions use
-strict transcript decoding and audio-source deterministic rules; ambiguous
-content gets a bounded path-specific policy keep. Calendar, photos (including
-legacy children), restores, rule keeps and wake words protect new discards.
-Unavailable calendar evidence keeps conservatively. No paid scorer runs;
-server recovery's existing keep policy and feature-gated rule skip are unchanged.
-See [the complete writer audit](../audits/discard-decision-paths.md).
-
-Kept rows receive `deterministic_minimum_title` when untitled; real/user titles
-survive, and home read neutralization preserves them including when a blank
-`user_title` is present. `HOME_NEUTRAL_MINIMUM_TITLES` defaults on and affects
-only floor/short server minimums and loaded eight-word lazy placeholders; off
-preserves stored titles. It performs no transcript refetch.
-`HOME_HIDE_BELOW_FLOOR_ROWS` (default on) controls floor/minimum
-visibility. `EPISODE_OUTPUT_LANGUAGE_PIN=off` restores preference-then-capture
-resolution for conversation notes; valid capture tags also survive
-when no transcript segments were supplied.
+`SELFHEAL_MODE=pilot` stages one oldest-first cohort through durable
+`SERVER_RECOVERY`; spend reservations and verified heals gate admissions.
+`SELFHEAL_PILOT_ENABLED=false` stops new admissions. See the
+[pilot change note](changes/2026-12-17-one-time-orphan-pilot.md) for the full
+recovery and Home contract and the unchanged $100 cap.
 
 ### Home processing ownership (default on)
 
@@ -1039,8 +1003,16 @@ worker with a current lease, supports `processing`. A terminal sibling or
 conversation failure keeps its existing presentation. Missing evidence leaves
 the previous presentation in place. The API reads authoritative Firestore jobs
 because the sampled job-store mirror cannot confirm current admission. The
-lookup makes no writes and grants no admission. Legacy clients still receive
-`transcription_wait` as an age signal.
+lookup makes no writes and grants no admission.
+
+The conversation list and detail use `transcription_wait: overdue` for an
+expired wait without a failure receipt. When
+`CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED` is on, batch captures covered
+by the pending-transcription retry guard carry `transcription_wait: failed` if
+they have an upload failure, a dead-letter receipt, or a stored failed status.
+This includes captures with a user title, which keep their title. The app can
+suppress the summary retry before a tap. A retry still returns HTTP 409
+`transcription_pending` for those captures.
 
 `HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED` defaults on. With the queue hold on,
 the effective anchor is the later of that original pending clock and
@@ -1117,21 +1089,13 @@ records the reader audit and unmeasured acceptance.
 
 ### Home failure age cutoff
 
-`HOME_FAILURE_AGE_CUTOFF_ENABLED` (default on) and `HOME_FAILURE_AGE_CUTOFF_SECONDS`
-(default 604800, 7 days; invalid or nonpositive values keep the default) bound how
-long a failure presents as one. On `GET /v1/conversations`, a row that presents a
-failure (`home_step=failed`, stored `status=failed` or v3 `tile_state=failed`) whose
-`finished_at`, else `created_at`, is past the cutoff projects `home_step=ready` when it
-has a real title, overview or transcript, and `home_step=noise` otherwise. The wire copy
-also reads `status=completed` (from `failed`, `processing` or `merging`), `summary_retryable=false`
-and `tile_state=done`; an empty v3 row adds `home_hidden=true`.
-`GET /v1/pending-work` drops aged `failed` conversation items. `GET /v1/attention-items`,
-the pending-work unseen count and retry-all leave out items whose latest failure or retry
-(`created_at`, retry claim `completed_at`/`created_at`) is past the cutoff; a retry with a
-live lease never ages out. Hidden items count toward a bounded read's `limit`. Nothing is
-stored or deactivated. Seen-all, reprocess, detail and search reads are unchanged. `omi_home_processing_age_total{reason="aged_out"}` counts
-aged presentations. The [change note](changes/2026-12-05-home-failure-age-cutoff.md)
-records the client mapping.
+Capture age never settles a failure. Home can omit failed rows from its default
+feed, but the list wire preserves the failure, tile state and retry affordance.
+Activity and Retry All include active unresolved items regardless of capture or
+retry date. The pending-work badge still bounds the number of candidates scanned.
+`HOME_FAILURE_AGE_CUTOFF_ENABLED` now controls only the `aged_unresolved` counter
+on attention reads. It measures time since the last failed attempt or item creation,
+independent of the capture date.
 
 ### Failure terminal summary recovery
 
@@ -1219,6 +1183,22 @@ before deploying.
 
 Caller deploy order, route requirements and independent rollback are documented
 in [the Gateway caller runbook](../internal-gateway-callers.md).
+
+### Memory call reuse
+
+`MEMORY_MODEL_CALL_REUSE_ENABLED` defaults on. Set it to false to restore the
+[three omitted calls](changes/2026-12-18-memory-call-reuse.md). The
+[first-day speech floor](changes/2026-12-14-first-day-memory-floor.md) and
+[owner grounding and memory hygiene](changes/2026-12-08-conversations-v3-owner-grounding-memory-hygiene.md)
+still govern which observations qualify.
+
+An L1 replay may match the same successful checkpoint from before display translations
+arrived. The rendered prompt, segment identities, timing, owner evidence, rejection
+examples and every other input must match. The profile writer can omit a merge with
+an identical unedited predecessor. Observation intake can reuse a fully validated half
+of a failed batch during its existing split retry. The switch changes no stored keys,
+publication deadlines or service tiers. Use the [decision counters](changes/2026-12-19-memory-reuse-readback.md)
+to check coverage and eligibility alongside gateway usage.
 
 ### Fresh enrichment queue capacity
 
@@ -1407,3 +1387,14 @@ The authenticated live conversation row may include `v3_recording_ids`. The phon
 Opening Summary requests the first eligible recap. Each subsequent five-minute interval of uninterrupted viewing can update the recap when there is new speech. Switching tabs, covering the detail or backgrounding the app resets the interval. An unchanged transcript reuses the displayed result.
 
 A `GET /v1/conversations/{conversation_id}/summary/live-catchup/stream` requests a recap of the current projected speech. The server checks the exact live conversation, the caller's compute policy and the summary lease. The detail response may include `live_summary.structured` and `live_summary.summary_covers_through`. The timestamp identifies the last speech included in that recap. A strictly later append preserves the earlier preview. Correcting covered speech invalidates it. Final processing uses its own summary and coverage fields.
+
+Live flushes on a v3 recording row skip the search-index sync: [change note](changes/2026-12-17-recording-flush-skips-search-sync.md).
+
+## Oversized conversations
+
+`CONVERSATION_HEADROOM_WRITES` defaults off. Roll out the readers first. With the switch on, the integration create-if-absent and summary claim transactions, v3 builder source patches and v3 on-open Notes patches target 32 KiB of parent headroom. Preexisting rows migrate only on a qualifying write. Indexed fields, exact claims, lease and delivery state remain inline. Conditional claims reread the stored revision to avoid publishing a hydrated client projection.
+
+* Transcript promotion also requires the owner's existing v3 multipart admission. The transaction writes the original protected turns in authenticated, digest-addressed Firestore parts, the tracking fingerprint and the parent together. It skips lake pointers, recurring links, locked and backfill-bound rows. It creates no lake copy. An indivisible turn may occupy one encrypted child up to 896 KiB. The inline tail may encode an empty list. Other parts retain their 384 KiB target, with 2 MiB decoded per part and 16 MiB overall. Promotion of an inline transcript is capped at 2 MiB of child writes. Unsupported sizes fail atomically.
+* `CONVERSATION_BINARY_EXTENSIONS` is an empty-by-default comma-separated list. Only admit opaque, unindexed top-level byte extensions with no raw consumers. Never list a domain field or a field with its own codec. A large compressible extension stays under its own key as a single-entry `_omi_binary_zlib_v1` map. Python restores it within a shared 1 MiB expansion limit. No production fields are admitted here.
+* Verify the Python conversation detail, list, export, search, agent and v3 builder, Notes, delivery, edit, migration, retirement and erasure paths on every serving and rollback image. Verify Go standard owner detail and list, plus any raw readers or maintenance jobs for admitted fields. Enhanced Go projection remains outside the standard adapter's support. Block activation where a reader cannot resolve a manifest, including pre-multipart Python and old Go detail. Do not use the historical binary for rollback.
+* Roll back by turning off headroom writes and keeping compatible readers. Do not rewrite parents, delete children or change retention. Existing conversation recursive erasure, v3 removal and account wipe cover the same child collection. Confirm full readback and erasure on an above-limit seed and both error-count windows after serving.

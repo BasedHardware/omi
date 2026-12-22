@@ -194,6 +194,7 @@ def sub():
 
 
 def situate(monkeypatch, sub, *, used: int, credit=None, plan=PlanType.basic, read_error=None):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'someone-else')
     monkeypatch.delenv('SUPPORT_TRANSCRIPTION_CREDIT_ENABLED', raising=False)
     monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: False, raising=False)
@@ -204,14 +205,16 @@ def situate(monkeypatch, sub, *, used: int, credit=None, plan=PlanType.basic, re
     monkeypatch.setattr(sub, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': used})
     reads = []
 
-    def read(uid):
+    def read(uid, *, include_credit, **kwargs):
+        if not include_credit:
+            return None, None
         reads.append(uid)
         if read_error:
             raise read_error
-        return credit
+        return None, credit
 
-    monkeypatch.setattr(support_credit, 'read_credit', read)
-    monkeypatch.setattr(support_credit.time, 'time', lambda: at('2026-11-28T00:00'))
+    monkeypatch.setattr(sub.cloud_admission_grace, 'read_funding', read)
+    monkeypatch.setattr(sub.time, 'time', lambda: at('2026-11-28T00:00'))
     return reads
 
 
@@ -228,20 +231,19 @@ def test_a_spent_credit_keeps_todays_exhausted_answer(monkeypatch, sub):
     assert (allowance.mode, allowance.reason) == ('on_device', 'plan_allowance_exhausted')
 
 
-def test_a_failed_credit_read_keeps_todays_exhausted_answer(monkeypatch, sub):
+def test_a_failed_credit_read_is_retryable(monkeypatch, sub):
     situate(monkeypatch, sub, used=BASIC, read_error=RuntimeError('blip'))
-    assert sub.resolve_transcription_allowance('uid').reason == 'plan_allowance_exhausted'
+    assert sub.resolve_transcription_allowance('uid').reason == 'allowance_unavailable'
 
 
-def test_a_malformed_credit_is_no_credit_so_the_exhausted_answer_stands(monkeypatch, sub):
+def test_malformed_credit_is_retryable(monkeypatch, sub):
     situate(monkeypatch, sub, used=BASIC, credit={'a': 'oops'})
-    allowance = sub.resolve_transcription_allowance('uid')
-    assert (allowance.mode, allowance.reason) == ('on_device', 'plan_allowance_exhausted')
+    assert sub.resolve_transcription_allowance('uid').reason == 'allowance_unavailable'
 
 
 def test_unreadable_past_usage_for_a_valid_credit_is_transient(monkeypatch, sub):
     situate(monkeypatch, sub, used=BASIC, credit={'a': entry('2026-11-20T00:00')})
-    monkeypatch.setattr(support_credit.time, 'time', lambda: at('2026-12-02T00:00'))
+    monkeypatch.setattr(sub.time, 'time', lambda: at('2026-12-02T00:00'))
     monkeypatch.setattr(
         support_credit, 'past_month_used', lambda uid, month: (_ for _ in ()).throw(CreditUnreadable('x'))
     )
@@ -264,7 +266,7 @@ def test_the_kill_switch_ignores_stored_credit(monkeypatch, sub):
 
 
 def test_users_within_their_allowance_never_read_the_credit(monkeypatch, sub):
-    reads = situate(monkeypatch, sub, used=100, credit={'a': entry('2026-11-27T12:00')})
+    reads = situate(monkeypatch, sub, plan=PlanType.plus, used=100, credit={'a': entry('2026-11-27T12:00')})
     assert sub.resolve_transcription_allowance('uid').reason == 'plan_within_allowance'
     assert reads == []
 
@@ -458,3 +460,53 @@ def test_status_reports_a_malformed_map_instead_of_failing(cli):
     result = cli.command.status(args, SimpleNamespace(apply=False), record)
     assert result['grants'][0]['stored_keys'] == ['bad'] and 'plan' not in result
     assert result['held_units'] == 6
+
+
+def test_free_support_credit_spent_below_display_limit_does_not_renew(monkeypatch, sub):
+    credit = {'a': entry('2026-11-27T12:00', seconds=60, baseline=0)}
+    situate(monkeypatch, sub, used=60, credit=credit)
+    assert sub.resolve_transcription_allowance('uid').reason == 'plan_allowance_exhausted'
+    monkeypatch.setattr(sub.time, 'time', lambda: at('2026-12-01T00:00'))
+    monkeypatch.setattr(support_credit, 'past_month_used', lambda uid, month: 60)
+    assert sub.resolve_transcription_allowance('uid', usage={}).reason == 'plan_allowance_exhausted'
+
+
+@pytest.mark.parametrize('raw', [None, {'bad': 'entry'}])
+def test_default_exhausted_credit_error_keeps_main_parking_answer(monkeypatch, sub, raw):
+    situate(monkeypatch, sub, used=BASIC)
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    read = MagicMock(return_value=raw, side_effect=RuntimeError('synthetic') if raw is None else None)
+    monkeypatch.setattr(support_credit, 'read_credit', read)
+    assert sub.resolve_transcription_allowance('uid').reason == 'plan_allowance_exhausted'
+    read.assert_called_once_with('uid')
+
+
+def test_default_monthly_plan_spends_before_support_credit(monkeypatch, sub):
+    situate(monkeypatch, sub, used=BASIC - 1)
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    credit = {'a': entry('2026-11-27T12:00', seconds=60, baseline=0)}
+    assert sub.resolve_transcription_allowance('uid', support_credit=credit).remaining_seconds == 1
+    assert (
+        sub.resolve_transcription_allowance(
+            'uid', usage={'transcription_seconds': BASIC + 5}, support_credit=credit
+        ).remaining_seconds
+        == 55
+    )
+    monkeypatch.setattr(sub.time, 'time', lambda: at('2026-12-01T00:00'))
+    monkeypatch.setattr(support_credit, 'past_month_used', lambda uid, month: BASIC + 5)
+    assert (
+        sub.resolve_transcription_allowance(
+            'uid', usage={'transcription_seconds': BASIC}, support_credit=credit
+        ).remaining_seconds
+        == 55
+    )
+
+
+@pytest.mark.parametrize('gate,left', [('false', 60), ('true', 0)])
+def test_past_grant_charges_against_the_selected_policy(monkeypatch, gate, left):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', gate)
+    grants = parse_grants({'a': entry('2026-11-20T00:00', seconds=60, baseline=0)})
+    remaining = remaining_by_grant(
+        grants, now=at('2026-12-02T00:00'), current_used=0, current_allowance=0, month_used=lambda m: 60
+    )
+    assert remaining == {'a': left}

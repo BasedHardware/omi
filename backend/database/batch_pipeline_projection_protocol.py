@@ -19,6 +19,22 @@ class ProjectionGenerationAmbiguous(ProjectionBlocked):
     """Validated intake reached the unresolved generation fence; never assign text."""
 
 
+class DeletedTargetRefused(ProjectionBlocked):
+    """A deleted conversation refused this row, but none of the row's own inputs is deleted.
+
+    The no-text deletion disposition needs a deleted input, so it refuses on every pass. The
+    planned output (or one of its donors) is the deleted conversation. ``conversation_id`` is
+    that conversation: an in-memory hint for the head park, never logged.
+    """
+
+    park_reason = 'deleted_target'
+
+    def __init__(self, *args, conversation_id: str | None = None, part_count: int = 1):
+        super().__init__(*args)
+        self.conversation_id = conversation_id
+        self.part_count = part_count
+
+
 class ProjectionReplay(Exception):
     def __init__(self, receipt: dict):
         self.receipt = receipt

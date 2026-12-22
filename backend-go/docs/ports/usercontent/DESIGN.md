@@ -4,10 +4,12 @@ DESIGN: The two independent apix declarations expose 15 routes in Unit and eight
 This package installs no routes. The comparison below uses backend/routers/users.py at
 a4d6bca7aa414e2e053e3770e411cfd0c07fb91c. Paths are relative to /v1/users unless absolute.
 
-## D4 admission at bc6ed5f363
+## [Admission](../apix/readonly-unlock-inventory.md)
 
-Only the public shared summary is pure. All 22 authenticated routes require
-the write gate because Python can register the device during authentication.
+Seven owner GETs require activity hooks, including the two people reads
+that can cache signed URLs. AI profile and webhook status remain mutations.
+The public shared summary uses no activity hook.
+
 The table describes handler operations separately. The legacy rating spans
 two roots, so its conversation and analytics reads share one owner-fenced
 snapshot. Require the stored rating UID to match the caller.

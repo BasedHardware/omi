@@ -67,6 +67,7 @@ enum RealtimeBackgroundContextDeliveryResult: Equatable, Sendable {
     let activityOpen: Bool
     let pendingTextInputCount: Int
     let pendingAudioChunkCount: Int
+    let pendingAudioBytes: Int
     let pendingVideoFrameCount: Int
     let pendingCommit: Bool
     let responseIdentityCount: Int
@@ -146,6 +147,12 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
   private var activeEventIdentity: RealtimeHubEventIdentity?
   private var completedGeminiEventIdentity: RealtimeHubEventIdentity?
   private var pendingAudio: [Data] = []
+  /// Bytes held in `pendingAudio`. Audio queued while the socket is not open (or
+  /// Gemini's activity window is closed) is capped FIFO drop-oldest at
+  /// `maxPendingAudioBytes` so a stalled connect during a locked hold cannot grow it
+  /// without bound.
+  private var pendingAudioBytes = 0
+  static let maxPendingAudioBytes = RealtimeReconnectAudioBuffer.maxBufferedAudioBytes
   /// Screen frames awaiting an open socket (base64, mime) — flushed into the turn in
   /// markReady. A cold first turn would otherwise drop the frame before connect.
   private var pendingVideo: [(b64: String, mime: String, turnID: VoiceTurnID?)] = []
@@ -296,6 +303,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
     beginTransportTerminationOnQueue()
     isOpen = false
     pendingAudio.removeAll()
+    pendingAudioBytes = 0
     pendingVideo.removeAll()
     pendingTextInputs.removeAll()
     pendingTrustedTurnInstruction = nil
@@ -387,7 +395,9 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
     q.async { [weak self] in
       guard let self else { return }
       guard self.isOpen, self.provider == .openai || self.activityOpen else {
-        self.pendingAudio.append(pcm)
+        RealtimeOmniService.appendBoundedAudio(
+          pcm, to: &self.pendingAudio, bytes: &self.pendingAudioBytes,
+          maxBytes: Self.maxPendingAudioBytes)
         return
       }
       self.appendAudioFrame(pcm)
@@ -404,6 +414,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
               activityOpen: self.activityOpen,
               pendingTextInputCount: self.pendingTextInputs.count,
               pendingAudioChunkCount: self.pendingAudio.count,
+              pendingAudioBytes: self.pendingAudioBytes,
               pendingVideoFrameCount: self.pendingVideo.count,
               pendingCommit: self.pendingCommit,
               responseIdentityCount: self.openAIResponseIdentities.count,
@@ -899,6 +910,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
       guard let self else { return }
       self.geminiResponsePending = false
       self.pendingAudio.removeAll()
+      self.pendingAudioBytes = 0
       self.pendingVideo.removeAll()
       self.pendingTextInputs.removeAll()
       self.pendingTrustedTurnInstruction = nil
@@ -1289,6 +1301,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
     guard isOpen, provider == .openai || activityOpen else { return }
     for chunk in pendingAudio { appendAudioFrame(chunk) }
     pendingAudio.removeAll()
+    pendingAudioBytes = 0
   }
 
   // MARK: - Receive + parse

@@ -35,6 +35,7 @@ func Unit(settings SettingsStore, registrationStore RegistrationStore, activity 
 	}
 	body := get
 	body.MaxBodyBytes = 64 << 10
+	body.JSONBody = true
 	const prefix = "/v1/users/"
 	unit := apix.Unit{Name: "user-notifications", Reasons: Reasons(), Routes: []apix.Route{
 		{Method: "POST", Pattern: prefix + "fcm-token", Policy: body, Handle: apix.Typed(decodeRegistration, func(ctx context.Context, call apix.Call, registration Registration) (answer, error) {

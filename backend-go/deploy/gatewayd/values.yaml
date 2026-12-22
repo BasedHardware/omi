@@ -1,0 +1,13 @@
+replicaCount: 0
+trafficEnabled: false
+image:
+  repository: gatewayd
+  tag: local
+  digest: ""
+resources:
+  requests:
+    cpu: "1"
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 1Gi

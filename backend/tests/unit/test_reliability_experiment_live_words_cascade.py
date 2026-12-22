@@ -29,6 +29,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fakeredis import FakeAsyncRedis
 
 from config import reliability_experiments
 from database import conversations_v3_leases as leases
@@ -443,7 +444,8 @@ def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_r
     for folder in ('config', 'database', 'models', 'routers', 'utils'):
         for path in (BACKEND / folder).rglob('*.py'):
             # Whole name only: the listen replay has an unrelated ``_replay_live_tail``.
-            if re.search(r'(?<![A-Za-z_])(?:v3_)?live_tail(?![A-Za-z_])', path.read_text()):
+            source = path.read_text()
+            if 'live_tail' in source and re.search(r'(?<![A-Za-z_])(?:v3_)?live_tail(?![A-Za-z_])', source):
                 holders.add(path.relative_to(BACKEND).as_posix())
     assert holders == {
         'config/reliability_experiments.py',
@@ -730,6 +732,7 @@ class Phone:
 
 @pytest.fixture
 def provider(monkeypatch):
+    monkeypatch.setattr(stream, 'get_async_redis_client', AsyncMock(return_value=FakeAsyncRedis()))
     monkeypatch.setattr(stream, 'RECEIVE_POLL_SECONDS', 0.02)
     stream._sessions.clear()
     raw = SimpleNamespace(send=Mock(return_value=True), finish=Mock(), is_connection_dead=False)

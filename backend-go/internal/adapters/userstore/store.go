@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
 
 // Store owns settings reads, writes, and post-commit cache eviction.
@@ -127,9 +128,12 @@ func (s *Store) Write(ctx context.Context, call apix.Call, patch users.Patch) er
 	}
 	fields, merge := mutations(patch)
 	if len(fields) == 0 {
+		if patch.Onboarding != nil {
+			writeacct.Record(ctx, writeacct.Onboarding, writeacct.SkippedUnchanged)
+		}
 		return nil
 	}
-	if err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		if merge {
 			return tx.Merge(ref, fields)
 		}
@@ -140,7 +144,11 @@ func (s *Store) Write(ctx context.Context, call apix.Call, patch users.Patch) er
 			return s.invalidateHomePolicy(tx, owner)
 		}
 		return nil
-	}); err != nil {
+	})
+	if patch.Onboarding != nil {
+		writeacct.Record(ctx, writeacct.Onboarding, writeacct.Result(err))
+	}
+	if err != nil {
 		if patch.Feedback != nil && errors.Is(err, docstore.ErrMissing) {
 			return users.ErrProfileMissing
 		}

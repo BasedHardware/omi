@@ -78,7 +78,7 @@ type EventStore interface {
 func eventRoutes(store EventStore) []apix.Route {
 	const pattern = "/v1/workstreams/{workstream_id}/events"
 	write := workflowWritePolicy()
-	read := focusPolicy(apix.BodyNone)
+	read := readPolicy()
 	read.DataDomain = apix.DomainActionItems
 	return []apix.Route{
 		{Method: "POST", Pattern: pattern, Policy: write, Handle: apix.Typed(decodeEvent,

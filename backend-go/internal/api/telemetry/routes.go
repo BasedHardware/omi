@@ -104,8 +104,15 @@ func (u *unit) clientRoutes() []apix.Route {
 }
 
 // userRoutes are routes 8 to 12: feedback, CSAT and the unsubscribe link.
+// FastAPI parses these models before admission. The client telemetry
+// endpoints above consume the raw request themselves.
+func jsonPolicy(p apix.Policy) apix.Policy {
+	p.JSONBody = true
+	return p
+}
+
 func (u *unit) userRoutes() []apix.Route {
-	feedback := activityPolicy(apix.DomainConversations, smallBody, "X-App-Build")
+	feedback := jsonPolicy(activityPolicy(apix.DomainConversations, smallBody, "X-App-Build"))
 	feedback.RateLimit = apix.RateLimit{
 		Name: "memories:modify", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow,
 	}
@@ -124,7 +131,7 @@ func (u *unit) userRoutes() []apix.Route {
 			Handle: u.withActivity(apix.Typed(decodeNothing, u.csatConfig, encodeCSATConfig), false),
 		},
 		{
-			Method: "POST", Pattern: "/v1/csat/ratings", Policy: activityPolicy(apix.DomainUserProfile, smallBody),
+			Method: "POST", Pattern: "/v1/csat/ratings", Policy: jsonPolicy(activityPolicy(apix.DomainUserProfile, smallBody)),
 			Handle: u.withActivity(apix.Typed(u.decodeCSATRating, u.rateCSAT, encodeCSATRating), true),
 		},
 		{
@@ -163,7 +170,7 @@ func (u *unit) announcementRoutes() []apix.Route {
 			Handle: u.withActivity(apix.Typed(decodePending, u.pending, announcementList), false),
 		},
 		{
-			Method: "POST", Pattern: one + "/dismiss", Policy: activityPolicy(domain, smallBody),
+			Method: "POST", Pattern: one + "/dismiss", Policy: jsonPolicy(activityPolicy(domain, smallBody)),
 			Handle: u.withActivity(apix.Typed(u.decodeDismiss, u.dismiss, encodeJSON[actionBody]), true),
 		},
 		{
@@ -175,11 +182,11 @@ func (u *unit) announcementRoutes() []apix.Route {
 			Handle: apix.Typed(decodeID, u.adminGet, announcementOne),
 		},
 		{
-			Method: "POST", Pattern: "/v1/announcements", Policy: adminPolicy(apix.EffectMutation, domain, documentBody),
+			Method: "POST", Pattern: "/v1/announcements", Policy: jsonPolicy(adminPolicy(apix.EffectMutation, domain, documentBody)),
 			Handle: apix.Typed(u.decodeCreate, u.adminCreate, announcementOne),
 		},
 		{
-			Method: "PUT", Pattern: one, Policy: adminPolicy(apix.EffectMutation, domain, documentBody),
+			Method: "PUT", Pattern: one, Policy: jsonPolicy(adminPolicy(apix.EffectMutation, domain, documentBody)),
 			Handle: apix.Typed(decodeUpdate, u.adminUpdate, announcementOne),
 		},
 		{

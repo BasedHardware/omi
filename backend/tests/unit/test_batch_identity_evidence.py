@@ -348,6 +348,56 @@ def test_stage_exhaustion_records_elapsed_time(original, monkeypatch, units):
     assert not calls and not cache and not result.speaker_resolution.owner_profile_compared
 
 
+@pytest.mark.parametrize('stage_name', ['reference', 'decode'])
+@pytest.mark.parametrize(
+    'stops_at, error, stop', [(45.0, 'artifact read deadline', 'deadline'), (3.0, 'artifact byte limit', 'cap')]
+)
+def test_a_read_stop_names_the_deadline_or_a_cap(original, monkeypatch, stage_name, stops_at, error, stop):
+    """Only a read that stopped at the resolver's own deadline counts as out of time for a labels run."""
+    from types import SimpleNamespace
+    from utils.conversations import batch_identity_evidence as evidence
+    from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+    from utils.observability import owner_recognition_diagnostics as owner_diagnostics
+
+    lane, cache, calls = original
+    tick = [0.0]
+    monkeypatch.setattr(evidence, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
+
+    def read(store, uid, conversation, units, budget, diagnostics, failure):
+        if stage_name == 'reference':
+            tick[0] = stops_at
+            raise ArtifactReadLimit(error)
+        return {'u': ('item', 'uri', SimpleNamespace(private_cloud_sync_enabled=True), 'policy')}
+
+    def decode(uid, conversation, references, store, artifacts, budget, deadline_arg, *a, **kw):
+        # The decode loop runs to the work deadline (the resolver's, less the revalidation reserve).
+        tick[0] = budget.deadline if error == 'artifact read deadline' else stops_at
+        raise ArtifactReadLimit(error)
+        yield
+
+    monkeypatch.setattr(batch, 'read_unit_references', read)
+    monkeypatch.setattr(batch, 'decode_unit_evidence', decode)
+    token = owner_diagnostics._RESOLVER.set({})
+    try:
+        reasons = []
+        result = evidence.load(
+            UID,
+            lane.conversation,
+            45.0,
+            cache={},
+            clip_seconds={},
+            extract=lambda *a, **kw: pytest.fail('no read, no embedding'),
+            max_attempts=10,
+            reason=reasons.append,
+        )
+        assert (result is None) is (stage_name == 'reference')
+        row = owner_diagnostics._RESOLVER.get()
+    finally:
+        owner_diagnostics._RESOLVER.reset(token)
+    assert reasons == ['read_budget'] and row['stop_reason'] == 'read_budget' and row['read_stop'] == stop
+    assert owner_diagnostics.ran_out_of_time(row) is (stop == 'deadline')
+
+
 def test_attempt_cap_embeds_the_label_with_the_most_speech_first(original):
     from utils.batch_pipeline.projection_segments import projection_segments
 
@@ -385,8 +435,9 @@ def test_reserve_scales_with_units_and_never_takes_most_of_the_budget():
 
     one = evidence.revalidation_reserve(0, [], 45)
     many = evidence.revalidation_reserve(47, [0.2] * 47, 45)
-    assert one == pytest.approx(3 * 0.5 * 1.5 + 3)
-    assert many == pytest.approx(3 * 6 * 0.2 * 1.5 + 3)
+    waves = -(-48 // evidence.REVALIDATION_WORKERS)
+    assert one == pytest.approx(2 * 0.5 * 1.5 + 4)
+    assert many == pytest.approx(2 * waves * 0.2 * 1.5 + 4)
     assert evidence.revalidation_reserve(300, [1.0] * 300, 45) == pytest.approx(18)
     assert evidence.revalidation_reserve(0, [], 5) == pytest.approx(2)
 
@@ -537,3 +588,77 @@ def test_read_timeout_after_a_unit_keeps_its_partial_vector(original, monkeypatc
     )
     assert segment.id in result.vectors
     assert result.vectors[segment.id].shape == (256,)
+
+
+def _counted_checks(original, monkeypatch, *, cached):
+    """Two decoded units; count every reference check by where it runs."""
+    from utils.conversations import batch_identity_evidence as evidence
+
+    lane, cache, calls = original
+    checks = []
+    decode = batch.decode_unit_evidence
+    phase = ['decode']
+
+    def counting(*args, **kwargs):
+        for item, pcm, words, validate in decode(*args, **kwargs):
+
+            def check(validate=validate):
+                checks.append(phase[0])
+                return validate()
+
+            yield item, pcm, words, check
+
+    monkeypatch.setattr(batch, 'decode_unit_evidence', counting)
+    real_load = evidence.load
+
+    def load(*args, **kwargs):
+        result = real_load(*args, **kwargs)
+        phase[0] = 'publication'
+        return result
+
+    monkeypatch.setattr(evidence, 'load', load)
+    if cached:
+        resolve(lane)
+        lane.conversation = Conversation(**lane.conversation.model_dump())
+        checks.clear()
+        phase[0] = 'decode'
+    conversation = resolve(lane)
+    return conversation, checks, calls
+
+
+def test_new_embedding_checks_its_unit_inline_and_twice_before_publication(original, monkeypatch):
+    conversation, checks, calls = _counted_checks(original, monkeypatch, cached=False)
+    assert conversation.speaker_resolution.status == 'resolved' and len(calls) == 2
+    # One inline check per unit sent for embedding, then one pass before the
+    # cache upload and one before publication (no pass at the end of load).
+    assert checks == ['decode'] * 2 + ['publication'] * 4
+
+
+def test_cached_units_skip_the_serial_check_and_the_post_upload_pass(original, monkeypatch):
+    conversation, checks, calls = _counted_checks(original, monkeypatch, cached=True)
+    assert conversation.speaker_resolution.status == 'resolved' and len(calls) == 2
+    # No audio leaves for embedding and nothing is uploaded: one pass remains.
+    assert checks == ['publication'] * 2
+
+
+def test_revocation_after_load_still_vetoes_publication(original, monkeypatch):
+    lane, cache, calls = original
+    real = stage.load_voiceprints_for_resolution
+
+    def revoke(*a, **kw):
+        lane.items['unit-a'] = replace(lane.items['unit-a'], privacy_generation=1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', revoke)
+    conversation = resolve(lane)
+    assert conversation.speaker_resolution.status == 'unavailable'
+    assert not any(s.is_user for s in conversation.transcript_segments)
+    assert not cache
+
+
+def test_check_all_reports_its_queue_wait():
+    from utils.conversations import batch_identity_evidence as evidence
+
+    waits = []
+    assert evidence.check_all([lambda: True] * 3, waits.append)
+    assert len(waits) == 1 and waits[0] >= 0

@@ -182,6 +182,11 @@
 	<key>NSAccessorySetupBluetoothCompanyIdentifiers</key>
 	<array>
 		<string>005D</string>
+		<string>FFFF</string>
+	</array>
+	<key>NSAccessorySetupBluetoothNames</key>
+	<array>
+		<string>Pendant</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Omi uses Bluetooth to connect to your Omi wearable and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>

@@ -1,5 +1,7 @@
 'use client';
 
+import { startConversationLink } from '@/lib/conversationOpen';
+
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from '@tschk/moonshine-next/navigation';
 import { motion } from 'framer-motion';
@@ -403,7 +405,8 @@ export function RecapDetailPanel({
     if (onConversationClick) {
       onConversationClick(conversationId);
     } else {
-      router.push(`/conversations?id=${conversationId}`);
+      startConversationLink(conversationId);
+      router.push(`/conversations?id=${encodeURIComponent(conversationId)}`);
     }
   };
 

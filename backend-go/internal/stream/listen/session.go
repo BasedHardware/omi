@@ -80,8 +80,18 @@ func Relay(drain context.Context, wall clock.Clock, client, upstream Socket, aud
 	event := p.run(drain, wall, fromClient, fromUpstream)
 	plan := rules.PlanClose(event)
 	if plan.FlushFirst && p.audio != nil {
+		upstreamClosed := event.Cause == rules.CauseUpstreamClosed
+		if upstreamClosed && drain.Err() == nil {
+			// Take only the reader's ready handoff. Never wait for another frame.
+			select {
+			case msg := <-fromClient:
+				p.fromClient(msg)
+			default:
+			}
+		}
 		err := p.audio.flush(p.session, p.upstream, p.audio.policy.Close(wall.Now()))
-		if err != nil {
+		// A failed tail write must not replace Python's close with an edge fault.
+		if err != nil && !upstreamClosed {
 			plan = rules.PlanClose(rules.Event{Cause: rules.CauseEdgeFault})
 		}
 	}

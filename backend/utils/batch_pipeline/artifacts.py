@@ -9,6 +9,7 @@ callers must not substitute cached profile data for that transactional check.
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -23,10 +24,17 @@ from google.cloud.storage.retry import DEFAULT_RETRY
 from google.api_core.exceptions import DeadlineExceeded, NotFound, PreconditionFailed
 
 from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.recovery_disposition import silence_payload
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
-from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC, materialize, read_reference
+from utils.batch_pipeline.source_audio import (
+    MAGIC as RECORD_MAGIC,
+    MAX_REFERENCES,
+    InvalidRetainedManifest,
+    materialize,
+    read_reference,
+)
 from config.record_wal_storage import canonical_regional_bucket
 from database.storage_transport_errors import TIMEOUT_ERRORS as STORAGE_TIMEOUT_ERRORS
 from config.refactor_modes import default_on
@@ -34,6 +42,7 @@ from database.batch_pipeline_staging import (
     RESULT_RESERVATION_METADATA,
     ResultReservationUnavailable,
     StagedResultURI,
+    note_reservation_candidate,
     result_attach_retirement_enabled,
 )
 from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, WAVE1_EVENTS, avoided
@@ -103,7 +112,7 @@ class ArtifactStore:
         namespace: str,
         authorize: Callable[[WorkItem], ProtectionContext],
         key_for_owner: Callable[[str], bytes],
-        register_artifact: Callable[..., None],
+        register_artifact: Callable[..., ProtectionContext | None],
         shadow_result: Callable | None = None,
         authorize_read: Callable | None = None,
         bind_result_generation: Callable[[WorkItem, str, str], None] | None = None,
@@ -176,13 +185,17 @@ class ArtifactStore:
         limit: int,
         *,
         result_key: str | None = None,
+        intake_silence: bool = False,
         record_origin: bool | None = None,
         record_lane_owner: str | None = None,
+        handback: bool = False,
     ) -> str:
         if not body or len(body) > limit:
             raise ValueError('batch artifact exceeds bounded payload size')
-        context = self.authorize(item)
-        if item.privacy_generation is None or context.generation != item.privacy_generation:
+        # A rollback manifest takes its encryption context from the fresh
+        # registration transaction. Both live checks around the upload remain.
+        context = None if handback else self.authorize(item)
+        if item.privacy_generation is None or (context is not None and context.generation != item.privacy_generation):
             raise PermissionError('batch artifacts require the admitted privacy generation')
         key = result_key or uuid4().hex
         if not re.fullmatch(r'[0-9a-f]{32}', key):
@@ -194,7 +207,7 @@ class ArtifactStore:
         # Reserved random names are create-only and are never reused. The outbox
         # may erase this unique name before the provider returns its generation.
         registered_at = time.monotonic()
-        leaf_timings.call(
+        registered = leaf_timings.call(
             'artifact_register',
             self.register_artifact,
             item,
@@ -202,9 +215,16 @@ class ArtifactStore:
             kind,
             context,
             **({'record_origin': record_origin} if record_origin is not None else {}),
+            **({'intake_silence': True} if intake_silence else {}),
             **({'record_lane_owner': record_lane_owner} if record_lane_owner is not None else {}),
             **({'result_reservation_id': reservation_id} if reservation_id else {}),
         )
+        if handback:
+            if not isinstance(registered, ProtectionContext) or registered.generation != item.privacy_generation:
+                raise PermissionError('registration did not authorize the manifest')
+            context = registered
+        if context is None:
+            raise PermissionError('missing artifact protection')
         self._unchanged(item, context)
         if kind == 'voice_evidence':
             self.verify_voice_retention()
@@ -242,6 +262,8 @@ class ArtifactStore:
         uri = f'gs://{self.bucket_name}/{name}#{generation}'
         if bind and reservation_id:
             bind(item, uri, reservation_id)
+        elif bind and kind == 'results':
+            note_reservation_candidate('upload', uri)
         if (
             kind in {'audio', 'results'}
             and result_key is None
@@ -391,7 +413,7 @@ class ArtifactStore:
         else:
             sealed = download(reload_size())
         if read_budget is not None:
-            read_budget.received_bytes += len(sealed)
+            read_budget.record_received(len(sealed))
             read_budget.timeout(60)
         if len(sealed) > limit + len(MAGIC) + 28 or not sealed.startswith(MAGIC):
             raise ValueError('invalid batch artifact envelope')
@@ -448,11 +470,23 @@ class ArtifactStore:
         return payload
 
     def stage_audio(
-        self, item: WorkItem, wav: bytes, *, record_origin: bool | None = None, record_lane_owner: str | None = None
+        self,
+        item: WorkItem,
+        wav: bytes,
+        *,
+        record_origin: bool | None = None,
+        record_lane_owner: str | None = None,
+        handback: bool = False,
     ) -> str:
         """Admission calls this before enqueue; audio AAD excludes its own URI."""
         return self._write(
-            item, 'audio', wav, AUDIO_LIMIT, record_origin=record_origin, record_lane_owner=record_lane_owner
+            item,
+            'audio',
+            wav,
+            AUDIO_LIMIT,
+            record_origin=record_origin,
+            record_lane_owner=record_lane_owner,
+            handback=handback,
         )
 
     def stage_record_plan(self, item: WorkItem, plan: dict, *, record_lane_owner: str | None = None) -> str:
@@ -466,6 +500,42 @@ class ArtifactStore:
 
     def load_record_plan(self, item: WorkItem, uri: str) -> dict:
         return json.loads(self._read(item, uri, 'audio', RESULT_LIMIT))
+
+    def load_record_source_table(self, item: WorkItem, *, read_budget=None) -> tuple[float, list[dict[str, Any]]]:
+        """Read and verify only a staged record job's OMIRECORD1 capture_at and source references."""
+        body = self._read(item, item.audio_uri, 'audio', RESULT_LIMIT, read_budget=read_budget)
+        if not body.startswith(RECORD_MAGIC):
+            raise InvalidRetainedManifest('record job audio is not a retained source manifest')
+        try:
+            manifest = json.loads(body[len(RECORD_MAGIC) :])
+        except ValueError:
+            raise InvalidRetainedManifest('retained audio manifest is not JSON') from None
+        finally:
+            del body
+        references = manifest.get('references') if isinstance(manifest, dict) else None
+        capture_at = manifest.get('capture_at') if isinstance(manifest, dict) else None
+        if (
+            not isinstance(references, list)
+            or not isinstance(manifest.get('context'), dict)
+            or not 1 <= len(references) <= MAX_REFERENCES
+            or manifest.get('owner_id') != item.owner_id
+            or manifest.get('conversation_id') != item.conversation_id
+            or isinstance(capture_at, bool)
+            or not isinstance(capture_at, (int, float))
+            or not math.isfinite(capture_at)
+            or capture_at <= 0
+            or capture_at != item.capture_at
+        ):
+            raise InvalidRetainedManifest('retained audio manifest binding mismatch')
+        result = [dict(ref) for ref in references if isinstance(ref, dict)]
+        manifest.clear()
+        if len(result) != len(references):
+            raise InvalidRetainedManifest('malformed retained audio manifest')
+        return float(capture_at), result
+
+    def load_record_references(self, item: WorkItem, *, read_budget=None) -> list[dict[str, Any]]:
+        """Read and verify only a staged record job's OMIRECORD1 source reference table (no audio decode)."""
+        return self.load_record_source_table(item, read_budget=read_budget)[1]
 
     def fetch_audio(self, item: WorkItem, *, read_budget=None, confirm_retained_digest=False) -> bytes:
         body = self._read(item, item.audio_uri, 'audio', AUDIO_LIMIT, read_budget=read_budget)
@@ -521,6 +591,13 @@ class ArtifactStore:
             return wav
         return body
 
+    def stage_intake_silence(self, item: WorkItem, duration: float, *, record_origin: bool) -> str:
+        """Reserve the worker's strict-silence result before atomic intake."""
+        if item.shadow or item.requires_compute_admission:
+            raise ValueError('intake silence cannot enter shadow or compute admission')
+        body = json.dumps(silence_payload(duration), allow_nan=False, separators=(',', ':')).encode()
+        return self._write(item, 'results', body, RESULT_LIMIT, record_origin=record_origin, intake_silence=True)
+
     def persist_result(self, item: WorkItem, payload: dict[str, Any], *, record_origin: bool | None = None) -> str:
         if item.shadow:
             # Shadow transcripts/diarization never enter durable storage.
@@ -552,11 +629,8 @@ class ArtifactStore:
             return None
         uri = f'gs://{self.bucket_name}/{name}#{int(blob.generation)}'
         bind = self.bind_result_generation
-        reservation_id = (
-            (blob.metadata or {}).get(RESULT_RESERVATION_METADATA)
-            if bind and result_attach_retirement_enabled()
-            else None
-        )
+        retirement = bind and result_attach_retirement_enabled()
+        reservation_id = (blob.metadata or {}).get(RESULT_RESERVATION_METADATA) if retirement else None
         # Authenticate the owner, admitted clocks, generation and encrypted body
         # before acknowledging an upload whose successful reply was lost.
         observed = RecoveryObservation(blob)
@@ -570,6 +644,9 @@ class ArtifactStore:
                 payload = self.load_result(item, uri)
             if bind and reservation_id:
                 bind(item, uri, reservation_id)
+            elif bind and not retirement:
+                # Legacy objects have no reservation metadata. Count every authenticated recovery.
+                note_reservation_candidate('recover', uri)
         except ResultReservationUnavailable:
             return None
         except NotFound:

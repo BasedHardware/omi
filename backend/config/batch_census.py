@@ -64,7 +64,7 @@ VENDOR_HOLD_REASONS = (
     'legacy',
 )
 QUARANTINE_REASONS = ('worker_failed', 'legacy')
-DEAD_REASONS = ('held_expired', 'input_expiring', 'record_barrier_aged', 'legacy')
+DEAD_REASONS = ('held_expired', 'input_expiring', 'record_barrier_aged', 'record_admission_refused', 'legacy')
 PRIVACY_REASONS = (
     'account_deleted',
     'account_missing',
@@ -395,8 +395,8 @@ JOB_ENTRIES = (
     _job(
         'allowance_held',
         note=(
-            'Policy parked; no late-work alarm; entitlement-generation release. The staged input still ages: '
-            'staged_input age warning at 51d, day-59 input_expiring backstop.'
+            'Policy parked; no late-work alarm; entitlement-generation release. The staged input is kept at any age '
+            '(#27930); staged_input age warning at 51d applies only to age-deleted (session-staging/) holds.'
         ),
     ),
     _job(
@@ -941,6 +941,7 @@ JOB_STATE_MODULES = (
     'utils/batch_pipeline/overflow_pump.py',
     'utils/batch_pipeline/record_seal_nojob.py',
     'utils/batch_pipeline/record_lease_append.py',
+    'utils/batch_pipeline/record_retry_next.py',
     'utils/batch_pipeline/merge.py',
     'database/record_partial.py',
     'database/batch_pipeline_artifact_missing.py',

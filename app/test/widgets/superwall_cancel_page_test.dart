@@ -28,6 +28,10 @@ class _Usage extends UsageProvider {
   final cancels = <(String?, String?)>[];
   bool cancelOk = true;
   int refreshes = 0;
+  int catalogLoads = 0;
+
+  @override
+  Future<void> loadAvailablePlans() async => catalogLoads++;
 
   @override
   Future<void> fetchSubscription({bool fresh = false}) async => refreshes++;
@@ -44,9 +48,7 @@ UserSubscriptionResponse _response(Subscription sub) => UserSubscriptionResponse
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     );
 
 int _at(Duration fromNow) => DateTime.now().add(fromNow).millisecondsSinceEpoch ~/ 1000;
@@ -362,6 +364,7 @@ void main() {
     expect((await events(tester, 'Subscription Cancel Offer Accepted')).single,
         {'offer': 'yearly_first_year_199', 'outcome': 'applied'});
     expect(await events(tester, 'Subscription Cancel Abandoned'), isEmpty);
+    expect(harness.usage.catalogLoads, 1);
   });
 
   testWidgets('an offer the server fails to apply leaves the screen open and says failed', (tester) async {

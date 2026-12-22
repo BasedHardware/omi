@@ -48,15 +48,18 @@ type service struct {
 }
 
 func (s service) readRoutes(store PureRead) []apix.Route {
-	read := policy(apix.EffectPureRead, apix.BodyNone)
 	debug := policy(apix.EffectPureRead, apix.BodyNone, debugHeader, platformHeader, deviceHeader)
+	return append(statusRoutes(store), apix.Route{Method: "GET", Pattern: "/v1/task-intelligence/debug/evaluations/{evaluation_id}", Policy: debug,
+		Handle: apix.Typed(s.decodeDebug, s.debug(store), document)})
+}
+
+func statusRoutes(store StatusReads) []apix.Route {
+	read := policy(apix.EffectPureRead, apix.BodyNone)
 	return []apix.Route{
 		{Method: "GET", Pattern: "/v1/task-integrations", Policy: read,
 			Handle: apix.Typed(empty, readHandler(store.Status), body[Status])},
 		{Method: "GET", Pattern: "/v1/task-integrations/default", Policy: read,
 			Handle: apix.Typed(empty, readHandler(store.Default), body[Default])},
-		{Method: "GET", Pattern: "/v1/task-intelligence/debug/evaluations/{evaluation_id}", Policy: debug,
-			Handle: apix.Typed(s.decodeDebug, s.debug(store), document)},
 	}
 }
 
@@ -80,7 +83,7 @@ func (s service) mutationRoutes(store Store) []apix.Route {
 func policy(effect apix.Effect, maxBody int64, headers ...string) apix.Policy {
 	return apix.Policy{Effect: effect, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: maxBody, Headers: headers, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems}
+		MaxBodyBytes: maxBody, JSONBody: maxBody != apix.BodyNone, Headers: headers, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems}
 }
 
 func empty(apix.Input) (struct{}, *apix.Error) { return struct{}{}, nil }

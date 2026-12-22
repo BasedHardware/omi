@@ -207,11 +207,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
         _bluetoothPermissionNeedsSettings = permissionStatusIsPermanentDenial(bleStatus);
         updateBluetoothPermission(bleStatus.isGranted);
       } else {
-        PermissionStatus bleScanStatus = await Permission.bluetoothScan.request();
-        PermissionStatus bleConnectStatus = await Permission.bluetoothConnect.request();
-        _bluetoothPermissionNeedsSettings =
-            permissionStatusIsPermanentDenial(bleScanStatus) || permissionStatusIsPermanentDenial(bleConnectStatus);
-        updateBluetoothPermission(bleConnectStatus.isGranted && bleScanStatus.isGranted);
+        final nearby = await requestNearbyDevicesPermission();
+        _bluetoothPermissionNeedsSettings = nearby.needsSettings;
+        updateBluetoothPermission(nearby.granted);
         // Android 11 and below require location permission for BLE scanning
         if (PlatformService.isAndroid) {
           final deviceInfo = await DeviceInfoPlugin().androidInfo;

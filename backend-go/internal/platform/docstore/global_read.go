@@ -17,6 +17,10 @@ func (s *Store) ReadGlobal(ctx context.Context, ref Ref, dst any) (found bool, e
 	if !globalReadable(ref.path) {
 		return false, &GlobalPathError{}
 	}
+	return s.readDocument(ctx, ref, dst)
+}
+
+func (s *Store) readDocument(ctx context.Context, ref Ref, dst any) (bool, error) {
 	doc := s.client.Doc(ref.path)
 	if doc == nil {
 		return false, ErrPath
@@ -50,6 +54,26 @@ func (s *Store) ScanGlobal(ctx context.Context, scan GroupScan) ([]ScanRow, erro
 		return nil, &GlobalPathError{}
 	}
 	return s.scanRootPage(ctx, scan)
+}
+
+// TelemetryDay reads only a fleet summary, never a caller-selected root or child.
+func (s *Store) TelemetryDay(ctx context.Context, day string) (map[string]any, bool, error) {
+	ref, err := Doc("client_telemetry_days", day)
+	if err != nil {
+		return nil, false, err
+	}
+	var data map[string]any
+	found, err := s.readDocument(ctx, ref, &data)
+	return data, found, err
+}
+
+// TelemetryDayShards limits the projection and equality query to one fleet day.
+func (s *Store) TelemetryDayShards(ctx context.Context, day string) ([]ScanRow, error) {
+	return s.scanRootPage(ctx, GroupScan{
+		Collection: "client_telemetry_day_shards", Limit: 500,
+		Filters: []Filter{{Field: "day", Operator: "==", Value: day}},
+		Fields:  []string{"day", "shard_id", "series", "voice"},
+	})
 }
 
 // DesktopReleases projects only legacy feed fields without opening other
@@ -168,14 +192,10 @@ func (*GlobalPathError) Unwrap() error { return ErrPath }
 func globalReadable(path string) bool {
 	// Fleet summaries and operator classifications have no readable children.
 	// Only the product document contains public CSAT configuration.
-	root, id, document := strings.Cut(path, "/")
+	root, id, _ := strings.Cut(path, "/")
 	switch root {
 	case "csat_config":
 		return id == "product"
-	case "client_telemetry_days":
-		return document && !strings.Contains(id, "/")
-	case "client_telemetry_day_shards":
-		return !document
 	case "client_telemetry_channel_roster":
 		return !strings.Contains(id, "/")
 	}

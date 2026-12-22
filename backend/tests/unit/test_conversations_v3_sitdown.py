@@ -3,9 +3,14 @@ while CONVERSATIONS_V3_SITDOWN_AT_DEFAULT is on (the default), marks pauses for 
 sit-down's talk into one card. These tests contrast it with hard boundaries, the switch's off path."""
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
+from config.policy import ProjectionPolicy
+from tests.unit.test_batch_pipeline_hold_recovery import real_projection  # noqa: F401
+from utils.batch_pipeline import projection_segments
+from utils.batch_pipeline.projection_hold_observability import TIMING_HOLDS
 from utils.conversations.v3 import outline, planner
 
 AT = datetime(2026, 11, 18, tzinfo=timezone.utc)
@@ -161,3 +166,40 @@ def test_cap_cuts_stay_put_as_a_live_stretch_grows():
         for earlier, later in zip(passes, passes[1:]):
             assert later[: len(earlier)] == earlier
         assert all(passes)
+
+
+def test_over_cap_source_line_keeps_its_own_part():
+    raw = recording([segment(0, 20), segment(2, 20, end=7203), segment(7204, 20), segment(7206, 20)])
+    groups = outline.stretches([raw], AT + timedelta(hours=3), silence_gap=GAP, lock_delay=GAP)
+    assert len(groups) == 1
+
+    planned = planner.windows(groups, [[entry(1)]], cohesion=True, silence_gap=GAP)
+    assert [window['lines'] for window in planned] == [
+        groups[0]['lines'][:1],
+        groups[0]['lines'][1:2],
+        groups[0]['lines'][2:],
+    ]
+
+
+@pytest.mark.parametrize(
+    'start,end,reason',
+    [(0, 7201, 'segment_over_cap'), (1_700_000_000, 1_700_000_001, 'transcript_clock')],
+)
+def test_batch_projection_holds_invalid_grouped_segment_clocks(real_projection, monkeypatch, start, end, reason):
+    lane = real_projection
+    counter = TIMING_HOLDS.labels(reason=reason)
+    before = counter._value.get()
+    monkeypatch.setattr(
+        projection_segments, 'postprocess_words', lambda *args, **kwargs: [SimpleNamespace(start=start, end=end)]
+    )
+
+    for _ in range(2):
+        lane.projector.assign_parts(
+            lane.work, lane.entry, lane.binding, finish=False, policy=ProjectionPolicy(), job=lane.job
+        )
+
+    assert lane.entry['projection_state'] == 'quarantine_held'
+    assert lane.entry['projection']['hold_reason'] == reason
+    assert lane.job['audio_uri'] == lane.work.audio_uri
+    assert lane.entry['result'] == lane.result
+    assert counter._value.get() == before + 1

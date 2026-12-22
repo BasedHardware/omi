@@ -5,14 +5,18 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
+	"log/slog"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 var (
@@ -26,10 +30,14 @@ var (
 
 // Store reads a tenant's conversation documents through their deletion fence.
 type Store struct {
-	docs       *docstore.Store
-	codec      crypt.Codec
-	shares     ShareIndex
-	recordings RecordingObjects
+	speechCursor pagecursor.Codec
+	docs         *docstore.Store
+	batchStage   string
+	log          *slog.Logger
+	codec        crypt.Codec
+	shares       ShareIndex
+	recordings   RecordingObjects
+	list         *listRead
 }
 
 // New constructs a read adapter with the configured transcript codec.
@@ -59,55 +67,54 @@ func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store
 	return s
 }
 
-// Detail reads one owner view with an optional provenance constraint.
-func (s *Store) Detail(ctx context.Context, call apix.Call, query conversations.DetailQuery) (Detail, error) {
-	detail, err := s.readDetail(ctx, call, query)
-	if errors.Is(err, crypt.ErrUnreadable) {
-		return Detail{}, ErrUnsupported
-	}
-	return detail, err
-}
-
 type storedDetail struct {
-	Language             *string                   `firestore:"language"`
-	AppResults           []conversations.AppResult `firestore:"apps_results"`
-	HasPhotos            bool                      `firestore:"has_photos"`
-	UpdatedAt            time.Time                 `firestore:"-"`
-	Arrival              *time.Time                `firestore:"arrival_at"`
-	RecordedStart        *time.Time                `firestore:"recorded_start"`
-	RecordedEnd          *time.Time                `firestore:"recorded_end"`
-	Clock                *string                   `firestore:"clock"`
-	ID                   string                    `firestore:"id"`
-	CreatedAt            time.Time                 `firestore:"created_at"`
-	StartedAt            *time.Time                `firestore:"started_at"`
-	FinishedAt           *time.Time                `firestore:"finished_at"`
-	FolderID             *string                   `firestore:"folder_id"`
-	Source               *string                   `firestore:"source"`
-	Status               *string                   `firestore:"status"`
-	HomeHidden           *bool                     `firestore:"home_hidden"`
-	MergedInto           string                    `firestore:"sync_merged_into"`
-	Deleted              bool                      `firestore:"deleted"`
-	RecordLaneOwner      string                    `firestore:"record_lane_owner"`
-	Deferred             bool                      `firestore:"deferred"`
-	Derived              *bool                     `firestore:"v3_derived"`
-	Duplicate            string                    `firestore:"dream_duplicate_of"`
-	Recording            *bool                     `firestore:"recording"`
-	Starred              bool                      `firestore:"starred"`
-	Visibility           *string                   `firestore:"visibility"`
-	Locked               bool                      `firestore:"is_locked"`
-	Discarded            bool                      `firestore:"discarded"`
-	Protection           string                    `firestore:"data_protection_level"`
-	Structured           *storedNote               `firestore:"structured"`
-	UserTitle            string                    `firestore:"user_title"`
-	Transcript           any                       `firestore:"transcript_segments"`
-	Compressed           bool                      `firestore:"transcript_segments_compressed"`
-	UserKept             bool                      `firestore:"sync_relevance_user_kept"`
-	FolderUserSet        bool                      `firestore:"folder_user_set"`
-	InlinePhotos         []any                     `firestore:"photos"`
-	BridgePending        map[string]any            `firestore:"sync_bridge_pending"`
-	RelevanceDecision    map[string]any            `firestore:"relevance_decision"`
-	TranscriptionDue     *time.Time                `firestore:"home_transcription_deadline_at"`
-	EpisodeTranscriptDue *time.Time                `firestore:"episode_transcription_deadline_at"`
+	mcpRevision       string
+	mcpCorrection     string
+	Language          *string                   `firestore:"language"`
+	AppResults        []conversations.AppResult `firestore:"apps_results"`
+	HasPhotos         bool                      `firestore:"has_photos"`
+	UpdatedAt         time.Time                 `firestore:"-"`
+	Arrival           *time.Time                `firestore:"arrival_at"`
+	RecordedStart     *time.Time                `firestore:"recorded_start"`
+	RecordedEnd       *time.Time                `firestore:"recorded_end"`
+	Clock             *string                   `firestore:"clock"`
+	ID                string                    `firestore:"id"`
+	CreatedAt         time.Time                 `firestore:"created_at"`
+	StartedAt         *time.Time                `firestore:"started_at"`
+	FinishedAt        *time.Time                `firestore:"finished_at"`
+	FolderID          *string                   `firestore:"folder_id"`
+	Source            *string                   `firestore:"source"`
+	Status            *string                   `firestore:"status"`
+	HomeHidden        *bool                     `firestore:"home_hidden"`
+	MergedInto        string                    `firestore:"sync_merged_into"`
+	Deleted           bool                      `firestore:"deleted"`
+	RecordLaneOwner   string                    `firestore:"record_lane_owner"`
+	Deferred          bool                      `firestore:"deferred"`
+	Derived           *bool                     `firestore:"v3_derived"`
+	Duplicate         string                    `firestore:"dream_duplicate_of"`
+	Recording         *bool                     `firestore:"recording"`
+	Starred           bool                      `firestore:"starred"`
+	Visibility        *string                   `firestore:"visibility"`
+	Locked            bool                      `firestore:"is_locked"`
+	Discarded         bool                      `firestore:"discarded"`
+	Protection        string                    `firestore:"data_protection_level"`
+	Structured        *storedNote               `firestore:"structured"`
+	UserTitle         string                    `firestore:"user_title"`
+	Transcript        any                       `firestore:"transcript_segments"`
+	Compressed        bool                      `firestore:"transcript_segments_compressed"`
+	UserKept          bool                      `firestore:"sync_relevance_user_kept"`
+	FolderUserSet     bool                      `firestore:"folder_user_set"`
+	InlinePhotos      []any                     `firestore:"photos"`
+	BridgePending     map[string]any            `firestore:"sync_bridge_pending"`
+	RelevanceDecision map[string]any            `firestore:"relevance_decision"`
+
+	assignments           any
+	assignmentsCompressed any
+
+	wait      captureWait
+	retryable *bool
+	coverage  string
+	client    any
 }
 
 type storedNote struct {
@@ -129,6 +136,12 @@ func (s *Store) ReadDetail(ctx context.Context, call apix.Call, id string, inclu
 func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversations.DetailQuery) (Detail, error) {
 	id, includeDiscarded, source := query.ID, query.IncludeDiscarded, query.Source
 	owner := call.Tenant()
+	ctx, cancel, budget := s.viewContext(ctx)
+	defer cancel()
+	// Reserve the tombstone and parent before opening the read-only snapshot.
+	if err := budget.charge(2); err != nil {
+		return Detail{}, err
+	}
 	var detail Detail
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		detail = Detail{}
@@ -136,43 +149,102 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		if err != nil {
 			return err
 		}
-		if source != nil {
-			if *source != "omi" {
-				return conversations.ErrSource
-			}
-			if row.Source == nil || *row.Source != "omi" {
-				return ErrMissing
-			}
+		if err = row.checkSource(source); err != nil {
+			return err
 		}
 		if err = applyVisibility(&row, query.Now, includeDiscarded && !query.DefaultDiscarded); err != nil {
 			return err
 		}
-		if hydrateErr := hydrateDetailMultipart(tx, id, &row, includeDiscarded); hydrateErr != nil {
+		if hydrateErr := s.hydrateDetailMultipart(tx, owner, id, &row, includeDiscarded, budget); hydrateErr != nil {
 			return hydrateErr
 		}
+		wait := row.wait
+		row.wait = captureWait{}
 		detail, err = s.decodeOwnerDetail(owner, row, version, includeDiscarded)
-		if err == nil && row.HasPhotos && !row.hasMalformedEnhancedTranscript() {
-			detail.Photos, err = readPhotos(tx, []string{"conversations", id})
+		if err != nil {
+			return err
+		}
+		row.ownerFields(&detail, wait)
+		if row.HasPhotos && !row.hasMalformedEnhancedTranscript() {
+			detail.Photos, err = readPhotos(tx, []string{"conversations", id}, min(500, budget.MaxDocuments-budget.Charged))
+		}
+		if err == nil && wait.present(&detail, row, query.Now) {
+			rows := []Detail{detail}
+			s.admissions(tx, rows, map[string]string{id: row.UserTitle}, query.Now)
+			detail = rows[0]
 		}
 		return err
 	})
 	if err != nil {
 		return Detail{}, err
 	}
+	if err := budget.charge(0); err != nil {
+		return Detail{}, err
+	}
 	return detail, nil
 }
 
-func hydrateDetailMultipart(tx docstore.TenantReadTx, id string, row *storedDetail, includeDiscarded bool) error {
+func (row storedDetail) checkSource(source *string) error {
+	if source == nil {
+		return nil
+	}
+	if *source != "omi" {
+		return conversations.ErrSource
+	}
+	if valueOr(row.Source, "") != "omi" {
+		return ErrMissing
+	}
+	return nil
+}
+
+// Only the snapshot reader can produce this type. An inline Firestore array
+// must never bypass the enhanced owner-detail protection check.
+type openedEnhancedParts []any
+
+func (s *Store) hydrateDetailMultipart(tx docstore.TenantReadTx, owner, id string, row *storedDetail, includeDiscarded bool, budget *viewBudget) error {
 	manifest, ok := row.Transcript.(map[string]any)
-	if !ok || manifest["format"] != multipartFormat || row.Protection != "standard" ||
+	if !ok || manifest["format"] != multipartFormat ||
 		rules.Detail(row.access(), includeDiscarded) != rules.Visible {
 		return nil
 	}
-	parts, err := readMultipart(tx, id, manifest)
+	enhanced := row.Protection == "enhanced"
+	if enhanced {
+		if manifest["body_codec"] != "owner_encrypted_binary_v2" {
+			return crypt.ErrUnreadable
+		}
+	} else if row.Protection != "standard" {
+		return nil
+	}
+	if keys, ok := manifest["parts"].([]any); ok && len(keys) <= maxParts {
+		if err := budget.charge(len(keys)); err != nil {
+			return err
+		}
+	}
+	parts, err := readMultipart(tx, owner, id, manifest, s.codec)
 	if err != nil {
 		return err
 	}
-	row.Transcript, row.Compressed = parts, false
+	if enhanced {
+		data := map[string]any{
+			"transcript_segments":                   parts.Segments,
+			"manual_speaker_assignments":            row.assignments,
+			"manual_speaker_assignments_compressed": row.assignmentsCompressed,
+		}
+		reveal := func(raw any, compressed bool) (any, error) {
+			return storedcodec.RevealJSON(s.codec, owner, raw, compressed)
+		}
+		// The folder wire model never exposes recurring voice IDs.
+		if err := rowprep.PrepareSpeakers(data, parts.PartEnds, owner, s.codec, budget.clk.Now(), nil, reveal); err != nil {
+			return err
+		}
+		turns, ok := data["transcript_segments"].([]any)
+		if !ok {
+			return crypt.ErrUnreadable
+		}
+		row.Transcript = openedEnhancedParts(turns)
+	} else {
+		row.Transcript, row.Compressed = parts.Segments, false
+	}
 	return nil
 }
 
@@ -200,7 +272,7 @@ func (row storedDetail) hasMalformedEnhancedTranscript() bool {
 	return err != nil || len(decoded) < 28 // AES-GCM nonce and authentication tag.
 }
 
-func readOwnerRow(tx docstore.TenantReadTx, owner, id string) (storedDetail, time.Time, error) {
+func readOwnerRow(tx docstore.TenantReadTx, owner, id string, fields ...string) (storedDetail, time.Time, error) {
 	_, err := docstore.Doc("users", owner, "conversations", id)
 	if err != nil {
 		return storedDetail{}, time.Time{}, ErrMissing
@@ -215,11 +287,11 @@ func readOwnerRow(tx docstore.TenantReadTx, owner, id string) (storedDetail, tim
 	// TenantReadTx.Get omits the snapshot version. Seek directly to the ID
 	// and require an exact path match before decoding the single result.
 	target := "users/" + owner + "/conversations/" + id
-	rows, err := tx.ScanChildren(nil, docstore.GroupScan{Collection: "conversations", StartPath: target, Limit: 1, FullDocument: true})
+	rows, err := tx.ScanChildren(nil, docstore.GroupScan{Collection: "conversations", StartPath: target, Limit: 1, FullDocument: len(fields) == 0, Fields: fields})
 	if err != nil {
 		return storedDetail{}, time.Time{}, err
 	}
-	if len(rows) == 0 || rows[0].Path != target {
+	if len(rows) == 0 || rows[0].Path != target || playback.Quarantined(rows[0].Fields) {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
 	version := rows[0].UpdateTime
@@ -248,18 +320,25 @@ func (row storedDetail) canProjectLegacyPending() bool {
 }
 
 func (s *Store) decodeDetail(owner string, row storedDetail, version time.Time, includeDiscarded, legacyPending bool) (Detail, error) {
+	if err := row.checkAccess(includeDiscarded, legacyPending); err != nil {
+		return Detail{}, err
+	}
+	return s.project(owner, row, version)
+}
+
+func (row storedDetail) checkAccess(includeDiscarded, legacyPending bool) error {
 	switch rules.Detail(row.access(), includeDiscarded) {
 	case rules.Missing:
-		return Detail{}, ErrMissing
+		return ErrMissing
 	case rules.Locked:
-		return Detail{}, ErrLocked
+		return ErrLocked
 	case rules.Unsupported:
 		if !legacyPending {
-			return Detail{}, ErrUnsupported
+			return ErrUnsupported
 		}
 	case rules.Visible:
 	}
-	return s.project(owner, row, version)
+	return nil
 }
 
 func (s *Store) decodeListRow(owner string, row storedDetail, version time.Time, includeDiscarded bool) (Detail, error) {
@@ -285,10 +364,14 @@ func (s *Store) decodeListRow(owner string, row storedDetail, version time.Time,
 
 func (s *Store) project(owner string, row storedDetail, version time.Time) (Detail, error) {
 	if row.CreatedAt.IsZero() || row.Structured == nil || row.BridgePending != nil ||
-		row.RelevanceDecision != nil || row.TranscriptionDue != nil || row.EpisodeTranscriptDue != nil {
+		row.RelevanceDecision != nil || !row.wait.deadline.IsZero() {
 		return Detail{}, ErrUnsupported
 	}
-	if row.Protection != "" && row.Protection != "standard" {
+	parts, opened := row.Transcript.(openedEnhancedParts)
+	compressed := row.Compressed
+	if opened && row.Protection == "enhanced" {
+		row.Transcript, row.Compressed = []any(parts), false
+	} else if row.Protection != "" && row.Protection != "standard" {
 		return Detail{}, crypt.ErrUnreadable
 	}
 	segments, err := s.decodeTranscript(owner, row)
@@ -301,7 +384,7 @@ func (s *Store) project(owner string, row storedDetail, version time.Time) (Deta
 		ID: row.ID, Title: noteTitle(row), Overview: row.Structured.Overview, Sections: row.Structured.Sections,
 		Source: valueOr(row.Source, "omi"), Status: valueOr(row.Status, "completed"), CreatedAt: row.CreatedAt, UpdatedAt: version,
 		StartedAt: row.StartedAt, FinishedAt: row.FinishedAt, FolderID: row.FolderID,
-		Discarded: row.Discarded, Segments: segments, Starred: row.Starred, Locked: row.Locked, Compressed: row.Compressed,
+		Discarded: row.Discarded, Segments: segments, Starred: row.Starred, Locked: row.Locked, Compressed: compressed,
 		Protection: row.Protection, Visibility: valueOr(row.Visibility, "private"),
 	}
 	if !row.Locked {

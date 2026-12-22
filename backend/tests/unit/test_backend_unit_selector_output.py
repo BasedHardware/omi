@@ -64,6 +64,26 @@ def selector():
 
 
 @pytest.mark.parametrize(
+    ('path', 'expected'),
+    [
+        ('app/lib/pages/home/page.dart', []),
+        (
+            'app/lib/backend/http/api/x.dart',
+            [
+                'tests/unit/test_app_client_schema_inventory.py',
+                'tests/unit/test_flutter_rest_inventory.py',
+            ],
+        ),
+        ('app/lib/backend/schema/x.dart', ['tests/unit/test_app_client_schema_inventory.py']),
+    ],
+)
+def test_flutter_backend_client_changes_select_inventory_tests(selector, path, expected):
+    selected, _ = selector['tests_for_changed_paths']([path], selector['all_tests'])
+
+    assert selected == expected
+
+
+@pytest.mark.parametrize(
     'source',
     [
         'backend/scripts/jobstore_operator/readiness_probe.py',
@@ -251,3 +271,37 @@ def test_v3_chain_changes_select_isolated_router_tests(selector, source):
     assert set(ISOLATED_ROUTER_TESTS) <= set(selector['all_tests'])
     selected, _reason = selector['tests_for_changed_paths']([source], selector['all_tests'])
     assert set(ISOLATED_ROUTER_TESTS) <= set(selected)
+
+
+@pytest.mark.parametrize(
+    ('source', 'regression'),
+    [
+        ('backend/utils/batch_pipeline/pump.py', 'tests/unit/test_batch_read_origin_thread_hops.py'),
+        ('backend/utils/conversations/search.py', 'tests/unit/test_paid_user_conversation_unlock_recovery.py'),
+    ],
+)
+def test_queue_regressions_are_selected_on_the_pr(selector, source, regression):
+    selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
+
+    assert regression in selected
+    assert len(selected) < len(selector['all_tests'])
+
+
+@pytest.mark.parametrize(
+    ('source', 'regression_test'),
+    [
+        # #24481/#24493: a chart edit reverted because the max-replacement replay went unselected.
+        (
+            'backend/charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml',
+            'tests/unit/test_batch_pipeline_hpa_max_replay.py',
+        ),
+        # b7cf37f3/12f0f7ed: a late-sync change reverted because the sync-burst test went unselected.
+        ('backend/utils/conversations/v3/late_sync.py', 'tests/unit/test_conversations_v3_sync_burst.py'),
+    ],
+)
+def test_revert_causing_edges_select_their_regression_test(selector, monkeypatch, source, regression_test):
+    # Pin the static edge: the import graph must not be what keeps these selected.
+    monkeypatch.setenv('BACKEND_UNIT_GRAPH_SELECTION', '0')
+    selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
+
+    assert regression_test in selected

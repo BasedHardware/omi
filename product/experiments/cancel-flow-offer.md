@@ -1,9 +1,14 @@
 # Pre-registration: cancel-flow offers for trial and yearly cancellers (`cancel-flow-offer`)
 
-**Status: built, not enabled.** The Omi flag store rule is absent (nobody enrolled) until Nik has seen the
-final screens and the app build with the test is live. Approved by Nik on 2026-12-09: set C, the offer depends
-on the cancel reason; a yearly price is shown per month, with the yearly charge stated right under it. No new
-price: US$199 is the first-year price Nik approved for test 4.
+**Stopped early on 2026-12-15 at 20:30 UTC.** Enrollment began on Dec 12 at 07:39 UTC (v246).
+At Nik's request, the backend rule was disabled (v272) and PostHog experiment 708673 ended.
+The day-30 outcome was still pending. Offers already applied in Stripe remain in effect.
+
+## Original protocol
+
+Nik approved set C on 2026-12-09. The offer depends on the cancellation reason. The screen shows the
+monthly equivalent above the annual charge. The US$199 first year uses the price approved for test 4.
+Clients support the offer starting with 1.0.608.
 
 **Question.** On the last cancel step, do trial cancellers and paid yearly cancellers keep their plan more
 often when they get an offer that answers their reason than with today's screen?

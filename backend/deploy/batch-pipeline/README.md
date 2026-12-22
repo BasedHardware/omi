@@ -21,6 +21,12 @@ conversation that sync intake reuses instead of probing again. Preview it with
 `scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/language-decision-retention.json`.
 Readers ignore an expired row, so the policy only reclaims storage.
 
+`pushd-app-integration-retention.json` declares 24-hour expiry for the durable
+pushd request-owner epochs. Preview it with
+`scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/pushd-app-integration-retention.json`.
+The pushd app-integration route remains gated until the owner confirms the TTL
+field is ACTIVE in the customer data plane.
+
 Encrypted staged audio/result objects are erased 24 hours after successful
 projection. `expire_completed_segment` arms cleanup only once the projection is
 ready; the maintenance pump drains `cleanup_completed_artifacts`, which deletes

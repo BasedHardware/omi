@@ -1,0 +1,364 @@
+{{- if or (not (kindIs "bool" .Values.trafficEnabled)) .Values.trafficEnabled }}
+{{- fail "this chart has no traffic admission" }}
+{{- end }}
+{{- $canary := .Values.canary }}
+{{- if not (kindIs "bool" $canary.enabled) }}
+{{- fail "canary.enabled must be a boolean" }}
+{{- end }}
+{{- if not (or (kindIs "int" $canary.weight) (kindIs "int64" $canary.weight) (kindIs "float64" $canary.weight)) }}
+{{- fail "canary.weight must be one of 0, 1, 10, 50, 100" }}
+{{- end }}
+{{- $weight := int $canary.weight }}
+{{- if or (ne (float64 $weight) (float64 $canary.weight)) (not (has $weight (list 0 1 10 50 100))) }}
+{{- fail "canary.weight must be one of 0, 1, 10, 50, 100" }}
+{{- end }}
+{{- if ne $canary.method "GET" }}
+{{- fail "the canary route admits only GET" }}
+{{- end }}
+{{- if ne $canary.path "/v2/desktop/update-policy" }}
+{{- fail "the canary route admits only /v2/desktop/update-policy" }}
+{{- end }}
+{{- /* Units apid can load in --mode=read-only (cmd/apid --dump-routes --mode=read-only). */}}
+{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" "synchttp-held-manifest" "synchttp-receipts-wait" "synchttp-status-poll" "mcp-hosted" "mcp-metadata" }}
+{{- $allowlist := $canary.allowlist }}
+{{- if not (kindIs "slice" $allowlist) }}
+{{- fail "canary.allowlist must be a list of read-only units" }}
+{{- end }}
+{{- $migration := and $canary.enabled (has "user-migration" $allowlist) }}
+{{- $upload := and $canary.enabled (has "synchttp-upload" $allowlist) }}
+{{- $cards := and $canary.enabled (has "developer-cards" $allowlist) }}
+{{- if and $cards (not $upload) }}{{ fail "developer cards require the cumulative sync upload routes" }}{{ end }}
+{{- $routes := ternary "developer-cards.txt" (ternary "sync-upload.txt" "user-migration.txt" $upload) $cards }}
+{{- if and $upload (not $migration) }}{{ fail "sync upload requires the cumulative migration route" }}{{ end }}
+{{- range $allowlist }}
+{{- if not (or (eq . "user-migration") (eq . "synchttp-upload") (eq . "developer-cards") (has . $readOnlyUnits)) }}
+{{- fail (printf "canary.allowlist: %v is not a read-only apid unit" .) }}
+{{- end }}
+{{- end }}
+{{- if ne (len (uniq $allowlist)) (len $allowlist) }}
+{{- fail "canary.allowlist repeats a unit" }}
+{{- end }}
+{{- if not (and (has "desktop" $allowlist) (has "updates" $allowlist)) }}
+{{- fail "canary.allowlist must keep desktop (the health check) and updates (the update-policy canary)" }}
+{{- end }}
+{{- /* Existing keys only: references to the backend's Secret, never new secrets. */}}
+{{- $secretNames := list "GITHUB_TOKEN" "ADMIN_KEY" "GOOGLE_MAPS_API_KEY" "ENCRYPTION_SECRET" "MEMORY_V3_CURSOR_SECRET" }}
+{{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DESKTOP_UPDATE_POINTERS_MODE" "APID_DELETION_MARKER_CACHE" "FSR_DELETION_NEGATIVE_TTL_SECONDS" "APID_DATABASE_URL" "APID_DATABASE_IAM_AUTH" "MCP_AUTHORIZATION_SERVER_URL" "MCP_RESOURCE_URL"
+  "FIRESTORE_READ_LEVERS" "HTTP_GET_TIMEOUT" "HOME_SETTLED_EMPTY_WIRE_ENABLED" "HOME_TRANSCRIPTION_PRESENTATION_GATE" "HOME_TRANSCRIPTION_DEADLINE_SECONDS" "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED" "HOME_TRANSCRIPTION_MAX_AGE_SECONDS" "HOME_PROCESSING_MAX_AGE_SECONDS" "ENRICHMENT_MAX_AGE_HOURS" "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED" "CONVERSATIONS_V3" "CONVERSATIONS_V3_STAGE" "OMI_HOME_VISIBILITY_INDEX_STAGE" "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT" "OMI_INDEXED_LIST_READS_ENABLED" }}
+{{- if $upload }}
+{{- $secretNames = append $secretNames "GO_BATCH_SESSION_UID_ALLOWLIST" }}
+{{- $envNames = concat $envNames (list "FAIR_USE_ENABLED" "GO_BATCH_SESSION_BUCKET" "GO_BATCH_SESSION_NAMESPACE" "BATCH_PIPELINE_ENABLED" "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED" "SYNC_BACKFILL_ENABLED" "SYNC_LEDGER_FENCE_MODE" "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED") }}
+{{- $pins := dict "FAIR_USE_ENABLED" "true" "GO_BATCH_SESSION_BUCKET" "based-hardware-batch-pipeline-staging" "GO_BATCH_SESSION_NAMESPACE" "batch_pipeline_prod" "BATCH_PIPELINE_ENABLED" "true" "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED" "true" "SYNC_BACKFILL_ENABLED" "true" "SYNC_LEDGER_FENCE_MODE" "legacy" "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED" "true" }}
+{{- range $key, $expected := $pins }}
+{{- $seen := false }}
+{{- range $canary.env }}{{- if and (eq .name $key) (eq .value $expected) }}{{- $seen = true }}{{- end }}{{- end }}
+{{- if not $seen }}{{ fail (printf "sync upload requires %s=%s" $key $expected) }}{{ end }}
+{{- end }}
+{{- range list "GO_BATCH_SESSION_UID_ALLOWLIST" "ENCRYPTION_SECRET" }}
+{{- $key := . }}
+{{- $seen := false }}
+{{- range $canary.secretEnv }}{{- if and (eq .name $key) (eq .secret "prod-omi-backend-secrets") (eq .key $key) }}{{- $seen = true }}{{- end }}{{- end }}
+{{- if not $seen }}{{ fail (printf "sync upload requires the existing %s reference" $key) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if has "mcp-hosted" $allowlist }}
+{{- $envNames = concat $envNames (list "APID_MCP_FALLBACK_ORIGIN" "OMI_PINECONE_ENABLED") }}
+{{- $origin := "https://backend-integration-hhibjajaja-uc.a.run.app" }}
+{{- $found := false }}
+{{- range $canary.env }}{{- if and (eq .name "APID_MCP_FALLBACK_ORIGIN") (eq .value $origin) }}{{- $found = true }}{{- end }}{{- end }}
+{{- if not $found }}{{ fail "mcp-hosted requires APID_MCP_FALLBACK_ORIGIN pinned to the direct backend-integration origin" }}{{ end }}
+{{- end }}
+{{- $extraNames := list }}
+{{- range $canary.secretEnv }}
+{{- if not (and (has .name $secretNames) .secret .key) }}
+{{- fail "canary.secretEnv entries are {name, secret, key} with name in GITHUB_TOKEN, ADMIN_KEY, GOOGLE_MAPS_API_KEY, ENCRYPTION_SECRET, MEMORY_V3_CURSOR_SECRET" }}
+{{- end }}
+{{- $extraNames = append $extraNames .name }}
+{{- end }}
+{{- /* APID_LOG_SUCCESS_REQUESTS=on restores the success request lines (SCA-3664). */}}
+{{- $envNames = append $envNames "APID_LOG_SUCCESS_REQUESTS" }}
+{{- range $canary.env }}
+{{- if not (and (has .name $envNames) (kindIs "string" .value)) }}
+{{- fail (printf "canary.env entries are {name, value} with a string value and name in %s" (join ", " $envNames)) }}
+{{- end }}
+{{- $extraNames = append $extraNames .name }}
+{{- if eq .name "APID_DATABASE_URL" }}
+{{- /* Cloud SQL IAM login (#28610): no password anywhere in the URL, and TLS required. */}}
+{{- if not (regexMatch "^postgres://[^:@/]+@[^/@]+/[A-Za-z0-9_]+\\?sslmode=(require|verify-ca|verify-full)$" .value) }}
+{{- fail "APID_DATABASE_URL is postgres://<IAM user>@<host>:<port>/<db>?sslmode=require: no password, TLS required" }}
+{{- end }}
+{{- end }}
+{{- if and (eq .name "APID_DATABASE_IAM_AUTH") (ne .value "true") }}
+{{- fail "APID_DATABASE_IAM_AUTH must be \"true\": apid logs in to Cloud SQL as its own service account, never with a password" }}
+{{- end }}
+{{- end }}
+{{- if has "mcp-metadata" $allowlist }}
+{{- /* Python serves these from secrets; the documents are public (waves.json unitPreconditions). */}}
+{{- $pinned := dict "MCP_AUTHORIZATION_SERVER_URL" "https://api.omi.me" "MCP_RESOURCE_URL" "https://api.omi.me/v1/mcp/sse" }}
+{{- range $name, $want := $pinned }}
+{{- $found := false }}
+{{- range $canary.env }}{{- if and (eq .name $name) (eq .value $want) }}{{- $found = true }}{{- end }}{{- end }}
+{{- if not $found }}
+{{- fail (printf "canary.allowlist unit mcp-metadata requires %s=%s in canary.env" $name $want) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if or $upload (has "synchttp-receipts-wait" $allowlist) (has "synchttp-status-poll" $allowlist) }}
+{{- if not (and (has "APID_DATABASE_URL" $extraNames) (has "APID_DATABASE_IAM_AUTH" $extraNames)) }}
+{{- fail "canary.allowlist units synchttp-receipts-wait and synchttp-status-poll require APID_DATABASE_URL and APID_DATABASE_IAM_AUTH in canary.env" }}
+{{- end }}
+{{- end }}
+{{- if ne (len (uniq $extraNames)) (len $extraNames) }}
+{{- fail "canary.secretEnv and canary.env repeat a name" }}
+{{- end }}
+{{- range list "review" "chat-sessions" "conversations" "folders" "screen-frames" "user-migration" }}
+{{- if and (has . $allowlist) (not (has "ENCRYPTION_SECRET" $extraNames)) }}
+{{- fail (printf "canary.allowlist unit %s requires ENCRYPTION_SECRET in canary.secretEnv" .) }}
+{{- end }}
+{{- end }}
+{{- if and (gt $weight 0) (not $canary.enabled) }}
+{{- fail "a positive canary.weight requires canary.enabled" }}
+{{- end }}
+{{- if $canary.enabled }}
+{{- if lt (int .Values.replicaCount) 2 }}
+{{- fail "the canary requires at least two replicas" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" (toString $canary.negName)) }}
+{{- fail "canary.negName must be a NEG name" }}
+{{- end }}
+{{- $_ := required "canary.serviceAccountName is required" $canary.serviceAccountName }}
+{{- $_ := required "canary.firestoreProject is required" $canary.firestoreProject }}
+{{- $_ := required "canary.firestoreDatabase is required" $canary.firestoreDatabase }}
+{{- $_ := required "canary.flagsFirestoreProject is required" $canary.flagsFirestoreProject }}
+{{- $_ := required "canary.flagsFirestoreDatabase is required" $canary.flagsFirestoreDatabase }}
+{{- end }}
+{{- $redisHostRef := .Values.redisHostConfigMap }}
+{{- $redisPasswordRef := .Values.redisPasswordSecret }}
+{{- if and $redisHostRef.name (not $redisHostRef.key) }}
+{{- fail "redisHostConfigMap.key is required with redisHostConfigMap.name" }}
+{{- end }}
+{{- if and $redisPasswordRef.name (not $redisPasswordRef.key) }}
+{{- fail "redisPasswordSecret.key is required with redisPasswordSecret.name" }}
+{{- end }}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" (toString .Values.redisPort))) (gt (int (toString .Values.redisPort)) 65535) }}
+{{- fail "redisPort must be a TCP port" }}
+{{- end }}
+{{- if and $canary.enabled (not $redisHostRef.name) (eq (toString .Values.redisHost) "redis-dark") }}
+{{- fail "canary.enabled requires a real Redis: set redisHostConfigMap (prod: prod-omi-backend-config) or redisHost" }}
+{{- end }}
+{{- if not (has .Values.envStage (list "dev" "prod")) }}
+{{- fail "envStage must be dev or prod" }}
+{{- end }}
+{{- /* The incumbent's RATE_LIMIT_BOOST: apid's limits must equal Python's effective limits. At 1
+     (apid's default) the flag is omitted, so an image from before --rate-limit-boost installs. */}}
+{{- $boost := .Values.rateLimitBoost }}
+{{- if not (and (or (kindIs "float64" $boost) (kindIs "int64" $boost) (kindIs "int" $boost)) (gt (float64 $boost) 0.0) (le (float64 $boost) 1000000.0)) }}
+{{- fail "rateLimitBoost must be a number above 0 and at most apid's ceiling of 1000000: the incumbent backend's RATE_LIMIT_BOOST" }}
+{{- end }}
+{{- if not (kindIs "bool" .Values.podMonitoring.enabled) }}
+{{- fail "podMonitoring.enabled must be a boolean" }}
+{{- end }}
+{{- /* Managed Prometheus scrapes /metrics from the pod address, so with a PodMonitoring the ops
+     listener (/healthz, /readyz, /metrics only) binds the pod; apid allows that in read-only mode. */}}
+{{- $ops := ternary "--ops-listen=0.0.0.0:9090" "--ops-listen=127.0.0.1:9090" .Values.podMonitoring.enabled }}
+{{- $labels := dict "app.kubernetes.io/name" "apid" "app.kubernetes.io/instance" .Release.Name }}
+{{- $repo := required "image.repository is required" .Values.image.repository }}
+{{- $image := "" }}
+{{- if .Values.image.digest }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) }}
+{{- fail "image.digest must be a sha256 digest" }}
+{{- end }}
+{{- $image = printf "%s@%s" $repo .Values.image.digest }}
+{{- else }}
+{{- if gt (int .Values.replicaCount) 0 }}
+{{- fail "positive replicas require image.digest" }}
+{{- end }}
+{{- $image = printf "%s:%s" $repo (required "image.tag is required" .Values.image.tag) }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  # Config and image changes roll under live traffic: a new pod must pass readiness (stores
+  # reachable, every allowlisted unit mounted at startup) before an old one stops.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ toYaml $labels | nindent 8 }}
+        service_name: apid
+        omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}
+    spec:
+      {{- if $canary.enabled }}
+      serviceAccountName: {{ $canary.serviceAccountName | quote }}
+      {{- end }}
+      automountServiceAccountToken: false
+      # preStop's 25 s, then apid's shutdown (SHUTDOWN_SECONDS, 8 s by default) and the 2 s ops probe
+      # window, with margin (SCA-9167).
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $migration }}
+      volumes:
+        - name: migration-routes
+          configMap:
+            name: {{ .Release.Name }}-canary-route
+            items: [{key: {{ $routes }}, path: {{ $routes }}}]
+        {{- if $upload }}
+        - name: upload-scratch
+          emptyDir: {sizeLimit: 256Mi}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: apid
+          image: {{ $image | quote }}
+          {{- if $canary.enabled }}
+          # /health (desktop) answers the load balancer health check without a store read.
+          {{- if $migration }}
+          volumeMounts:
+            - {name: migration-routes, mountPath: /etc/apid, readOnly: true}
+            {{- if $upload }}
+            - {name: upload-scratch, mountPath: /tmp}
+            {{- end }}
+          {{- end }}
+          args: [{{ ternary "--mode=routes" "--mode=read-only" $migration | quote }}, {{ printf "--allowlist=%s" (join "," $allowlist) | quote }}, {{ if $migration }}"--routes=/etc/apid/{{ $routes }}", {{ end }}"--listen=0.0.0.0:8080", {{ $ops | quote }}{{ if ne (float64 $boost) 1.0 }}, {{ printf "--rate-limit-boost=%v" $boost | quote }}{{ end }}]
+          {{- else }}
+          args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", {{ $ops | quote }}]
+          {{- end }}
+          env:
+            - {name: GOMEMLIMIT, value: "640MiB"}
+            - {name: OMI_ENV_STAGE, value: {{ .Values.envStage | quote }}}
+            {{- if $redisHostRef.name }}
+            - name: REDIS_DB_HOST
+              valueFrom:
+                configMapKeyRef: {name: {{ $redisHostRef.name | quote }}, key: {{ $redisHostRef.key | quote }}}
+            {{- else }}
+            - {name: REDIS_DB_HOST, value: {{ required "redisHost is required" .Values.redisHost | quote }}}
+            {{- end }}
+            - {name: REDIS_DB_PORT, value: {{ toString .Values.redisPort | quote }}}
+            {{- if $redisPasswordRef.name }}
+            - name: REDIS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $redisPasswordRef.name | quote }}, key: {{ $redisPasswordRef.key | quote }}}
+            {{- end }}
+            {{- if $canary.enabled }}
+            - {name: FIRESTORE_PROJECT, value: {{ $canary.firestoreProject | quote }}}
+            - {name: FIRESTORE_DATABASE_ID, value: {{ $canary.firestoreDatabase | quote }}}
+            - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ $canary.flagsFirestoreProject | quote }}}
+            - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: {{ $canary.flagsFirestoreDatabase | quote }}}
+            {{- if has "mcp-hosted" $allowlist }}
+            - name: TYPESENSE_HOST
+              valueFrom:
+                configMapKeyRef: {name: prod-omi-backend-config, key: TYPESENSE_HOST}
+            - name: TYPESENSE_API_KEY
+              valueFrom:
+                secretKeyRef: {name: prod-omi-backend-secrets, key: TYPESENSE_API_KEY}
+            {{- end }}
+            {{- range $canary.secretEnv }}
+            - name: {{ .name }}
+              valueFrom:
+                secretKeyRef: {name: {{ .secret | quote }}, key: {{ .key | quote }}}
+            {{- end }}
+            {{- range $canary.env }}
+            - {name: {{ .name }}, value: {{ .value | quote }}}
+            {{- end }}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: ops, containerPort: 9090}
+          lifecycle:
+            # The load balancer reaches pods through a standalone NEG: the endpoint is detached
+            # only after the pod starts terminating, 11.8-12.5 s per detach on 2026-12-15, and
+            # the load balancer is reprogrammed after that. apid stops accepting on SIGTERM, so
+            # without this sleep a request routed to a leaving pod got
+            # failed_to_connect_to_backend (2A rollback, SCA-9167). The pod keeps serving while
+            # it is detached; the sleep needs no shell in the image.
+            preStop:
+              sleep: {seconds: 25}
+          readinessProbe:
+            exec:
+              command: ["/apid", "--probe", "/readyz"]
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/apid", "--probe", "/healthz"]
+            timeoutSeconds: 5
+            initialDelaySeconds: 30
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  {{- if $canary.enabled }}
+  annotations:
+    cloud.google.com/neg: {{ printf "{\"exposed_ports\": {\"8080\": {\"name\": \"%s\"}}}" $canary.negName | quote }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  {{- with .Values.trafficDistribution }}
+  trafficDistribution: {{ . }}
+  {{- end }}
+  {{- if $canary.enabled }}
+  # Canary only: publish pod endpoints to the standalone NEG.
+  selector: {{ toYaml $labels | nindent 4 }}
+  {{- else }}
+  # Reserve the private name without publishing any pod endpoints.
+  {{- end }}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}
+{{- if gt (int .Values.replicaCount) 0 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+{{- end }}
+{{- if $canary.enabled }}
+---
+# The declared stage for omi-deployer; the URL map is changed only by canary.py's plan.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-canary-route
+data:
+  {{- if $migration }}
+  {{ $routes }}: {{ .Files.Get (printf "routes/%s" $routes) | quote }}
+  {{- end }}
+  route.json: {{ dict "method" $canary.method "path" $canary.path "weight" $weight "neg" $canary.negName "revision" (.Values.image.digest | trimPrefix "sha256:" | trunc 40) "inverse" (dict "weight" 0) | toJson | quote }}
+{{- end }}
+{{- if .Values.podMonitoring.enabled }}
+---
+# Google Managed Prometheus scrape of apid's ops port (same pattern as workerd and pushd).
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  targetLabels:
+    fromPod:
+      - {from: service_name, to: service_name}
+      - {from: omi_image_revision, to: revision}
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+  endpoints:
+    - {port: ops, path: /metrics, interval: 15s}
+{{- end }}

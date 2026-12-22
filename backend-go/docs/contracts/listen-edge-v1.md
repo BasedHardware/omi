@@ -128,6 +128,7 @@ these holds. A flush with nothing pending sends nothing.
 | Tiny frame | a binary message of 2 bytes or fewer: flush, then send it alone as a *tiny* batch |
 | Decode failure | flush, then send the frame alone as a *decode_failed* batch |
 | Close or drain | the client closes or the edge drains: flush, then close |
+| Python closes | Before acknowledgment, the edge takes at most one ready client message without waiting and attempts a final flush. Skip both steps for policy (1008), account deletion (4005), or a failed account deletion check (1013 with `Account deletion state unavailable; retry later`). |
 
 Text is an ordering barrier: `end_checkpoint` drains Python's STT buffer, so every frame the
 client sent before it must reach Python before it.
@@ -159,7 +160,7 @@ session's settings as they were; the edge counts it and does not forward it. The
 
 | Event | Client | Python |
 | --- | --- | --- |
-| Python closes | the same close: code and reason copied exactly; an empty close frame stays empty; a dropped connection is dropped | WebSocket close acknowledgment |
+| Python closes | the same close: code and reason copied exactly; an empty close frame stays empty; a dropped connection is dropped | WebSocket close acknowledgment after any best-effort flush. Python may already have stopped reading. |
 | Python refuses the WebSocket handshake with an HTTP status | the client's handshake is refused with the same status | — |
 | Python cannot be reached (refused, timeout, TLS) | close 1013 `retry later` | — |
 | Client closes | WebSocket close acknowledgment after flush | flush, then the same close: code and reason, empty frame, or dropped connection, copied |

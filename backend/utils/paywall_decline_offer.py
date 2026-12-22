@@ -130,11 +130,12 @@ def decide(
         return Decision(reason='billing_history')
     if not facts.trial_eligible:
         return Decision(reason='not_new')
-    if not new_owner_offer.coupon_id() or not new_owner_offer.price_id():
+    arm = arm_for(uid)
+    if arm == FIRST_YEAR and (not new_owner_offer.coupon_id() or not new_owner_offer.price_id()):
         return Decision(reason='offer_unconfigured')
     window = record()
     if window is not None and window.get('source') != WINDOW_SOURCE:
         return Decision(reason='new_owner_window')
     if currency() != new_owner_offer.CURRENCY:
         return Decision(reason='currency')
-    return Decision(arm=arm_for(uid))
+    return Decision(arm=arm)

@@ -26,3 +26,17 @@ def test_harness_root_requires_explicit_opt_in(monkeypatch, tmp_path):
     with pytest.raises(ValueError):
         owned_scratch_path(str(harness / 'export.wav'))
     assert owned_scratch_path(str(harness / 'export.wav'), include_harness=True) == str(harness / 'export.wav')
+
+
+def test_extra_roots_allows_explicit_work_dir_only(monkeypatch, tmp_path):
+    monkeypatch.setattr('utils.other.owned_paths.tempfile.gettempdir', lambda: str(tmp_path / 'system-temp'))
+    lab_work = tmp_path / 'pipeline-lab' / 'work'
+    lab_work.mkdir(parents=True)
+    outside = tmp_path / 'other'
+    outside.mkdir()
+    staged = lab_work / 'lab_1.bin'
+    with pytest.raises(ValueError):
+        owned_scratch_path(str(staged))
+    assert owned_scratch_path(str(staged), extra_roots=(str(lab_work),)) == str(staged)
+    with pytest.raises(ValueError):
+        owned_scratch_path(str(outside / 'lab_1.bin'), extra_roots=(str(lab_work),))

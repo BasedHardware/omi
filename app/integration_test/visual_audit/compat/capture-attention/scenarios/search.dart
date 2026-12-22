@@ -73,12 +73,18 @@ class AuditSearchSource extends GlobalSearchSource {
       ]);
 
   @override
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) async => [
-        _conversation('w1', 'Rewrite, equity, and product polish', '🧭', _now.subtract(const Duration(hours: 3))),
-        _conversation('w2', 'Omi reliability talk on stage', '🎤', _now.subtract(const Duration(days: 1))),
-        _conversation('w3', 'Design review with Alex', '🎨', _now.subtract(const Duration(days: 2))),
-        _conversation('w4', 'Hiring loop debrief', '🤝', _now.subtract(const Duration(days: 3))),
-      ];
+  Future<ConversationScopePage> conversationsIn(
+          {String? folderId, bool starred = false, int offset = 0, String? cursor}) async =>
+      (
+        items: [
+          _conversation('w1', 'Rewrite, equity, and product polish', '🧭', _now.subtract(const Duration(hours: 3))),
+          _conversation('w2', 'Omi reliability talk on stage', '🎤', _now.subtract(const Duration(days: 1))),
+          _conversation('w3', 'Design review with Alex', '🎨', _now.subtract(const Duration(days: 2))),
+          _conversation('w4', 'Hiring loop debrief', '🤝', _now.subtract(const Duration(days: 3))),
+        ],
+        nextOffset: null,
+        nextCursor: null
+      );
 
   @override
   Future<ApiResult<List<DailySummary>>> recaps(String query) async => ApiSuccess([

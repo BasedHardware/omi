@@ -275,9 +275,32 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(regenerations, 1);
       expect(find.byKey(const Key('speaker_labeling_session_bar')), findsNothing);
-      expect(find.byKey(const Key('speaker_tag_outcome')), findsOneWidget);
+      expect(find.byKey(const Key('speaker_tag_outcome')), findsNothing);
       await finish(tester);
     });
+
+    for (final broader in [false, true]) {
+      testWidgets('preview expands only by choice and saves exactly the preview (broader $broader)', (tester) async {
+        await pumpTab(tester);
+        await tester.tap(find.byKey(const Key('transcript_select_lines')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('transcript_select_a')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('speaker_labeling_assign')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('speaker_preview_a')), findsOneWidget);
+        expect(find.byKey(const ValueKey('speaker_preview_c')), findsNothing);
+        if (broader) {
+          await tester.tap(find.byKey(const Key('speaker_include_other_lines')));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('speaker_preview_c')), findsOneWidget);
+        }
+        await tester.tap(find.byKey(const Key('speaker_quick_picker_person_maya')));
+        await tester.pumpAndSettle();
+        expect(saves, [(broader ? 'a,c' : 'a', 'maya')]);
+        await finish(tester);
+      });
+    }
 
     testWidgets('selection mode toggles lines instead of opening the name sheet; Cancel leaves it', (tester) async {
       await pumpTab(tester);

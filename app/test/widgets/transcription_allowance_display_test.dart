@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -22,9 +23,7 @@ UserSubscriptionResponse _snapshot({
       transcriptionSecondsLimit: 18000,
       transcriptionAllowance: TranscriptionAllowanceSnapshot(mode: mode, reason: reason, remainingSeconds: remaining),
       wordsTranscribedUsed: 1200,
-      wordsTranscribedLimit: 8000,
       insightsGainedUsed: 8,
-      insightsGainedLimit: 30,
     );
 
 void main() {
@@ -56,8 +55,7 @@ void main() {
     expect(find.text('125 cloud minutes available'), findsOneWidget);
     expect(find.textContaining('Premium minutes used', findRichText: true), findsNothing);
     expect(find.textContaining('of 300 min used'), findsNothing);
-    expect(find.textContaining('of 8,000 words used'), findsOneWidget);
-    expect(find.textContaining('of 30 insights gained'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(subtitle(), '125 cloud minutes available');
     expect(subtitle(visible: false), isNull);
 

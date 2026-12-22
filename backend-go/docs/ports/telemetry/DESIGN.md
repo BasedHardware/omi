@@ -125,8 +125,8 @@ Three public lists filter the root `announcements` collection in memory after an
 | Firestore | `client_telemetry_rate/{sha256(uid)}` | 1 | `Fenced` |
 | Firestore | `client_telemetry_dedup/{sha256(uid\0event_id)}` | 1 | `Fenced`, one per event |
 | Firestore | `client_telemetry_attempts/{sha256(uid\0attempt_id)}` | 1 | `Fenced`, one per upload attempt |
-| Firestore | `client_telemetry_days/{YYYY-MM-DD}` | 1, 3, 4 | `Fenced` (1); `ReadGlobal` (3, 4) |
-| Firestore | `client_telemetry_day_shards/{day}#s{0..15}` | 1, 3 | `Fenced` (1); `ScanGlobal` with `day ==`, kept when the day's manifest names the shard (3) |
+| Firestore | `client_telemetry_days/{YYYY-MM-DD}` | 1, 3, 4 | `Fenced` (1); `TelemetryDay` (3), `Global` (4) |
+| Firestore | `client_telemetry_day_shards/{day}#s{0..15}` | 1, 3 | `Fenced` (1); `TelemetryDayShards` with `day ==`, kept when the day's manifest names the shard (3) |
 | Firestore | `client_telemetry_signal_memberships/{sha256(uid)}-{hour}`, `client_telemetry_signal_hour_shards/{day}-{0..15}` | 1 | `Fenced`, only for `device_signal` and `fallback` observations |
 | Firestore | `client_telemetry_channel_roster` (one row, to learn whether it holds any document), `/{actor uid}` | 3 | `ScanGlobal` limit 1; `ReadGlobal` (T14) |
 | Firestore | `client_telemetry_dedup`, `client_telemetry_observations` where `expires_at <= now` | 5 | bounded projected scan |
@@ -163,7 +163,7 @@ Three public lists filter the root `announcements` collection in memory after an
 
 Stored field names and types are Python's exactly (both runtimes read the same collections during a ramp): the stored structs are unexported in `internal/adapters/telemetrystore` with `firestore` tags. Telemetry timestamps are the ISO strings `iso_z` writes; announcement and feedback timestamps are Firestore timestamps; `csat_ratings.created_at` is integer seconds.
 
-Global (non-tenant) reads use `docstore.ReadGlobal` for one document and `docstore.ScanGlobal` for a bounded, projected equality scan; both refuse `users/` and `account_deletions/`. The aggregates route makes one read per day, one scan per day's shards and one read per roster actor; Python makes one read per day, per shard and per owner (`database/client_telemetry.py:303-310`, `client_telemetry_ops.py:144-149`). Global writes for routes 4, 5, 6, 20, 21 and 22 use `docstore.Global` on its allowlisted root collections. The channel roster is the operator's classification record and uses the account id as its document key. `apid`'s builder does not hand out the process metrics registry yet (`requests/builder-dependencies.md`).
+Outside the dedicated day and shard accessors, global reads use `docstore.ReadGlobal` for one document and `docstore.ScanGlobal` for a bounded, projected equality scan; both refuse `users/` and `account_deletions/`. The aggregates route makes one read per day, one scan per day's shards and one read per roster actor; Python makes one read per day, per shard and per owner (`database/client_telemetry.py:303-310`, `client_telemetry_ops.py:144-149`). Global writes for routes 4, 5, 6, 20, 21 and 22 use `docstore.Global` on its allowlisted root collections. The channel roster is the operator's classification record and uses the account id as its document key. `apid`'s builder does not hand out the process metrics registry yet (`requests/builder-dependencies.md`).
 
 ## Cost per unit
 

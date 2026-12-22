@@ -341,9 +341,11 @@ def test_index_gates_and_reconcilers_follow_the_database_variable():
             for idx, step in enumerate(steps):
                 if str(step.get('uses', '')).endswith('/actions/firestore-readiness'):
                     gates += 1
-                    expected = {'prod': 'omi-uc1', 'development': _DEV_DATABASE}.get(
-                        job['environment'], _MIXED_DATABASE
-                    )
+                    expected = {
+                        'prod': 'omi-uc1',
+                        "${{ github.event_name == 'workflow_run' && 'pusher-prod-auto' || 'prod' }}": 'omi-uc1',
+                        'development': _DEV_DATABASE,
+                    }.get(job['environment'], _MIXED_DATABASE)
                     assert step['with'].get('database') == expected, (path.name, step.get('name'))
                     # Ensure the workflow sparse-checkout staging .github/firestore-workflow includes runtime_env.yaml
                     # so expected_prod_manifest_database() reads the real prod manifest instead of failing closed.

@@ -79,8 +79,9 @@ func (r *Ring[T]) Len() int {
 // TranscriptItem is one queued opcode-102 dispatch. MemoryID is the frame's memory_id or,
 // when absent, the session's conversation id at enqueue time; empty means None.
 type TranscriptItem struct {
-	Segments []json.RawMessage
-	MemoryID string
+	RequestID string
+	Segments  []json.RawMessage
+	MemoryID  string
 }
 
 // SpeakerItem is one queued opcode-105 request.
@@ -94,23 +95,6 @@ type SpeakerItem struct {
 // SpeakerSampleMinAge is how long a request waits before learning, so the segments it
 // names have been persisted.
 const SpeakerSampleMinAge = 120 * time.Second
-
-// TakeReadySpeakers removes the requests at least SpeakerSampleMinAge old, or every
-// request when the session is shutting down, keeping the rest in order.
-func TakeReadySpeakers(r *Ring[SpeakerItem], now time.Time, shutdown bool) []SpeakerItem {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var ready, pending []SpeakerItem
-	for _, item := range r.items {
-		if shutdown || now.Sub(item.QueuedAt) >= SpeakerSampleMinAge {
-			ready = append(ready, item)
-		} else {
-			pending = append(pending, item)
-		}
-	}
-	r.items = pending
-	return ready
-}
 
 // AudioKind names the optional consumer of an audio item. The set is closed.
 type AudioKind uint8

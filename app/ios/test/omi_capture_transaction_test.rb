@@ -19,6 +19,7 @@ class OmiCaptureTransactionTest < Minitest::Test
       binary = File.join(directory, 'transaction')
       stdout, stderr, status = Open3.capture3('swiftc', '-parse-as-library',
         File.join(root, 'OmiCaptureHealth.swift'), File.join(root, 'OmiBleCaptureSession.swift'),
+        File.join(root, '../SafeFoundationSinks.swift'),
         File.join(__dir__, 'omi_capture_transaction_test.swift'), '-o', binary)
       assert status.success?, "compile failed:
 #{stdout}

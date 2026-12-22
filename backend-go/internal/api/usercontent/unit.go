@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -99,10 +98,18 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
 	}
+	read := query
+	read.Effect, read.AuthActivity = apix.EffectPureRead, apix.AuthWithActivityHooks
+	people := read
+	people.Effect = apix.EffectReadWithCache
 	body := query
 	body.MaxBodyBytes = 512 << 10
+	body.JSONBody = true
 	usage := body
 	usage.RateLimit = apix.RateLimit{Name: "users:desktop_usage_daily", Subject: apix.SubjectUID, Max: 600, Window: time.Hour, Outage: apix.OutageAllow}
+	// Background desktop clients have no other activity path (SCA-9189). The hook runs
+	// after the limiter, so a 429 records none; Python records it before the limit.
+	usage.AuthActivity = apix.AuthWithActivityHooks
 	chat := query
 	chat.Headers = []string{"X-App-Version", "X-App-Build"}
 	// Only public recap retrieval avoids Python device registration.
@@ -117,7 +124,7 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		{Method: "POST", Pattern: root + "/analytics/memory_summary", Policy: query, Handle: route(rating("memory_id"), "", func(context.Context, apix.Call, Rating) (any, error) {
 			return statusResponse("ok"), nil
 		})},
-		{Method: "GET", Pattern: root + "/analytics/memory_summary", Policy: query, Handle: route(required("memory_id"), "", func(ctx context.Context, c apix.Call, id string) (any, error) {
+		{Method: "GET", Pattern: root + "/analytics/memory_summary", Policy: read, Handle: route(required("memory_id"), "", func(ctx context.Context, c apix.Call, id string) (any, error) {
 			value, err := s.Ratings.SummaryRating(ctx, c, id)
 			return Record{"has_rating": value != nil && *value != -1, "rating": value}, err
 		})},
@@ -127,9 +134,9 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		{Method: "POST", Pattern: root + "/desktop-usage/daily", Policy: usage, Handle: route(func(in apix.Input) (Usage, *apix.Error) { return decodeUsage(in, now.Now()) }, "", func(ctx context.Context, c apix.Call, u Usage) (any, error) {
 			return Record{"ok": true}, s.Usage.Usage(ctx, c, u)
 		})},
-		{Method: "GET", Pattern: root + "/daily-summaries", Policy: query, Handle: route(page(false), recap, listRecaps(s.Recaps))},
-		{Method: "GET", Pattern: root + "/daily-summaries/search", Policy: query, Handle: route(page(true), recap, listRecaps(s.Recaps))},
-		{Method: "GET", Pattern: root + "/daily-summaries/{summary_id}", Policy: query, Handle: route(path("summary_id"), recap, record(s.Recaps.Recap))},
+		{Method: "GET", Pattern: root + "/daily-summaries", Policy: read, Handle: route(page(false), recap, listRecaps(s.Recaps))},
+		{Method: "GET", Pattern: root + "/daily-summaries/search", Policy: read, Handle: route(page(true), recap, listRecaps(s.Recaps))},
+		{Method: "GET", Pattern: root + "/daily-summaries/{summary_id}", Policy: read, Handle: route(path("summary_id"), recap, record(s.Recaps.Recap))},
 		{Method: "PATCH", Pattern: root + "/daily-summaries/{summary_id}/visibility", Policy: query, Handle: route(change("summary_id"), recap, func(ctx context.Context, c apix.Call, r edit) (any, error) {
 			if r.value != "shared" && r.value != "private" {
 				return nil, &apix.Error{Status: 400, Reason: "invalid_visibility", Detail: "Invalid visibility value. Must be 'shared' or 'private'"}
@@ -142,10 +149,10 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		{Method: "PATCH", Pattern: root + "/ai-profile", Policy: body, Handle: route(profilePatch, "", func(ctx context.Context, c apix.Call, r Record) (any, error) {
 			return profileOutput(s.Profiles.PatchProfile(ctx, c, r))
 		})},
-		{Method: "GET", Pattern: root + "/people", Policy: query, Handle: route(peopleOptions(true), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
+		{Method: "GET", Pattern: root + "/people", Policy: people, Handle: route(peopleOptions(true), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
 			return s.People.People(ctx, c, r.options)
 		})},
-		{Method: "GET", Pattern: root + "/people/{person_id}", Policy: query, Handle: route(peopleOptions(false), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
+		{Method: "GET", Pattern: root + "/people/{person_id}", Policy: people, Handle: route(peopleOptions(false), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
 			return s.People.Person(ctx, c, r.id, r.options)
 		})},
 		{Method: "POST", Pattern: root + "/people", Policy: body, Handle: route(personName, person, record(s.People.CreatePerson))},
@@ -198,6 +205,7 @@ func invalidBody(name, kind string, value any) *apix.Error {
 	}
 	return apix.Invalid(apix.Issue{Type: kind, Loc: loc, Input: value, Msg: msg})
 }
+
 func required(name string) func(apix.Input) (string, *apix.Error) {
 	return func(in apix.Input) (string, *apix.Error) {
 		value, issues := apix.QueryString(in, name)
@@ -431,19 +439,19 @@ func decodeUsage(in apix.Input, now time.Time) (Usage, *apix.Error) {
 	}
 	day, err := time.Parse(time.DateOnly, u.Date)
 	if err != nil || day.Format(time.DateOnly) != u.Date {
-		return u, invalidBody("date", "value_error", u.Date)
+		return u, valueError("date", "date must be a real date in YYYY-MM-DD format", u.Date)
 	}
 	loc, err := time.LoadLocation(u.Zone)
 	if err != nil || u.Zone == "" || u.Zone == "Local" {
-		return u, invalidBody("timezone", "value_error", u.Zone)
+		return u, valueError("timezone", "timezone must be a valid IANA timezone", u.Zone)
 	}
 	local := now.In(loc)
 	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 	if delta := day.Sub(today); delta < -48*time.Hour || delta > 48*time.Hour {
-		return u, invalidBody("", "value_error", nil)
+		return u, valueError("", "date must be within 2 days of today in the supplied timezone", json.RawMessage(in.Body))
 	}
-	if strings.TrimSpace(u.Device) == "" || strings.Contains(u.Device, "/") || utf8.RuneCountInString(u.Device) > 200 {
-		return u, invalidBody("client_device_id", "value_error", u.Device)
+	if e := checkDevice(u.Device); e != nil {
+		return u, e
 	}
 	for _, field := range []struct {
 		name string

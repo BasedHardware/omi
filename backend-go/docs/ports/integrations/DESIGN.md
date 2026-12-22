@@ -7,11 +7,11 @@ Production owner views, OAuth, callback delivery and background workers are outs
 
 | Python router under backend/routers | Data and ownership | Effect |
 | --- | --- | --- |
-| integrations.py, calendar_onboarding.py | Connection flags, calendar scope and selections | Mutation |
-| x_connector.py | Connection status and ordered or kind-filtered posts | Mutation |
-| calendar_meetings.py | Meeting detail and date window | Mutation |
-| messaging.py | Channel links, entitlement, switch and seat state | Mutation |
-| imports.py | Import jobs by owner and job detail | Mutation |
+| integrations.py, calendar_onboarding.py | Connection flags, calendar scope and selections | Pure read |
+| x_connector.py | Connection status and ordered or kind-filtered posts | Pure read |
+| calendar_meetings.py | Meeting detail and date window | Pure read |
+| messaging.py | Channel links, entitlement, switch and seat state | Read with cache |
+| imports.py | Import jobs by owner and job detail | Pure read |
 | integration.py | Memories, conversation list and search, tasks | Pure read |
 
 Status, posts and meetings use tenant-relative paths in docstore.ReadTenant.
@@ -25,9 +25,9 @@ root scan because ScanCollection has no transaction equivalent.
 ## Implicit state
 
 Python's get_current_user_uid in utils/other/endpoints.py may record platform and
-device activity and recover locked content. All nine first-party policies therefore
-require mutation admission even though the dark Go handlers perform zero writes.
-Do not enable these routes before resolving those effects.
+device activity and recover locked content. All nine first-party policies require
+[activity hooks](../apix/readonly-unlock-inventory.md). The messaging
+switch can refresh a local cache. The other eight handlers only read.
 
 The other four routes verify an app key, check the deletion gate, read app metadata
 and Redis enabled_plugins membership, then require the appropriate capability.

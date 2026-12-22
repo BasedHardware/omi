@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The charging help browser fallback runs only in physical-qualification builds, where Intercom is off. Store builds keep opening the same Intercom articles, so nothing changes for users."
+}

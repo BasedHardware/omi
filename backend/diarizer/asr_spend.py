@@ -9,6 +9,8 @@ from typing import Any
 
 from prometheus_client import Counter
 
+from utils.batch_pipeline.dispatch_receipts import ReceiptRefused
+
 _Dispatch = tuple[str, tuple[str, ...], list[str], float, Any, Any]
 _current: ContextVar[list[_Dispatch] | None] = ContextVar('batch_asr_spend', default=None)
 _windows: ContextVar[tuple[str, tuple[str, ...], list[str]] | None] = ContextVar('batch_asr_windows', default=None)
@@ -108,14 +110,20 @@ def measure(torch, model, size):
     except Exception:
         start = None
     started = perf_counter()
+    refused = False
     try:
         yield outcomes
+    except ReceiptRefused:
+        # SCA-5987 PR B: the handoff gate refused before the model call; nothing ran.
+        refused = True
+        raise
     finally:
-        wall = perf_counter() - started
-        if start is not None:
-            try:
-                end = torch.cuda.Event(enable_timing=True)
-                end.record(stream)
-            except Exception:
-                end = None
-        pending.append((stage, cohorts, outcomes, wall, start, end))
+        if not refused:
+            wall = perf_counter() - started
+            if start is not None:
+                try:
+                    end = torch.cuda.Event(enable_timing=True)
+                    end.record(stream)
+                except Exception:
+                    end = None
+            pending.append((stage, cohorts, outcomes, wall, start, end))

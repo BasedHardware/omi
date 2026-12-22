@@ -7,12 +7,41 @@ import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/env/env.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/home_fixture_env.dart';
 import '../helpers/private_cloud_sync_auth_fixture.dart';
 
+class _PendingJournal extends PendantJournal {
+  final replayed = Completer<String>();
+  @override
+  Future<bool> hasReplayWork(String owner) async => !replayed.isCompleted;
+
+  @override
+  Future<void> recover(String owner, bool Function() allowed) async {
+    if (allowed()) replayed.complete(owner);
+  }
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('re-enabling cloud audio replays this account without starting a capture', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'journal-owner'});
+    await SharedPreferencesUtil.init();
+    final journal = _PendingJournal();
+    final provider = UserProvider(
+        pendantJournal: journal, privateCloudSyncFetcher: () async => false, privateCloudSyncSetter: (_) async => true);
+    addTearDown(provider.dispose);
+    await provider.loadPrivateCloudSyncStatus();
+    expect(journal.replayed.isCompleted, isFalse);
+    await provider.setPrivateCloudSync(true);
+    expect(await journal.replayed.future.timeout(const Duration(seconds: 2)), 'journal-owner');
+    await SharedPreferencesUtil().saveString('uid', '');
+  });
+
   test('a late 401 cannot replay a cloud opt-in under the replacement account', () async {
     Env.init(HomeFixtureEnv());
     final fixture = PrivateCloudSyncAuthFixture();

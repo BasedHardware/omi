@@ -257,7 +257,7 @@ class BrakeTests(unittest.TestCase):
         self.assertEqual(staged["versionCodes"], ["1477"])
         self.assertEqual(staged["status"], "inProgress")
         self.assertEqual(staged["userFraction"], 0.01)
-        self.assertRegex(staged["name"], r"^1\.0\.569 \(gate \d{4}-\d{2}-\d{2}-\d{4}\)$")
+        self.assertRegex(staged["name"], r"^1\.0\.569 \(g:[0-9a-f]{8},n:-\)$")
         self.assertIsNotNone(brake.train._gate_receipt_dt(staged["name"]))
         self.assertEqual(
             staged["releaseNotes"],

@@ -28,8 +28,9 @@ export function useSearchConversations(): UseSearchConversationsReturn {
   const search = useCallback(async (query: string) => {
     const generation = ++replacementGeneration.current;
     setError(null);
+    // Hits stay until a new response replaces them (contracts/parity); paging does not.
+    if (!query.trim()) setResults([]);
     if (!query.trim() || currentQueryRef.current !== query) {
-      setResults([]);
       setCurrentPage(1);
       setTotalPages(0);
     }

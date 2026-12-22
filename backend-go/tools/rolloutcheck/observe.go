@@ -127,7 +127,7 @@ func (ev *evidence) assess(r *row, p policy) {
 		r.Logs.warn("text/default slog or missing JSON handler")
 	}
 	if !p.job {
-		if !ev.routes["/livez"] && (!ev.routes["/healthz"] || r.Binary == "listend") {
+		if !ev.routes["/livez"] && !ev.routes["/healthz"] {
 			r.Probes.warn("missing /livez or liveness /healthz")
 		}
 		if !ev.routes["/readyz"] {

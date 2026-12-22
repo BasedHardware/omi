@@ -59,7 +59,7 @@ jobs:
         working-directory: backend
         env:
           TEST_FILE: ${{ matrix.test_file }}
-        run: .venv/bin/python -m pytest -q -p no:cacheprovider -m 'slow and not integration' "tests/unit/$TEST_FILE" --junitxml=slow-timing-results.xml
+        run: .venv/bin/python -m pytest -q -p no:cacheprovider "tests/unit/$TEST_FILE" --junitxml=slow-timing-results.xml
       - name: Publish test results
         if: always()
         uses: actions/upload-artifact@v7

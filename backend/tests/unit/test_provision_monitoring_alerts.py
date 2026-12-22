@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from scripts.redis_pager_route import QUEUE_SILENT_UIDS, TELEGRAM_RECEIVER
+
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/provision_monitoring_alerts.py'
 
 
@@ -36,7 +38,8 @@ class FakeGrafana:
         self.live = copy.deepcopy(rules)
         self.writes = []
         self.ignore_writes = False
-        self.contacts = [{'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'}]
+        self.contacts = [{'name': TELEGRAM_RECEIVER, 'type': 'telegram'}]
+        self.policies = None
         self.before_write = None
 
     def rules(self):
@@ -46,6 +49,8 @@ class FakeGrafana:
         if path.endswith('contact-points'):
             return self.contacts
         if method == 'GET':
+            if path.endswith('/policies') and self.policies is not None:
+                return self.policies
             if path.startswith('/api/folders/'):
                 return {'uid': path.rsplit('/', 1)[-1]}
             if path.startswith('/api/v1/provisioning/alert-rules/'):
@@ -67,6 +72,16 @@ class FakeGrafana:
             else:
                 raise AssertionError(f'unexpected provisioning method {method}')
         return body
+
+
+@pytest.mark.parametrize('scope', [None, 'census'])
+def test_census_preflight_needs_no_dedicated_telegram_contacts(provisioner, scope):
+    desired = provisioner.load_rules(provisioner.RULES)
+    api = FakeGrafana({})
+    api.contacts = [{'name': TELEGRAM_RECEIVER, 'type': 'telegram'}]
+
+    provisioner.reconcile(api, desired, scope=scope)
+    assert api.writes == []
 
 
 def test_read_only_check_detects_paused_and_timing_drift_without_writes(provisioner):
@@ -631,7 +646,7 @@ def test_bulk_apply_preserves_live_redis_pilot(provisioner, tmp_path):
 # These tests pin selection, write scope, backup scope and the canary gate.
 
 
-def test_census_scope_selects_exactly_the_registry_rendered_rules(provisioner):
+def test_census_scope_selects_registry_rules_and_explicit_goal_pipeline_rules(provisioner):
     generator = SimpleNamespace(
         **runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/generate_batch_census_alerts.py'))
     )
@@ -639,14 +654,78 @@ def test_census_scope_selects_exactly_the_registry_rendered_rules(provisioner):
     scope = provisioner.monitoring_scope.resolve('census')
     assert any(uid.startswith('omi-flow-no-drain-') for uid in rendered)
     assert [path.name for path in scope.dashboards] == ['batch-stuck-census.json']
-    assert provisioner.monitoring_scope.select_uids(scope) == rendered
+    expected = [
+        *rendered,
+        'omi-enrichment-recovery-failing',
+        'omi-summary-auto-retry-failing',
+        'omi-batch-delivered-share-stale',
+    ]
+    assert provisioner.monitoring_scope.select_uids(scope) == expected
+    assert list(provisioner.scoped_rules(provisioner.load_rules(provisioner.RULES), scope)) == expected
 
 
 def test_shipped_scopes_resolve_against_the_repo_trees(provisioner):
     scopes = provisioner.monitoring_scope.load()
-    assert set(scopes) == {'census'}
+    assert set(scopes) == {'census', 'device-signals'}
     for scope in scopes.values():
         assert provisioner.monitoring_scope.select_uids(scope)
+
+
+@pytest.mark.parametrize('drift', ['missing', 'query', 'paused', None])
+def test_device_signals_updates_only_two_existing_shadow_routes(provisioner, tmp_path, drift):
+    scope = provisioner.monitoring_scope.resolve('device-signals')
+    assert scope.dashboards == ()
+    uids = ['omi-device-wal-backlog-over-cap-prom', 'omi-device-wedge-count-cap-prom']
+    original = 'omi-device-wedge-count-cap'
+    live = {uid: rule(uid) for uid in [*uids, original, 'omi-census-snapshot-blind']}
+    for item in live.values():
+        item['labels'].update(tier='page', audience='human')
+    desired = copy.deepcopy(provisioner.scoped_rules(live, scope))
+    assert list(desired) == uids
+    for item in desired.values():
+        item['labels'].update(tier='agent', audience='agent')
+        item['notification_settings']['mute_time_intervals'] = ['omi-tier-silent']
+    if drift == 'missing':
+        del live[uids[1]]
+    elif drift == 'query':
+        live[uids[1]]['data'] = [{'refId': 'changed'}]
+    elif drift == 'paused':
+        live[uids[1]]['isPaused'] = True
+    api = FakeGrafana(live)
+    backup = tmp_path / 'backup'
+    if drift:
+        with pytest.raises(ValueError, match='missing shadow or drift'):
+            provisioner.reconcile(api, desired, backup=backup, scope=scope.name)
+        assert not api.writes
+        return
+    assert provisioner.reconcile(api, desired, backup=backup, scope=scope.name) == []
+    assert [(method, path) for method, path, *_ in api.writes] == [('PUT', provisioner.API + '/' + uid) for uid in uids]
+    assert json.loads(backup.read_text())['rules'] == [live[uid] for uid in uids]
+    api.writes.clear()
+    assert provisioner.reconcile(api, desired, backup=tmp_path / 'retry', scope=scope.name) == []
+    assert not api.writes
+    # A reviewed rollback restores exactly the old route, even after a partial apply.
+    previous = provisioner.scoped_rules(live, scope)
+    api.live[uids[0]] = live[uids[0]]
+    assert provisioner.reconcile(api, previous, backup=tmp_path / 'rollback', scope=scope.name) == []
+    assert [path for _, path, *_ in api.writes] == [provisioner.API + '/' + uids[1]]
+    for uid in uids:
+        assert provisioner.comparable(api.live[uid]) == provisioner.comparable(previous[uid])
+
+
+@pytest.mark.parametrize('bad_side', ['live', 'desired'])
+def test_device_signals_refuses_muted_page_on_either_side(provisioner, tmp_path, bad_side):
+    uids = provisioner.monitoring_scope.DEVICE_SIGNAL_SHADOWS
+    desired = {uid: rule(uid) for uid in uids}
+    for item in desired.values():
+        item['labels'].update(tier='page', audience='human')
+    live = copy.deepcopy(desired)
+    invalid = live if bad_side == 'live' else desired
+    invalid[uids[1]]['notification_settings']['mute_time_intervals'] = ['omi-tier-silent']
+    api = FakeGrafana(live)
+    with pytest.raises(ValueError, match='unapproved shadow route|drift outside'):
+        provisioner.reconcile(api, desired, backup=tmp_path / 'backup', scope='device-signals')
+    assert not api.writes
 
 
 def test_unknown_scope_and_absent_scope_rules_fail_closed(provisioner):
@@ -800,7 +879,8 @@ def test_probe_datasources_cannot_be_narrowed_by_a_scope(provisioner, monkeypatc
     assert provisioner.main() == 1
 
 
-def test_queue_contacts_are_dedicated_and_cannot_shadow_the_redis_pilot(provisioner):
+@pytest.fixture
+def queue_contacts(provisioner):
     from scripts import redis_pager_route as routes
 
     url = 'https://fixture-pager.run.app' + routes.QUEUE_PUBLISH_PATH
@@ -818,97 +898,284 @@ def test_queue_contacts_are_dedicated_and_cannot_shadow_the_redis_pilot(provisio
             },
         },
     }
-    owner = {'name': routes.QUEUE_OWNER_RECEIVER, 'type': 'telegram', 'disableResolveMessage': False}
-    contacts = [phone, owner]
+    return [phone]
+
+
+def test_full_apply_does_not_require_goal_pipeline_telegram_contact(provisioner, tmp_path, monkeypatch, capsys):
+    desired = provisioner.load_rules(provisioner.RULES)
+    queue_uids = provisioner.QUEUE_OWNER_UIDS | provisioner.QUEUE_PAGE_INSTANCES.keys()
+    assert queue_uids <= desired.keys()
+    existing_uid = sorted(provisioner.QUEUE_PAGE_INSTANCES)[0]
+    previous = {**desired[existing_uid], 'title': 'previous title', 'provenance': 'api'}
+    api = FakeGrafana({existing_uid: previous})
+    backup = tmp_path / 'backup.json'
+    monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
+    api.policies = {'receiver': provisioner.RECEIVER}
+
+    monkeypatch.setenv('MONITOR_GRAFANA_TOKEN', 'fixture-token')
+    monkeypatch.setattr(sys, 'argv', ['provision_monitoring_alerts.py', '--apply', '--backup-file', str(backup)])
+    monkeypatch.setitem(provisioner.main.__globals__, 'Grafana', lambda url, token: api)
+    monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, canaries: [])
+    exit_code = provisioner.main()
+    output = capsys.readouterr()
+
+    deferred = set()
+    applied = desired.keys() - {provisioner.REDIS_PAGER_UID}
+    assert exit_code == 0
+    assert set(api.live) == applied | {existing_uid}
+    assert {body['uid'] for _, _, body, _ in api.writes} == applied
+    assert not any(line.startswith('DRIFT ') for line in output.out.splitlines())
+    assert [line for line in output.out.splitlines() if line.startswith('DEFERRED ')] == [
+        f'DEFERRED {uid}: queue contact not installed' for uid in sorted(deferred)
+    ]
+    assert f'Verified {len(applied)} bulk-managed alert definitions; no drift' in output.out
+    snapshot = json.loads(backup.read_text())
+    assert snapshot['rules'] == [previous]
+    assert snapshot['created_uids'] == sorted(applied - {existing_uid})
+    assert not any(
+        api.live[uid]['notification_settings']['receiver'] == provisioner.QUEUE_PAGE_RECEIVER
+        for uid in QUEUE_SILENT_UIDS
+    )
+
+
+def test_queue_phone_contact_is_dedicated_and_cannot_shadow_the_redis_pilot(provisioner, queue_contacts):
+    from scripts import redis_pager_route as routes
+
+    contacts = queue_contacts
+    phone = contacts[0]
+    url = phone['settings']['url']
     page = 'omi-flow-no-drain-6-page'
     desired = provisioner.load_rules(provisioner.RULES)
+    desired_rules = {page: desired[page]}
     root = {'receiver': routes.TELEGRAM_RECEIVER}
-    assert routes.queue_contact_error(contacts, {page: desired[page]}, root, url) is None
-    assert routes.queue_contact_error([phone], {}, root, url)
-    assert routes.queue_contact_error(contacts + [dict(phone, name='another contact')], {}, root, url)
-    assert routes.queue_contact_error(contacts, {'another UID': desired[page]}, root, url)
-    assert routes.queue_contact_error(contacts, {}, {'receiver': routes.QUEUE_PAGE_RECEIVER}, url)
+    assert routes.queue_contact_error(contacts, {page: desired[page]}, root, url, desired_rules) is None
+
+    live_phone_rule = {
+        **desired[page],
+        'notification_settings': {**desired[page]['notification_settings'], 'receiver': routes.QUEUE_PAGE_RECEIVER},
+    }
+    assert routes.queue_contact_error([phone], {page: live_phone_rule}, root, url, desired_rules) is None
+    assert routes.queue_contact_error([phone], {}, root, url, desired_rules) is None
+    assert (
+        routes.queue_contact_error(contacts + [dict(phone, name='another contact')], {}, root, url, desired_rules)
+        is None
+    )
+    assert routes.queue_contact_error(contacts, {'another UID': live_phone_rule}, root, None, desired_rules)
+    assert routes.queue_contact_error(contacts, {}, {'receiver': routes.QUEUE_PAGE_RECEIVER}, url, desired_rules)
+
+    desired_phone_rule = {
+        page: {
+            **desired[page],
+            'notification_settings': {**desired[page]['notification_settings'], 'receiver': routes.QUEUE_PAGE_RECEIVER},
+        }
+    }
+    assert routes.queue_contact_error(contacts, {}, root, url, desired_phone_rule) is None
+    assert routes.queue_contact_error([], {}, root, url, desired_phone_rule)
+    invalid_phone = copy.deepcopy(phone)
+    del invalid_phone['settings']['hmacConfig']
+    assert 'missing verified timestamped HMAC' in routes.queue_contact_error(
+        [invalid_phone], {}, root, url, desired_phone_rule
+    )
     assert routes.rule_route_error(
         page, {**desired[page], 'notification_settings': {'receiver': routes.REDIS_PAGER_RECEIVER}}
     )
     assert routes.redis_receiver_scope_error({page: desired[page]}, root) is None
 
 
-@pytest.fixture
-def census_cutover(provisioner, monkeypatch):
+def test_census_apply_migrates_live_queue_phone_rules_without_owner_contact(provisioner, tmp_path, monkeypatch):
+    full_desired = provisioner.load_rules(provisioner.RULES)
+    census_scope = provisioner.monitoring_scope.resolve('census')
+    desired = provisioner.scoped_rules(full_desired, census_scope)
+    assert QUEUE_SILENT_UIDS <= desired.keys()
+
+    live = {uid: full_desired[uid] for uid in provisioner.CANARY_UIDS}
+    for uid in provisioner.QUEUE_PAGE_INSTANCES:
+        live[uid] = {
+            **full_desired[uid],
+            'notification_settings': {
+                **full_desired[uid]['notification_settings'],
+                'receiver': provisioner.QUEUE_PAGE_RECEIVER,
+                'mute_time_intervals': [],
+            },
+        }
+
+    api = FakeGrafana(live)
+    api.policies = {'receiver': provisioner.RECEIVER}
+    monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
+    monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, canaries: [])
+
+    errors = provisioner.reconcile(
+        api,
+        desired,
+        backup=tmp_path / 'census-backup.json',
+        scope='census',
+        canary_rules=full_desired,
+    )
+
+    assert errors == []
+    assert set(QUEUE_SILENT_UIDS) <= {body['uid'] for _, _, body, _ in api.writes}
+    assert all(api.live[uid]['notification_settings']['receiver'] == TELEGRAM_RECEIVER for uid in QUEUE_SILENT_UIDS)
+
+
+def reviewed_age_rules(provisioner, monkeypatch, uids):
     import hashlib
 
-    retirement = provisioner.census_age_retirement
-    uid = 'omi-census-age-b-result_ready'
-    assert len(retirement.reviewed()) == 27 and uid in retirement.reviewed()
-    old = {**rule(uid), 'provenance': ''}
-    replacement = rule('replacement')
-    frozen = json.dumps(provisioner.comparable(old), sort_keys=True, separators=(',', ':')).encode()
-    monkeypatch.setattr(retirement, 'reviewed', lambda: {uid: hashlib.sha256(frozen).hexdigest()})
-    monkeypatch.setattr(provisioner.monitoring_scope, 'select_uids', lambda scope: ['replacement'])
-    return old, {replacement['uid']: replacement}
+    original = {uid: {**rule(uid), 'provenance': 'api', 'ruleGroup': 'retired'} for uid in uids}
+    hashes = {
+        uid: hashlib.sha256(
+            json.dumps(provisioner.comparable(item), sort_keys=True, separators=(',', ':')).encode()
+        ).hexdigest()
+        for uid, item in original.items()
+    }
+    monkeypatch.setattr(provisioner.census_age_retirement, 'reviewed', lambda: hashes)
+    return original
 
 
-def test_census_cutover_verifies_replacement_then_pauses_only_reviewed_rules(provisioner, tmp_path, census_cutover):
-    old, desired = census_cutover
-    uid = old['uid']
-    unknown = rule('omi-census-age-b-unowned')
-    api = FakeGrafana({uid: old, unknown['uid']: unknown})
-    backup = tmp_path / 'backup'
-    assert provisioner.reconcile(api, desired, scope='census') == [
-        'replacement: absent',
-        f'{uid}: retired census age rule still active',
-    ]
+def test_census_apply_leaves_all_27_active_age_rules_untouched(provisioner, tmp_path, monkeypatch):
+    full_desired = provisioner.load_rules(provisioner.RULES)
+    scope = provisioner.monitoring_scope.resolve('census')
+    desired = provisioner.scoped_rules(full_desired, scope)
+    age_uids = set(provisioner.census_age_retirement.reviewed())
+    assert len(desired) == 33
+    assert len(age_uids) == 27
+
+    age_rules = {uid: {**rule(uid), 'ruleGroup': 'historical-age'} for uid in age_uids}
+    canaries = {uid: full_desired[uid] for uid in provisioner.CANARY_UIDS}
+    live = {**desired, **canaries, **age_rules}
+    before_age = copy.deepcopy({uid: live[uid] for uid in age_uids})
+    api = FakeGrafana(live)
+    api.policies = {'receiver': provisioner.RECEIVER}
+    monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
+    monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, rules: [])
+    backup = tmp_path / 'census-backup.json'
+
+    assert provisioner.reconcile(api, desired, backup=backup, scope='census', canary_rules=full_desired) == []
     assert api.writes == []
+    assert {uid: api.live[uid] for uid in age_uids} == before_age
+    assert all(api.live[uid]['isPaused'] is False for uid in age_uids)
 
-    def verify_backup():
-        assert json.loads(backup.read_text())['rules'] == [old]
+    snapshot = json.loads(backup.read_text())
+    assert snapshot['scope'] == 'census'
+    assert {item['uid'] for item in snapshot['rules']} == set(desired)
+    assert not (age_uids & {item['uid'] for item in snapshot['rules']})
+    assert snapshot['created_uids'] == []
 
-    api.before_write = verify_backup
-    assert provisioner.reconcile(api, desired, scope='census', backup=backup) == []
-    assert [(method, body['uid'], editable) for method, _, body, editable in api.writes] == [
-        ('POST', 'replacement', True),
-        ('PUT', uid, True),
+
+def test_census_drift_still_checks_each_of_its_33_scoped_rules(provisioner):
+    full_desired = provisioner.load_rules(provisioner.RULES)
+    desired = provisioner.scoped_rules(full_desired, provisioner.monitoring_scope.resolve('census'))
+    assert len(desired) == 33
+
+    for uid, expected in desired.items():
+        live = copy.deepcopy(desired)
+        live[uid]['title'] = expected['title'] + ' drift'
+        api = FakeGrafana(live)
+        assert provisioner.reconcile(api, desired, scope='census') == [f'{uid}: divergent fields: title']
+        assert api.writes == []
+
+
+def test_census_scoped_backup_can_restore_a_rule_without_touching_age_rules(provisioner, tmp_path, monkeypatch):
+    full_desired = provisioner.load_rules(provisioner.RULES)
+    desired = provisioner.scoped_rules(full_desired, provisioner.monitoring_scope.resolve('census'))
+    age_uids = set(provisioner.census_age_retirement.reviewed())
+    age_rules = {uid: {**rule(uid), 'ruleGroup': 'historical-age'} for uid in age_uids}
+    canaries = {uid: full_desired[uid] for uid in provisioner.CANARY_UIDS}
+    target = next(iter(desired))
+    previous = {**desired[target], 'title': 'pre-apply definition'}
+    live = {**desired, target: previous, **canaries, **age_rules}
+    before_age = copy.deepcopy({uid: live[uid] for uid in age_uids})
+    api = FakeGrafana(live)
+    api.policies = {'receiver': provisioner.RECEIVER}
+    monkeypatch.delenv('PAGER_QUEUE_PUBLISHER_URL', raising=False)
+    monkeypatch.setitem(provisioner.reconcile.__globals__, 'probe_datasources', lambda api, rules: [])
+    backup = tmp_path / 'before-apply.json'
+
+    assert provisioner.reconcile(api, desired, backup=backup, scope='census', canary_rules=full_desired) == []
+    assert [entry[2]['uid'] for entry in api.writes] == [target]
+    snapshot = json.loads(backup.read_text())
+    assert {item['uid'] for item in snapshot['rules']} == set(desired)
+    assert next(item for item in snapshot['rules'] if item['uid'] == target) == previous
+
+    restore_rules = {item['uid']: item for item in snapshot['rules']}
+    assert (
+        provisioner.reconcile(
+            api,
+            restore_rules,
+            backup=tmp_path / 'before-restore.json',
+            scope='census',
+            canary_rules=full_desired,
+        )
+        == []
+    )
+    assert provisioner.comparable(api.live[target]) == provisioner.comparable(previous)
+    assert {uid: api.live[uid] for uid in age_uids} == before_age
+    assert all(entry[2]['uid'] not in age_uids for entry in api.writes)
+
+
+def test_census_retirement_helper_sends_api_header_and_reads_back_each_put(provisioner, monkeypatch):
+    uids = ('omi-census-age-b-result_ready', 'omi-census-age-b-retry')
+    original = reviewed_age_rules(provisioner, monkeypatch, uids)
+    live = copy.deepcopy(original)
+    requests = []
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit):
+            return json.dumps(self.payload).encode()
+
+    class Opener:
+        def open(self, request, timeout):
+            path_uid = request.full_url.rsplit('/', 1)[-1]
+            method = request.get_method()
+            headers = {key.lower(): value for key, value in request.header_items()}
+            requests.append((method, path_uid, headers, request.data))
+            if method == 'GET':
+                return Response(copy.deepcopy(live[path_uid]))
+            assert method == 'PUT'
+            body = json.loads(request.data)
+            if headers.get('x-disable-provenance') == 'true':
+                live[path_uid].update(body)
+            return Response(copy.deepcopy(live[path_uid]))
+
+    monkeypatch.setattr(provisioner.urllib.request, 'build_opener', lambda *_args: Opener())
+    api = provisioner.Grafana('https://monitor.omi.me', 'test-token')
+    provisioner.census_age_retirement.pause(
+        api, provisioner.API, original, provisioner.definition, provisioner.comparable
+    )
+
+    assert [(method, uid) for method, uid, *_ in requests] == [
+        (method, uid) for uid in uids for method in ('GET', 'PUT', 'GET')
     ]
-    assert api.live[uid] == {**old, 'isPaused': True}
-    assert api.live[unknown['uid']] == unknown
-    assert json.loads(backup.read_text())['rules'] == [old]
-    api.writes.clear()
-    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'rerun') == []
-    assert provisioner.reconcile(api, desired) == [f'{unknown["uid"]}: live but uncommitted (retained)']
-    assert api.writes == []
+    for index, uid in enumerate(uids):
+        get_before, put, get_after = requests[index * 3 : index * 3 + 3]
+        assert get_before[0] == get_after[0] == 'GET'
+        assert put[0] == 'PUT' and put[1] == uid
+        assert put[2]['x-disable-provenance'] == 'true'
+        assert json.loads(put[3]) == {**provisioner.definition(original[uid]), 'isPaused': True}
+        assert live[uid]['isPaused'] is True
 
 
-def test_census_cutover_blocks_on_replacement_readback_or_absent_scope_member(provisioner, tmp_path, census_cutover):
-    old, desired = census_cutover
-    api = FakeGrafana({old['uid']: old})
+def test_census_retirement_silent_noop_fails_before_success_or_next_put(provisioner, monkeypatch, capsys):
+    uids = ('omi-census-age-b-result_ready', 'omi-census-age-b-retry')
+    original = reviewed_age_rules(provisioner, monkeypatch, uids)
+    api = FakeGrafana(original)
     api.ignore_writes = True
-    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'backup') == ['replacement: absent']
-    assert api.live[old['uid']]['isPaused'] is False
-    assert [entry[2]['uid'] for entry in api.writes] == ['replacement']
-    with pytest.raises(ValueError, match='requires every committed replacement'):
-        provisioner.reconcile(api, {}, scope='census', backup=tmp_path / 'incomplete')
 
+    with pytest.raises(ValueError, match='census pause did not persist'):
+        provisioner.census_age_retirement.pause(
+            api, provisioner.API, original, provisioner.definition, provisioner.comparable
+        )
 
-@pytest.mark.parametrize('changes', [{'title': 'repurposed'}, {'provenance': 'file'}])
-def test_census_cutover_refuses_repurposed_or_foreign_rule(provisioner, tmp_path, census_cutover, changes):
-    old, desired = census_cutover
-    api = FakeGrafana({old['uid']: {**old, **changes}})
-    with pytest.raises(ValueError, match='historical census rule changed or belongs to another provisioner'):
-        provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'backup')
-    assert api.writes == []
-
-
-def test_census_cutover_fences_edits_after_backup_and_checks_pause_readback(provisioner, tmp_path, census_cutover):
-    old, desired = census_cutover
-    uid = old['uid']
-    api = FakeGrafana({uid: old})
-    api.before_write = lambda: api.live[uid].update(title='another owner edited this')
-    with pytest.raises(ValueError, match='changed after backup'):
-        provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'race')
-    assert api.live[uid]['isPaused'] is False
-    api = FakeGrafana({uid: old, **desired})
-    api.ignore_writes = True
-    assert provisioner.reconcile(api, desired, scope='census', backup=tmp_path / 'blocked') == [
-        f'{uid}: retired census age rule still active'
-    ]
+    assert len(api.writes) == 1
+    assert api.writes[0][0] == 'PUT'
+    assert api.writes[0][1] == f'{provisioner.API}/{uids[0]}'
+    assert api.live[uids[0]]['isPaused'] is False
+    assert capsys.readouterr().out == ''

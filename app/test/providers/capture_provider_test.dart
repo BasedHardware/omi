@@ -44,13 +44,15 @@ class MockCaptureExternalActions extends NoopCaptureExternalActions {
   int? assignedSpeaker;
   (String, String)? assignedVoice;
   List<String>? assignedIds;
+  String? assignedTapped;
   @override
   Future<bool> assignSpeaker(String conversationId, List<String> ids, String personId,
-      {int? speakerId, (String, String)? voice}) async {
+      {int? speakerId, (String, String)? voice, String? tappedSegmentId}) async {
     assignmentCalls++;
     assignedSpeaker = speakerId;
     assignedVoice = voice;
     assignedIds = ids;
+    assignedTapped = tappedSegmentId;
     return assignmentCompleter == null ? assignmentResult : await assignmentCompleter!.future;
   }
 
@@ -432,7 +434,11 @@ void main() {
     final b = _segment('b', 'reconnect')..speakerIdScope = 'stream:2';
     provider.onSegmentReceived([a, b]);
     await Future<void>.delayed(Duration.zero);
-    expect(await provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a', 'b'], applyToSpeaker: true), isTrue);
+    expect(
+        await provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a', 'b'],
+            applyToSpeaker: true, tappedSegmentId: 'a'),
+        isTrue);
+    expect(actions.assignedTapped, 'a');
     expect(a.personId, 'maya');
     expect(b.personId, isNull);
     expect(actions.assignedIds, ['a']);
@@ -443,6 +449,43 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(later.personId, 'maya');
     expect(other.personId, isNull);
+    provider.dispose();
+  });
+
+  test('live whole voice from a tapped line keeps a sibling named to someone else, as the server does', () async {
+    final actions = MockCaptureExternalActions()..assignmentResult = true;
+    final provider = CaptureProvider(
+        externalActions: actions,
+        inProgressConversationLoader: () async {},
+        conversationLocationCapture: _CountingConversationLocationCapture());
+    provider.applyInProgressConversation(ServerConversation.fromJson({
+      'id': 'scoped',
+      'created_at': '2026-09-21T00:00:00Z',
+      'started_at': null,
+      'finished_at': null,
+      'structured': {},
+      'status': 'in_progress',
+      'transcript_segments': [],
+    }));
+    final a = _segment('a', 'first')..speakerIdScope = 'stream:1';
+    final b = _segment('b', 'named')
+      ..speakerIdScope = 'stream:1'
+      ..personId = 'sam'
+      ..speakerLabelSource = 'manual';
+    provider.onSegmentReceived([a, b]);
+    await Future<void>.delayed(Duration.zero);
+    expect(
+        await provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a', 'b'],
+            applyToSpeaker: true, tappedSegmentId: 'a'),
+        isTrue);
+    expect((a.personId, b.personId), ('maya', 'sam'));
+    expect(actions.assignedIds, ['a']);
+    expect(actions.assignedTapped, 'a');
+    // No voice default either: the server wrote none, so the voice's next line stays unnamed.
+    final later = _segment('later', 'same scope')..speakerIdScope = 'stream:1';
+    provider.onSegmentReceived([later]);
+    await Future<void>.delayed(Duration.zero);
+    expect(later.personId, isNull);
     provider.dispose();
   });
 
@@ -2124,6 +2167,156 @@ void main() {
           reason: 'a reconnect must not restart an already-running poll cycle',
         );
 
+        provider.dispose();
+      });
+    });
+
+    // SCA-9445: a locked phone kept polling GET /v1/conversations?statuses=in_progress every 2 s for its
+    // first minute after each connect. The read only refreshes what the screen shows.
+    test('locking stops the poll: no reads while in the background, one catch-up read on resume', () {
+      fakeAsync((async) {
+        var loadCalls = 0;
+        final provider = CaptureProvider(inProgressConversationLoader: () async {
+          loadCalls++;
+        });
+        provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+        provider.updateRecordingState(RecordingState.deviceRecord);
+
+        provider.startInProgressConversationRefreshForTesting();
+        async.elapse(const Duration(seconds: 4));
+        async.flushMicrotasks();
+        expect(loadCalls, 2);
+
+        provider.onAppLifecycleChanged(AppLifecycleState.inactive);
+        provider.onAppLifecycleChanged(AppLifecycleState.paused);
+        expect(provider.inProgressConversationRefreshActiveForTesting, isFalse, reason: 'no timer while hidden');
+        async.elapse(const Duration(minutes: 10));
+        async.flushMicrotasks();
+        expect(loadCalls, 2, reason: 'zero background display reads');
+
+        provider.onAppLifecycleChanged(AppLifecycleState.resumed);
+        async.flushMicrotasks();
+        expect(loadCalls, 3, reason: 'one catch-up read on resume');
+        expect(provider.inProgressConversationRefreshActiveForTesting, isTrue);
+        async.elapse(const Duration(seconds: 2));
+        async.flushMicrotasks();
+        expect(loadCalls, 4, reason: 'then the normal foreground cadence');
+
+        provider.dispose();
+      });
+    });
+
+    for (final resumeFirst in [false, true]) {
+      test('locking during the Android transcript drain allows one catch-up (resume first: $resumeFirst)', () {
+        fakeAsync((async) {
+          final drain = Completer<List<String>>();
+          var drains = 0, loads = 0;
+          final provider = CaptureProvider(
+            nativeTranscriptDrain: () => ++drains == 1 ? drain.future : Future.value([]),
+            inProgressConversationLoader: () async => loads++,
+          );
+          provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+          provider.updateRecordingState(RecordingState.deviceRecord);
+          provider.startInProgressConversationRefreshForTesting();
+          async.elapse(const Duration(seconds: 2));
+          expect(drains, 1);
+          provider.onAppLifecycleChanged(AppLifecycleState.paused);
+          if (!resumeFirst) drain.complete([]);
+          async.flushMicrotasks();
+          async.elapse(const Duration(minutes: 10));
+          expect(loads, 0, reason: 'the native drain finished while hidden');
+          provider.onAppLifecycleChanged(AppLifecycleState.resumed);
+          async.flushMicrotasks();
+          if (resumeFirst) {
+            drain.complete([]);
+            async.flushMicrotasks();
+          }
+          expect(loads, 1);
+          expect(drains, 2);
+          provider.dispose();
+        });
+      });
+    }
+
+    test('resume drains native events queued while hidden even after a Dart segment filled the screen (review F13)',
+        () {
+      fakeAsync((async) {
+        final nativeQueue = <String>[];
+        var drains = 0;
+        var notifications = 0;
+        final provider = CaptureProvider(
+          inProgressConversationLoader: () async {},
+          nativeTranscriptDrain: () async {
+            drains++;
+            final messages = List<String>.of(nativeQueue);
+            nativeQueue.clear();
+            return messages;
+          },
+        );
+        provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+        provider.updateRecordingState(RecordingState.deviceRecord);
+        provider.startInProgressConversationRefreshForTesting();
+        async.elapse(const Duration(seconds: 2));
+        async.flushMicrotasks();
+        expect(drains, 1);
+
+        provider.onAppLifecycleChanged(AppLifecycleState.paused);
+        // The native socket caches a server event after the last drain; then a Dart segment arrives.
+        nativeQueue.add(
+            '{"type":"conversation_session","conversation_id":"c1","status":"completed","recording_session_id":"s1"}');
+        provider.onSegmentReceived([_segment('a', 'hello')]);
+        async.flushMicrotasks();
+        expect(provider.segments, isNotEmpty);
+        provider.addListener(() => notifications++);
+
+        provider.onAppLifecycleChanged(AppLifecycleState.resumed);
+        async.flushMicrotasks();
+        expect(nativeQueue, isEmpty, reason: 'the queued native event is handled on resume, not at the next connect');
+        expect(drains, 2);
+        expect(notifications, greaterThan(0));
+        provider.dispose();
+      });
+    });
+
+    test('a connect while locked defers the poll to resume instead of starting it', () {
+      fakeAsync((async) {
+        var loadCalls = 0;
+        final provider = CaptureProvider(inProgressConversationLoader: () async {
+          loadCalls++;
+        });
+        provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+        provider.updateRecordingState(RecordingState.deviceRecord);
+        provider.onAppLifecycleChanged(AppLifecycleState.paused);
+
+        provider.startInProgressConversationRefreshForTesting(); // a socket reconnect in the background
+        expect(provider.inProgressConversationRefreshActiveForTesting, isFalse);
+        async.elapse(const Duration(minutes: 5));
+        async.flushMicrotasks();
+        expect(loadCalls, 0);
+
+        provider.onAppLifecycleChanged(AppLifecycleState.resumed);
+        async.flushMicrotasks();
+        expect(loadCalls, 1);
+        provider.dispose();
+      });
+    });
+
+    test('a capture that ended while locked does not poll on resume', () {
+      fakeAsync((async) {
+        var loadCalls = 0;
+        final provider = CaptureProvider(inProgressConversationLoader: () async {
+          loadCalls++;
+        });
+        provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+        provider.updateRecordingState(RecordingState.deviceRecord);
+        provider.onAppLifecycleChanged(AppLifecycleState.paused);
+        provider.startInProgressConversationRefreshForTesting();
+        provider.updateRecordingDevice(null);
+        provider.updateRecordingState(RecordingState.stop);
+        provider.onAppLifecycleChanged(AppLifecycleState.resumed);
+        async.elapse(const Duration(minutes: 1));
+        async.flushMicrotasks();
+        expect(loadCalls, 0);
         provider.dispose();
       });
     });

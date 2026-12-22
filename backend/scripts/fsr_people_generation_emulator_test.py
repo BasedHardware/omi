@@ -85,7 +85,6 @@ def main():
         check('pin', lambda: people.set_person_pinned(uid, 'p', True, firestore_client=client))
         check('sample_add', lambda: users.add_person_speech_sample(uid, 'p', 'two.wav', 'two'))
         check('sample_remove', lambda: users.remove_person_speech_sample(uid, 'p', 'two.wav'))
-        check('sample_transcript', lambda: users.set_person_speech_sample_transcript(uid, 'p', 0, 'updated'))
         check(
             'sample_migration',
             lambda: users.update_person_speech_samples_after_migration(uid, 'p', ['three.wav'], ['three'], 3),

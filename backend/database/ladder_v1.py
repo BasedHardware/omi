@@ -9,13 +9,16 @@ Redis errors propagate; the admission caller maps them to a retryable 503.
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from database.redis_db import r
+from database.redis_db import r, request_deadline_redis_client
 
 _KEY_PREFIX = 'ladder_v1:api_daily'
+_NUDGE_PREFIX = 'mcp:cap_nudge'
+# Two days, so the claim outlives its UTC day on any clock skew.
+_NUDGE_TTL_SECONDS = 172800
 
 # Returns {admitted, used}. Denied requests do not increment. EXPIREAT is the
 # next 00:00 UTC and is reapplied when a key has lost its TTL.
-_RESERVE_LUA = r.register_script("""
+_RESERVE_LUA_SOURCE = """
 local key = KEYS[1]
 local cap = tonumber(ARGV[1])
 local expire_at = tonumber(ARGV[2])
@@ -31,7 +34,17 @@ if current == 1 or redis.call('TTL', key) < 0 then
     redis.call('EXPIREAT', key, expire_at)
 end
 return {1, current}
-""")
+"""
+# Registered on first use, not at import: importing this module (via the MCP
+# transport) must not require a Redis client that supports register_script.
+_reserve_lua_script: Any = None
+
+
+def _reserve_lua() -> Any:
+    global _reserve_lua_script
+    if _reserve_lua_script is None:
+        _reserve_lua_script = r.register_script(_RESERVE_LUA_SOURCE)
+    return _reserve_lua_script
 
 
 def _as_int(raw: Any) -> int:
@@ -62,7 +75,7 @@ def _state(used: int, cap: int, *, allowed: bool) -> str:
 
 def reserve_daily_request(uid: str, cap: int, *, now: datetime | None = None, redis_client: Any = None) -> dict:
     current, reset_at = _window(now)
-    admitted, used = _RESERVE_LUA(keys=[_key(uid, current)], args=[cap, reset_at], client=redis_client)
+    admitted, used = _reserve_lua()(keys=[_key(uid, current)], args=[cap, reset_at], client=redis_client)
     allowed = bool(_as_int(admitted))
     used = _as_int(used)
     return {
@@ -79,3 +92,11 @@ def daily_cap_reached(uid: str, cap: int, *, now: datetime | None = None, redis_
     current, _reset_at = _window(now)
     client = r if redis_client is None else redis_client
     return _as_int(client.get(_key(uid, current))) >= cap
+
+
+def claim_cap_nudge(uid: str, *, now: datetime | None = None, redis_client: Any = None) -> bool:
+    """True for the first approaching-cap nudge of this uid's UTC day. Redis errors propagate."""
+    current, _reset_at = _window(now)
+    client = request_deadline_redis_client() if redis_client is None else redis_client
+    key = f'{_NUDGE_PREFIX}:{uid}:{current.strftime("%Y%m%d")}'
+    return bool(client.set(key, 1, nx=True, ex=_NUDGE_TTL_SECONDS))

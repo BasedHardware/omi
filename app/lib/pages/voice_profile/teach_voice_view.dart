@@ -11,6 +11,7 @@ import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -88,11 +89,11 @@ class TeachVoiceView extends StatefulWidget {
 
   /// Words heard before Continue appears when no voice sample is being learned: enough for a
   /// summary, not a speech.
-  static const minWords = 15;
+  static int get minWords => RetentionKnob.firstRecordingMinWords.value;
 
   /// Words that turn Continue on even when the voice bar has not filled, so a quiet speaker whose
   /// speech the meter undercounts is never left with only Skip.
-  static const voiceFallbackWords = 60;
+  static int get voiceFallbackWords => RetentionKnob.firstRecordingFallbackWords.value;
 
   /// How long "Got your voice" shows before the step moves on by itself.
   static const autoAdvanceDelay = Duration(milliseconds: 1200);
@@ -101,7 +102,7 @@ class TeachVoiceView extends StatefulWidget {
   State<TeachVoiceView> createState() => _TeachVoiceViewState();
 }
 
-enum _Phase { starting, listening, needsMicrophone, needsDevice, failed, busy }
+enum _Phase { starting, listening, needsMicrophone, needsDevice, failed, busy, paused }
 
 class _TeachVoiceViewState extends State<TeachVoiceView> {
   late final ActivationCapture _capture = widget.capture ?? _defaultCapture();
@@ -189,6 +190,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         ActivationStart.needsMicrophone => _Phase.needsMicrophone,
         ActivationStart.failed => _Phase.failed,
         ActivationStart.busy => _Phase.busy,
+        ActivationStart.paused => _Phase.paused,
       };
     });
     // Once per page: Allow after a microphone ask starts again, but it is the same session.
@@ -222,6 +224,36 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     setState(() => _ending = false);
     if (!ended) {
       OmiFeedback.error(context, context.l10n.voiceProfileCouldNotEnd);
+      return;
+    }
+    await _start();
+  }
+
+  ResumesPausedCapture? get _resumable {
+    final Object capture = _capture;
+    return capture is ResumesPausedCapture ? capture : null;
+  }
+
+  bool _resuming = false;
+  bool _externalRestartScheduled = false;
+
+  /// "Resume Recording": unpauses the connected Omi through Device Settings' resume path, then
+  /// starts listening.
+  Future<void> _resumeRecording() async {
+    final resumable = _resumable;
+    if (_resuming || _left || _phase != _Phase.paused || resumable == null) return;
+    OmiHaptics.medium();
+    setState(() => _resuming = true);
+    var resumed = false;
+    try {
+      resumed = await resumable.resumePausedCapture();
+    } catch (_) {
+      resumed = false;
+    }
+    if (!mounted || _left) return;
+    setState(() => _resuming = false);
+    if (!resumed) {
+      OmiFeedback.error(context, context.l10n.voiceProfileCouldNotResume);
       return;
     }
     await _start();
@@ -282,14 +314,29 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     if (_phase == _Phase.busy) {
       context.select<ConversationsV3Provider?, bool>((_) => _endable != null);
       context.select<CaptureProvider?, bool>((_) => _endable != null);
+    } else if (_phase == _Phase.paused && _capture is PipelineActivationCapture) {
+      // If the user unpauses on the pendant itself (or via Siri/Widget), leave the paused notice
+      // and start listening without sending a second resume request.
+      final externalUnpaused = context.select<CaptureProvider?, bool>(
+        (c) => c != null && PipelineActivationCapture.movedOutOfPausedPendant(c),
+      );
+      if (!_resuming && externalUnpaused && !_externalRestartScheduled) {
+        _externalRestartScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _externalRestartScheduled = false;
+          if (mounted && !_left && _phase == _Phase.paused && !_resuming) {
+            unawaited(_start());
+          }
+        });
+      }
     }
     return widget.frame(
       context,
       [
         // One instruction and a few example topics, never questions to read out: the reader just talks.
         Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
-        // While another recording runs, the talk instructions would contradict the notice below.
-        if (_phase != _Phase.busy && _phase != _Phase.needsDevice) ...[
+        // While another recording runs or the Omi is paused, the talk instructions would contradict the notice below.
+        if (_phase != _Phase.busy && _phase != _Phase.paused && _phase != _Phase.needsDevice) ...[
           const SizedBox(height: OmiSpacing.xs),
           Text(
             l10n.firstMemoryFreeTalkDevice,
@@ -308,6 +355,11 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
           _Notice(key: const Key('voice_profile_needs_device'), text: l10n.firstCaptureConnectDescription)
         else if (_phase == _Phase.failed)
           _Notice(text: l10n.firstMemoryCouldNotStart)
+        else if (_phase == _Phase.paused)
+          _Notice(
+            key: const Key('voice_profile_paused'),
+            text: l10n.voiceProfileOmiPaused,
+          )
         else if (_phase == _Phase.busy)
           // Another recording is running (it may be a meeting): nothing here touches it unless the
           // reader ends it.
@@ -342,6 +394,15 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             expand: true,
             onPressed: _connectDevice,
           )
+        else if (_phase == _Phase.paused)
+          OmiButton(
+            key: const Key('voice_profile_resume_recording'),
+            label: l10n.resumeRecording,
+            expand: true,
+            maxLines: null,
+            isLoading: _resuming,
+            onPressed: _resumable == null ? null : _resumeRecording,
+          )
         // Another recording blocks the page: end it here and teach, or Skip (and back).
         else if (_phase == _Phase.busy)
           _endable == null
@@ -361,6 +422,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
               key: const Key('first_memory_continue'),
               label: l10n.continueButton,
               expand: true,
+              maxLines: null,
               onPressed: _canContinue(_capture.heardText.value) ? _continue : null,
             ),
           ),
@@ -369,6 +431,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
           key: const Key('first_memory_skip'),
           label: l10n.skip,
           expand: true,
+          maxLines: null,
           onPressed: _skip,
         ),
       ],
@@ -406,9 +469,11 @@ class _LiveTranscript extends StatelessWidget {
             children: [
               _SoundMeter(level: level, live: listening),
               const SizedBox(width: OmiSpacing.xs),
-              Text(
-                source,
-                style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
+              Flexible(
+                child: Text(
+                  source,
+                  style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
+                ),
               ),
             ],
           ),
@@ -521,29 +586,38 @@ class _VoiceProgress extends StatelessWidget {
           liveRegion: done,
           value: '${(value * 100).round()}%',
           child: ExcludeSemantics(
-            child: Row(
-              children: [
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: OmiRadius.pillAll,
-                    child: LinearProgressIndicator(
-                      value: value,
-                      minHeight: 4,
-                      backgroundColor: OmiColors.surface2,
-                      color: OmiColors.success,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final reserved = OmiSpacing.sm + (done ? 20.0 + OmiSpacing.xxs : 0.0) + 36.0;
+                final maxLabelWidth = (constraints.maxWidth - reserved).clamp(0.0, constraints.maxWidth);
+                return Row(
+                  children: [
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: OmiRadius.pillAll,
+                        child: LinearProgressIndicator(
+                          value: value,
+                          minHeight: 4,
+                          backgroundColor: OmiColors.surface2,
+                          color: OmiColors.success,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: OmiSpacing.sm),
-                if (done) ...[
-                  Icon(Icons.check_circle_rounded, size: 16, color: OmiColors.success),
-                  const SizedBox(width: OmiSpacing.xxs),
-                ],
-                Text(
-                  label,
-                  style: OmiType.caption.copyWith(color: done ? OmiColors.success : OmiColors.textSecondary),
-                ),
-              ],
+                    const SizedBox(width: OmiSpacing.sm),
+                    if (done) ...[
+                      Icon(Icons.check_circle_rounded, size: 16, color: OmiColors.success),
+                      const SizedBox(width: OmiSpacing.xxs),
+                    ],
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxLabelWidth),
+                      child: Text(
+                        label,
+                        style: OmiType.caption.copyWith(color: done ? OmiColors.success : OmiColors.textSecondary),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         );

@@ -14,6 +14,11 @@ import (
 // which the unit serves as a declared 500, never as an empty or partial conversation.
 type UnportedViews struct{}
 
+// CheckMove refuses the write when the response adapter is unavailable.
+func (UnportedViews) CheckMove(context.Context, apix.Call, string) error {
+	return folders.ErrViewsUnported
+}
+
 // One returns ErrViewsUnported.
 func (UnportedViews) One(context.Context, apix.Call, string) (folders.View, error) {
 	return folders.View{}, folders.ErrViewsUnported

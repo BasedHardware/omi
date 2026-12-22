@@ -59,3 +59,24 @@ func TestCheckpointAndArtifactReceipts(t *testing.T) {
 		t.Fatalf("backward checkpoint: %v", conflict)
 	}
 }
+
+func TestListCheckpointsSkipsExtraFields(t *testing.T) {
+	bench := docstoretest.Open(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	store := New(bench.Store, clock.Fixed{T: now}, nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	fields := map[string]any{"runtime_id": "runtime", "last_event_sequence": 1, "context_summary": "fixture", "workstream_id": "stream", "updated_at": now}
+	for _, id := range []string{"valid", "invalid"} {
+		fields["checkpoint_id"] = id
+		if id == "invalid" {
+			fields["created_at"] = now
+		}
+		if _, err := bench.Raw.Doc("users/owner/workstreams/stream/continuation_checkpoints/"+id).Set(t.Context(), fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := store.ListCheckpoints(t.Context(), call, "stream")
+	if err != nil || len(rows) != 1 || rows[0].ID != "valid" {
+		t.Fatalf("checkpoints: %+v, %v", rows, err)
+	}
+}

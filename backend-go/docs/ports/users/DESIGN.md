@@ -196,3 +196,10 @@ in `backend/utils/retrieval/agentic.py:829`. The Go capture reader in
 ## Read-only admission and cost
 
 Language and transcription preference GETs require explicit cache approval under MountReadOnly because the Python reader can populate Redis. The Go adapter reads the authenticated tenant directly.
+
+## Optional named tasks
+
+The unbound TaskDispatcher port accepts a stable task ID, JSON bytes and optional
+schedule. Queue, target and OIDC identity come from configuration. After a lost
+receipt, retry the same name within Cloud Tasks' deduplication window. A confirmed
+duplicate reports no new creation. The worker still needs idempotent processing.

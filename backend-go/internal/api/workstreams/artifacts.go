@@ -61,7 +61,7 @@ type ArtifactStore interface {
 
 func artifactRoutes(store ArtifactStore) []apix.Route {
 	const path = "/v1/workstreams/{workstream_id}/artifacts"
-	read := focusPolicy(apix.BodyNone)
+	read := readPolicy()
 	read.DataDomain = apix.DomainActionItems
 	return []apix.Route{
 		{Method: "POST", Pattern: path, Policy: workflowWritePolicy(), Handle: apix.Typed(decodeArtifactCreate,

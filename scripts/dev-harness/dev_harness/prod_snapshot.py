@@ -264,7 +264,7 @@ def _routes(url_map: Mapping[str, Any]) -> tuple[list[tuple[str, str]], str]:
         for marker, service in (
             ("backend-sync-backfill", "backend-sync-backfill"),
             ("backend-integration", "backend-integration"),
-            ("receipts", "backend-integration"),  # receipt waits, docs/runbooks/receipts-wait-route.md
+            ("receipts", "backend-integration"),  # receipt-wait backend (route never applied, SCA-8243)
             ("backend-sync", "backend-sync"),
             ("backend-listen", "backend-listen"),
             ("backend", "backend"),
@@ -281,6 +281,18 @@ def _routes(url_map: Mapping[str, Any]) -> tuple[list[tuple[str, str]], str]:
         return max(arms, key=lambda arm: arm["weight"])["backendService"]
 
     routes: list[tuple[str, str]] = []
+    if matcher.get("routeRules"):
+        # Route rules (SCA-9172): the first match in priority order wins, so keep that order.
+        for rule in sorted(matcher["routeRules"], key=lambda rule: rule["priority"]):
+            for match in rule["matchRules"]:
+                if set(match) == {"fullPathMatch"}:
+                    pattern = match["fullPathMatch"]
+                elif set(match) == {"prefixMatch"} and match["prefixMatch"].endswith("/"):
+                    pattern = match["prefixMatch"] + "*"
+                else:  # Methods, templates and bare prefixes: the edge router cannot express them.
+                    raise ValueError(f"unsupported route rule match {sorted(match)}")
+                routes.append((pattern, service_of(backend_of(rule))))
+        return routes, service_of(matcher["defaultService"])
     for rule in matcher.get("pathRules", []):
         for path in rule.get("paths", []):
             if path != "/*":

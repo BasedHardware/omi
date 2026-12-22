@@ -319,6 +319,7 @@ class Reader:
         self.verdicts_root = Path(verdicts_root).expanduser()
         self._cache = _FileCache()
         self._computed: dict[str, tuple[Any, dict[str, Any]]] = {}
+        self.experiment_cache: dict[tuple, tuple[Any, dict[str, Any]]] = {}  # ``experiments.experiment_view``
 
     # -- raw reads
 

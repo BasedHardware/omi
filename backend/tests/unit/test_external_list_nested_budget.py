@@ -369,13 +369,14 @@ def test_scoring_compatibility_activity_prefix_preserves_page(monkeypatch, use_c
     store.physical = 0
     allowance = budget(10000)
     if activity_count == 100:
-        # The shared resilience allowance admits two backing-store operations.
-        # A sparse compatibility page needing more must fail explicitly rather
-        # than reset that allowance or return a misleading empty success.
-        with pytest.raises(ToolExecutionError, match='Memory read admission exhausted') as exc:
+        # The shared resilience allowance admits two backing-store operations,
+        # so the page stops after two rounds. A sparse compatibility page that
+        # needs more must fail explicitly rather than reset that allowance,
+        # spend a third (always denied) call, or return a misleading empty success.
+        with pytest.raises(ToolExecutionError, match='memory_scan_incomplete') as exc:
             handlers.memories_page_core('owner', budget=allowance, **kwargs)
         assert exc.value.http_status == 503
-        assert len(calls) == 3 and store.physical < 5000
+        assert len(calls) == 2 and store.physical < 5000
         assert all(call.get('request_budget') is allowance for call in calls)
         return
     new = handlers.memories_page_core('owner', budget=allowance, **kwargs)

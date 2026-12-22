@@ -8,7 +8,7 @@ stdlib Python server. No framework, no CDN, no build step, no new dependency.
 
 ```bash
 cd backend
-# A synthetic store (fictional day, two runs) for UI work and tests. The root must be outside git.
+# A synthetic store (fictional day, two runs, one experiment) for UI work and tests. The root must be outside git.
 python -m testing.pipeline_lab.inspector.sample_run \
   --root /Volumes/Ephemeral/pipeline-lab-sample --verdicts /Volumes/Ephemeral/pipeline-lab-sample-verdicts
 
@@ -47,7 +47,8 @@ verdict's `item_snapshot` from the store, so a client cannot record an item that
 | `reader.py` | Store reads, content keys (same recipe as the contract), replay↔production pairing, statuses, item pairs |
 | `views.py` | The JSON each route returns; callable directly by agents |
 | `server.py` | Routing, audio with HTTP Range, access policy, verdict POST |
-| `sample_run.py` | Synthetic corpus day + baseline + two runs + tone WAVs + optional sample verdicts |
+| `experiments.py` | Hill-climb manifests and the `experiment compare --json` scorecard, via `experiment.compare` |
+| `sample_run.py` | Synthetic corpus day + baseline + two runs + tone WAVs + experiment `sample-climb` + optional sample verdicts |
 | `static/` | `index.html`, `app.css`, `app.js` |
 
 Pairing, grouping and change classification are `baseline/compare.py` (one implementation): the reader
@@ -73,10 +74,40 @@ lists every compared field, unchanged ones dimmed. Both summary tables switch be
 (production left, replay right, as on the day page) and **Inline** (one column, removed words struck out);
 the choice is remembered.
 
+Experiments page (`#/experiments`): the manifests under `<root>/experiments/`, newest first, then one
+experiment's scorecard. The numbers are what `experiment compare --json` prints, computed by the same
+`experiment.compare` and cached until a scored file of one of its runs (or the manifest) changes. A manifest
+records the accepted run per `day/arm` and nothing about how to compare them, so the page asks: the baseline
+(default: the manifest's first arm), the noise arm (default: none) and the arms to compare, from every arm any
+manifest in the store names; your last baseline and noise arm are reused when the next experiment has runs for
+them. Arms resolve their runs in this store only (`--root-for` is not recorded), and `--ground-truth` is never
+read, so `hidden_real_min` is not scored. Whatever cannot be scored (a day without a run, a noise arm stored
+elsewhere) is listed under "gaps" rather than guessed. Metric keys render as they come, so a new scorecard key
+shows without a UI change. Desktop shows a table; a phone shows one card per metric with each arm's value, its
+delta vs the baseline, the noise band and whether the delta clears it. "Runs per arm and day" links each run's
+day page.
+
+## Phone
+
+The pages fit 360–390 px wide without sideways scrolling; everything below applies under 640 px only, so the
+desktop layout and keyboard are unchanged. The top bar scrolls away (run picker and theme on one row, Day /
+Verdicts / Experiments below; `?` is hidden, it lists keyboard shortcuts). Day page: production and replay are
+stacked in each group, each cell keeping its own time, and the hour ticks stay as separators; **Both /
+Production / Replay** shows one side or both (remembered). Conversation page: the tab bar scrolls sideways and
+stays at the top with the audio controls under it; summary tables default to Inline. Scenario page: the top bar
+wraps and each check is one block with its Result, Check, Expected and Actual. Text is at least 13 px and tap
+targets at least 44 px. On a touch screen, tapping an element that explains itself only in a tooltip (status
+chips, header items, timeline spans) shows that text for a few seconds; a dotted underline marks those chips.
+
 ## API
 
 See the module docstring of `server.py`. Every route is JSON except `/audio/<day>/<clip>` and
-`/api/verdicts/export` (JSONL download).
+`/api/verdicts/export` (JSONL download). Experiments:
+
+| Route | Returns |
+|---|---|
+| `GET /api/experiments` | `{experiments: [{name, status, arms, days, runs, runs_ok, updated_at}]}`, newest first |
+| `GET /api/experiments/<name>[?baseline=&noise=&arms=a,b]` | `{name, status, arms, days, known_arms, coverage: {arm: {day: run_id or null}}, selection: {baseline, noise_arm, arms, days}, gaps, card, error}`; `card` is the `compare --json` scorecard or null |
 
 ## Keyboard
 

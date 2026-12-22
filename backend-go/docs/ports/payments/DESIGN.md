@@ -56,3 +56,11 @@ ledger or pending quote. Offer eligibility can change after a response.
 | Inspect offer | A second request claims an offer after the snapshot | A quote can become stale. No offer is reserved. A future writer must recheck eligibility. |
 | Read price or preview invoice | Stub times out or the process exits | A retry may calculate a new quote. No cache fill, charge or invoice persists. |
 | Return referral redirect | Connection closes during response | The client may have the cookie. Repeating the link sets it again without creating a claim. |
+
+## Optional webhook authentication
+
+The unbound Stripe verifier consumes raw bytes before JSON decoding. Each endpoint
+has its own secret. The Play verifier checks Google's signature, timestamps,
+issuer, audience and verified push account using a configured JWKS URL.
+Verification has no durable effect. A crash before acknowledgement can lead to
+redelivery, so a future handler must deduplicate events before changing access.

@@ -50,7 +50,11 @@ void main() {
       expect(icon, findsOneWidget);
       expect(l10n.tasksEmptyStateMessage, 'Start a conversation to create a task.');
       expect(create, findsNothing);
-      expect(find.byType(OmiButton), findsNothing);
+      // Projects and Add float above the guidance. There is no second create CTA in the empty state.
+      expect(tester.widget<OmiButton>(find.byType(OmiButton)).key, const ValueKey('tasks_projects_entry'));
+      expect(find.text(l10n.taskProjects), findsOneWidget);
+      expect(find.byKey(const ValueKey('tasks_add_button')).hitTestable(), findsOneWidget);
+      expect(find.descendant(of: find.byType(OmiEmptyState), matching: find.byType(OmiButton)), findsNothing);
       expect(find.byType(FloatingActionButton), findsNothing);
       expect(tester.widget<Text>(title).style!.color, OmiColors.textPrimary);
       expect(tester.widget<Text>(hint).style!.color, OmiColors.textSecondary);

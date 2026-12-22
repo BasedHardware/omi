@@ -590,6 +590,8 @@ FLAGS: Final[Mapping[str, tuple[str, str]]] = {
     'BATCH_VENDOR_ROUTING_ENABLED': ('B', 'ops_kill, on unless false; false serves BUILTIN_TABLE to everyone'),
     'BATCH_VENDOR_ROUTING_PERCENT': ('B', 'cohort percent of VENDOR_ROUTING_COHORT; default 0'),
     'BATCH_VENDOR_ROUTE_TABLE': ('B', 'runtime RouteTable payload; unset serves BUILTIN_TABLE'),
+    'BATCH_VENDOR_ROUTE_TABLE_PREVIOUS': ('B', 'the RouteTable payload BATCH_VENDOR_ROUTE_TABLE replaced'),
+    'BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED': ('B', 'ops_kill, on unless false; false serves ..._ROUTE_TABLE_PREVIOUS'),
     'BATCH_VENDOR_OVERFLOW_ENABLED': ('B', 'ops_kill, on unless false; false never moves a capable unit off GPU'),
     'BATCH_VENDOR_OVERFLOW_PRIORITIES': (
         'B',

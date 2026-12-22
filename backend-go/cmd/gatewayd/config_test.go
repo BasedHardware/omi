@@ -87,7 +87,10 @@ func TestPrintEnvListsEveryKeyAndABadFlagIsRefused(t *testing.T) {
 	if err := run(context.Background(), []string{"-print-env"}, env(nil), &out, logger); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Fields(out.String()); len(got) != len(envKeys()) || got[0] != "GATEWAYD_LISTEN_ADDR" {
+	if !strings.Contains(out.String(), "LLM_GATEWAY_ATTEMPTS_TTL") {
+		t.Fatal("missing ledger TTL switch")
+	}
+	if got := strings.Fields(out.String()); strings.Contains(out.String(), "METRICS_SECRET") || len(got) != len(envKeys()) || got[0] != "GATEWAYD_LISTEN_ADDR" {
 		t.Fatalf("print-env: %v", got)
 	}
 	if err := run(context.Background(), []string{"-nope"}, env(nil), &out, logger); err == nil {

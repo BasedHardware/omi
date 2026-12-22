@@ -44,6 +44,32 @@ enum PipeProcessRunner {
     maxOutputBytes: Int = 1_048_576,
     cancellationCheck: @escaping @Sendable () -> Bool = { false }
   ) throws -> PipeProcessResult {
+    // Foundation autoreleases the Pipe/FileHandle objects; callers on Swift's cooperative pool
+    // have no per-job autorelease pool, so drain here to close the pipe FDs when run() returns.
+    try autoreleasepool {
+      try runDrainingPipes(
+        executableURL: executableURL,
+        arguments: arguments,
+        environment: environment,
+        stdinData: stdinData,
+        timeoutSeconds: timeoutSeconds,
+        killGraceSeconds: killGraceSeconds,
+        maxOutputBytes: maxOutputBytes,
+        cancellationCheck: cancellationCheck
+      )
+    }
+  }
+
+  private static func runDrainingPipes(
+    executableURL: URL,
+    arguments: [String],
+    environment: [String: String],
+    stdinData: Data?,
+    timeoutSeconds: TimeInterval,
+    killGraceSeconds: TimeInterval,
+    maxOutputBytes: Int,
+    cancellationCheck: @escaping @Sendable () -> Bool
+  ) throws -> PipeProcessResult {
     let process = Process()
     process.executableURL = executableURL
     process.arguments = arguments
@@ -71,35 +97,44 @@ enum PipeProcessRunner {
     let cancellationState = LockedBool(false)
     let outputLimitState = LockedBool(false)
 
-    stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
+    // Handlers hold `process` weakly: `process -> pipe -> handle -> handler -> process` was a
+    // retain cycle that kept the Process and both pipe FDs alive whenever a stream never hit EOF.
+    stdoutPipe.fileHandleForReading.readabilityHandler = { [weak process] handle in
       let data = handle.availableData
       if data.isEmpty {
         handle.readabilityHandler = nil
         stdoutSem.signal()
       } else if !stdout.append(data, maxBytes: maxOutputBytes) {
         outputLimitState.set(true)
-        process.terminate()
+        process?.terminate()
       }
     }
-    stderrPipe.fileHandleForReading.readabilityHandler = { handle in
+    stderrPipe.fileHandleForReading.readabilityHandler = { [weak process] handle in
       let data = handle.availableData
       if data.isEmpty {
         handle.readabilityHandler = nil
         stderrSem.signal()
       } else if !stderr.append(data, maxBytes: maxOutputBytes) {
         outputLimitState.set(true)
-        process.terminate()
+        process?.terminate()
       }
+    }
+    // Every exit (normal drain, timeout, cancel, output limit, drain timeout, launch failure)
+    // uninstalls the handlers, so the pipes are released and their FDs closed on dealloc.
+    // Runs after the drain waits below, so normal output capture is unchanged.
+    defer {
+      stdoutPipe.fileHandleForReading.readabilityHandler = nil
+      stderrPipe.fileHandleForReading.readabilityHandler = nil
     }
 
     let timeoutState = LockedBool(false)
     let startedAt = Date()
-    let timeoutWork = DispatchWorkItem {
-      guard process.isRunning else { return }
+    let timeoutWork = DispatchWorkItem { [weak process] in
+      guard let process, process.isRunning else { return }
       timeoutState.set(true)
       process.terminate()
-      DispatchQueue.global().asyncAfter(deadline: .now() + killGraceSeconds) {
-        if process.isRunning {
+      DispatchQueue.global().asyncAfter(deadline: .now() + killGraceSeconds) { [weak process] in
+        if let process, process.isRunning {
           kill(process.processIdentifier, SIGKILL)
         }
       }
@@ -108,8 +143,6 @@ enum PipeProcessRunner {
     do {
       try process.run()
     } catch {
-      stdoutPipe.fileHandleForReading.readabilityHandler = nil
-      stderrPipe.fileHandleForReading.readabilityHandler = nil
       timeoutWork.cancel()
       throw PipeProcessRunnerError.launchFailed(error.localizedDescription)
     }
@@ -121,13 +154,13 @@ enum PipeProcessRunner {
     // so a stalled child hung the caller forever with the timeout never armed.
     DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds, execute: timeoutWork)
 
-    let cancellationWork = DispatchWorkItem {
-      while process.isRunning {
+    let cancellationWork = DispatchWorkItem { [weak process] in
+      while let process, process.isRunning {
         if cancellationCheck() {
           cancellationState.set(true)
           process.terminate()
-          DispatchQueue.global().asyncAfter(deadline: .now() + killGraceSeconds) {
-            if process.isRunning {
+          DispatchQueue.global().asyncAfter(deadline: .now() + killGraceSeconds) { [weak process] in
+            if let process, process.isRunning {
               kill(process.processIdentifier, SIGKILL)
             }
           }

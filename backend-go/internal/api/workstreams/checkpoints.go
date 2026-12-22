@@ -46,7 +46,7 @@ type CheckpointStore interface {
 
 func checkpointRoutes(store CheckpointStore) []apix.Route {
 	const path = "/v1/workstreams/{workstream_id}/checkpoints"
-	read := focusPolicy(apix.BodyNone)
+	read := readPolicy()
 	read.DataDomain = apix.DomainActionItems
 	write := workflowWritePolicy()
 	return []apix.Route{

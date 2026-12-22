@@ -3,6 +3,8 @@ package speakerstore
 import (
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
@@ -18,8 +20,8 @@ func projectPerson(row fields, id string) (fields, error) {
 	out["name"] = row["name"]
 	copyFields(out, row, "speech_samples_version", "pinned", "voice_speech_seconds", "voice_needed_seconds",
 		"conversation_count", "talk_seconds", "auto_conversation_count")
-	if !personScalars(out) || !personTimes(out, row) || !personSamples(out, row) ||
-		!personLearning(out, row) || !personConfidence(out, row) {
+	if !personTimes(out, row) || !personSamples(out, row) ||
+		!personLearning(out, row) || !personConfidence(out, row) || !personScalars(out) {
 		return nil, speakers.ErrPersonMissing
 	}
 	return out, nil
@@ -42,11 +44,81 @@ func personScalars(out fields) bool {
 	if _, ok := out["id"].(string); !ok {
 		return false
 	}
-	if _, ok := out["pinned"].(bool); !ok {
+	pinned, ok := personBool(out["pinned"])
+	if !ok {
 		return false
 	}
-	_, ok := out["speech_samples_version"].(int64)
-	return ok
+	out["pinned"] = pinned
+	for _, key := range []string{"speech_samples_version", "conversation_count", "auto_conversation_count", "labels_to_confirm"} {
+		if key != "speech_samples_version" && out[key] == nil {
+			continue
+		}
+		n, valid := personInt(out[key])
+		if !valid {
+			return false
+		}
+		out[key] = n
+	}
+	return true
+}
+
+func personBool(value any) (bool, bool) {
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case int:
+		return v == 1, v == 0 || v == 1
+	case int64:
+		return v == 1, v == 0 || v == 1
+	case float64:
+		return v == 1, v == 0 || v == 1
+	case []byte:
+		return personBool(string(v))
+	case string:
+		switch strings.ToLower(v) {
+		case "1", "on", "t", "true", "y", "yes":
+			return true, true
+		case "0", "off", "f", "false", "n", "no":
+			return false, true
+		}
+	}
+	return false, false
+}
+
+func personInt(value any) (int64, bool) {
+	switch v := value.(type) {
+	case int64:
+		return v, true
+	case int:
+		return int64(v), true
+	case bool:
+		if v {
+			return 1, true
+		}
+		return 0, true
+	case float64:
+		if v != math.Trunc(v) || v < math.MinInt64 || v >= 1<<63 {
+			return 0, false
+		}
+		return int64(v), true
+	case []byte:
+		return personInt(string(v))
+	case string:
+		whole, fraction, dot := strings.Cut(strings.TrimSpace(v), ".")
+		if dot && (fraction == "" || strings.Trim(fraction, "0") != "") {
+			return 0, false
+		}
+		// Separators are legal only between decimal digits.
+		digits := strings.TrimLeft(whole, "+-")
+		for part := range strings.SplitSeq(digits, "_") {
+			if part == "" || strings.Trim(part, "0123456789") != "" {
+				return 0, false
+			}
+		}
+		n, err := strconv.ParseInt(strings.ReplaceAll(whole, "_", ""), 10, 64)
+		return n, err == nil
+	}
+	return 0, false
 }
 
 func personTimes(out, row fields) bool {
@@ -183,7 +255,7 @@ func copyConfidence(out fields, claimed, reasons any) bool {
 		}
 		count := int64(1)
 		if value, exists := reason["count"]; exists {
-			count, ok = value.(int64)
+			count, ok = personInt(value)
 			if !ok {
 				return false
 			}

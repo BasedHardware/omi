@@ -225,10 +225,9 @@ def test_sync_predecessor_route_matrix(
         (SyncLane.FRESH, 0, Priority.FRESH, True, True, True, False),
         (SyncLane.FRESH, 0, Priority.FRESH, True, False, False, False),
         (SyncLane.FRESH, 0, Priority.FRESH, False, True, False, True),
-        pytest.param(SyncLane.FRESH, 3600, Priority.RECENT, True, True, True, False, id='saturated-recent-fresh'),
-        pytest.param(
-            SyncLane.BACKFILL, 86400, Priority.RECENT, True, True, False, True, id='saturated-recent-backfill'
-        ),
+        pytest.param(SyncLane.FRESH, 750, Priority.RECENT, True, True, True, False, id='saturated-recent-fresh'),
+        pytest.param(SyncLane.BACKFILL, 750, Priority.RECENT, True, True, False, True, id='saturated-recent-backfill'),
+        pytest.param(SyncLane.BACKFILL, 86400, Priority.DEEP, True, True, False, False, id='idle-only-backfill'),
     ],
 )
 async def test_sync_predecessor_enqueue_boundary(
@@ -238,6 +237,10 @@ async def test_sync_predecessor_enqueue_boundary(
     monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', 'fresh,recent')
     monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'true')
+    # upload() decodes one second starting at t=100.
+    monkeypatch.setattr(
+        intake, 'time', SimpleNamespace(time=lambda: 101 + recording_age_seconds, monotonic=intake.time.monotonic)
+    )
     sampled_priorities = []
 
     def backlog(_store, sampled_priority):

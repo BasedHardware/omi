@@ -37,7 +37,7 @@ func route(effect apix.Effect, method, pattern string, bytes int64, handler apix
 	return apix.Route{Method: method, Pattern: pattern, Handle: handler, Policy: apix.Policy{
 		Effect: effect,
 		Auth:   []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
-		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: bytes,
+		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: bytes, JSONBody: bytes != apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems,
 	}}
 }

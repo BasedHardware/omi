@@ -36,28 +36,36 @@ func (s SessionObjects) sessionOwnerRoot(uid string) string {
 
 // Stage stores audio under its owner and chunk key.
 func (s SessionObjects) Stage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte) (session.ObjectRef, error) {
+	ref, _, err := s.StageCreated(ctx, a, key, audio)
+	return ref, err
+}
+
+// StageCreated distinguishes generations this admission created from those
+// recovered on retry. Only fresh generations are eligible for rollback.
+func (s SessionObjects) StageCreated(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte) (session.ObjectRef, bool, error) {
 	if err := a.Err(); err != nil {
-		return session.ObjectRef{}, err
+		return session.ObjectRef{}, false, err
 	}
 	if !validSessionKey(key) || s.Objects == nil || len(audio) == 0 || len(audio) > maxSessionObject/2 {
-		return session.ObjectRef{}, ErrObjectRef
+		return session.ObjectRef{}, false, ErrObjectRef
 	}
 	name := s.prefix(a.Tenant(), key) + "audio"
 	plain := append([]byte("audio:"+string(key)+":"), audio...)
 	sealed, err := s.Codec.Seal(a.Tenant(), plain)
 	if err != nil {
-		return session.ObjectRef{}, err
+		return session.ObjectRef{}, false, err
 	}
 	object := &gcs.Object{Name: name, ContentType: "application/octet-stream"}
 	created, err := s.Objects.Insert(s.Bucket, object).IfGenerationMatch(0).
 		Media(strings.NewReader(sealed), googleapi.ChunkSize(0)).Context(ctx).Do()
+	fresh := err == nil
 	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusPreconditionFailed {
 		created, err = s.Objects.Get(s.Bucket, name).Context(ctx).Do()
 	}
 	if err != nil || created == nil || created.Generation <= 0 {
-		return session.ObjectRef{}, ErrStorageCall
+		return session.ObjectRef{}, false, ErrStorageCall
 	}
-	return session.ObjectRef{URI: "gs://" + s.Bucket + "/" + name, Generation: created.Generation}, nil
+	return session.ObjectRef{URI: "gs://" + s.Bucket + "/" + name, Generation: created.Generation}, fresh, nil
 }
 
 func validSessionKey(key session.IdempotencyKey) bool {

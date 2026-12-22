@@ -275,6 +275,7 @@ void main() {
     AnalyticsManager().pageOpened('Settings');
 
     expect(adapter.interactionContexts, [const _InteractionContext(screenName: 'Settings', target: 'screen')]);
+    expect(AnalyticsManager.currentScreen.value, 'Settings'); // what ScreenContextObserver saves
   });
 
   test('event-owned app context survives globals; globals fill absent keys', () async {

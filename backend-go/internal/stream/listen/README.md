@@ -12,6 +12,7 @@ instead of a queue capability (see `tools/archcheck/stream.go`).
 | Package | Holds |
 | --- | --- |
 | `listen` | the rollout cohort; later the session, its ports and `Session` |
+| [`soniox`](soniox/README.md) | offline Soniox wire and final-word replay with no provider or writer authority |
 | [`lep`](lep/README.md) | the LEP1 codec and `edge_control` parsing |
 | [`rules`](rules/README.md) | admission, flush, close and client-text decisions as pure functions |
 
@@ -28,3 +29,18 @@ coalescer deadlines, and Python's control frames. Each direction has a single
 reader and at most one unconsumed message. The WebSocket adapter bounds each
 write to two seconds. The `cmd/listend` tests exercise forwarding, batching,
 the text barrier, refusal fallback, and drain against an HTTP/WebSocket peer.
+
+## Batch-only session engine
+
+`Batch.Run` owns one authenticated fresh or resumed mobile batch session. The
+[producer and archive](../../adapters/listenbatch/README.md) bind the
+recording and return verified audio receipts through the session's
+single client writer. A matching seal releases the producer. The
+phone requires a separate immutable receipt to release original bytes.
+
+| Rule | Test |
+| --- | --- |
+| Original bytes, one-shot claim, VAD, sample cursor and text barriers stay ordered through close. | `TestBatchOriginalsAndControlsPrecedeDisconnect` |
+| Long text claims pair with the next binary frame. | `TestBatchLongClaimPairsBeyondBinaryLimit` |
+| Never release an unsealed tail or persist after fence refusal. | `TestBatchNeverReleasesAnUncommittedOrFencedTail` |
+| Keepalive, lease renewal and restart flush use the same session. | `TestBatchKeepaliveRenewAndRestart` |

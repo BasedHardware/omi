@@ -181,7 +181,7 @@ func statusIs(t *testing.T, err error, status int, reason apix.Reason) {
 	}
 }
 
-func TestEnhancedHistoryAndThumbnailGates(t *testing.T) {
+func TestEnhancedHistoryAndThumbnailRefusal(t *testing.T) {
 	t.Parallel()
 	codec := crypt.New(strings.Repeat("test", 8))
 	b, store, call, now := fixture(t, &codec)
@@ -199,11 +199,27 @@ func TestEnhancedHistoryAndThumbnailGates(t *testing.T) {
 	put(t, b, owner, "/messages/e", message("e", now, map[string]any{"text": "invalid", "data_protection_level": "enhanced"}))
 	_, err = store.Reconcile(t.Context(), call, req)
 	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.HistoryGated)
+	// Rich shapes are served (TestReconcileReplay pins their bytes); a thumbnail this store
+	// cannot sign refuses with its own counted reason instead of the history gate.
+	put(t, b, owner, "/messages/e", message("e", now, map[string]any{
+		"memories": []any{}, "evidence": nil, "chart_data": map[string]any{"type": "bar"},
+	}))
+	rows, err = store.Messages(t.Context(), call, req)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rich page = %v, %v", rows, err)
+	}
 	put(t, b, owner, "/messages/e", message("e", now, map[string]any{
 		"metadata": `{"attachments":[{"thumbnail":"uid-test-chat/synthetic.png"}]}`,
 	}))
 	_, err = store.Messages(t.Context(), call, req)
-	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.HistoryGated)
+	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.ThumbnailUnsigned)
+	refused := 0
+	store.WithThumbnails(&Thumbnails{Bucket: "omi-chat-files-test", Refused: func() { refused++ }})
+	_, err = store.Messages(t.Context(), call, req)
+	statusIs(t, err, http.StatusServiceUnavailable, chatsessions.ThumbnailUnsigned)
+	if refused != 1 {
+		t.Fatalf("refusals counted = %d", refused)
+	}
 }
 
 func TestClearAdjustsContextAndIsRepeatable(t *testing.T) {
@@ -315,5 +331,60 @@ func TestEmptySessionPageAfterOffset(t *testing.T) {
 	rows, err := store.List(t.Context(), call, chatsessions.SessionList{Limit: 1, Offset: 1})
 	if err != nil || rows == nil || len(rows) != 0 {
 		t.Fatalf("expected [], got %+v, %v", rows, err)
+	}
+}
+
+// Python oracle: backend/database/chat.py get_chat_sessions filters and pages
+// before _normalize_chat_session fills missing fields. A missing starred reads
+// as false but cannot match starred=false. Only a null count reaches the
+// message_ids fallback in backend/models/chat_session.py ChatSessionResponse._repair_legacy_session_shape.
+func TestDefaultSessionPagesMatchPython(t *testing.T) {
+	t.Parallel()
+	b, store, _, now := fixture(t, nil)
+	kit := apitest.Open(t, chatsessions.Unit(store, store), apitest.Deps{
+		Gate: emulatorGate{b.Store}, Limiter: apitest.Unlimited{}, Clock: clock.Fixed{T: now},
+	})
+
+	// The page boundary splits an updated_at tie (descending document ID).
+	for id, fields := range map[string]map[string]any{
+		"a":       {"plugin_id": nil, "updated_at": now, "starred": false, "message_count": nil, "message_ids": []string{"m1", "m2"}},
+		"b":       {"plugin_id": nil, "updated_at": now, "message_ids": []string{"m1"}},
+		"c":       {"plugin_id": nil, "updated_at": now, "starred": false},
+		"old":     {"plugin_id": nil, "updated_at": now.Add(-time.Hour), "starred": true},
+		"legacy":  {"plugin_id": nil, "created_at": now},
+		"missing": {"updated_at": now, "starred": false},
+		"app":     {"plugin_id": "app", "updated_at": now, "starred": false},
+	} {
+		put(t, b, owner, "/chat_sessions/"+id, fields)
+	}
+
+	type row struct {
+		id      string
+		count   float64
+		starred bool
+	}
+	for _, tc := range []struct {
+		query string
+		want  []row
+	}{
+		{"", []row{{"c", 0, false}, {"b", 0, false}, {"a", 2, false}, {"old", 0, true}}},
+		{"?limit=2", []row{{"c", 0, false}, {"b", 0, false}}},
+		{"?offset=2&limit=2", []row{{"a", 2, false}, {"old", 0, true}}},
+		{"?starred=false&offset=1&limit=2", []row{{"a", 2, false}}},
+	} {
+		path := "/v2/chat-sessions" + tc.query
+		body := request(t, kit.Handler(), http.MethodGet, path, "", http.StatusOK)
+		var got []map[string]any
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(tc.want) {
+			t.Fatalf("%s = %s, want %v", path, body, tc.want)
+		}
+		for i, want := range tc.want {
+			if got[i]["id"] != want.id || got[i]["message_count"] != want.count || got[i]["starred"] != want.starred {
+				t.Errorf("%s row %d = %v, want %+v", path, i, got[i], want)
+			}
+		}
 	}
 }

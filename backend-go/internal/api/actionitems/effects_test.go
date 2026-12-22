@@ -29,17 +29,24 @@ func TestReadOnlyEffects(t *testing.T) {
 			writes.Routes = append(writes.Routes, r)
 		}
 	}
-	kit := apitest.Open(t, writes, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	kit := apitest.Open(t, writes, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	for _, r := range writes.Routes {
 		key := r.Method + " " + r.Pattern
-		if r.Policy.Effect != apix.EffectMutation {
-			t.Errorf("%s: effect %d, want mutation", key, r.Policy.Effect)
+		want, activity, reason := apix.EffectMutation, apix.AuthReadOnly, "Policy.Effect"
+		if r.Method == http.MethodGet {
+			want, activity, reason = apix.EffectPureRead, apix.AuthWithActivityHooks, "read-only mounting requires AuthReadOnly"
+			if r.Pattern == "/v1/action-items" {
+				want = apix.EffectReadWithCache
+			}
+		}
+		if r.Policy.Effect != want || r.Policy.AuthActivity != activity {
+			t.Errorf("%s: effect/activity = %v/%v, want %v/%v", key, r.Policy.Effect, r.Policy.AuthActivity, want, activity)
 		}
 		single := u
 		single.Routes = []apix.Route{r}
 		err := kit.Server.MountReadOnly(single, func(string, string) bool { return true })
-		if err == nil || !strings.Contains(err.Error(), key+": Policy.Effect") {
-			t.Errorf("%s: expected effect rejection, got %v", key, err)
+		if err == nil || !strings.Contains(err.Error(), key+": "+reason) {
+			t.Errorf("%s: expected read-only rejection, got %v", key, err)
 		}
 	}
 	if err := kit.Server.MountReadOnly(reads, nil); err != nil {

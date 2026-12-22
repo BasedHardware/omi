@@ -48,6 +48,9 @@ logger = logging.getLogger('push_chain.worker')
 DAY = 86400.0
 DEVICE = 'push-chain-device'
 UNIT_SECONDS = 15.0
+# Keep the scripted head parked if the emulator delays its follower. The driver releases
+# it at the plan's original retry time once the follower has committed.
+HOLD_GATE_SECONDS = 300
 
 
 class ScriptedGpu:
@@ -55,7 +58,12 @@ class ScriptedGpu:
 
     def __init__(self, units: dict[str, dict]):
         self.fail = {sid: int(unit.get('fail', 0)) for sid, unit in units.items() if unit.get('fail')}
-        self.hold = {sid: int(unit['hold']) for sid, unit in units.items() if unit.get('hold')}
+        gated_heads = {unit['behind'] for unit in units.values() if unit.get('behind')}
+        self.hold = {
+            sid: int(unit['hold']) + (HOLD_GATE_SECONDS if sid in gated_heads else 0)
+            for sid, unit in units.items()
+            if unit.get('hold')
+        }
         self.attempts: dict[str, int] = {}
         # Read by the reporting task while the pump's thread adds to ``attempts``: a plain counter.
         self.total = 0
@@ -127,7 +135,7 @@ def lease(queue: Scheduler, wanted: list[str]) -> dict:
     raise RuntimeError('seeded unit was not leased')
 
 
-def wait_parked(env, sid: str, head_wait: float, follower: str, seconds: float = 60.0) -> None:
+def wait_parked(env, sid: str, head_wait: float, follower: str, seconds: float = 60.0) -> float:
     """Hold admission of the unit after ``sid`` until ``sid`` is parked beyond the head wait.
 
     The ``held`` class has a follower behind a unit refused by a policy hold: the row is ``retry`` with
@@ -147,9 +155,28 @@ def wait_parked(env, sid: str, head_wait: float, follower: str, seconds: float =
             continue
         due = job.get('available_at')
         if job.get('state') == 'retry' and isinstance(due, (int, float)) and due - time.time() > head_wait:
-            return
+            return due
         time.sleep(0.05)
     raise RuntimeError(f'{sid} was not parked within {seconds:.0f} s; {follower} was not admitted')
+
+
+async def release_held_head(env, head: str, follower: str, due: float) -> None:
+    """Restore the retry once the first follower got its turn and the original hold has expired."""
+    await asyncio.sleep(max(0, due - HOLD_GATE_SECONDS - time.time()))
+    result = env.client.collection(f'{NAMESPACE}_results').document(follower)
+    while time.time() < due:
+        if (await asyncio.to_thread(result.get)).exists:
+
+            def release(tx):
+                job = tx.get('jobs', head)
+                if job.get('state') == 'retry' and job.get('available_at') == due:
+                    job['available_at'] = time.time()
+                    tx.put('jobs', head, job)
+
+            await asyncio.to_thread(env.store.run, release)
+            return
+        await asyncio.sleep(0.25)
+    raise TimeoutError(f'{follower} did not commit while {head} was held')
 
 
 def seed(env, queue: Scheduler, plan: dict) -> dict:
@@ -337,8 +364,9 @@ async def main(config: dict) -> None:
         head_wait = float(os.environ.get('BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS') or 60.0)
 
         async def wait_then_admit(unit: dict) -> None:
-            await asyncio.to_thread(wait_parked, env, unit['behind'], head_wait, unit['sid'])
+            due = await asyncio.to_thread(wait_parked, env, unit['behind'], head_wait, unit['sid'])
             await asyncio.to_thread(admit_one, unit, started_wall)
+            await release_held_head(env, unit['behind'], unit['sid'], due)
 
         # A unit behind another waits on its own task: holding the whole load loop for it would push every
         # unit scheduled after it, and the arms are compared on when their load is admitted.

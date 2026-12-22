@@ -211,7 +211,7 @@ func (p Ports) llm(ctx context.Context, call apix.Call, q llmQuery) (any, error)
 
 func (p Ports) total(ctx context.Context, call apix.Call) (any, error) {
 	value, err := p.Store.Total(ctx, call)
-	return map[string]float64{"total_cost_usd": value}, err
+	return map[string]apix.Float{"total_cost_usd": apix.Float(value)}, err
 }
 
 type usageQuery struct{ period, zone string }

@@ -219,23 +219,138 @@ def test_batch_projection_log_metrics_match_without_writes(capsys):
     assert all(call[0] == 'GET' for call in session.calls)
 
 
-def test_batch_projection_cli_check_then_create_and_verify(monkeypatch, capsys):
+@pytest.mark.parametrize(
+    'resource,path',
+    [
+        ('batch-projection-log-metrics', ops.BATCH_PROJECTION_LOG_METRICS),
+        ('queue-flow-log-metrics', ops.LOG_METRIC_FILES['queue-flow-log-metrics']),
+        ('record-seal-repair-log-metrics', ops.LOG_METRIC_FILES['record-seal-repair-log-metrics']),
+    ],
+)
+def test_named_log_metric_cli_check_then_create_and_verify(monkeypatch, capsys, resource, path):
     session = Session()
-    monkeypatch.setattr(sys, 'argv', ['messaging_operations.py', 'batch-projection-log-metrics', '--check'])
     monkeypatch.setattr(ops.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=0, stdout='fake-token'))
     monkeypatch.setattr(ops, 'AuthorizedSession', lambda credentials: session)
-    bodies = json.loads(ops.BATCH_PROJECTION_LOG_METRICS.read_text())
+    bodies = json.loads(path.read_text())
+    monkeypatch.setattr(sys, 'argv', ['messaging_operations.py', resource, '--check'])
     assert ops.main() == 1
     assert capsys.readouterr().out.splitlines() == ['DIFF ' + body['name'] for body in bodies]
     assert all(call[0] == 'GET' for call in session.calls)
     assert not session.metrics
     session.calls.clear()
-    monkeypatch.setattr(sys, 'argv', ['messaging_operations.py', 'batch-projection-log-metrics', '--apply'])
+    monkeypatch.setattr(sys, 'argv', ['messaging_operations.py', resource, '--apply'])
     assert ops.main() == 0
     assert session.metrics == {body['name']: body for body in bodies}
     assert [call[0] for call in session.calls] == ['GET'] * len(bodies) + ['PUT', 'GET'] * len(bodies)
     assert [call[2]['json'] for call in session.calls if call[0] == 'PUT'] == bodies
-    assert 'VERIFIED omi_pipeline_owner_drain_advanced' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert 'VERIFIED ' + bodies[1]['name'] in out
+    session.calls.clear()
+    monkeypatch.setattr(sys, 'argv', ['messaging_operations.py', resource, '--check'])
+    assert ops.main() == 0
+    assert capsys.readouterr().out.splitlines() == ['MATCH ' + body['name'] for body in bodies]
+    assert all(call[0] == 'GET' for call in session.calls)
+
+
+LOG_METRIC_FILES = sorted(
+    {*BACKEND_DIR.glob('deploy/**/log-metrics.json'), *BACKEND_DIR.glob('charts/**/log-metrics.json')}
+)
+REPAIR_LOG_METRICS = ops.LOG_METRIC_FILES['record-seal-repair-log-metrics']
+
+
+def test_every_declared_log_metric_file_is_in_the_shape_check():
+    assert {*ops.LOG_METRIC_FILES.values()} <= set(LOG_METRIC_FILES)
+
+
+@pytest.mark.parametrize('path', LOG_METRIC_FILES, ids=lambda path: path.relative_to(BACKEND_DIR).as_posix())
+def test_every_log_metric_file_carries_no_extractor_on_a_non_distribution(path):
+    bodies = json.loads(path.read_text())
+    assert bodies
+    for body in bodies:
+        ops.validate_log_metric(body)
+
+
+def test_extractor_on_a_counter_is_refused_before_any_request(tmp_path):
+    bad = copy.deepcopy(json.loads(ops.BATCH_PROJECTION_LOG_METRICS.read_text())[0])
+    bad['valueExtractor'] = 'EXTRACT(jsonPayload.count)'
+    path = tmp_path / 'log-metrics.json'
+    path.write_text(json.dumps([bad]))
+    session = Session()
+    with pytest.raises(ValueError, match='valueExtractor requires valueType DISTRIBUTION: ' + bad['name']):
+        ops.reconcile_log_metrics(session, 'check', path)
+    assert session.calls == []
+
+
+def live_queue_flow_metrics():
+    bodies = json.loads(ops.LOG_METRIC_FILES['queue-flow-log-metrics'].read_text())
+    # Logging returned upper, disposition, queue for the age metric on 2026-12-13.
+    return {body['name']: copy.deepcopy(body) for body in bodies}
+
+
+def test_log_metric_labels_in_logging_order_match(capsys):
+    path = ops.LOG_METRIC_FILES['queue-flow-log-metrics']
+    session = Session()
+    session.metrics = live_queue_flow_metrics()
+    for body in session.metrics.values():
+        body['metricDescriptor']['labels'].reverse()
+    assert not ops.reconcile_log_metrics(session, 'check', path)
+    assert capsys.readouterr().out.splitlines() == ['MATCH omi_queue_rows', 'MATCH omi_queue_drain_age_bucket_rows']
+    assert all(call[0] == 'GET' for call in session.calls)
+
+
+def test_log_metric_label_content_drift_is_still_a_diff(capsys):
+    session = Session()
+    session.metrics = live_queue_flow_metrics()
+    session.metrics['omi_queue_drain_age_bucket_rows']['metricDescriptor']['labels'][0]['key'] = 'queue_id'
+    with pytest.raises(RuntimeError, match='schema differs'):
+        ops.reconcile_log_metrics(session, 'check', ops.LOG_METRIC_FILES['queue-flow-log-metrics'])
+    capsys.readouterr()
+    session.metrics = live_queue_flow_metrics()
+    # Fewer live labels than declared passes the schema audit and stays a diff.
+    del session.metrics['omi_queue_drain_age_bucket_rows']['metricDescriptor']['labels'][-1]
+    assert ops.reconcile_log_metrics(session, 'check', ops.LOG_METRIC_FILES['queue-flow-log-metrics'])
+    assert capsys.readouterr().out.splitlines() == ['MATCH omi_queue_rows', 'DIFF omi_queue_drain_age_bucket_rows']
+
+
+class ReorderedLabelSession(Session):
+    def request(self, method, url, **kwargs):
+        response = super().request(method, url, **kwargs)
+        if method == 'GET' and 'logging.googleapis.com' in url and response.ok:
+            body = copy.deepcopy(response.json())
+            body.get('metricDescriptor', {}).get('labels', []).reverse()
+            return SimpleNamespace(ok=True, status_code=200, json=lambda: body)
+        return response
+
+
+def test_apply_verifies_when_logging_returns_labels_in_another_order(capsys):
+    bodies = json.loads(REPAIR_LOG_METRICS.read_text())
+    session = ReorderedLabelSession()
+    assert ops.reconcile_log_metrics(session, 'apply', REPAIR_LOG_METRICS)
+    # `apply` prints the plan (one DIFF per metric) before each write's VERIFIED line.
+    assert capsys.readouterr().out.splitlines() == ['DIFF ' + body['name'] for body in bodies] + [
+        'VERIFIED ' + body['name'] for body in bodies
+    ]
+    assert session.metrics == {body['name']: body for body in bodies}
+    session.calls.clear()
+    assert not ops.reconcile_log_metrics(session, 'check', REPAIR_LOG_METRICS)
+    assert capsys.readouterr().out.splitlines() == ['MATCH ' + body['name'] for body in bodies]
+    assert all(call[0] == 'GET' for call in session.calls)
+
+
+def test_repair_log_metrics_keep_five_row_counters_and_make_invalid_clock_rows_a_distribution():
+    bodies = json.loads(REPAIR_LOG_METRICS.read_text())
+    assert len(bodies) == 8
+    counters = [body for body in bodies if body['metricDescriptor']['valueType'] == 'INT64']
+    assert {body['name'] for body in counters} == {
+        'omi_record_seal_repair_rows',
+        'omi_record_seal_repair_proof_refused',
+        'omi_record_seal_repair_tail_gap',
+        'omi_record_audio_partial_finishes',
+        'omi_record_seal_repair_blocker_outcomes',
+    }
+    assert all('valueExtractor' not in body for body in counters)
+    invalid = next(body for body in bodies if body['name'].endswith('_invalid_clock_rows'))
+    assert invalid['metricDescriptor']['valueType'] == 'DISTRIBUTION' and 'bucketOptions' in invalid
 
 
 @pytest.mark.parametrize('mismatch', ['metricKind', 'valueType', 'labels'])

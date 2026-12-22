@@ -202,12 +202,16 @@ abstract final class SuperwallPurchases {
     if (yearly == null) return PurchaseResult.failed('Omi does not sell $productId');
     final handler = _handlers.lastOrNull;
     if (handler == null) return PurchaseResult.failed('No Omi paywall is open');
+    _checkoutSession = null;
     final SuperwallPurchaseOutcome outcome;
     try {
       outcome = await handler.buy(yearly: yearly);
     } catch (_) {
+      _checkoutSession = null;
       return PurchaseResult.failed('Checkout failed');
     }
+    // Only a finished purchase keeps its session, for the report in [completed].
+    if (outcome != SuperwallPurchaseOutcome.purchased) _checkoutSession = null;
     switch (outcome) {
       case SuperwallPurchaseOutcome.purchased:
         // The checkout finished; the plan read that confirms it may still be on its way.
@@ -225,16 +229,25 @@ abstract final class SuperwallPurchases {
   /// Where a finished purchase's Superwall transaction id goes: our backend, which names it on the
   /// revenue events it sends Superwall. Replaced in tests.
   @visibleForTesting
-  static Future<void> Function(String customTransactionId) report = reportSuperwallTransaction;
+  static Future<void> Function(String customTransactionId, {String? sessionId}) report = reportSuperwallTransaction;
+
+  static String? _checkoutSession;
+
+  /// The Stripe Checkout session the purchase in flight opened. The page showing the paywall sets
+  /// it; it is forgotten when that purchase does not finish and once it has been reported.
+  static void checkoutSession(String sessionId) => _checkoutSession = sessionId;
 
   static final _uuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
 
   /// The SDK finished a purchase. For a custom store product its transaction id is the UUID the
   /// SDK made for that purchase (readable only now, after the checkout); anything else is not ours
-  /// to report. Nothing waits on the report and its failure changes nothing.
+  /// to report. The Checkout session goes along when the app still holds it. Nothing waits on the
+  /// report, its answer is never read and its failure changes nothing.
   static void completed(String? transactionId) {
+    final sessionId = _checkoutSession;
+    _checkoutSession = null;
     if (transactionId == null || !_uuid.hasMatch(transactionId)) return;
-    unawaited(report(transactionId).catchError((_) {}));
+    unawaited(report(transactionId, sessionId: sessionId).catchError((_) {}));
   }
 
   /// Only a paid plan completes the restore and lets the SDK dismiss the paywall.
@@ -279,18 +292,17 @@ abstract final class SuperwallPaywallActions {
   static const buyYearly = 'omi_buy_yearly';
   static const buyMonthly = 'omi_buy_monthly';
 
-  static void Function(bool yearly)? _handler;
+  static final List<void Function(bool yearly)> _handlers = [];
 
   static final SuperwallDelegate delegate = _Delegate();
 
   static bool get _platformUsesActions => !kIsWeb && Platform.isAndroid;
 
-  /// The page showing the paywall takes the actions; it clears them when it closes.
-  static void attach(void Function(bool yearly) handler) => _handler = handler;
+  /// The page showing a paywall takes the actions; the page opened last answers, and when it
+  /// closes the page under it (the paywall a decline offer was opened from) answers again.
+  static void attach(void Function(bool yearly) handler) => _handlers.add(handler);
 
-  static void detach(void Function(bool yearly) handler) {
-    if (identical(_handler, handler)) _handler = null;
-  }
+  static void detach(void Function(bool yearly) handler) => _handlers.remove(handler);
 
   /// Unknown names are ignored: the paywall can only ask for the actions this build knows.
   @visibleForTesting
@@ -301,7 +313,7 @@ abstract final class SuperwallPaywallActions {
       buyMonthly => false,
       _ => null,
     };
-    if (yearly != null) _handler?.call(yearly);
+    if (yearly != null) _handlers.lastOrNull?.call(yearly);
   }
 }
 

@@ -95,7 +95,8 @@ func atlasScan(rev revision, limit int) docstore.GroupScan {
 		Filters: []docstore.Filter{equal("account_generation", rev.generation), equal("tier", "long_term"),
 			equal("status", "active"), equal("processing_state", "processed")},
 		Orders: []docstore.ScanOrder{{Field: "updated_at", Descending: true}},
-		Limit:  min(limit+1, batchSize), DocumentIDDescending: true,
+		// Python's window: limit+1 rows (_read_canonical_graph_page_once).
+		Limit: limit + 1, DocumentIDDescending: true,
 	}
 }
 
@@ -145,11 +146,13 @@ func (s *Store) canonicalPage(tx docstore.TenantReadTx, owner graphOwner, req in
 	return out, nil
 }
 
+// loadAtlas scans windows until limit memories are visible or the atlas ends. Python's
+// _read_canonical_graph_page_once has no scan cap, so neither does this: a page never comes
+// back short while rows remain.
 func loadAtlas(tx docstore.TenantReadTx, owner graphOwner, limit int, scan docstore.GroupScan) (atlasPage, error) {
 	page := atlasPage{catalog: make([]record, 0, limit)}
 	visible := 0
-	for remaining := maxScanRows; remaining > 0; remaining -= scan.Limit {
-		scan.Limit = min(remaining, scan.Limit)
+	for {
 		rows, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return page, err
@@ -163,7 +166,7 @@ func loadAtlas(tx docstore.TenantReadTx, owner graphOwner, limit int, scan docst
 			if shown {
 				visible++
 			}
-			if visible == limit || (i+1 == remaining) {
+			if visible == limit {
 				page.hasMore, err = atlasHasMore(tx, scan, rows, i)
 				return page, err
 			}
@@ -176,7 +179,6 @@ func loadAtlas(tx docstore.TenantReadTx, owner graphOwner, limit int, scan docst
 			return page, err
 		}
 	}
-	return page, canonicalUnavailable(false)
 }
 
 func atlasHasMore(tx docstore.TenantReadTx, scan docstore.GroupScan, rows []docstore.ScanRow, end int) (bool, error) {

@@ -42,10 +42,16 @@ const (
 
 // Deps is what a unit under test is mounted with.
 type Deps struct {
+	UploadProxy    *apix.UploadProxy
+	DetailFallback http.Handler
 	// Gate and Limiter are required. OpenGate and Unlimited are the explicit stand-ins for
 	// a unit that touches neither Firestore nor Redis.
 	Gate    apix.Gate
 	Limiter apix.Limiter
+	// ActivityHook must be supplied explicitly for units with activity on admission.
+	ActivityHook apix.ActivityHook
+	// RecordsActivity names the read-only routes that run ActivityHook (apix.Config).
+	RecordsActivity func(method, pattern string) bool
 	// Auth adds or replaces authenticators, for a unit with its own mechanism (Developer
 	// API keys, MCP, support).
 	Auth apix.Authenticators
@@ -69,6 +75,9 @@ type OpenGate struct{}
 
 // Status reports no marker.
 func (OpenGate) Status(context.Context, string) (apix.Marker, error) { return apix.Marker{}, nil }
+
+// IgnoreActivity stands in for activity recording in handler tests.
+func IgnoreActivity(context.Context, apix.Activity) {}
 
 // Unlimited is a Limiter for a unit whose test is not about rate limits: every request is
 // the first of its window. A unit's limit is tested with internal/adapters/apiratelimit.
@@ -153,7 +162,8 @@ func Mount(unit apix.Unit, deps Deps) (*Kit, error) {
 	for class, authenticator := range deps.Auth {
 		auth[class] = recording{inner: authenticator, watch: watch}
 	}
-	cfg := apix.Config{
+	cfg := apix.Config{UploadProxy: deps.UploadProxy, DetailFallback: deps.DetailFallback,
+		ActivityHook: deps.ActivityHook, RecordsActivity: deps.RecordsActivity,
 		Timeouts: deps.Timeouts, MaxSeries: deps.MaxSeries, Fences: deps.Fences,
 		LogSalt: []byte("apitest-log-salt-0123456789abcdef"),
 	}

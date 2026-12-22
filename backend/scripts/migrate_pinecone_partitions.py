@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 from typing import Any
@@ -23,10 +24,14 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 from pinecone import Pinecone
 
+from database import pinecone_partition_index as new_owner
 from database import pinecone_partition_state as state
 from database._client import get_data_plane_firestore_client
 from database.pinecone_partition_migration import MigrationNotReady, OwnerMigration, PartitionTransport
 
+# The new-owner probe (7c79023) first served on prod pusher on 2026-12-17; rows
+# it placed before registration_source stamping are found by create time.
+AUTO_PARTITIONED_SINCE = '2026-12-17T08:30:00Z'
 CORE_WRITERS = {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-listen', 'pusher'}
 DEV_INDEX = 'memories-backend-dev'
 
@@ -53,6 +58,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     selection.add_argument('--uid', action='append', help='Repeat for explicit owners; never accepts a wildcard.')
     selection.add_argument('--uids-file', type=Path, help='Private UTF-8 file with one UID per line.')
     selection.add_argument('--sweep', action='store_true', help='Discover bounded registered legacy routes.')
+    selection.add_argument(
+        '--audit-auto-partitioned',
+        action='store_true',
+        help='Audit routes the new-owner probe placed in their partition; --apply resets never-written ones to legacy.',
+    )
+    parser.add_argument(
+        '--since',
+        default=AUTO_PARTITIONED_SINCE,
+        help='Audit: also check unstamped partitioned routes created at or after this ISO-8601 UTC time.',
+    )
     parser.add_argument('--family', action='append', choices=sorted(state.FAMILIES))
     parser.add_argument('--apply', action='store_true', help='Actually copy and switch qualified routes.')
     parser.add_argument(
@@ -81,6 +96,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error('index required; bounds: owners<=10000, route-docs<=100000, attempts<=3')
     if args.sweep and (args.rollback or args.pilot):
         parser.error('rollback/pilot require explicit owners')
+    if args.audit_auto_partitioned:
+        if args.rollback or args.pilot or args.resume:
+            parser.error('--audit-auto-partitioned never migrates; use --uid with --rollback for written routes')
+        args.since_at = new_owner.aware_utc(args.since)
+        if args.since_at is None:
+            parser.error('--since must be an ISO-8601 time with an offset, e.g. 2026-12-17T08:30:00Z')
     if args.emulator_project and (
         not os.getenv('FIRESTORE_EMULATOR_HOST') or not args.emulator_project.startswith('demo-')
     ):
@@ -121,6 +142,18 @@ def artifact(entry: dict, base: Path) -> dict:
     return json.loads(data)
 
 
+def _running_operator_commit(cwd: Path = Path(__file__).parent) -> str:
+    """HEAD of the operator checkout, or '' when unresolvable or the tree has local changes."""
+
+    def git(*argv: str) -> str:
+        return subprocess.run(['git', *argv], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+    try:
+        return '' if git('status', '--porcelain') else git('rev-parse', 'HEAD')
+    except (OSError, subprocess.CalledProcessError):
+        return ''
+
+
 def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
     if not args.apply or args.index == DEV_INDEX:
         return {}
@@ -128,14 +161,21 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
         raise OperatorGateError('production apply requires reviewed fleet and test-user evidence')
     fleet, proof = read_json(args.fleet_receipt), read_json(args.test_user_proof)
     commit = fleet.get('implementation_commit', '')
+    # A reviewed fleet may name the earlier commit its GO pilot ran on; the
+    # reviewer vouches that every commit since preserves the migration contract.
+    pilot_commit = fleet.get('pilot_proof_commit', commit)
     if (
         fleet.get('schema_version') != 1
         or fleet.get('index_name') != args.index
         or not re.fullmatch('[0-9a-f]{40}', commit)
+        or not isinstance(pilot_commit, str)
+        or not re.fullmatch('[0-9a-f]{40}', pilot_commit)
         or not fleet.get('reviewed_by')
         or fleet.get('writer_inventory_complete') is not True
     ):
         raise OperatorGateError('fleet review, index or implementation identity is missing')
+    if _running_operator_commit() != commit:
+        raise OperatorGateError('running operator must be a clean checkout of the reviewed implementation_commit')
     try:
         reviewed = datetime.fromisoformat(fleet['reviewed_at'].replace('Z', '+00:00'))
         age = (datetime.now(timezone.utc) - reviewed).total_seconds()
@@ -160,7 +200,7 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
     if (
         proof.get('schema_version') != 1
         or proof.get('status') != 'GO'
-        or proof.get('implementation_commit') != commit
+        or proof.get('implementation_commit') != pilot_commit
         or set(proof.get('families_verified', [])) != state.FAMILIES
         or proof.get('real_user_path_verified') is not True
         or proof.get('cleanup_verified') is not True
@@ -171,14 +211,17 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
         raise OperatorGateError('GO proof must verify all families, repeated real user paths and cleanup')
     for entry in proof['artifacts']:
         artifact(entry, args.test_user_proof.parent)
+    if proof.get('index_name') != args.index:
+        raise OperatorGateError('GO proof must name the target index')
     if args.pilot:
         allowed = set(proof.get('allowed_production_test_uids', []))
         if not owners or not set(owners) <= allowed:
             raise OperatorGateError('pilot owners must be explicitly identified test accounts in the reviewed proof')
-    elif proof.get('stage') != 'production_pilot' or proof.get('index_name') != args.index:
+    elif proof.get('stage') != 'production_pilot':
         raise OperatorGateError('general rollout requires a successful production test-user pilot')
     return {
         'implementation_commit': commit,
+        'pilot_proof_commit': pilot_commit,
         'fleet_receipt_sha256': sha256(args.fleet_receipt.read_bytes()).hexdigest(),
         'test_user_proof_sha256': sha256(args.test_user_proof.read_bytes()).hexdigest(),
     }
@@ -238,6 +281,120 @@ def select_keys(args: argparse.Namespace, db: Any) -> tuple[list[state.Partition
         'scan_complete': scan_complete and not deferred_owners,
         'deferred_owners_in_scan': len(deferred_owners),
     }
+
+
+def select_auto_partitioned(args: argparse.Namespace, db: Any) -> tuple[list[tuple[state.PartitionKey, Any]], dict]:
+    """Partitioned routes the new-owner probe placed, never ones an operator cutover verified."""
+    families = set(args.family or state.FAMILIES)
+    candidates: list[tuple[state.PartitionKey, Any]] = []
+    scanned = 0
+    query = (
+        db.collection(state.COLLECTION)
+        .where(filter=FieldFilter('mode', '==', 'partitioned'))
+        .limit(args.max_route_docs)
+    )
+    for snapshot in query.stream():
+        scanned += 1
+        row = snapshot.to_dict() or {}
+        if row.get('index_name') != args.index or row.get('family') not in families:
+            continue
+        # A verified operator cutover stamps last_receipt_id; the probe never does.
+        if row.get('last_receipt_id') is not None:
+            continue
+        created = new_owner.aware_utc(getattr(snapshot, 'create_time', None))
+        stamped = row.get('registration_source') == state.NEW_OWNER_PROBE_SOURCE
+        if not stamped and (created is None or created < args.since_at):
+            continue
+        uid = row.get('uid')
+        if not isinstance(uid, str) or not uid:
+            raise OperatorGateError('route owner identity is invalid')
+        key = state.PartitionKey(args.index, row['family'], uid)
+        if snapshot.id != key.document_id:
+            raise OperatorGateError('route document identity does not match its contents')
+        if len(candidates) >= args.max_owners:
+            return candidates, {'route_documents_scanned': scanned, 'scan_complete': False}
+        candidates.append((key, created))
+    return candidates, {'route_documents_scanned': scanned, 'scan_complete': scanned < args.max_route_docs}
+
+
+class SharedNamespaceProbe:
+    """Read-only, budgeted filtered top-1 search of one owner's shared family namespace."""
+
+    def __init__(self, index: Any, dimension: int, max_requests: int):
+        self.index, self.dimension, self.max_requests, self.requests = index, dimension, max_requests, 0
+
+    def holds_vectors(self, key: state.PartitionKey) -> bool | None:
+        """True or False when the provider answered, None when it did not (treated as unproven)."""
+        if self.requests >= self.max_requests:
+            raise BudgetExceeded('provider budget exhausted before the audit finished')
+        self.requests += 1
+        try:
+            response = self.index.query(
+                namespace=key.family,
+                vector=[1.0] + [0.0] * (self.dimension - 1),
+                filter={'uid': {'$eq': key.uid}},
+                top_k=1,
+                include_values=False,
+                include_metadata=False,
+            )
+            matches = response['matches'] if isinstance(response, dict) else response.matches
+            return len(list(matches)) > 0
+        except Exception:
+            return None
+
+
+def audit_auto_partitioned_key(
+    args: argparse.Namespace, key: state.PartitionKey, created: datetime | None, db: Any, shared: SharedNamespaceProbe
+) -> dict:
+    route = state.peek_route(key, firestore_client=db)
+    after_cutoff = new_owner.created_after_cutoff(db, key.uid)
+    holds = shared.holds_vectors(key)
+    result = {
+        'key_id': key.document_id,
+        'uid': key.uid,
+        'family': key.family,
+        'route_created_at': created.isoformat() if created else None,
+        'before': asdict(route),
+        'account_created_after_cutoff': after_cutoff,
+        'shared_namespace_holds_vectors': holds,
+    }
+    if route.mode != 'partitioned':
+        return {**result, 'status': 'no_longer_partitioned'}
+    # Partitioned stays only for a post-cutoff account with a proven-empty shared copy.
+    if after_cutoff and holds is False:
+        return {**result, 'status': 'keep'}
+    if route.revision != 0 or route.pending_count or route.uncertain_count:
+        # Written to the partition: only the verified copy-back may move it.
+        return {**result, 'status': 'rollback_required'}
+    if not args.apply:
+        return {**result, 'status': 'reset_eligible'}
+    try:
+        after = state.reset_unwritten_partitioned_route(key, firestore_client=db)
+    except state.PartitionConflict:
+        return {**result, 'status': 'rollback_required'}
+    return {**result, 'after': asdict(after), 'status': 'reset'}
+
+
+def audit_auto_partitioned(args: argparse.Namespace, db: Any, report: dict) -> None:
+    candidates, inventory = select_auto_partitioned(args, db)
+    report['inventory'] = {**inventory, 'owners': len({key.uid for key, _ in candidates}), 'since': args.since}
+    api_key = os.environ.get('PINECONE_API_KEY')
+    if not api_key:
+        raise OperatorGateError('PINECONE_API_KEY must be provided through the existing secret environment')
+    control = Pinecone(api_key=api_key)
+    info = control.describe_index(args.index)
+    if info.name != args.index or not info.status.ready:
+        raise OperatorGateError('configured Pinecone index is not ready')
+    shared = SharedNamespaceProbe(control.Index(host=info.host), info.dimension, args.max_provider_requests)
+    try:
+        for key, created in candidates:
+            report['results'].append(audit_auto_partitioned_key(args, key, created, db, shared))
+    finally:
+        report['provider_usage'] = {'requests': shared.requests}
+    done = {'keep', 'reset', 'no_longer_partitioned'} | (set() if args.apply else {'reset_eligible'})
+    report['status'] = (
+        'GO' if inventory['scan_complete'] and all(row['status'] in done for row in report['results']) else 'PARTIAL'
+    )
 
 
 WRITE_PATHS = frozenset({'vectors/upsert', 'vectors/update', 'vectors/delete'})
@@ -389,29 +546,33 @@ def main(argv: list[str] | None = None) -> int:
             db = firestore.Client(project=args.emulator_project, credentials=AnonymousCredentials())
         else:
             db = get_data_plane_firestore_client()
-        keys, inventory = select_keys(args, db)
-        report['inventory'] = inventory
-        report['gates'] = production_gate(args, list({key.uid for key in keys}))
-        if args.apply:
-            api_key = os.environ.get('PINECONE_API_KEY')
-            if not api_key:
-                raise OperatorGateError('PINECONE_API_KEY must be provided through the existing secret environment')
-            control = Pinecone(api_key=api_key)
-            info = control.describe_index(args.index)
-            if info.name != args.index or not info.status.ready:
-                raise OperatorGateError('configured Pinecone index is not ready')
-            args.dimension = info.dimension
-            transport = BudgetTransport(info.host, api_key, args)
-        for key in keys:
-            report['results'].append(process_key(args, key, db, transport))
-            atomic_json(run_path, report)
-        report['status'] = (
-            'GO'
-            if all(row['status'] in {'inventory', 'complete', 'already_complete'} for row in report['results'])
-            else 'PARTIAL'
-        )
-        if inventory['scan_complete'] is False:
-            report['status'] = 'PARTIAL'
+        if args.audit_auto_partitioned:
+            report['mode'] = 'audit_auto_partitioned'
+            audit_auto_partitioned(args, db, report)
+        else:
+            keys, inventory = select_keys(args, db)
+            report['inventory'] = inventory
+            report['gates'] = production_gate(args, list({key.uid for key in keys}))
+            if args.apply:
+                api_key = os.environ.get('PINECONE_API_KEY')
+                if not api_key:
+                    raise OperatorGateError('PINECONE_API_KEY must be provided through the existing secret environment')
+                control = Pinecone(api_key=api_key)
+                info = control.describe_index(args.index)
+                if info.name != args.index or not info.status.ready:
+                    raise OperatorGateError('configured Pinecone index is not ready')
+                args.dimension = info.dimension
+                transport = BudgetTransport(info.host, api_key, args)
+            for key in keys:
+                report['results'].append(process_key(args, key, db, transport))
+                atomic_json(run_path, report)
+            report['status'] = (
+                'GO'
+                if all(row['status'] in {'inventory', 'complete', 'already_complete'} for row in report['results'])
+                else 'PARTIAL'
+            )
+            if inventory['scan_complete'] is False:
+                report['status'] = 'PARTIAL'
     except Exception as error:
         report['status'] = 'STOPPED'
         report['error_type'] = type(error).__name__

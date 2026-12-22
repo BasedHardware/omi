@@ -9,11 +9,12 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 OLD = 'BATCH_HELD_DEAD_LETTER_ENABLED'
 NEW = 'BATCH_INPUT_EXPIRING_ENABLED'
-DARK_ALLOWANCE_SWITCHES = (
-    'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED',
-    'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
-    'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
-)
+# SCA-6157: the rollover hold must serve before 2027-01-01T00:00Z; idle backlog stays dark.
+ALLOWANCE_SWITCHES = {
+    'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED': 'true',
+    'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED': 'off',
+    'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED': 'off',
+}
 
 
 def held_envs(node, path=()):
@@ -51,14 +52,14 @@ def test_runtime_base_and_explicit_prod_overlay_bind_every_sweep_host(runtime_en
         assert env[NEW] == {'value': 'true', 'category': 'ops_kill'}
 
 
-def test_prod_allowance_switches_dark_on_serving_hosts(runtime_env_docs):
+def test_prod_allowance_switches_on_serving_hosts(runtime_env_docs):
     prod = runtime_env_docs[2]['environments']['prod']
     services = prod['cloud_run']['services']
     for role in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
-        for switch in DARK_ALLOWANCE_SWITCHES:
-            assert services[role]['env'][switch] == {'value': 'off', 'category': 'ops_kill'}, (role, switch)
-    for switch in DARK_ALLOWANCE_SWITCHES:
-        assert prod['gke']['backend-listen']['env'][switch]['value'] == 'off'
+        for switch, value in ALLOWANCE_SWITCHES.items():
+            assert services[role]['env'][switch] == {'value': value, 'category': 'ops_kill'}, (role, switch)
+    for switch, value in ALLOWANCE_SWITCHES.items():
+        assert prod['gke']['backend-listen']['env'][switch]['value'] == value
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
@@ -69,8 +70,8 @@ def test_listen_chart_binds_switch(environment):
     env = {entry['name']: entry for entry in values['env']}
     assert env[OLD]['value'] == 'true'
     assert env[NEW]['value'] == 'true'
-    for switch in DARK_ALLOWANCE_SWITCHES:
-        assert env[switch]['value'] == 'off'
+    for switch, value in ALLOWANCE_SWITCHES.items():
+        assert env[switch]['value'] == value
 
 
 @pytest.mark.parametrize('environment', ['dev', 'staging', 'prod'])
@@ -107,8 +108,8 @@ def test_worker_chart_renders_default_on_and_off_kill(environment):
                 if OLD in env:
                     sweep_hosts += 1
                     if environment == 'prod':
-                        for switch in DARK_ALLOWANCE_SWITCHES:
-                            assert env[switch]['value'] == 'off'
+                        for switch, value in ALLOWANCE_SWITCHES.items():
+                            assert env[switch]['value'] == value
                     assert env[OLD]['value'] == 'true'
                     assert env[NEW]['value'] == enabled
         assert sweep_hosts == (2 if environment == 'prod' else 1)

@@ -190,9 +190,13 @@ def test_tls_api_read_is_scoped_and_does_not_persist_inventory(proof, monkeypatc
     opener.return_value = MagicMock()
     opener.return_value.__enter__.return_value = response
     monkeypatch.setattr(sweeper, 'urlopen', opener)
-    assert sweeper.read_pusher_pod_proof()['pods'] == {}
+    assert sweeper.read_producer_pod_proof()['pods'] == {}
     request = opener.call_args.args[0]
-    assert request.full_url == 'https://kubernetes.default.svc' + sweeper.POD_LIST_PATH
+    # Default coverage keeps today's exact pusher-only query.
+    assert request.full_url == (
+        'https://kubernetes.default.svc/api/v1/namespaces/prod-omi-backend/pods'
+        '?labelSelector=app.kubernetes.io%2Fname%3Dpusher'
+    )
     assert opener.call_args.kwargs == {'context': context, 'timeout': 15}
     assert sorted(p.name for p in tmp_path.iterdir()) == ['namespace', 'token']
 
@@ -200,7 +204,7 @@ def test_tls_api_read_is_scoped_and_does_not_persist_inventory(proof, monkeypatc
 def test_runtime_kill_switch_precedes_cloud_io(monkeypatch):
     monkeypatch.setenv('RECORD_SEAL_SWEEPER_ENABLED', 'false')
     reader = Mock()
-    monkeypatch.setattr(sweeper, 'read_pusher_pod_proof', reader)
+    monkeypatch.setattr(sweeper, 'read_producer_pod_proof', reader)
     assert sweeper.run() == {'event': 'record_seal_sweep', 'outcome': 'disabled'}
     reader.assert_not_called()
 
@@ -234,7 +238,7 @@ def test_runtime_refuses_outside_approved_stage(monkeypatch, emulator, stage):
     if emulator:
         monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', 'localhost:8080')
     reader = Mock()
-    monkeypatch.setattr(sweeper, 'read_pusher_pod_proof', reader)
+    monkeypatch.setattr(sweeper, 'read_producer_pod_proof', reader)
     with pytest.raises(ValueError):
         sweeper.run()
     reader.assert_not_called()
@@ -246,7 +250,7 @@ def test_invalid_mode_refuses_before_inventory(monkeypatch):
     monkeypatch.setenv('RECORD_SEAL_SWEEPER_MODE', 'other')
     monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
     reader = Mock()
-    monkeypatch.setattr(sweeper, 'read_pusher_pod_proof', reader)
+    monkeypatch.setattr(sweeper, 'read_producer_pod_proof', reader)
     with pytest.raises(ValueError, match='invalid sweep mode'):
         sweeper.run()
     reader.assert_not_called()

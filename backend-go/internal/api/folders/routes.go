@@ -18,7 +18,7 @@ const MaxBodyBytes = 64 << 10
 func policy(effect apix.Effect, maxBody int64) apix.Policy {
 	return apix.Policy{Effect: effect, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: maxBody, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations}
+		MaxBodyBytes: maxBody, JSONBody: maxBody != apix.BodyNone, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations}
 }
 
 // Routes are the unit's nine routes, one per Python route in backend/routers/folders.py,

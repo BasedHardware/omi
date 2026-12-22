@@ -130,7 +130,7 @@ func exclusiveRules(payload string) ([]string, bool) {
 }
 
 func flagBucket(key, uid string) float64 {
-	// PostHog uses SHA-1 for its rollout bucket. TLS links the standard SHA-1 implementation.
+	// PostHog buckets use the first 15 hex digits of SHA-1 for stable allocation.
 	hash := crypto.SHA1.New()
 	_, _ = hash.Write([]byte(key + "." + uid))
 	return float64(binary.BigEndian.Uint64(hash.Sum(nil))>>4) / float64(0xFFFFFFFFFFFFFFF)

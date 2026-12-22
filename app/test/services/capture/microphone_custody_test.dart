@@ -21,6 +21,7 @@ import 'package:omi/utils/wal_file_manager.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/recording_analytics.dart';
+import '../../support/live_preview_fakes.dart';
 
 class _Input implements MicrophoneInput {
   _Input({this.onStart});
@@ -159,14 +160,16 @@ void main() {
     world.controller.installMobileStandardBatch(lane);
     await world.controller.startPhoneMic();
     final cloud = world.socket!;
+    cloud.emitServerMessage('{"type":"service_status","status":"ready","mobile_standard_batch":true}');
+    await lane.pendingInitialization;
+    expect(lane.eligible, isFalse);
     input.frame(0);
     expect(cloud.sentBinary, hasLength(1));
     await SharedPreferencesUtil().saveCustomSttConfig(phone);
     input.frame(160);
     expect(cloud.sentBinary, hasLength(1));
-    cloud.emitServerMessage('{"type":"service_status","status":"ready","mobile_standard_batch":true}');
-    await lane.pendingInitialization;
-    expect(lane.eligible, isTrue);
+    cloud.emitServerMessage('{"type":"service_status","status":"mobile_batch_admission","mobile_standard_batch":true}');
+    expect(lane.eligible, isFalse);
     input.frame(320);
     expect(buffer.hasFrames, isFalse);
     await world.controller.onTranscriptionSettingsChanged();
@@ -200,8 +203,11 @@ void main() {
         await world.dispose();
         await directory.delete(recursive: true);
       });
+      world.controller.installLivePreview(fakeLocalPreview());
       await world.controller.startPhoneMic();
-      world.socket!.emitServerMessage('{"type":"service_status","status":"ready","mobile_standard_batch":true}');
+      expect(world.localPreviewRequests.last, isTrue);
+      world.socket!.emitServerMessage(
+          '{"type":"service_status","status":"ready","mobile_standard_batch":true,"local_preview":true}');
       await lane.pendingInitialization;
       input.frame(0);
       expect(buffer.hasFrames, isTrue);

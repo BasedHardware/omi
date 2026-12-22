@@ -6,7 +6,7 @@ import time
 from collections import deque
 from contextvars import ContextVar
 from functools import wraps
-from typing import Any, cast
+from typing import Any, Mapping, cast
 
 import config.owner_recognition_diagnostics as contract
 from utils.observability.owner_identity_retry import resolver_trace
@@ -237,6 +237,31 @@ def resolver_reason(reason):
     row = _RESOLVER.get()
     if row is not None:
         row['reason'] = reason if reason in contract.REASONS else 'other'
+
+
+# Recorded reasons that mean the resolver stopped on its own deadline. read_budget counts only when the
+# read stopped on that deadline (read_stop='deadline'), not on a fixed cap more time would not lift.
+OUT_OF_TIME_REASONS = frozenset(('budget', 'placement_deadline'))
+
+
+def ran_out_of_time(row: Any) -> bool:
+    """Whether a resolver row's reason or stop reason says it stopped on its deadline."""
+    if not isinstance(row, Mapping):
+        return False
+    stops = (row.get('reason'), row.get('stop_reason'))
+    if any(stop in OUT_OF_TIME_REASONS for stop in stops):
+        return True
+    return 'read_budget' in stops and row.get('read_stop') == 'deadline'
+
+
+def resolver_ran_out_of_time() -> bool:
+    """The running resolver stopped on its deadline (``ran_out_of_time`` of its row)."""
+    return ran_out_of_time(_RESOLVER.get())
+
+
+def read_stop(deadline: float, now: float, slack: float = 1.0) -> None:
+    """Record why a read stopped with read_budget: at the resolver-derived ``deadline``, or earlier on a cap."""
+    resolver_counts(read_stop='deadline' if now >= deadline - slack else 'cap')
 
 
 def resolver_counts(**counts):

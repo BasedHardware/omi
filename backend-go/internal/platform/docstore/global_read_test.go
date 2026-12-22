@@ -130,7 +130,7 @@ func TestScanGlobalRefusesTenantCollectionsForeignCursorsAndUnboundedScans(t *te
 		"no collection":                  {Fields: []string{"name"}, Limit: 10},
 		"no projection":                  {Collection: "catalog", Limit: 10},
 		"no limit":                       {Collection: "catalog", Fields: []string{"name"}},
-		"a limit over 500":               {Collection: "catalog", Fields: []string{"name"}, Limit: 501},
+		"a limit over 501":               {Collection: "catalog", Fields: []string{"name"}, Limit: 502},
 		"a cursor in a tenant":           with(ok, func(s *docstore.GroupScan) { s.AfterPath = "users/uid-test-1" }),
 		"a cursor in another collection": with(ok, func(s *docstore.GroupScan) { s.AfterPath = "other/a" }),
 		"a cursor below the collection":  with(ok, func(s *docstore.GroupScan) { s.AfterPath = "catalog/a/reviews/r1" }),
@@ -306,7 +306,7 @@ func TestGlobalReadableRoots(t *testing.T) {
 func TestGlobalTelemetryReadsStayBounded(t *testing.T) {
 	t.Parallel()
 	var store docstore.Store
-	for _, root := range []string{"client_telemetry_observations", "client_telemetry_dedup", "csat_config", "client_telemetry_days", "csat_ratings"} {
+	for _, root := range []string{"client_telemetry_observations", "client_telemetry_dedup", "csat_config", "client_telemetry_days", "client_telemetry_day_shards", "csat_ratings"} {
 		scan := docstore.GroupScan{Collection: root, Fields: []string{"owner"}, Limit: 1}
 		if _, err := store.ScanGlobal(t.Context(), scan); !errors.Is(err, docstore.ErrPath) {
 			t.Errorf("scan %s: %v", root, err)
@@ -316,6 +316,8 @@ func TestGlobalTelemetryReadsStayBounded(t *testing.T) {
 		ref(t, "csat_config", "private"),
 		ref(t, "client_telemetry_observations", "event"),
 		ref(t, "client_telemetry_dedup", "key"),
+		ref(t, "client_telemetry_days", "2026-12-10"),
+		ref(t, "client_telemetry_day_shards", "2026-12-10#s0"),
 		ref(t, "client_telemetry_channel_roster", "actor", "private", "entry"),
 	} {
 		var dst map[string]any

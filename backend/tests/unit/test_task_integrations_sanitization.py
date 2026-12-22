@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -15,11 +16,41 @@ from routers.task_integrations import (
     get_clickup_spaces,
     get_clickup_teams,
 )
+from routers import task_integrations
 
 SENSITIVE_TOKEN = "secret_abc123"
 SENSITIVE_ERROR = (
     f"ConnectError: https://api.clickup.com/api/v2?token={SENSITIVE_TOKEN}&db=postgres://user:pass@internal:5432/db"
 )
+
+
+def test_unsupported_provider_does_not_create_oauth_state(monkeypatch):
+    monkeypatch.setenv('BASE_API_URL', 'https://example.test')
+    with patch.object(task_integrations.redis_db.r, 'setex') as store:
+        with pytest.raises(HTTPException) as exc:
+            task_integrations.get_oauth_url('unsupported', uid='owner')
+
+    assert exc.value.status_code == 400
+    store.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_callback_provider_failure_keeps_exception_details_out_of_logs(caplog):
+    provider = SimpleNamespace(
+        token_request_type='form', token_endpoint='https://example.test', additional_headers={}, token_request_data={}
+    )
+    client = SimpleNamespace(post=AsyncMock(side_effect=RuntimeError(SENSITIVE_ERROR)))
+    with (
+        patch.object(
+            task_integrations, 'validate_and_consume_oauth_state', return_value={'uid': 'owner', 'app_key': 'todoist'}
+        ),
+        patch.object(task_integrations, 'get_http_client', return_value=client),
+        patch.object(task_integrations, 'render_oauth_response'),
+    ):
+        await task_integrations.handle_oauth_callback(None, 'todoist', 'code', 'state', provider)
+
+    assert 'RuntimeError' in caplog.text
+    assert SENSITIVE_TOKEN not in caplog.text
 
 
 @pytest.fixture

@@ -209,7 +209,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(
         router,
         'resolve_transcription_allowance',
-        lambda _: Mock(managed=False, reason='plan_allowance_exhausted'),
+        lambda *_, **__: Mock(managed=False, reason='plan_allowance_exhausted'),
     )
     monkeypatch.setattr(router, 'archive_mobile_batch_raw_files', lambda *_a, **_k: [])
     monkeypatch.setattr(router.legacy_dark, 'read_ledger_row', lambda _uid, _content_id: None)

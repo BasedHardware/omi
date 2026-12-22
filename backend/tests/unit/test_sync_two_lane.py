@@ -340,17 +340,18 @@ def test_sync_backfill_lifecycle_is_shared_by_manual_and_auto_dev():
     for workflow in (manual, auto_dev):
         assert 'uses: ./.deploy-workflow-source/.github/actions/sync-backfill-lifecycle' in workflow
         assert 'id: sync-backfill' in workflow
-        assert 'mode: worker' in workflow
+        assert 'mode: routing' in workflow
         assert "'platform' || 'dispatch'" in workflow
         assert '${{ steps.sync-routing.outputs.sync_backfill_env_vars }}' in workflow
-        assert '${{ steps.sync-backfill.outputs.revision }}' in workflow
+        assert '${{ steps.sync-backfill.outputs.revision }}' not in workflow
         assert 'provision_sync_ledger_ttl: \'true\'' in workflow
         assert 'firestore_project_id: ${{ inputs.runtime_gcp_project_id }}' in composite
-        assert '--wait-revision-ready backend-sync-backfill=${{ steps.sync-backfill.outputs.revision }}' in workflow
-        assert 'gcloud run services update-traffic backend-sync-backfill' in workflow
-        assert '--cloud-run-service backend-sync-backfill' in workflow
+        assert '--wait-revision-ready backend-sync-backfill=${{ steps.sync-backfill.outputs.revision }}' not in workflow
+        assert 'gcloud run services update-traffic backend-sync-backfill' not in workflow
+        assert '--cloud-run-service backend-sync-backfill' not in workflow
         assert (
-            '--expect-cloud-run-traffic backend-sync-backfill=${{ steps.sync-backfill.outputs.revision }}' in workflow
+            '--expect-cloud-run-traffic backend-sync-backfill=${{ steps.sync-backfill.outputs.revision }}'
+            not in workflow
         )
 
     assert "default: 'false'" in composite
@@ -488,10 +489,11 @@ def test_sync_backfill_dispatch_mode_reconciles_queue_without_platform_mutation(
     assert "provision_budget_alerts == 'true'" in abort['if']
 
     resolver = next(step for step in lifecycle['runs']['steps'] if step.get('id') == 'live-max-scale')
-    # Platform/dispatch retain their existing scaling read; the new read-only
+    # Only non-prod queue reconciliation reads scaling. The read-only
     # routing producer must not inspect or configure the omitted worker.
     assert resolver['if'] == (
-        "${{ inputs.mode == 'worker' || inputs.mode == 'platform' || inputs.mode == 'dispatch' }}"
+        "${{ inputs.mode == 'worker' || (inputs.project_id != 'based-hardware' && "
+        "(inputs.mode == 'platform' || inputs.mode == 'dispatch')) }}"
     )
     assert lifecycle['runs']['steps'].index(resolver) < lifecycle['runs']['steps'].index(queue)
     assert queue['env']['BACKFILL_MAX_CONCURRENT_DISPATCHES'] == (
@@ -510,18 +512,29 @@ def test_sync_backfill_dispatch_mode_reconciles_queue_without_platform_mutation(
     assert abort['run'].count('--threshold-value="$THRESHOLD" --alignment-period="$WINDOW"') == 2
 
 
-def test_cloud_run_default_service_lists_include_sync_backfill():
+def test_retired_backfill_has_no_production_router():
+    # Restore the deploy target, fence gate, image roster and invoker before routing to it again.
+    manifest = yaml.load((REPOSITORY_ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=yaml.CSafeLoader)
+    services = manifest['environments']['prod']['cloud_run']['services']
+    key = 'SYNC_BACKFILL_ROUTING_ENABLED'
+    for name, service in services.items():
+        env = service['env']
+        if name in ('backend-sync', 'backend-sync-backfill') or key in env:
+            assert env[key].get('value') == 'false', name
+
+
+def test_cloud_run_default_service_lists_exclude_sync_backfill():
     root = Path(__file__).resolve().parents[2] / 'scripts'
     preflight = (root / 'preflight-cloud-run-deploy.py').read_text()
     repair = (root / 'repair_cloud_run_traffic.py').read_text()
     status = (root / 'deploy_status_report.py').read_text()
     manual = (Path(__file__).resolve().parents[3] / '.github/workflows/gcp_backend.yml').read_text()
 
-    assert "DEFAULT_SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')" in preflight
-    assert "DEFAULT_SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')" in repair
-    assert "'backend-sync-backfill'" in status
-    assert '--cloud-run-service backend-sync-backfill' in manual
-    assert manual.index('repair-traffic:') < manual.index('--cloud-run-service backend-sync-backfill')
+    assert "DEFAULT_SERVICES = ('backend', 'backend-sync', 'backend-integration')" in preflight
+    assert "DEFAULT_SERVICES = ('backend', 'backend-sync', 'backend-integration')" in repair
+    assert "'backend-sync-backfill'" not in status
+    assert '--cloud-run-service backend-sync-backfill' not in manual
+    assert manual.index('repair-traffic:') < manual.index('--cloud-run-service backend-sync')
 
 
 def test_normal_backend_deploys_fail_closed_on_fence_transitions_and_gate_stt_candidates():

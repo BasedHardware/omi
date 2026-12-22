@@ -30,6 +30,7 @@ type batchGPUCompute interface {
 	Pull(context.Context, batch.PullRequest) ([]batchLeaseWire, error)
 	Heartbeat(context.Context, batch.ExternalLease) (batch.ExternalLease, error)
 	Authorize(context.Context, batch.ExternalLease) (batch.ComputeGrant, error)
+	Recheck(context.Context, batch.ExternalLease) (batch.ComputeGrant, error)
 	Settle(context.Context, batch.Settlement) (batch.SettlementReceipt, error)
 }
 
@@ -62,7 +63,8 @@ func (e batchComputeEndpoint) routes() *http.ServeMux {
 	}
 	add("pull", batchRequest(e.pull))
 	add("heartbeat", batchRequest(e.heartbeat))
-	add("authorize", batchRequest(e.authorizeLeases))
+	add("authorize", e.batchGrantHandler(batchGPUCompute.Authorize))
+	add("recheck", e.batchGrantHandler(batchGPUCompute.Recheck))
 	add("complete", batchRequest(e.complete))
 	add("fail", batchRequest(e.fail))
 	add("defer", batchRequest(e.deferWork))
@@ -122,6 +124,7 @@ func writeBatchCompute(w http.ResponseWriter, status int, value any) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Omi-Batch-Recheck", "1")
 	w.WriteHeader(status)
 	if _, err := w.Write(body); err != nil {
 		return
@@ -249,16 +252,34 @@ func (e batchComputeEndpoint) poll(ctx context.Context, request batch.PullReques
 	defer cancel()
 	ticker := time.NewTicker(batchComputeRecheck)
 	defer ticker.Stop()
+	passes, cut := 0, false
 	for wait.Err() == nil {
+		passes++
 		leases, err := e.compute.Pull(wait, request)
 		if len(leases) != 0 || (err != nil && wait.Err() == nil) {
 			return leases, err
 		}
+		// The wait ran out during this pass, so it examined no state before returning.
+		cut = err != nil
 		// No tenant scope or queue transaction is open between claim passes.
 		select {
 		case <-wait.Done():
 		case <-ticker.C:
 		}
+	}
+	// Nothing has looked at the queue since the wait ran out — the last pass was cut by it,
+	// or the loop never ran. Work admitted meanwhile would be missed, and the wait the
+	// client asked for would end unexamined. Look once more under the request's context,
+	// which does not carry the expired budget.
+	if cut || passes == 0 {
+		if ctx.Err() == nil {
+			if leases, err := e.compute.Pull(ctx, request); err == nil || ctx.Err() == nil {
+				return leases, err
+			}
+		}
+		// No look survived the request's own deadline. That is still an empty timed-out
+		// pull, which the wire contract keeps a 200 with no leases, not a claim failure.
+		return []batchLeaseWire{}, nil
 	}
 	return []batchLeaseWire{}, ctx.Err()
 }
@@ -287,32 +308,34 @@ type batchAuthorizeWire struct {
 	Leases []batchIdentityWire `json:"leases"`
 }
 
-func (e batchComputeEndpoint) authorizeLeases(w http.ResponseWriter, r *http.Request, body *batchAuthorizeWire) {
-	leases, ok := body.identities()
-	if !ok {
-		batchComputeError(w, http.StatusBadRequest)
-		return
-	}
-	ctx := r.Context()
-	allowed, retry, held := []string{}, map[string]float64{}, map[string]string{}
-	for _, lease := range leases {
-		grant, err := e.compute.Authorize(ctx, lease)
-		if err != nil {
-			continue // Missing decisions fail closed. Preserve grants already sealed.
+func (e batchComputeEndpoint) batchGrantHandler(check func(batchGPUCompute, context.Context, batch.ExternalLease) (batch.ComputeGrant, error)) http.HandlerFunc {
+	return batchRequest(func(w http.ResponseWriter, r *http.Request, body *batchAuthorizeWire) {
+		leases, ok := body.identities()
+		if !ok {
+			batchComputeError(w, http.StatusBadRequest)
+			return
 		}
-		segment := lease.Key.SegmentID
-		if grant.Allowed {
-			allowed = append(allowed, segment)
-			continue
+		ctx := r.Context()
+		allowed, retry, held := []string{}, map[string]float64{}, map[string]string{}
+		for _, lease := range leases {
+			grant, err := check(e.compute, ctx, lease)
+			if err != nil {
+				continue // Missing decisions fail closed. Preserve grants already sealed.
+			}
+			segment := lease.Key.SegmentID
+			if grant.Allowed {
+				allowed = append(allowed, segment)
+				continue
+			}
+			if grant.RetryAfter > 0 {
+				retry[segment] = grant.RetryAfter.Seconds()
+			}
+			if grant.Reason != "" {
+				held[segment] = grant.Reason
+			}
 		}
-		if grant.RetryAfter > 0 {
-			retry[segment] = grant.RetryAfter.Seconds()
-		}
-		if grant.Reason != "" {
-			held[segment] = grant.Reason
-		}
-	}
-	writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "allowed": allowed, "retry_after": retry, "held_reason": held})
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "allowed": allowed, "retry_after": retry, "held_reason": held})
+	})
 }
 
 func (w batchAuthorizeWire) identities() ([]batch.ExternalLease, bool) {

@@ -55,6 +55,9 @@ ThemeData renderEvidenceTheme({
     appBarTheme: theme.appBarTheme.copyWith(
       titleTextStyle: theme.appBarTheme.titleTextStyle?.copyWith(fontFamily: systemFont),
     ),
+    snackBarTheme: theme.snackBarTheme.copyWith(
+      contentTextStyle: theme.snackBarTheme.contentTextStyle?.copyWith(fontFamily: systemFont),
+    ),
   );
 }
 

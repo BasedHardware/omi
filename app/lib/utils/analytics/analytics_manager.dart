@@ -29,6 +29,7 @@ import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/experiments/reliability_flags.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
@@ -138,15 +139,14 @@ class AnalyticsManager {
         'handoff_failures': _handoffFailures,
       };
 
+  void setRunningPatch(int number) => _eventContext['shorebird_patch'] = number;
+
   void setSessionContext(String sessionId, {bool foreground = true}) {
     _eventContext['app_session_id'] = sessionId;
     try {
       CrashlyticsManager.instance.setUserAttribute('app_session_id', sessionId);
     } catch (_) {}
-    _eventContext['app_state'] = foreground ? 'foreground' : 'background';
-    try {
-      CrashlyticsManager.instance.setUserAttribute('app_state', foreground ? 'foreground' : 'background');
-    } catch (_) {}
+    setForeground(foreground);
   }
 
   void setForeground(bool foreground) {
@@ -205,6 +205,7 @@ class AnalyticsManager {
     if (adapter is AnalyticsIdentityAdapter && !_identityKnown) return;
     final reset = _identityResetNeeded;
     final epoch = _identityEpoch;
+    if (reset) currentScreen.value = null; // the SDK reset drops its saved screen too
     try {
       String? distinctId = _boundIdentity;
       if (adapter is AnalyticsIdentityAdapter) {
@@ -282,7 +283,7 @@ class AnalyticsManager {
           // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
           ApiFailure() => null,
         },
-        exposedFlags: ReliabilityFlags.keys.values.toSet(),
+        exposedFlags: {...ReliabilityFlags.keys.values, RetentionTuning.flag},
       );
     }
     final adapter = _adapter;
@@ -376,6 +377,7 @@ class AnalyticsManager {
   @visibleForTesting
   static void resetForTesting() {
     _adapter = null;
+    currentScreen.value = null;
     _initStarted = false;
     _pendingTimedEvents.clear();
     _lastSentPersonProperty.clear();
@@ -435,10 +437,14 @@ class AnalyticsManager {
     track(eventName, properties: properties);
   }
 
+  /// The code-defined page name now registered; read by ScreenContextObserver.
+  static final ValueNotifier<String?> currentScreen = ValueNotifier(null);
+
   void setInteractionContext({String? screenName, required String target}) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
         if (adapter == null || !adapter.isInitialized) return;
+        if (screenName != null) currentScreen.value = screenName;
         try {
           adapter.setInteractionContext(screenName: screenName, target: target);
         } catch (_) {}
@@ -589,6 +595,7 @@ class AnalyticsManager {
       try {
         adapter.disable();
         adapter.reset();
+        currentScreen.value = null;
       } catch (_) {}
       unawaited(_clearPersonPropertyCache());
     });
@@ -641,7 +648,7 @@ class AnalyticsManager {
   /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
   Future<bool> refreshBooleanFeatureFlag(String key, {bool requireSuccessfulReload = false}) async =>
       await _readFlag((a) async {
-        final reloaded = await a.reloadFeatureFlags();
+        final reloaded = await _reloadFlags(a);
         if (requireSuccessfulReload && !reloaded) return false;
         return a is AnalyticsBooleanFlagAdapter &&
             (a as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
@@ -652,13 +659,19 @@ class AnalyticsManager {
   Future<bool?> resolvedBooleanFeatureFlag(String key, {required bool refresh}) => _readFlag<bool?>((adapter) async {
         if (adapter is! AnalyticsBooleanFlagAdapter) return null;
         final boolean = adapter as AnalyticsBooleanFlagAdapter;
-        if (refresh && await adapter.reloadFeatureFlags()) return boolean.isBooleanFeatureEnabledCached(key);
+        if (refresh && await _reloadFlags(adapter)) return boolean.isBooleanFeatureEnabledCached(key);
         if (adapter is AnalyticsResolvedFlagAdapter &&
             await (adapter as AnalyticsResolvedFlagAdapter).resolvedFeatureEnabled(key) != null) {
           return boolean.isBooleanFeatureEnabledCached(key);
         }
         return null;
       }, timeout: const Duration(seconds: 6));
+
+  bool? resolvedCachedBoolean(String key) {
+    final adapter = _adapter;
+    if (!_trackingEnabled || _settledDistinctId == null || adapter is! PostHogAnalyticsAdapter) return null;
+    return adapter.cachedBoolean(key);
+  }
 
   bool isBooleanFeatureEnabledCached(String key) {
     final adapter = _adapter;
@@ -685,7 +698,7 @@ class AnalyticsManager {
   Future<String?> getFeatureFlagVariant(String key) => _readFlag<String?>((a) => a.getFeatureFlagVariant(key));
 
   /// Re-fetches flags for the settled identity (a read right after sign-in would otherwise see the anonymous id's).
-  Future<bool> reloadFeatureFlags() async => await _readFlag<bool>((a) => a.reloadFeatureFlags()) ?? false;
+  Future<bool> reloadFeatureFlags() async => await _readFlag<bool>(_reloadFlags) ?? false;
   String? get settledDistinctId => _settledDistinctId; // null until an identity settles
   final Set<String> _recordedFlagExposures = {};
 
@@ -1114,31 +1127,6 @@ class AnalyticsManager {
           'upload_source': 'offline_audio_queue',
           'duration_seconds': durationSeconds,
           'result': result,
-        },
-      );
-
-  void recordingUploadFailed({
-    required String attemptId,
-    required int fileCount,
-    required int totalBytes,
-    required bool claimsLiveCapture,
-    required double durationSeconds,
-    required String failureClass,
-    String? recordingId,
-    bool heldForUser = false,
-  }) =>
-      track(
-        'Recording Upload Failed',
-        properties: {
-          'upload_attempt_id': attemptId,
-          if (recordingId != null) 'recording_id': recordingId,
-          'file_count': fileCount,
-          'total_bytes': totalBytes,
-          'claims_live_capture': claimsLiveCapture,
-          'held_for_user': heldForUser,
-          'upload_source': 'offline_audio_queue',
-          'duration_seconds': durationSeconds,
-          'failure_class': failureClass,
         },
       );
 
@@ -2043,6 +2031,7 @@ class AnalyticsManager {
         if (adapter == null) return;
         adapter.track(eventName: 'User Deleted');
         adapter.reset();
+        currentScreen.value = null;
       });
 
   // Apps Filter
@@ -2904,9 +2893,9 @@ class AnalyticsManager {
   void phoneOnlyAlertDismissed({required String trigger, required String via}) =>
       track('Phone Only Alert Dismissed', properties: {'trigger': trigger, 'via': via});
 
-  /// A save of phone-only audio reached the share sheet. [source]: row | all.
-  void phoneOnlyAudioSaved({required int count, required String source}) =>
-      track('Phone Only Audio Saved', properties: {'count': count, 'source': source});
+  /// A save of phone-only audio reached the share sheet. [source]: row | all. [skipped]: unreadable files left out.
+  void phoneOnlyAudioSaved({required int count, required String source, int skipped = 0}) =>
+      track('Phone Only Audio Saved', properties: {'count': count, 'source': source, 'skipped': skipped});
 
   /// [source]: settings | home_toast | day_page.
   void activityLogOpened({required String source}) => track('Activity Log Opened', properties: {'source': source});

@@ -43,7 +43,9 @@ type linksResponse struct {
 }
 
 func (u unit) links(ctx context.Context, call apix.Call, _ struct{}) (linksResponse, error) {
-	if u.plans == nil {
+	// A disabled channel never reads an entitlement. Keep refusing enabled
+	// cohorts when their subscription reader is unavailable.
+	if u.plans == nil && len(u.channels.Policies) != 0 {
 		return linksResponse{}, responseError(http.StatusInternalServerError, integrationapi.PlansUnported, "Internal Server Error")
 	}
 	out := linksResponse{Availability: make(map[string]integrations.Availability, 3)}

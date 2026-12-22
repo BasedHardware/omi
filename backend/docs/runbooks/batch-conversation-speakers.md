@@ -86,6 +86,13 @@ or production flag mutation is part of this code change.
 
 ## Whole-conversation final pass
 
+**Production: off since 2026-12-10 (David).** On 97 owner-labelled clips the production first pass
+(unit diarization plus the resolver above) beat this pass: right speaker 65 vs 40, owner missed 9 vs 26,
+noise heard as speech 3 vs 10. This pass was better only on others called the owner, 1 vs 8. It completed
+about 63 corrections a day while the budget refused about 37,000. Record: omi-workspace
+`data/run-2026-12-10-speaker-firstpass-vs-final/README.md`. To re-enable it, set
+`BATCH_FINAL_PASS_ENABLED=true` on every serving runtime (below). The code default is unchanged.
+
 After the current resolver and speaker-evidence projection, before summary generation,
 `BATCH_FINAL_PASS_ENABLED` defaults on beneath `BATCH_CONVERSATION_SPEAKERS_ENABLED`.
 `BATCH_FINAL_PASS_PERCENT` defaults to 100 and uses the existing transcription-final-pass
@@ -272,9 +279,10 @@ GPU work: `BATCH_FINAL_PASS_DAILY_AUDIO_HOURS=1200`,
 Invalid budgets or Redis failure refuse the pass. These are capacity limits, not
 new admission. Per-unit diarization remains in place, so inference cost is additive.
 
-Serve at **100% immediately** on release. There is no staged cohort or expansion
-step. Keep the existing `BATCH_FINAL_PASS_ENABLED=true` binding explicit on every
-production processing runtime. Observe combined terminal outcomes, final-pass
+Production serves the pass **off** since 2026-12-10 (see the note at the top of this
+section). Keep `BATCH_FINAL_PASS_ENABLED=false` explicit on every production processing
+runtime; a new final-pass host must be added with `false`. Re-enabling means `true` on
+every host in one config train (the validator rejects a partial state). When it is on, observe combined terminal outcomes, final-pass
 agreement and latency, owner-parity delta, processing p95 enrichment latency and
 `omi_diarization_v2_queue_depth`. The sync GMP keep-list retains `_bucket`, `_sum`
 and `_count` for `omi_transcription_final_pass_agreement`,

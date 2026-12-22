@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-device-onway-light-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Device Settings and On the Way during a 1,800 s server cooldown, light. Panels: main device, main On the Way, this change device, this change On the Way. Main says Uploading 2m and Uploads by itself; this change says Recordings 2m, Uploads paused for now, and Uploads paused for now.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-device-onway-dark-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Same screens and state in dark mode, in the same panel order.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-device-onway-ax5-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Same screens at the largest accessibility text size: Recordings 2m and the pause caption wrap without clipping.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-check-my-omi-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Paid subscriber, cancel flow, Audio/transcription quality, Check My Omi: Device Settings and On the Way, before and after. The tile reads Recordings 2m, Uploads paused for now.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-device-after-cooldown-ends.png",
+      "platform": "mobile-ios",
+      "description": "A 20 s cooldown ran out while Device Settings stayed open: the tile returns to Uploading 2m with no navigation.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-onway-mixed-queue.png",
+      "platform": "mobile-ios",
+      "description": "On the Way with a mixed queue (2m waiting for the cloud, 3m kept on this phone): the pause shows beside the phone-only notice, light and largest text. Third panel: the pause has cleared and no automatic upload promise appears for the phone-only audio.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

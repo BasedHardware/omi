@@ -305,10 +305,14 @@ def test_mcp_auth_dependency_preserves_uid_scope_identity_shape(monkeypatch):
     )
     monkeypatch.setattr(dependencies, 'check_api_key_rate_limit', lambda **_kwargs: None)
     monkeypatch.setattr(dependencies, 'enforce_account_deletion_http_access', lambda _uid: None)
+    marks = []
+    monkeypatch.setattr(dependencies.feature_activity, 'note', lambda uid, feature: marks.append((uid, feature)))
 
     auth = asyncio.run(get_mcp_api_key_auth('Bearer omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'))
     context = asyncio.run(get_mcp_memory_default_memory_read_context(auth))
 
+    # Every REST /v1/mcp/* route authenticates here, so it is the memory gate's MCP activity marker.
+    assert marks == [('u1', 'mcp')]
     assert auth.uid == 'u1'
     assert auth.scopes == ['memories.read']
     assert auth.key_id == 'key-1'

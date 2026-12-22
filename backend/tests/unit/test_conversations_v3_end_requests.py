@@ -39,8 +39,16 @@ from tests.unit.test_conversation_persistence_transaction_expiry import _FakeFir
 from utils.conversations import lifecycle, process_conversation as process
 from utils.conversations.v3 import end_requests, manual_cuts, metrics, planner, policy, service, summary_wake
 
-# The last speech of the conversation under test, a minute ago: the passes below store their summary now.
-AT = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=60)
+
+# The last speech of the conversation under test, a minute before the pass that stores its summary, so the
+# End-to-summary sample reads about 55 s. It is anchored per test, not at import: this file's own tests take
+# longer than the 30 s of slack the sample allows, and a clock read once at collection made the last of them
+# fail on a loaded runner (the pass stored its summary minutes after the anchor was taken).
+def last_speech():
+    return datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=60)
+
+
+AT = last_speech()
 UID = 'synthetic'
 CID = ('users', UID, 'conversations', 'c')
 ARMS = ['', 'end_open_conversation']
@@ -50,6 +58,13 @@ UNUSABLE_TAPS = [(None, 'absent'), ('soon', 'malformed'), (3600, 'ahead'), (-360
 
 def after(seconds):
     return AT + timedelta(seconds=seconds)
+
+
+@pytest.fixture(autouse=True)
+def anchor_last_speech():
+    """Re-anchor the module's last-speech instant for every test: the passes below store their summary now."""
+    global AT
+    AT = last_speech()
 
 
 def header(seconds):
@@ -299,10 +314,10 @@ def test_match_never_takes_a_request_from_after_now(log):
     assert end_requests.match(UID, AT, after(30)).at == after(30)
 
 
-@pytest.mark.parametrize('finished,reads', [(None, 0), ('yesterday', 0), (0, 0), (AT.replace(tzinfo=None), 1)])
+@pytest.mark.parametrize('finished,reads', [(None, 0), ('yesterday', 0), (0, 0), ('naive', 1)])
 def test_match_reads_only_for_a_usable_last_speech_and_a_naive_one_is_utc(log, finished, reads):
     end_requests.note(UID, after(4))
-    found = end_requests.match(UID, finished, after(60))
+    found = end_requests.match(UID, AT.replace(tzinfo=None) if finished == 'naive' else finished, after(60))
     assert found == (end_requests.EndRequest(after(4), None) if reads else None)
     assert len(log.calls) == 1 + reads
 
@@ -410,33 +425,40 @@ def test_finalize_by_id_stores_a_client_request_without_a_tap_and_not_the_end_ro
 # --- the tap instant the app sends with every End request --------------------------------------------------
 
 
+# The tap the app sends, as seconds after the last speech (a header offset) or as a raw string that is not
+# one. The epoch header is built per test, so the plausible-against-the-arrival bounds below stay exact.
 @pytest.mark.parametrize(
-    'value,expected',
+    'tap,expected',
     [
         (None, 'absent'),  # an app build from before the header
-        (12.5, 'absent'),  # not a header value at all (the route called without one)
         ('', 'malformed'),
         ('soon', 'malformed'),
         ('nan', 'malformed'),
         ('inf', 'malformed'),
         ('1e400', 'malformed'),
-        (header(0), 'accepted'),
-        (header(-2), 'accepted'),
-        (header(5), 'accepted'),  # the phone's clock slightly ahead of the server's
-        (header(5.002), 'ahead'),
-        (header(3600), 'ahead'),
-        (header(-600), 'accepted'),
-        (header(-600.002), 'stale'),
-        (header(-86400), 'stale'),
+        (0, 'accepted'),
+        (-2, 'accepted'),
+        (5, 'accepted'),  # the phone's clock slightly ahead of the server's
+        (5.002, 'ahead'),
+        (3600, 'ahead'),
+        (-600, 'accepted'),
+        (-600.002, 'stale'),
+        (-86400, 'stale'),
         ('0', 'stale'),
     ],
 )
-def test_a_tap_is_accepted_only_when_plausible_against_the_arrival(value, expected):
+def test_a_tap_is_accepted_only_when_plausible_against_the_arrival(tap, expected):
+    value = header(tap) if isinstance(tap, (int, float)) else tap
     tapped, result = end_requests.read_tap(value, AT)
     assert result == expected and result in metrics.END_TAP_RESULTS
     assert (tapped is not None) == (expected == 'accepted')
     if tapped is not None:
         assert tapped == datetime.fromtimestamp(float(value), timezone.utc)
+
+
+def test_a_header_value_that_is_not_a_string_is_no_tap():
+    # The route hands read_tap whatever it got; anything but a string is a build that sent none.
+    assert end_requests.read_tap(12.5, AT) == (None, 'absent')
 
 
 def test_the_bounds_follow_the_waits_between_the_tap_and_the_request():

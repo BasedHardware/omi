@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-name-speaker-before-line-only.png",
+      "platform": "mobile-ios",
+      "description": "Before (and with the kill switch set): naming an unnamed line whose voice is all unnamed starts on this line only",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-name-speaker-after-whole-voice.png",
+      "platform": "mobile-ios",
+      "description": "After: the same unnamed line starts on the whole voice, with the voice's other unnamed lines selected",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-name-speaker-after-named-sibling.png",
+      "platform": "mobile-ios",
+      "description": "After: when another line of the voice is already named to someone, the sheet starts on this line only",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

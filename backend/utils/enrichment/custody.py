@@ -239,6 +239,11 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
             summary_repair=False,
             summary_expected_revision=None,
         )
+        if not previous.get('batch_rollout_engine') and donor.get('batch_rollout_engine'):
+            pending.update(
+                batch_rollout_engine=donor['batch_rollout_engine'],
+                batch_rollout_accepted_at=donor.get('batch_rollout_accepted_at'),
+            )
         if record_notes_eager_enabled() and donor.get('record_notes_producers'):
             pending['record_notes_producers'] = merge_producers(
                 None if dormant_receipt else previous.get('record_notes_producers'),

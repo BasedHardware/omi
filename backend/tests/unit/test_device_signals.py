@@ -115,6 +115,15 @@ def test_export_distinguishes_empty_covered_hour_from_no_coverage_or_read_failur
     assert collect() == {}
 
 
+def test_device_signal_shadow_rules_evaluate_without_notifying():
+    rules = json.loads(RULES.read_text())
+    assert len(rules) == 8
+    for rule in rules:
+        assert rule["isPaused"] is False, rule["uid"]
+        assert rule["labels"]["tier"] == rule["labels"]["audience"] == "agent", rule["uid"]
+        assert rule["notification_settings"].get("mute_time_intervals") == ["omi-tier-silent"], rule["uid"]
+
+
 def test_eight_device_signal_rules_fire_with_prometheus_and_grafana(tmp_path):
     promtool = shutil.which("promtool")
     if not promtool:

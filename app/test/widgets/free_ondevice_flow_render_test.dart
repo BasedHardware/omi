@@ -80,9 +80,7 @@ UsageProvider _freeUsage({required TranscriptionAllowanceSnapshot allowance, int
         transcriptionSecondsUsed: usedSeconds,
         transcriptionSecondsLimit: 18000,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         transcriptionAllowance: allowance));
 }
 
@@ -180,7 +178,7 @@ Future<void> _capture(WidgetTester tester, String name) async {
 }
 
 Widget _sheetHost() => Builder(builder: (context) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => showFreeCapSheet(context, capMinutes: 300));
+      WidgetsBinding.instance.addPostFrameCallback((_) => showFreeCapSheet(context));
       return _background();
     });
 

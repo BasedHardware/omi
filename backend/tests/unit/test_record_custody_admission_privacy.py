@@ -15,6 +15,7 @@ from database import record_custody_append as custody
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_record_token_lease import PATH, ROW
+from utils.capture import coverage_endpoint  # noqa: F401 - bind the real executor before the sync harness stubs it
 from utils.sync import record_token_lease as request
 
 

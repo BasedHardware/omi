@@ -156,6 +156,7 @@ void main() {
     List<TaskIntegrationApp> writes, {
     Future<ExportResult> Function(ActionItemWithMetadata, TaskIntegrationApp)? export,
     List<ActionItemWithMetadata> extra = const [],
+    Future<void>? writeGate,
   }) async {
     const row = ActionItemWithMetadata(id: 'task', description: 'Synthetic task', completed: false);
     final tasks = ActionItemsProvider(
@@ -171,6 +172,7 @@ void main() {
             ActionItemsResponse(actionItems: [row, ...extra]),
         exportActionItem: (item, app) async {
           writes.add(app);
+          if (writeGate != null) await writeGate;
           return export == null ? ExportResult.success : await export(item, app);
         });
     addTearDown(tasks.dispose);
@@ -234,6 +236,38 @@ void main() {
     expect(tasks.isSelectionMode, isFalse);
   });
 
+  testWidgets('cancelling and selecting the same task again cannot revive a pending export', (tester) async {
+    final pending = Completer<TaskIntegrationsResponse?>();
+    final writes = <TaskIntegrationApp>[];
+    final tasks = await pumpBar(tester, integrations(() => pending.future), writes);
+    await tester.tap(find.text('Export · 1'));
+    await tester.pump();
+    await tester.tap(find.text('Cancel'));
+    tasks.startSelection();
+    tasks.toggleItemSelection('task');
+    await tester.pump();
+    pending.complete(status('todoist'));
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    expect(tasks.selectedItems, {'task'});
+    expect(find.text('Export · 1'), findsOneWidget);
+  });
+
+  testWidgets('Cancel stays disabled once an export has started writing', (tester) async {
+    final gate = Completer<void>();
+    final writes = <TaskIntegrationApp>[];
+    final tasks = await pumpBar(tester, integrations(() async => status('todoist')), writes, writeGate: gate.future);
+    await tester.tap(find.text('Export · 1'));
+    await tester.pump();
+    expect(writes, [TaskIntegrationApp.todoist]);
+    final cancel = find.ancestor(of: find.text('Cancel'), matching: find.byType(OmiButton));
+    expect(tester.widget<OmiButton>(cancel).onPressed, isNull);
+    expect(tasks.isSelectionMode, isTrue);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(tasks.isSelectionMode, isFalse);
+  });
+
   testWidgets('failed destination lookup offers retry rather than reconnecting a verified app', (tester) async {
     var offline = true;
     final writes = <TaskIntegrationApp>[];
@@ -276,7 +310,7 @@ void main() {
           ActionItemWithMetadata(id: 'existing', description: 'Existing', completed: false, exported: true),
           ActionItemWithMetadata(id: 'rejected', description: 'Rejected', completed: false),
         ]);
-    tasks.selectAllItems();
+    tasks.selectAllItems(tasks.actionItems);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Export · 4'));
     await tester.pumpAndSettle();

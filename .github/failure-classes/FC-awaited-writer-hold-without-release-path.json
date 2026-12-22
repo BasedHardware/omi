@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-awaited-writer-hold-without-release-path",
+  "family": "retry-classification",
+  "violated_contract": "A hold that waits on another writer must have an exit once that writer can no longer arrive. Batch projection held backlog units whose named live target conversation was never persisted (a capped live session, a desktop session that never wrote its row) as structural conflicts, and release required that target to exist and be completed. A target that was never created and never deleted cannot satisfy that, so about 68k units with retained speech could only expire.",
+  "canonical_prevention": "Past the writer-wait age, let assignment take its ordinary missing-target path instead of the fence, with tombstones and privacy fences still winning, and give an operator a bounded release for holds whose awaited row is absent and untombstoned. Store the hold reason and conflict subtype on the held receipt so the class can be counted from data.",
+  "canonical_prevention_artifact": [
+    "backend/utils/batch_pipeline/missing_target_placement.py",
+    "backend/tests/unit/test_batch_missing_target_placement.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/batch_pipeline/missing_target_placement.py",
+    "backend/database/batch_pipeline_projection_release.py"
+  ],
+  "status": "open"
+}

@@ -13,6 +13,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
+import 'package:omi/pages/conversation_detail/widgets.dart' show ProcessingSurface, summaryProcessingSlot;
 import 'package:omi/pages/conversation_detail/widgets/conversation_markdown_widget.dart';
 import 'package:omi/pages/conversation_detail/live_conversation_refresher.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
@@ -39,6 +40,8 @@ class LiveSummarySection extends StatefulWidget {
     this.claimOpen,
     this.detailHydrated = true,
     this.detailReadFailed = false,
+    this.processing = ProcessingSurface.loader,
+    this.retryRead,
     this.isSummaryVisible,
     this.ending = false,
     this.pollInterval = const Duration(seconds: 2),
@@ -59,6 +62,13 @@ class LiveSummarySection extends StatefulWidget {
   final bool Function(int)? claimOpen;
   final bool detailHydrated;
   final bool detailReadFailed;
+
+  /// What the section shows while the transcript is still arriving: the page's one rule
+  /// (`summaryProcessingSurface`), so the activity strip reads the same answer.
+  final ProcessingSurface processing;
+
+  /// Try Again after a failed detail read; [refresh] when null.
+  final Future<void> Function()? retryRead;
   final bool Function()? isSummaryVisible;
 
   /// Reliability experiment fast_end_feedback: End was pressed on this page, which stays; the section
@@ -477,14 +487,17 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
   Widget build(BuildContext context) {
     if (_isLive(widget.conversation)) return _buildLive(context);
     if (_awaitsSummary(widget.conversation)) {
+      // The same centred loader the Summary tab shows for any processing conversation, whatever
+      // summary is stored: the page's one progress surface, so the activity strip above the tabs
+      // stays out. Try Again replaces it after a failed read; the strip's paused notice empties it.
       return SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 12),
-          child: Semantics(
-            liveRegion: true,
-            child: Text(context.l10n.transcribing, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-          ),
-        ),
+        child: summaryProcessingSlot(
+              context,
+              widget.processing,
+              label: context.l10n.homeStepTranscribing,
+              onRetry: widget.retryRead ?? widget.refresh,
+            ) ??
+            const SizedBox.shrink(),
       );
     }
     if (_phase == _Phase.finished) return const SliverToBoxAdapter(child: SizedBox.shrink());

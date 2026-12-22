@@ -114,9 +114,7 @@ class ActionItemExportService {
     if (_unsaved.containsKey(key)) {
       try {
         if (await prefs.saveInt(key, timestamp)) _unsaved.remove(key);
-      } catch (error) {
-        Logger.debug('Task export receipt retained in memory: ${error.runtimeType}');
-      }
+      } catch (_) {} // omi-ux-allow: silent-catch -- the receipt stays in memory
     }
 
     final time = DateTime.fromMillisecondsSinceEpoch(timestamp);
@@ -140,9 +138,7 @@ class ActionItemExportService {
     try {
       await prefs.remove(key);
       if (current()) _track(item.id, platform.displayName, time);
-    } catch (error) {
-      Logger.debug('Task export post-processing failed: ${error.runtimeType}');
-    }
+    } catch (_) {} // omi-ux-allow: silent-catch -- the export is already confirmed
     return ExportResult.success;
   }
 

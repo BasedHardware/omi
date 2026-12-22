@@ -389,3 +389,137 @@ async def test_observe_publishes_counted_duplicate_bytes_under_the_existing_repl
     assert registry.get_sample_value(ATTEMPT_COUNTER, claimed) == previous_claims + 1
     current_io = [registry.get_sample_value(IO_COUNTER, labels) for labels in io_labels]
     assert current_io == [value + increase for value, increase in zip(previous_io, (2, 1, 17))]
+
+
+def test_read_manifest_inventory_skips_empty_unframed_zero_sample_pack(monkeypatch):
+    diag_payload = b'\xde\xad\xbe\xef'
+    diag_raw = struct.pack('<I', len(diag_payload)) + diag_payload
+    media_name_path = 'raw-live/owner/record/pack-empty/0.bin'
+    manifest_name_path = 'audio-outbox/owner/record/pack-empty/manifest.json'
+    manifest_bytes = json.dumps(
+        {
+            'schema': 'audio_custody_v1',
+            'media': {
+                'bucket': 'private',
+                'path': media_name_path,
+                'generation': '10',
+                'sha256': hashlib.sha256(diag_raw).hexdigest(),
+            },
+            'capture': {'sample_rate': 16000, 'format': WAL_FORMAT, 'channels': 1},
+            'frames': [
+                {
+                    'sequence': 0,
+                    'byte_offset': 0,
+                    'bytes': len(diag_raw),
+                    'start': 1_700_000_000.0,
+                    'gap_before': False,
+                    'samples': 0,
+                    'sha256': hashlib.sha256(diag_payload).hexdigest(),
+                }
+            ],
+        }
+    ).encode()
+    media_blob = SimpleNamespace(
+        name=media_name_path,
+        generation=10,
+        metageneration=1,
+        size=len(diag_raw),
+        metadata={
+            'format': WAL_FORMAT,
+            'codec': 'opus',
+            'source_layout': 'mono',
+            'conversation_id': 'record',
+            'clock_source': 'server_projected',
+            'consent_state': 'private_cloud_sync_enabled',
+            'custody_schema': 'audio_custody_v1',
+            'channels': '1',
+            'sample_rate': '16000',
+            'sha256': hashlib.sha256(diag_raw).hexdigest(),
+            'encrypted': 'false',
+        },
+    )
+    manifest_blob = SimpleNamespace(
+        name=manifest_name_path,
+        generation=11,
+        metageneration=1,
+        size=len(manifest_bytes),
+        metadata={
+            'format': 'audio-custody-manifest-v1',
+            'conversation_id': 'record',
+            'encrypted': 'false',
+            'sha256': hashlib.sha256(manifest_bytes).hexdigest(),
+        },
+    )
+    dl_blob = Mock()
+    dl_blob.download_as_bytes.return_value = manifest_bytes
+
+    def list_blobs(prefix='', **_kwargs):
+        if prefix.startswith('raw-live/'):
+            return SimpleNamespace(pages=iter([[media_blob]]), next_page_token=None)
+        if prefix.startswith('audio-outbox/'):
+            return SimpleNamespace(pages=iter([[manifest_blob]]), next_page_token=None)
+        return SimpleNamespace(pages=iter([[]]), next_page_token=None)
+
+    bucket = SimpleNamespace(name='private', list_blobs=list_blobs, blob=Mock(return_value=dl_blob))
+    monkeypatch.setattr(sampler, 'get_private_cloud_sync_bucket', lambda: bucket)
+    versions = []
+    runs, no_alt = sampler.read_manifest_inventory('owner', 'record', False, budget(), versions=versions)
+    assert runs == []
+    assert versions == []
+    assert no_alt is False
+
+
+def test_manifest_pcm_positions_rejects_unframed_zero_sample_row():
+    media = SimpleNamespace(
+        name='raw-live/owner/record/pack/hash.bin',
+        generation=123,
+        size=4,
+        metadata={
+            'format': 'pcm16le',
+            'codec': 'pcm16',
+            'source_layout': 'mono',
+            'conversation_id': 'record',
+            'clock_source': 'server_projected',
+            'consent_state': 'private_cloud_sync_enabled',
+            'custody_schema': 'audio_custody_v1',
+            'channels': '1',
+            'sample_rate': '16000',
+            'sha256': 'b' * 64,
+            'encrypted': 'false',
+        },
+    )
+    payload = json.dumps(
+        {
+            'schema': 'audio_custody_v1',
+            'media': {'bucket': 'private', 'path': media.name, 'generation': '123', 'sha256': 'b' * 64},
+            'capture': {'sample_rate': 16000, 'format': 'pcm16le', 'channels': 1},
+            'frames': [
+                {
+                    'sequence': 0,
+                    'byte_offset': 0,
+                    'bytes': 4,
+                    'start': 1_700_000_000,
+                    'gap_before': False,
+                    'samples': 0,
+                    'sha256': 'a' * 64,
+                }
+            ],
+        }
+    ).encode()
+    listed = SimpleNamespace(
+        name='audio-outbox/owner/record/pack/hash.bin',
+        size=len(payload),
+        generation=456,
+        metageneration=5,
+        metadata={
+            'format': 'audio-custody-manifest-v1',
+            'conversation_id': 'record',
+            'encrypted': 'false',
+            'sha256': hashlib.sha256(payload).hexdigest(),
+        },
+    )
+    blob = Mock()
+    blob.download_as_bytes.return_value = payload
+    bucket = SimpleNamespace(name='private', blob=Mock(return_value=blob))
+    with pytest.raises(ValueError, match='invalid frame duration'):
+        sampler._manifest(bucket, 'owner', 'record', media, listed, budget(), positions=True)

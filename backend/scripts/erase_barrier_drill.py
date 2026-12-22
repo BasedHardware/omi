@@ -166,7 +166,7 @@ def _billing_checks(uid: str) -> dict[str, dict[str, Any]]:
     except Exception:
         stripe_ready = False
     return {
-        # The app-subscription search needs Stripe. Without a key it returns []
+        # The subscription search needs Stripe. Without a key it returns []
         # and that must not be read as proof of no billing.
         'stripe_credentials': {
             'ok': stripe_ready,
@@ -174,7 +174,7 @@ def _billing_checks(uid: str) -> dict[str, dict[str, Any]]:
         },
         'stripe_customer': _presence(lambda: users_db.get_stripe_customer_id(uid)),
         'stored_subscription': _presence(lambda: users_db.get_existing_user_subscription(uid)),
-        'app_subscriptions': _presence(lambda: stripe_utils.find_billable_app_subscription_ids(uid), counted=True),
+        'billable_subscriptions': _presence(lambda: stripe_utils.find_billable_subscription_ids(uid), counted=True),
         'paypal': _presence(lambda: users_db.get_paypal_payment_details(uid)),
         'play_purchase': _presence(lambda: play_publisher.recoverable_play_purchase(uid)),
     }
