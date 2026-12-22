@@ -3,15 +3,20 @@
 The [separate archive](../sync-and-recovery.md#signed-phone-original-retention)
 keeps both copies. Chunk timing and decoded audio cannot establish the original
 Opus bytes. The phone file is decoded and checked before reservation, then
-stored create-only under its conversation and verified by generation, length,
+stored under its conversation and verified by generation, length,
 CRC32C and plaintext SHA-256. Retry reads an accepted generation without
 recreating it. Only the final completed response counts as `s1_stored`.
 This counts responses and makes no claim about transcript coverage or local cleanup.
 
 The reservation and conversation marker precede storage. A failed write can
 leave a charged reservation and defer merges until a retry succeeds or erasure
-runs. Merges for retained originals remain deferred. Purge repeats a prefix
-scan after the 120-second write window. Existing account grace and legal holds
+runs. Merges for retained originals remain deferred. Only an empty slot may be created
+without a previous generation. The payload requires that slot's exact live
+generation, so deleting the slot also fences a late payload. Revocation
+retires the unaccepted reservation before removing its object and releasing
+capacity. A competing accepted receipt wins against cleanup. An interrupted
+cleanup keeps its reservation until retry or erasure. Status polling checks
+authority on both sides of full generation, digest and decode verification. Existing account grace and legal holds
 apply. Turning sync off stops new admissions and preserves earlier originals.
 The signed S1 and separate archive keys must both identify the same owner
 with enforcement on. Only a single file from a closed Python rollover is

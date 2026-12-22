@@ -578,17 +578,45 @@ def read_status(client, namespace, uid, job_id, *, poll: bool = False):
         receipt = _ref(client, namespace, job_id).get(transaction=tx).to_dict() or {}
         if receipt.get('owner_id') != uid or receipt.get('state') != 'accepted':
             return None
-        if receipt.get('schema') != SCHEMA or receipt.get('version') != VERSION:
-            raise HandoffConflict('unsupported custody receipt schema')
-        if receipt.get('settlement') == ORIGINAL_ONLY:
+        if receipt.get('version') != VERSION:
+            raise HandoffConflict('unsupported custody receipt version')
+        if ORIGINAL_ONLY in (receipt.get('schema'), receipt.get('purpose'), receipt.get('settlement')):
+            entries = receipt.get('files')
+            if (
+                not all(receipt.get(k) == ORIGINAL_ONLY for k in ('schema', 'purpose', 'settlement'))
+                or receipt.get('kind') != FILE_KIND
+                or receipt.get('job_id') != job_id
+                or not receipt.get('settled_at')
+                or not receipt.get('receipt')
+                or not isinstance(entries, list)
+                or len(entries) != 1
+            ):
+                raise HandoffConflict('incomplete retained original')
+            key = identity([ORIGINAL_ONLY, uid, receipt['conversation_id'], receipt['privacy_generation'], entries[0]])
+            if receipt.get('file_id') != key or job_id != JOB_PREFIX + key:
+                raise HandoffConflict('retained original identity changed')
             for cid in (receipt['first_conversation_id'], receipt['conversation_id']):
                 _, protection, row = check_owner_authority(
                     client, tx, uid, cid, receipt['source'], receipt['client_device_id'], receipt['privacy_generation']
                 )
-                if protection != receipt['data_protection_level'] or row.get('v3_audio_purge_pending'):
+                if (
+                    protection != receipt['data_protection_level']
+                    or row.get('v3_audio_purge_pending')
+                    or row.get('record_audio_removal_pending')
+                ):
                     raise HandoffConflict('original no longer available')
-            if row.get(ORIGINAL_FIELD) is not True or row.get('record_audio_removal_pending'):
+            binding = row.get('external_data') or {}
+            if (
+                type(row.get(ORIGINAL_FIELD)) is not int
+                or row[ORIGINAL_FIELD] < 1
+                or binding.get('recording_session_id') != receipt.get('recording_session_id')
+                or binding.get('recording_origin_id') != receipt.get('recording_origin_id')
+                or row.get('record_upload_revision') != receipt.get('upload_revision')
+            ):
                 raise HandoffConflict('original custody removed')
+            return receipt
+        elif receipt.get('schema') != SCHEMA:
+            raise HandoffConflict('unsupported custody receipt schema')
         elif poll and lever_enabled('bpp_status_skip', uid):
             STATUS_SKIP.labels('wal_receipt').inc()
         else:
@@ -601,7 +629,18 @@ def read_status(client, namespace, uid, job_id, *, poll: bool = False):
             )
         return status(receipt)
 
-    return run_transactional(client, read)
+    result = run_transactional(client, read)
+    if not result or result.get('schema') != ORIGINAL_ONLY:
+        return result
+    from utils.other.record_wal_readback import retained_original
+
+    try:
+        retained_original(result)
+    except Exception as error:
+        raise HandoffConflict('retained original verification failed') from error
+    if run_transactional(client, read) != result:
+        raise HandoffConflict('retained original authority changed during verification')
+    return status(result)
 
 
 @read_origin('job:record_wal_handoff:pending_sample')

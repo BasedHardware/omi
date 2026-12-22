@@ -1615,15 +1615,21 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
     monkeypatch.setattr(record_wal_erasure, 'create_storage_client', lambda: objects)
     monkeypatch.setattr(conversation_purge, 'NAMESPACES', (namespace,))
     monkeypatch.setattr(conversation_purge, 'purge_jobstore_owner', lambda *_: None)
-    raw = b'example'
-    entry = dict(files[0], size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    from utils.other.record_wal_readback import retained_original, _destination
+    from google.api_core.exceptions import PreconditionFailed, NotFound
+
+    raw = (bytes([2, 0, 0, 0, 248, 1])) * 10
+    entry = dict(files[0], codec='opus', sample_count=3200, size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
     item = Original(uid, cid, 0, 'standard', entry, {}, lambda view, reserved: True)
     rows = [item.transaction(store), item.transaction(store)]
     assert capacity.sample(client)['files'] == 1
+    _, path = _destination(rows[0])
+    slot = bucket.blob(path)
+    slot.metadata = {'wal_slot': rows[0]['reservation_id']}
+    slot.upload_from_string(b'', if_generation_match=0)
+    generation = slot.generation
     if erase == 'manual':
-        # Simulate an already landed object with the Firestore reply outstanding.
-        # The local adapter publishes bytes and metadata in separate syscalls.
-        storage.archive_record_wal_bytes(uid, cid, raw, dict(entry, file_id=rows[0]['file_id']), 'standard')
+        retained_original(rows[0], raw, lambda: None)
         with ThreadPoolExecutor(max_workers=2) as pool:
             answers = list(pool.map(lambda row: item.archive(store, row, raw), rows))
         assert answers[0] == answers[1]
@@ -1641,7 +1647,6 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
         def sweep():
             conversation_purge.purge_conversation(uid, cid, progress, firestore_client=client)
 
-        pending = conversation_purge.ArtifactUploadPending
     else:
 
         def sweep():
@@ -1652,14 +1657,9 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
                 firestore_client=client,
             )
 
-        pending = RuntimeError
-    with pytest.raises(pending):
-        sweep()
-    # A remote commit with a lost reply arrives after the purge's prefix scan.
-    bucket.blob(f'record-wal/{uid}/{cid}/late.bin').upload_from_string(raw)
-    (receipt,) = handoff.intake_collection(client, namespace).stream()
-    receipt.reference.update({'wal_write_until': time.time() - 1})
     sweep()
+    with pytest.raises((PreconditionFailed, NotFound)):
+        bucket.blob(path).upload_from_string(raw, if_generation_match=generation)
     assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
     assert not list(handoff.intake_collection(client, namespace).stream())
     assert capacity.sample(client) == {'bytes': 0, 'files': 0}

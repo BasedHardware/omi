@@ -2135,7 +2135,12 @@ def get_durable_job_status(job_id: str, uid: str, *, artifact_retry: bool = Fals
     if len(job_id) > 128 or '/' in job_id:
         raise HTTPException(status_code=404, detail='Sync job not found')
     if job_id.startswith(wal_receipts.JOB_PREFIX):
-        status = _wal_receipt_status(uid, job_id)
+        try:
+            status = _wal_receipt_status(uid, job_id)
+        except wal_receipts.HandoffConflict as error:
+            from utils.sync.admission_responses import sync_finalization_retrying
+
+            raise sync_finalization_retrying() from error
     else:
         store = FirestoreStore(f'batch_pipeline_{current_stage()}')
         witnessed, status = wal_duplicate.terminal_status(store, uid, job_id)

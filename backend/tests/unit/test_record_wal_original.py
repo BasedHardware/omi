@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import hashlib
 
 import pytest
+from google.api_core.exceptions import PreconditionFailed
+from tests.unit.test_record_wal_handoff import Blob
 
 from database import record_wal_handoff as receipts
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -28,6 +30,22 @@ def chunks(selected_s1, monkeypatch):
     from utils.batch_pipeline import live_upload
 
     monkeypatch.setattr(live_upload, 'cached_record_wait', lambda *_: None)
+
+    def write(self, raw, **opts):
+        existing = self.bucket.rows.get(self.name)
+        if opts['if_generation_match'] != (existing or {}).get('generation', 0):
+            raise PreconditionFailed('generation mismatch')
+        if raw:
+            assert existing and not existing['raw']
+            self.bucket.attempts += 1
+            if self.bucket.attempts == self.bucket.fail_at:
+                raise OSError('write failed')
+        self.bucket.rows[self.name] = dict(raw=raw, metadata=deepcopy(self.metadata), generation=2 if raw else 1)
+        self.reload()
+        if raw and self.bucket.after_upload:
+            self.bucket.after_upload()
+
+    monkeypatch.setattr(Blob, 'upload_from_string', write)
     case = selected_s1
     ref = dict(
         bucket=case.pack.bucket.name,
@@ -59,7 +77,7 @@ def test_verified_original(chunks, world, route):
     assert len(world.bucket.rows) == 1
     row = chunks.rows[(NS + '_intakes', job)]
     assert row['receipt']['sha256'] == hashlib.sha256(_make_opus_pack_bytes(chunks.payloads[1:-1])).hexdigest()
-    assert row['receipt']['generation'] == '1'
+    assert row['receipt']['generation'] == '2'
     assert row['receipt']['uri'].split('/')[3:6] == ['record-wal', UID, CID]
     assert receipts.read_status(world.client, NS, UID, job, poll=True)['reason_code'] == 'original_stored'
     assert not ({'outbox', 'obligation', 'quota_bytes'} & row.keys())
@@ -90,7 +108,7 @@ def test_phone_keeps_audio_until_durable_readback(chunks, world, monkeypatch, ro
 
             def lost(self, store, receipt=None):
                 row = invoke(self, store, receipt)
-                if receipt:
+                if isinstance(receipt, dict):
                     raise TimeoutError()
                 return row
 
@@ -176,8 +194,8 @@ def test_race_during_upload_never_acknowledges(chunks, world, change):
     assert chunks.post(headers=chunks.signed).status_code in {409, 503}
     assert world.bucket.attempts == 1
     assert not world.rows('wal_files')
-    if change == 'delete':
-        assert not world.bucket.rows
+    assert not world.bucket.rows
+    assert original.capacity.sample(world.client)['files'] == 0
 
 
 def test_separate_original_defers_merge_and_is_erased_with_audio(chunks, world):
@@ -187,7 +205,7 @@ def test_separate_original_defers_merge_and_is_erased_with_audio(chunks, world):
     result = chunks.post(headers=chunks.signed)
     assert result.status_code == 202
     row = chunks.rows[ROW_PATH]
-    assert row == {**row_before, original.ORIGINAL_FIELD: True}
+    assert row == {**row_before, original.ORIGINAL_FIELD: 1}
     with pytest.raises(record_wal_merge.RetainedMergeDeferred):
         record_wal_merge.plan_retention({CID: row})
     with pytest.raises(record_wal_merge.RetainedMergeDeferred):
@@ -203,7 +221,16 @@ def test_separate_original_defers_merge_and_is_erased_with_audio(chunks, world):
 
 @pytest.mark.parametrize(
     'bad',
-    [{'generation': None}, {'frames': 0}, {'bucket': 'foreign'}, {'start_frame': -1}, {'path': 'chunks/other/owner/a'}],
+    [
+        {'offset_frame': -1},
+        {'start_frame': 1},
+        {'pcm_sha256': None},
+        {'generation': None},
+        {'frames': 0},
+        {'bucket': 'foreign'},
+        {'start_frame': -1},
+        {'path': 'chunks/other/owner/a'},
+    ],
 )
 def test_chunk_diagnostic_alone_cannot_authorize_storage(chunks, world, bad):
     chunks.artifacts = SimpleNamespace(
@@ -236,8 +263,87 @@ def test_already_proved_original_still_uses_replay(selected_s1, world, monkeypat
     assert not world.bucket.rows
 
 
-def test_expired_write_window_stops_late_storage_create(chunks, world, monkeypatch):
-    monkeypatch.setattr(original, 'WRITE_WINDOW', 0)
-    assert chunks.post(headers=chunks.signed).status_code == 503
-    assert world.bucket.attempts == 0
-    assert not world.rows('wal_files')
+@pytest.mark.parametrize(
+    'change',
+    [
+        'missing',
+        'corrupt',
+        'generation',
+        'receipt',
+        'purge',
+        'changed_during_read',
+        'changed_during_get',
+        'metadata',
+        'binding',
+    ],
+)
+def test_status_rechecks_storage_and_authority(chunks, world, monkeypatch, change):
+    from utils.batch_pipeline import intake
+    from routers.sync import _read_sync_job_status
+    from fastapi import HTTPException
+
+    job = chunks.post(headers=chunks.signed).json()['job_id']
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda *_: world.store)
+    blob = next(iter(world.bucket.rows.values()))
+    assert _read_sync_job_status(job, UID, None)['status'] == 'completed'
+    if change == 'missing':
+        world.bucket.rows.clear()
+    elif change == 'corrupt':
+        blob['raw'] = bytes(len(blob['raw']))
+    elif change == 'generation':
+        blob['generation'] += 1
+    elif change == 'receipt':
+        chunks.rows[(NS + '_intakes', job)].pop('receipt')
+    elif change == 'metadata':
+        blob['metadata']['channels'] = 'unknown'
+    elif change == 'binding':
+        chunks.rows[ROW_PATH]['external_data']['recording_session_id'] = 'new'
+    elif change == 'changed_during_get':
+        download = Blob.download_as_bytes
+
+        def swap(self, **opts):
+            blob['generation'] += 1
+            return download(self, **opts)
+
+        monkeypatch.setattr(Blob, 'download_as_bytes', swap)
+    elif change == 'changed_during_read':
+        download = Blob.download_as_bytes
+
+        def revoke(self, **opts):
+            chunks.rows[('users', UID)]['private_cloud_sync_enabled'] = False
+            return download(self, **opts)
+
+        monkeypatch.setattr(Blob, 'download_as_bytes', revoke)
+    else:
+        chunks.rows[ROW_PATH]['v3_audio_purge_pending'] = True
+    try:
+        denied = _read_sync_job_status(job, UID, None)
+    except HTTPException as error:
+        assert error.status_code == 503
+    else:
+        assert denied.status_code == 409
+    assert world.bucket.attempts == 1
+
+
+@pytest.mark.parametrize('change', ['consent', 'protection', 'slot_deleted'])
+def test_reservation_cannot_authorize_a_late_payload(chunks, world, monkeypatch, change):
+    write = Blob.upload_from_string
+
+    def intercept(self, raw, **options):
+        if raw and change == 'slot_deleted':
+            self.bucket.rows.clear()
+        write(self, raw, **options)
+        if not raw and change != 'slot_deleted':
+            account = chunks.rows[('users', UID)]
+            if change == 'consent':
+                account['private_cloud_sync_enabled'] = False
+            else:
+                account['data_protection_level'] = (
+                    'enhanced' if account.get('data_protection_level', 'enhanced') == 'standard' else 'standard'
+                )
+
+    monkeypatch.setattr(Blob, 'upload_from_string', intercept)
+    assert chunks.post(headers=chunks.signed).status_code in {409, 503}
+    assert not world.bucket.rows and not world.bucket.attempts
+    if change != 'slot_deleted':
+        assert original.capacity.sample(world.client)['files'] == 0

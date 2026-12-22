@@ -2731,7 +2731,6 @@ def archive_capture_bytes(
     data_protection_level: Optional[str] = None,
     manifest_identity: Optional[str] = None,
     bucket: Any = None,
-    wal_write_until: float | None = None,
 ) -> str:
     """Shared canonical writer: plaintext identity, owner fencing, unchanged payload."""
     if bucket is None:
@@ -2756,8 +2755,6 @@ def archive_capture_bytes(
             deleted = bool(custody_conversation) and conversation_tombstones.is_deleted(uid, str(custody_conversation))
         if deleted:
             raise audio_packs.CaptureDeleted('audio custody refused by conversation deletion intent')
-        if wal_write_until is not None and time.time() + 30 >= wal_write_until:
-            raise TimeoutError('WAL reservation write window elapsed')
         try:
             blob.upload_from_string(
                 payload, content_type='application/octet-stream', if_generation_match=0, timeout=10, retry=None
@@ -2796,7 +2793,7 @@ def archive_capture_bytes(
 
 
 @object_get_reader(Reader.SYNC_RECOVERY)
-def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection, *, existing=None):
+def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection):
     """Create-only original plus a verified generation-bound custody receipt.
 
     A nonce generated on a retry is irrelevant: verify the stored ciphertext,
@@ -2817,22 +2814,16 @@ def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection, *, ex
     if destination and destination not in (private_cloud_sync_bucket, canonical_regional_bucket()):
         raise ValueError('WAL route is no longer configured')
     bucket = _get_storage_client().bucket(destination or private_cloud_sync_bucket)
-    if existing is not None:
-        # Never recreate a disappeared accepted original on a lost-reply retry.
-        suffix = '.enc' if protection == 'enhanced' else ''
-        path = f"record-wal/{uid}/{conversation_id}/{entry['file_id']}/{entry['sha256']}.bin{suffix}"
-    else:
-        path = archive_capture_bytes(
-            uid,
-            raw,
-            'record-wal',
-            f"{conversation_id}/{entry['file_id']}",
-            expected,
-            data_protection_level=protection,
-            bucket=bucket,
-            wal_write_until=entry.get('wal_write_until'),
-        )
-    return verified_original(bucket, path, uid, entry, expected, protection, existing)
+    path = archive_capture_bytes(
+        uid,
+        raw,
+        'record-wal',
+        f"{conversation_id}/{entry['file_id']}",
+        expected,
+        data_protection_level=protection,
+        bucket=bucket,
+    )
+    return verified_original(bucket, path, uid, entry, expected, protection, None)
 
 
 def delete_record_wal_original(uid, receipt):

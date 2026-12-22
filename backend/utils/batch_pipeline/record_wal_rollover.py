@@ -487,10 +487,11 @@ async def completed(
                 if reserved:
                     # Reservation changes just this field. All other evidence must still match.
                     observed = current.authority['conversations'][cid]
-                    if observed.get(ORIGINAL_FIELD) is not True:
+                    count = observed.pop(ORIGINAL_FIELD, None)
+                    if type(count) is not int or count <= 0:
                         return False
-                    if ORIGINAL_FIELD not in row:
-                        observed.pop(ORIGINAL_FIELD)
+                    if ORIGINAL_FIELD in row:
+                        observed[ORIGINAL_FIELD] = row[ORIGINAL_FIELD]
                 return current == before
 
             return result, Original(

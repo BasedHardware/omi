@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import functools
 import logging
 import math
+import re
 import threading
 import time
 from typing import Any
@@ -392,7 +393,17 @@ def _derive_slices(
                 )
                 if not allow_chunk_windows:
                     saw_chunk = True
-                    if not valid or type(ref.get('generation')) is not int or ref['generation'] <= 0:
+                    if (
+                        not valid
+                        or type(ref.get('generation')) is not int
+                        or ref['generation'] <= 0
+                        or type(ref.get('offset_frame')) is not int
+                        or ref['offset_frame'] < 0
+                        or not math.isfinite(item.duration_seconds)
+                        or start_frame + frames > round(item.duration_seconds * 16000)
+                        or not isinstance(ref.get('pcm_sha256'), str)
+                        or not re.fullmatch('[0-9a-f]{64}', ref['pcm_sha256'])
+                    ):
                         valid_chunks = False
                     continue
                 if not valid:
