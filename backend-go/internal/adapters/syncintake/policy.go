@@ -231,24 +231,9 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, err
 	if engine == "to_python" && external {
 		return authority{epoch: epoch, handback: true}, nil
 	}
-	// Operator pause: absent, malformed or unreadable means closed.
-	intake, err := read(tx, "rollout_cohorts", "go-batch-intake")
+	ramp, err = s.checkIntake(tx, uid, ramp, external && (engine == "go" || engine == "to_go"))
 	if err != nil {
 		return authority{}, err
-	}
-	if s.IntakeOpen == nil || !s.IntakeOpen(intake) {
-		return authority{}, api.ErrUnavailable
-	}
-	// The percentage decides only the first move. An owner already in Go custody
-	// keeps its uploads on Go and is never parked by a ramp change.
-	if !(external && (engine == "go" || engine == "to_go")) {
-		ramp, err = stageRamp(tx, ramp)
-		if err != nil {
-			return authority{}, err
-		}
-		if s.CheckRamp(ramp, uid, false) != nil {
-			return authority{}, api.ErrUnavailable
-		}
 	}
 	if !s.Enabled {
 		return authority{}, api.ErrUnavailable
@@ -265,6 +250,30 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, err
 	auth, err := privacyAuthority(tx, hash, epoch)
 	auth.uploadRamp = ramp
 	return auth, err
+}
+
+// checkIntake applies the operator pause (absent, malformed or unreadable means closed), then
+// the percentage to a first move only: an owner already in Go custody keeps its uploads on Go
+// and is never parked by a ramp change.
+func (s *Store) checkIntake(tx *docstore.Tx, uid string, ramp row, goOwner bool) (row, error) {
+	intake, err := read(tx, "rollout_cohorts", "go-batch-intake")
+	if err != nil {
+		return nil, err
+	}
+	if s.IntakeOpen == nil || !s.IntakeOpen(intake) {
+		return nil, api.ErrUnavailable
+	}
+	if goOwner {
+		return ramp, nil
+	}
+	ramp, err = stageRamp(tx, ramp)
+	if err != nil {
+		return nil, err
+	}
+	if s.CheckRamp(ramp, uid, false) != nil {
+		return nil, api.ErrUnavailable
+	}
+	return ramp, nil
 }
 
 func privacyAuthority(tx *docstore.Tx, hash string, epoch int64) (authority, error) {

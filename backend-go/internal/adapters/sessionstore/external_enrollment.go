@@ -200,11 +200,8 @@ func (e ExternalOwners) Enroll(ctx context.Context, live docstore.Live, upload E
 			return err
 		}
 		replay := owner["batch_engine"] == "to_go" || owner["batch_engine"] == "go"
-		// The percentage decides only the first move.
-		if !replay {
-			if err := externalRamp(tx, uid, false); err != nil {
-				return err
-			}
+		if err := externalFirstMove(tx, uid, replay); err != nil {
+			return err
 		}
 		_, prior, err := externalRead(tx, "users", uid, "sync_content_ledger", upload.ContentID)
 		if err != nil {
@@ -230,6 +227,15 @@ func (e ExternalOwners) Enroll(ctx context.Context, live docstore.Live, upload E
 		return 0, err
 	}
 	return epoch, nil
+}
+
+// externalFirstMove applies the percentage to a first move only. An owner already
+// in Go custody is stopped by the pause alone.
+func externalFirstMove(tx *docstore.Tx, uid string, replay bool) error {
+	if replay {
+		return nil
+	}
+	return externalRamp(tx, uid, false)
 }
 
 func claimExternal(tx *docstore.Tx, ref docstore.Ref, owner externalRow) (int64, error) {
