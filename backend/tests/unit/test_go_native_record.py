@@ -506,6 +506,26 @@ def test_unpublished_session_stays_go_owned_and_counts_as_stalled(monkeypatch, r
     assert routed(outcome) == before + 1
 
 
+@pytest.mark.parametrize('declared_share', [True, False])
+def test_stalled_poll_counts_in_the_declared_series_only_for_share_recordings(monkeypatch, declared_share):
+    # A share recording that never leaves workerd's pending state has no exit: it stays Go-owned and
+    # polls forever, so the trial's own stalled count must be readable apart from the old native Record noise.
+    store, marker = go_owned_store()
+    if declared_share:
+        store.rows[FENCE] = {**store.rows[FENCE], 'declared_share': True}
+    monkeypatch.setattr(
+        go_session, '_call', workerd([], status=lambda handle: {'job_id': marker['handle'], 'status': 'processing'})
+    )
+    before = _declared_stage('stalled')
+    early = NOW + go_native_record.STALL_SECONDS - 1
+    asyncio.run(go_native_record.resume(store, store.rows[JOB], conversation(), now=early))
+    assert _declared_stage('stalled') == before
+    late = NOW + go_native_record.STALL_SECONDS + 1
+    result = asyncio.run(go_native_record.resume(store, store.rows[JOB], conversation(), now=late))
+    assert result['outcome'] == 'go_pending' and go_native_record.go_owned(store.rows[FENCE])
+    assert _declared_stage('stalled') == before + int(declared_share)
+
+
 def test_reseal_of_a_go_owned_recording_is_held_without_the_route(monkeypatch):
     monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_ROUTE', raising=False)
     monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('no workerd call'))
@@ -2900,6 +2920,42 @@ def test_declared_daily_cap_bounds_new_claims(external_record, monkeypatch, cap,
     else:
         assert result is None and not store.rows.get(FENCE)
         assert store.rows.get(_quota_day(), {}).get('claims') == used
+
+
+def test_declared_recording_takes_one_daily_slot_across_handback_and_reclaim(external_record, monkeypatch):
+    """A cleared fence (handback to Python, then a retry) must not charge the cap a second time."""
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    posts = []
+    assert _route_declared(store, monkeypatch, posts)['outcome'] == 'go'
+    assert store.rows[_quota_day()]['claims'] == 1
+    fence = store.rows[FENCE]
+    now = SEALED.timestamp() + 7200
+    result = go_native_record._handback(
+        store, OWNER, CONTENT, JOB, fence['job_id'], fence['claim_token'], now, observed='failed'
+    )
+    assert result == 'handed_back' and not store.rows[FENCE]
+    store.rows[JOB]['state'] = 'record_pending'
+    assert _route_declared(store, monkeypatch, posts)['outcome'] == 'go'
+    assert store.rows[FENCE]['engine'] == 'go'
+    assert store.rows[_quota_day()]['claims'] == 1
+
+
+def test_declared_recording_already_counted_today_is_not_blocked_by_a_spent_cap(external_record, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    posts = []
+    assert _route_declared(store, monkeypatch, posts)['outcome'] == 'go'
+    fence = store.rows[FENCE]
+    go_native_record._handback(
+        store, OWNER, CONTENT, JOB, fence['job_id'], fence['claim_token'], SEALED.timestamp() + 7200, observed='failed'
+    )
+    store.rows[JOB]['state'] = 'record_pending'
+    monkeypatch.setattr(go_native_record, 'DECLARED_DAILY_CLAIM_CAP', 1)
+    assert _route_declared(store, monkeypatch, posts)['outcome'] == 'go'
+    assert store.rows[_quota_day()]['claims'] == 1
 
 
 def test_declared_daily_cap_never_blocks_recordings_already_on_go(declared_drains, monkeypatch):

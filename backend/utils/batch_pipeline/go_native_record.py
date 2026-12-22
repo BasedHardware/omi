@@ -201,6 +201,7 @@ for _mode in ('live', 'server_batch_declared'):
 # eligible -> selected | unselected; selected -> routed | refused{reason}; routed -> completed.
 # continued: a reseal of a recording Go already published or billed. returned: an
 # unbilled, unpublished recording handed to Python after new declared intake was switched off.
+# stalled: one poll of a share recording still not terminal an hour after routing (a poll, not a recording).
 DECLARED = Counter(
     'omi_batch_pipeline_go_declared_record_total',
     'New declared Record recordings by selector stage; refusals carry a fixed reason',
@@ -221,7 +222,7 @@ DECLARED_REFUSALS = (
     'fence_lost',
     'other',
 )
-for _stage in ('eligible', 'selected', 'unselected', 'routed', 'completed', 'continued', 'returned'):
+for _stage in ('eligible', 'selected', 'unselected', 'routed', 'completed', 'continued', 'returned', 'stalled'):
     DECLARED.labels(_stage, '-')
 for _reason in DECLARED_REFUSALS:
     DECLARED.labels('refused', _reason)
@@ -655,6 +656,7 @@ def _claim(
     protected = protected_native_record_enabled(uid)
     selected = declared_server_batch and declared_record_selected(uid, content)
     cap = DECLARED_DAILY_CLAIM_CAP
+    slot_id = hashlib.sha256(f'declared/{uid}/{content}'.encode()).hexdigest()[:24]
 
     def body(tx):
         latest = tx.get('jobs', segment)
@@ -677,7 +679,11 @@ def _claim(
             day = datetime.now(timezone.utc).strftime('%Y%m%d')
             quota = tx.get(QUOTA_TABLE, day)
             used = quota.get('claims', 0)
-            if type(used) is not int or not 0 <= used < cap:
+            slots = quota.get('slots', [])
+            # A handback clears the fence, so a retry of the same recording is a first claim
+            # again. It keeps the slot it already holds today and never takes a second.
+            held = slot_id in slots if isinstance(slots, list) else False
+            if not held and (type(used) is not int or not 0 <= used < cap):
                 return 'capped'
         if fence.get('submit_state') == 'retry' and fence.get('upload_revision') == marker['upload_revision']:
             if marker['handle'] != fence.get('job_id'):
@@ -789,8 +795,12 @@ def _claim(
                         'handoff_started_at': datetime.fromtimestamp(now, timezone.utc),
                     },
                 )
-        if quota is not None:
-            tx.put(QUOTA_TABLE, day, {'claims': quota.get('claims', 0) + 1, 'cap': cap, 'day': day})
+        if quota is not None and not held:
+            tx.put(
+                QUOTA_TABLE,
+                day,
+                {'claims': used + 1, 'cap': cap, 'day': day, 'slots': [*quota.get('slots', []), slot_id]},
+            )
         # Counters follow only fences the per-recording share created (routed -> completed | returned).
         preserved_usage = (
             {key: fence[key] for key in _PRESERVED_USAGE_FIELDS if key in fence}
@@ -1066,7 +1076,7 @@ async def _settle(store, uid, content, segment, fence, now, current, *, prior_st
 
     async def held(outcome, reason):
         await run_blocking(db_executor, _hold, store, segment, handle, now)
-        _observe('stalled' if _stalled(fence, now) else outcome, content, reason)
+        _observe_stall(fence, now, outcome, content, reason)
         return {'outcome': 'go_held'}
 
     if state is None and not absence_terminal(fence) and not in_flight(fence, now):
@@ -1138,8 +1148,16 @@ async def _settle(store, uid, content, segment, fence, now, current, *, prior_st
             )
         return {'outcome': 'go_completed', 'job_id': handle}
     await run_blocking(db_executor, _hold, store, segment, handle, now)
-    _observe('stalled' if _stalled(fence, now) else 'pending', content, state)
+    _observe_stall(fence, now, 'pending', content, state)
     return {'outcome': 'go_pending', 'job_id': handle}
+
+
+def _observe_stall(fence, now, outcome, content, reason):
+    if _stalled(fence, now):
+        outcome = 'stalled'
+        if fence.get('declared_share') is True:
+            _declared('stalled')
+    _observe(outcome, content, reason)
 
 
 def _stalled(fence, now) -> bool:
