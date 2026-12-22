@@ -195,8 +195,26 @@ func (x *exchange) run(request context.Context) {
 		x.cancelStream = stop
 		ctx = context.WithValue(ctx, streamContextKey{}, upstream)
 	}
-	call := x.requestCall(ctx)
-	out, err := x.m.route.Handle(ctx, call, x.input(body))
+	x.handle(request, ctx, body)
+}
+
+func (x *exchange) handle(request, ctx context.Context, body []byte) {
+	in := x.input(body)
+	in.CanForwardDetail = x.s.cfg.DetailFallback != nil && x.authed && x.gated && !x.m.records &&
+		x.m.unit == "conversations" && x.m.route.Pattern == "/v1/conversations/{conversation_id}" &&
+		x.r.Method == http.MethodGet && x.r.URL.RawQuery == "" && x.m.route.Policy.Effect == EffectPureRead
+	out, err := x.m.route.Handle(ctx, x.requestCall(ctx), in)
+	if in.CanForwardDetail && errors.Is(err, ErrForwardDetail) {
+		if stopped := x.interrupted(ctx); stopped != nil {
+			x.write(*stopped)
+			return
+		}
+		// Stay inside the outer 30s LB budget, including admission and the snapshot.
+		upstream, cancel := context.WithDeadline(ctx, x.start.Add(25*time.Second))
+		defer cancel()
+		x.s.cfg.DetailFallback.ServeHTTP(proxyWriter{x.w, x}, x.r.WithContext(upstream))
+		return
+	}
 	if err != nil {
 		x.write(x.classify(ctx, err))
 		return
