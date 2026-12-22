@@ -2375,7 +2375,6 @@ def test_exit_rollback_with_deletion_or_privacy_change_in_flight(declared_drains
         run.store.rows[TARGET]['deleted'] = True
     else:
         run.store.rows[JOB]['privacy_generation'] = 5
-    before = _handbacks()
     run.drain(later)
     run.drain(later)
     assert len(run.posts) == 1
@@ -2384,13 +2383,15 @@ def test_exit_rollback_with_deletion_or_privacy_change_in_flight(declared_drains
         assert run.store.rows[JOB]['state'] == 'committed'
         assert len(run.hourly) == 1 and not run.python
     else:
-        assert not run.store.rows[FENCE] and not run.hourly
-        assert _handbacks() == before + 1
+        # An accepted, unbilled receipt transfers atomically inside Python's own intake
+        # transaction, which rechecks deletion and privacy; Go never clears it first.
+        assert not run.hourly and run.python
+        assert all(seen.get('submit_state') == 'submitted' for seen in run.python)
     if change == 'deleted':
         # A later seal of a deleted recording is never resubmitted to Go or billed again.
         run.store.rows[TARGET]['record_upload_revision'] = 4
         run.store.rows[JOB]['state'] = 'record_pending'
-        run.drain()
+        run.drain(later)
         assert len(run.posts) == 1 and len(run.hourly) == (1 if later == 'completed' else 0)
 
 
@@ -2659,7 +2660,8 @@ def test_lookup_retention_reads_and_timing(external_record, monkeypatch, reuse, 
             declared_server_batch=True,
         )
     assert sum(call.args[1:] == TARGET for call in reads.call_args_list) == (0 if reuse else 1)
-    assert reads.call_count == (3 if reuse else 4 + (marker_value == 'absent'))
+    # One more read for the first claim's slot in the daily cap.
+    assert reads.call_count == (3 if reuse else 4 + (marker_value == 'absent')) + 1
     if marker_value == 'absent':
         assert result == 'claimed'
         assert store.rows[FENCE]['routed_at'] == now
@@ -2732,7 +2734,9 @@ def _route_declared(store, monkeypatch, posts):
         return workerd(posts)(method, path, uid, body)
 
     monkeypatch.setattr(go_session, '_call', call)
-    conv = conversation(server_batch_only=True, private_cloud_sync_enabled=True)
+    conv = conversation(
+        status='completed', record_audio_closed=True, server_batch_only=True, private_cloud_sync_enabled=True
+    )
     store.rows[TARGET] = conv
     return asyncio.run(
         go_native_record.route(store, store.rows[JOB], conv, units(), reader(), now=SEALED.timestamp() + 1)
