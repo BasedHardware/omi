@@ -67,6 +67,10 @@ def create_retry_chunk(
         raise ValueError('invalid retry chunk scope')
     path = gap_fill_chunk_path(uid, conversation_id, timestamp, protection_level)
     payload = encryption.encrypt_audio_chunk(pcm, uid)
+    # The pinned SDK switches above 8 MiB to resumable transfers, which
+    # can issue a delete on checksum failure. This path is create-only.
+    if len(payload) > 8 * 1024 * 1024:
+        raise ValueError('retry chunk would require resumable storage')
     blob = bucket.blob(path)
     blob.metadata = {
         **metadata,

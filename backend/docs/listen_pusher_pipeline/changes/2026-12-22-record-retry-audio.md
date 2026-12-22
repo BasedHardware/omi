@@ -57,3 +57,4 @@ Each create-only write requires pessimistic Firestore locking on the consent and
 A timed-out storage request can outlive the caller. Keep the selector empty until purge-side
 verification covers a late object after the transaction is gone. The writer makes no second attempt
 and never treats a timeout as proof of custody.
+Encrypted chunks over 8 MiB remain on the phone. Resumable storage transfers can issue automatic deletes on checksum failure.

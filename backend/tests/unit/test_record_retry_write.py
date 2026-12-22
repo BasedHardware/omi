@@ -110,3 +110,12 @@ def test_write_budget_exhausted_during_authority_read(store, monkeypatch):
     with pytest.raises(TimeoutError):
         put(store, c, bucket)
     assert not bucket.objects
+
+
+def test_no_resumable_storage_cleanup(store, monkeypatch):
+    candidate = first.retry.prepare(store, **REQUEST)
+    bucket = Bucket()
+    monkeypatch.setattr(writer.encryption, "encrypt_audio_chunk", lambda *_: b'z' * (8 * 1024 * 1024 + 1))
+    with pytest.raises(ValueError, match='resumable'):
+        put(store, candidate, bucket)
+    assert not bucket.objects
