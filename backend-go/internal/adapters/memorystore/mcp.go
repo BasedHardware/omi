@@ -34,6 +34,10 @@ func mcpMemory(uid, id string, raw productRow, q mcpoauth.ReadQuery) (productRow
 	result := productRow{"id": id, "content": f.text("content"), "category": category, "created_at": captured, "updated_at": updated,
 		"memory_tier": tier, "manually_added": f.flag("user_asserted"), "reviewed": promotion["reviewed"] == true,
 		"source_at": nil, "extracted_at": nil, "capture_confidence": nil, "veracity": nil}
+	if q.HostedMemory {
+		// Hosted lists derive all timestamps from the same visible evidence as provenance.
+		return result, true
+	}
 	evidence, ok := raw["evidence"].([]any)
 	if !ok {
 		return result, true
@@ -140,6 +144,15 @@ func mcpFilters(q mcpoauth.ReadQuery) productRow {
 	cats := append([]string{}, q.Categories...)
 	slices.Sort(cats)
 	f := productRow{"categories": cats, "sort": q.Sort, "reviewed": q.Reviewed, "manually_added": q.Manual, "updated_after": mcpoauth.ISOStamp(q.Updated), "include_activity": q.Activity, "include_sensitive": q.Sensitive}
+	if q.Fields != nil {
+		f["fields"] = q.Fields
+	}
+	if q.IncludeEvidence {
+		f["include_evidence"] = true
+	}
+	if q.ExcludeBackfill {
+		f["exclude_backfill"] = true
+	}
 	return f
 }
 
