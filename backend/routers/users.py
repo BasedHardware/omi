@@ -1586,6 +1586,44 @@ def process_waiting_recordings(
     return snapshot
 
 
+class CloudHeldProcessRequest(BaseModel):
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+@router.post('/v1/users/cloud-held-audio/process', tags=['v1'])
+def process_cloud_held_audio(
+    body: CloudHeldProcessRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+    idempotency_key: str = Header(..., alias='Idempotency-Key', min_length=8, max_length=128),
+):
+    """Release this owner's held audio for one conversation, newest first (SCA-6157).
+
+    200 released counts, 402 no minutes left, 404 nothing held, 409 another press is running,
+    503 retry with the same key. The same key never releases or charges twice.
+    """
+    import time
+
+    from database.batch_pipeline_admission_view import read_jobs
+    from database.batch_pipeline_store import FirestoreStore
+    from utils.batch_pipeline import process_now
+    from utils.sync.stage import current_stage
+
+    if not process_now.enabled() or not body.conversation_id:
+        # The owner-wide press needs a newest-first index that does not exist; nothing is guessed.
+        raise HTTPException(status_code=503 if not process_now.enabled() else 400, detail='Unavailable')
+    outcome = process_now.process(
+        FirestoreStore(f'batch_pipeline_{current_stage()}'),
+        uid,
+        body.conversation_id,
+        idempotency_key,
+        time.time(),
+        read_jobs=read_jobs,
+    )
+    if outcome.status == 200:
+        return outcome.body
+    raise HTTPException(status_code=outcome.status, detail={'error': 'process_now'})
+
+
 def _read_subscription_usage(uid: str, already_read: dict[str, Any]) -> Any:
     from utils.funded_processing import monthly_usage
 

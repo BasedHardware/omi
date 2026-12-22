@@ -1516,6 +1516,10 @@ export interface ClientProcessing {
   transcript_sha256: string;
 }
 
+export interface CloudHeldProcessRequest {
+  conversation_id?: string | null;
+}
+
 export interface ColdStartSequence {
   sequence_id: string;
   step: number;
@@ -7369,6 +7373,7 @@ export interface OmiApiSchemas {
   "ClientFlag": ClientFlag;
   "ClientFlagsResponse": ClientFlagsResponse;
   "ClientProcessing": ClientProcessing;
+  "CloudHeldProcessRequest": CloudHeldProcessRequest;
   "ColdStartSequence": ColdStartSequence;
   "ColdStartSequenceTerminalReceipt": ColdStartSequenceTerminalReceipt;
   "ConnectorAccess": ConnectorAccess;
@@ -12372,6 +12377,16 @@ export interface OmiApiPaths {
       operationId: "report_surface_state_v1_users_client_state_post";
       responses: {
         "200": UserStatusResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/cloud-held-audio/process": {
+    post: {
+      operationId: "process_cloud_held_audio_v1_users_cloud_held_audio_process_post";
+      responses: {
+        "200": unknown;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -22198,6 +22213,28 @@ export async function report_surface_state_v1_users_client_state_post(header: { 
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
       ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function process_cloud_held_audio_v1_users_cloud_held_audio_process_post(header: { Idempotency_Key: string, authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: CloudHeldProcessRequest, init?: OmiApiClientInit): Promise<unknown> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/cloud-held-audio/process`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      "Idempotency-Key": String(header.Idempotency_Key),
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),

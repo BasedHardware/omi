@@ -19,6 +19,7 @@ from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
+from utils.batch_pipeline import process_now
 from utils.batch_pipeline.scheduler import owns_lease
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.executors import db_executor, run_blocking
@@ -100,6 +101,9 @@ def batch_admission(job: dict, seconds: float, provider: str, *, path: DispatchP
     """Spend gate with its bounded DispatchReason surfaced for the durable per-unit record."""
     if admitted_as_byok(job):
         return record_decision(path, True, DispatchReason.BYOK), DispatchReason.BYOK.value
+    if process_now.funded_by_press(job, time.time()):
+        # The owner pressed Process now and the route counted these seconds against their month.
+        return record_decision(path, True, DispatchReason.ENTITLED), DispatchReason.ENTITLED.value
     if legacy_period(job) is not None:
         # Pre-rollover stock is billed to its (already closed) capture month, so the
         # current month's allowance is not the budget it spends (SCA-6157).

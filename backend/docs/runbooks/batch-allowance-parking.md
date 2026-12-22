@@ -460,3 +460,19 @@ The one-time November allowance release, including its dry run and ramp, is clos
 parked on an exhausted December allowance are not legacy, so the 2027-01-01
 rollover releases them as before, unless the rollover hold (#26951) or a rolling
 cutoff ships first.
+
+## Process now
+
+`POST /v1/users/cloud-held-audio/process` is the owner's choice to release held audio (SCA-6157; change note
+[2026-12-22](../listen_pusher_pipeline/changes/2026-12-22-process-now-held-audio.md)). Code: `utils/batch_pipeline/process_now.py`.
+
+- Scope: one conversation (`conversation_id` required; an owner-wide press would need a newest-first jobs index and answers 400).
+  Only `allowance_held` units, so quarantined, dead, privacy-blocked and deletion-fenced units are never touched,
+  and the backlog release gate, spending limits and concurrency caps are not involved.
+- Durable state is the owner's `allowance_holds.process_now`: `{month, seconds}` (the free budget), `running`
+  (a 60 s lease so presses do not overlap) and `receipts` (the last 8 answers by key; a repeated key replays).
+- Each unit is released in its own transaction that also spends the budget, so concurrent presses cannot exceed it.
+- Free owners: 300 minutes per UTC month. Released units get `process_now: {month}`; admission funds a unit that
+  carries this month's marker. An older month's marker is ignored, so such a unit follows the ordinary rules.
+- Rollback: set `BATCH_ALLOWANCE_PROCESS_NOW_ENABLED=off`. Held audio stays held and released units are held again at admission.
+

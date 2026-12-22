@@ -52,12 +52,7 @@ BASE_URL_ROOTS = {'/v1/dev', '/v1/mcp'}
 
 # Known gaps already tracked with a follow-up owner. Add here ONLY with a note
 # naming the tracking PR/issue, exactly like the desktop inventories.
-KNOWN_MISSING_ROUTES: Set[str] = {
-    # Phone-first held audio (SCA-6157 C) shipped the Flutter call site ahead of
-    # its backend half. Owner: PR #27005, which adds the route, its response
-    # model and the regenerated app-client spec; remove this entry when it lands.
-    '/v1/users/cloud-held-audio/process',
-}
+KNOWN_MISSING_ROUTES: Set[str] = set()
 
 # Dart route literals: capture from `${Env.apiBaseUrl}` to the closing quote,
 # then cut at the first `?` (query strings and optional-query ternaries).

@@ -29,6 +29,11 @@ def read_jobs(
                 'available_at',
                 'lease_until',
                 'ready_at',
+                # Process now (SCA-6157) orders and sizes one conversation's held units.
+                'owner_key',
+                'segment_id',
+                'capture_at',
+                'duration_seconds',
             )
         )
         .limit(limit)
