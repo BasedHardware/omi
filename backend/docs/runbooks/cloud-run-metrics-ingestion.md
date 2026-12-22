@@ -9,6 +9,18 @@ The direct path is the Cloud Run loopback GMP sidecar, Cloud Monitoring,
 Keep that release, service account, dev values and every sidecar intact.
 The old sync-only dispatch is retired. Do not rerun historical dispatches.
 
+### What merging does by itself
+
+A merge to main applies the Core Features, Translation and Resilience dashboards
+to production Grafana (`grafana_dashboard_provisioning.yml` push job). It does
+not apply alert rules, recording rules or the scrape config. Three of the seven
+rules that the Pusher `prepublish` gate compares with main
+(`verify_pusher_live_alert_route.py`) change here, so **production Pusher
+releases fail that gate from the merge until step 3 applies the rules**. Run the
+step 1 and 2 checks against the reviewed head before queueing, then merge and
+apply in one window. A Pusher rollback that reimports rules from a pre-merge
+commit restores local readers: reapply current main before step 4.
+
 ### 1. Establish the baseline without writes
 
 Release owns the following operations. Pin reviewed main, serialize monitoring
@@ -63,7 +75,7 @@ read-only credential through the approved environment injection for
 `MONITOR_GRAFANA_TOKEN`. Keep exports private.
 
 ```bash
-git show d2865759207e:backend/charts/monitoring/alert-rules.json > before.json
+git show 943b05e353b4:backend/charts/monitoring/alert-rules.json > before.json
 python3 backend/scripts/compare_cloud_run_readers.py --baseline before.json \
   --live live.json --schedule schedule.json --start 1797382800 --end 1797469200
 python3 backend/scripts/compare_cloud_run_readers.py --baseline before.json \
@@ -88,6 +100,24 @@ a nonzero exit. Require the full UID set. Paused rows are hypothetical.
 Compare instance eviction, NoData alerts, live state history and delivery
 separately. This replay estimates condition and hold transitions and cannot
 certify those Grafana behaviors.
+
+#### Dec 22 replay and release conditions
+
+One 24h replay of 90 changed readers (ending 2026-12-22 07:23 UTC, ro
+Grafana reader, anchors from each rule's `lastEvaluation`) returned 88 rows,
+two blocked on an empty matrix (`omi-batch-idle-50d`, record pending age) and
+no route differences. Release decides these before step 3:
+
+* `omi-census-stocks-blind` (critical, human) is inactive live only because the
+  provisioned expression cannot go positive. Main's own corrected expression
+  would have fired 291 of 1,414 one-minute ticks; this direct version fired 386
+  of 1,440. Applying either pages until the census covers every stock.
+* `omi-finalization-pair-stock` (warning, agent) picks the newest replica, so
+  its zeros land on different ticks: firing 585 minutes against 902 live, with
+  the condition true on 1,231 against 1,238 ticks. `-drift-stale` was 84
+  against 120.
+* The census age differences are candidate-only firing from the approved
+  `KeepLast` policy.
 
 #### Dec 21 release hold
 
@@ -226,8 +256,9 @@ Reconcile the other differences and replacement probe semantics separately.
 
 ### 4. Retire only the two copies
 
-Release must confirm the external deployer entry is gone and recheck the
-saved revisions. Review the exact Helm resources before each uninstall.
+The `monitoring-copyback` entry in omi-workspace `infra/deployer/config.json`
+must stay `enabled: false` (observe only); delete it after the uninstall.
+Release rechecks the saved revisions. Review the exact Helm resources before each uninstall.
 Keep history for recovery. Stop at the first error or reader regression.
 
 ```bash
