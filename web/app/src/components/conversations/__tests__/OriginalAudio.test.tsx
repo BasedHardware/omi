@@ -1,3 +1,4 @@
+// Exercise authenticated playback and cleanup when the selected recording changes.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { OriginalAudio } from '../OriginalAudio';
