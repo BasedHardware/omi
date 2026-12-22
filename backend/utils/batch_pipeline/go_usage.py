@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 import logging
 import math
 import re
-import time
+from typing import Any
 
 from google.cloud import firestore
 from prometheus_client import Counter
@@ -157,7 +157,7 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
                     {monthly_usage_totals.GO_PUBLISHED_FIELD: firestore.Increment(metered_delta)},
                     merge=True,
                 )
-            cursor = {
+            cursor: dict[str, Any] = {
                 'seconds': cumulative,
                 'fresh': fresh_cum,
                 'metered': max(metered_cum, metered_done),
