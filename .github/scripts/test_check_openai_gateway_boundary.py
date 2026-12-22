@@ -3,7 +3,7 @@
 import ast
 import unittest
 
-from check_openai_gateway_boundary import ROOT, OpenAISignals
+from check_openai_gateway_boundary import ROOT, OpenAISignals, bindings, go_signals, python_signals
 
 
 class OpenAIGatewayBoundaryTest(unittest.TestCase):
@@ -84,6 +84,54 @@ class OpenAIGatewayBoundaryTest(unittest.TestCase):
                 tree = ast.parse(f'{import_line}\n{client}(model="gpt-4o-mini")\n')
                 signals = OpenAISignals(tree).locations
                 self.assertEqual(signals, {('<module>', 'langchain_openai.ChatOpenAI'): [(2, 0)]})
+
+    def test_sdk_aliases_and_grandfathered_scope(self):
+        for module, client in (
+            ('openai', 'OpenAI'),
+            ('anthropic', 'AsyncAnthropic'),
+            ('google.genai', 'Client'),
+            ('google.generativeai', 'GenerativeModel'),
+            ('soniox', 'SonioxClient'),
+            ('modulate', 'Client'),
+            ('deepgram', 'DeepgramClient'),
+            ('pinecone', 'Pinecone'),
+        ):
+            with self.subTest(module=module):
+                old = f'from {module} import {client} as Direct\ndef legacy(): return Direct()'
+                self.assertTrue(python_signals(old))
+                self.assertFalse(python_signals(old) - python_signals(old))
+                self.assertTrue(python_signals(old + '\ndef extra(): return Direct()') - python_signals(old))
+        self.assertFalse(
+            python_signals(
+                'from google import genai\nclient = genai.Client(vertexai=True)\nclient.models.generate_content()'
+            )
+        )
+        self.assertFalse(python_signals('os.getenv("GOOGLE_CALENDAR_API_KEY")'))
+
+    def test_direct_key_bindings_and_hosts(self):
+        for vendor, host in (
+            ('OPENAI', 'api.openai.com'),
+            ('ANTHROPIC', 'api.anthropic.com'),
+            ('GEMINI', 'generativelanguage.googleapis.com'),
+            ('SONIOX', 'stt-rt.soniox.com'),
+            ('MODULATE', 'platform.modulate.ai'),
+            ('DEEPGRAM', 'api.deepgram.com'),
+            ('PINECONE', 'example.svc.us-east1.pinecone.io'),
+        ):
+            with self.subTest(vendor=vendor):
+                key = vendor + '_API_KEY'
+                self.assertTrue(python_signals(f'os.environ["{key}"]'))
+                self.assertTrue(go_signals(f'os.LookupEnv("{key}")'))
+                self.assertTrue(bindings(f'env: [{{name: {key}}}]'))
+                self.assertTrue(python_signals(f'get("https://{host}/v1")'))
+                self.assertTrue(go_signals(f'get("https://{host}/v1")'))
+        self.assertFalse(bindings('llm_gateway: {env: {OPENAI_API_KEY: secret}}'))
+        self.assertFalse(go_signals('// get("https://api.deepgram.com/")'))
+
+    def test_go_sdk_reuse(self):
+        old = 'import direct "github.com/anthropics/anthropic-sdk-go"\nfunc old() { direct.NewClient() }'
+        self.assertTrue(go_signals(old + '\nfunc fresh() { direct.NewClient() }') - go_signals(old))
+        self.assertTrue(go_signals('import "google.golang.org/genai"'))
 
 
 if __name__ == '__main__':

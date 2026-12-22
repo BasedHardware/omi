@@ -1,0 +1,307 @@
+"""Compare production config with the PR merge base. No cloud access.
+
+Declare cost-delta-usd-day: 12.50 and expires: YYYY-MM-DD on separate PR
+lines, or as annotations on the changed manifest. Dates use UTC.
+"""
+
+import argparse
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+import io
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+import tempfile
+
+import yaml
+
+from economic_diff import ROOT, changed
+
+CHART = re.compile(r'((?:backend/charts|backend-go/deploy)/[^/]+)/')
+NONPROD = re.compile(r'(?:^|[/_.-])(?:dev|development|staging|test|rollback)(?:$|[/_.-])')
+ACTION = '.github/actions/deploy-backend-stack/action.yml'
+UNITS = {
+    '': 1,
+    'm': Decimal('0.001'),
+    **{u + 'i': 1024**i for i, u in enumerate('KMGT', 1)},
+    **{u: 1000**i for i, u in enumerate('KMGT', 1)},
+}
+COUNTS = {
+    'min_instances',
+    'max_instances',
+    'minInstanceCount',
+    'maxInstanceCount',
+    'minReplicas',
+    'maxReplicas',
+    'minNodeCount',
+    'maxNodeCount',
+    'initialNodeCount',
+    'nodeCount',
+    'totalMinNodeCount',
+    'totalMaxNodeCount',
+    'min_node_count',
+    'max_node_count',
+    'node_count',
+    'initial_node_count',
+    'min_nodes',
+    'max_nodes',
+    'run.googleapis.com/minScale',
+    'run.googleapis.com/maxScale',
+    'autoscaling.knative.dev/minScale',
+    'autoscaling.knative.dev/maxScale',
+    'retentionDurationSeconds',
+    'retentionPeriod',
+    'soft_delete_seconds_max',
+    'daysSinceCustomTime',
+    'daysSinceNoncurrentTime',
+    'numNewerVersions',
+    'age',
+    'retention',
+    'ttl',
+    'retention_days',
+    'retention_seconds',
+    'ttl_days',
+    'ttl_seconds',
+    'ttl_hours',
+    'retention_period',
+}
+
+
+def quantity(raw):
+    match = re.fullmatch(r'(\d+(?:\.\d+)?)([KMGT]i?|m|s)?', str(raw))
+    if not match:
+        raise ValueError(f'unsupported resource quantity {raw!r}')
+    return Decimal(match[1]) * UNITS.get(match[2] or '', 1)
+
+
+def lease(cost, expires, today):
+    if not re.fullmatch(r'\d+(?:\.\d+)?', str(cost)):
+        return False
+    try:
+        end = date.fromisoformat(str(expires))
+    except ValueError:
+        return False
+    return today <= end <= today + timedelta(days=14)
+
+
+def declared(body, today):
+    fields = re.findall(r'(?m)^[ \t]*(cost-delta-usd-day|expires):[ \t]*(\S+)[ \t]*$', body)
+    return len(fields) == 2 and lease(dict(fields).get('cost-delta-usd-day'), dict(fields).get('expires'), today)
+
+
+def resources(source, *, retention=False):
+    """Key quantities by workload and rule identity, independent of YAML/list order."""
+    result = {}
+
+    def walk(value, path, annotated=False):
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                name = index
+                if isinstance(item, dict):
+                    name = item.get('name', index)
+                    if 'condition' in item and 'action' in item:
+                        condition = item['condition']
+                        name = (
+                            item['action'].get('type'),
+                            tuple(sorted(condition.get('matchesPrefix', []))),
+                            tuple(sorted(condition.get('matchesSuffix', []))),
+                        )
+                walk(item, (*path, str(name)), annotated)
+            return
+        if not isinstance(value, dict):
+            return
+        annotations = (value.get('metadata') or {}).get('annotations') or value.get('annotations') or {}
+        if isinstance(annotations, dict) and 'cost-delta-usd-day' in annotations:
+            annotated = (annotations['cost-delta-usd-day'], annotations.get('expires'))
+        for key, child in value.items():
+            if key in ('dev', 'development', 'staging', 'env', 'secrets'):
+                continue
+            label = (*path, str(key))
+            field = str(key).removeprefix('--').replace('-', '_')
+            if isinstance(child, dict) and key in ('max_instances', 'min_instances'):
+                for bound in ('floor', 'ceiling'):
+                    result[(*label, bound)] = quantity(child[bound]), annotated
+            elif isinstance(child, (dict, list)):
+                walk(child, label, annotated)
+            elif (
+                child is not None
+                and not isinstance(child, bool)
+                and (
+                    key in COUNTS
+                    or field in COUNTS
+                    or (field in ('min', 'max', 'count') and any(k in path for k in ('node_pools', 'nodePools')))
+                    or (field in ('minInstances', 'maxInstances') and 'cloud_run' in path)
+                    or (
+                        field in ('cpu', 'memory')
+                        and (
+                            'cloud_run' in path or 'limits' in path or path[0] == 'Service' or str(key).startswith('--')
+                        )
+                    )
+                    or (
+                        retention
+                        and (
+                            field.endswith(('_days', '_seconds', '_hours', '_hours_after_projection'))
+                            or 'max_age_days' in path
+                        )
+                    )
+                )
+            ):
+                result[label] = quantity(child), annotated
+            elif retention and isinstance(child, bool) and (key == 'versioning' or 'versioning' in path):
+                result[label] = int(child), annotated
+
+    for doc in yaml.safe_load_all(source or ''):
+        if not isinstance(doc, dict) or doc.get('environment') in ('dev', 'staging'):
+            continue
+        name = (doc.get('metadata') or {}).get('name', '')
+        walk(doc, (doc.get('kind', ''), name))
+        if 'collection_groups' in doc:
+            for group in doc['collection_groups']:
+                result[('ttl policy', group)] = 0, False
+        for step in doc.get('runs', {}).get('steps', []):
+            flags = step.get('with', {}).get('flags', '')
+            # Resolve the production arm of the deploy action. Dynamic maxima
+            # are live-preserved, and ops-memory is compared in ops/prod.yaml.
+            flags = re.sub(r"\$\{\{\s*inputs\.runtime_env == 'prod' && '([^']*)' \|\| '[^']*'\s*\}\}", r'\1', flags)
+            for field, raw in re.findall(
+                r'--(cpu|memory|min-instances|max-instances|min|max)(?:=|\s+)([\d.]+[A-Za-z]*)', flags
+            ):
+                result[(step.get('id', step.get('name', 'deploy')), field)] = quantity(raw), False
+    return result
+
+
+def increases(old, new, today):
+    for key, (value, annotation) in new.items():
+        before = old.get(key, (0, False))[0]
+        if value > before and not (annotation and lease(*annotation, today)):
+            yield f'{".".join(filter(None, key))} {before} -> {value}'
+    for key in old.keys() - new.keys():
+        if (
+            key[0] == 'ttl policy'
+            or key[-1] in ('age', 'daysSinceCustomTime', 'daysSinceNoncurrentTime')
+            or ('retention' in key[-1] and key[-1].endswith(('_days', '_seconds', '_hours')))
+        ):
+            yield f'{".".join(filter(None, key))} removed retention bound'
+
+
+def render(chart):
+    """Render chart defaults plus production overlays with inert build identifiers."""
+    name = chart.name
+    overlays = sorted(chart.glob('prod_omi_*_values.yaml'))
+    primary = [
+        f
+        for f in overlays
+        if f.stem == f'prod_omi_{name}_values'.replace('-', '_') or f.stem == f'prod_omi_{name}_values'
+    ]
+    variants = [primary]
+    if name == 'pushd':
+        variants = [[chart / 'values-prod.yaml', chart / 'values-prod-serve.yaml']]
+    if name == 'parakeet':
+        variants += [[f] for f in overlays if '_lid_' in f.name]
+    if name == 'diarizer':
+        batch = chart / 'prod_omi_diarizer_batch_values.yaml'
+        variants += [primary + [batch, f] for f in overlays if f.name.endswith('_hpa_values.yaml')]
+    image = 'image.digest=sha256:' + '1' * 64 if name in ('batch-pipeline-worker', 'pushd') else 'image.tag=ci'
+    result = {}
+    for files in variants:
+        args = [arg for f in files for arg in ('-f', str(f))]
+        if name == 'pushd':
+            # Simulate the same fully activated overlay as pushd/test-render.sh.
+            args += [
+                '--set',
+                'appIntegrations.authorizationApproved=true,appIntegrations.headroomApproved=true',
+                '--set-string',
+                r'recordProducerProofCoverage=pusher\,pushd',
+                '--set',
+                'speakerLearning.readback=approved,speakerLearning.handlerUrl=https://sync.example/learn,'
+                'speakerLearning.invokerServiceAccount=learn@example.com',
+            ]
+        output = subprocess.check_output(
+            [
+                'helm',
+                'template',
+                'prod-omi-' + name,
+                str(chart),
+                '--namespace',
+                'prod-omi-backend',
+                '--set-string',
+                image,
+                *args,
+            ],
+            timeout=15,
+            text=True,
+        )
+        for doc in yaml.safe_load_all(output):
+            if doc and doc.get('kind') == 'HorizontalPodAutoscaler':
+                for field in ('minReplicas', 'maxReplicas'):
+                    key = (files[-1].name if files else name, doc['metadata']['name'], field)
+                    annotations = doc['metadata'].get('annotations') or {}
+                    result[key] = quantity(doc['spec'].get(field, 1)), (
+                        annotations.get('cost-delta-usd-day'),
+                        annotations.get('expires'),
+                    )
+    return result
+
+
+def rendered(ref, chart):
+    def hpas(directory):
+        if not (directory / 'Chart.yaml').is_file():
+            return {}
+        templates = (directory / 'templates').rglob('*')
+        if not any(p.is_file() and 'HorizontalPodAutoscaler' in p.read_text() for p in templates):
+            return {}
+        return render(directory)
+
+    if not ref:
+        return hpas(ROOT / chart)
+    if not subprocess.check_output(['git', 'ls-tree', ref, '--', chart], cwd=ROOT):
+        return {}
+    data = subprocess.check_output(['git', 'archive', ref, '--', chart], cwd=ROOT)
+    with tempfile.TemporaryDirectory() as temp, tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        archive.extractall(temp, filter='data')
+        return hpas(Path(temp) / chart)
+
+
+def check(base, head, today):
+    charts = set()
+    for path, before, after in changed(base, head, 'backend/deploy', 'backend/charts', 'backend-go/deploy', ACTION):
+        if NONPROD.search(path) or not path.endswith(('.yaml', '.yml', '.json', '.tpl')):
+            continue
+        chart = CHART.match(path)
+        if chart and ('/templates/' in path or 'values' in path or path.endswith('Chart.yaml')):
+            charts.add(chart[1])
+            continue
+        retention = 'retention' in path or 'lifecycle' in path or 'bucket' in path
+        old = resources(before, retention=retention)
+        new = resources(after, retention=retention)
+        for issue in increases(old, new, today):
+            yield f'{path}: {issue}'
+    for chart in sorted(charts):
+        new = rendered(head, chart)
+        if not new:
+            continue
+        old = rendered(base, chart)
+        for issue in increases(old, new, today):
+            yield f'{chart}: {issue}'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--base', default='origin/main')
+    parser.add_argument('--head')
+    parser.add_argument('--pr-body-file', type=Path)
+    args = parser.parse_args()
+    today = datetime.now(timezone.utc).date()
+    if args.pr_body_file and declared(args.pr_body_file.read_text(), today):
+        return 0
+    errors = list(check(args.base, None if args.head == 'HEAD' else args.head, today))
+    if errors:
+        print(*errors, sep='\n')
+        print(__doc__)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
