@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 import pytest
 
 from config import go_batch
-from config.go_batch import record_wal_route_enabled
+from config.go_batch import record_wal_route_enabled, sync_target_parity_enabled
 from config.policy import BatchUnitPolicy
 from config.record_audio import record_identity
 from database import batch_engine_pin as pins, batch_pipeline_coalescing as groups
@@ -74,13 +74,14 @@ def enabled(monkeypatch):
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
 
 
-@pytest.mark.parametrize('value', [None, 'off', 'true', 'invalid', 'on'])
+@pytest.mark.parametrize('value', [None, 'off', 'true', 'invalid', 'narrow', 'on'])
 def test_closed_switch(monkeypatch, value):
     if value is None:
         monkeypatch.delenv('GO_BATCH_RECORD_WAL_ROUTE', raising=False)
     else:
         monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', value)
-    assert record_wal_route_enabled() is (value == 'on')
+    assert record_wal_route_enabled() is (value in ('narrow', 'on'))
+    assert sync_target_parity_enabled() is (value == 'on')
 
 
 @pytest.mark.asyncio

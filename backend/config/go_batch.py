@@ -166,6 +166,14 @@ def backfill_route_enabled() -> bool:
 
 
 def record_wal_route_enabled() -> bool:
+    return os.getenv('GO_BATCH_RECORD_WAL_ROUTE') in ('on', 'narrow')
+
+
+def sync_target_parity_enabled() -> bool:
+    """Whether a ``batch_sync_v1`` marker, lane, language or progress flag stops refusing a Go owner.
+
+    ``narrow`` is the kill switch: the route stays on with its earlier, narrower target checks.
+    """
     return os.getenv('GO_BATCH_RECORD_WAL_ROUTE') == 'on'
 
 

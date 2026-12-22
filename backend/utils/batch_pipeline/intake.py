@@ -856,7 +856,7 @@ async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligi
         target = await run_blocking(
             db_executor, store.run, lambda tx: tx.get('conversations', f'{uid}/{conversation_id}')
         )
-    if target.get('record_lane_owner') or previous.get('record_content_id'):
+    if go_session_intake.replays_through_record(target, previous):
         return await replay(pin, target)
     return None
 
@@ -1068,6 +1068,18 @@ async def accept_upload(
             previous,
             byok_enabled,
             lane,
+            mode,
+        )
+        record_owner, sync_wal = go_session_intake.moved_owner_route(
+            (record_owner, sync_wal),
+            pin,
+            target,
+            source,
+            client_device_id,
+            should_lock,
+            intake_context,
+            replay_eligible and not previous,
+            byok_enabled,
             mode,
         )
 

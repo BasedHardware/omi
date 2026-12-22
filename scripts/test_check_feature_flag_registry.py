@@ -2238,16 +2238,18 @@ class StructuralFenceTests(unittest.TestCase):
         check_record_route(root, errors)
         self.assertEqual(errors, [])
         # Before #29401 the route was on and the default-off settlement binding absent.
-        with mock.patch.object(Path, "read_text", return_value="""
+        for route in ("on", "narrow"):
+            errors = []
+            with mock.patch.object(Path, "read_text", return_value=f"""
 overlay:
   cloud_run:
     services:
       backend-sync:
         env:
-          GO_BATCH_RECORD_WAL_ROUTE: {value: 'on'}
+          GO_BATCH_RECORD_WAL_ROUTE: {{value: '{route}'}}
 """):
-            check_record_route(root, errors)
-        self.assertIn("backend-sync must enable", errors[0])
+                check_record_route(root, errors)
+            self.assertIn("backend-sync must enable", errors[0])
 
 
 if __name__ == "__main__":
