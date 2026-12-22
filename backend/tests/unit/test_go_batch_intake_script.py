@@ -39,6 +39,11 @@ SEEN = []
 OPENINGS = {}
 
 
+@pytest.fixture(autouse=True)
+def fresh_openings():
+    OPENINGS.clear()
+
+
 def factory(ref):
     def document(doc):
         if doc == 'go-batch-intake':

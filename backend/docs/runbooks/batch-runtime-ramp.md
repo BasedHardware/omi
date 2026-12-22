@@ -156,6 +156,21 @@ enrolled at 2026-12-22 20:28Z). Sequence: ship every other condition for opening
 merge; deploy the Python services with `backend-sync` last, then `apid`; prove all five
 upload services below; open. Target 30 minutes from merge to open, hard limit 6 hours.
 
+Release steps and the 2-hour limit. Deploying this change with intake paused answers every upload from an owner
+already pinned `to_go` or `go` with a retryable 503 until intake opens (about 1,782 owners at 2026-12-22 21:40Z), so
+the deploy is the last step and opening follows its readback at once:
+1. Every condition below is live and proven first (parity change, playable audio, coalescing off, five services).
+2. Deploy, then read the serving revisions (`SERVING:` receipts) of all five upload services.
+3. Open with `go_batch_intake.py` as soon as that readback is done. Target: opened within 30 minutes of the deploy.
+4. If intake is still paused 2 hours after the deploy, do not wait longer. Opening at the live percent (0) is the
+   fallback that keeps the one-way rule: owners already in Go continue whatever the percent says, and nobody new moves
+   to Go because a first move needs the bucket. Open at percent 0 if the only missing piece is the sync-target parity
+   change (its uploads then get a counted 503 and stay on the phone). If the playable-audio fix is the missing piece,
+   do not open: Go would transcribe uploads that never get playable audio, which an app user can see. Ask David, and
+   until he answers have Release revert this deploy to the previous revision. A revert restores the old automatic
+   handback at percent 0, so owners upload again through Python and none moves to Go; it is a revert, not a new move.
+5. Never pause for more than this to "wait for a fix" with owners locked out: pausing is for stopping harm, not scheduling.
+
 Conditions that must hold before opening, besides the proofs below:
 - The Go sync-target parity change (agent a102e78926da5ffa8, branch `lane/go-sync-target-parity`) must be
   live before this deploys. Without it `go_record_target` refuses uploads from owners already on Go, and
