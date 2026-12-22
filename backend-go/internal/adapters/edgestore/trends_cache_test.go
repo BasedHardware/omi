@@ -53,27 +53,26 @@ func (s *slowTrends) ScanGlobalChildren(context.Context, docstore.Ref, docstore.
 	}, nil
 }
 
-// trendsBubble runs a test in a bubble with one store whose read takes a second, and a get
-// that checks the answer.
-func trendsBubble(t *testing.T, run func(t *testing.T, scans *slowTrends, get func(context.Context) error)) {
+// trendsBench returns a trends collection whose scan takes a second, and a get that reads it
+// through one store and checks the answer. Call it inside a synctest bubble.
+func trendsBench(t *testing.T) (*slowTrends, func(context.Context) error) {
 	t.Helper()
-	synctest.Test(t, func(t *testing.T) {
-		scans := &slowTrends{delay: time.Second}
-		store := NewTrends(scans, scans, clock.System{})
-		call := apitest.CallForTest(t, "")
-		run(t, scans, func(ctx context.Context) error {
-			got, err := store.Trends(ctx, call)
-			if err == nil && (len(got) != 1 || got[0].Category.ID != "a" || len(got[0].Topics) != 2 || got[0].Topics[0].Topic != "Sam Altman") {
-				t.Errorf("trends = %+v", got)
-			}
-			return err
-		})
-	})
+	scans := &slowTrends{delay: time.Second}
+	store := NewTrends(scans, scans, clock.System{})
+	call := apitest.CallForTest(t, "")
+	return scans, func(ctx context.Context) error {
+		got, err := store.Trends(ctx, call)
+		if err == nil && (len(got) != 1 || got[0].Category.ID != "a" || len(got[0].Topics) != 2 || got[0].Topics[0].Topic != "Sam Altman") {
+			t.Errorf("trends = %+v", got)
+		}
+		return err
+	}
 }
 
 func TestTrendsReturnsKnownCategoriesWithShapedTopics(t *testing.T) {
 	t.Parallel()
-	trendsBubble(t, func(t *testing.T, _ *slowTrends, get func(context.Context) error) {
+	synctest.Test(t, func(t *testing.T) {
+		_, get := trendsBench(t)
 		if err := get(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +81,8 @@ func TestTrendsReturnsKnownCategoriesWithShapedTopics(t *testing.T) {
 
 func TestTrendsServesOneCopyForSixtySeconds(t *testing.T) {
 	t.Parallel()
-	trendsBubble(t, func(t *testing.T, scans *slowTrends, get func(context.Context) error) {
+	synctest.Test(t, func(t *testing.T) {
+		scans, get := trendsBench(t)
 		for _, step := range []struct {
 			wait time.Duration
 			want int64
@@ -100,7 +100,8 @@ func TestTrendsServesOneCopyForSixtySeconds(t *testing.T) {
 
 func TestConcurrentTrendsCallersShareOneRead(t *testing.T) {
 	t.Parallel()
-	trendsBubble(t, func(t *testing.T, scans *slowTrends, get func(context.Context) error) {
+	synctest.Test(t, func(t *testing.T) {
+		scans, get := trendsBench(t)
 		var callers sync.WaitGroup
 		for range 20 {
 			callers.Go(func() {
@@ -124,7 +125,8 @@ func TestAFailedTrendsReadIsSharedAndNotKept(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			trendsBubble(t, func(t *testing.T, scans *slowTrends, get func(context.Context) error) {
+			synctest.Test(t, func(t *testing.T) {
+				scans, get := trendsBench(t)
 				fail(scans).Store(true)
 				var callers sync.WaitGroup
 				for range 5 {
@@ -149,7 +151,8 @@ func TestAFailedTrendsReadIsSharedAndNotKept(t *testing.T) {
 
 func TestTheSharedTrendsReadOutlivesTheRequestThatStartedIt(t *testing.T) {
 	t.Parallel()
-	trendsBubble(t, func(t *testing.T, scans *slowTrends, get func(context.Context) error) {
+	synctest.Test(t, func(t *testing.T) {
+		scans, get := trendsBench(t)
 		leader, disconnect := context.WithCancel(t.Context())
 		var callers sync.WaitGroup
 		callers.Go(func() {
@@ -174,7 +177,8 @@ func TestTheSharedTrendsReadOutlivesTheRequestThatStartedIt(t *testing.T) {
 
 func TestTheSharedTrendsReadHasItsOwnDeadline(t *testing.T) {
 	t.Parallel()
-	trendsBubble(t, func(t *testing.T, scans *slowTrends, get func(context.Context) error) {
+	synctest.Test(t, func(t *testing.T) {
+		scans, get := trendsBench(t)
 		scans.delay = time.Hour
 		started := clock.System{}.Now()
 		if err := get(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
