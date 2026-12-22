@@ -84,7 +84,11 @@ from database.ports.folders import FolderCreate
 from database.ports.people import PersonDraft
 from database.memories import MemoryListIndexState
 from database.funded_usage_session import LegacyUsageSession
-from database.memory_outbox_worker import CanonicalMemoryOutboxSideEffects, CanonicalMemoryOutboxWorkerConfig
+from database.memory_outbox_worker import (
+    CanonicalMemoryOutboxSideEffects,
+    CanonicalMemoryOutboxWorkerConfig,
+    ExactCandidate,
+)
 from utils.other.list_budget import ListReadBudget
 from database.memory_vector_repair_outbox_worker import VectorRepairOutboxWorkerTickConfig
 
@@ -3034,7 +3038,10 @@ _add(
                 vector_delete=lambda *a, **k: True,
             ),
         },
-        domains={'now': [None, T0]},
+        domains={
+            'now': [None, T0],
+            'candidate': [None, ExactCandidate(event_id='evt-1', expired=False, clock=lambda: T0, guard=noop)],
+        },
     )
 )
 _add(
