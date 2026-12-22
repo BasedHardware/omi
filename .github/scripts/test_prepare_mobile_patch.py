@@ -102,6 +102,30 @@ class CandidateTest(unittest.TestCase):
             [b"app/changelog/unreleased/example.json", b"app/lib/extra.dart", b"app/test/unit/change_test.dart"],
         )
 
+    def test_omits_only_the_wal_custody_document(self):
+        doc = "app/lib/services/wals/CUSTODY.md"
+        base = self.commit(doc, "store documentation")
+        doc_only = self.commit(doc, "docs alone")
+        with self.assertRaisesRegex(ValueError, "No Dart runtime change"):
+            prepare(base, [doc_only])
+        Path(doc).write_text("updated documentation")
+        git("add", doc)
+        fix = self.commit("app/lib/services/wals/CUSTODY.dart")
+        tree = prepare(base, [fix])["tree"]
+        self.assertEqual(git("show", f"{tree}:{doc}"), b"store documentation\n")
+        self.assertEqual(git("show", f"{tree}:app/lib/services/wals/CUSTODY.dart"), b"added\n")
+
+    def test_rejects_lookalikes_even_with_a_dart_fix(self):
+        for name in ("CUSTODY.swift", "CUSTODY.md.kt", "CUSTODY.png", "OTHER.md"):
+            with self.subTest(name=name):
+                path = Path("app/lib/services/wals") / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("unsupported")
+                git("add", str(path))
+                mixed = self.commit("app/lib/start.dart", name)
+                with self.assertRaisesRegex(ValueError, "unsupported path"):
+                    prepare(self.base, [mixed])
+
     def test_rejects_invalid_sources_and_mixed_changes(self):
         Path("app/lib/start.dart").write_text("mixed")
         git("add", "app/lib/start.dart")
