@@ -17,6 +17,12 @@ sys.path.insert(0, str(HERE))
 import canary  # noqa: E402
 import wave_plan  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def nothing_graduated(monkeypatch):
+    """Plans below walk the canary's stage mechanics; the graduated tests restore the marker."""
+    monkeypatch.setitem(canary.CONTRACT, "graduated", False)
+
 DIGEST = "sha256:" + "a" * 64
 REVISION = "a" * 40
 ENABLED = [
@@ -415,16 +421,24 @@ def test_cli_plan_and_gate(tmp_path):
     (tmp_path / "map.json").write_text(json.dumps(snapshot()))
     (tmp_path / "obs.json").write_text(json.dumps(observation()))
     run = lambda *a: json.loads(subprocess.check_output([sys.executable, HERE / "canary.py", *a]))
-    assert canary.current_weight(apply(snapshot(), run("plan", tmp_path / "map.json", "--from-weight", "0", "--to-weight", "1"))) == 1
+    refused = subprocess.run([sys.executable, HERE / "canary.py", "plan", tmp_path / "map.json", "--from-weight", "0", "--to-weight", "1"],
+                             capture_output=True, text=True)
+    assert refused.returncode == 2 and "cannot go below 100%" in refused.stderr
     assert run("gate", tmp_path / "obs.json", "--revision", REVISION, "--weight", "1")["decision"] == "ADVANCE"
     assert subprocess.run([sys.executable, HERE / "canary.py", "plan", tmp_path / "map.json", "--from-weight", "0", "--to-weight", "10"],
                           capture_output=True).returncode == 2
 
 
-def test_contract_names_the_python_handler_it_replaces():
+@pytest.mark.parametrize(("frm", "to"), [(100, 0), (0, 0), (0, 1), (10, 50)])
+def test_the_real_contract_never_plans_update_policy_below_100(monkeypatch, frm, to):
+    monkeypatch.setitem(canary.CONTRACT, "graduated", True)
+    with pytest.raises(ValueError, match="cannot go below 100%"):
+        canary.plan(snapshot(), frm, to)
+
+
+def test_contract_graduated_with_its_python_handler_deleted():
     contract = json.loads((HERE / "canary.json").read_text())
     assert contract["method"] == "GET" and contract["inverseWeight"] == 0 and contract["stages"][0] == 0
+    assert contract["graduated"]
     router = (HERE.parents[2] / "backend/routers/updates.py").read_text()
-    assert '@router.get("/v2/desktop/update-policy", response_model=DesktopUpdatePolicyResponse)' in router
-    assert "def get_desktop_update_policy_endpoint(" in router
-    assert "get_desktop_update_policy_endpoint" in (HERE / "README.md").read_text()
+    assert '"/v2/desktop/update-policy"' not in router

@@ -167,15 +167,24 @@ relative checks cannot run and the gate HOLDs; absolute limits still roll back.
 at once. The planner verifies that destination at every stage.
 `canary.enabled=false` afterwards removes the NEG endpoints.
 
-### Python handler deletion readiness
+### Graduated routes
 
-Once 100% has run 2 h clean (`ruling: R-20261215-01`; the gate's own window and request
-minimum are the physics clock, and the inverse stays one map write until the deletion merges),
-delete `get_desktop_update_policy_endpoint` (`@router.get("/v2/desktop/update-policy")`)
-in `backend/routers/updates.py`, with its `DesktopUpdatePolicyResponse` model
-and tests in `backend/tests/unit/test_desktop_updates.py`. Keep
-`database/desktop_update_policy.py` while other callers use it. Until then the
-Python handler is the inverse and must stay deployable.
+A graduated route's Python handler is deleted, so apid is its only backend
+(`ruling: R-20261222-01`). `waves.json` marks each one `"graduated": true`; `canary.json`
+marks update-policy. A route graduates in the PR that deletes its handler, after 100% has run
+2 h clean (`ruling: R-20261215-01`).
+
+- There is no inverse to Python. `wave_plan.py plan` and `canary.py plan` refuse
+  `--to-weight` below 100 for a graduated route and for a wave that holds one. Roll back apid
+  (the previous image), or revert the deletion and deploy `backend` before moving the map.
+- A wave is one URL-map rule, so waves 2B, 2C and 2E also lose the planner inverse for
+  their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
+  on those waves cannot be planned.
+- `wave_plan.py restore` (back to the pre-conversion map) can send graduated routes to a
+  Python that no longer serves them. Do not use it.
+- Their app-client contract lives in `backend/scripts/openapi_go_app_client.json`. A contract
+  change is made there and in Go.
+- Dev runs no apid: these routes answer 404 or 405 there and on a local Python backend.
 
 ## Domain-unit waves
 
@@ -869,7 +878,8 @@ the next stage only when every remaining hold reason is an accepted unobserved r
 result echoes `accepted_unobserved` so the stage receipt records them. There is no threshold and
 no automatic acceptance: the lead decides at stage time from the incumbent counts. No flag
 overrides a 5xx, latency, method, parity or pod breach; each returns `ROLLBACK` to 0, and the
-inverse from any stage is `plan --to-weight 0`.
+inverse from any stage is `plan --to-weight 0`, except for a wave that holds
+[graduated routes](#graduated-routes).
 
 **Pod replacement (SCA-9167).** The gate holds with `pods-replaced:<names>` when any apid pod
 was created after the window started: a pod swapped on the same revision shows in neither

@@ -93,6 +93,9 @@ def plan(snapshot: dict, from_weight: int, to_weight: int) -> dict:
         raise ValueError('a forward change must advance one stage')
     if to_weight < from_weight and to_weight != CONTRACT['inverseWeight']:
         raise ValueError('a backward change must return to weight 0')
+    if CONTRACT.get('graduated') and to_weight < 100:
+        raise ValueError(f'{PATH} is graduated: its Python handler is deleted, so apid is its only backend and the '
+                         'route cannot go below 100% (README, Graduated routes)')
     if current_weight(snapshot) != from_weight:
         raise ValueError('the live route differs from the expected stage')
     matchers = deepcopy(snapshot['pathMatchers'])

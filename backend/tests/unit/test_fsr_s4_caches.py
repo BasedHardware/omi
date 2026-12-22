@@ -17,10 +17,10 @@ from fastapi.testclient import TestClient
 from google.cloud.firestore_v1.transforms import Increment
 
 from database import _client, account_deletion_marker as deletion, monthly_usage_observation
-from database import desktop_update_policy, firestore_snapshot_query, serving_query_reads, user_usage, users
+from database import firestore_snapshot_query, serving_query_reads, user_usage, users
 from models.users import PlanType, Subscription
 from services.monthly_usage_shadow import install_month_shadow
-from routers import users as router, payment, desktop_prompts, updates
+from routers import users as router, payment, desktop_prompts
 from utils.other import endpoints as auth
 from database import fsr_read_cache as cache
 from utils import subscription
@@ -652,30 +652,19 @@ def test_request_writer_invalidates_shared_snapshot_and_return_value(env, monkey
     assert len(env[0].reads) == 2
 
 
-@pytest.mark.parametrize('enabled,expected', [(False, 12), (True, 3)])
-def test_desktop_serving_config_read_counts_and_platform_isolation(env, monkeypatch, enabled, expected):
+@pytest.mark.parametrize('enabled,expected', [(False, 8), (True, 2)])
+def test_desktop_serving_config_read_counts_and_copies(env, monkeypatch, enabled, expected):
     if enabled:
         enable(monkeypatch, 'serving_config_cache')
     store, _ = env
     store.docs['desktop_prompts/a'] = {'active': True, 'question': 'A', 'type': 'banner'}
     store.docs['desktop_prompts/b'] = {'active': True, 'question': 'B', 'type': 'stars'}
-    store.docs['desktop_update_policy/current'] = {
-        'active': True,
-        'maximum_build_number': 100,
-        'severity': 'required',
-        'platforms': ['macos'],
-    }
     for _ in range(4):
         prompts = serving_query_reads.list_active_desktop_prompt_snapshots(firestore_client=store)
         assert len(prompts) == 2
         doc = prompts[0].to_dict()
         doc['question'] = 'mutated'
-        policy = desktop_update_policy.get_desktop_update_policy(50, firestore_client=store)
-        assert policy['active']
-        policy['severity'] = 'none'
     assert len(store.reads) == expected
-    assert not desktop_update_policy.get_desktop_update_policy(200, firestore_client=store)['active']
-    assert not desktop_update_policy.get_desktop_update_policy(50, 'windows', firestore_client=store)['active']
     assert (
         serving_query_reads.list_active_desktop_prompt_snapshots(firestore_client=store)[0].to_dict()['question'] == 'A'
     )
@@ -699,8 +688,6 @@ def test_serving_config_expires_and_does_not_serve_stale_after_error(env, monkey
 @pytest.mark.parametrize(
     'route,enabled,expected',
     [
-        ('trial', False, 2),
-        ('trial', True, 1),
         # +1 per request (this case issues two) for the trial-eligibility read of
         # stripe_customer_id; it joins the entitlement projection when request_read_dedupe
         # is on, so the deduped budget below is unchanged.
@@ -749,7 +736,6 @@ def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enab
         },
     )
     app = FastAPI()
-    app.add_api_route('/v1/users/me/trial', router.get_user_trial_status)
     app.add_api_route('/v1/users/me/subscription', router.get_user_subscription_endpoint)
     with TestClient(app) as client:
         for _ in range(2):
@@ -913,18 +899,6 @@ def test_desktop_prompts_endpoint_config_reads(env, monkeypatch, enabled, expect
     for _ in range(4):
         response = desktop_prompts.get_desktop_prompts(uid='u')
         assert [prompt.id for prompt in response.prompts] == ['a', 'b']
-    assert len(store.reads) == expected
-
-
-@pytest.mark.parametrize('enabled,expected', [(False, 4), (True, 1)])
-def test_desktop_update_policy_endpoint_config_reads(env, monkeypatch, enabled, expected):
-    if enabled:
-        enable(monkeypatch, 'serving_config_cache')
-    store, _ = env
-    monkeypatch.setattr(desktop_update_policy, 'get_firestore_client', lambda: store)
-    store.docs['desktop_update_policy/current'] = {'active': True, 'maximum_build_number': 100, 'severity': 'required'}
-    for _ in range(4):
-        assert updates.get_desktop_update_policy_endpoint(platform='macos', current_build=50)['active']
     assert len(store.reads) == expected
 
 

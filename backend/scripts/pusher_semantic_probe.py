@@ -613,17 +613,13 @@ async def run_alignment_scenario(args: argparse.Namespace) -> tuple[dict[str, An
             raise ProbeError("dev_api_url")
         _verify_producer_environment(args)
         token = _read_token(args.bearer_token_file)
-        status, sync_state = await asyncio.to_thread(_http_json_method, f"{base}/v1/users/private-cloud-sync", token)
-        enabled = bool(sync_state and sync_state.get("private_cloud_sync_enabled"))
-        if status != 200:
-            raise ProbeError("private_cloud_sync_read")
-        if not enabled:
-            status, _ = await asyncio.to_thread(
-                _http_json_method, f"{base}/v1/users/private-cloud-sync?value=true", token, "POST"
-            )
-            if status not in {200, 201}:
-                # Report NOT_RUN, never PASS, when the identity cannot enroll.
-                return _alignment_receipt(status="NOT_RUN", started_at=started_at, failure_stage=None), False
+        # Enroll without reading first: apid serves the read, and dev runs no apid.
+        status, _ = await asyncio.to_thread(
+            _http_json_method, f"{base}/v1/users/private-cloud-sync?value=true", token, "POST"
+        )
+        if status not in {200, 201}:
+            # Report NOT_RUN, never PASS, when the identity cannot enroll.
+            return _alignment_receipt(status="NOT_RUN", started_at=started_at, failure_stage=None), False
         conversation_id = str(uuid.uuid4())
         hold = asyncio.Event()
         listen_task = asyncio.create_task(

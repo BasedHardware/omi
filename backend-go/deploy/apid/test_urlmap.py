@@ -20,6 +20,14 @@ import canary  # noqa: E402
 import urlmap  # noqa: E402
 import wave_plan  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def nothing_graduated(monkeypatch):
+    """Walks below cover the two matcher modes' stage mechanics (test_wave_plan.py and
+    test_canary.py hold the graduated refusals)."""
+    monkeypatch.setattr(wave_plan, "graduated", lambda w: [])
+    monkeypatch.setitem(canary.CONTRACT, "graduated", False)
+
 ROOT = canary.ROOT
 SYNC, LISTEN, INTEGRATION = ROOT + "custom-domains-api-omi-me-backend-sync-49a4-be", ROOT + "backend-listen-be", ROOT + "prod-omi-backend-integration"
 NAMES = list(wave_plan.WAVES)

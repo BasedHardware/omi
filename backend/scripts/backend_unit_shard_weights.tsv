@@ -2716,7 +2716,6 @@ tests/unit/test_sync_playback_service.py	3.0
 tests/unit/test_sync_poll_limit.py	15.0
 tests/unit/test_sync_processing_hold.py	12.0
 tests/unit/test_sync_receipt_clock_anchor.py	3.0
-tests/unit/test_sync_receipts_wait_account_deletion.py	15.0
 tests/unit/test_sync_record_coverage_wait_memo.py	3.0
 tests/unit/test_sync_record_usage.py	2.0
 tests/unit/test_sync_record_wait_metrics.py	4.0
