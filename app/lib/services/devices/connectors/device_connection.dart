@@ -746,7 +746,13 @@ abstract class DeviceConnection {
   Future<bool> supportsCaptureMute() async => true;
 
   /// Whether firmware plays confirmed mute/unmute haptic patterns (`OmiFeatures.muteFeedback`).
-  Future<bool> supportsMuteFeedback() async => false;
+  Future<bool> supportsMuteFeedback() async {
+    try {
+      return (await getFeatures() & OmiFeatures.muteFeedback) != 0;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<void> setLedDimRatio(int ratio) async {
     if (await isConnected()) {

@@ -1516,16 +1516,6 @@ class OmiDeviceConnection extends DeviceConnection {
   }
 
   @override
-  @override
-  Future<bool> supportsMuteFeedback() async {
-    try {
-      return (await getFeatures() & OmiFeatures.muteFeedback) != 0;
-    } catch (e) {
-      Logger.debug('OmiDeviceConnection: Error reading mute feedback capability: $e');
-      return false;
-    }
-  }
-
   Future<bool> supportsCaptureMute() async {
     // A cached false from another connection is stale once this one reports a non-legacy INFO.
     final staleFalse = _supportsCaptureMuteCache == false && _lastRingInfo != null && !_legacyInfoThisConnection;
