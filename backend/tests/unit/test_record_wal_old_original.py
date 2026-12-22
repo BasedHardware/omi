@@ -1,6 +1,7 @@
 """Expired unsigned originals go through the actual sync and playback routes with synthetic data."""
 
 from copy import deepcopy
+from datetime import timedelta
 import hashlib
 from unittest.mock import Mock
 
@@ -27,7 +28,7 @@ from tests.unit.test_record_wal_unsigned import (
     cases,
 )  # noqa: F401
 from tests.unit.test_record_wal_rollover_s1 import claim, evidence
-from utils.batch_pipeline import record_wal_unsigned
+from utils.batch_pipeline import record_wal_original, record_wal_unsigned
 from utils.other.raw_audio import WAL_FORMAT, decode_capture
 
 OLD_KEY = 'RECORD_WAL_RETAIN_UNSIGNED_ORIGINAL_OWNER_KEY'
@@ -202,3 +203,37 @@ def test_unsigned_cannot_replay_even_a_match(phone, world, monkeypatch):
     assert phone.unsigned(s1=True).status_code == 409
     verdict.assert_called_once()
     assert not world.bucket.attempts and phone.rows == before
+
+
+@pytest.mark.parametrize('shift', [-120, 120])
+def test_file_outside_recording_window_is_refused(phone, world, shift):
+    row = phone.rows[ROW_PATH]
+    for key in ('started_at', 'finished_at'):
+        row[key] += timedelta(seconds=shift)
+    before = deepcopy(phone.rows)
+    assert phone.unsigned(s1=True).status_code == 409
+    assert not world.bucket.attempts and phone.rows == before
+
+
+def test_lost_publish_response_then_disable_preserves_accepted_copy(phone, world, monkeypatch):
+    transaction = record_wal_original.Original.transaction
+    published = []
+
+    def lose_response(self, store, receipt=None):
+        row = transaction(self, store, receipt)
+        if isinstance(receipt, dict):
+            published.append(row['job_id'])
+            monkeypatch.delenv(OLD_KEY)
+            raise TimeoutError()
+        return row
+
+    with monkeypatch.context() as patch:
+        patch.setattr(record_wal_original.Original, 'transaction', lose_response)
+        assert phone.unsigned(s1=True).status_code == 503
+    (job,) = published
+    assert len(world.bucket.rows) == 1
+    assert receipts.read_status(world.client, NS, UID, job, poll=True)['reason_code'] == 'original_stored'
+    assert phone.unsigned(s1=True).status_code == 409
+    monkeypatch.setenv(OLD_KEY, QA_KEY)
+    assert phone.unsigned(s1=True).json()['job_id'] == job
+    assert world.bucket.attempts == 1
