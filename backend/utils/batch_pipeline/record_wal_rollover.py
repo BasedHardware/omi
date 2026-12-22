@@ -12,6 +12,7 @@ from config.record_wal_packet_diff import selected_unsigned_owner
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
 from database import record_wal_duplicate as ledger, record_wal_handoff as receipts
+from database.batch_account_authority_schema import account_cloud_sync_setting
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, read_batch_owner_snapshot
 from database.batch_pipeline_record_lease_recovery import recovery_segment
@@ -165,7 +166,7 @@ def _snapshot(view, uid, cid, source, device, content_id, origin, first, files, 
     user = authority['user']
     owner = view.get('owners', privacy_owner_key(uid))
     if (
-        user.get('private_cloud_sync_enabled') is not True
+        account_cloud_sync_setting(user) is not True
         or user.get('uses_custom_stt')
         or user.get('stt_byok_enabled')
         or requires_python_byok(user)

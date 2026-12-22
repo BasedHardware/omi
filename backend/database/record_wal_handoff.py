@@ -19,6 +19,7 @@ from config.record_audio import record_identity
 from config.record_wal_storage import new_record_wal_route
 from database.privacy_check_metrics import STATUS_SKIP
 from database._client import run_transactional, get_data_plane_firestore_client
+from database.batch_account_authority_schema import account_cloud_sync_setting
 from database.batch_engine_pin import read_pin
 from database.batch_pipeline_privacy import (
     assert_batch_write_allowed,
@@ -151,7 +152,7 @@ def check_owner_authority(
         and (row.get('source') != source or row.get('client_device_id') != device)
         or row.get('uses_custom_stt')
         or not row.get('private_cloud_sync_enabled')
-        or not user.get('private_cloud_sync_enabled', True)
+        or not account_cloud_sync_setting(user)
     ):
         raise HandoffConflict('native owner context changed')
     return generation, user.get('data_protection_level', 'enhanced'), row

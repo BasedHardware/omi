@@ -42,6 +42,7 @@ from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from database import batch_pipeline_allowance_hold as allowance_hold
+from database.batch_account_authority_schema import account_cloud_sync_setting
 from database.batch_engine_pin import EnginePin, requires_python_byok
 from database import record_wal_duplicate as wal_duplicate
 from database import record_wal_handoff as wal_receipts
@@ -1234,7 +1235,7 @@ async def accept_upload(
             and source == 'desktop'
             and policy.live_record_enabled
             and not target.get('uses_custom_stt')
-            and user.get('private_cloud_sync_enabled', True)
+            and account_cloud_sync_setting(user)
             # The same conversation-or-user language as the escape above: a blank
             # conversation language must replace, not append beside provisional text.
             and language in PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL['nvidia/parakeet-tdt-0.6b-v3']
@@ -1550,7 +1551,7 @@ async def accept_upload(
             client_device_id=client_device_id,
             client_platform=client_platform,
             is_locked=should_lock,
-            private_cloud_sync_enabled=bool(user.get('private_cloud_sync_enabled', True)),
+            private_cloud_sync_enabled=bool(account_cloud_sync_setting(user)),
             data_protection_level=context.level,
             target_conversation_id=conversation_id,
             privacy_generation=context.generation,

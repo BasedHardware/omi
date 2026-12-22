@@ -1,5 +1,7 @@
 """Account authority paths and field roots shared by writers and Commit observers."""
 
+from collections.abc import Mapping
+
 USER_COLLECTION = 'users'
 ACCOUNT_DELETION_COLLECTION = 'account_deletions'
 PRIVACY_COLLECTION = 'batch_pipeline_privacy'
@@ -33,8 +35,13 @@ def data_protection_denies(data: dict) -> bool:
     )
 
 
+def account_cloud_sync_setting(data: Mapping[str, object]) -> object:
+    """Default only an absent account field. Recording and job flags must be explicit."""
+    return data.get('private_cloud_sync_enabled', True)
+
+
 def account_recording_policy_denies(data: dict) -> bool:
-    return not data.get('private_cloud_sync_enabled', True)
+    return not account_cloud_sync_setting(data)
 
 
 def recording_policy_denies(conversation: dict, user_sync_enabled: bool = True) -> bool:

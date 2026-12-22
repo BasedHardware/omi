@@ -457,3 +457,22 @@ def test_disjoint_and_covered_slices_only(selected, monkeypatch):
     monkeypatch.setattr(packets, '_derive_slices', contradictory)
     conflict(old.unsigned(s1=True))
     old.skip.assert_not_called()
+
+
+@pytest.mark.parametrize('receipt', [False, True])
+@pytest.mark.parametrize('setting', ['absent', False, None, 1, 'true'])
+def test_unsigned_account_default_never_substitutes_for_record_authority(selected, receipt, setting):
+    row = selected.rows[('users', UID)]
+    if setting == 'absent':
+        row.pop('private_cloud_sync_enabled')
+    else:
+        row['private_cloud_sync_enabled'] = setting
+    before = deepcopy(selected.rows)
+    reply = selected.unsigned(s1=True, receipt=receipt)
+    assert selected.rows == before
+    if setting == 'absent':
+        assert reply.status_code == 202
+        assert reply.json()['status'] == 'completed' and reply.json()['job_id'] == JOB
+    else:
+        assert reply.status_code == 409
+        selected.load.assert_not_called()

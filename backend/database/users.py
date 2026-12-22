@@ -37,6 +37,7 @@ from database.account_deletion_marker import (
 import database.account_deletion_grace as account_deletion_grace_db
 from database import guarded_scan, stripe_checkout
 from utils.observability.fallback import record_fallback
+from database.batch_account_authority_schema import account_cloud_sync_setting
 from database.batch_account_authority import (
     account_authority_writer_enabled,
     merge_account_authority,
@@ -335,7 +336,7 @@ def get_user_private_cloud_sync_enabled(uid: str) -> bool:
     """Check if user has private cloud sync enabled."""
     user_ref = db.collection('users').document(uid)
     user_data = user_ref.get().to_dict() or {}
-    return user_data.get('private_cloud_sync_enabled', True)
+    return account_cloud_sync_setting(user_data) is True
 
 
 def set_user_private_cloud_sync_enabled(uid: str, value: bool, *, operation_id: str | None = None):
