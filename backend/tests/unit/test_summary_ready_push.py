@@ -1047,3 +1047,20 @@ def test_a_dry_run_counts_a_summary_of_this_quarter_hour_on_the_next_tick(
         assert world.run(at)[push.WOULD_SEND_REPEAT] == 1
         assert world.run(at + timedelta(minutes=15))[push.WOULD_SEND] == 1
     assert caplog.text.count('dry_run would_send') == 1
+
+
+def test_only_a_first_send_counts_toward_its_keep_source_cohort(world: World, monkeypatch: pytest.MonkeyPatch):
+    from utils.sync.custody_keep_metrics import OMI_SYNC_CUSTODY_COHORT_SIGNALS_TOTAL
+
+    def sent(cohort: str) -> float:
+        return OMI_SYNC_CUSTODY_COHORT_SIGNALS_TOTAL.labels(
+            cohort=cohort, signal='summary_ready_push_sent'
+        )._value.get()
+
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', 'pct:100')
+    before = sent('percent'), sent('other')
+    assert world.run()[push.SENT] == 1
+    assert (sent('percent'), sent('other')) == (before[0] + 1, before[1])
+    # The repeat is claimed away before any send, so it is never counted.
+    assert world.run(NOW + timedelta(minutes=15))['already_sent'] == 1
+    assert (sent('percent'), sent('other')) == (before[0] + 1, before[1])
