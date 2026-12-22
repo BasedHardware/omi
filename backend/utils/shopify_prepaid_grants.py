@@ -7,6 +7,7 @@ canonical form and logs never carry them.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -21,11 +22,15 @@ from database import action_items as action_items_db
 from database import conversations as conversations_db
 from database import memories as memories_db
 from database import shopify_prepaid_grants as grants_db
+from database import users as users_db
 from database.auth import get_user_from_uid
+from database.firestore_read_scope import request_read_budget
 from database.redis_db import set_credits_invalidation_signal
 from models.users import PlanType
 from utils import prepaid_trial, subscription_mutation
+from utils.billing_reads import read_billing_db, read_billing_stripe
 from utils.email.lifecycle import LIFECYCLE_FROM_ADDRESS, RESEND_API_URL
+from utils.executors import db_executor, run_blocking, start_background_task, stripe_executor
 from utils.log_sanitizer import sanitize
 from utils.subscription import get_plan_display_name
 
@@ -341,27 +346,36 @@ def _claimable_in_mode(grant: dict, mode_value: str) -> bool:
     return grant.get('sku') in grant_config.eligible_skus(mode_value) and not grant.get('shadow')
 
 
-def _protect_grant(uid: str, grant_id: str) -> None:
+def _active_trial(uid: str, grant_id: str) -> Optional[dict]:
     # Only replay the trial captured in the winning transaction, never discover a new target on retry.
+    grant = grants_db.get_grant(grant_id) or {}
+    if (
+        grant.get('claimed_by_uid') == uid
+        and grant.get('status') == grant_config.STATUS_CLAIMED
+        and grant.get('overlapping_trial')
+        and grant['ends_at'] > datetime.now(timezone.utc)
+    ):
+        return grant['overlapping_trial']
+    return None
+
+
+def _protect_grant(uid: str, grant_id: str) -> None:
     try:
-        grant = grants_db.get_grant(grant_id) or {}
-        if (
-            grant.get('claimed_by_uid') == uid
-            and grant.get('status') == grant_config.STATUS_CLAIMED
-            and grant.get('overlapping_trial')
-            and grant['ends_at'] > datetime.now(timezone.utc)
-        ):
-            prepaid_trial.stop_renewal(uid, grant['overlapping_trial'], grant_id)
+        trial = _active_trial(uid, grant_id)
+        if trial:
+            prepaid_trial.stop_renewal(uid, trial, grant_id)
     except Exception as error:
         logger.error('prepaid_trial_recovery uid=%s receipt=%s error=%s', uid, grant_id, type(error).__name__)
 
 
 def _claim(uid: str, grant_id: str, grant: dict, method: str) -> tuple[str, Optional[int]]:
     try:
-        with prepaid_trial.claim_lock(uid):
+        with subscription_mutation.claim_lock(uid):
             trial = prepaid_trial.find(uid) if grant.get('status') == grant_config.STATUS_UNCLAIMED else None
             result = grants_db.claim_grant(grant_id, uid, method=method, trial=trial)
-            if result[0] in (grants_db.CLAIMED, grants_db.ALREADY_MINE) and prepaid_trial.enabled(uid):
+            if result[0] in (grants_db.CLAIMED, grants_db.ALREADY_MINE) and subscription_mutation.trial_overlap_enabled(
+                uid
+            ):
                 _protect_grant(uid, grant_id)
             return result
     except prepaid_trial.PlanConflict:
@@ -407,41 +421,99 @@ def _created_key(row: tuple[str, dict]) -> float:
     return created.timestamp() if isinstance(created, datetime) else float('inf')
 
 
-def auto_claim_for_user(uid: str) -> bool:
-    """Claim the oldest unclaimed grant whose order email is this user's verified email.
-
-    The claim transaction checks live access, including any verified trial exception.
-    Returns True only when a grant was claimed. Shadow mode logs matches and claims nothing.
-    """
-    mode_value = grant_config.mode()
+def _auto_rows(uid: str, mode_value: str) -> list[tuple[str, dict]]:
     if mode_value == 'off' or not grants_db.claim_auto_check_slot(uid):
-        return False
+        return []
     email_hash = grant_config.email_hash(_verified_email(uid))
     if not email_hash:
-        return False
+        return []
     rows = grants_db.grants_for_email_hash(email_hash)
-    if grant_config.is_live(mode_value) and prepaid_trial.enabled(uid):
+    if mode_value == 'shadow':
+        for grant_id, grant in rows:
+            if grant.get('status') == grant_config.STATUS_UNCLAIMED:
+                logger.info(
+                    'shopify grant shadow auto-match uid=%s grant_id=%s order_id=%s',
+                    uid,
+                    grant_id,
+                    grant.get('order_id'),
+                )
+        return []
+    return sorted((row for row in rows if _claimable_in_mode(row[1], mode_value)), key=_created_key)
+
+
+async def _protect_auto(uid: str, grant_id: str) -> None:
+    try:
+        trial = await run_blocking(db_executor, _active_trial, uid, grant_id)
+        if trial:
+            async with subscription_mutation.exclusive_async(trial['id']):
+                await run_blocking(db_executor, prepaid_trial.verify_owner, uid, trial)
+                await run_blocking(stripe_executor, prepaid_trial.stop_locked, uid, trial, grant_id)
+    except Exception as error:
+        logger.error('prepaid_trial_recovery uid=%s receipt=%s error=%s', uid, grant_id, type(error).__name__)
+
+
+def _commit_auto(uid: str, grant_id: str, trial: Optional[dict]) -> str:
+    outcome, _ = grants_db.claim_grant(grant_id, uid, method='auto_email', trial=trial)
+    if outcome == grants_db.CLAIMED:
+        # A committed entitlement owns its unlock, even if the GET has stopped waiting.
+        token = request_read_budget.set(None)
+        try:
+            after_claim(uid)
+        finally:
+            request_read_budget.reset(token)
+        logger.info('shopify grant claimed grant=%s uid=%s method=auto_email', grant_id, uid)
+    return outcome
+
+
+async def _auto_locked(uid: str, rows: list[tuple[str, dict]]) -> bool:
+    async with subscription_mutation.exclusive_async(subscription_mutation.account_key(uid)):
         for grant_id, grant in rows:
             if (
                 grant.get('status') == grant_config.STATUS_CLAIMED
                 and grant.get('claimed_by_uid') == uid
                 and grant.get('overlapping_trial')
                 and grant['overlapping_trial']['trial_end'] > datetime.now(timezone.utc).timestamp()
-                and _claimable_in_mode(grant, mode_value)
             ):
-                _protect_grant(uid, grant_id)
-    rows = [row for row in rows if row[1].get('status') == grant_config.STATUS_UNCLAIMED]
-    if mode_value == 'shadow':
+                await _protect_auto(uid, grant_id)
         for grant_id, grant in rows:
-            logger.info(
-                'shopify grant shadow auto-match uid=%s grant_id=%s order_id=%s', uid, grant_id, grant.get('order_id')
-            )
+            if grant.get('status') != grant_config.STATUS_UNCLAIMED:
+                continue
+            customer = await read_billing_db(users_db.get_stripe_customer_id, uid)
+            try:
+                trial = await read_billing_stripe(prepaid_trial.find_for_customer, uid, customer) if customer else None
+                if trial:
+                    await read_billing_db(prepaid_trial.verify_owner, uid, trial)
+            except prepaid_trial.PlanConflict:
+                return False
+            outcome = await read_billing_db(_commit_auto, uid, grant_id, trial)
+            if outcome == grants_db.CLAIMED and not trial:
+                return True
+            if outcome in (grants_db.CLAIMED, grants_db.ALREADY_MINE):
+                # Finish the committed mutation under the same locks outside the GET read deadline.
+                token = request_read_budget.set(None)
+                try:
+                    await _protect_auto(uid, grant_id)
+                finally:
+                    request_read_budget.reset(token)
+                return outcome == grants_db.CLAIMED
+            if outcome == grants_db.HAS_PLAN:
+                break
+    return False
+
+
+async def auto_claim_for_user(uid: str) -> bool:
+    """Run only Stripe RPCs on the billing pool. Shadow and empty lookups use DB workers only."""
+    rows = await read_billing_db(_auto_rows, uid, grant_config.mode())
+    if not rows:
         return False
-    for grant_id, grant in sorted((row for row in rows if _claimable_in_mode(row[1], mode_value)), key=_created_key):
-        outcome, _ = _claim(uid, grant_id, grant, 'auto_email')
-        if outcome == grants_db.CLAIMED:
-            logger.info('shopify grant claimed grant=%s uid=%s method=auto_email', grant_id, uid)
-            return True
-        if outcome == grants_db.HAS_PLAN:
-            return False
+    if await read_billing_db(subscription_mutation.trial_overlap_enabled, uid):
+        # Cancellation of the HTTP waiter must not release the lock during a transaction or Stripe write.
+        task = start_background_task(_auto_locked(uid, rows), name='shopify-auto-claim')
+        return await asyncio.shield(task)
+    for grant_id, grant in rows:
+        if grant.get('status') != grant_config.STATUS_UNCLAIMED:
+            continue
+        outcome = await read_billing_db(_commit_auto, uid, grant_id, None)
+        if outcome in (grants_db.CLAIMED, grants_db.HAS_PLAN):
+            return outcome == grants_db.CLAIMED
     return False

@@ -16,7 +16,7 @@ from tests.unit.test_shopify_prepaid_grants import UID as BUYER, _one_grant, env
 from models.users import PlanType, Subscription
 from routers import redeem_code, users
 from utils import prepaid_code_redemption as codes
-from utils import prepaid_trial, promotion_redemption
+from utils import prepaid_trial, promotion_redemption, subscription_mutation
 from utils import shopify_prepaid_grants as grants
 
 CODE = 'OMI-TRYBE-ABCD1234'
@@ -26,7 +26,7 @@ END = NOW + 7 * DAY
 @pytest.fixture
 def trial(world, monkeypatch, subscription_locks):
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID', MONTHLY['id'])
-    monkeypatch.setattr(prepaid_trial, 'enabled', lambda uid: True)
+    monkeypatch.setattr(subscription_mutation, 'trial_overlap_enabled', lambda uid: True)
     monkeypatch.setattr(prepaid_trial.auth, 'get_user_from_uid', lambda uid: {'uid': uid, 'email_verified': True})
     monkeypatch.setattr(prepaid_trial, 'stripe', world.stripe)
     monkeypatch.setattr(promotion_redemption, 'stripe', world.stripe)
@@ -196,10 +196,10 @@ def test_prepaid_trial_shopify_failed_claim_does_not_stop(trial, shopify, env):
 
 def test_prepaid_trial_auto_claim_retries_only_original_trial(trial, shopify, caplog):
     trial.stop.side_effect = stripe.APIConnectionError('down')
-    assert grants.auto_claim_for_user(BUYER)
+    assert asyncio.run(grants.auto_claim_for_user(BUYER))
     assert 'prepaid_trial_recovery' in caplog.text
     trial.stripe.existing = [dict(trial.live, id='sub_new')]
-    assert not grants.auto_claim_for_user(BUYER)
+    assert not asyncio.run(grants.auto_claim_for_user(BUYER))
     trial.stop.assert_called_once()
 
 
@@ -215,21 +215,21 @@ def test_prepaid_trial_concurrent_token_and_auto_claim(trial, shopify, monkeypat
         return claim(*args, **kwargs)
 
     monkeypatch.setattr(grants.grants_db, 'claim_grant', race)
-    assert grants.auto_claim_for_user(BUYER)
+    assert asyncio.run(grants.auto_claim_for_user(BUYER))
     trial.stop.assert_called_once()
 
 
 def test_prepaid_trial_rollback_keeps_access_and_disables_retry(trial, monkeypatch):
     trial.stop.side_effect = stripe.APIConnectionError('timeout')
     first = codes.redeem_prepaid_code(UID, CODE)
-    monkeypatch.setattr(prepaid_trial, 'enabled', lambda uid: False)
+    monkeypatch.setattr(subscription_mutation, 'trial_overlap_enabled', lambda uid: False)
     assert codes.redeem_prepaid_code(UID, CODE) == first
     assert len(trial.stripe.created) == 1
     trial.stop.assert_called_once()
 
 
 def test_prepaid_trial_off_refuses_live_plan(trial, monkeypatch):
-    monkeypatch.setattr(prepaid_trial, 'enabled', lambda uid: False)
+    monkeypatch.setattr(subscription_mutation, 'trial_overlap_enabled', lambda uid: False)
     with pytest.raises(codes.PrepaidCodeError) as e:
         codes.redeem_prepaid_code(UID, CODE)
     assert e.value.reason == codes.HAS_PLAN
@@ -255,9 +255,93 @@ def test_prepaid_trial_shopify_retry_after_refund_does_nothing(trial, shopify):
 
 
 def test_prepaid_trial_annual_discount_is_not_a_free_month(trial):
-    trial.stripe.promos[0]['coupon'].update(currency='usd', amount_off=7091, percent_off=None, duration='once')
+    trial.stripe.promos[0]['coupon'] = dict(
+        trial.stripe.promos[0]['coupon'], currency='usd', amount_off=7091, percent_off=None, duration='once'
+    )
     with pytest.raises(codes.PrepaidCodeError) as error:
         codes.redeem_prepaid_code(UID, CODE)
     assert error.value.reason == codes.NOT_PREPAID
     assert not trial.ledger.docs and not trial.stripe.created
     trial.stop.assert_not_called()
+
+
+def test_normal_promo_cannot_race_auto_claim_commit(trial, shopify, monkeypatch):
+    monkeypatch.setattr(promotion_redemption.users_db, 'get_user_subscription', lambda uid: trial.row)
+    monkeypatch.setattr(promotion_redemption.prepaid_code_redeem, 'enabled_for', lambda uid: False)
+    apply_discount = Mock()
+    monkeypatch.setattr(promotion_redemption, '_redeem_on_subscription', apply_discount)
+    commit = grants.grants_db.claim_grant
+
+    def race(*args, **kwargs):
+        result = commit(*args, **kwargs)
+        with pytest.raises(promotion_redemption.RedemptionError) as error:
+            promotion_redemption.redeem_promotion_code(BUYER, 'NORMAL')
+        assert error.value.status_code == 503
+        return result
+
+    monkeypatch.setattr(grants.grants_db, 'claim_grant', race)
+    assert asyncio.run(grants.auto_claim_for_user(BUYER))
+    apply_discount.assert_not_called()
+    trial.stop.assert_called_once()
+
+
+def test_promo_fallback_holds_account_lock_until_discount_lands(trial, shopify, monkeypatch):
+    token, _ = shopify
+    monkeypatch.setattr(promotion_redemption.users_db, 'get_user_subscription', lambda uid: trial.row)
+    monkeypatch.setattr(promotion_redemption.prepaid_code_redeem, 'enabled_for', lambda uid: True)
+    trial.stripe.promos[0]['coupon'] = dict(
+        trial.stripe.promos[0]['coupon'], currency='usd', amount_off=7091, percent_off=None, duration='once'
+    )
+
+    def discount(uid, code, sid):
+        with pytest.raises(grants.ClaimError) as error:
+            grants.claim_with_token(uid, token)
+        assert error.value.status_code == 503
+        trial.live['discount'] = {'id': 'normal'}
+        return {'status': 'applied'}
+
+    monkeypatch.setattr(promotion_redemption, '_redeem_on_subscription', discount)
+    assert promotion_redemption.redeem_promotion_code(BUYER, CODE)['status'] == 'applied'
+    assert not asyncio.run(grants.auto_claim_for_user(BUYER))
+    trial.stop.assert_not_called()
+
+
+def test_cancelled_get_finishes_unlock_and_stop_on_separate_workers(trial, shopify, monkeypatch, env):
+    from threading import current_thread
+
+    workers = []
+    commit = grants.grants_db.claim_grant
+    stop = trial.stop.side_effect
+    started = grants.start_background_task
+    tasks = []
+
+    def track(*args, **kwargs):
+        task = started(*args, **kwargs)
+        tasks.append(task)
+        return task
+
+    def stop_on_worker(*args, **kwargs):
+        workers.append(current_thread().name)
+        return stop(*args, **kwargs)
+
+    async def run():
+        loop = asyncio.get_running_loop()
+
+        def cancel_on_commit(*args, **kwargs):
+            result = commit(*args, **kwargs)
+            workers.append(current_thread().name)
+            loop.call_soon_threadsafe(waiter.cancel)
+            return result
+
+        monkeypatch.setattr(grants.grants_db, 'claim_grant', cancel_on_commit)
+        waiter = asyncio.create_task(users._auto_claim_shopify_grant(BUYER, SimpleNamespace(subscription=trial.row)))
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(waiter, timeout=5)
+        assert await asyncio.wait_for(tasks[0], timeout=5)
+
+    trial.stop.side_effect = stop_on_worker
+    monkeypatch.setattr(grants, 'start_background_task', track)
+    asyncio.run(run())
+    assert env.credits == [BUYER] and len(env.unlocks) == 3
+    assert workers[0].startswith('db') and workers[1].startswith('stripe')
+    trial.stop.assert_called_once()

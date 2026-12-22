@@ -1346,7 +1346,9 @@ def upgrade_subscription_endpoint(
         raise HTTPException(status_code=400, detail="Can only upgrade paid plan subscriptions.")
 
     try:
-        with subscription_mutation.exclusive(current_subscription.stripe_subscription_id):
+        with subscription_mutation.claim_lock(uid), subscription_mutation.exclusive(
+            current_subscription.stripe_subscription_id
+        ):
             return _change_plan(request, uid, http_request, current_subscription, currency_binding)
     except subscription_mutation.Unavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error

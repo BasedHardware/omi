@@ -18,7 +18,7 @@ import stripe
 from config import prepaid_code_redeem
 from database import promotion_redemptions as redemptions_db
 from database import users as users_db
-from utils import local_currency, monthly_coupon, prepaid_code_redemption, prepaid_trial, subscription_mutation
+from utils import local_currency, monthly_coupon, prepaid_code_redemption, subscription_mutation
 from utils import stripe as stripe_utils
 from utils import subscription_schedule_discounts as schedule_discounts
 from utils.log_sanitizer import sanitize
@@ -263,13 +263,13 @@ def _deactivate_promotion_code(promotion_code_id: str, *, uid: str, subscription
 
 def _prepaid_on_trial(uid: str, code: str, subscription_id: str) -> Optional[dict]:
     """The existing-plan form also accepts bundle codes. Never leave one on a renewing trial."""
-    if not prepaid_trial.enabled(uid) or not prepaid_code_redeem.enabled_for(uid):
+    if not subscription_mutation.trial_overlap_enabled(uid) or not prepaid_code_redeem.enabled_for(uid):
         return None
     sub = stripe.Subscription.retrieve(subscription_id)
     if sub.get('status') != 'trialing' and not prepaid_code_redeem.is_prepaid_subscription(sub):
         return None
     try:
-        prepaid_code_redemption.redeem_prepaid_code(uid, code, trial_subscription_id=subscription_id)
+        prepaid_code_redemption.redeem_locked(uid, code, subscription_id)
     except prepaid_code_redemption.PrepaidCodeError as error:
         if error.reason == prepaid_code_redemption.NOT_PREPAID:
             return None
@@ -289,12 +289,13 @@ def redeem_promotion_code(uid: str, code: str) -> dict:
     if not subscription_id:
         raise RedemptionError(400, 'Start your plan first, then redeem your code.')
 
-    prepaid = _prepaid_on_trial(uid, code, subscription_id)
-    if prepaid:
-        return prepaid
     try:
-        with subscription_mutation.exclusive(subscription_id):
-            return _redeem_on_subscription(uid, code, subscription_id)
+        with subscription_mutation.claim_lock(uid):
+            prepaid = _prepaid_on_trial(uid, code, subscription_id)
+            if prepaid:
+                return prepaid
+            with subscription_mutation.exclusive(subscription_id):
+                return _redeem_on_subscription(uid, code, subscription_id)
     except subscription_mutation.Unavailable as error:
         raise RedemptionError(503, str(error)) from error
 

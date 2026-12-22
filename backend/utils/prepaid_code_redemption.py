@@ -149,7 +149,7 @@ def _play_live(uid: str):
     of the user document and, for a reader with Play history, Google itself. Unreadable Google: try again."""
     # One read for the stored plan and the Play history fields: a buyer with no Play history reads nothing more.
     fields = play_subscriptions_db.HISTORY_FIELDS
-    if prepaid_trial.enabled(uid):
+    if subscription_mutation.trial_overlap_enabled(uid):
         fields = (*fields, PROMO_FIELD)
     current, play_fields = users_db.get_existing_user_subscription_and_fields(uid, fields)
     if promo_subscription_payload(play_fields.pop(PROMO_FIELD, None)):
@@ -171,7 +171,7 @@ def _has_live_plan(
     play_live, current = _play_live(uid)
     if play_live:
         return True
-    if trial and not prepaid_trial.enabled(uid):
+    if trial and not subscription_mutation.trial_overlap_enabled(uid):
         return True
     other_open, own_ids = _open_stripe_subscriptions(uid, own_promotion_code_id, trial)
     if trial and current:
@@ -318,7 +318,7 @@ def _resume(uid: str, promo: dict, claim: dict) -> dict:
         except stripe.StripeError as error:
             raise PrepaidCodeError(503, TRY_AGAIN) from error
         _record_subscription(uid, promo['id'], subscription, trial, ends_at)
-    elif trial and prepaid_trial.enabled(uid) and ends_at > time.time():
+    elif trial and subscription_mutation.trial_overlap_enabled(uid) and ends_at > time.time():
         _protect_code(uid, promo['id'], subscription_id, trial, ends_at)
     return _result(ends_at, months)
 
@@ -332,10 +332,18 @@ def _release_before_create(promotion_code_id: str, uid: str) -> None:
         logger.error(f"Prepaid code claim release failed for {uid}: {type(error).__name__}")
 
 
-def redeem_prepaid_code(uid: str, raw_code: str, *, trial_subscription_id: Optional[str] = None) -> dict:
+def redeem_prepaid_code(uid: str, raw_code: str) -> dict:
     try:
-        with prepaid_trial.claim_lock(uid):
-            return _redeem(uid, raw_code, trial_subscription_id)
+        with subscription_mutation.claim_lock(uid):
+            return redeem_locked(uid, raw_code, None)
+    except subscription_mutation.Unavailable as error:
+        raise PrepaidCodeError(503, TRY_AGAIN) from error
+
+
+def redeem_locked(uid: str, raw_code: str, trial_subscription_id: Optional[str]) -> dict:
+    """Caller holds the account lock through prepaid classification and any promotion fallback."""
+    try:
+        return _redeem(uid, raw_code, trial_subscription_id)
     except prepaid_trial.PlanConflict as error:
         raise PrepaidCodeError(409, HAS_PLAN) from error
     except subscription_mutation.Unavailable as error:
