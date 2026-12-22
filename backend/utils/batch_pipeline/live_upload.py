@@ -36,7 +36,7 @@ from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
-from config.record_wal_packet_diff import packet_diff_mode
+from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner, selected_unsigned_owner
 from config.batch_pipeline_coverage_wait import (
     coverage_recovery_canary,
     coverage_recovery_park_at,
@@ -763,6 +763,8 @@ async def _registered_record_response(
     replay_pin=None,
     rollover_target=None,
     rollover_skip=None,
+    rollover_s1=False,
+    rollover_unsigned=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -1034,25 +1036,40 @@ async def _registered_record_response(
                 outcome = 'skip_no_jobs'
             elif coalesced:
                 outcome = 'skip_coalesced'
-            elif claims:
+            elif positioned or bool(claims) != rollover_s1:
                 outcome = 'skip_capture_evidence'
             elif coverage_recovery_handle is not None or recovery_file_ids:
                 outcome = 'skip_recovery'
             elif not client_device_id or source not in ('omi', 'phone'):
                 outcome = 'skip_source_or_device'
-            elif packet_diff_mode(uid) != 'enforce':
+            elif rollover_unsigned is not None and not (rollover_s1 and selected_unsigned_owner(uid)):
+                outcome = 'skip_not_selected'
+            elif (
+                rollover_unsigned is None
+                and packet_diff_mode(uid) != 'enforce'
+                and not (rollover_s1 and selected_s1_owner(uid))
+            ):
                 outcome = 'skip_not_selected'
             else:
                 status, outcome = await record_wal_rollover.completed(
-                    *proof_args, binding['conversation_id'], paths, lambda: artifacts_for(store)
+                    *proof_args,
+                    binding['conversation_id'],
+                    paths,
+                    lambda: artifacts_for(store),
+                    claims=claims or None,
+                    unsigned=rollover_unsigned,
                 )
                 if status:
                     response = start_response(status)
                     receipt_replayed()
-                    upload_response_attribution.mark_rollover(response, 'replayed')
+                    upload_response_attribution.mark_rollover(
+                        response, 'replayed', s1=rollover_s1, unsigned=rollover_unsigned is not None
+                    )
                     return response
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
-            upload_response_attribution.mark_rollover(response, outcome)
+            upload_response_attribution.mark_rollover(
+                response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
+            )
             return response
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
         return _custody_conflict(_ConflictBranch.RECOVERY_INVALID)

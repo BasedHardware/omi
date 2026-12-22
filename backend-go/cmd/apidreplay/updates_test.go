@@ -51,6 +51,7 @@ type updatesCase struct {
 		Status     int                `json:"status"`
 		Body       json.RawMessage    `json:"body"`
 		RedisAfter map[string]*string `json:"redis_after"`
+		Effects    []json.RawMessage  `json:"effects"` // the calls Python made to GitHub
 	} `json:"then"`
 }
 
@@ -58,7 +59,21 @@ type updatesCase struct {
 // Python serves what page 1 held and caches it for a minute without recording it as last good;
 // Go must answer the same and leave the same keys.
 func TestUpdatesAFailedRefreshWithNoLastGoodListReplaysPythonsRecordedAnswer(t *testing.T) {
-	data, err := os.ReadFile("../../internal/api/updates/testdata/parity/updates-releases-failed-refresh-no-lkg-serves-what-it-read.json")
+	replayUpdates(t, "updates-releases-failed-refresh-no-lkg-serves-what-it-read")
+}
+
+// SCA-10339: a backport published after a higher version is not the newest firmware.
+func TestUpdatesAHigherFirmwareVersionBeatsALaterBackportAsPythonRecorded(t *testing.T) {
+	for _, route := range []string{"latest", "stable"} {
+		t.Run(route, func(t *testing.T) {
+			replayUpdates(t, "updates-releases-"+route+"-higher-version-beats-later-backport")
+		})
+	}
+}
+
+func replayUpdates(t *testing.T, id string) {
+	t.Helper()
+	data, err := os.ReadFile("../../internal/api/updates/testdata/parity/" + id + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +154,8 @@ func TestUpdatesAFailedRefreshWithNoLastGoodListReplaysPythonsRecordedAnswer(t *
 	if status != c.Then.Status || !sameUpdatesJSON(t, body, c.Then.Body) {
 		t.Errorf("Go answered %d %s; Python %d %s", status, body, c.Then.Status, c.Then.Body)
 	}
-	if asked != 2 {
-		t.Errorf("GitHub asked %d times, Python asked twice", asked)
+	if asked != len(c.Then.Effects) {
+		t.Errorf("GitHub asked %d times, Python asked %d times", asked, len(c.Then.Effects))
 	}
 	for _, key := range c.Given.RedisObserve {
 		path, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(key, "cache:"))

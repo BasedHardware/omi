@@ -124,6 +124,10 @@ spec:
             {{- if ne . "true" }}{{ fail "intake.routeMetrics must be true or empty" }}{{ end }}
             - {name: GO_BATCH_ROUTE_METRICS_ENABLED, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.gpuSecondTranscriber }}
+            {{- if not (has . (list "on" "off")) }}{{ fail "intake.gpuSecondTranscriber must be on, off or empty" }}{{ end }}
+            - {name: GO_BATCH_GPU_SECOND_TRANSCRIBER, value: {{ . | quote }}}
+            {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}
               valueFrom:

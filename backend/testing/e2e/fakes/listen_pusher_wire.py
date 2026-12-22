@@ -522,7 +522,7 @@ class _TransactionalFirestore:
         self._store = store
         self._lock = threading.RLock()
 
-    def transaction(self) -> _StrictTransaction:
+    def transaction(self, **_options: Any) -> _StrictTransaction:
         return _StrictTransaction(self)
 
     def collection(self, name: str) -> Any:
@@ -625,6 +625,7 @@ def install_fake_firestore_transactions(monkeypatch: Any, store: Any) -> _Transa
     """
 
     from database import (
+        _client,
         conversation_finalization_jobs,
         conversation_quiet_checks,
         quiet_check_retirement,
@@ -643,6 +644,8 @@ def install_fake_firestore_transactions(monkeypatch: Any, store: Any) -> _Transa
     ):
         monkeypatch.setattr(module, 'get_firestore_client', lambda: transactional_store)
         monkeypatch.setattr(module, 'firestore', _FirestoreTransactionFacade(module.firestore))
+    # ``run_in_transaction`` decorates reducers at the shared client boundary.
+    monkeypatch.setattr(_client, 'firestore', _FirestoreTransactionFacade(_client.firestore))
     return transactional_store
 
 

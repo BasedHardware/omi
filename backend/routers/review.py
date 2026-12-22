@@ -11,11 +11,6 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from config.open_loops import open_loops_enabled
 from database import candidates, notifications as notification_db, review_changes, review_store
 from database.canonical_apply_errors import CanonicalApplyStateUnavailable
-from database.legal_holds import (
-    DestructiveGateTakeover,
-    DestructiveOperationInProgress,
-    LegalHoldAuthorityUnavailable,
-)
 from database.open_loops import get_cards as get_open_loop_cards
 from models.entity_pages import EntitiesResponse, EntityCorrection, EntityPage
 from models.memory_apply import WriterAdmissionError
@@ -46,7 +41,6 @@ from utils.other.list_budget import (
     OMI_LIST_TRUNCATED_HEADER,
     OMI_LIST_TRUNCATED_VALUE,
 )
-from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.speaker_tag_prompts.service import TagPromptInvalid
 from utils.task_intelligence.task_links import TaskLinkValidationError
 
@@ -73,11 +67,6 @@ def _call(fn, *args, **kwargs):
         TaskLinkValidationError,
     ) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as exc:
-        # A speaker answer applies a manual assignment through the account fence;
-        # while a destructive operation owns the gate, retry instead of 500.
-        # Released clients treat every 409 from this answer route as stale evidence.
-        raise account_gate_busy_http_exception(status_code=503) from exc
 
 
 @router.get('/v1/review/items', response_model=ReviewItemsResponse, tags=['review'])
