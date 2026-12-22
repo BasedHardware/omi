@@ -98,7 +98,7 @@ func TestGoAdmitsWhatTheEdgeAllowedForEveryOwnerState(t *testing.T) {
 		{"reviewer", funded, 100},
 		{"grace", funded, 100},
 		{"plus-funded", funded, 100},
-		{"support-credit", metered(60), 60},
+		{"support-credit", metered(100), 100},
 		{"free-left", metered(100), 100},
 		{"free-used", nil, 0},
 		{"free-old-edge", nil, 0},
@@ -120,7 +120,7 @@ func TestGoAdmitsWhatTheEdgeAllowedForEveryOwnerState(t *testing.T) {
 	if got := reservedSeconds(t, s, "promo-only", "monthly:"+claimMonth); got != 0 {
 		t.Errorf("funded owner charged %v", got)
 	}
-	for uid, want := range map[string]float64{"support-credit": 60, "plus-under": 100, "free-left": 100, "plus-over": 0} {
+	for uid, want := range map[string]float64{"support-credit": 100, "plus-under": 100, "free-left": 100, "plus-over": 0} {
 		if got := reservedSeconds(t, s, uid, "monthly:"+claimMonth); got != want {
 			t.Errorf("%s reserved %v, want %v", uid, got, want)
 		}
