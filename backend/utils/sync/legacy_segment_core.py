@@ -732,8 +732,6 @@ def _reprocess_conversation_after_update(
             context['defer_reason'] = 'privacy_blocked'
         logger.info('event=sync_reprocess_callback outcome=privacy_blocked reason=%s', error.reason.value)
         return sync_result('deferred')
-    if recording_source.settle_if_recording(uid, conversation_id, conversation_data, context):
-        return sync_result('no_op')
     started = time.monotonic()
     try:
         with permit, go_finalization.notes_for_processing(uid, conversation_id, conversation_data):
@@ -766,6 +764,8 @@ def _reprocess_conversation_after_update(
             raise processing_hold.finalization_owner_deferral()
         return sync_result('deferred', deserialize_conversation(canonical) if canonical else None)
 
+    if recording_source.settled_by_short_path(conversation_data, context):
+        return sync_result('no_op')
     if context is not None and context.get('hold_budget_denied_at_max'):
         if not conversations_db.complete_sync_processing_hold(
             uid, conversation_id, conversation_data.get('sync_content_revision'), None
