@@ -227,6 +227,24 @@ void main() {
     expect(find.textContaining('No conversations on'), findsNothing);
   });
 
+  testWidgets('equal timestamps keep server order on a full day page and across continuation', (tester) async {
+    final start = day.add(const Duration(hours: 9));
+    final tied = List.generate(55, (i) => _conversation('row-$i', 'Row $i', start));
+    final newer = _conversation('newer', 'Later start', start.add(const Duration(minutes: 1)));
+    final fetch = _Fetch()..pages = (offset) => offset == 0 ? tied.take(50).toList() : [...tied.skip(offset), newer];
+    await _pumpPage(tester, day, fetch.call);
+    await tester.pumpAndSettle();
+
+    final provider = Provider.of<ConversationProvider>(tester.element(find.byType(ListView)), listen: false);
+    expect(provider.displayedConversations.map((c) => c.id), tied.take(50).map((c) => c.id));
+
+    final more = find.byKey(const ValueKey('day_load_more'));
+    await tester.scrollUntilVisible(more, 200);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(provider.displayedConversations.map((c) => c.id), [newer.id, ...tied.map((c) => c.id)]);
+  });
+
   testWidgets('a failed second page keeps rows and its retry appends without duplicates', (tester) async {
     final firstPage = List.generate(50, (i) => _conversation('p1-$i', 'Row $i', DateTime(2026, 9, 12, 9)));
     final secondPage = List.generate(50, (i) => _conversation('p2-$i', 'Page Two $i', DateTime(2026, 9, 12, 9)));
