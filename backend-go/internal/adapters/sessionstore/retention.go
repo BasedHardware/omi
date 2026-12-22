@@ -83,26 +83,37 @@ func (s *Store) seedRecording(ctx context.Context, tx pgx.Tx, a queue.Admitting,
 	return SeedOpen, nil
 }
 
-// UnseededRecording names a native recording that has no retention row.
-type UnseededRecording struct{ UID, ID string }
+// UnseededRecording names a native recording that has no retention row and
+// when its last chunk arrived.
+type UnseededRecording struct {
+	UID, ID     string
+	LastChunkAt time.Time
+}
 
 // unseededSQL lists recordings that an older worker admitted without a row
 // and that some gated step still waits on. Every gate (claim, authorize,
 // dispatch, publish, promote, finish, summarize, seal) conjoins
 // deleted_at IS NULL with one of these four obligations. An empty session
 // never binds another chunk. A fully finished recording is not listed.
-const unseededSQL = `SELECT s.uid,s.session_id FROM sessions s
- WHERE s.kind='native_record' AND s.deleted_at IS NULL AND s.empty_at IS NULL AND (s.uid,s.session_id)>($1,$2)
+const unseededSQL = `SELECT s.uid,s.session_id,s.last_chunk_at FROM sessions s
+ WHERE s.kind='native_record' AND s.deleted_at IS NULL AND s.empty_at IS NULL
+  AND ($1::timestamptz IS NULL OR (s.last_chunk_at,s.uid,s.session_id)<($1,$2,$3))
   AND (s.summary_at IS NULL OR s.revision<>s.flushed OR (s.finish IS NOT NULL AND s.finished_at IS NULL)
    OR NOT ` + noActiveChunks + `)
   AND NOT EXISTS (SELECT FROM session_record_retention r WHERE ` + recordingKey + `)
   AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
- ORDER BY s.uid,s.session_id LIMIT $3`
+ ORDER BY s.last_chunk_at DESC,s.uid DESC,s.session_id DESC LIMIT $4`
 
 // UnseededRecordings lists up to limit unfinished native recordings without
-// a retention row, after the given key in key order. It reads no Firestore.
-func (s *Store) UnseededRecordings(ctx context.Context, after UnseededRecording, limit int) ([]UnseededRecording, error) {
-	rows, err := s.pool.Query(ctx, unseededSQL, after.UID, after.ID, limit)
+// a retention row, newest first, continuing past after when it is given. It
+// reads no Firestore.
+func (s *Store) UnseededRecordings(ctx context.Context, after *UnseededRecording, limit int) ([]UnseededRecording, error) {
+	var last *time.Time
+	var uid, id string
+	if after != nil {
+		last, uid, id = &after.LastChunkAt, after.UID, after.ID
+	}
+	rows, err := s.pool.Query(ctx, unseededSQL, last, uid, id, limit)
 	if err != nil {
 		return nil, err
 	}

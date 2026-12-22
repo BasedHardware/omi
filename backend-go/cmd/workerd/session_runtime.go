@@ -289,6 +289,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	var group sync.WaitGroup
 	s.startVendors(ctx, &group)
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
+	group.Go(func() { s.tick(ctx, logger, "retention_seed", 10*time.Second, s.retentionPass) })
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
 	}
@@ -335,11 +336,11 @@ func (s *sessionRuntime) summaryOutbox(enqueue func(queue.NewJob) (queue.Job, er
 
 func (s *sessionRuntime) summarize(ctx context.Context) error {
 	now := time.Now()
-	passErr := s.seedRetention(ctx, now)
 	targets, err := s.store.SummaryTargets(ctx, now, 32)
 	if err != nil {
-		return errors.Join(passErr, err)
+		return err
 	}
+	var passErr error
 	for _, target := range targets {
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {

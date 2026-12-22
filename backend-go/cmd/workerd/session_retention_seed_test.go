@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -220,5 +221,40 @@ func TestRetentionSeedLosesToPurge(t *testing.T) {
 	f.seedPass()
 	if f.seeded("refused") != 1 || f.traceR.Load() != r || f.count("SELECT count(*) FROM session_record_retention") != 0 {
 		t.Fatal("seeded a recording whose purge was ordered first")
+	}
+}
+
+// The newest recording comes first, so one that just finished does not wait
+// behind an old backlog. The cursor continues with the older ones.
+func TestUnseededRecordingsNewestFirst(t *testing.T) {
+	f := admitAsOldWorker(t)
+	ctx := t.Context()
+	if _, err := f.pool.Exec(ctx, `INSERT INTO sessions
+            (uid,session_id,target_conversation_id,kind,capture_start_s,capture_end_s,last_chunk_at)
+            VALUES ($1,'a-newest','c1','native_record',1,2,now()+interval '1 hour'),
+             ($1,'b-tied','c2','native_record',1,2,now()-interval '1 day'),
+             ($1,'c-tied','c3','native_record',1,2,now()-interval '1 day'),
+             ($1,'d-done','c4','native_record',1,2,now()+interval '2 hours')`, f.uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE sessions SET summary_at=now() WHERE session_id='d-done'"); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	var after *sessionstore.UnseededRecording
+	for {
+		page, err := f.store.UnseededRecordings(ctx, after, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		got = append(got, page[0].ID)
+		after = &page[0]
+	}
+	want := []string{"a-newest", f.sidOf(t), "c-tied", "b-tied"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("listed %v, want %v", got, want)
 	}
 }
