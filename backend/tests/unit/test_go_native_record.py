@@ -2512,3 +2512,80 @@ def test_lookup_retention_reads_and_timing(external_record, monkeypatch, reuse, 
     else:
         assert result == 'retained'
         assert FENCE not in store.rows
+
+
+class Decision:
+    """Stands in for the one routing answer: records what each caller asked, returns what it was told."""
+
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def cohort(self, uid, *, go_owns=False):
+        self.asked.append(('cohort', go_owns))
+        return self.answer
+
+    def external(self, uid, *, go_owns=False):
+        self.asked.append(('external', go_owns))
+        return self.answer
+
+
+@pytest.mark.parametrize('answer', [True, False])
+def test_resume_asks_with_go_owns_and_obeys_the_answer(cohort, monkeypatch, answer):
+    posts = []
+    monkeypatch.setattr(
+        go_session, '_call', workerd(posts, status=lambda handle: {'job_id': handle, 'status': 'completed'})
+    )
+    decision = Decision(answer)
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', decision.cohort)
+    store, _ = go_owned_store()
+    store.rows[TARGET]['record_upload_revision'] = 4
+    result = asyncio.run(
+        go_native_record.resume(store, store.rows[JOB], conversation(record_upload_revision=4), now=NOW)
+    )
+    assert decision.asked == [('cohort', True)]
+    assert (result['outcome'] == go_native_record.REROUTE) is answer
+    assert answer or result == {'outcome': 'go_held'}
+
+
+@pytest.mark.parametrize('answer', [True, False])
+def test_route_asks_with_go_owns_for_a_proven_reseal_and_obeys_the_answer(cohort, monkeypatch, answer):
+    posts = []
+    monkeypatch.setattr(
+        go_session, '_call', workerd(posts, status=lambda handle: {'job_id': handle, 'status': 'completed'})
+    )
+    store, _ = go_owned_store()
+    store.rows[TARGET]['record_upload_revision'] = 4
+    current = conversation(record_upload_revision=4)
+    proven = asyncio.run(go_native_record.resume(store, store.rows[JOB], current, now=NOW))
+    decision = Decision(answer)
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', decision.cohort)
+    monkeypatch.setattr(go_native_record, 'external_native_record_enabled', decision.external)
+    outcome = asyncio.run(
+        go_native_record.route(
+            store,
+            store.rows[JOB],
+            current,
+            units(),
+            reader(),
+            verified_terminal_handle=proven['verified_terminal_handle'],
+            verified_terminal_token=proven['verified_terminal_token'],
+            now=NOW,
+        )
+    )
+    assert decision.asked[0] == ('cohort', True)  # a proven reseal is a recording Go already owns
+    assert (outcome is not None and outcome['outcome'] == 'go') is answer
+
+
+def test_a_fresh_route_asks_as_a_new_claim(cohort, monkeypatch):
+    decision = Decision(False)
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', decision.cohort)
+    store, _ = go_owned_store()
+    asyncio.run(go_native_record.route(store, store.rows[JOB], conversation(), units(), reader(), now=NOW))
+    assert decision.asked == [('cohort', False)]
+
+
+def test_a_claim_on_an_existing_go_pin_asks_with_go_owns(external_record, monkeypatch):
+    decision = Decision(True)
+    monkeypatch.setattr(go_native_record, 'external_native_record_enabled', decision.external)
+    external_submit(external_record)
+    assert ('external', True) in decision.asked  # the non-enrolling claim of an owner already on Go
