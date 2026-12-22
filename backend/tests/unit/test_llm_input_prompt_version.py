@@ -129,7 +129,9 @@ PINNED: dict[str, dict[str, str]] = {
     # Removed unused model classes, learnings extractor and prompt. L1 prompt inputs and output schema are unchanged.
     # The background Flex scope extends only the gateway request timeout in extract_memories_from_text.
     # It leaves the prompt and output schema unchanged, so existing l1-1 checkpoints remain reusable.
-    'l1': {'l1-1': '84d962a4d0ab218e59050764774a595d4b4b930125f8a608800e6c2d005c5164'},
+    # SCA-10324 adds internal `Evidence.source_usable` (`exclude=True`) in models/memories.py for AI user-profile
+    # read gating; L1 prompt inputs and output schema are unchanged, so existing l1-1 checkpoints remain reusable.
+    'l1': {'l1-1': '87e45a4fa52ab41fee8f3de5bfdf0da472c2032cd74c529a46744e30a7274bf6'},
 }
 
 
