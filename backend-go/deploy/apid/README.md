@@ -732,6 +732,12 @@ wait pool headroom. The explicit `wait_seconds` guard keeps waits up to 50 secon
 backend-integration while the apid backend timeout is 30 seconds. Returning this wave
 to zero sends all seven routes back independently of the POST wave.
 
+Both MCP waves require explicit `off` for account cutover and directory routing,
+as does held-manifest. The integration revisions leave all three rate overrides
+unset. Keep `mcp:read` at 300/hour and `mcp:sse` at 2000/hour across the split.
+The main backend's 100x boost does not apply to these integration counters.
+Require a binary with this limit change before either MCP wave.
+
 The separate `mcp-read-post` wave matches POST on exactly `/v1/mcp` and
 `/v1/mcp/sse` at weight zero. Clients need no routing headers. The bounded
 JSON body selects the destination before admission. Go serves discovery and
