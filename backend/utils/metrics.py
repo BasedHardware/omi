@@ -896,15 +896,7 @@ OMI_APP_REVIEW_CONFIG_LAST_SWEEP_TIMESTAMP = Gauge(
     'omi_app_review_config_last_sweep_timestamp_seconds',
     'Unix time of the most recent completed app-review lifecycle sweep',
 )
-# No version label: a series born at 1 is invisible to increase(), so only the pre-registered platforms
-# are exported. The log line beside the increment names the version.
-OMI_APP_REVIEW_HIDDEN_SIGNUPS_TOTAL = Counter(
-    'omi_app_review_hidden_signups_total',
-    'New accounts whose app version had its paywall hidden by hidden_versions, counted once each',
-    ['platform'],
-)
 for _app_review_platform in ('ios', 'android'):
-    OMI_APP_REVIEW_HIDDEN_SIGNUPS_TOTAL.labels(platform=_app_review_platform)
     for _app_review_reason in (
         AppReviewConfigReason.CREDENTIALS_UNAVAILABLE,
         AppReviewConfigReason.STORE_API_ERROR,

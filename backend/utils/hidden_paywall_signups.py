@@ -9,15 +9,25 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-import database.users as users_db
+from prometheus_client import Counter
+
 from database.app_review_config import version_is_hidden
-from database.redis_db import claim_hidden_paywall_signup
-from utils.metrics import OMI_APP_REVIEW_HIDDEN_SIGNUPS_TOTAL
+from database.hidden_paywall_signups import claim_hidden_paywall_signup, get_signup_at
 
 logger = logging.getLogger(__name__)
 
 NEW_ACCOUNT_AGE = timedelta(hours=24)
 _PLATFORMS = ('ios', 'android')
+
+# No version label: a series born at 1 is invisible to increase(), so only the pre-registered platforms
+# are exported. The log line beside the increment names the version.
+OMI_APP_REVIEW_HIDDEN_SIGNUPS_TOTAL = Counter(
+    'omi_app_review_hidden_signups_total',
+    'New accounts whose app version had its paywall hidden by hidden_versions, counted once each',
+    ['platform'],
+)
+for _platform in _PLATFORMS:
+    OMI_APP_REVIEW_HIDDEN_SIGNUPS_TOTAL.labels(platform=_platform)
 
 
 def _now_utc() -> datetime:
@@ -30,7 +40,7 @@ def record_hidden_signup(uid: str, platform: Optional[str], app_version: Optiona
     try:
         if normalized not in _PLATFORMS or not version_is_hidden(normalized, app_version):
             return
-        signed_up_at = users_db.get_signup_at(uid)
+        signed_up_at = get_signup_at(uid)
         # Not stamped yet means the first request is still in flight; the app's next read counts it.
         if not isinstance(signed_up_at, datetime) or _now_utc() - signed_up_at > NEW_ACCOUNT_AGE:
             return

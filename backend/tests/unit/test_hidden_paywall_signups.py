@@ -39,7 +39,7 @@ def world(monkeypatch):
         return True
 
     monkeypatch.setattr(signups, '_now_utc', lambda: state.now)
-    monkeypatch.setattr(signups.users_db, 'get_signup_at', signup_at)
+    monkeypatch.setattr(signups, 'get_signup_at', signup_at)
     monkeypatch.setattr(redis_db, 'r', SimpleNamespace(set=redis_set))
     monkeypatch.setattr(app_review_config, 'get_review_config', lambda platform: {'hidden_versions': state.hidden})
     return state
