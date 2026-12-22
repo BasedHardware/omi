@@ -101,6 +101,19 @@ def late(rollover, world, client, monkeypatch):  # noqa: F811
     return rollover
 
 
+@pytest.fixture
+def append(late, monkeypatch):
+    """The ordinary append path, which only a matching binding or recent audio may reach."""
+    archived = []
+
+    async def retained(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(router, 'archive_mobile_batch_raw_files', lambda *a, **kw: archived.append(1) or ['raw'])
+    monkeypatch.setattr(record_lease_append, 'retain_upload', retained)
+    return archived
+
+
 def refused(late, response, before=None):
     """The phone keeps its copy: today's answer, and nothing stored or reserved."""
     assert response.status_code == 409, response.text
@@ -154,21 +167,14 @@ def test_third_generation_and_sibling_files_settle_independently(late):
 
 
 @pytest.mark.parametrize('identity', ['true', 'false'])
-def test_resumed_session_keeps_the_binding_rule(late, monkeypatch, identity):
+def test_resumed_session_keeps_the_binding_rule(late, append, monkeypatch, identity):
     monkeypatch.setenv('RECORD_WAL_ROLLOVER_IDENTITY_ENABLED', identity)
     # The first session of a resumed conversation still matches through its binding, with no origin.
     late.rows[session(ORIGIN)]['conversation_id'] = CID
     late.rows[ROW_PATH]['external_data'] = dict(recording_session_id=LATEST)
-    archived = []
-    monkeypatch.setattr(router, 'archive_mobile_batch_raw_files', lambda *a, **kw: archived.append(1) or ['raw'])
-    monkeypatch.setattr(record_lease_append, 'retain_upload', _noop)
     before = counts()['identity_accepted']
     assert late.send(RECORD).status_code == 202
-    assert archived and counts()['identity_accepted'] == before
-
-
-async def _noop(*args, **kwargs):
-    return None
+    assert append and counts()['identity_accepted'] == before
 
 
 @pytest.mark.parametrize(
@@ -332,16 +338,13 @@ def test_each_switch_restores_the_phone_copy(late, monkeypatch, off):
     assert late.send(RECORD).status_code == (202 if off in ('settle', 'phase2') else 409)
 
 
-def test_recent_upload_is_unchanged(late, monkeypatch):
-    archived = []
-    monkeypatch.setattr(router, 'archive_mobile_batch_raw_files', lambda *a, **kw: archived.append(1) or ['raw'])
-    monkeypatch.setattr(record_lease_append, 'retain_upload', _noop)
+def test_recent_upload_is_unchanged(late, append):
     recent = int(time()) - 600
     late.rows[UNIT]['capture_at'] = float(recent)
     seen = counts()
     response = late.send(at=recent)
     assert response.status_code == 503 and response.json()['code'] == 'record_capture_pending'
-    assert archived and counts() == seen and not late.world.bucket.rows
+    assert append and counts() == seen and not late.world.bucket.rows
 
 
 def test_shadow_proves_preserved_originals_without_custody(late, monkeypatch):
