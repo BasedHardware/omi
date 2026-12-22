@@ -300,13 +300,22 @@ owner turns and cooldowns. The session revision, privacy checks, subject lock
 and handback barrier still govern every attempt.
 
 A conversation's ID is its session ID. If the create fails with no reply, later
-passes look for the conversation, its tombstone and its purge notice in one
-transaction. Finding none, five minutes after the attempt, they clear the
-attempt and the next pass creates it. Firestore ends a transaction after 270
+passes look for the conversation. Finding none, five minutes after the attempt,
+they clear the attempt and the next pass creates it. The create reads the
+session's tombstone and purge notice in its own transaction, so a deletion
+cannot slip in between. A device upload saves the live recording it matched
+before its first write; if that recording is deleted, the upload ends with it.
+A device upload attempted before matches were saved is not retried. Firestore ends a transaction after 270
 seconds, so the first write can no longer land by then. Attempts on a missing
 conversation are spaced by how long it has waited, from 30 seconds to 15
 minutes. This applies to external uploads. A shutdown starts no new attempt and
 lets the current one finish within its four seconds.
+
+Settlement refuses a result publication could not read. A stored one is left out
+of its session, keeps its row in Postgres and counts on
+`omi_session_firestore_operations_total{path="flush",operation="skipped_result"}`,
+so the rest still publishes. A session with no readable result stays
+unpublished. A wrong speech total is corrected from the words.
 
 `omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
 text has waited over an hour: `create` has no conversation yet, `update` has one

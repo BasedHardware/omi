@@ -157,8 +157,9 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 
 func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) (err error) {
 	var raw []byte
-	err = s.pool.QueryRow(ctx, `SELECT metadata FROM session_chunks WHERE uid=$1 AND session_id=$2
-        ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw)
+	err = s.pool.QueryRow(ctx, `SELECT metadata,(SELECT max(metadata->>'device_target') FROM session_chunks WHERE uid=$1 AND session_id=$2)
+		FROM session_chunks WHERE uid=$1 AND session_id=$2
+        ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw, &row.DeviceTarget)
 	if err != nil {
 		return err
 	}
@@ -167,9 +168,10 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 	}
 	// Keep the attempt marker durable even when the Firestore commit reply is lost.
 	if !attempted {
-		tag, markErr := s.pool.Exec(ctx, `UPDATE sessions SET initialize_started_at=clock_timestamp()
-            WHERE uid=$1 AND session_id=$2 AND initialize_started_at IS NULL AND deleted_at IS NULL`, a.Tenant(), row.ID)
-		if markErr != nil || tag.RowsAffected() != 1 {
+		var marked bool
+		var markErr error
+		row.DeviceTarget, marked, markErr = s.markInitialization(ctx, a, row, writer)
+		if markErr != nil || !marked {
 			return markErr
 		}
 	}
@@ -190,14 +192,21 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 		if readErr != nil || !current.DeletedAt.IsZero() || current.Empty || current.ConversationID != "" {
 			return readErr
 		}
-		current.Metadata = row.Metadata
+		current.Metadata, current.DeviceTarget = row.Metadata, row.DeviceTarget
 		row = current
 	}
 	err = initializeTarget(ctx, tx, a, row, attempted, writer)
 	if err == nil {
 		return tx.Commit(ctx)
 	}
-	if attempted && errors.Is(err, session.ErrInitializeAbsent) {
+	return finishRefusal(ctx, tx, row, attempted, err)
+}
+
+// finishRefusal clears an attempt that is known to have written nothing.
+func finishRefusal(ctx context.Context, tx pgx.Tx, row session.Session, attempted bool, err error) error {
+	// An attempt from before matches were saved might have had one that is now
+	// deleted, so it is never made again.
+	if attempted && errors.Is(err, session.ErrInitializeAbsent) && (!row.MatchesDevice() || row.DeviceTarget != nil) {
 		restarted, restartErr := restartInitialization(ctx, tx, row)
 		if restartErr != nil || !restarted {
 			return errors.Join(err, restartErr)
@@ -246,9 +255,8 @@ func clearInitialization(ctx context.Context, tx pgx.Tx, row session.Session) er
 
 // restartInitialization lets the next pass create the conversation after a first
 // write that never landed. Firestore ends a transaction after 270 seconds, so
-// past five minutes the earlier attempt can no longer commit: not as a second
-// conversation, and not over a later deletion. The document ID is the session ID,
-// and its create still refuses an existing document.
+// past five minutes the earlier attempt can no longer commit. The next create uses
+// the same document ID, refuses an existing document and rereads every deletion.
 func restartInitialization(ctx context.Context, tx pgx.Tx, row session.Session) (bool, error) {
 	tag, err := tx.Exec(ctx, `UPDATE sessions SET initialize_started_at=NULL
         WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL AND conversation_id IS NULL
@@ -266,7 +274,12 @@ func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row ses
 		}
 		target, err = recoverer.Recover(ctx, a, row)
 	} else {
-		target, err = writer.Initialize(ctx, a, row)
+		if row.DeviceTarget != nil {
+			err = deviceNotice(ctx, tx, row, session.Conversation{ID: *row.DeviceTarget, Live: true}, nil)
+		}
+		if err == nil {
+			target, err = writer.Initialize(ctx, a, row)
+		}
 	}
 	err = deviceNotice(ctx, tx, row, target, err)
 	if errors.Is(err, session.ErrDeleted) {

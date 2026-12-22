@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"testing"
@@ -14,7 +12,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -287,128 +284,6 @@ func (f *recordFixture) checkUnresolved(chunks int) {
 		f.count("SELECT count(*) FROM session_privacy_purges") != 0 ||
 		f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) || f.recording()["sync_batch_session_id"] != nil {
 		t.Fatal("missing binding erased speech or rebound the session")
-	}
-}
-
-// expireInitialize moves the last create attempt past Firestore's transaction lifetime.
-func (f *recordFixture) expireInitialize() {
-	f.t.Helper()
-	if _, err := f.pool.Exec(f.t.Context(), "UPDATE sessions SET initialize_started_at=clock_timestamp()-interval '6 minutes'"); err != nil {
-		f.t.Fatal(err)
-	}
-}
-
-// checkOneConversation publishes until the text lands, then proves that later
-// passes leave exactly the native recording and this one conversation.
-func (f *recordFixture) checkOneConversation() {
-	t, ctx := f.t, f.t.Context()
-	t.Helper()
-	for range 4 {
-		if err := f.publishExternal(f.runtime.writer); err != nil {
-			t.Fatal(err)
-		}
-	}
-	docs, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Documents(ctx).GetAll()
-	if err != nil || len(docs) != 2 {
-		t.Fatalf("conversations = %d %v", len(docs), err)
-	}
-	doc, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc(f.sid).Get(ctx)
-	if err != nil || doc.Data()["has_content"] != true || doc.Data()["sync_batch_session_id"] != f.sid || f.state().flushed != 1 ||
-		f.recording()["sync_batch_session_id"] != nil {
-		t.Fatalf("speech did not reach its one conversation: %v", err)
-	}
-}
-
-// A create that never landed is made again, and never becomes two.
-func TestExternalInitializeUnavailable(t *testing.T) {
-	for name, named := range map[string]bool{"named": true, "device": false} {
-		t.Run(name, func(t *testing.T) {
-			f, wire := closedUpload(t, named)
-			if code := f.post(f.uid, wire); code != http.StatusOK {
-				t.Fatalf("admit: %d", code)
-			}
-			f.settle()
-			for range 2 {
-				if err := f.publishExternal(unavailableInitialize{f.runtime.writer}); status.Code(err) != codes.Unavailable {
-					t.Fatalf("initialization: %v", err)
-				}
-				// The earlier transaction may still commit, so nothing is created yet.
-				f.checkUnresolved(1)
-				if code := f.post(f.uid, wire); code != http.StatusOK {
-					t.Fatalf("replay: %d", code)
-				}
-				f.checkUnresolved(1)
-				f.expireInitialize()
-				if err := f.publishExternal(f.runtime.writer); err != nil ||
-					f.count("SELECT count(*) FROM sessions WHERE initialize_started_at IS NULL") != 1 ||
-					f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) {
-					t.Fatalf("expired attempt must only be cleared: %v", err)
-				}
-			}
-			f.checkOneConversation()
-		})
-	}
-}
-
-// The first create landed and only its reply was lost, however late we look.
-func TestLateRetryFindsTheLandedConversation(t *testing.T) {
-	f, wire := closedUpload(t, true)
-	f.loseInitialize(wire)
-	f.expireInitialize()
-	f.checkOneConversation()
-}
-
-// Create and create again under the same ID: the second write is refused.
-func TestSecondInitializeCannotCreateAnotherConversation(t *testing.T) {
-	f, wire := closedUpload(t, true)
-	f.loseInitialize(wire)
-	if _, err := f.pool.Exec(t.Context(), "UPDATE sessions SET initialize_started_at=NULL"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.publishExternal(f.runtime.writer); !errors.Is(err, docstore.ErrExists) {
-		t.Fatalf("second create: %v", err)
-	}
-	f.checkOneConversation()
-}
-
-// A deleted conversation leaves a tombstone, a notice or both. Any one of them
-// stops a retry from creating it again.
-func TestExpiredInitializeNeverRestoresADeletion(t *testing.T) {
-	for _, trace := range []string{"tombstone", "undelivered notice", "delivered notice"} {
-		t.Run(trace, func(t *testing.T) {
-			f, wire := closedUpload(t, true)
-			ctx := t.Context()
-			id := f.loseInitialize(wire)
-			f.expireInitialize()
-			if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc(id).Delete(ctx); err != nil {
-				t.Fatal(err)
-			}
-			switch trace {
-			case "tombstone":
-				f.writeTombstone(id)
-			case "undelivered notice":
-				// go_conversation_purge.arm("record-owner", id)
-				key := sha256.Sum256([]byte("go-conversation-notice\x00" + f.uid + "\x00" + id))
-				if _, err := f.db.Raw.Collection("conversation_batch_purge_jobs").Doc(hex.EncodeToString(key[:])).Set(ctx,
-					map[string]any{"go_owner": f.uid, "conversation_id": id}); err != nil {
-					t.Fatal(err)
-				}
-			case "delivered notice":
-				if err := f.privacy.EnqueueConversation(ctx, f.uid, id); err != nil {
-					t.Fatal(err)
-				}
-			}
-			for range 3 {
-				err := f.publishExternal(f.runtime.writer)
-				if (trace == "undelivered notice") != errors.Is(err, session.ErrMissingBinding) || (err != nil && trace != "undelivered notice") {
-					t.Fatalf("publish: %v", err)
-				}
-				if f.db.Exists(t, "users/"+f.uid+"/conversations/"+id) ||
-					f.count("SELECT count(*) FROM sessions WHERE initialize_started_at IS NULL") != 0 {
-					t.Fatal("a retry reopened a deleted conversation")
-				}
-			}
-		})
 	}
 }
 

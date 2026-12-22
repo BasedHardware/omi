@@ -133,6 +133,16 @@ type Session struct {
 	FinishedAt time.Time
 	// Drained means no chunk of the session awaits compute.
 	Drained bool
+	// DeviceTarget is the live recording matched before the first write, "" when
+	// none was, and nil when nobody looked.
+	DeviceTarget *string
+}
+
+// MatchesDevice reports whether a session finds its recording by capture device.
+func (s Session) MatchesDevice() bool {
+	kind, _ := s.Kind.Normalize()
+	return kind == ExternalUpload && !s.Metadata.UntrustedCapture &&
+		s.Metadata.ConversationID == "" && s.Metadata.ClientDeviceID != ""
 }
 
 // OwnerUsage is incremented in the same transaction that settles a chunk.
@@ -179,9 +189,9 @@ var (
 	ErrDeleted = errors.New("session: conversation deleted")
 	// ErrMissingBinding leaves an ambiguous initialization pending for recovery.
 	ErrMissingBinding = errors.New("session: missing initialization binding")
-	// ErrInitializeAbsent is a missing binding with no trace of a write or a
-	// deletion. Once the earlier transaction has expired, that proves it never landed.
-	ErrInitializeAbsent = fmt.Errorf("%w: no write or deletion found", ErrMissingBinding)
+	// ErrInitializeAbsent is a missing binding with no trace of a write. Once the
+	// earlier transaction has expired, the write either never landed or was deleted.
+	ErrInitializeAbsent = fmt.Errorf("%w: no write found", ErrMissingBinding)
 	// ErrInitializeRefused means the writer rejected initialization before commit.
 	ErrInitializeRefused = errors.New("session: initialization refused before commit")
 )

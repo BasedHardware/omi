@@ -12,6 +12,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
@@ -320,6 +321,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		return err
 	}
 	result, err := speechResult(raw, chunk.CaptureEnd-chunk.CaptureStart, wire)
+	if err == nil {
+		err = publishable(chunk, result)
+	}
 	if err != nil {
 		return err
 	}
@@ -332,6 +336,18 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		receipt.Disposition = rules.ComputeReady
 	}
 	s.reportCleanup(errors.Join(s.objects.Delete(ctx, a, key, chunk.Object), s.objects.DeleteResult(ctx, a, key, ref)))
+	return nil
+}
+
+// publishable refuses a transcript that publication could not read back.
+func publishable(c session.Chunk, result session.Result) error {
+	if result.Payload == nil {
+		return nil
+	}
+	c.Result, c.SpeechSeconds = result.Payload, result.SpeechSeconds
+	if batchconv.CheckResult(c) != nil {
+		return session.ErrInvalid
+	}
 	return nil
 }
 

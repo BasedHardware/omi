@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -12,12 +13,6 @@ import (
 
 const recoveryPath = "initialize_recover"
 
-func deviceMatch(row session.Session) bool {
-	kind, _ := row.Kind.Normalize()
-	return kind == session.ExternalUpload && !row.Metadata.UntrustedCapture &&
-		row.Metadata.ConversationID == "" && row.Metadata.ClientDeviceID != ""
-}
-
 func deviceRef(uid, id string) (docstore.Ref, error) {
 	return docstore.Doc("users", uid, "sync_device_bindings", id)
 }
@@ -25,7 +20,7 @@ func deviceRef(uid, id string) (docstore.Ref, error) {
 // Only a device match lacks an address in SQL before acknowledgement.
 // Create its reverse lookup in the same transaction as the live binding.
 func (s SessionWriter) bindDevice(tx *docstore.Tx, row session.Session, id string) error {
-	if !deviceMatch(row) {
+	if !row.MatchesDevice() {
 		return nil
 	}
 	ref, err := deviceRef(row.UID, row.ID)
@@ -115,30 +110,61 @@ func deletionNotice(uid, id string) (docstore.Ref, error) {
 	return docstore.Doc("conversation_batch_purge_jobs", hex.EncodeToString(key[:]))
 }
 
-// absentBinding reports ErrInitializeAbsent when nothing was written and nothing
-// was deleted. recoverTarget has already read the tombstones, and the caller
-// holds the privacy lock that a delivered notice needs.
-func (s SessionWriter) absentBinding(tx *docstore.Tx, row session.Session) error {
+// checkNeverDeleted runs in the transaction that creates the conversation, so no
+// deletion can slip in between. The caller holds the privacy lock that a
+// delivered notice needs. An undelivered one refuses until SQL has the purge.
+func (s SessionWriter) checkNeverDeleted(tx *docstore.Tx, path string, row session.Session) error {
 	if kind, _ := row.Kind.Normalize(); kind != session.ExternalUpload {
-		return session.ErrMissingBinding
+		return nil
+	}
+	if err := s.checkTombstone(tx, path, row.UID, row.ID, row.ID); err != nil {
+		return err
 	}
 	ref, err := deletionNotice(row.UID, row.ID)
 	if err != nil {
 		return err
 	}
-	s.count(recoveryPath, "read", 1)
+	s.count(path, "read", 1)
 	found, err := tx.Get(ref, &struct{}{})
-	if err != nil {
-		return err
+	if err == nil && found {
+		return session.ErrInitializeRefused
 	}
-	if found {
-		return session.ErrMissingBinding
-	}
-	return session.ErrInitializeAbsent
+	return err
 }
 
-// Recover accepts only a witnessed binding. A missing one is ErrInitializeAbsent
-// when no write or deletion left a trace, and stays ambiguous otherwise.
+// MatchDevice finds the live recording a device upload belongs to. The caller
+// saves it before Initialize, so a retry still knows it after a deletion.
+func (s SessionWriter) MatchDevice(ctx context.Context, a queue.Admitting, row session.Session) (string, error) {
+	user, err := docstore.Doc("users", row.UID)
+	if err != nil {
+		return "", err
+	}
+	var id string
+	err = s.publicationTx(ctx, a, row.Kind, "initialize", func(tx *docstore.Tx) error {
+		live, fields, scanErr := s.scanDevice(tx, user, row)
+		if id = live; live != "" && outsideNative(fields, row) {
+			id = ""
+		}
+		return scanErr
+	})
+	return id, err
+}
+
+// deviceSessionLive reads the saved match by its ID. A deleted recording takes
+// the upload with it instead of leaving it to become its own conversation.
+func (s SessionWriter) deviceSessionLive(tx *docstore.Tx, row session.Session) (string, map[string]any, error) {
+	live, fields, err := s.namedSessionLive(tx, row, *row.DeviceTarget)
+	if errors.Is(err, session.ErrDeleted) {
+		return "", nil, session.InitializationDeletionError{ID: row.ID}
+	}
+	if fields["recording"] != true {
+		live = ""
+	}
+	return live, fields, err
+}
+
+// Recover accepts only a witnessed binding. ErrInitializeAbsent means there is
+// none; Initialize decides whether one may still be created.
 func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row session.Session) (session.Conversation, error) {
 	if err := a.Err(); err != nil {
 		return session.Conversation{}, err
@@ -174,7 +200,7 @@ func (s SessionWriter) recoverTarget(tx *docstore.Tx, user docstore.Ref, row ses
 			}
 		}
 	}
-	if deviceMatch(row) {
+	if row.MatchesDevice() {
 		id, err := s.deviceTarget(tx, row)
 		if err != nil {
 			return target, err
@@ -200,13 +226,16 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 		if row.ConversationID != "" {
 			return target, session.ErrDeleted
 		}
-		return target, s.absentBinding(tx, row)
+		if kind, _ := row.Kind.Normalize(); kind != session.ExternalUpload {
+			return target, session.ErrMissingBinding
+		}
+		return target, session.ErrInitializeAbsent
 	}
 	id := relativeConversation(rows[0].Path)
 	if rows[0].Fields["deleted"] == true {
 		// Older device matches have no separate witness. The binding
 		// query itself proves the deleted row belonged to this session.
-		if deviceMatch(row) {
+		if row.MatchesDevice() {
 			return target, session.InitializationDeletionError{ID: row.ID}
 		}
 		return target, session.InitializationDeletionError{ID: id}
