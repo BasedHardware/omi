@@ -44,7 +44,16 @@ _DEFERRED_CLEANUP: deque[str] = deque(maxlen=2000)
 
 
 ERROR_KINDS = frozenset(
-    {'error', 'refused', 'credit_refusal', 'rate_limited', 'error_5xx', 'timeout', 'invalid_response'}
+    {
+        'admission_refused',
+        'error',
+        'refused',
+        'credit_refusal',
+        'rate_limited',
+        'error_5xx',
+        'timeout',
+        'invalid_response',
+    }
 )
 
 
@@ -427,7 +436,7 @@ async def transcribe_async(
                     submitted = True
                 return response.json()
             except AdmissionRefused:
-                raise SonioxBatchError('rate_limited', submitted=False) from None
+                raise SonioxBatchError('admission_refused') from None
             except Exception as error:
                 delay = request_retry_delay(error, method, path, attempt, deadline - clock())
                 if delay is None:

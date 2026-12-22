@@ -220,7 +220,7 @@ async def test_soniox_create_retry_and_local_refusal(fleet, monkeypatch, refused
             if refused:
                 with pytest.raises(soniox_batch.SonioxBatchError) as caught:
                     await call
-                assert not caught.value.submitted and caught.value.kind == 'rate_limited'
+                assert not caught.value.submitted and caught.value.kind == 'admission_refused'
                 assert not creates
             else:
                 await call

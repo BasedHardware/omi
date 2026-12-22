@@ -236,6 +236,10 @@ _REFUSAL_HEALTH = {
 }
 
 
+class _AdmissionRefused(RecoveryFailure):
+    """The local gate closed after minting but before the paid request."""
+
+
 class VendorCallFailure(RecoveryFailure):
     """A vendor call failed with a typed attempt outcome (never a body or a key)."""
 
@@ -405,6 +409,7 @@ class ProviderSttStore:
         attempt_outcome: VendorAttemptOutcome | None = None,
         audio_seconds: float = 0.0,
         failover_to: tuple[str, ...] = (),
+        admission_refused: bool = False,
         measured_held_vad_speech_seconds: float | None = None,
     ) -> Literal['settled', 'failover', False]:
         """Settle the running attempt ``token``: a result, a failover back to pending, or terminal.
@@ -439,6 +444,17 @@ class ProviderSttStore:
                 or tx.get('results', segment_id)
             ):
                 return False
+            if admission_refused:
+                # No paid POST. Remove only this mint so it neither spends a vendor nor
+                # steers redelivery away from it. Keep prior charges and intent VAD evidence.
+                records = job[ATTEMPTS_FIELD]
+                if records[-1]['token'] != token:
+                    return False
+                records.pop()
+                job['provider_intent']['settled_at'] = now
+                job['state'] = PENDING
+                tx.put('jobs', segment_id, job)
+                return 'settled'
             attempts = self._settle_attempt(job, token, attempt_outcome, now, audio_seconds)
             owner = tx.get('owners', owner_key(job['owner_id']))
             job['provider_intent']['settled_at'] = now
@@ -681,6 +697,8 @@ async def _vendor_words(
                 wav, language=language, language_hint=language_hint, mark_fallback=True, custom_terms=terms
             )
         except ModulateBatchError as error:
+            if error.kind == 'admission_refused' and not error.posted:
+                raise _AdmissionRefused('provider', 'operation_failed') from None
             raise VendorCallFailure('provider', 'provider_failed', _MODULATE_OUTCOMES[error.kind]) from None
     if service == 'soniox':
         from utils.http_client import get_batch_vendor_client, get_batch_vendor_semaphore
@@ -697,6 +715,8 @@ async def _vendor_words(
                 mark_fallback=True,
             )
         except soniox_batch.SonioxBatchError as error:
+            if error.kind == 'admission_refused' and not error.submitted:
+                raise _AdmissionRefused('provider', 'operation_failed') from None
             outcome = _SONIOX_OUTCOMES[error.kind]
             if error.submitted and outcome in contracts.UNBILLED_OUTCOMES:
                 # The paid transcription exists (a later poll was refused): billed, so Soniox is
@@ -1297,6 +1317,7 @@ class ProviderSttStage:
                 token,
                 self.clock(),
                 failure=failure,
+                admission_refused=isinstance(response, _AdmissionRefused),
                 attempt_outcome=outcome,
                 audio_seconds=audio,
                 failover_to=failover_to,
@@ -1305,6 +1326,8 @@ class ProviderSttStage:
             if not settled:
                 vendor_metrics.late_result(plan.service, 'ignored')
                 return UnitOutcome('done', 'superseded')
+            if isinstance(response, _AdmissionRefused):
+                return UnitOutcome('deferred', 'not_due', self.clock() + FUNDING_RETRY_SECONDS)
             billed = 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
             vendor_metrics.attempt(plan.service, outcome, billed, route=route)
             if billed > 0 and outcome != VendorAttemptOutcome.LOCAL_FAILURE:

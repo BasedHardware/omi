@@ -78,7 +78,16 @@ def modulate_budget_refusal(status_code: int, body: str) -> bool:
 
 MODULATE_BATCH_URL = 'https://modulate-developer-apis.com/api/velma-2-stt-batch'
 MODULATE_BATCH_ERROR_KINDS = frozenset(
-    {'error', 'breaker_open', 'credit_refusal', 'rate_limited', 'error_5xx', 'timeout', 'invalid_response'}
+    {
+        'admission_refused',
+        'error',
+        'breaker_open',
+        'credit_refusal',
+        'rate_limited',
+        'error_5xx',
+        'timeout',
+        'invalid_response',
+    }
 )
 
 
@@ -132,7 +141,7 @@ async def modulate_batch_async(
     try:
         await before_post_async('modulate', burn_seconds)
     except AdmissionRefused:
-        raise ModulateBatchError('breaker_open') from None
+        raise ModulateBatchError('admission_refused') from None
     await observe_async(get_byok_uid(), 'prerecorded', 'modulate', burn_seconds)
     data = {'speaker_diarization': str(diarize).lower()}
     hint = modulate_language_hint(language_hint)
