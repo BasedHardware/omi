@@ -19,6 +19,7 @@ from database.firestore_transaction_retry import (
     FirestoreAborted,
     FirestoreContentionExhausted,
     equal_jitter_delay,
+    run_with_transaction_contention_retry,
 )
 from database.google_credentials import (
     customer_data_service_account,
@@ -43,6 +44,7 @@ __all__ = [
     "is_document_size_limit_error",
     "is_expired_transaction_error",
     "is_retryable_firestore_transaction_error",
+    "run_in_transaction",
     "run_transactional",
 ]
 
@@ -78,9 +80,10 @@ def _retry_query_after_exception(self: Any, exc: BaseException, retry: Any, tran
         return False
     if retry is gapic_v1.method.DEFAULT:
         retry = _run_query_retry(self._client._firestore_api._transport)
-        if retry is None:
-            # No policy to consult: let the original provider error surface intact.
-            return False
+    # Explicit retry=None disables retries. Preserve the original RPC error
+    # both in that case and when the default policy could not be resolved.
+    if retry is None:
+        return False
     return bool(retry._predicate(exc))
 
 
@@ -665,6 +668,21 @@ def run_transactional(
                 logger.warning('Firestore transaction expired, restarting attempt=%d/%d', attempt, attempts)
             delay = equal_jitter_delay(attempt, random_value or random.random)
             (sleep or time.sleep)(delay)
+
+
+def run_in_transaction(client: Any, body: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Run ``body(transaction, *args)`` atomically; callers own no transaction or retry code.
+
+    Contention and expired ids are retried on a fresh transaction, under one bounded
+    budget. Both mean nothing was written, but ``body`` runs again: it may only read
+    and write through ``transaction``. Keep other side effects after this returns.
+    """
+    attempt = firestore.transactional(body)
+    return run_with_transaction_contention_retry(
+        lambda: client.transaction(max_attempts=1),
+        lambda tx: run_transactional(client, attempt, *args, attempts=1, initial_transaction=tx, **kwargs),
+        operation_name=body.__name__,
+    )
 
 
 class _LazyFirestoreClient:

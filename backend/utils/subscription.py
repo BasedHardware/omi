@@ -43,7 +43,7 @@ from config.plan_catalog import (
     plan_uses_overage,
     resolve_stripe_price_plan,
 )
-from models.users import PlanType, SubscriptionStatus, Subscription, PlanLimits, TrialMetadata
+from models.users import PlanType, SubscriptionStatus, Subscription, PlanLimits
 from utils.byok import get_byok_key, get_byok_uid, get_cached_byok_state, has_validated_byok_keys
 from utils.log_sanitizer import sanitize
 from utils.metrics import OMI_NEW_BUYER_CHECKOUT_REJECTED
@@ -186,8 +186,6 @@ def should_defer_desktop_processing(uid: str) -> bool:
 
 
 # Released desktop clients decode this duration even though the trial never expires.
-TRIAL_LENGTH_SECONDS = 3 * 24 * 60 * 60
-
 # Platform identifiers used for desktop plan catalogs and entitlement treatment.
 DESKTOP_PLATFORMS = {'macos', 'windows'}
 DESKTOP_CHAT_BYOK_PROVIDER = 'anthropic'
@@ -214,16 +212,6 @@ _request_has_llm_byok_key = request_has_llm_byok_key
 def request_has_byok_provider(provider: str) -> bool:
     """Whether the request carries a validated key for this exact provider."""
     return has_validated_byok_keys() and bool(get_byok_key(provider))
-
-
-def get_trial_metadata(uid: str) -> TrialMetadata:
-    """Retain the disabled trial's constant wire payload for released desktop clients."""
-    return TrialMetadata(
-        trial_expired=False,
-        trial_duration_seconds=TRIAL_LENGTH_SECONDS,
-        trial_features=TRIAL_FEATURES,
-        plan_after_trial=get_plan_display_name(PlanType.basic),
-    )
 
 
 def is_paid_plan(plan: PlanType) -> bool:
@@ -754,15 +742,6 @@ UNLIMITED_V2_CHAT_QUESTIONS_PER_MONTH = _effective_chat_limit(PlanType.unlimited
 
 
 # Features available during the 3-day desktop trial (matches paid-plan behavior).
-TRIAL_FEATURES = [
-    'unlimited_listening',
-    'unlimited_transcription',
-    'unlimited_memories',
-    'unlimited_insights',
-    f'{_effective_chat_limit(PlanType.basic)}_chat_questions_per_month',
-]
-
-
 def get_plan_display_name(plan: PlanType) -> str:
     return PLAN_DISPLAY_NAMES.get(plan, plan.value.capitalize())
 

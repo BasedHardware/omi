@@ -640,12 +640,12 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
         return errors
     if folded_job_condition(firestore_job) != MANUAL_DEPLOY_CONDITION:
         errors.append("manual source admission must use exactly the main-ref deploy condition")
-    require_fragment(
-        errors,
-        firestore_job,
-        "needs: validate-production-boundary",
-        "manual source admission must wait for production-boundary validation",
-    )
+    # Source admission runs beside the boundary check, so every job that needs it must
+    # also need the boundary, or a rejected request could still reach production.
+    for name in re.findall(r"(?m)^  ([\w-]+):[ ]*$", text[text.index("\njobs:") :]):
+        needs = re.search(r"(?m)^    needs:(.*(?:\n      .*)*)", mapping_block(text, name, 2) or "")
+        if needs and "firestore_readiness" in needs[1] and "validate-production-boundary" not in needs[1]:
+            errors.append(f"{name} must wait for production-boundary validation as well as source admission")
     for fragment, message in (
         ("actions: 'read'", "manual source admission must read the Release Eligibility workflow result"),
         (

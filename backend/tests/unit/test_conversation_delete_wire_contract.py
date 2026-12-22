@@ -29,6 +29,7 @@ from database import speaker_auto_enroll
 from routers import conversations
 from database.legal_holds import DestructiveOperationInProgress
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
+from utils.other.account_gate_app import register_account_gate_handlers
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 APP_CLIENT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'app-client-openapi.json'
@@ -87,6 +88,7 @@ def _delete_client(monkeypatch) -> TestClient:
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items_by_conversation', lambda *args, **kwargs: [])
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: 'uid-delete-contract'
     return TestClient(app)

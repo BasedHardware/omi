@@ -1,6 +1,7 @@
 from database.people_generation import bump_people_generation, write_person
 from database.person_speech_samples import add_sample_transaction
 from database.people_projection import project_people
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.refactor_modes import serving_for
 from config.plan_catalog import PAID_PLAN_IDS
 from config.subscription_promo import (
@@ -335,7 +336,7 @@ def get_user_private_cloud_sync_enabled(uid: str) -> bool:
     """Check if user has private cloud sync enabled."""
     user_ref = db.collection('users').document(uid)
     user_data = user_ref.get().to_dict() or {}
-    return user_data.get('private_cloud_sync_enabled', True)
+    return account_cloud_sync_setting(user_data) is True
 
 
 def set_user_private_cloud_sync_enabled(uid: str, value: bool, *, operation_id: str | None = None):

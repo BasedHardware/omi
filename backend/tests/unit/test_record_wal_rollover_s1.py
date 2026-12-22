@@ -478,3 +478,30 @@ def test_rollover_outcomes_are_bounded_and_count_only_the_original_answer(monkey
             assert values[route, prefix + 'replayed'] == 1
             assert values[route, prefix + 'unknown'] == 3
             assert all(values[route, prefix + reason] == 1 for reason in attribution._ROLLOVER_REFUSALS)
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+@pytest.mark.parametrize('veto', ['none', 'false', 'null', 'missing_user', 'missing_record_flag', 'wrong_packet'])
+def test_signed_account_default_preserves_other_checks(selected_s1, route, veto):
+    case = selected_s1
+    user = case.rows[('users', UID)]
+    user.pop('private_cloud_sync_enabled')
+    if veto == 'false':
+        user['private_cloud_sync_enabled'] = False
+    elif veto == 'null':
+        user['private_cloud_sync_enabled'] = None
+    elif veto == 'missing_user':
+        del case.rows[('users', UID)]
+    elif veto == 'missing_record_flag':
+        del case.rows[FIRST]['private_cloud_sync_enabled']
+    data = _make_opus_pack_bytes(case.payloads[1:-2] + [b'\xf8\xfe']) if veto == 'wrong_packet' else None
+    before = deepcopy(case.rows)
+    reply = case.post(route=route, headers=evidence(claim(case.name)), data=data)
+    assert case.rows == before
+    if veto == 'none':
+        assert reply.status_code == 202
+        assert reply.json()['status'] == 'completed' and reply.json()['job_id'] == JOB
+    else:
+        assert reply.status_code == 409
+        if veto != 'wrong_packet':
+            case.load.assert_not_called()

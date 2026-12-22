@@ -118,7 +118,7 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
 	// The receipt-order seed can be later than the first capture in its class.
 	// Only a native recording with backfill capacity may pull earlier siblings.
 	const packable = `c.uid=seed.uid AND c.session_id=seed.session_id AND ` + eligible + `
-              AND ($1<>'gpu' OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))`
+              AND (($1<>'gpu' AND NOT ` + handedOver + `) OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))`
 	sameClass := fresh + `=seed.fresh AND ` + priority + `=seed.foreground`
 	return expireClaims + `seed AS (
         SELECT c.uid,c.session_id,c.kind, CASE WHEN s.kind='native_record' THEN (` + openRecording + ` FOR SHARE) END AS generation,` + fresh + ` AS fresh, ` + priority + ` AS foreground,
@@ -126,7 +126,7 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
         FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=c.uid COLLATE "default"
         WHERE s.deleted_at IS NULL AND ` + recordEligible + ` AND ` + eligible + `
           AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
-          AND ($1<>'gpu' OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))` + onlyFresh + `
+          AND (($1<>'gpu' AND NOT ` + handedOver + `) OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))` + onlyFresh + `
         ORDER BY foreground DESC,fresh DESC,c.received_at,c.chunk_key LIMIT 1
         FOR UPDATE OF c SKIP LOCKED
     ), candidates AS (
@@ -213,10 +213,13 @@ const liveComputeReservation = `c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3
 		  AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
 		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)`
 
-// Admission and dispatch must check the same lease and current policy.
+// Admission and dispatch must check the same lease and current policy. A chunk
+// that failed on the GPU also waits out a deletion that is queued but not yet
+// applied, so its audio never leaves for a vendor after the owner deleted it.
 const activeComputeReservation = liveComputeReservation + `
           AND (s.kind<>'native_record' OR c.retention_generation=(` + openRecording + ` FOR SHARE))
-          AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))`
+          AND ((c.route<>'gpu' AND NOT ` + handedOver + `) OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))
+          AND (NOT ` + handedOver + ` OR (` + visibleSession + `))`
 
 const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
 		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation

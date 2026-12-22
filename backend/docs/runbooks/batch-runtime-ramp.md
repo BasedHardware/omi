@@ -102,3 +102,24 @@ operator must CAS-write the remote value to zero and verify it after the TTL
 (or use the existing master kill switch). Restore verified fallback env when
 rolling back to an artifact that lacks the remote reader. Already admitted
 obligations drain under their persisted policies.
+
+## External Go Batch hold for #29267
+
+Keep [the incident file](../../config/incident-29267.txt) on HOLD. Both the
+operator and controller must use a checkout containing the guard. Older writers
+and direct Firestore access bypass it. The guard changes no serving defaults.
+
+Record the evidence required in the incident file before asking for release
+approval. Keep the notes prefixed with `# ` and replace only the last line
+in a reviewed change. The final line must end in LF. Use the current document revision, the target as a Python
+float (for example `1.0`), the writer's actor and the full audit reason including
+any preflight override. The template is
+
+```text
+#29267 prod go-batch-bucket-percent revision=<revision> percent=<target> actor=<actor> reason=<reason>
+```
+
+Every production increase requires a match, including the initial grant. Any
+ramp write consumes that revision. Use the regular preflight and verify the
+result in history. Restore HOLD after use. Decreases, including rollback to
+zero, do not require an entry.
