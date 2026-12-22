@@ -272,6 +272,10 @@ class ListReadBudget:
         return self._exhaustion
 
     @property
+    def elapsed_seconds(self) -> float:
+        return max(0.0, self._clock() - self._started)
+
+    @property
     def remaining_seconds(self) -> float:
         return self._deadline - self._clock()
 
@@ -362,7 +366,7 @@ class ListReadBudget:
 
         if not self.route:
             return
-        elapsed = max(0.0, self._clock() - self._started)
+        elapsed = self.elapsed_seconds
         LIST_READ_REQUEST_TOTAL.labels(route=self.route, outcome=outcome).inc()
         LIST_READ_DOCUMENTS_TOTAL.labels(route=self.route).inc(self.docs_scanned)
         LIST_READ_SECONDS.labels(route=self.route).observe(elapsed)
