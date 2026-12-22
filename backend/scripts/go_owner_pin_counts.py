@@ -10,20 +10,27 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from database.batch_engine_pin import owner_reference
 from database.firestore_target import resolve_database_id
 
 PROJECT = 'based-hardware'
-COLLECTION = 'batch_pipeline_prod_owners'
+NAMESPACE = 'batch_pipeline_prod'
 PINS = ('python', 'to_go', 'go', 'to_python')
 
 
+def owners_collection(client):
+    # The owner-pin collection as the pin module names it, so this script adds no collection name of its own.
+    return owner_reference(SimpleNamespace(client=client, namespace=NAMESPACE), 'count').parent
+
+
 def counts(client) -> dict:
-    owners = client.collection(COLLECTION)
+    owners = owners_collection(client)
     result = {}
     for pin in PINS:
         rows = owners.where(filter=FieldFilter('batch_engine', '==', pin)).count(alias='n').get()
@@ -43,7 +50,7 @@ def parked_ages(client, now=None) -> dict:
     now = now or datetime.now(timezone.utc)
     buckets = {name: 0 for name, _ in AGE_BUCKETS} | {'>3d': 0, 'with_cursor': 0}
     query = (
-        client.collection(COLLECTION)
+        owners_collection(client)
         .where(filter=FieldFilter('batch_engine', '==', 'to_python'))
         .select(['go_batch_handback_cursor'])
     )
@@ -56,7 +63,7 @@ def parked_ages(client, now=None) -> dict:
 
 def main(client=None) -> int:
     database = resolve_database_id(PROJECT)
-    print('target:', PROJECT, database, COLLECTION)
+    print('target:', PROJECT, database, NAMESPACE)
     client = client or firestore.Client(project=PROJECT, database=database)
     result = counts(client)
     print(json.dumps(result, sort_keys=True))

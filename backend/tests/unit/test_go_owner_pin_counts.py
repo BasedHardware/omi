@@ -29,7 +29,14 @@ class Query:
 
 
 def client(rows):
-    return SimpleNamespace(collection=lambda name: Query(rows) if name == script.COLLECTION else None)
+    owners = Query(rows)
+    return SimpleNamespace(
+        collection=lambda name: (
+            SimpleNamespace(document=lambda key: SimpleNamespace(parent=owners))
+            if name == 'batch_pipeline_prod_owners'
+            else None
+        )
+    )
 
 
 def test_counts_each_pin_and_ages_the_parked_owners(capsys):
