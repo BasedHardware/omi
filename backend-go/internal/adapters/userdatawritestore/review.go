@@ -165,16 +165,6 @@ func (m *mutation) resolveSource(action, id string, d, fields doc) error {
 	d["promotion"] = p
 	if action == "correct" {
 		correction := object(fields["correction"])
-		if target := str(correction["target_fact_id"]); target != "" && target != id {
-			other, err := m.load(target)
-			if err != nil {
-				return err
-			}
-			if other["status"] != "active" {
-				return missing()
-			}
-			id, d = target, other
-		}
 		args := object(d["arguments"])
 		maps.Copy(args, object(correction["arg_changes"]))
 		d["arguments"] = args

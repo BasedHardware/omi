@@ -7,7 +7,9 @@ from typing import Any, Dict, List, Optional
 
 
 def is_review_target(item: Dict[str, Any], target: object) -> bool:
-    conflicts: object = item.get("conflict_with")
+    # A canonical review owns only its revision-pinned source. Legacy
+    # reviews can instead refine one of the explicitly conflicting facts.
+    conflicts: object = item.get("conflict_with") if item.get("authority") != "canonical_memory" else None
     return (
         isinstance(target, str)
         and bool(target.strip())

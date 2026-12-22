@@ -85,6 +85,11 @@ def test_canonical_review_keeps_source_authority(monkeypatch, pending):
     commit = MagicMock(return_value={})
     monkeypatch.setattr(canonical_memory_adapter, "resolve_canonical_memory_review", commit)
     payload = {"target_fact_id": "old", "memory_text": "a" * 2048, "arg_changes": {str(i): i for i in range(16)}}
+    with pytest.raises(HTTPException) as error:
+        review_queue.resolve_review_conflict("uid", "review", "correct", correction=payload)
+    assert error.value.status_code == 400
+    commit.assert_not_called()
+    payload["target_fact_id"] = "new"
     review_queue.resolve_review_conflict("uid", "review", "correct", correction=payload)
     assert commit.call_args.args == ("uid", "new")
     assert commit.call_args.kwargs["correction"] == payload

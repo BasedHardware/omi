@@ -42,8 +42,12 @@ func TestReviewCorrectionLinks(t *testing.T) {
 	if len(f.changes) != 0 || f.read(t, key)["status"] != "pending" {
 		t.Fatal("review changed")
 	}
-	f.run(t, resolve, "r", `{"decision":"correct","correction":{"target_fact_id":"linked","content":"new"}}`, "", 200)
-	if f.read(t, items+"/linked")["content"] != "new" {
-		t.Fatal("linked correction missing")
+	f.run(t, resolve, "r", `{"decision":"correct","correction":{"target_fact_id":"linked","content":"new"}}`, "", 400)
+	if len(f.changes) != 0 || f.read(t, key)["status"] != "pending" || f.read(t, items+"/linked")["content"] != "before" {
+		t.Fatal("canonical review must only resolve its source")
+	}
+	f.run(t, resolve, "r", `{"decision":"correct","correction":{"target_fact_id":"source","content":"new"}}`, "", 200)
+	if f.read(t, items+"/source")["content"] != "new" {
+		t.Fatal("source correction missing")
 	}
 }

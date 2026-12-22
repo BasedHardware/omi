@@ -26,7 +26,7 @@ func validCorrection(row, correction doc) bool {
 		return false
 	}
 	conflicts, _ := row["conflict_with"].([]any)
-	return target == row["fact_id"] || slices.Contains(conflicts, any(target))
+	return target == row["fact_id"] || (row["authority"] != "canonical_memory" && slices.Contains(conflicts, any(target)))
 }
 
 func validValue(v any, depth int) bool {
