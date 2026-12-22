@@ -358,6 +358,21 @@ def test_handoff_refusal_preserves_custody_and_labels_the_gate(monkeypatch, enab
     assert not client.transactions[0].has_written
 
 
+@pytest.mark.parametrize('route', ['off', ''])
+def test_draining_receipts_block_handoff_whatever_the_wal_route_says(monkeypatch, enabled, route):
+    monkeypatch.setenv('GO_BATCH_RECORD_WAL_ROUTE', route)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
+    rows: dict[tuple[str, ...], dict] = {
+        ('batch_pipeline_dev_coalesce_quota', 'global'): {'owners': {privacy_owner_key(UID): 1}}
+    }
+    client = StrictFirestore(rows)
+    with pytest.raises(pins.GoCohortRefused) as error:
+        pins.begin_go_handoff(SimpleNamespace(client=client, namespace='batch_pipeline_dev'), UID)
+    assert error.value.cause.value == 'coalescing_receipt'
+    assert not client.transactions[0].has_written
+
+
 @pytest.mark.parametrize(
     'change',
     [
