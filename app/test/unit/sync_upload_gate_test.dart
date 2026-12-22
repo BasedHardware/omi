@@ -489,6 +489,8 @@ void main() {
     );
 
     expect((await gate.upload([file], recordingGroup: 'shared')).jobId, 'recovery-receipt');
+    await recordingWaits.defer({'wal:due.bin'}, null, park: true, allowDailyRetry: true);
+    await expectLater(gate.upload([file], recordingGroup: 'shared'), throwsA(isA<SyncRecordingWaitException>()));
     await recordingWaits.defer({'wal:due.bin'}, null, park: true);
     await expectLater(gate.upload([file], recordingGroup: 'shared'), throwsA(isA<SyncRecordingWaitException>()));
     await expectLater(

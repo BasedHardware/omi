@@ -2175,3 +2175,42 @@ def test_provider_stt_sends_full_audio_for_unsupported_language(world, monkeypat
     health.reserve.assert_called_once_with('modulate', 10.0)
     assert 'sent' not in job(store, 'p1')['provider_intent']['attempt_vad']
     assert job(store, 'p1')['provider_attempts'][0]['audio_seconds'] == 10
+
+
+@pytest.mark.parametrize('timing', ['queued', 'before_intent', 'after_intent', 'unmarked'])
+@pytest.mark.parametrize('native', [True, False])
+def test_retained_provider_redelivery_preserves_obligation(world, monkeypatch, timing, native):
+    _, store = world
+    admit(monkeypatch, store, [item('late', 10)], 'content-late', JA)
+    unit = store.rows['jobs', 'late']
+    unit['projection_binding'].update(native_record=native, record_origin=not native, target_conversation_id='conv-1')
+    target = store.rows['conversations', f'{OWNER}/conv-1'] = {'record_audio_closed': True}
+    if timing == 'queued':
+        target['retained_without_transcription_at'] = False
+
+    def inspect(*args):
+        if timing == 'before_intent':
+            target['retained_without_transcription_at'] = None
+        return SPEECH
+
+    artifacts, vendor = Artifacts(), Vendor()
+    worker = stage(store, artifacts, vendor, inspect=inspect)
+    if timing == 'after_intent':
+        start = worker.protocol.start
+
+        def tag_after_start(*args, **kwargs):
+            started = start(*args, **kwargs)
+            target['retained_without_transcription_at'] = None
+            return started
+
+        monkeypatch.setattr(worker.protocol, 'start', tag_after_start)
+    outcome = worker.run('late')
+    if timing == 'unmarked':
+        assert vendor.calls == 1
+        return
+    assert outcome.outcome == 'deferred'
+    assert worker.run('late').outcome == 'deferred'
+    assert not vendor.calls and not artifacts.results
+    assert job(store, 'late')['state'] == (RUNNING if timing == 'after_intent' else PENDING)
+    assert ('provider_intent' in job(store, 'late')) == (timing == 'after_intent')
+    assert artifacts.fetches == int(timing != 'queued')

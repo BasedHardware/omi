@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from config.llm_spend import memory_l1_prompt_schema_trim_enabled
+from config.memory_l1_admission import memory_biography_guard_enabled
 from database.memory_non_active_routes import (
     NonActiveRoute,
     NonActiveRouteOutcome,
@@ -244,6 +245,23 @@ def _source_type_instructions(source_type: str, user_name: str, *, owner_neutral
         )
 
 
+def _fidelity_rules(who: str) -> str:
+    """Jokes, self-introductions, insurance and names (``MEMORY_BIOGRAPHY_GUARD_ENABLED``; '' when off)."""
+    if not memory_biography_guard_enabled():
+        return ''
+    return (
+        f"- NOT LITERAL: never store jokes, sarcasm, banter, role-play or hypotheticals as facts. Example: people joke "
+        f"about {who} pulling up in a rusty old sedan — extract nothing about owning or driving one.\n"
+        f"- SELF-INTRODUCTIONS BELONG TO THE SPEAKER: when another or an unidentified speaker says \"I went to Lakeside College\", "
+        f"\"I work at...\" or \"I'm from...\", that is never a fact about {who}.\n"
+        f"- COVERAGE AND BENEFITS: name the actual source. Credit-card, rental or employer coverage is not personal "
+        f"insurance; if the source is unclear, omit it.\n"
+        f"- NAMES: when a company, product or person sounds like an entry in Known spellings, write that spelling in "
+        f"the item text and keep evidence quotes verbatim. Do not state a company's legal name from one unclear "
+        f"mention.\n"
+    )
+
+
 def _rejection_feedback_block(rejected_memory_examples: Sequence[str]) -> str:
     bounded_rejections = bound_rejected_memory_examples(rejected_memory_examples)
     if not bounded_rejections:
@@ -323,6 +341,7 @@ def _build_l1_messages(
         f"- WHO IS WHO: the owner is only the segments the transcript marks as the owner. When the header says owner identity is untrusted, first-person statements are unattributed.\n"
         f"- BYSTANDER: if {who} said little or nothing, the slice contributes nothing about {who}.\n"
         f"- PARTICIPATING IS NOT A FACT: asking, debating, or expressing interest does not make a topic {who}'s work, job, or durable interest. Example: a guest introduces themselves as a marine biologist and {who} asks about funding — extract nothing about {who}.\n"
+        f"{_fidelity_rules(who)}"
         f"- NAME WHOSE FACT: every item names its subject in about; omit subject-less facts.\n"
         f"- BASIS: decided only for a commitment or decision on tape by the owner; proposed for suggestions or plans without a decision; observed otherwise. Phrase accordingly; do not upgrade interest into a decision.\n"
         f"- Use `about` = \"the user\" only for facts clearly about the primary user.\n"

@@ -17,6 +17,8 @@
 #                       A separate first-attempt migration-only dispatch requires the same exact
 #                       workerd_identity plus release_version=migrate-only:<rendered_sha256>.
 #                       It never installs. Both paths retain protected prod admission and deploy-backend-cloud-run-prod.
+#                       For #29421 only, ledger-before:<rendered_sha256> or ledger-after:<rendered_sha256>
+#                       checks the runtime ledgers without migration or install.
 #                       Enabling Batch intake also requires enable-intake:<rendered_sha256>.
 #   workerd-rollback    helm rollback prod workerd to workerd_helm_revision.
 #   workerd-install-batchshadow / workerd-rollback-batchshadow
@@ -49,7 +51,8 @@ name: Deploy Backend to Cloud RUN
 # The immutable Select title records the dispatch input before jobs run. Deploy
 # and rollback use only the validated boundary outputs.
 run-name: >-
-  ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=deploy-backend-cloud-run-prod) by {1}', inputs.release_sha, inputs.requested_by) ||
+  ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'ledger-') && format('Read workerd ledgers only ({0} source={1}) by {2}', inputs.release_version, inputs.release_sha, inputs.requested_by) ||
+      inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=deploy-backend-cloud-run-prod) by {1}', inputs.release_sha, inputs.requested_by) ||
     inputs.mode == 'recover-split' && format('Recover split from run {0}/1 by {1}', inputs.split_recovery_run_id, inputs.requested_by) ||
     inputs.mode == 'probe-app-icon' && format('Probe Backend app icon revision={0} sha={1} by {2}',
     inputs.app_icon_candidate_revision, inputs.release_sha, inputs.requested_by) ||
@@ -1471,7 +1474,7 @@ jobs:
       # The mode allowlists the release; no other release can be named.
       RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}
       CHART: ${{ endsWith(inputs.mode, '-batchshadow') && 'backend-go/deploy/batchshadowd' || 'backend-go/deploy/workerd' }}
-      ACTION: ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && 'migrate' || startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}
+      ACTION: ${{ startsWith(inputs.release_version, 'ledger-') && 'ledger' || inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && 'migrate' || startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}
       REPOSITORY: gcr.io/based-hardware/workerd
     steps:
       - name: Checkout admitted workerd source
@@ -1505,7 +1508,7 @@ jobs:
           if [[ "$RELEASE" == prod-omi-batchshadow ]]; then
             printf 'enabled: true\n' > "$RUNNER_TEMP/release-values.yaml"
             echo "RELEASE_VALUES=$RUNNER_TEMP/release-values.yaml" >> "$GITHUB_ENV"
-          elif [[ "$ACTION" == install || "$ACTION" == migrate ]]; then
+          elif [[ "$ACTION" == install || "$ACTION" == migrate || "$ACTION" == ledger ]]; then
             jq -n --arg erase "$ENABLE_WORKERD_ERASE" --arg eraseAddress "$ERASE_ADDRESS" \
               --arg eraseTLS "$ERASE_TLS_SECRET" --arg eraseAudience "$ERASE_AUDIENCE" --arg eraseSubject "$ERASE_CALLER_SUBJECT" \
               --arg intake "$ENABLE_WORKERD_INTAKE" --arg intakeAddress "$INTAKE_ADDRESS" \
@@ -1556,7 +1559,7 @@ jobs:
 
       - name: Record current release
         id: before
-        if: env.ACTION != 'migrate'
+        if: env.ACTION != 'migrate' && env.ACTION != 'ledger'
         env:
           REQUESTED_REVISION: ${{ inputs.workerd_helm_revision }}
           ERASE_ROLLBACK_DISARMED: ${{ vars.WORKERD_ERASE_ROLLBACK_DISARMED }}
@@ -1613,11 +1616,12 @@ jobs:
           fi
 
       - name: Verify release identity
-        if: env.ACTION == 'install' || env.ACTION == 'migrate'
+        if: env.ACTION == 'install' || env.ACTION == 'migrate' || env.ACTION == 'ledger'
         env:
           ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
           EXPECTED_IDENTITY: ${{ inputs.workerd_identity }}
+          MODE: ${{ inputs.mode }}
           MIGRATION_ADMISSION: ${{ inputs.release_version }}
         run: |
           set -euo pipefail
@@ -1628,7 +1632,16 @@ jobs:
             --ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \
             --verify-image "$REPOSITORY" --check-worktree)"
           { echo "### Workerd release identity"; echo '```'; echo "$identity"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$ACTION" == migrate ]]; then
+          if [[ "$ACTION" == ledger ]]; then
+            pinned=b4d2a4807169622e35b6157ac68e78a04fb163f8e871cb961d5596469b6218f7
+            [[ "$MODE" == workerd-install && "$RELEASE" == prod-omi-workerd &&
+               "$ADMITTED_SHA" == 1844835ab5463b6da4bea4185d2853e0cce934ca &&
+               "$GITHUB_RUN_ATTEMPT" == 1 &&
+               "$(jq -er '.rendered_sha256' <<< "$identity")" == "$pinned" &&
+               ( "$MIGRATION_ADMISSION" == "ledger-before:$pinned" ||
+                 "$MIGRATION_ADMISSION" == "ledger-after:$pinned" ) ]] ||
+              { echo "::error::Ledger check requires the pinned #29421 release and phase." >&2; exit 1; }
+          elif [[ "$ACTION" == migrate ]]; then
             rendered="$(jq -er '.rendered_sha256 | select(test("^[0-9a-f]{64}$"))' <<< "$identity")"
             [[ "$RELEASE" == prod-omi-workerd && "$MIGRATION_ADMISSION" == "migrate-only:$rendered" &&
                "$GITHUB_RUN_ATTEMPT" == 1 ]] ||
@@ -1643,6 +1656,22 @@ jobs:
             printf 'computed: %s\nexpected: %s\n' "$identity" "$EXPECTED_IDENTITY" >&2
             exit 1
           fi
+
+      # The admitted release predates this reader. Only workflow control supplies the code.
+      - name: Checkout ledger reader
+        if: env.ACTION == 'ledger'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: ledger-control
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Compare workerd ledgers
+        if: env.ACTION == 'ledger'
+        env:
+          ADMISSION: ${{ inputs.release_version }}
+        run: python3 ledger-control/.github/scripts/workerd_ledger.py "${ADMISSION%%:*}"
 
       - name: Admit isolated claims
         id: preflight
@@ -1871,7 +1900,7 @@ jobs:
 
       - name: Verify rollout and readiness
         id: verify
-        if: env.ACTION != 'migrate' && steps.rollback.outputs.uninstalled != 'true'
+        if: env.ACTION != 'migrate' && env.ACTION != 'ledger' && steps.rollback.outputs.uninstalled != 'true'
         env:
           WORKERD_DIGEST: ${{ inputs.workerd_digest }}
         run: |

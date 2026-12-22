@@ -1,6 +1,7 @@
 """Exercise enrichment -> batch artifacts -> capture clock -> shared final pass -> labels."""
 
 import io
+import math
 import wave
 from dataclasses import asdict, replace
 import hashlib
@@ -1456,32 +1457,27 @@ def test_owner_lab_reproduce_does_not_change_default_registry(prod_shaped, monke
     if outcome != 'success':
         monkeypatch.setattr(batch, 'load_reference', lambda *a, **kw: None)
 
+    # Scraping the three demand queue tiers evaluates flags. Suppress only
+    # writes during collection, keeping all pre-existing counter values visible.
+    @lab.isolated_metrics()
     def snapshot():
-        # A gauge another test file of the process left at NaN must compare equal to itself.
         return {
             (metric.name, sample.name, tuple(sorted(sample.labels.items()))): (
-                sample.value if sample.value == sample.value else 'nan'
+                'NaN' if math.isnan(sample.value) else sample.value
             )
             for metric in REGISTRY.collect()
             if not metric.name.startswith(('process_', 'python_gc_'))
             for sample in metric.samples
         }
 
-    # Reading the registry can move it: a callback gauge that reads a counted flag adds to
-    # omi_flag_evaluations_total on every collect. Those series are the snapshot's, not the replay's.
-    first = snapshot()
-    own = {key for key, value in snapshot().items() if first.get(key) != value}
-
-    def settled():
-        return {key: value for key, value in snapshot().items() if key not in own}
-
-    before = settled()
+    before = snapshot()
+    assert snapshot() == before
     result = lab.reproduce(UID, prod_shaped.conversation, {}, load_prints=lambda *a, **kw: {})
     assert result['outcome'] == outcome
-    assert settled() == before
+    assert snapshot() == before
     # Restored production objects still observe future admitted invocations.
     batch.OUTCOMES.labels(lane='batch', outcome='success').inc()
-    assert settled() != before
+    assert snapshot() != before
 
 
 def test_enrichment_resolver_passes_retry_custody_to_batch(lane, retry_state):
@@ -1982,7 +1978,6 @@ def test_the_late_identity_repair_skips_a_conversation_with_split_pieces():
 
 
 def test_final_pass_owner_name_decisive_abstains_on_near_miss_and_incompatible_owner_dimension():
-    import math
     from utils.stt.speaker_match import SpeakerMatchDecision
 
     owner_vec = [1.0, 0.0]
