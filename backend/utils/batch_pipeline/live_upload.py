@@ -79,7 +79,7 @@ from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
-from utils.sync import capture_receipt_telemetry, designed_refusal
+from utils.sync import capture_receipt_telemetry, designed_refusal, upload_response_attribution
 from utils.sync.files import get_timestamp_from_path
 from utils.sync.stage import current_stage
 from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
@@ -762,6 +762,7 @@ async def _registered_record_response(
     recovery_file_ids: list[str] | None = None,
     replay_pin=None,
     rollover_target=None,
+    rollover_skip=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -1021,29 +1022,38 @@ async def _registered_record_response(
         if not binding or binding['conversation_id'] != conversation_id:
             # A rollover never authorizes an append. Either replay the already completed
             # native job for byte-proven input or keep the original mismatch response.
-            if (
-                binding
-                and rollover_target
-                and rollover_target == conversation_id
-                and replay_pin is None
-                and not prior
-                and jobs
-                and not coalesced
-                and not claims
-                and coverage_recovery_handle is None
-                and not recovery_file_ids
-                and client_device_id
-                and source in ('omi', 'phone')
-                and packet_diff_mode(uid) == 'enforce'
-            ):
-                status = await record_wal_rollover.completed(
+            if not binding:
+                outcome = 'skip_missing_binding'
+            elif not rollover_target or rollover_target != conversation_id:
+                outcome = rollover_skip or 'skip_target'
+            elif replay_pin is not None:
+                outcome = 'skip_pin_or_checkpoint'
+            elif prior:
+                outcome = 'skip_prior'
+            elif not jobs:
+                outcome = 'skip_no_jobs'
+            elif coalesced:
+                outcome = 'skip_coalesced'
+            elif claims:
+                outcome = 'skip_capture_evidence'
+            elif coverage_recovery_handle is not None or recovery_file_ids:
+                outcome = 'skip_recovery'
+            elif not client_device_id or source not in ('omi', 'phone'):
+                outcome = 'skip_source_or_device'
+            elif packet_diff_mode(uid) != 'enforce':
+                outcome = 'skip_not_selected'
+            else:
+                status, outcome = await record_wal_rollover.completed(
                     *proof_args, binding['conversation_id'], paths, lambda: artifacts_for(store)
                 )
                 if status:
                     response = start_response(status)
                     receipt_replayed()
+                    upload_response_attribution.mark_rollover(response, 'replayed')
                     return response
-            return _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
+            response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
+            upload_response_attribution.mark_rollover(response, outcome)
+            return response
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
         return _custody_conflict(_ConflictBranch.RECOVERY_INVALID)
     position_proof = positioned and record_wal_duplicate.positions_enabled()
