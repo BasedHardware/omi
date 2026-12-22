@@ -22,7 +22,7 @@ from database import conversations as conversations_db, record_projection_rebuil
 from database.live_producer import LiveProducer, TOKEN, VERSION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
-from database._client import get_firestore_client
+from database._client import get_firestore_client, run_in_transaction
 from database.people_stats_cache import invalidate_people_stats_cache
 
 RECORDING_SESSIONS_COLLECTION = 'recording_sessions'
@@ -193,10 +193,9 @@ def create_or_get_recording_session(
     if not uid or not recording_session_id or not proposed_conversation_id:
         raise ValueError('uid, recording_session_id, and proposed_conversation_id are required')
     client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_create_or_get_recording_session_txn)
-    return transactional(
-        transaction,
+    return run_in_transaction(
+        client,
+        _create_or_get_recording_session_txn,
         _session_ref(client, uid, recording_session_id),
         client.collection('users').document(uid).collection(CONVERSATIONS_COLLECTION),
         uid,
@@ -253,10 +252,9 @@ def renew_recording_session_lease(
     if not uid or not recording_session_id or not conversation_id:
         return False
     client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_renew_recording_session_lease_txn)
-    return transactional(
-        transaction,
+    return run_in_transaction(
+        client,
+        _renew_recording_session_lease_txn,
         _session_ref(client, uid, recording_session_id),
         uid,
         recording_session_id,
@@ -515,10 +513,9 @@ def record_lifecycle_event(
     if phase not in _PHASE_ORDER:
         raise ValueError(f'unsupported recording lifecycle phase: {phase}')
     client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_record_lifecycle_event_txn)
-    return transactional(
-        transaction,
+    return run_in_transaction(
+        client,
+        _record_lifecycle_event_txn,
         _session_ref(client, uid, recording_session_id),
         recording_session_id,
         conversation_id,
