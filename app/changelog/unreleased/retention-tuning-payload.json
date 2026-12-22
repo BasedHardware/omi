@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Prompt and reminder timing now reads optional numbers from the mobile-retention-tuning rule. With no rule every shipped number applies, so nothing changes for users."
+}

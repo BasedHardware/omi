@@ -43,12 +43,11 @@ and on older builds, which show the row only to them. The event registry admits 
 integer additions to released events, so `owner_audience=1` stands for audience `owner` and its
 absence for `payer`.
 
-**Other Home tests.** The quiet row is the fallback of the Home discovery prompts
-([pre-registration](home-discovery-prompts.md)): their control and ineligible slots fall through to
-it, and their test-arm cards take the slot on their days. The two assignments are independent hashes
-of different keys, so a discovery card pre-empts both arms of this test equally and both tests stay
-balanced. Earlier Home prompts and the yearly-switch row decide before either arm. Server pushes do
-not read this key.
+**Other Home prompts.** The quiet row is the fallback of the Home discovery cards
+([record](home-discovery-prompts.md)), which shipped to every eligible account on 2026-12-21: a card
+takes the slot on its day and ineligible slots fall through to this row. The cards do not read this
+key, so a card pre-empts both arms of this test equally and the test stays balanced. Earlier Home
+prompts and the yearly-switch row decide before either arm. Server pushes do not read this key.
 
 **Primary metric:** mean pendant-connected hours per exposed account over the 14 days after
 exposure, including accounts with zero hours. Use `Mobile Device Health Daily` and sum

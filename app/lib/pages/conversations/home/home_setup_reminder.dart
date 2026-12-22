@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/retention_tuning.dart';
 
 /// Reminders on this phone are scoped to the signed-in owner. A visit after 30 days
 /// creates one new opportunity even when an earlier trial reminder was answered.
@@ -12,6 +13,9 @@ class HomeSetupReminder {
   String _key(String field) => 'homeSetup:$uid:$field';
   String? _visibleGuide;
 
+  /// Time away from Home after which a visit is a return: 30 days unless the tuning payload says otherwise.
+  static Duration get returnAfter => Duration(days: RetentionKnob.setupReminderReturnDays.value);
+
   bool get voiceAnswered => _prefs.getBool(_key('voiceAnswered'));
   void answerVoice() => unawaited(_prefs.saveBool(_key('voiceAnswered'), true));
 
@@ -19,7 +23,7 @@ class HomeSetupReminder {
 
   void beginVisit(DateTime now) {
     final previous = _prefs.getInt(_key('lastVisit'));
-    if (previous > 0 && now.difference(DateTime.fromMillisecondsSinceEpoch(previous)) > const Duration(days: 30)) {
+    if (previous > 0 && now.difference(DateTime.fromMillisecondsSinceEpoch(previous)) > returnAfter) {
       unawaited(_prefs.saveInt(_key('returned'), now.millisecondsSinceEpoch));
     }
     recordActivity(now);
