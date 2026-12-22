@@ -827,6 +827,9 @@ class FirestoreEnrichmentOutbox:
             if reason == outbox.FINALIZATION_OWNER_REFUSAL:
                 parked = outbox.park_for_ownership(old, now)
                 return parked, parked
+            if reason == outbox.age_gate.UNCLOSABLE:
+                parked = outbox.age_gate.park_row(old, now=now)
+                return parked, parked
             pending = dict(old)
             pending.pop('summary_seen_by', None)
             if reason == outbox.V3_CUSTODY_DEFER_REASON:
@@ -877,6 +880,8 @@ class FirestoreEnrichmentOutbox:
             return None
         if reason == outbox.V3_CUSTODY_DEFER_REASON:
             logger.info('event=enrichment_outbox outcome=deferred reason=%s', reason)
+        if pending.get('dormant'):
+            return pending['task_token']  # Parked: no wake to arm.
         if not outbox.ownership_parked(pending):
             self._rearmed(pending)
         return pending['task_token']
