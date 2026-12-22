@@ -314,3 +314,43 @@ func TestExternalHandbackConcurrentInsertIsAtomic(t *testing.T) {
 		f.advance(t, false, ErrReceiptConflict)
 	}
 }
+
+// One engine admits at every step of to_go, to_python, python and to_go again.
+func TestExternalOwnerRoundTripAdmitsOneEngineAtEveryStep(t *testing.T) {
+	f := newExternalFixture(t)
+	engine := func() any { return f.get(t, f.owner)["batch_engine"] }
+	f.start(t)
+	if engine() != "to_go" {
+		t.Fatalf("after enroll: %v", engine())
+	}
+	// Go admits an enrolled owner whatever the percent says.
+	f.ramp(t, 0)
+	if epoch, err := f.Enroll(t.Context(), externalUID, f.upload); err != nil || epoch != 1 {
+		t.Fatalf("enrolled owner at percent 0: %d %v", epoch, err)
+	}
+	// An operator parks it. Go no longer admits; only the drain advances.
+	if done, err := f.Handback(t.Context(), externalUID, 1); err != nil || !done {
+		t.Fatalf("drain: %t %v", done, err)
+	}
+	owner := f.get(t, f.owner)
+	if owner["batch_engine"] != "python" || owner["batch_engine_epoch"] != int64(2) || owner[externalFlag] != nil {
+		t.Fatalf("drained owner: %v", owner)
+	}
+	// Python owns it now. A first move is decided by the percent and the pause again.
+	if _, err := f.Enroll(t.Context(), externalUID, f.upload); !errors.Is(err, queue.ErrState) {
+		t.Fatalf("re-entered at percent 0: %v", err)
+	}
+	f.ramp(t, 100)
+	f.intake(t, false)
+	if _, err := f.Enroll(t.Context(), externalUID, f.upload); !errors.Is(err, queue.ErrState) || engine() != "python" {
+		t.Fatalf("re-entered while paused: %v %v", err, engine())
+	}
+	f.intake(t, true)
+	if epoch, err := f.Enroll(t.Context(), externalUID, f.upload); err != nil || epoch != 3 || engine() != "to_go" {
+		t.Fatalf("re-entry at 100 with intake open: %d %v %v", epoch, err, engine())
+	}
+	// The old epoch can no longer be handed back.
+	if _, err := f.Handback(t.Context(), externalUID, 1); !errors.Is(err, queue.ErrState) {
+		t.Fatalf("stale epoch handback: %v", err)
+	}
+}

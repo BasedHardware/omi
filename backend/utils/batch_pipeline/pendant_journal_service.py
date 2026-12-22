@@ -44,6 +44,21 @@ def authority(client, tx, uid, generation):
     return gen
 
 
+def python_owner_pin(client, tx, uid) -> bool:
+    """True only for an owner with no Go custody. The durable pin decides, never the current percent.
+
+    One owner-document point read inside the caller's transaction (the batch pipeline owner row).
+    """
+    from database.batch_engine_pin import InvalidEnginePin, read_pin
+    from utils.sync.stage import current_stage
+
+    ref = client.collection(f'batch_pipeline_{current_stage()}_owners').document(privacy_owner_key(uid))
+    try:
+        return read_pin(ref.get(transaction=tx).to_dict() or {}).engine == 'python'
+    except InvalidEnginePin:
+        return False
+
+
 def repository(uid, client=None, *, on_work=None, serving=False):
     client = get_data_plane_firestore_client() if client is None else client
 
@@ -52,6 +67,11 @@ def repository(uid, client=None, *, on_work=None, serving=False):
             # An owner who entered the Go Batch cohort after enrolling: the worker could never admit
             # a new range, so it is held (409) and the client keeps its copy; no STORED receipt.
             raise IntakeDenied('go batch owner')
+        if serving:
+            # One extra owner-document read per stored range: an owner pinned to_go, go or to_python
+            # never stores a journal range in Python, whatever the percent says.
+            if not python_owner_pin(client, tx, uid):
+                raise IntakeDenied('go batch owner')
         if (
             privacy_owner_key(uid) != key.owner_key
             or authority(client, tx, uid, key.generation >> 24) != key.generation >> 24
@@ -86,6 +106,10 @@ def capability(uid, source=None, *, client=None):
         root = owners(repo.client, repo.stage).document(owner_key)
         snapshot = root.get(transaction=tx)
         owner = snapshot.to_dict() or {}
+        # One extra owner-document read per capability call: a pinned owner can neither enroll nor be told it is enabled.
+        pinned = not python_owner_pin(repo.client, tx, uid)
+        if source is not None and pinned:
+            raise IntakeDenied('go batch owner')
         generation = max(privacy << 24, owner.get('generation', 0))
         if generation >= 2**53 or generation >> 24 != privacy:
             raise IntakeDenied('invalid owner generation')
@@ -98,7 +122,7 @@ def capability(uid, source=None, *, client=None):
             return {
                 **result,
                 'replay': owner.get('state') == 'open',
-                'enabled': elected(uid) and not session_bucket_contains(uid),
+                'enabled': elected(uid) and not session_bucket_contains(uid) and not pinned,
             }
         key = Key(owner_key, source, generation, 0)
         epoch = root.collection('epochs').document(identity(key.payload[:-1]))

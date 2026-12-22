@@ -90,9 +90,8 @@ def read_control(store, revision, *, transaction=None):
         )
     require(ramp and ramp['revision'] == revision)
     prod = ramp['envs']['prod']
-    require(
-        prod['locked_by'] and prod['locked_by'].strip() and prod['percents'].get(go_batch.GO_BATCH_BUCKET_PERCENT) == 0
-    )
+    # An operator handback works at any percent: the lock and the signed revision are the authority.
+    require(prod['locked_by'] and prod['locked_by'].strip())
     return prod
 
 

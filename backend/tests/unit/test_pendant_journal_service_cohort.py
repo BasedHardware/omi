@@ -32,6 +32,7 @@ def _repository(monkeypatch, in_cohort, *, serving):
     monkeypatch.setattr(service, 'stage_name', lambda: 'dev')
     monkeypatch.setattr(service, 'session_bucket_contains', lambda uid: cohort['in'])
     monkeypatch.setattr(service, 'authority', lambda client, tx, uid, generation: generation)
+    monkeypatch.setattr(service, 'python_owner_pin', lambda client, tx, uid: True)
     repo = service.repository('synthetic-owner', object(), serving=serving)
     key = Key(privacy_owner_key('synthetic-owner'), Source('d' * 64, 'e' * 32), 1 << 24, 0)
     return repo, key, cohort
@@ -43,6 +44,35 @@ def test_serving_rechecks_the_go_cohort_for_an_enrolled_owner(monkeypatch):
     cohort['in'] = True  # the owner later enters the Go cohort
     with pytest.raises(IntakeDenied, match='go batch owner'):
         repo.authorize(None, key)
+
+
+def test_a_pinned_owner_never_stores_a_journal_range_whatever_the_percent(monkeypatch):
+    repo, key, _ = _repository(monkeypatch, False, serving=True)  # percent 0: outside every bucket
+    repo.authorize(None, key)
+    monkeypatch.setattr(
+        service, 'python_owner_pin', lambda client, tx, uid: False
+    )  # durable to_go, go or to_python pin
+    with pytest.raises(IntakeDenied, match='go batch owner'):
+        repo.authorize(None, key)
+    # The worker keeps processing ranges stored earlier.
+    worker, key, _ = _repository(monkeypatch, False, serving=False)
+    monkeypatch.setattr(service, 'python_owner_pin', lambda client, tx, uid: False)
+    worker.authorize(None, key)
+
+
+@pytest.mark.parametrize(
+    'engine,allowed', [(None, True), ('python', True), ('to_go', False), ('go', False), ('to_python', False)]
+)
+def test_python_owner_pin_reads_the_durable_pin(monkeypatch, engine, allowed):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    row = {} if engine is None else {'batch_engine': engine, 'batch_engine_epoch': 3}
+    docs = []
+    ref = SimpleNamespace(get=lambda transaction: SimpleNamespace(to_dict=lambda: row))
+    client = SimpleNamespace(collection=lambda name: docs.append(name) or SimpleNamespace(document=lambda key: ref))
+    assert service.python_owner_pin(client, object(), 'synthetic-owner') is allowed
+    assert docs and docs[0].startswith('batch_pipeline_') and docs[0].endswith('_owners')
 
 
 def test_the_worker_keeps_processing_ranges_stored_before_the_cohort_change(monkeypatch):

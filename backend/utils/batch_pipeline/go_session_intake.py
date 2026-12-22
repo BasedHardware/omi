@@ -44,6 +44,7 @@ from utils.batch_pipeline.intake_support import (
     upload_decoder,
 )
 from utils.capture.batch_coverage import covered_response
+from utils.rollout.runtime_percent import warm_go_intake
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability import batch_rollout
 from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
@@ -183,6 +184,8 @@ async def admission_pin(uid, store=None):
     Python owner fence and is refused with a retryable 503. Nothing here moves custody.
     """
     step0 = step0_session_cohort_contains(uid)
+    if production_session_cohort() and not step0:
+        await warm_go_intake()
     if not step0 and not (production_session_cohort() and valid_uid(uid) and external_intake_open()):
         return PYTHON_PIN
     try:

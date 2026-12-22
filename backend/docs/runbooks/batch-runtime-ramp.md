@@ -148,9 +148,28 @@ at most 120 seconds, then pauses. A pause or an open takes effect within about
 keeps its audio; custody never moves. Owners already `to_python` keep today's
 operator-driven path. The protected Step 0 owner is outside this control.
 
-Order. Deploy the Python backend everywhere, then apid, then check that no
-older serving revision remains (an older Python parks owners at zero). Merging
-changes no serving state: production has percent 0 and no pause document, so
-Go intake stays closed. To resume, an operator writes the open document and
-attaches the incident evidence first. To stop everything, set `open: false`
-(or delete the document).
+Hard precondition for opening intake or raising the percent. No older Python or
+apid revision may serve uploads: an older Python parks enrolled owners at percent
+0, and an older apid starts a handback. Every service that serves uploads must run
+this change: Cloud Run `backend`, `backend-sync`, `backend-sync-backfill` and
+`backend-integration`, GKE `backend-listen` (the same Python image), and the Go
+`apid` workload. Prove it for each at the `ro-prod` tier with
+`backend/scripts/serving_has.py <merge SHA> <service>` (add `--gke` for the GKE
+workloads); it must print `SERVING_HAS yes` from the serving revisions' image
+digests, never from a build or the spec. Merging changes no serving state:
+production has percent 0 and no pause document, so Go intake stays closed.
+
+To open or pause use `backend/scripts/go_batch_intake.py` (prod-operator tier,
+dry run by default, compare-and-set on the current document, prints before and
+after). Opening requires `--confirmed-revisions` with a proven source SHA for each
+of the six services above; it is recorded in the document. Pausing never needs it.
+
+```text
+go_batch_intake.py --state open --actor <actor> --reason "<ticket> <why>" \
+  --confirmed-revisions apid=<sha>,backend=<sha>,backend-integration=<sha>,backend-listen=<sha>,backend-sync=<sha>,backend-sync-backfill=<sha> [--apply]
+go_batch_intake.py --state paused --actor <actor> --reason "<ticket> <why>" [--apply]
+```
+
+An operator handback (`go_handback_start.py`, `go_handback_continue.py`) works at any
+percent and ramp revision: the signed request names the revision, which must equal
+the live one, and the lock is the authority.

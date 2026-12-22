@@ -430,9 +430,14 @@ class _GoIntakeCache:
             done.set_result(None)
         return done
 
+    def stale(self) -> bool:
+        """Cold, or idle past the fail-closed window: a refresh, not a closed document, explains a closed answer."""
+        with self.lock:
+            return self.clock() >= self.valid_until
+
     def is_open(self) -> bool:
         pending = self._start()
-        if pending is not None and self.valid_until == float('-inf') and not _on_event_loop():
+        if pending is not None and self.stale() and not _on_event_loop():
             try:
                 pending.result(timeout=COLD_READ_WAIT_SECONDS)
             except Exception:
@@ -440,12 +445,30 @@ class _GoIntakeCache:
         with self.lock:
             return self.open and self.clock() < self.valid_until
 
+    async def warm(self) -> None:
+        """Await one bounded refresh when the cached value has expired. Never waits while it is fresh."""
+        pending = self._start()
+        if pending is None or pending.done() or not self.stale():
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(pending)), timeout=COLD_READ_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            pass
+
 
 def _read_go_intake_document() -> dict[str, Any] | None:
     return store.read_go_batch_intake()
 
 
 _go_intake = _GoIntakeCache(_read_go_intake_document)
+
+
+async def warm_go_intake() -> None:
+    """Call from async intake before the synchronous pause check, so a quiet instance reads once, bounded."""
+    try:
+        await _go_intake.warm()
+    except Exception:
+        logger.warning('event=go_intake_read outcome=warm_failed served=last_or_paused')
 
 
 def go_intake_open() -> bool:

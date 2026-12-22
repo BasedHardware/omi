@@ -148,3 +148,19 @@ def test_the_ramp_document_gains_no_name(monkeypatch):
     assert 'go-batch-intake' not in store.RAMP_NAMES
     assert store.GO_BATCH_INTAKE_DOCUMENT == 'go-batch-intake'
     assert policy.valid_uid(store.GO_BATCH_INTAKE_DOCUMENT)  # a plain id beside held-content, never under `_ramp`
+
+
+def test_a_quiet_instance_refreshes_once_instead_of_reporting_paused(monkeypatch, clock):
+    """Idle past the fail-closed window with a healthy open document: the next check reads, not refuses."""
+    reads = serving(monkeypatch, clock, percent=100.0, intake=OPEN)
+    assert go_batch.external_intake_open() is True
+    clock[0] += rp.GO_INTAKE_FAIL_CLOSED_SECONDS + 500
+    assert go_batch.external_intake_open() is True  # sync caller waits for one bounded refresh
+    clock[0] += rp.GO_INTAKE_FAIL_CLOSED_SECONDS + 500
+    asyncio.run(rp.warm_go_intake())  # async caller awaits it before the synchronous check
+    assert go_batch.external_intake_open() is True
+    # A failing read stays closed, and a document that says paused stays paused.
+    reads['intake'] = RuntimeError('down')
+    clock[0] += rp.GO_INTAKE_FAIL_CLOSED_SECONDS + 500
+    asyncio.run(rp.warm_go_intake())
+    assert go_batch.external_intake_open() is False

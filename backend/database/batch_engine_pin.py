@@ -210,7 +210,8 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
 
 def park_external_go_owner(store, uid: str, *, operator_check=None) -> EnginePin:
     """Fence Python admission before workerd seals the former Go epoch."""
-    if step0_session_cohort_contains(uid) or not external_batch_rollback_active():
+    # Only an operator check (a signed, locked request) may park, at any percent; serving never does.
+    if step0_session_cohort_contains(uid) or (operator_check is None and not external_batch_rollback_active()):
         raise GoCohortRefused('external Go Batch rollback was not observed')
     return _transition_handback(store, uid, sealed_epoch=None, operator_check=operator_check)
 
