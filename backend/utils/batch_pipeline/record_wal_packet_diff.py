@@ -414,7 +414,7 @@ def verdict(
         reads = SampleReads(budget)
         generation, row = authority_reads.authority(store, uid, cid, source, device, budget, reads)
         if derive:
-            slices = _derive_slices(
+            derived = _derive_slices(
                 uid,
                 cid,
                 generation,
@@ -425,8 +425,9 @@ def verdict(
                 budget,
                 allow_chunk_windows=allow_chunk_windows,
             )
-            if not slices or (has_attested and slices != attestation['slices']):
+            if not derived or (has_attested and derived != slices):
                 return PacketDiff('not_attested')
+            slices = derived
         if files is None:
             files = read_staged_packets(paths, budget, normalize_opus_names=True)
         versions: list = []
