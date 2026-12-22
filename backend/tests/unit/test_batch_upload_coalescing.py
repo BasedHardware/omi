@@ -353,6 +353,18 @@ def test_an_unreadable_go_status_answers_queued_and_is_counted(monkeypatch, repl
     assert counted._value.get() == before + 1
 
 
+def test_a_go_job_that_go_no_longer_has_answers_queued_and_is_counted(monkeypatch):
+    monkeypatch.setattr(upload_coalescing.go_session, '_call', lambda *_a, **_k: None)  # Go's 404 or 410
+    s = store()
+    intake = {**member('first'), 'coalesce_group': 'group', 'coalesce_target': GO_HANDLE}
+    counted = OMI_FALLBACK_TOTAL.labels(
+        component='sync_dispatch', from_mode='go_status', to_mode='queued', reason='input_missing', outcome='degraded'
+    )
+    before = counted._value.get()
+    assert member_status(s, 'owner', intake, Mock()) == queued(intake)
+    assert counted._value.get() == before + 1
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'content', [{'engine': 'python'}, {'status': 'processing'}, {'job_id': 'bp_first'}, {'job_id': None}]

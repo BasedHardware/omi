@@ -93,19 +93,19 @@ def member_status(store, uid, intake, read_status):
     if not intake.get('coalesce_target'):
         return queued(intake)
     if go_session.is_handle(intake['coalesce_target']):
+        reason = 'input_missing'  # Go answered that it has no such job
         try:
             status = go_session.status(uid, intake['coalesce_target'])
         except go_session.GoAdmissionUnavailable as error:
-            # The client keeps polling a queued answer, so an outage must show here.
-            record_fallback(
-                component='sync_dispatch',
-                from_mode='go_status',
-                to_mode='queued',
-                reason=_GO_STATUS_FALLBACK_REASONS.get(error.reason, 'unavailable'),
-                outcome='degraded',
-            )
+            reason = _GO_STATUS_FALLBACK_REASONS.get(error.reason, 'unavailable')
             status = None
-        return queued(intake) if status is None else {**status, 'job_id': intake['job_id']}
+        if status is not None:
+            return {**status, 'job_id': intake['job_id']}
+        # The client keeps polling a queued answer, so a lost or unreadable status must show here.
+        record_fallback(
+            component='sync_dispatch', from_mode='go_status', to_mode='queued', reason=reason, outcome='degraded'
+        )
+        return queued(intake)
     status = read_status(store, uid, intake['coalesce_target'])
     if status is None:
         return queued(intake)
