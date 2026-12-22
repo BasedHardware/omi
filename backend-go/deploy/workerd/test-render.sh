@@ -88,7 +88,8 @@ if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
 fi
 
 # SCA-9678: prod admits native Record and emits route depth only with intake on; both are closed-valued.
-for fragment in '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
+# SCA-10220: prod vendor slots stay above the binary default, which cannot keep up at 100% Go.
+for fragment in '{name: GO_BATCH_VENDOR_CONCURRENCY, value: "6"}' '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done
 quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string intake.routeMetrics=)"
