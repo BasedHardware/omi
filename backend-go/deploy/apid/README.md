@@ -543,12 +543,12 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
 
 - **Indexed list reads (SCA-7207, #28953) no longer hold P1 or P2** (SCA-9191, 2026-12-18). Go
   writes the capture poll's compact page under `OMI_INDEXED_LIST_READS_ENABLED`, so P1 follows
-  `backend`'s value (`sameAsApid`) and P2 does not read it. P1 stays at 0 while either
-  `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` or `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` is set
+  `backend`'s value (`sameAsApid`) and P2 does not read it. P1 stays at 0 while
+  `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` is set
   on a serving `backend` revision (see the plan's refusals below).
 - **Go's P1 shape decision**, on lane/apid-conv-home (#28710):
   - `list.go` `decodeList` refuses `query_invalid` and `date_offset`, and `queryValue` reads the last value of a repeated parameter.
-  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off. With `OMI_INDEXED_LIST_READS_ENABLED` on, it writes the capture poll's `X-Omi-Home-List-Transcript: 1` page as Python's `preserve_unknown` page does (`convwire.EncodeCompactList`: an unlocked row without `transcript_segments` omits it and `transcript_segments_compressed`, floats as `json.dumps` writes them) and refuses every other compact list (`compact_rows`). Recorded-Python corpus: `conversations-read-capture-compact-*`. The capture poll's `in_progress` rows can carry no `home_list_transcript_evidence`, so the owner percent (SCA-7207 step 2b) leaves its body unchanged; for a certified owner Python re-reads each returned row in full, charging the 25,000-document budget one more document per row (at most 1 on the poll), which Go does not: `conversations-read-capture-compact-certified-*` record that path (same body, Go reads fewer documents), and P1 stays held while either transcript-v1 owner variable is set.
+  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off. With `OMI_INDEXED_LIST_READS_ENABLED` on, it writes the capture poll's `X-Omi-Home-List-Transcript: 1` page as Python's `preserve_unknown` page does (`convwire.EncodeCompactList`: an unlocked row without `transcript_segments` omits it and `transcript_segments_compressed`, floats as `json.dumps` writes them) and refuses every other compact list (`compact_rows`). Recorded-Python corpus: `conversations-read-capture-compact-*`. The capture poll's `in_progress` rows can carry no `home_list_transcript_evidence`, so the owner percent (SCA-7207 step 2b) leaves its body unchanged; for a certified owner Python re-reads each returned row in full, charging the 25,000-document budget one more document per row (at most 1 on the poll), which Go does not: `conversations-read-capture-compact-certified-*` record that path (same body, Go reads fewer documents), and the 25% replay in `test_capture_percent.py` checks the same owner at 0 and 25 against the Go corpus.
   - `readmodel/pagefill/pagefill.go:185-186` refuses `offset > 0`.
 - **Go's P2 shape decision at replay time:** `api/conversations/unit.go` `detailShape` serves only `status_poll` once and equal to `1`, with neither `include_translations` nor `translation_cursor`.
 - **P1 takes `offset` exact `0`, not a guard.** The app's capture poll always sends
@@ -731,6 +731,16 @@ allowlist, the backend-integration revision against the wave preconditions and t
 wait pool headroom. The explicit `wait_seconds` guard keeps waits up to 50 seconds on
 backend-integration while the apid backend timeout is 30 seconds. Returning this wave
 to zero sends all seven routes back independently of the POST wave.
+
+Both MCP waves require explicit `off` for account cutover and directory routing,
+as does held-manifest. The integration revisions leave all three rate overrides
+unset. Keep `mcp:read` at 300/hour and `mcp:sse` at 2000/hour across the split.
+The main backend's 100x boost does not apply to these integration counters.
+Require a binary with this limit change before either MCP wave. Return both waves
+to zero before restoring an older binary. The allowlist alone cannot prove its limits.
+Hosted sizing uses a lower bound of 69,077 requests because the source aggregate
+does not distinguish explicit waits. Even all 13,740 waits would add fewer than
+one expected half-window sample at 10% after success sampling.
 
 The separate `mcp-read-post` wave matches POST on exactly `/v1/mcp` and
 `/v1/mcp/sse` at weight zero. Clients need no routing headers. The bounded
@@ -1015,10 +1025,9 @@ write_map() {
    - `OMI_INDEXED_LIST_READS_ENABLED` on `backend` differing from apid's chart value, for the list
      route only (`conversation-list-indexed-reads`; P1). The detail route does not read it. Chart
      env carries `true` from P1 on: roll apid after `backend` serves the flag (#28953), then plan P1;
-   - set on `backend` while P1 serves: `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT`,
-     `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` (list route only; P2 and D1 do not read them).
-     With either set, Python re-reads each returned row and charges the list budget for it, which Go
-     does not, so P1 stays at 0 until both are unset (SCA-9191, 2026-12-18);
+   - `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` set on `backend` while P1 serves.
+     `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` is reported for the exact in-progress capture
+     poll (limit 1, offset 0) and blocks broader list shapes. P2 and D1 ignore both.
    - set on `backend` while Go assumes it unset:
      `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
      needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,
