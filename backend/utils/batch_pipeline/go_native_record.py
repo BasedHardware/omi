@@ -46,6 +46,12 @@ takes that branch. A new claim never replaces a Go fence on its own reading:
 only the exact fence (handle and token) that ``resume()`` proved terminal,
 threaded into ``route()``, may be replaced.
 
+A declared recording that Go already published or billed is a continuation:
+its later seals finish on Go even after new declared intake is switched off, so
+a rollback never strands its audio or splits its billing. One whose prior
+submission failed or vanished unbilled returns to Python once, by CAS on its
+exact fence, when new declared intake is off.
+
 Consequence: a drain that dies between its claim and a recorded reply leaves
 the recording held by Go and counted as stalled until workerd reports a
 terminal status or an operator recovers it. Automatic recovery from absence
@@ -328,13 +334,17 @@ def _server_batch_marked(pending, current) -> bool:
     )
 
 
-def _declared_server_batch_eligible(pending, current) -> bool:
-    """Declared-language server_batch_only captures route to Go workerd behind its ops_kill."""
+def _declared_server_batch_eligible(pending, current, *, continuation=False) -> bool:
+    """Declared-language server_batch_only captures route to Go workerd behind its ops_kill.
+
+    The switch gates new declared recordings only. A continuation of one Go already
+    published or billed keeps every other check.
+    """
     from config.server_batch import SUPPORTED
     from config.stt_provider_policy import normalized_stt_language
     from utils.batch_pipeline import live_receipt_overlap
 
-    if not declared_server_batch_native_record_enabled():
+    if not continuation and not declared_server_batch_native_record_enabled():
         return False
     snapshot = pending.get('record_snapshot') or {}
     language = snapshot.get('language') if snapshot else current.get('language')
@@ -349,7 +359,7 @@ def _declared_server_batch_eligible(pending, current) -> bool:
     return True
 
 
-def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
+def ineligible(pending, current, units, *, untrusted_pin=False, continuation=False) -> str | None:
     """Anything the Go record path does not carry yet stays on Python."""
     from config.server_batch import AUTO_LANGUAGES, UNSUPPORTED
     from config.stt_provider_policy import normalized_stt_language
@@ -380,7 +390,7 @@ def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
         language = snapshot.get('language') if snapshot else current.get('language')
         if normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES:
             return 'server_batch_only_auto'
-        if not _declared_server_batch_eligible(pending, current):
+        if not _declared_server_batch_eligible(pending, current, continuation=continuation):
             return 'server_batch_only_declared'
     if normalized_stt_language(current.get('language')) in UNSUPPORTED:
         return 'language'
@@ -570,6 +580,7 @@ def _claim(
     external_evidence=None,
     enroll=False,
     declared_server_batch=False,
+    continuation=False,
 ):
     """Write the Go fence with a durable job marker before workerd sees audio.
 
@@ -593,6 +604,10 @@ def _claim(
             return 'python'
         if go_owned(fence) and (prior_handle is None or not _same_fence(fence, prior_handle, prior_token)):
             return 'live'
+        # Only the exact declared fence resume() proved terminal may continue past the intake gates.
+        continuing = (
+            continuation and declared_server_batch and go_owned(fence) and fence.get('server_batch_only') is True
+        )
         if fence.get('submit_state') == 'retry' and fence.get('upload_revision') == marker['upload_revision']:
             if marker['handle'] != fence.get('job_id'):
                 return 'stale'
@@ -666,7 +681,7 @@ def _claim(
                 from config.stt_provider_policy import normalized_stt_language
 
                 if (
-                    not declared_server_batch_native_record_enabled()
+                    not (continuing or declared_server_batch_native_record_enabled())
                     or not (snapshot_server_batch or row_server_batch)
                     or normalized_stt_language(language if isinstance(language, str) else '') not in SUPPORTED
                 ):
@@ -1052,6 +1067,11 @@ def _stalled(fence, now) -> bool:
     return isinstance(routed_at, (int, float)) and now - routed_at > STALL_SECONDS
 
 
+def _continues_on_go(fence, prior) -> bool:
+    """Go published or billed part of this recording, so its later seals finish on Go."""
+    return fence.get('usage_committed_at') is not None or prior.get('status') in ('completed', 'partial_failure')
+
+
 async def _terminal(uid, fence, now):
     """Return terminal proof and the status needed to settle a prior seal."""
     if fence.get('submit_state') == 'retry':
@@ -1081,8 +1101,6 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
     if fence.get('submit_state') == 'retry' or fence.get('upload_revision') != current.get('record_upload_revision'):
         can_route = native_record_cohort_contains(uid) and not current.get('record_audio_partial')
         declared = fence.get('server_batch_only') is True
-        if declared and not declared_server_batch_native_record_enabled():
-            can_route = False
         # Rollback blocks new claims, but must not discard an earlier seal's successful speech.
         if can_route or declared:
             terminal, prior = await _terminal(uid, fence, now)
@@ -1091,7 +1109,31 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
                     result = await _settle(store, uid, content, segment, fence, now, current, prior_status=prior)
                     if not result or result['outcome'] != REROUTE:
                         return result
-                if declared and not fence.get('byok'):
+                continuation = declared and _continues_on_go(fence, prior)
+                if declared and not continuation and not declared_server_batch_native_record_enabled():
+                    # New declared intake is off and Go holds nothing published or billed:
+                    # return the recording to Python once, by CAS on this exact fence.
+                    observed = prior.get('status')
+                    result = await run_blocking(
+                        db_executor,
+                        _handback,
+                        store,
+                        uid,
+                        content,
+                        segment,
+                        fence.get('job_id'),
+                        fence.get('claim_token'),
+                        now,
+                        observed=observed,
+                    )
+                    if result == 'handed_back':
+                        observe_handback(observed, content)
+                        return None
+                    if result == 'lost':
+                        _observe('fence_lost', content)
+                        return {'outcome': 'go_fence_lost'}
+                    can_route = False
+                elif declared and not fence.get('byok'):
                     await run_blocking(
                         db_executor,
                         _remember_reseal,
@@ -1108,6 +1150,7 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
                         'outcome': REROUTE,
                         'verified_terminal_handle': fence.get('job_id'),
                         'verified_terminal_token': fence.get('claim_token'),
+                        **({'continuation': True} if continuation else {}),
                     }
         reason = 'prior_live' if can_route else 'route_off'
         await run_blocking(db_executor, _hold, store, segment, fence.get('job_id'), now)
@@ -1134,6 +1177,7 @@ async def route(
     provider_finish=False,
     verified_terminal_handle=None,
     verified_terminal_token=None,
+    continuation=False,
     now=None,
 ):
     """Admit the whole sealed recording to workerd as one native_record request, or return None.
@@ -1185,7 +1229,9 @@ async def route(
         external_evidence = (pending['privacy_generation'], current.get('language'), byok)
     if external_evidence is None and (byok or not protected_native_record_enabled(uid)):
         return await decline('ineligible', 'external_route')
-    reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin)
+    # resume() names a continuation only for the exact declared fence it proved terminal.
+    continuation = continuation and go_owned(fence) and fence.get('server_batch_only') is True
+    reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin, continuation=continuation)
     if reason is not None:
         return await decline('ineligible', reason)
     if not session_log_configured():
@@ -1268,6 +1314,7 @@ async def route(
             external_evidence=external_evidence,
             enroll=enroll,
             declared_server_batch=declared_server_batch,
+            continuation=continuation,
         )
         if claimed == 'retained':
             _observe('held_retained', content)

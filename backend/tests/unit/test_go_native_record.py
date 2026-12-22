@@ -2104,7 +2104,8 @@ def test_partial_before_reseal_debits_once_and_keeps_handback(cohort, monkeypatc
 
 
 @pytest.fixture
-def declared_drains(external_record, monkeypatch):
+def declared_run(external_record, monkeypatch):
+    """One declared recording before its first drain. ``run.on_post`` and ``run.python`` observe each engine."""
     from unittest.mock import AsyncMock, MagicMock
     from database.sync_content_documents import collection_name
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -2141,7 +2142,15 @@ def declared_drains(external_record, monkeypatch):
     monkeypatch.setattr(live, 'precheck_fragment_tail', lambda *a: None)
     monkeypatch.setattr(live, 'validate_record_tail', lambda *a: None)
     monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **k: reader()(ref))
-    monkeypatch.setattr(live, 'admit_record_units', lambda *a, **k: pytest.fail('Python admission reached'))
+
+    def python_admission(*args, **kwargs):
+        if not run.python_allowed:
+            pytest.fail('Python admission reached')
+        # Python's own intake fence answers busy for any Go ledger row; record what it would see.
+        run.python.append(dict(store.rows.get(FENCE) or {}))
+        return {'outcome': 'busy', 'job_id': None}
+
+    monkeypatch.setattr(live, 'admit_record_units', python_admission)
 
     def retained(*args, **kwargs):
         yield from units()
@@ -2150,7 +2159,16 @@ def declared_drains(external_record, monkeypatch):
 
     monkeypatch.setattr(live, 'retained_record_units', retained)
     run = SimpleNamespace(
-        store=store, hourly=hourly, monthly=monthly, fair_use=fair_use, posts=[], polls=0, now=SEALED.timestamp()
+        store=store,
+        hourly=hourly,
+        monthly=monthly,
+        fair_use=fair_use,
+        posts=[],
+        polls=0,
+        now=SEALED.timestamp(),
+        on_post=None,
+        python=[],
+        python_allowed=False,
     )
 
     def drain(status='completed'):
@@ -2172,15 +2190,23 @@ def declared_drains(external_record, monkeypatch):
                 }
             if status == 'refused':
                 raise GoAdmissionRefused('403')
-            return workerd(run.posts)(method, path, uid, body)
+            reply = workerd(run.posts)(method, path, uid, body)
+            if run.on_post is not None:
+                run.on_post()
+            return reply
 
         monkeypatch.setattr(go_session, '_call', call)
         asyncio.run(live.drain_recordings(store))
 
     run.drain = drain
-    drain()
-    assert len(run.posts) == 1
     return run
+
+
+@pytest.fixture
+def declared_drains(declared_run):
+    declared_run.drain()
+    assert len(declared_run.posts) == 1
+    return declared_run
 
 
 @pytest.mark.parametrize('failure', ['failed', 'absent', 'refused'])
@@ -2226,7 +2252,8 @@ def test_billed_reseal_keeps_go_recovery_through_drain_and_replay(declared_drain
 
 
 @pytest.mark.parametrize('reseal_first', [True, False])
-def test_completed_declared_seal_debits_once_during_rollback(declared_drains, monkeypatch, reseal_first):
+def test_rolled_back_declared_reseal_finishes_on_go_and_debits_once(declared_drains, monkeypatch, reseal_first):
+    # Rollback (new declared intake off) must not strand a reseal Go already billed for.
     run = declared_drains
     store = run.store
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
@@ -2235,15 +2262,148 @@ def test_completed_declared_seal_debits_once_during_rollback(declared_drains, mo
         assert store.rows[JOB]['state'] == 'committed'
         store.rows[JOB]['state'] = 'record_pending'
     store.rows[TARGET]['record_upload_revision'] = 4
-    for _ in range(2):
+    run.drain()
+    assert store.rows[JOB]['state'] == 'record_pending'
+    assert store.rows[FENCE]['upload_revision'] == 4
+    assert store.rows[FENCE]['submit_state'] == 'submitted'
+    assert len(run.posts) == 2
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    run.drain()
+    assert store.rows[FENCE]['usage_committed_seconds'] == 1.1
+    assert len(run.hourly) == len(run.monthly) == 1
+    assert len(run.posts) == 2 and not run.python
+
+
+DECLARED_SWITCH = 'GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED'
+
+
+def _handbacks():
+    return routed('handback_failed') + routed('handback_absent')
+
+
+def test_exit_rollback_before_claim_returns_to_python(declared_run, monkeypatch):
+    # The rollback lands after the lookup lease, while audio is prepared: the claim refuses it.
+    run = declared_run
+    run.python_allowed = True
+    prepare = go_native_record.unit_wav
+
+    def rolled_back(*args):
+        monkeypatch.setenv(DECLARED_SWITCH, 'false')
+        return prepare(*args)
+
+    monkeypatch.setattr(go_native_record, 'unit_wav', rolled_back)
+    run.drain()
+    assert not run.posts and not run.hourly
+    assert not run.store.rows.get(FENCE)
+    assert run.python == [{}]
+
+
+def test_exit_rollback_after_claim_finishes_on_go(declared_run, monkeypatch):
+    run = declared_run
+    claim = go_native_record._claim
+
+    def claimed_then_rolled_back(*args, **kwargs):
+        result = claim(*args, **kwargs)
+        monkeypatch.setenv(DECLARED_SWITCH, 'false')
+        return result
+
+    monkeypatch.setattr(go_native_record, '_claim', claimed_then_rolled_back)
+    run.drain()
+    assert run.store.rows[FENCE]['submit_state'] == 'submitted'
+    run.drain()
+    run.drain()
+    assert run.store.rows[JOB]['state'] == 'committed'
+    assert len(run.posts) == len(run.hourly) == 1 and not run.python
+
+
+def test_exit_rollback_after_submit_finishes_on_go(declared_drains, monkeypatch):
+    run = declared_drains
+    monkeypatch.setenv(DECLARED_SWITCH, 'false')
+    run.drain()
+    run.drain()
+    assert run.store.rows[JOB]['state'] == 'committed'
+    assert len(run.posts) == len(run.hourly) == len(run.monthly) == 1 and not run.python
+
+
+@pytest.mark.parametrize('later', ['completed', 'failed', 'absent'])
+def test_exit_rollback_after_lost_reply(declared_run, monkeypatch, later):
+    run = declared_run
+    run.python_allowed = True
+
+    def lost():
+        run.on_post = None
+        raise GoAdmissionUnavailable('reply lost')
+
+    run.on_post = lost
+    run.drain()
+    assert run.store.rows[FENCE]['submit_state'] == 'ambiguous'
+    monkeypatch.setenv(DECLARED_SWITCH, 'false')
+    before = _handbacks()
+    run.drain(later)
+    run.drain(later)
+    assert len(run.posts) == 1
+    if later == 'completed':
+        assert run.store.rows[JOB]['state'] == 'committed'
+        assert len(run.hourly) == 1 and not run.python
+    elif later == 'failed':
+        # Nothing published or billed: Python takes the recording, released exactly once.
+        assert not run.store.rows[FENCE] and not run.hourly
+        assert run.python and all(seen == {} for seen in run.python)
+        assert _handbacks() == before + 1
+    else:
+        # Workerd may still commit an unconfirmed submission: never released on absence.
+        assert run.store.rows[FENCE]['submit_state'] == 'ambiguous'
+        assert run.store.rows[JOB]['state'] == 'record_pending'
+        assert not run.python and not run.hourly and _handbacks() == before
+
+
+@pytest.mark.parametrize('change', ['deleted', 'privacy'])
+@pytest.mark.parametrize('later', ['completed', 'failed'])
+def test_exit_rollback_with_deletion_or_privacy_change_in_flight(declared_drains, monkeypatch, change, later):
+    run = declared_drains
+    run.python_allowed = True
+    monkeypatch.setenv(DECLARED_SWITCH, 'false')
+    if change == 'deleted':
+        run.store.rows[TARGET]['deleted'] = True
+    else:
+        run.store.rows[JOB]['privacy_generation'] = 5
+    before = _handbacks()
+    run.drain(later)
+    run.drain(later)
+    assert len(run.posts) == 1
+    if later == 'completed':
+        # Workerd already ran its own deletion and privacy checks; Python bills its speech once.
+        assert run.store.rows[JOB]['state'] == 'committed'
+        assert len(run.hourly) == 1 and not run.python
+    else:
+        assert not run.store.rows[FENCE] and not run.hourly
+        assert _handbacks() == before + 1
+    if change == 'deleted':
+        # A later seal of a deleted recording is never resubmitted to Go or billed again.
+        run.store.rows[TARGET]['record_upload_revision'] = 4
+        run.store.rows[JOB]['state'] = 'record_pending'
         run.drain()
-        assert store.rows[JOB]['state'] == 'record_pending'
-        assert store.rows[FENCE]['upload_revision'] == 3
-        assert store.rows[FENCE]['usage_committed_seconds'] == 1.1
-        assert len(run.hourly) == len(run.monthly) == len(run.posts) == 1
+        assert len(run.posts) == 1 and len(run.hourly) == (1 if later == 'completed' else 0)
 
 
-@pytest.mark.parametrize('change', ['switch', 'deleted', 'pin', 'audio'])
+def test_rolled_back_billed_retry_finishes_on_go(declared_drains, monkeypatch):
+    run = declared_drains
+    store = run.store
+    run.drain()
+    store.rows[TARGET]['record_upload_revision'] = 4
+    store.rows[JOB]['state'] = 'record_pending'
+    run.drain('refused')
+    assert store.rows[FENCE]['submit_state'] == 'retry'
+    monkeypatch.setenv(DECLARED_SWITCH, 'false')
+    run.drain()
+    assert store.rows[FENCE]['upload_revision'] == 4 and len(run.posts) == 2
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    assert len(run.hourly) == len(run.monthly) == 1 and not run.python
+
+
+@pytest.mark.parametrize('change', ['deleted', 'pin', 'audio'])
 def test_billed_retry_rechecks_current_authority_and_same_upload(declared_drains, monkeypatch, change):
     run = declared_drains
     store = run.store
@@ -2253,9 +2413,7 @@ def test_billed_retry_rechecks_current_authority_and_same_upload(declared_drains
     run.drain('refused')
     assert store.rows[FENCE]['submit_state'] == 'retry'
     original = store.rows[FENCE].copy()
-    if change == 'switch':
-        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
-    elif change == 'deleted':
+    if change == 'deleted':
         store.rows[TARGET]['deleted'] = True
     elif change == 'pin':
         store.rows[PIN]['batch_engine'] = 'to_python'
@@ -2370,15 +2528,12 @@ def test_lookup_claim_privacy_revoked_before_send(external_record, monkeypatch):
 
 
 @pytest.mark.parametrize('age', [1800, 1801, 3601])
-@pytest.mark.parametrize('blocker', ['pin', 'switch'])
-def test_unsubmitted_billed_revision_recovers_after_rollback(declared_drains, monkeypatch, age, blocker):
+def test_unsubmitted_billed_revision_recovers_after_pin_rollback(declared_drains, monkeypatch, age):
+    # A shared pin handback (to_python) cannot take a billed Go reseal: it holds, indexed, until Go admits again.
     run = declared_drains
     store = run.store
     store.rows[TARGET]['record_upload_revision'] = 4
-    if blocker == 'pin':
-        store.rows[PIN]['batch_engine'] = 'to_python'
-    else:
-        monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+    store.rows[PIN]['batch_engine'] = 'to_python'
     run.drain()
     original = store.rows[FENCE].copy()
     assert original['upload_revision'] == 3

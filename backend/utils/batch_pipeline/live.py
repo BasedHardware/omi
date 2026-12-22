@@ -855,6 +855,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         go_terminal = {
             'verified_terminal_handle': go_outcome['verified_terminal_handle'],
             'verified_terminal_token': go_outcome['verified_terminal_token'],
+            **({'continuation': True} if go_outcome.get('continuation') else {}),
         }
     # Python admission without serving's supervise() would strand; skip all audio I/O for rows Go cannot take.
     if not python_admission:

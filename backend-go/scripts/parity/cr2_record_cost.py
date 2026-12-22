@@ -128,7 +128,7 @@ def measure(mode):
                 )
             if mode == 'python_ramp_zero':
                 m.setattr(t.go_native_record, 'declared_record_selected', lambda *a, **k: False, raising=False)
-            t.declared_drains.__wrapped__(fake, m)
+            t.declared_run.__wrapped__(fake, m).drain()
         except AssertionError:
             if mode == 'go':
                 raise  # the Go fixture itself asserts one workerd post
