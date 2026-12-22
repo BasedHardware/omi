@@ -97,7 +97,7 @@ func (b *batch) edge() (apix.Unit, error) {
 		return apix.Unit{}, err
 	}
 	return edge.Unit(edge.Ports{
-		Flags: b.flags, Trends: edgestore.NewTrends(b.docs, b.docs), MapCache: edgestore.NewMapCache(b.redis, slog.Default()),
+		Flags: b.flags, Trends: edgestore.NewTrends(b.docs, b.docs, clock.System{}), MapCache: edgestore.NewMapCache(b.redis, slog.Default()),
 		Maps: maps, Metrics: edgestore.NewMetrics(b.metrics), Clock: clock.System{},
 		Config: edge.Config{MetricsSecret: os.Getenv("METRICS_SECRET"), HoldIOSMinBuild: os.Getenv("MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD"), FlagsMaxAge: edge.DefaultFlagsMaxAge},
 	}), nil

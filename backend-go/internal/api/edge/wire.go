@@ -115,16 +115,16 @@ func encodeFlags(a flagsAnswer) apix.Output {
 	return apix.Output{Body: wire, Reason: flagsReason(a.state)}
 }
 
-func encodeTrends(categories []trendAnswer) apix.Output {
+func encodeTrends(categories []rules.Trend) apix.Output {
 	wire := make([]categoryWire, len(categories))
 	for i, c := range categories {
-		topics := make([]topicWire, len(c.topics))
-		for j, topic := range c.topics {
+		topics := make([]topicWire, len(c.Topics))
+		for j, topic := range c.Topics {
 			topics[j] = topicWire{ID: topic.ID, Topic: topic.Topic, MemoriesCount: topic.Memories}
 		}
 		wire[i] = categoryWire{
-			ID: c.category.ID, Category: c.category.Category, Type: c.category.Type,
-			CreatedAt: c.category.CreatedAt, Topics: topics,
+			ID: c.Category.ID, Category: c.Category.Category, Type: c.Category.Type,
+			CreatedAt: c.Category.CreatedAt, Topics: topics,
 		}
 	}
 	return apix.Output{Body: wire}

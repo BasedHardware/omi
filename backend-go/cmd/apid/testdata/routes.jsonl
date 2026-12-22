@@ -74,7 +74,7 @@
 {"unit":"edge","method":"GET","path":"/v1/jit/trigger-snapshot","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"edge","method":"GET","path":"/v1/proactivity/feed","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"edge","method":"GET","path":"/v1/static-map","effect":"read_with_cache","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
-{"unit":"edge","method":"GET","path":"/v1/trends","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"edge","method":"GET","path":"/v1/trends","effect":"read_with_cache","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"edge","method":"HEAD","path":"/v1/health","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"edge","method":"POST","path":"/v1/jit/proactivity/reservations","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"edge","method":"POST","path":"/v1/jit/trigger-feedback","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
