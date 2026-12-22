@@ -5,11 +5,14 @@ import math
 import random
 from collections.abc import Callable
 from dataclasses import dataclass
+from threading import Lock
 from typing import TypeGuard, cast
 
+from cachetools import TTLCache, cached
 from google.api_core.exceptions import Aborted
 from prometheus_client import Counter, Gauge
 
+from config import historical_tier
 from config.batch_pipeline import Priority, provider_backlog_release_closed
 from config.batch_pipeline_backlog_release import MIN_REACH_SECONDS, pause_on_fresh, valid_owner_keys
 from utils.observability.fallback import record_fallback
@@ -31,6 +34,19 @@ WINDOW = Gauge('omi_batch_pipeline_backlog_token_window', 'Epoch hour of observe
 BLOCK = 16
 TOKEN_KEYS = tuple(f'prepaid-{index:02d}' for index in range(16))
 TOKENS_PER_DOCUMENT_MIN = 60  # One release a minute does not contend, so a small rate keeps one exact count.
+PLAN_TTL_SECONDS = 300  # One users/{uid} read per owner per process in this window; a downgrade holds after it.
+
+
+@cached(TTLCache(maxsize=10_000, ttl=PLAN_TTL_SECONDS), lock=Lock())
+def paid_owner(owner_id: str) -> bool:
+    """Only a paid plan releases; free, trial, unknown or a failed lookup stays held."""
+    try:
+        from utils.batch_pipeline import upload_entitlement
+
+        return upload_entitlement.classify(owner_id) == 'paid'
+    except Exception as error:
+        logger.warning('event=batch_merge outcome=backlog_plan_unavailable exception_type=%s', type(error).__name__)
+        return False
 
 
 def _number(value: object) -> TypeGuard[float]:
@@ -165,6 +181,8 @@ def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tupl
         reason = gate.refusal(job, now())
         if reason:
             return None, reason
+    if not paid_owner(job['owner_id']):  # Free owners wait for the plan without cloud minutes; delete to release.
+        return None, 'unpaid'
     return gate, None
 
 
@@ -233,13 +251,22 @@ def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str 
 
 
 def mark(entry: dict, owner: dict, job: dict, gate: Gate | None, now: float) -> None:
-    """Stamp released speech: a metered commit, or a piece the closed gate held behind one.
+    """Stamp speech the closed gate held, which gets a transcript and no model work.
 
-    The second has no token of its own: it is not fresh and was queued when its owner last spent one.
+    Held means queued before the owner's release first started; a later upload is a new recording. A
+    recording with a trusted capture time is stamped only once the historical age rule covers it, so a
+    recent one keeps its summary. An untrusted clock proves no age, so it must also not be fresh.
     """
     if gate is not None:
-        owner['backlog_released_at'] = now
-    elif job.get('fresh_capture') is True or job.get('enqueued_at', 0) >= owner.get('backlog_released_at', 0):
+        owner.setdefault('backlog_release_started_at', now)
+    elif job.get('idle_backlog'):  # Parked by the allowance, not by this gate.
+        return
+    if job.get('enqueued_at', 0) >= owner.get('backlog_release_started_at', 0):
+        return
+    if job.get('capture_time_trust') == 'untrusted':
+        if job.get('fresh_capture') is True:
+            return
+    elif not historical_tier.applies(job.get('capture_at'), None, now):
         return
     entry['backlog_release'] = True
 
