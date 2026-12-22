@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +11,9 @@ from tests.unit.test_record_wal_packet_diff import _MemoryBucket, _add_live_opus
 from tests.unit.test_record_wal_rollover import JOB, conflict, observed_post, rollover  # noqa: F401
 from tests.unit.test_record_wal_rollover_s1 import ROOT, claim, evidence, manifest, store
 from tests.unit.test_sync_capture_time_skew import client  # noqa: F401
+from utils.batch_pipeline.record_wal_alignment import Packet
+from utils.batch_pipeline.record_wal_duplicate import rollover_qualifier
+from utils.batch_pipeline.record_wal_packet_diff import diff
 
 
 def _install(case, shape, *, issue=None):
@@ -75,3 +79,16 @@ def test_unproven_pause_stays_in_conflict(rollover, route, issue):
         )
     )
     assert before == rollover.rows
+
+
+@pytest.mark.parametrize('split, allowed', [(7, True), (8, True), (12, False)])
+def test_every_pack_needs_its_own_anchor(split, allowed):
+    # Moving the boundary can leave a pack with only repeated packets.
+    wal = [Packet(digest, 960, i * 960, 40, (ROOT, 0, i + 1)) for i, digest in enumerate('1111234567899999')]
+    runs = [wal[:split], wal[split:]]
+    covered = {(r, p) for r, run in enumerate(runs) for p in range(len(run))}
+    versions = [(SimpleNamespace(metadata={'capture_session_id': 'one'}), None, run) for run in runs]
+    budget = SimpleNamespace(timeout=lambda _: None)
+    qualify = rollover_qualifier({'qa': claim('qa', frame_count=len(wal))}, runs, covered, versions, budget)
+    result = diff([('qa', 0, wal)], runs, budget.timeout, covered, qualify=qualify)
+    assert result.state == ('matched' if allowed else 'not_attested')
