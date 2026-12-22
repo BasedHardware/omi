@@ -660,7 +660,8 @@ def restore(saved: dict, live: dict) -> dict:
     """The rollback map: the live map with only the api.omi.me path matcher and api.omi.me tests
     put back from the saved pre-conversion map. Everything else, other hosts' changes since the
     conversion included, stays as it is live. Keeps the live fingerprint, so the PUT is fenced.
-    Refuses unless the same hosts select that matcher in both maps."""
+    Refuses unless the same hosts select that matcher in both maps, and if the saved matcher would
+    send a graduated route back to Python."""
     if saved.get('name') != live.get('name'):
         raise ValueError('the saved map is for another URL map')
     name = canary._matcher(saved)['name']
@@ -677,6 +678,12 @@ def restore(saved: dict, live: dict) -> dict:
     out['tests'] = tests
     if not tests:
         out.pop('tests')
+    lost = [name for name, w in WAVES.items() if graduated(w) and current_weight(out, name) != 100]
+    if canary.CONTRACT.get('graduated') and canary.current_weight(out) != 100:
+        lost.append('update-policy')
+    if lost:
+        raise ValueError(f'the saved map sends graduated routes back to Python in {lost}, which no longer '
+                         'serves them (README, Graduated routes)')
     return out
 
 

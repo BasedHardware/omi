@@ -180,8 +180,8 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
 - A wave is one URL-map rule, so waves 2B, 2C and 2E also lose the planner inverse for
   their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
   on those waves cannot be planned.
-- `wave_plan.py restore` (back to the pre-conversion map) can send graduated routes to a
-  Python that no longer serves them. Do not use it.
+- `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
+  a graduated route to a Python that no longer serves it.
 - Their app-client contract lives in `backend/scripts/openapi_go_app_client.json`. A contract
   change is made there and in Go.
 - Dev runs no apid: these routes answer 404 or 405 there and on a local Python backend.
@@ -391,7 +391,8 @@ an `error`. `done.json` keeps the final operation for evidence.
    `python3 wave_plan.py restore before.json live.json > rollback.json`. The rollback is the live
    map with only `api-omi-me` and the api.omi.me tests put back from `before.json`, so later
    changes to other hosts survive. It drops the output-only fields and keeps the live fingerprint.
-   It refuses if the hosts that select `api-omi-me` differ between the two maps. Then run one call:
+   It refuses if the hosts that select `api-omi-me` differ between the two maps, or if the saved
+   map would send a graduated route back to Python. Then run one call:
    `write_map PUT rollback.json`; on a 412, read `live.json` again and rebuild. Route
    rules carry no state, so nothing is lost. A wave staged after the conversion is rolled back
    with it; plan such waves to 0 first if their traffic must stop in a known order.
