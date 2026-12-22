@@ -51,6 +51,14 @@ for _cohort in CUSTODY_KEEP_COHORTS:
         OMI_SYNC_CUSTODY_COHORT_SIGNALS_TOTAL.labels(cohort=_cohort, signal=_signal)
 
 
+def record_custody_keep(admission: str) -> None:
+    """Best effort: a counter failure never interrupts the admitted keep."""
+    try:
+        OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL.labels(reason='v3_custody', admission=admission).inc()
+    except Exception:
+        pass
+
+
 def record_custody_cohort_signal(uid: str, signal: str) -> None:
     """Best effort: telemetry never fails the caller."""
     try:

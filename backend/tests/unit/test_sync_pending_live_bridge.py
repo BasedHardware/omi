@@ -905,6 +905,23 @@ def test_each_keep_is_counted_once_by_its_admission_before_log_sampling(monkeypa
     assert f'event=sync_bridge outcome=kept_source reason=v3_custody admission={admission}' in caplog.text
 
 
+def test_a_metrics_failure_still_returns_the_kept_conversation(monkeypatch, caplog, pending):
+    from utils.sync import custody_keep_metrics
+
+    class Boom:
+        def labels(self, **_):
+            raise RuntimeError('fixture metrics failure')
+
+    _admit(monkeypatch, 'pct:47')
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    monkeypatch.setattr(custody_keep_metrics, 'OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL', Boom())
+
+    with caplog.at_level(logging.INFO):
+        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+    assert 'event=sync_bridge outcome=kept_source reason=v3_custody admission=percent' in caplog.text
+
+
 @pytest.mark.parametrize('value', [None, 'pct:46', 'u'])
 def test_a_refusal_is_not_counted_as_a_keep(monkeypatch, pending, value):
     if value is None:
