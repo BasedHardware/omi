@@ -36,6 +36,7 @@ from utils.conversations import quality_levers, summary_delivery, terminal_settl
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.encryption import encrypt, decrypt
+from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 
 logger = logging.getLogger(__name__)
 
@@ -263,6 +264,9 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             return False
         if snapshot.update_time != revision:
             raise Conflict('summary_source_changed')
+        end_repair = conversations.end_record_repair(uid, current)
+        if end_repair is None:
+            raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         if current.get('title_locked'):
@@ -307,12 +311,20 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             settled
             and not clearing
             and policy.created_eligible(
-                {**current, **open_lock, 'v3_notes_written': True, 'v3_process_failed': False, 'tile_state': 'done'}
+                {
+                    **current,
+                    **open_lock,
+                    **end_repair,
+                    'v3_notes_written': True,
+                    'v3_process_failed': False,
+                    'tile_state': 'done',
+                }
             )
         )
         changes = {
             **patch,
             **open_lock,
+            **end_repair,
             'summary_covers_through': covers,
             **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
             **(
@@ -534,6 +546,7 @@ def settle_processing(
             metrics.safe_metric(lambda: summary_delivery.SETTLED_UNSUMMARIZED.labels(_lane(row), first).inc())
     if manual_visibility is not None:
         metrics.safe_metric(lambda: metrics.MANUAL_END_HOME.labels(*manual_visibility).inc())
+        record_custody_cohort_signal(uid, f'manual_end_home_{manual_visibility[0]}')
     if finish_settled:
         metrics.safe_metric(lambda: metrics.FINISH_NO_POINTER.labels('settled').inc())
     for row in done_rows:
@@ -1125,6 +1138,8 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             and not current.get('v3_backfill_process_pending')
             and not policy.processing_due(current, datetime.now(timezone.utc))
         ):
+            return False
+        if conversations.end_record_repair(uid, current) is None:
             return False
         attempts = (
             current.get('v3_process_attempts', 0)

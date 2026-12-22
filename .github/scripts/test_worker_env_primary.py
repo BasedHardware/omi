@@ -370,13 +370,19 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
                 env.reviewed_change({"key": key, "from": None, "to": bad}, read)
 
     def test_phrase_boosting_arms_only_from_a_reviewed_true(self):
-        # SCA-9157: unset (off) until a values PR records "true" after backend-integration serves the owner cohort.
         key = "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED"
+        prod = "".join(
+            line
+            for line in reviewed(env.PROD_VALUES).splitlines(keepends=True)
+            if not line.startswith("parakeetPhraseBoostingEnabled:")
+        )
         with self.assertRaises(ValueError):
-            env.reviewed_change({"key": key, "from": None, "to": "true"}, reviewed)  # No reviewed value yet.
+            env.reviewed_change(
+                {"key": key, "from": None, "to": "true"}, lambda path: prod if path == env.PROD_VALUES else reviewed(path)
+            )
         for value, admitted in (("true", True), ("false", False), ("1", False), ("True", False)):
             read = lambda path, value=value: (
-                reviewed(path) + f'parakeetPhraseBoostingEnabled: "{value}"\n' if path == env.PROD_VALUES else reviewed(path)
+                prod + f'parakeetPhraseBoostingEnabled: "{value}"\n' if path == env.PROD_VALUES else reviewed(path)
             )
             for change in ({"key": key, "from": None, "to": value}, {"key": key, "from": value, "to": ""}):
                 if admitted:

@@ -221,7 +221,6 @@ from utils.managed_compute import (
 )
 from models.other import Person
 from models.structured import Section, Structured  # type: ignore[reportAttributeAccessIssue]  # SDK/fallback export is runtime-complete.
-from utils.notifications import send_important_conversation_message
 from models.notification_message import NotificationMessage
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_model_by_id, get_available_apps, update_persona_prompt
@@ -1711,6 +1710,10 @@ def _canonical_quote_ref(
     }
 
 
+# A memory extracted from a conversation older than this is a backfill, not something learned now.
+MEMORY_BACKFILL_AGE = timedelta(days=7)
+
+
 def _canonical_conversation_write_payload(
     memory: MemoryDB,
     *,
@@ -1723,6 +1726,10 @@ def _canonical_conversation_write_payload(
     payload = memory.model_dump(mode="json")
     payload["sensitivity_labels"] = sensitivity_labels
     payload["subject_kind"] = subject_kind
+    captured_at = memory.evidence[0].captured_at if memory.evidence else None
+    if captured_at is not None and memory.created_at - captured_at > MEMORY_BACKFILL_AGE:
+        # Storage time still orders lists and starts the short-term clock; validity starts when it was said.
+        payload["valid_from"] = captured_at.isoformat()
     raw_evidence = payload.get("evidence")
     if not isinstance(raw_evidence, list) or len(raw_evidence) != 1 or not isinstance(raw_evidence[0], dict):
         raise RuntimeError("canonical conversation capture requires exactly one source evidence item")
@@ -2457,9 +2464,11 @@ def apply_eager_sync_enrichment(
 ) -> None:
     """Generate the ordinary sync effects for a revision reserved by workerd."""
     people = _conversation_people(uid, conversation)
-    trigger_conversation_apps(uid, conversation, is_reprocess=True, people=people)
+    trigger_conversation_apps(
+        uid, conversation, is_reprocess=True, people=people, language_code=conversation.language or 'en'
+    )
     apply_settled_enrichment(uid, conversation, include_vector=False, people=people, effect_source=effect_source)
-    update_goal_progress(uid, conversation)
+    update_goal_progress(uid, conversation, effect_source=effect_source)
     ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
 
@@ -2643,7 +2652,7 @@ def _is_ingress_create(
 
 # Bound for reject-log provenance only. Schema caps are larger; logs must stay
 # a single line even when the payload never passed validation.
-def _store_budget_waiting(uid, conversation, *, client_projection=None):
+def _store_budget_waiting(uid, conversation, *, client_projection=None, before_persist=None):
     initial = _is_ingress_create(conversation)
     estimate = defer_estimate(conversation)
     # Model-free title only; preserve every transcript and external text field.
@@ -2662,6 +2671,8 @@ def _store_budget_waiting(uid, conversation, *, client_projection=None):
     result.external_data = {**(result.external_data or {}), 'processing_backlog_estimate': estimate}
     payload = omit_null_processing_state(strip_client_processing(result.model_dump()))
     payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
+    if before_persist is not None:
+        before_persist(result)
     if initial:
         if client_summaries_at_cap_enabled() and client_projection is not None:
             payload.update(client_processing_mutation(client_projection))
@@ -2933,7 +2944,10 @@ def _preserve_capture_steps(function):
             persisted = False
             if raw:
                 captured, persisted = _store_budget_waiting(
-                    uid, captured, client_projection=kwargs.get('client_projection')
+                    uid,
+                    captured,
+                    client_projection=kwargs.get('client_projection'),
+                    before_persist=kwargs.get('before_persist'),
                 )
             if kwargs.get('persistence_observer') is not None:
                 kwargs['persistence_observer'](persisted)
@@ -2961,6 +2975,7 @@ def _process_conversation_steps(
     derived_effects_observer: Callable[[Callable[[], None]], None] | None = None,
     derived_effects_disposition_observer: Callable[[DerivedEffectsDisposition], None] | None = None,
     *,
+    before_persist: Callable[[Conversation], None] | None = None,
     client_projection: ClientProcessing | None = None,
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     user_kept: bool = False,
@@ -3084,6 +3099,8 @@ def _process_conversation_steps(
             dispatch_primary_notes_refresh(uid, completed)
 
     def persist_with_fences(payload: dict) -> bool:
+        if before_persist is not None:
+            before_persist(cast(Conversation, conversation))
         # A capture-group or smart-merge refresh may only land on the revision it reserved.
         if capture_group_refresh_fence is not None:
             group_id, group_revision, reservation_id = capture_group_refresh_fence
@@ -3122,7 +3139,9 @@ def _process_conversation_steps(
                 and conversation.structured == Structured()
             )
             if is_initial_creation or waiting or raw_capture:
-                stored, persisted = _store_budget_waiting(uid, conversation, client_projection=client_projection)
+                stored, persisted = _store_budget_waiting(
+                    uid, conversation, client_projection=client_projection, before_persist=before_persist
+                )
                 report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
                 return stored
             # A retry/reprocess of an existing enriched row must not replace its
@@ -3735,43 +3754,6 @@ def continued_conversation_steps(uid, language_code, conversation, **kwargs) -> 
     if v3_policy.flag(conversation, 'recording') or v3_policy.flag(conversation, 'v3_derived'):
         return process_conversation(uid, language_code, conversation, **kwargs)
     return (yield from _continued_conversation_steps(uid, language_code, conversation, **kwargs))
-
-
-def _send_important_conversation_notification_if_needed(uid: str, conversation: Conversation) -> None:  # type: ignore[reportUnusedFunction]  # reserved for re-enablement
-    """
-    Send notification for long conversations (>30 minutes) that just completed.
-    Only sends once per conversation using Redis deduplication.
-    """
-
-    # Skip if conversation is discarded
-    if conversation.discarded:
-        return
-
-    # Check if we have valid timestamps to compute duration
-    if not conversation.started_at or not conversation.finished_at:
-        logger.error(f"Cannot compute duration for conversation {conversation.id}: missing timestamps")
-        return
-
-    # Calculate duration in seconds
-    duration_seconds = (conversation.finished_at - conversation.started_at).total_seconds()
-
-    # Only notify for conversations longer than 30 minutes (1800 seconds)
-    if duration_seconds < 1800:
-        return
-
-    # Check if notification was already sent for this conversation
-    if redis_db.has_important_conversation_notification_been_sent(uid, conversation.id):
-        logger.info(f"Important conversation notification already sent for {conversation.id}")
-        return
-
-    # Mark as sent before sending to prevent duplicates
-    redis_db.set_important_conversation_notification_sent(uid, conversation.id)
-
-    # Send the notification
-    logger.info(
-        f"Sending important conversation notification for {conversation.id} (duration: {duration_seconds/60:.1f} mins)"
-    )
-    send_important_conversation_message(uid, conversation.id)
 
 
 def retrieve_in_progress_conversation(uid: str) -> Optional[Dict[str, Any]]:

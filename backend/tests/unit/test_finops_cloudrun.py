@@ -355,6 +355,62 @@ def test_explicit_date_refuses_unsettled_and_accepts_the_hole():
     assert entry.dates_for_run(today, set(), "2026-09-27") == ["2026-09-27"]
 
 
+def _entry_main(monkeypatch, name, env, book_rc=0, run_rc=0):
+    entry = _load(name, _FINOPS / "cloudrun_entry.py")
+    for k in ("FINOPS_DATE", "FINOPS_BACKFILL_FROM", "FINOPS_SPEND_BACKFILL_FROM"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    calls = []
+    monkeypatch.setattr(entry.cloudrun, "assert_runtime_identity", lambda: "sa")
+    monkeypatch.setattr(entry, "ensure_config", lambda: None)
+    monkeypatch.setattr(entry, "load_present_days", lambda start, end: None)
+    monkeypatch.setattr(entry, "run_one", lambda date: calls.append(("run", date)) or run_rc)
+
+    def sub(date, backfill_from="", spend_only=False, book_only=False):
+        calls.append(("book" if book_only else "sub", date))
+        return book_rc
+
+    monkeypatch.setattr(entry, "subprocess_run", sub)
+    return entry.main(), calls
+
+
+def test_daily_run_writes_the_plan_book_before_the_heavy_dates(monkeypatch):
+    frontier = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=2)).isoformat()
+    rc, calls = _entry_main(monkeypatch, "finops_entry_book", {}, run_rc=1)
+    # The book lands first, so the failed full run still leaves today's snapshot.
+    assert calls == [("book", frontier), ("run", frontier)]
+    assert rc == 1
+
+
+def test_a_failed_book_step_only_warns(monkeypatch, capsys):
+    frontier = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=2)).isoformat()
+    rc, calls = _entry_main(monkeypatch, "finops_entry_book_fail", {}, book_rc=1)
+    assert calls == [("book", frontier), ("run", frontier)]
+    assert rc == 0
+    assert "plan book snapshot failed" in capsys.readouterr().err
+
+
+def test_explicit_reruns_take_no_book_snapshot(monkeypatch):
+    rc, calls = _entry_main(monkeypatch, "finops_entry_book_explicit", {"FINOPS_DATE": "2026-11-20"})
+    assert calls == [("run", "2026-11-20")]
+    assert rc == 0
+
+
+def test_a_failed_execution_has_a_declared_alert():
+    alert = json.loads((_BACKEND / "deploy/monitoring/finops-unit-cost-job-failed.alert.json").read_text())
+    [condition] = alert["conditions"]
+    threshold = condition["conditionThreshold"]
+    # The job's own name, the completed-execution metric, every non-success result, on the first one.
+    assert 'resource.labels.job_name="finops-unit-cost-job"' in threshold["filter"]
+    assert 'metric.type="run.googleapis.com/job/completed_execution_count"' in threshold["filter"]
+    assert 'metric.labels.result!="succeeded"' in threshold["filter"]
+    assert (threshold["comparison"], threshold["thresholdValue"], threshold["duration"]) == ("COMPARISON_GT", 0, "0s")
+    assert alert["enabled"] and alert["notificationChannels"] == []  # bound at apply time
+    workflow = (_BACKEND.parent / ".github/workflows/gcp_finops_unit_cost_job.yml").read_text()
+    assert "finops-unit-cost-job" in workflow  # the job name the alert keys on
+
+
 def test_pull_log_tail_is_what_cloud_logging_will_see(tmp_path, monkeypatch):
     monkeypatch.delenv("FINOPS_AUTH", raising=False)
     mod = _load("finops_ruc_tail", _FINOPS / "run_unit_cost.py")

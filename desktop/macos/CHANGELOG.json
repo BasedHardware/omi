@@ -2,6 +2,41 @@
   "unreleased": [],
   "releases": [
     {
+      "version": "0.12.592",
+      "date": "2026-12-22",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
+      "version": "0.12.591",
+      "date": "2026-12-22",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
+      "version": "0.12.590",
+      "date": "2026-12-20",
+      "changes": [
+        "Fixed CV1/Plaud Bluetooth audio framing and prevented dropped audio across transcription reconnects"
+      ]
+    },
+    {
+      "version": "0.12.589",
+      "date": "2026-12-20",
+      "changes": [
+        "Fixed missing notes when opening a recording from chat or a daily recap"
+      ]
+    },
+    {
+      "version": "0.12.588",
+      "date": "2026-12-19",
+      "changes": [
+        "Fixed conversation summaries staying blank after you open a completed recording"
+      ]
+    },
+    {
       "version": "0.12.587",
       "date": "2026-12-19",
       "changes": [

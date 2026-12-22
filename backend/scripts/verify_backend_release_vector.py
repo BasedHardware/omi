@@ -29,7 +29,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.cloud_run_scope import SELECTABLE, selected
 
-CLOUD_RUN_SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
+CLOUD_RUN_SERVICES = ('backend', 'backend-sync', 'backend-integration')
 LISTENER_SERVICE = 'backend-listen'
 MIN_CLOUD_RUN_TIMEOUT_SECONDS = 300
 DEFAULT_LATEST_READY_WAIT_SECONDS = 300.0

@@ -30,15 +30,24 @@ func TestInstallMigrationLint(t *testing.T) {
 			}
 		}
 	}
-	const index = "CREATE INDEX idx ON t (k);"
-	for _, sql := range []string{index, "-- drop old idea\nALTER TABLE t ADD COLUMN IF NOT EXISTS x text;", index + index} {
+	const column = "ALTER TABLE t ADD COLUMN IF NOT EXISTS x text;"
+	for _, sql := range []string{column, "-- drop old idea\n" + column, column + "ALTER TABLE t ADD y double precision;"} {
 		if !additiveSQL(sql) {
 			t.Errorf("refused %s", sql)
 		}
 	}
-	for _, sql := range []string{"DROP TABLE t", "ALTER TABLE t DROP COLUMN k", "ALTER TABLE t ALTER COLUMN k TYPE text", "UPDATE t SET k=0", "DELETE FROM t", "TRUNCATE t", "ALTER TABLE t RENAME TO x", "ALTER TABLE t ADD COLUMN id serial", "ALTER TABLE t ADD COLUMN k text DEFAULT random()", "CREATE INDEX CONCURRENTLY i ON t(k)", "DO $$ BEGIN END $$", "COMMIT", "/* comment */ DELETE FROM t", "-- x\rDELETE FROM t"} {
-		if additiveSQL(index + sql) {
-			t.Errorf("accepted %s", sql)
+	for _, sql := range []string{
+		"CREATE INDEX idx ON t (k);", "CREATE INDEX IF NOT EXISTS idx ON t USING btree (k);",
+		"CREATE UNIQUE INDEX idx ON t(k)", "CREATE INDEX CONCURRENTLY i ON t(k)",
+		"DROP TABLE t", "ALTER TABLE t DROP COLUMN k", "ALTER TABLE t ALTER COLUMN k TYPE text",
+		"UPDATE t SET k=0", "DELETE FROM t", "TRUNCATE t", "ALTER TABLE t RENAME TO x",
+		"ALTER TABLE t ADD COLUMN id serial", "ALTER TABLE t ADD COLUMN k text DEFAULT random()",
+		"DO $$ BEGIN END $$", "COMMIT", "/* comment */ DELETE FROM t", "-- x\rDELETE FROM t",
+	} {
+		for _, file := range []string{sql, column + sql, sql + ";" + column} {
+			if additiveSQL(file) {
+				t.Errorf("accepted %s", file)
+			}
 		}
 	}
 }
@@ -84,7 +93,7 @@ func TestInstallSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	runCommand("migration-plan", "current")
-	exec("DELETE FROM schema_sessionstore WHERE name='012_claim_runnable_index.sql'; DROP INDEX session_claim_priority,session_claim_lane,session_claim_attempts")
+	exec("DELETE FROM schema_sessionstore WHERE name='016_journal_generation.sql'; ALTER TABLE sessions DROP COLUMN journal_generation")
 	runCommand("migration-plan", "pending")
 	runCommand("migration-plan", "pending")
 	runCommand("migrate-additive", "pending")
@@ -94,15 +103,45 @@ func TestInstallSchema(t *testing.T) {
 	runCommand("migration-plan", "error")
 	runCommand("migrate-additive", "error")
 	exec("UPDATE schema_sessionstore SET name='014_soniox_staging.sql' WHERE name='held'")
-	// A later checksum failure must roll back the earlier pending index.
-	exec("DELETE FROM schema_sessionstore WHERE name='007_authorized_expiry.sql'; DROP INDEX session_compute_authorized_expiry")
-	exec("UPDATE schema_sessionstore SET checksum='changed' WHERE name='012_claim_runnable_index.sql'")
-	runCommand("migrate-additive", "error")
-	var absent bool
-	if err = pool.QueryRow(ctx, "SELECT to_regclass('session_compute_authorized_expiry') IS NULL").Scan(&absent); err != nil || !absent {
-		t.Fatalf("partial migration committed: %v", err)
-	}
-	exec("DELETE FROM schema_sessionstore WHERE name='011_audio_reservations.sql'")
+	// A pending manual-only cohort migration never applies automatically.
+	exec("UPDATE schema_sessionstore SET name='held' WHERE name='015_summary_cohort.sql'")
 	runCommand("migration-plan", "error")
 	runCommand("migrate-additive", "error")
+	exec("UPDATE schema_sessionstore SET name='015_summary_cohort.sql' WHERE name='held'")
+	exec("UPDATE schema_sessionstore SET name='held' WHERE name='020_summary_cohort_deletions.sql'")
+	runCommand("migration-plan", "error")
+	runCommand("migrate-additive", "error")
+	exec("UPDATE schema_sessionstore SET name='020_summary_cohort_deletions.sql' WHERE name='held'")
+	// A deployment that already has 020 must still install 018 manually.
+	exec(`DELETE FROM schema_sessionstore WHERE name='018_record_retention.sql';
+		DROP TABLE session_record_retention;
+		ALTER TABLE session_chunks DROP COLUMN retention_generation, DROP COLUMN retention_ambiguous`)
+	runCommand("migration-plan", "error")
+	runCommand("migrate-additive", "error")
+	if err = migrateWorkerd(ctx, store, url, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("manual installation of 018 after 020: %v", err)
+	}
+	runCommand("migration-plan", "current")
+	// A later checksum failure must roll back the earlier pending column.
+	exec("DELETE FROM schema_sessionstore WHERE name='016_journal_generation.sql'; ALTER TABLE sessions DROP COLUMN journal_generation")
+	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='017_backfill_purge.sql'")
+	runCommand("migrate-additive", "error")
+	var absent bool
+	if err = pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='sessions'::regclass
+		AND attname='journal_generation' AND NOT attisdropped)`).Scan(&absent); err != nil || !absent {
+		t.Fatalf("partial migration committed: %v", err)
+	}
+	// Restore the ledger before testing an independently pending index.
+	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='017_backfill_purge.sql'")
+	runCommand("migrate-additive", "pending")
+	exec("UPDATE schema_sessionstore SET name='held' WHERE name='011_audio_reservations.sql'")
+	runCommand("migration-plan", "error")
+	runCommand("migrate-additive", "error")
+	exec("UPDATE schema_sessionstore SET name='011_audio_reservations.sql' WHERE name='held'")
+	exec("DELETE FROM schema_sessionstore WHERE name='007_authorized_expiry.sql'; DROP INDEX session_compute_authorized_expiry")
+	runCommand("migration-plan", "error")
+	runCommand("migrate-additive", "error")
+	if err = pool.QueryRow(ctx, "SELECT to_regclass('session_compute_authorized_expiry') IS NULL").Scan(&absent); err != nil || !absent {
+		t.Fatalf("automatic migration recreated a locking index: %v", err)
+	}
 }

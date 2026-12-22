@@ -139,7 +139,7 @@ void main() {
       final row = ledger.testWals.single;
       expect(row.recordWaitLongAnswers, answer);
       expect(row.retryCount, 0);
-      final due = clock.now().add(answer == 4 ? const Duration(hours: 6) : const Duration(minutes: 30));
+      final due = clock.now().add(answer == 4 ? const Duration(hours: 6) : Duration(minutes: 30 << (answer - 1)));
       if (answer == 1 || answer == 4) await restart();
       clock.advanceTo(due.subtract(const Duration(seconds: 1)));
       await ledger.syncAll();

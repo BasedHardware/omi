@@ -5,7 +5,7 @@ import math
 import re
 from datetime import datetime, timedelta, timezone
 
-from config.conversations_v3 import home_lists_short, junk_loop_guards_enabled
+from config.conversations_v3 import home_lists_short, junk_loop_guards_enabled, unresolved_loop_guard_enabled
 from config.refactor_modes import default_on
 
 from utils.conversations.admission import fragment_title, user_curated
@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 # A listed short conversation this close to a listed full one is a fragment of the same talk (hide_short_beside).
 SHORT_BESIDE_REACH = timedelta(minutes=5)
 UNCERTAIN_FRAGMENT_WORDS = 20
+# Keep unowned background clips below the word minimum hidden even when short cards are listed.
+BACKGROUND_CLIP_SECONDS = 60
 HOME_FRAGMENT_FILTER_ENV = 'CONVERSATIONS_V3_HOME_FRAGMENT_FILTER'
 # A titled card that ended longer ago than this keeps its place on Home when its window is rebuilt (keep_settled).
 SETTLED_AGE = timedelta(days=1)
@@ -56,10 +58,14 @@ def project(
     own_words=None,
     uncertain_background_min_words=150,
     list_short=False,
+    clip_seconds=None,
 ):
     """``(kind, hidden, reason)``. ``list_short`` keeps a finished automatic conversation under the word
     minimum on Home: it was listed while in progress, so hiding it at the end reads as a lost conversation.
-    Its reason still names the minimum, which is what keeps it out of conversation-created delivery."""
+    Its reason still names the minimum, which is what keeps it out of conversation-created delivery.
+    ``clip_seconds`` (``unowned_clip_seconds``) is the card's length when nobody on it is recognised or labelled: the
+    outline's background verdict then hides a clip under ``BACKGROUND_CLIP_SECONDS`` only below the configured word minimum.
+    """
     uncertain = kind == 'background' and not any(
         recordings[rid].get('_v3_wearer_recognized')
         or any(s.get('is_user') is True for s in recordings[rid].get('transcript_segments') or [])
@@ -68,10 +74,11 @@ def project(
     if uncertain:
         count = words if own_words is None else own_words
         kind = 'conversation'
+        clip = clip_seconds is not None and clip_seconds < BACKGROUND_CLIP_SECONDS
         if finished and not manual_end and count < uncertain_background_min_words:
             return (
                 kind,
-                not list_short or (count < UNCERTAIN_FRAGMENT_WORDS and fragment_filter_enabled()),
+                clip or not list_short or (count < UNCERTAIN_FRAGMENT_WORDS and fragment_filter_enabled()),
                 'uncertain_background_below_word_minimum',
             )
     if kind in {'media', 'background'}:
@@ -80,6 +87,25 @@ def project(
     if finished and not manual_end and words < MIN_HOME_WORDS:
         return kind, not list_short, 'below_word_minimum'
     return kind, False, 'wearer_recognition_uncertain' if uncertain else 'manual_end' if manual_end else 'conversation'
+
+
+def unowned_clip_seconds(segments, seconds):
+    """``seconds`` for ``project``'s short-clip rule, or None where it does not apply."""
+    from utils.conversations.v3 import pre_filter
+
+    return seconds if unresolved_loop_guard_enabled() and pre_filter.unowned(segments) else None
+
+
+def unowned_junk(segments, language):
+    """The Home hide reason of an automatic card nobody is recognised or labelled on whose own words prove it is not a
+    talk (``CONVERSATIONS_V3_UNRESOLVED_LOOP_GUARD``), or None. A missing owner alone never hides a card."""
+    from utils.conversations.v3 import pre_filter
+
+    if not unresolved_loop_guard_enabled():
+        return None
+    if pre_filter.hallucination_loop(segments, language):
+        return 'recognizer_loop'
+    return 'transit_announcement' if pre_filter.transit_announcements(segments) else None
 
 
 def _span(row):

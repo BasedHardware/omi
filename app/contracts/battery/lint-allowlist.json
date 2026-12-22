@@ -466,8 +466,8 @@
     {
       "rule": "ui-sync-file-io",
       "path": "app/lib/services/wals/local_wal_sync.dart",
-      "count": 7,
-      "reason": "UI isolate today: receipt typeSync and file/sidecar deleteSync in the orphan receipt cleanup (lines ~3065-3082), existsSync before an upload and before playback (~4524, ~5005). Neon RC1: move to the worker or async."
+      "count": 2,
+      "reason": "Existing file checks before upload and playback."
     },
     {
       "rule": "ui-sync-file-io",

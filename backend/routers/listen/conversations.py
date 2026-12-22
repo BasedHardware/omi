@@ -1547,9 +1547,9 @@ class LiveConversationController:
             if sealed:
                 self._unsealed_rotations.pop(conversation_id, None)
                 self._batch_producer_tokens.pop(conversation_id, None)
-                if pending.timeout_rollover:
-                    continue
-                record_rotation('rotated')
+                # Quiet server-batch rollovers seal here even with v3 duration rotation disabled.
+                if not pending.timeout_rollover:
+                    record_rotation('rotated')
                 if (cohort := getattr(getattr(self.host, 'receiver', None), 'edge_vad_cohort', None)) is not None:
                     VAD_ROTATIONS.labels(cohort).inc()
                 continue

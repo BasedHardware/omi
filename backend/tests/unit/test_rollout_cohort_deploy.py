@@ -52,11 +52,9 @@ def test_helm_retains_legacy_fallbacks(component, stage):
         else:
             assert env['SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST'] == ''
         if component == 'backend-listen':
-            for key in (
-                'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST',
-                'STT_LIVE_DEMAND_UID_ALLOWLIST',
-            ):
-                assert env[key]
+            assert env['STT_LIVE_DEMAND_UID_ALLOWLIST']
+            # Widened to every uid (SCA-10037, DEC-SYN-003): declared and empty.
+            assert env['SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST'] == ''
     if stage == 'dev':
         if component == 'pusher':
             assert env['TRANSCRIPTION_SHADOW_UID_ALLOWLIST'] == 'omi-release-probe'

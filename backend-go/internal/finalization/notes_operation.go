@@ -173,7 +173,7 @@ func (s *Service) postNotes(ctx context.Context, run *queue.Run, claim Claim, sn
 	var text string
 	var sourceChangedBeforePost bool
 	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
-		if err := s.Documents.CheckLive(ctx, g, claim.Intent, syncRevision); err != nil {
+		if err := s.Documents.CheckLive(ctx, g, claim, syncRevision, snapshot.PrivacyGeneration); err != nil {
 			sourceChangedBeforePost = errors.Is(err, ErrSourceChanged)
 			return err
 		}

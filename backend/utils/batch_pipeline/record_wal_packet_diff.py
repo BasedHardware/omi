@@ -67,15 +67,18 @@ _slot = threading.BoundedSemaphore(1)
 _SHADOW_TASKS: set[asyncio.Task[Any]] = set()
 
 # Static allowlisted reasons for check_failed logs; never log raw exception strings or user data.
+# The former single ``frame_table`` bucket mixed eight unrelated writer/reader violations
+# under one label, so prod could not say which rule tripped. The names below stay static
+# and carry no raw bytes or exception text, satisfying the same safety contract.
 _CHECK_FAILED_REASONS = {
-    'invalid capture frame table': 'frame_table',
-    'invalid capture frame': 'frame_table',
-    'capture frames overlap': 'frame_table',
-    'capture gap marker differs from frame positions': 'frame_table',
-    'invalid packet proof': 'frame_table',
-    'invalid packet offset': 'frame_table',
-    'invalid frame duration': 'frame_table',
-    'PCM manifest byte length differs from sample count': 'frame_table',
+    'invalid capture frame table': 'frame_table_shape',
+    'invalid capture frame': 'frame_field',
+    'capture frames overlap': 'frame_overlap',
+    'capture gap marker differs from frame positions': 'frame_gap_marker',
+    'invalid packet proof': 'packet_proof',
+    'invalid packet offset': 'packet_offset',
+    'invalid frame duration': 'frame_duration',
+    'PCM manifest byte length differs from sample count': 'pcm_byte_length',
     'manifest length changed': 'manifest_length',
     'manifest does not cover live object length': 'manifest_length',
     'manifest digest changed': 'manifest_binding',
@@ -256,9 +259,13 @@ def _derive_slices(
 
     Equivalent in custody authority to ``wal_duplicate_source_v1`` for ``raw-live/`` slices
     (and stricter on ``state == 'committed'`` and ``live_receipt_overlap_samples`` exclusion).
-    In shadow mode (``allow_chunk_windows=True``), also derives 48 kHz capture-time windows
-    from ``chunks/`` refs using the AAD-authenticated ``capture_at``, ``start_frame``, and ``frames``
-    without reading any ``chunks/`` GCS objects.
+    With ``allow_chunk_windows=True`` (the verdict() default for both shadow and enforce), also
+    derives 48 kHz capture-time windows from ``chunks/`` refs using the AAD-authenticated
+    ``capture_at``, ``start_frame``, and ``frames`` without reading any ``chunks/`` GCS objects:
+    the admitted bytes are the same committed OMIRECORD1 manifests that admit ``raw-live/``
+    refs, and ``91.8%`` of live prod intakes carry only ``chunks/`` refs. ``record_wal_duplicate``
+    keeps ``allow_chunk_windows=False`` because its whole-bundle proof matches the per-packet
+    offset table on ``raw-live/`` objects, not a capture-time window.
     """
     if (
         row.get('record_audio_closed') is not True
@@ -374,19 +381,29 @@ def verdict(
     artifacts: Any = None,
     coalesced=False,
     files=None,
+    allow_chunk_windows=True,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
 
-    Uses ``attestation['slices']`` when present. When absent in shadow mode (``enforce=False``),
-    derives admitted slices at check time from committed record jobs' AAD-authenticated
-    ``OMIRECORD1`` manifests; ``enforce=True`` strictly requires explicit intake attestation.
-    Without an authoritative slice source (including overlap-masked or uncommitted jobs), fails
-    closed with ``not_attested``.
+    Uses ``attestation['slices']`` when present. When absent, derives admitted slices at check
+    time from committed record jobs' AAD-authenticated ``OMIRECORD1`` manifests; coalesced
+    intakes still require explicit attestation because their source union is not reconstructable
+    here. Both shadow and enforce derive the same ``raw-live/`` slices and 48 kHz
+    ``chunk_window`` slices from the AAD-authenticated ``capture_at``/``start_frame``/``frames``
+    on each ref — the same custody authority as an intake-time attestation and the only source
+    admitted by ``91.8%`` of live prod intakes. Any uncommitted job, privacy-generation
+    mismatch, overlap-masked job, coalesced intake, tampered/non-manifest staged blob, invalid
+    chunk bounds/sample rate or chunk ref outside ``{private_archive_bucket, derived_audio_bucket}``
+    fails closed as ``not_attested``, so audio the record trimmed, masked or never admitted is
+    never released.
     """
     slices = (attestation or {}).get('slices')
     has_attested = isinstance(slices, list) and bool(slices)
-    if not has_attested:
-        if enforce or coalesced:
+    # Rollover must prove exact raw offsets from the committed jobs even if the intake
+    # carries an attestation. A stale or contradictory table cannot broaden coverage.
+    derive = not has_attested or not allow_chunk_windows
+    if derive:
+        if coalesced:
             return PacketDiff('not_attested')
         try:
             if not _eligible_jobs(uid, cid, jobs):
@@ -396,8 +413,8 @@ def verdict(
     try:
         reads = SampleReads(budget)
         generation, row = authority_reads.authority(store, uid, cid, source, device, budget, reads)
-        if not has_attested:
-            slices = _derive_slices(
+        if derive:
+            derived = _derive_slices(
                 uid,
                 cid,
                 generation,
@@ -406,10 +423,11 @@ def verdict(
                 artifacts,
                 private_archive_bucket(),
                 budget,
-                allow_chunk_windows=not enforce,
+                allow_chunk_windows=allow_chunk_windows,
             )
-            if not slices:
+            if not derived or (has_attested and derived != slices):
                 return PacketDiff('not_attested')
+            slices = derived
         if files is None:
             files = read_staged_packets(paths, budget, normalize_opus_names=True)
         versions: list = []
@@ -424,7 +442,7 @@ def verdict(
             files,
             runs,
             budget.timeout,
-            admitted_positions(slices, ordered, budget, allow_chunk_windows=not enforce),
+            admitted_positions(slices, ordered, budget, allow_chunk_windows=allow_chunk_windows),
         )
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
@@ -602,31 +620,9 @@ async def evaluate(
     coalesced=False,
 ) -> str:
     """Count one verdict for ``mode`` (shadow or enforce) and return its state. Never raises."""
-    if not _slot.acquire(blocking=False):
-        metrics.packet_diff.labels(mode, 'skipped_busy').inc()
-        return 'skipped_busy'
-    started = time.monotonic()
-    budget = ArtifactReadBudget(started + DEADLINE_SECONDS, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
 
-    def finished(_task):
-        # Only when the blocking read has really ended, so a cancelled request cannot
-        # free the slot while its thread still runs.
-        _slot.release()
-        elapsed = time.monotonic() - started
-        metrics.packet_diff_seconds.inc(elapsed)
-        metrics.packet_diff_fetch_bytes.inc(budget.received_bytes)
-        metrics.packet_diff_duration_seconds.observe(elapsed)
-        metrics.packet_diff_fetch_bytes_hist.observe(budget.received_bytes)
-
-    has_attested = isinstance((attestation or {}).get('slices'), list) and bool((attestation or {}).get('slices'))
-    if has_attested or mode == 'enforce':
-        coro = run_blocking(
-            sync_executor, verdict, paths, uid, cid, source, device, store, budget, mode == 'enforce', attestation
-        )
-    else:
-        coro = run_blocking(
-            sync_executor,
-            verdict,
+    def check(budget):
+        result = verdict(
             paths,
             uid,
             cid,
@@ -640,12 +636,36 @@ async def evaluate(
             artifacts=artifacts_factory,
             coalesced=coalesced,
         )
-    task = asyncio.ensure_future(coro)
+        return result, None
+
+    result, _ = await bounded_check(mode, check)
+    return result.state
+
+
+async def bounded_check(mode, check):
+    """Share one slot and deadline across packet proof and any enclosing replay checks."""
+    if not _slot.acquire(blocking=False):
+        metrics.packet_diff.labels(mode, 'skipped_busy').inc()
+        return PacketDiff('skipped_busy'), None
+    started = time.monotonic()
+    budget = ArtifactReadBudget(started + DEADLINE_SECONDS, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
+
+    def finished(_task):
+        # Only when the blocking read has really ended, so a cancelled request cannot
+        # free the slot while its thread still runs.
+        _slot.release()
+        elapsed = time.monotonic() - started
+        metrics.packet_diff_seconds.inc(elapsed)
+        metrics.packet_diff_fetch_bytes.inc(budget.received_bytes)
+        metrics.packet_diff_duration_seconds.observe(elapsed)
+        metrics.packet_diff_fetch_bytes_hist.observe(budget.received_bytes)
+
+    task = asyncio.ensure_future(run_blocking(sync_executor, check, budget))
     task.add_done_callback(finished)
     try:
-        result = await asyncio.shield(task)
+        result, reply = await asyncio.shield(task)
     except Exception:
-        result = PacketDiff('check_failed')
+        result, reply = PacketDiff('check_failed'), None
     metrics.packet_diff.labels(mode, result.state).inc()
     metrics.packet_diff_audio_seconds.labels(mode, 'matched').inc(result.matched_seconds)
     metrics.packet_diff_audio_seconds.labels(mode, 'unmatched').inc(result.unmatched_seconds)
@@ -659,4 +679,4 @@ async def evaluate(
         budget.received_bytes,
         budget.objects,
     )
-    return result.state
+    return result, reply

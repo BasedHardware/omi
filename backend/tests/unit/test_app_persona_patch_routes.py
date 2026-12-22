@@ -137,7 +137,7 @@ def _persona_patch(monkeypatch, events, payload, stored=None, file=None):
     stored = dict(PERSONA if stored is None else stored)
     monkeypatch.setattr(apps_router, 'run_blocking', _run_blocking)
     _stub_app_store(monkeypatch, events, stored)
-    monkeypatch.setattr(apps_router, 'save_username', lambda *a: None)
+    monkeypatch.setattr(apps_router, 'claim_username', lambda *a: None)
     monkeypatch.setattr(apps_router, 'generate_persona_desc', lambda uid, name: 'generated')
     monkeypatch.setattr(apps_router, 'generated_compute_configured', lambda: False)
 
@@ -194,3 +194,15 @@ def test_upload_logo_unlinks_staging_on_failure(failing_upload, staging):
     with pytest.raises(RuntimeError):
         apps_router._upload_logo('app-1', b'png')
     assert not list(staging.iterdir())
+
+
+def test_a_username_another_account_holds_is_a_409(monkeypatch):
+    def taken(_username, _uid):
+        raise ValueError('username_taken')
+
+    monkeypatch.setattr(apps_router, 'run_blocking', _run_blocking)
+    monkeypatch.setattr(apps_router, 'claim_username', taken)
+
+    with pytest.raises(apps_router.HTTPException) as error:
+        asyncio.run(apps_router._claim_username('alice', 'uid-b'))
+    assert error.value.status_code == 409

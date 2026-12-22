@@ -1,5 +1,8 @@
 package com.friend.ios.ble
 
+import android.content.Context
+import androidx.core.content.ContextCompat
+
 /** Scoped to explicitly saved pairings; scan results never authorize retries. */
 internal class BleSavedReconnect {
     private val blocked = mutableSetOf<String>()
@@ -49,3 +52,29 @@ internal class BleSavedReconnect {
 /** Companion callbacks for a superseded association must not revive its old link. */
 internal fun matchesManagedDevice(address: String, saved: String?): Boolean =
     saved == null || saved.substringBefore("|").equals(address, ignoreCase = true)
+
+/**
+ * The saved pendant (address, requiresBond) a start with no UI may reconnect. The service
+ * outlives the app only in persistent mode (Background Mode), so only then is it restored.
+ */
+internal fun savedDeviceToRestore(
+    persistentMode: Boolean,
+    userDisconnected: Boolean,
+    bluetoothGranted: Boolean,
+    saved: String?,
+): Pair<String, Boolean>? {
+    if (!persistentMode || userDisconnected || !bluetoothGranted) return null
+    val parts = saved?.split("|") ?: return null
+    if (parts.size != 2 || parts[0].isBlank()) return null
+    return parts[0] to parts[1].toBoolean()
+}
+
+internal fun savedDeviceToRestore(context: Context): Pair<String, Boolean>? {
+    val prefs = context.getSharedPreferences("ble_config", Context.MODE_PRIVATE)
+    return savedDeviceToRestore(
+        persistentMode = OmiBleForegroundService.isPersistentModeEnabled(context),
+        userDisconnected = prefs.getBoolean("user_disconnected", false),
+        bluetoothGranted = ContextCompat.checkSelfPermission(context, "android.permission.BLUETOOTH_CONNECT") == 0,
+        saved = prefs.getString("managed_device", null),
+    )
+}

@@ -11,9 +11,11 @@ from uuid import uuid4
 
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from prometheus_client import Counter
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 
 from config.firestore_read_levers import lever_enabled
+from config.record_audio import record_identity
 from config.record_wal_storage import new_record_wal_route
 from database.privacy_check_metrics import STATUS_SKIP
 from database._client import run_transactional, get_data_plane_firestore_client
@@ -36,6 +38,10 @@ FILE_KIND = 'record_wal_file'
 PENDING_REASON = 'source_alignment_pending'
 SETTLED_REASON = 'source_alignment_settled'
 FENCE_SECONDS = 600
+FIRST_ACCEPTS = Counter(
+    'omi_record_wal_handoff_first_accepts_total',
+    'First acknowledged durable acceptances of an exact WAL bundle',
+)
 
 
 class HandoffConflict(RuntimeError):
@@ -80,7 +86,7 @@ def check_owner_authority(
     allow_retained_merge=False,
     verify_upload_context=True,
 ):
-    snapshots = {}
+    snapshots: dict = {}
     check = assert_batch_write_allowed
     options = {}
     if sampling_read_budget is not None:
@@ -95,10 +101,35 @@ def check_owner_authority(
         snapshots=snapshots,
         **options,
     )
-    row = snapshots.get('conversations', {}).get(cid) or {}
-    user = snapshots.get('user') or {}
+    # SCA-9435: under bpp_owner_memo_enforce the owner memo (batch_pipeline_privacy)
+    # certifies ids without walking their rows, so ``snapshots`` can come back empty
+    # even for a certified (uid, cid). Phase 2 still needs the owner context, so we
+    # read exactly the missing conversation/user document inside this transaction.
+    # Deleted-conversation tombstones and privacy generation were already enforced by
+    # the memo path; a stale row here would abort the transaction at commit.
+    user = snapshots.get('user')
+    conversations = snapshots.setdefault('conversations', {})
+    row = conversations.get(cid)
+    if user is None:
+        user_snapshot = client.collection('users').document(uid).get(transaction=tx)
+        user = user_snapshot.to_dict() or {}
+        snapshots['user'] = user
+    if row is None:
+        row_snapshot = (
+            client.collection('users').document(uid).collection('conversations').document(cid).get(transaction=tx)
+        )
+        row = row_snapshot.to_dict() or {}
+        conversations[cid] = row
     target_id = row.get(MERGE_TARGET_FIELD)
-    successor = snapshots.get('conversations', {}).get(target_id) or {}
+    successor = conversations.get(target_id)
+    if successor is None and target_id:
+        successor_snapshot = (
+            client.collection('users').document(uid).collection('conversations').document(target_id).get(transaction=tx)
+        )
+        successor = successor_snapshot.to_dict() or {}
+        conversations[target_id] = successor
+    if successor is None:
+        successor = {}
     retained = (
         allow_retained_merge
         and row.get(SETTLED_FIELD) is True
@@ -132,9 +163,20 @@ def has_receipts(uid, cid, *, firestore_client=None):
     return bool(row.get('record_wal_handoff_present'))
 
 
-def python_owns_wal(view, uid):
-    """Recheck the pin at commit in case an ambient upload enrolled this owner during proof."""
-    return read_pin(view.get('owners', privacy_owner_key(uid))).engine == 'python'
+def python_owns_recording(view, uid, content, content_id=None):
+    """Per-recording WAL fence, re-read inside the writer's transaction.
+
+    Python may write WAL custody for this recording when the owner is pinned to
+    Python, or when no Go ``native_record`` fence (``engine == 'go'``) holds
+    either of its content keys. A Go-pinned owner's Python-owned
+    ``batch_live_v1`` recording still settles here. Go's ``_claim`` writes its
+    fence on ``{uid}/{content}`` in a transaction that refuses a row with
+    ``record_wal_handoff_present``, so both sides read what the other writes.
+    """
+    if read_pin(view.get('owners', privacy_owner_key(uid))).engine == 'python':
+        return True
+    keys = dict.fromkeys(key for key in (content, content_id) if key)
+    return all(view.get('content', f'{uid}/{key}').get('engine') != 'go' for key in keys)
 
 
 def begin(client, namespace, uid, cid, files, source, device):
@@ -212,9 +254,10 @@ def begin(client, namespace, uid, cid, files, source, device):
     return run_transactional(client, acquire, transient=True)
 
 
-def commit(client, namespace, fence, receipts):
+def commit(client, namespace, fence, receipts, content_id=None):
     """CAS owner/privacy/fence; commit every original, work, wake and revision."""
     uid, cid, job_id = fence['owner_id'], fence['conversation_id'], fence['job_id']
+    content, _ = record_identity(uid, cid)
     ref = _ref(client, namespace, job_id)
 
     @firestore.transactional
@@ -228,8 +271,8 @@ def commit(client, namespace, fence, receipts):
             raise HandoffConflict('record upload revision regressed')
         current = ref.get(transaction=tx).to_dict() or {}
         if current.get('state') == 'accepted':
-            return current
-        if not python_owns_wal(FirestoreTransaction(client, namespace, tx), uid):
+            return current, False
+        if not python_owns_recording(FirestoreTransaction(client, namespace, tx), uid, content, content_id):
             raise HandoffConflict('sync owner changed before WAL commit')
         if row.get(SETTLED_FIELD) is True:
             raise HandoffConflict('duplicate settlement owns the record')
@@ -310,9 +353,12 @@ def commit(client, namespace, fence, receipts):
         tx.set(ref, accepted)
         conversation = client.collection('users').document(uid).collection('conversations').document(cid)
         tx.update(conversation, {'record_upload_revision': revision, 'record_wal_handoff_present': True})
-        return accepted
+        return accepted, True
 
-    return run_transactional(client, finish, transient=True)
+    accepted, first_accept = run_transactional(client, finish, transient=True)
+    if first_accept:
+        FIRST_ACCEPTS.inc()
+    return accepted
 
 
 def check_fence(client, namespace, fence):
@@ -395,6 +441,56 @@ def settle(client, namespace, uid, job_id, method):
         settled = {**bundle, 'settled_at': now, 'settlement': method}
         tx.set(ref, settled)
         return settled
+
+    return run_transactional(client, run, transient=True)
+
+
+def abandon(client, namespace, fence):
+    """Release this request's preparing fence and capacity reservation.
+
+    Called by the handoff caller after ``commit`` raised ``HandoffConflict``:
+    a Go fence landed between routing and commit, the upload revision
+    regressed, or another writer superseded this exact-request fence. Only
+    touches rows this request still owns. An ``accepted`` bundle or a
+    reassigned fence leaves this a no-op (returns ``False``). On release the
+    freshly uploaded objects can safely be deleted by the caller.
+    """
+    uid, job_id = fence['owner_id'], fence['job_id']
+    ref = _ref(client, namespace, job_id)
+
+    @track_queue_transaction(firestore.transactional)
+    def run(tx):
+        current = ref.get(transaction=tx).to_dict() or {}
+        if current.get('state') == 'accepted':
+            return False
+        if not current or current.get('fence_token') != fence.get('fence_token'):
+            return False
+        file_rows = []
+        for entry in fence['files']:
+            file_ref = _file_ref(client, namespace, entry['file_id'])
+            data = file_ref.get(transaction=tx).to_dict() or {}
+            if data.get('kind') == FILE_KIND or data.get('receipt'):
+                # A concurrent commit landed this file; keep the row and its
+                # obligation intact.
+                return False
+            file_rows.append((file_ref, data))
+        charges = [data['quota_bytes'] for _, data in file_rows if 'quota_bytes' in data]
+        ledgers = capacity.read_ledgers(client, tx, uid) if charges else None
+        # All reads above, all writes below (including on retries).
+        if ledgers is not None:
+            capacity.write_release(tx, *ledgers, charges)
+        for file_ref, data in file_rows:
+            if 'wal_pending_since' in data:
+                stage_queue_rows(
+                    tx,
+                    'record_wal_handoff',
+                    'done',
+                    accepted_at=data.get('wal_pending_since'),
+                    disposition='abandoned',
+                )
+            tx.delete(file_ref)
+        tx.delete(ref)
+        return True
 
     return run_transactional(client, run, transient=True)
 

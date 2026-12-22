@@ -5,6 +5,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/wals/flash_page_wal_sync.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
@@ -44,6 +45,8 @@ class WalSyncs implements IWalSync {
   static const _deviceListChanged = 'Device recording list changed; refresh and try again';
   Future<bool>? _ringPass;
   Timer? _ringProbe;
+  bool _waitingForRingChange = false;
+  bool get _coveredInBackground => _ringForegroundState?.value == false && LockedParkV2.enabled && ring.liveTailOnly;
   int _ringGeneration = 0;
   int? _ringPassGeneration;
   bool Function()? _shouldDrainRing;
@@ -177,6 +180,7 @@ class WalSyncs implements IWalSync {
 
   void _cancelRingDrain() {
     _ringGeneration++;
+    _waitingForRingChange = false;
     _retryRingAfterSettlement = false;
     _ringProbe?.cancel();
     _ringProbe = null;
@@ -225,7 +229,19 @@ class WalSyncs implements IWalSync {
     }
     // Live marks/INFO can arrive several times per second, including in response
     // to our own commands. Let the scheduled probe cover those notifications.
+    if (fromBle && _waitingForRingChange && _ringForegroundState?.value == false && LockedParkV2.enabled) {
+      // INFO normally precedes its mark. A matching mark cancels the pending
+      // read. A real gap keeps one deadline even if more INFO arrives.
+      if (ring.liveTailOnly) {
+        _ringProbe?.cancel();
+        _ringProbe = null;
+      } else {
+        _ringProbe ??= Timer(_ringProbeInterval, _probeRing);
+      }
+      return Future.value(false);
+    }
     if (fromBle && _ringProbe != null) return Future.value(false);
+    _waitingForRingChange = false;
     _ringProbe?.cancel();
     _ringProbe = null;
     final generation = _ringPassGeneration = _ringGeneration;
@@ -247,7 +263,7 @@ class WalSyncs implements IWalSync {
               },
             );
       try {
-        if (!current()) return false;
+        if (!current() || (!manual && _shouldDrainRing?.call() != true)) return false;
         DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {'fw': _resolvedFirmware ?? ''});
         await ring.syncAll(manual: manual);
         completedRange = current() && (await ring.getMissingWals()).isEmpty;
@@ -268,13 +284,18 @@ class WalSyncs implements IWalSync {
       } else if (current() && !_ringPausedByUser && _shouldDrainRing?.call() == true) {
         // Refresh immediately after a completed snapshot. Failed or empty
         // probes back off so a quiet or disk-constrained device stays quiet.
-        _ringProbe = Timer(completedRange ? Duration.zero : _ringProbeInterval, () {
-          _ringProbe = null;
-          unawaited(wakeRingDrain());
-        });
+        _waitingForRingChange = !completedRange && _coveredInBackground;
+        if (!_waitingForRingChange) _ringProbe = Timer(completedRange ? Duration.zero : _ringProbeInterval, _probeRing);
       }
     });
     return _ringPass!;
+  }
+
+  void _probeRing() {
+    _ringProbe = null;
+    if (_ringPausedByUser || _shouldDrainRing?.call() != true) return;
+    _waitingForRingChange = _coveredInBackground;
+    if (!_waitingForRingChange) unawaited(wakeRingDrain());
   }
 
   /// Called from DeviceProvider when a device connects/disconnects so the
@@ -348,6 +369,7 @@ class WalSyncs implements IWalSync {
     SyncUploadGate? phoneUploadGate,
     DateTime Function()? phoneNow,
     Timer Function(Duration, void Function(Timer))? phonePeriodic,
+    Timer Function(Duration, void Function())? phoneOnce,
     Future<SyncJobFetch> Function(String jobId)? phoneJobStatusFetcher,
     WalCoverageTelemetryEmitter? phoneCoverageTelemetry,
     Future<int?> Function()? phoneFreeDiskBytes,
@@ -360,6 +382,7 @@ class WalSyncs implements IWalSync {
           uploadGate: phoneUploadGate,
           now: phoneNow,
           periodic: phonePeriodic,
+          once: phoneOnce,
           freeDiskBytes: phoneFreeDiskBytes,
           persistWals: phonePersistWals,
           jobStatusFetcher: phoneJobStatusFetcher,

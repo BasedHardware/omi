@@ -221,6 +221,27 @@ func reveal(codec crypt.Codec, owner string, raw any, compressed bool) (any, err
 	return nil, crypt.ErrUnreadable
 }
 
+// NoUserCorrections recognizes empty logical lists and their canonical
+// compressed representation. Unknown or unreadable storage is not empty.
+func NoUserCorrections(row map[string]any) bool {
+	if row["has_transcript_corrections"] != nil && row["has_transcript_corrections"] != false {
+		return false
+	}
+	value := row[correctionsField]
+	if value == nil {
+		return !truthy(row[correctionsField+"_compressed"])
+	}
+	if blob, ok := value.([]byte); ok && row[correctionsField+"_compressed"] == true {
+		decoded, err := inflateJSON(blob)
+		if err != nil {
+			return false
+		}
+		value = decoded
+	}
+	list, ok := value.([]any)
+	return ok && len(list) == 0
+}
+
 func inflateJSON(data []byte) (any, error) {
 	const limit = 64 << 20
 	reader, err := zlib.NewReader(bytes.NewReader(data))

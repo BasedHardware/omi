@@ -35,7 +35,7 @@ def serving(monkeypatch, runtime):
     monkeypatch.setattr(live_router, '_capacity_until', {})
 
 
-def host():
+def host(websocket=None):
     return SimpleNamespace(
         stt_service=st.STTService.modulate,
         stt_language='en',
@@ -47,14 +47,16 @@ def host():
         is_multi_channel=False,
         use_custom_stt=False,
         session_id='synthetic',
-        request=SimpleNamespace(uid='synthetic', vad_gate_override=False, websocket=AsyncMock()),
+        request=SimpleNamespace(
+            uid='synthetic', vad_gate_override=False, websocket=AsyncMock() if websocket is None else websocket
+        ),
         state=SimpleNamespace(active=True, stt_terminal_failure=False),
         client_device_context=SimpleNamespace(platform='ios'),
     )
 
 
-def dead_receiver():
-    actual = ListenReceiver(host(), [], {})
+def dead_receiver(websocket=None):
+    actual = ListenReceiver(host(websocket), [], {})
     previous = Replacement(lambda _: None)
     previous.is_connection_dead = True
     previous.typed_death_reason = 'modulate_serve_error'

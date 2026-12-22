@@ -331,3 +331,132 @@ def test_title_polish_follows_the_owner_perspective_kill_switch(monkeypatch):
 def test_title_polish_reads_a_conversation_model_too():
     model = SimpleNamespace(v3_derived=True, title_locked=True, tile_state='writing', v3_rewrites=0, user_title=None)
     assert quality_levers.synthesized_title(model, 'Unclear speech', 'Garden plan') == 'Garden plan'
+
+
+BOARD = 'The board approved spending above the limit. An investor asked for a board seat.'
+
+
+def japanese(**extra):
+    speech = [{'text': 'The board approved spending. ' * 50}]
+    return settling(**{'language': 'en', 'transcript_segments': speech, **extra})
+
+
+@pytest.mark.parametrize('extra', [{}, {'v3_rewrites': 1, 'v3_notes_written': True}, {'v3_rewrites': 2}])
+def test_notes_replace_a_title_naming_another_language(monkeypatch, extra):
+    def choose(current='Brief Japanese exchange', proposed='Board seat request', **fields):
+        return quality_levers.synthesized_title(japanese(**{**extra, **fields}), current, proposed, overview=BOARD)
+
+    assert choose() == 'Board seat request'
+    assert choose(proposed='Lunch menus') == 'Brief Japanese exchange'  # the notes do not support it
+    for fields in ({'user_title': 'Mine'}, {'starred': True}, {'tile_state': 'done'}):
+        assert choose(**fields) == 'Brief Japanese exchange'
+    if extra:  # a late rewrite: only the language rule applies
+        assert choose(current='Airport shuttle') == 'Airport shuttle'
+        for language in ('ja', 'multi', None):
+            assert choose(language=language) == 'Brief Japanese exchange'
+        monkeypatch.setenv('CONVERSATIONS_V3_RETITLE_LANG_MISMATCH', 'off')
+        assert choose() == 'Brief Japanese exchange'
+
+
+def test_language_mismatch_spares_a_talk_about_the_language():
+    overview = 'They compared Japanese lesson prices.'
+    assert not retitle.language_mismatch({'language': 'en'}, 'Japanese lessons', overview)
+    assert not retitle.language_mismatch({'language': 'en'}, 'Japanese board seat', BOARD)
+    assert not retitle.language_mismatch({'language': 'en'}, 'Brief Japanese exchange', '')
+    assert retitle.language_mismatch({'language': 'en-US'}, 'Brief Japanese exchange', BOARD)
+
+
+def test_new_speech_on_a_mismatched_card_owes_one_bounded_rewrite_and_keeps_the_lock(monkeypatch):
+    prior = card('Brief Japanese exchange', language='en')
+    prior['structured']['overview'] = BOARD
+    row = rebuilt()
+    assert unlock(prior, row, before=1000, words=1010)
+    assert row['title_locked'] is True
+    assert not unlock(prior, rebuilt(), before=1000, words=1000)  # nothing new was said
+    assert not unlock({**prior, 'v3_rewrites': late_absorb.MAX_REWRITES}, rebuilt(), before=1000, words=1010)
+    assert not unlock({**prior, 'user_title': 'Mine'}, rebuilt(), before=1000, words=1010)
+    for switch in ('CONVERSATIONS_V3_RETITLE_LANG_MISMATCH', 'CONVERSATIONS_V3_NOTES_RETITLE'):
+        with monkeypatch.context() as patch:
+            patch.setenv(switch, 'off')
+            assert not unlock(prior, rebuilt(), before=1000, words=1010)
+
+
+def titled(cid, minutes, title='Ski Rentals and Lift Passes', **extra):
+    start = END + timedelta(minutes=minutes)
+    return {
+        **settling(id=cid, language='en', status='processing', v3_process_pending=True, home_hidden=False),
+        'started_at': start,
+        'finished_at': start + timedelta(minutes=10),
+        'structured': {'title': title},
+        'transcript_segments': [{'text': 'You taught a beginner to turn on the slope. ' * 30}],
+        **extra,
+    }
+
+
+SETTLED = {'tile_state': 'done', 'status': 'completed', 'v3_process_pending': False, 'v3_notes_written': True}
+
+
+def test_later_neighbour_with_the_same_title_takes_its_notes_title():
+    first, second = titled('a', 0), titled('b', 14)
+    retitle.mark_repeats([second, first], {})
+    assert not first.get(retitle.REPEATS_FIELD) and second[retitle.REPEATS_FIELD] is True
+    overview = 'You taught a beginner to turn on the slope and leave the lift.'
+
+    def choose(row, proposed):
+        return quality_levers.synthesized_title(row, row['structured']['title'], proposed, overview=overview)
+
+    assert choose(second, 'Teaching a beginner to turn') == 'Teaching a beginner to turn'
+    assert choose(second, 'Ski rentals and lift passes.') == 'Ski Rentals and Lift Passes'
+    assert choose({**second, 'user_title': 'Mine'}, 'Teaching a beginner to turn') == 'Ski Rentals and Lift Passes'
+
+
+@pytest.mark.parametrize(
+    'neighbour,marked',
+    [
+        (titled('a', -14, **SETTLED), True),
+        (titled('a', 14, **SETTLED), True),  # already settled: this card is the one still being named
+        (titled('a', -31, **SETTLED), False),
+        (titled('a', -14, title='Lunch at the lodge', **SETTLED), False),
+        (titled('a', -14, **{**SETTLED, 'home_hidden': True}), False),
+        (titled('a', -14, **{**SETTLED, 'deleted': True}), False),
+    ],
+    ids=['before', 'after', 'over-20-minutes', 'other-title', 'hidden', 'deleted'],
+)
+def test_stored_neighbours_decide_a_repeat(monkeypatch, neighbour, marked):
+    row = titled('b', 0)
+    retitle.mark_repeats([row], {'a': neighbour})
+    assert bool(row.get(retitle.REPEATS_FIELD)) is marked
+    monkeypatch.setenv('CONVERSATIONS_V3_RETITLE_LANG_MISMATCH', 'off')
+    retitle.mark_repeats([row], {'a': neighbour})
+    assert not row.get(retitle.REPEATS_FIELD)
+
+
+def test_settled_and_placeholder_cards_are_never_marked():
+    settled = titled('b', 0, **SETTLED)
+    retitle.mark_repeats([settled], {'a': titled('a', -14, **SETTLED)})
+    vague = titled('d', 0, title='Unclear speech')
+    retitle.mark_repeats([vague], {'c': titled('c', -14, title='Unclear speech', **SETTLED)})
+    assert retitle.REPEATS_FIELD not in settled and retitle.REPEATS_FIELD not in vague
+
+
+@pytest.mark.asyncio
+async def test_builder_pass_commits_the_mark_on_the_later_of_two_same_titled_cards(builder, monkeypatch):
+    committed, _calls = builder
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return AT + timedelta(hours=1)
+
+    monkeypatch.setattr(service, 'datetime', Clock)
+    speech = [{'text': 'garden plan ' * 100, 'start': 0, 'end': 10}]
+    later = AT + timedelta(minutes=20)
+    recordings = {
+        'r': source(transcript_segments=speech),
+        's': source('s', started_at=later, finished_at=later + timedelta(seconds=10), transcript_segments=speech),
+    }
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: (recordings, {}, []))
+    await service.reconcile('u')
+    first, second = sorted(committed[-1][4], key=lambda row: row['started_at'])
+    assert first['structured']['title'] == second['structured']['title'] == 'A plan'
+    assert not first.get(retitle.REPEATS_FIELD) and second[retitle.REPEATS_FIELD] is True

@@ -3,6 +3,7 @@
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
 import asyncio
+import logging
 from copy import deepcopy
 from pathlib import Path
 import time
@@ -1049,3 +1050,37 @@ def test_private_sync_caller_counter_is_scraped_through_the_worker_pod():
             }.items()
         ),
     ) in samples
+
+
+@pytest.fixture
+def restore_root_logging():
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    httpx = logging.getLogger('httpx')
+    httpx_level = httpx.level
+    yield
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    httpx.setLevel(httpx_level)
+
+
+def test_worker_logging_splits_streams_and_quiets_http_clients(monkeypatch, capsys, restore_root_logging):
+    monkeypatch.setenv('KUBERNETES_SERVICE_HOST', '10.0.0.1')
+    monkeypatch.delenv('OMI_LOG_FORMAT', raising=False)
+    monkeypatch.delenv('BATCH_WORKER_SPLIT_LOGGING_ENABLED', raising=False)
+    runtime.configure_worker_logging()
+    logging.getLogger('utils.batch_pipeline.language_metrics').info('event=batch_language_route surface=worker')
+    logging.getLogger('httpx').info('HTTP Request: POST https://workerd-intake.internal/x "HTTP/1.1 200 OK"')
+    logging.getLogger('diarizer.batch_pipeline').error('event=batch_worker_failed error_class=X')
+    out, err = capsys.readouterr()
+    assert out == 'INFO utils.batch_pipeline.language_metrics: event=batch_language_route surface=worker\n'
+    assert err == 'ERROR diarizer.batch_pipeline: event=batch_worker_failed error_class=X\n'
+
+
+def test_worker_logging_kill_switch_restores_basic_config(monkeypatch, restore_root_logging):
+    monkeypatch.setenv('BATCH_WORKER_SPLIT_LOGGING_ENABLED', 'false')
+    calls = []
+    monkeypatch.setattr(runtime.logging, 'basicConfig', lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(runtime, 'configure_logging', lambda *a, **k: calls.append('split'))
+    runtime.configure_worker_logging()
+    assert calls == [{'level': logging.INFO}]

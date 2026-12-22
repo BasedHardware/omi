@@ -2283,6 +2283,7 @@
     "workqueue_work_duration_seconds_sum"
   ],
   "declared_metrics": [
+    "omi:batch_gpu_auto_floor_peak",
     "omi_listen_background_stt_custody_faults_total",
     "omi_listen_background_stt_exposed_captures_total",
     "omi_listen_background_stt_finalized_captures_total",
@@ -2451,7 +2452,10 @@
     "omi_listen_receive_failures_total",
     "omi_held_content_paid_oldest_age_seconds",
     "omi_held_content_paid_observed_at_seconds",
-    "omi_cap_hold_redrive_owners_total"
+    "omi_cap_hold_redrive_owners_total",
+    "omi_sync_bridge_kept_source_total",
+    "omi_sync_custody_cohort_signals_total",
+    "omi_sync_custody_telemetry_errors_total"
   ],
   "legacy_debt": {
     "bfobs1syncenq01": {
