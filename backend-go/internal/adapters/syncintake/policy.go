@@ -231,15 +231,24 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string, ramp row) (authority, err
 	if engine == "to_python" && external {
 		return authority{epoch: epoch, handback: true}, nil
 	}
-	ramp, err = stageRamp(tx, ramp)
+	// Operator pause: absent, malformed or unreadable means closed.
+	intake, err := read(tx, "rollout_cohorts", "go-batch-intake")
 	if err != nil {
 		return authority{}, err
 	}
-	if s.CheckRamp(ramp, uid, false) != nil {
-		if external && (engine == "go" || engine == "to_go") && s.CheckRamp(ramp, uid, true) == nil {
-			return authority{epoch: epoch, handback: true}, nil
-		}
+	if s.IntakeOpen == nil || !s.IntakeOpen(intake) {
 		return authority{}, api.ErrUnavailable
+	}
+	// The percentage decides only the first move. An owner already in Go custody
+	// keeps its uploads on Go and is never parked by a ramp change.
+	if !(external && (engine == "go" || engine == "to_go")) {
+		ramp, err = stageRamp(tx, ramp)
+		if err != nil {
+			return authority{}, err
+		}
+		if s.CheckRamp(ramp, uid, false) != nil {
+			return authority{}, api.ErrUnavailable
+		}
 	}
 	if !s.Enabled {
 		return authority{}, api.ErrUnavailable

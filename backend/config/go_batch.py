@@ -6,7 +6,7 @@ import os
 from urllib.parse import urlsplit
 
 from config.policy.batch import cohort_bucket
-from config.rollout_cohorts import runtime_percent, valid_uid
+from config.rollout_cohorts import go_intake_open, runtime_percent, valid_uid
 
 GO_BATCH_BUCKET_PERCENT = 'go-batch-bucket-percent'
 
@@ -40,21 +40,42 @@ def step0_session_cohort_contains(uid: str) -> bool:
     return uid in owners and (not production_session_cohort() or len(owners) == 1)
 
 
-def external_session_cohort_contains(uid: str) -> bool:
+def external_bucket_contains(uid: str) -> bool:
+    """The percent bucket alone. It decides only an owner's first move to Go."""
     if not production_session_cohort() or not valid_uid(uid):
         return False
     percent = runtime_percent(GO_BATCH_BUCKET_PERCENT, env_default=0.0)
     return percent > 0 and cohort_bucket(uid, GO_BATCH_BUCKET_PERCENT) < percent
 
 
+def external_intake_open() -> bool:
+    """Operator pause for all external Go intake (rollout_cohorts/go-batch-intake). Absent means paused."""
+    return production_session_cohort() and go_intake_open()
+
+
+def external_session_cohort_contains(uid: str, *, established: bool = False) -> bool:
+    """May this owner admit external work to Go now?
+
+    ``established`` is an owner already pinned ``to_go`` or ``go``: the percent never applies to
+    them, only the pause does. A new owner needs both the bucket and an open intake.
+    """
+    if not production_session_cohort() or not valid_uid(uid) or not external_intake_open():
+        return False
+    return established or external_bucket_contains(uid)
+
+
 def external_batch_rollback_active() -> bool:
-    # A missing or unavailable control closes the admission gate without
-    # transferring any custody. Handback needs an observed operator zero.
+    # Operator tools only (go_handback_start). Serving never parks an owner on a zero.
     return production_session_cohort() and runtime_percent(GO_BATCH_BUCKET_PERCENT, env_default=-1.0) == 0
 
 
-def session_cohort_contains(uid: str) -> bool:
-    return step0_session_cohort_contains(uid) or external_session_cohort_contains(uid)
+def session_cohort_contains(uid: str, *, established: bool = False) -> bool:
+    return step0_session_cohort_contains(uid) or external_session_cohort_contains(uid, established=established)
+
+
+def session_bucket_contains(uid: str) -> bool:
+    """Percent membership without the pause, for routes that must keep denying a bucket owner while paused."""
+    return step0_session_cohort_contains(uid) or external_bucket_contains(uid)
 
 
 BYOK_SYNC_PERCENT_ENV = 'GO_BATCH_BYOK_SYNC_PERCENT'
@@ -127,6 +148,7 @@ def external_native_record_candidate(uid: str) -> bool:
 
 
 def external_native_record_enabled(uid: str) -> bool:
+    # New native Record claims keep the percent gate: this PR changes sync upload custody only.
     return external_native_record_candidate(uid) and external_session_cohort_contains(uid)
 
 

@@ -8,7 +8,7 @@ the current paid period and private-recording consent on the live user row.
 import time
 
 from config.batch_pipeline_pendant_journal import batch_bucket_name, elected, stage_name
-from config.go_batch import session_cohort_contains
+from config.go_batch import session_bucket_contains
 from database.pendant_journal_intake import owners
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key, read_batch_owner_snapshot
@@ -48,7 +48,7 @@ def repository(uid, client=None, *, on_work=None, serving=False):
     client = get_data_plane_firestore_client() if client is None else client
 
     def authorize(tx, key):
-        if serving and session_cohort_contains(uid):
+        if serving and session_bucket_contains(uid):
             # An owner who entered the Go Batch cohort after enrolling: the worker could never admit
             # a new range, so it is held (409) and the client keeps its copy; no STORED receipt.
             raise IntakeDenied('go batch owner')
@@ -64,7 +64,7 @@ def repository(uid, client=None, *, on_work=None, serving=False):
 def capability(uid, source=None, *, client=None):
     if source is not None and not elected(uid):
         raise IntakeDenied('new enrollment disabled')
-    if source is not None and session_cohort_contains(uid):
+    if source is not None and session_bucket_contains(uid):
         # Go Batch owners cannot complete a journal claim's fenced batch receipt.
         raise IntakeDenied('go batch owner')
     if source is not None:
@@ -98,7 +98,7 @@ def capability(uid, source=None, *, client=None):
             return {
                 **result,
                 'replay': owner.get('state') == 'open',
-                'enabled': elected(uid) and not session_cohort_contains(uid),
+                'enabled': elected(uid) and not session_bucket_contains(uid),
             }
         key = Key(owner_key, source, generation, 0)
         epoch = root.collection('epochs').document(identity(key.payload[:-1]))
@@ -125,7 +125,7 @@ def dispatch(uid, body, transport, *, on_work=None):
     # held (409) rather than served: the phone keeps its original and nothing is admitted.
     if not elected(uid):
         raise IntakeDenied('enrollment disabled')
-    if session_cohort_contains(uid):
+    if session_bucket_contains(uid):
         raise IntakeDenied('go batch owner')
     return handle(
         repository(uid, on_work=on_work, serving=True),

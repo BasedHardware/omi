@@ -848,7 +848,7 @@ async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligi
         or not eligible
         or previous.get('status') == 'owner_cancelled'
         or not (conversation_id or previous.get('record_content_id'))
-        or not go_session_intake.external_record_enabled(uid, policy)
+        or not go_session_intake.external_record_enabled(uid, policy, established=True)
     ):
         return None
     target = {}
@@ -1069,6 +1069,7 @@ async def accept_upload(
             byok_enabled,
             lane,
             mode,
+            established=pin.admits_go,
         )
 
         async def enroll_owner(pin):
@@ -1104,7 +1105,7 @@ async def accept_upload(
             if refusal is not None:
                 return refusal
             if record_owner:
-                if replay_eligible and go_session_intake.external_record_enabled(uid, policy):
+                if replay_eligible and go_session_intake.external_record_enabled(uid, policy, established=True):
                     return await replay_record(pin, target)
                 go_session_intake.count_record_refusal(record_owner)
             phase = 'go_session_admit'
@@ -1677,6 +1678,13 @@ async def accept_upload(
             )
 
         outcome = await admit_prepared()
+        if isinstance(outcome, EnginePin) and outcome.admits_go:
+            # Go custody is not Python's to move: no percent change, pause or retry parks this owner.
+            # The phone keeps its audio and retries; routing sends it to Go once intake is open.
+            batch_rollout.python_intake('error', python_reason).inc()
+            return sync_unavailable_response(
+                'go_pin_unavailable' if go_session_intake.external_intake_open() else 'go_intake_paused'
+            )
         if isinstance(outcome, EnginePin):
             # Only a transaction aborted by the owner fence is safe to repeat.
             # Reuse the staged artifacts and never replay decoding or Go submission.

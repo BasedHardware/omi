@@ -123,3 +123,34 @@ Every production increase requires a match, including the initial grant. Any
 ramp write consumes that revision. Use the regular preflight and verify the
 result in history. Restore HOLD after use. Decreases, including rollback to
 zero, do not require an entry.
+
+## Go intake pause (`rollout_cohorts/go-batch-intake`)
+
+`go-batch-bucket-percent` now decides only an owner's first move to Go. An
+owner already `to_go` or `go` keeps new uploads on Go whatever the percent says,
+and no percent change seals an epoch, copies receipts or parks anyone.
+Zero percent therefore no longer stops Go for enrolled owners. The pause does.
+
+The pause is the separate document `rollout_cohorts/go-batch-intake`, never a
+name inside `_ramp` (older readers reject the whole `_ramp` document on an
+unknown name):
+
+```json
+{"schema_version": 1, "environment": "prod", "open": true,
+ "updated_at": "<UTC>", "updated_by": "<actor>", "reason": "<ticket>"}
+```
+
+Intake is open only while an exact production document has `open: true`. A
+missing, malformed, mistyped or other-environment document, an unbound process
+and a cold start are all paused. A read error serves the last observed value for
+at most 120 seconds, then pauses. A pause or an open takes effect within about
+30 seconds. While paused, Python and apid return the retryable 503 and the phone
+keeps its audio; custody never moves. Owners already `to_python` keep today's
+operator-driven path. The protected Step 0 owner is outside this control.
+
+Order. Deploy the Python backend everywhere, then apid, then check that no
+older serving revision remains (an older Python parks owners at zero). Merging
+changes no serving state: production has percent 0 and no pause document, so
+Go intake stays closed. To resume, an operator writes the open document and
+attaches the incident evidence first. To stop everything, set `open: false`
+(or delete the document).

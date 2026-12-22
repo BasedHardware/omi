@@ -7,7 +7,7 @@ from utils.batch_pipeline.pendant_journal_wire import Source
 
 def test_go_batch_owner_cannot_register_a_journal_epoch(monkeypatch):
     monkeypatch.setattr(service, 'elected', lambda uid: True)
-    monkeypatch.setattr(service, 'session_cohort_contains', lambda uid: True)
+    monkeypatch.setattr(service, 'session_bucket_contains', lambda uid: True)
     monkeypatch.setattr(service, 'repository', lambda *a, **kw: pytest.fail('read Firestore for a refused owner'))
     with pytest.raises(IntakeDenied, match='go batch owner'):
         service.capability('synthetic-owner', Source('d' * 64, 'e' * 32))
@@ -30,7 +30,7 @@ def _repository(monkeypatch, in_cohort, *, serving):
 
     cohort = {'in': in_cohort}
     monkeypatch.setattr(service, 'stage_name', lambda: 'dev')
-    monkeypatch.setattr(service, 'session_cohort_contains', lambda uid: cohort['in'])
+    monkeypatch.setattr(service, 'session_bucket_contains', lambda uid: cohort['in'])
     monkeypatch.setattr(service, 'authority', lambda client, tx, uid, generation: generation)
     repo = service.repository('synthetic-owner', object(), serving=serving)
     key = Key(privacy_owner_key('synthetic-owner'), Source('d' * 64, 'e' * 32), 1 << 24, 0)
@@ -92,7 +92,7 @@ def test_existing_enrollment_is_held_when_its_owner_is_no_longer_served(monkeypa
     from utils.batch_pipeline import pendant_journal_transport
 
     monkeypatch.setattr(service, 'elected', lambda uid: enrolled)
-    monkeypatch.setattr(service, 'session_cohort_contains', lambda uid: go_owner)
+    monkeypatch.setattr(service, 'session_bucket_contains', lambda uid: go_owner)
     monkeypatch.setattr(service, 'repository', lambda *a, **kw: pytest.fail('read Firestore for a refused owner'))
     monkeypatch.setattr(pendant_journal_transport, 'handle', lambda *a, **kw: pytest.fail('served a refused owner'))
     with pytest.raises(IntakeDenied, match=reason):

@@ -1,0 +1,150 @@
+"""The Go intake pause (rollout_cohorts/go-batch-intake) and the one-way percent (SCA-10339)."""
+
+import asyncio
+from unittest.mock import MagicMock
+
+import pytest
+
+from config import go_batch
+from config import rollout_cohorts as policy
+from database import batch_engine_pin
+from database import rollout_cohorts as store
+from database.batch_engine_pin import EnginePin
+from utils.batch_pipeline import go_session_intake
+from utils.rollout import runtime_percent as rp
+
+GO = store.GO_BATCH_BUCKET_PERCENT
+OWNER = 'external-owner'
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(rp.time, 'monotonic', lambda: now[0])
+    return now
+
+
+def serving(monkeypatch, clock, *, percent, intake):
+    """Real runtime caches over scripted Firestore reads. ``intake`` is the go-batch-intake document."""
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
+    monkeypatch.setattr(rp, '_background_submitter', lambda fn: fn())
+    ramp = {'schema_version': 1, 'revision': 9, 'envs': {'prod': {'percents': {GO: percent}, 'legacy_sync': 'dark'}}}
+    monkeypatch.setattr(rp, '_cache', rp._RampCache(lambda: store.normalize_ramp_document(ramp)))
+    reads = {'intake': intake}
+
+    def read_intake():
+        if isinstance(reads['intake'], Exception):
+            raise reads['intake']
+        return reads['intake']
+
+    monkeypatch.setattr(rp, '_go_intake', rp._GoIntakeCache(read_intake, clock=lambda: clock[0]))
+    monkeypatch.setattr(
+        policy, '_percent_resolver', lambda name, default: rp.runtime_percent(name, env_default=default)
+    )
+    monkeypatch.setattr(policy, '_go_intake_resolver', rp.go_intake_open)
+    return reads
+
+
+OPEN = {'schema_version': 1, 'environment': 'prod', 'open': True}
+
+
+def test_production_values_keep_go_closed_for_enrolled_and_new_owners(monkeypatch, clock):
+    """Percent 0 and no go-batch-intake document, as production is now."""
+    serving(monkeypatch, clock, percent=0.0, intake=None)
+    point_read = MagicMock(return_value=EnginePin('go', 4))
+    monkeypatch.setattr(go_session_intake, 'owner_pin', point_read)
+    assert go_batch.external_intake_open() is False
+    for established in (False, True):
+        assert go_batch.external_session_cohort_contains(OWNER, established=established) is False
+        assert go_batch.session_cohort_contains(OWNER, established=established) is False
+    # No pin read and no custody move: the Python owner fence refuses a Go owner with a 503.
+    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin()
+    point_read.assert_not_called()
+    # Nothing in serving can park an owner.
+    assert not hasattr(go_session_intake, 'park_external_go_owner')
+
+
+def test_percent_never_applies_to_an_established_owner_once_intake_is_open(monkeypatch, clock):
+    serving(monkeypatch, clock, percent=0.0, intake=OPEN)
+    assert go_batch.external_intake_open() is True
+    assert go_batch.external_bucket_contains(OWNER) is False
+    assert go_batch.external_session_cohort_contains(OWNER) is False  # a first move needs the bucket
+    assert go_batch.external_session_cohort_contains(OWNER, established=True) is True
+    monkeypatch.setattr(go_session_intake, 'owner_pin', MagicMock(return_value=EnginePin('go', 4)))
+    assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
+
+
+def test_pause_stops_enrollment_and_established_admission_but_not_the_bucket_denial(monkeypatch, clock):
+    serving(monkeypatch, clock, percent=100.0, intake={**OPEN, 'open': False})
+    assert go_batch.external_bucket_contains(OWNER) is True
+    assert go_batch.session_bucket_contains(OWNER) is True  # pendant journals keep denying a bucket owner
+    assert go_batch.external_session_cohort_contains(OWNER) is False
+    assert go_batch.external_session_cohort_contains(OWNER, established=True) is False
+    with pytest.raises(go_session_intake.GoCohortRefused):
+        batch_engine_pin._require_session_route(OWNER)
+
+
+@pytest.mark.parametrize(
+    'doc',
+    [
+        None,
+        {},
+        {'schema_version': 1, 'environment': 'prod', 'open': 'true'},
+        {'schema_version': 1, 'environment': 'prod', 'open': 1},
+        {'schema_version': True, 'environment': 'prod', 'open': True},
+        {'schema_version': 2, 'environment': 'prod', 'open': True},
+        {'schema_version': 1, 'environment': 'dev', 'open': True},
+        {'environment': 'prod', 'open': True},
+        [],
+    ],
+)
+def test_only_an_exact_prod_document_opens(monkeypatch, clock, doc):
+    serving(monkeypatch, clock, percent=100.0, intake=doc)
+    assert store.go_batch_intake_open(doc) is False
+    assert go_batch.external_intake_open() is False
+
+
+def test_read_failure_serves_the_last_value_for_two_minutes_then_pauses(monkeypatch, clock):
+    reads = serving(monkeypatch, clock, percent=100.0, intake=OPEN)
+    assert go_batch.external_intake_open() is True
+    reads['intake'] = RuntimeError('firestore down')
+    clock[0] += rp.TTL_SECONDS + 1
+    assert go_batch.external_intake_open() is True
+    clock[0] += rp.GO_INTAKE_FAIL_CLOSED_SECONDS
+    assert go_batch.external_intake_open() is False
+    reads['intake'] = OPEN
+    clock[0] += rp.TTL_SECONDS + 1
+    assert go_batch.external_intake_open() is True
+
+
+def test_an_operator_pause_takes_effect_within_one_ttl(monkeypatch, clock):
+    reads = serving(monkeypatch, clock, percent=100.0, intake=OPEN)
+    assert go_batch.external_intake_open() is True
+    reads['intake'] = {**OPEN, 'open': False}
+    clock[0] += rp.TTL_SECONDS + 1
+    assert go_batch.external_intake_open() is False
+
+
+def test_cold_start_before_the_first_read_is_paused(monkeypatch, clock):
+    serving(monkeypatch, clock, percent=100.0, intake=OPEN)
+    monkeypatch.setattr(rp, '_background_submitter', lambda fn: None)  # the read never completes
+    monkeypatch.setattr(rp, '_go_intake', rp._GoIntakeCache(lambda: OPEN, clock=lambda: clock[0]))
+    monkeypatch.setattr(rp, 'COLD_READ_WAIT_SECONDS', 0.01)
+    assert go_batch.external_intake_open() is False
+
+
+def test_unbound_process_and_other_stages_stay_paused(monkeypatch):
+    monkeypatch.setattr(policy, '_go_intake_resolver', None)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    assert go_batch.external_intake_open() is False
+    monkeypatch.setattr(policy, '_go_intake_resolver', lambda: True)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    assert go_batch.external_intake_open() is False
+
+
+def test_the_ramp_document_gains_no_name(monkeypatch):
+    """An unknown name inside `_ramp` makes every older reader reject the whole document."""
+    assert 'go-batch-intake' not in store.RAMP_NAMES
+    assert store.GO_BATCH_INTAKE_DOCUMENT == 'go-batch-intake'
+    assert policy.valid_uid(store.GO_BATCH_INTAKE_DOCUMENT)  # a plain id beside held-content, never under `_ramp`

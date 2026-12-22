@@ -1380,6 +1380,7 @@ def external_record(cohort, monkeypatch):
     monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     store = store_with(pending_row(record_snapshot={'language': 'en'}))
     store.rows[PIN]['go_batch_external'] = True
     store.rows[TARGET]['private_cloud_sync_enabled'] = True
@@ -1409,6 +1410,7 @@ def record_ramp(external_record, monkeypatch):
     monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
     monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', raising=False)
     monkeypatch.setattr(go_batch, 'runtime_percent', rp.runtime_percent)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     monkeypatch.setattr(rp, '_cache', rp._RampCache(read))
     monkeypatch.setattr(rp, '_background_submitter', lambda fn: asyncio.get_running_loop().call_soon(fn))
     return rp, reads, control
@@ -1490,6 +1492,7 @@ def test_external_record_replays_after_rollback_without_another_post(external_re
     assert store.rows[PIN]['batch_engine'] == engine
     monkeypatch.delenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE')
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     store.rows[PIN]['batch_engine'] = 'to_python'
     assert asyncio.run(go_native_record.resume(store, store.rows[JOB], conversation(), now=NOW)) == {
         'outcome': 'go_completed',
@@ -1546,6 +1549,7 @@ def test_external_record_claim_rechecks_authority(external_record, monkeypatch, 
         store.rows[TARGET]['finished_at'] = datetime.fromtimestamp(1, timezone.utc)
     elif case == 'bucket':
         monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+        monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     elif case == 'prior':
         store.rows[FENCE] = {'job_id': 'prior'}
     monkeypatch.setattr(go_session, '_call', lambda *a, **kw: pytest.fail('no submission'))
@@ -1681,6 +1685,7 @@ def test_live_enrollment_claim_races_do_not_transfer_custody(live_only, monkeypa
         assert method == 'GET'
         if race == 'rollback':
             monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+            monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
         elif race == 'epoch':
             store.rows[PIN].update(batch_engine='python', batch_engine_epoch=2)
         elif race == 'ledger':
