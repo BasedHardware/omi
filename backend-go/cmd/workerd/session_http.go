@@ -301,7 +301,7 @@ func (s sessionHTTP) admissionChunks(uid string, kind session.Kind, chunks []ses
 			return nil, nil, "generation", ""
 		case c.Meta.Funding != session.PlatformFunded:
 			return nil, nil, "funding", ""
-		case c.Meta.GPUHandover != nil || c.Meta.VendorJob != "":
+		case c.Meta.StoreOnly():
 			return nil, nil, "metadata", ""
 		case c.Route != session.GPU && s.vendor[c.Route] == nil:
 			return nil, nil, "route", ""
