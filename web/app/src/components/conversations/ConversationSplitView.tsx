@@ -103,6 +103,7 @@ export function ConversationSplitView() {
   const {
     results: searchResults,
     loading: searchLoading,
+    error: searchError,
     search: performSearch,
     clear: clearSearch,
     replaceConversation: replaceSearchConversation,
@@ -854,7 +855,7 @@ export function ConversationSplitView() {
               {/* Active filter indicators */}
               {(isSearching || filterDate || selectedFolderId === FOLDER_STARRED) && (
                 <div className="flex items-center gap-2 text-xs text-text-tertiary">
-                  {isSearching && (
+                  {isSearching && !searchError && !searchLoading && (
                     <span className="flex items-center gap-1 rounded-chip bg-bg-tertiary px-2 py-0.5">
                       <SearchIcon className="h-3 w-3" />
                       {searchResults.length} results
@@ -910,6 +911,25 @@ export function ConversationSplitView() {
           )}
 
           {/* Error state */}
+          {isSearching && searchError && (
+            <div
+              role="alert"
+              className="m-5 flex items-center justify-between gap-3 rounded-section border border-stroke p-4 text-sm text-text-secondary"
+            >
+              <span>
+                Search couldn’t load.
+                {searchResults.length > 0 && ' Showing previous results.'}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={searchLoading}
+                onClick={() => void performSearch(submittedSearchQuery)}
+              >
+                Retry search
+              </Button>
+            </div>
+          )}
           {listError && !isSearching && (
             <div className="m-5 rounded-section border border-error/20 bg-error/10 p-4 text-sm text-error">
               {listError}
@@ -949,8 +969,7 @@ export function ConversationSplitView() {
               </div>
             )}
           {isEmpty &&
-            !listError &&
-            !recapsError &&
+            (isSearching ? !searchError : !listError && !recapsError) &&
             !(
               selectedFolderId === FOLDER_ACTIVITY &&
               (attention.items.length || attention.loadError)

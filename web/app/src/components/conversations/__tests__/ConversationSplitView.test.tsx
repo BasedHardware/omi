@@ -25,6 +25,7 @@ const harness = vi.hoisted(() => ({
   refreshRecaps: vi.fn(),
   searchResults: [] as Conversation[],
   searchLoading: false,
+  searchError: null as string | null,
   getRecapDetail: vi.fn(),
   performSearch: vi.fn(),
   clearSearch: vi.fn(),
@@ -90,6 +91,7 @@ vi.mock('@/hooks/useSearchConversations', () => ({
   useSearchConversations: () => ({
     results: harness.searchResults,
     loading: harness.searchLoading,
+    error: harness.searchError,
     search: harness.performSearch,
     clear: harness.clearSearch,
   }),
@@ -238,6 +240,7 @@ beforeEach(() => {
   harness.refreshRecaps.mockReset();
   harness.searchResults = [];
   harness.searchLoading = false;
+  harness.searchError = null;
   harness.getRecapDetail.mockReset().mockResolvedValue(null);
   harness.performSearch.mockReset().mockResolvedValue(undefined);
   harness.clearSearch.mockReset();
@@ -382,6 +385,32 @@ describe('ConversationSplitView review regressions', () => {
       'min(480px, calc(100% - 280px))',
     );
     expect(pane?.className).toContain('lg:w-[var(--conversation-detail-width)]');
+  });
+
+  it('shows a search failure instead of an empty result and retries the submitted query', () => {
+    harness.searchError = 'API error: 500';
+    render(<ConversationSplitView />);
+    const input = screen.getByRole('textbox', { name: 'Search conversations...' });
+    fireEvent.change(input, { target: { value: 'first' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
+    fireEvent.change(input, { target: { value: 'draft' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Search couldn’t load');
+    expect(screen.queryByText('No conversations found')).not.toBeInTheDocument();
+    expect(screen.queryByText('0 results')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry search' }));
+    expect(harness.performSearch).toHaveBeenCalledTimes(2);
+    expect(harness.performSearch).toHaveBeenLastCalledWith('first');
+  });
+
+  it('identifies retained hits when the new search failed', () => {
+    harness.searchResults = [conversation('Alpha', '2026-08-11T12:00:00Z')];
+    harness.searchError = 'HTTP 503';
+    render(<ConversationSplitView />);
+    const input = screen.getByRole('textbox', { name: 'Search conversations...' });
+    fireEvent.change(input, { target: { value: 'offline' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Showing previous results');
+    expect(screen.getByTestId('conversation-gallery')).toHaveTextContent('Alpha');
   });
 
   it('keeps the timeline visible until the draft search is submitted', async () => {
