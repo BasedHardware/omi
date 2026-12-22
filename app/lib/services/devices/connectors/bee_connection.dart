@@ -223,48 +223,16 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   @override
   BleAudioCodec get audioCodec => BleAudioCodec.aac;
 
-  // Bee LED brightness. Confirmed against the original Myna firmware client:
-  // SetBrightness 0xC016 with payload [0x01, 0-255], GetBrightness 0xC017 with
-  // [0x01] replying a 0-255 byte. The settings slider is 0-100%, so map both ways.
-  static const int _cmdSetBrightness = 0xC016;
-  static const int _cmdGetBrightness = 0xC017;
-
-  int? _lastLedPercent;
+  // Bee LED brightness control is deferred to a follow-up PR, so this branch
+  // advertises no dimming feature and the settings slider stays hidden for Bee.
+  @override
+  Future<int> performGetFeatures() async => 0;
 
   @override
-  Future<int> performGetFeatures() async => OmiFeatures.ledDimming;
+  Future<void> performSetLedDimRatio(int ratio) async {}
 
   @override
-  Future<void> performSetLedDimRatio(int ratio) async {
-    final percent = ratio.clamp(0, 100);
-    final byte = (percent * 255 / 100).round().clamp(0, 255);
-    final epoch = connectionEpoch;
-    if (!_stillConnected(epoch)) return;
-    try {
-      if (transport is NativeBleTransport) {
-        await _awaitControlNotifying();
-        if (!_stillConnected(epoch)) return;
-      }
-      await transport.writeCharacteristic(
-          serviceUuid, controlCharacteristicUuid, encodeCommand(_cmdSetBrightness, [0x01, byte]));
-      _lastLedPercent = percent;
-      _trace('led_set', {'percent': percent});
-    } catch (e) {
-      _trace('led_set_failed', {'error': e.runtimeType.toString()});
-    }
-  }
-
-  @override
-  Future<int?> performGetLedDimRatio() async {
-    final epoch = connectionEpoch;
-    if (!_stillConnected(epoch)) return _lastLedPercent;
-    final reply = await _request(_cmdGetBrightness, const [0x01], epoch: epoch);
-    if (reply != null && reply.answers == _cmdGetBrightness && reply.payload.isNotEmpty) {
-      final byte = reply.payload.first & 0xFF;
-      _lastLedPercent = (byte * 100 / 255).round().clamp(0, 100);
-    }
-    return _lastLedPercent;
-  }
+  Future<int?> performGetLedDimRatio() async => null;
 
   @override
   Map<String, dynamic> parseResponse(List<int> data) {
