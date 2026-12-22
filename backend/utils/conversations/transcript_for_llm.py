@@ -212,7 +212,7 @@ def conversation_action_item_speaker_labels(
 
 
 def owner_voice_unlabelled(segments: Sequence[Any]) -> bool:
-    """No segment carries an owner label and the extractor may judge who the owner is (dark switch).
+    """No segment carries an owner label and the extractor may judge who the owner is (kill switch).
 
     Weak or contradictory labels are not "unlabelled": they keep the untrusted-identity path.
     """

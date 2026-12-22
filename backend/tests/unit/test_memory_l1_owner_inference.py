@@ -22,8 +22,12 @@ def _segments(owner_flags=(False,)):
     return segments
 
 
-def _prompt(monkeypatch, segments, *, enabled):
-    monkeypatch.setenv('MEMORY_L1_OWNER_INFERENCE_ENABLED', 'true' if enabled else 'false')
+def _messages(monkeypatch, segments, *, enabled):
+    """(system prompt, everything else) as the model receives them; ``enabled=None`` leaves the switch unset."""
+    if enabled is None:
+        monkeypatch.delenv('MEMORY_L1_OWNER_INFERENCE_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('MEMORY_L1_OWNER_INFERENCE_ENABLED', 'true' if enabled else 'false')
     captured = []
 
     def invoke(messages):
@@ -33,7 +37,34 @@ def _prompt(monkeypatch, segments, *, enabled):
     monkeypatch.setattr(working_observations, 'get_llm', lambda *a, **k: SimpleNamespace(invoke=invoke))
     monkeypatch.setattr(memories, '_get_language_instruction', lambda *a: 'Write in English.')
     memories.extract_canonical_l1_memory_candidates('uid', 'c1', segments, user_name='Priya', strict=True)
-    return '\n'.join(captured)
+    return captured[0], '\n'.join(captured[1:])
+
+
+def _prompt(monkeypatch, segments, *, enabled):
+    return '\n'.join(_messages(monkeypatch, segments, enabled=enabled))
+
+
+@pytest.mark.parametrize('enabled', [None, False])
+@pytest.mark.parametrize('owner_flags', [(False, False), (True, False), (True, True)])
+def test_system_prompt_and_transcript_agree_about_the_owner(monkeypatch, owner_flags, enabled):
+    system, transcript = _messages(monkeypatch, _segments(owner_flags), enabled=enabled)
+    infers = 'no voice is labelled' in system
+
+    assert infers is (enabled is None and not any(owner_flags))
+    assert infers is ('any speaker may be the owner' in transcript)
+    if infers:
+        assert 'UNTRUSTED' not in system + transcript
+        assert not any(rule in system + transcript for rule in FORBIDS)
+
+
+def test_switch_off_gives_the_previous_messages(monkeypatch):
+    system, transcript = _messages(monkeypatch, _segments(), enabled=False)
+
+    assert (
+        '[Diarization marked 0 of 1 speaker clusters as the account owner; owner identity is UNTRUSTED in this '
+        'transcript \u2014 treat first-person statements as unattributed]'
+    ) in transcript
+    assert 'When the header says owner identity is untrusted, first-person statements are unattributed.' in system
 
 
 def test_unlabelled_owner_is_judged_by_the_extraction_call(monkeypatch):
@@ -43,12 +74,6 @@ def test_unlabelled_owner_is_judged_by_the_extraction_call(monkeypatch):
     assert 'UNTRUSTED' not in prompt
     assert 'judge from the conversation which speaker, if any, is Priya' in prompt
     assert 'any speaker may be the owner' in prompt
-
-
-def test_default_keeps_the_strict_prompt(monkeypatch):
-    prompt = _prompt(monkeypatch, _segments(), enabled=False)
-
-    assert all(rule in prompt for rule in FORBIDS)
 
 
 @pytest.mark.parametrize('owner_flags', [(True, False), (True, True)])
