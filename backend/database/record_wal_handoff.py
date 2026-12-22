@@ -678,14 +678,16 @@ def original_ids(row):
 
 
 def read_status(client, namespace, uid, job_id, *, poll: bool = False):
-    return _read_verified(client, namespace, uid, job_id, poll=poll, playback_cid=None)
+    result = _read_verified(client, namespace, uid, job_id, poll=poll, playback_cid=None)
+    return result if isinstance(result, dict) else None
 
 
 def read_original_audio(client, namespace, uid, cid, job_id) -> bytes | None:
     """Only an owner's separate accepted original may supply playback bytes."""
     if not cid:
         return None
-    return _read_verified(client, namespace, uid, job_id, poll=False, playback_cid=cid)
+    result = _read_verified(client, namespace, uid, job_id, poll=False, playback_cid=cid)
+    return result if isinstance(result, bytes) else None
 
 
 def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid):
