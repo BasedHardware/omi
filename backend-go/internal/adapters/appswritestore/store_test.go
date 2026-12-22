@@ -180,3 +180,40 @@ func TestReviewsDoNotRefillDuringAWipeFence(t *testing.T) {
 		t.Fatal("a fenced rebuild was cached", raw, err)
 	}
 }
+
+func TestDelayedReviewFillAfterWipeFenceExpires(t *testing.T) {
+	id := redistest.Unique(t, "app")
+	key := reviewKey(id)
+	path := apps + "/" + id + "/reviews/"
+	docs := memTx{path + "wiped": {"score": 2.0}, path + "other": {"score": 5.0}}
+	s := reviewStore(t, redistest.Unique(t, "uid"), docs)
+	find := s.FindReviews
+	s.FindReviews = func(id string) (map[string]record, error) {
+		snapshot, err := find(id)
+		s.FindReviews = find
+		for _, args := range [][]string{
+			{"SADD", key + ":erased", "wiped"},
+			{"SET", key + ":erasing", "1", "EX", "600"},
+			// Real Redis has no fake clock. Move the deadline into the past.
+			{"EXPIRE", key + ":erasing", "-1"},
+		} {
+			if _, _, cmdErr := s.Command(args...); cmdErr != nil {
+				t.Fatal(cmdErr)
+			}
+		}
+		delete(docs, path+"wiped")
+		return snapshot, err
+	}
+	if _, err := s.Reviews(id); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _, err := s.Command("GET", key); err != nil || raw != "" {
+		t.Fatal("cached a pre-wipe snapshot", raw, err)
+	}
+	if all, err := s.Reviews(id); err != nil || len(all) != 1 || all["other"] == nil {
+		t.Fatal(all, err)
+	}
+	if raw, _, err := s.Command("GET", key); err != nil || !strings.Contains(raw, "other") {
+		t.Fatal("clean snapshot not cached", raw, err)
+	}
+}
