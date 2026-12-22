@@ -153,13 +153,13 @@ def test_all_branches_are_closed_and_all_rollover_refusals_keep_their_prefix(cap
         assert {reason.value for reason in enum} <= attribution._LOG_BRANCHES
     assert admission_responses._UNLISTED_PRIVACY_TEXTS <= attribution._LOG_BRANCHES
     for route in attribution.ROUTES:
-        for s1 in (False, True):
+        for s1, unsigned, prefix in ((False, False, ''), (True, False, 's1_'), (True, True, 'unsigned_')):
             for reason in attribution._ROLLOVER_REFUSALS:
                 answer = live._custody_conflict(live._ConflictBranch.SESSION_MISMATCH)
-                attribution.mark_rollover(answer, reason, s1=s1)
+                attribution.mark_rollover(answer, reason, s1=s1, unsigned=unsigned)
                 attribution.begin(route).finish(answer)
                 [event] = events(capsys)
-                assert event['rollover'] == ('s1_' if s1 else '') + reason
+                assert event['rollover'] == prefix + reason
 
 
 @pytest.mark.parametrize('path', [SYNC, receipt.ROUTE])
