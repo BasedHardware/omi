@@ -9,9 +9,9 @@ from database import legal_holds, record_retry_partial
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, PRIVACY_COLLECTION, privacy_owner_key
 from tests.unit import test_record_retry_partial as first
 from tests.unit.test_record_retry_audio import Bucket
+from tests.unit.test_record_retry_partial import store  # noqa: F401
 from utils.batch_pipeline import record_retry_write as writer
 
-pytest_plugins = ('tests.unit.test_record_retry_partial',)
 REQUEST: dict[str, Any] = dict(first.REQ)
 TOMBSTONE = (*first.USER, 'deleted_conversations', first.CID)
 PRIVACY = (PRIVACY_COLLECTION, privacy_owner_key(first.UID))

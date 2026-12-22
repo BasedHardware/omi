@@ -13,8 +13,8 @@ from typing import Any
 
 from tests.unit import test_record_retry_partial as first
 from tests.unit import test_record_retry_write as writes
+from tests.unit.test_record_retry_partial import store  # noqa: F401
 
-pytest_plugins = ('tests.unit.test_record_retry_partial',)
 REQUEST: dict[str, Any] = dict(first.REQ)
 pytestmark = pytest.mark.integration
 

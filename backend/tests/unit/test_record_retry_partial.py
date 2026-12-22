@@ -362,10 +362,12 @@ def test_crash_reclaim_cannot_ignore_missing_window_proof(store):
 def test_no_recent_wal_admitted_even_with_long_expired_producer_window(store):
     rows = store.client.rows
     producer = rows[ROW]['listen_batch_producer']
-    producer['lease_expires_at'] = rows[SESSION]['lease_expires_at'] = NOW - timedelta(minutes=1)
-    producer['boundary_at'] = NOW
+    before = datetime.now(timezone.utc)
+    producer['lease_expires_at'] = rows[SESSION]['lease_expires_at'] = before - timedelta(minutes=1)
+    producer['boundary_at'] = before
     candidate = retry.prepare(store, **REQ)
-    assert candidate and NOW - timedelta(minutes=31) < candidate.finished_at < NOW - timedelta(minutes=29)
+    after = datetime.now(timezone.utc)
+    assert candidate and before - timedelta(minutes=30) <= candidate.finished_at <= after - timedelta(minutes=30)
 
 
 def test_home_commit_stamp_is_not_a_custody_change_but_other_new_fields_are(store):

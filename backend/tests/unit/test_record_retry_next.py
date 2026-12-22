@@ -10,6 +10,7 @@ from config.record_audio import require_record_audio_barrier
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.record_partial import update_run
 from tests.unit import test_record_retry_partial as first
+from tests.unit.test_record_retry_partial import store  # noqa: F401
 from utils.batch_pipeline import record_retry_next as next_wal, record_partial
 from utils.batch_pipeline.record_partial_audio import digest, RATE, missing_units
 
@@ -29,7 +30,6 @@ INTAKE = ('batch_pipeline_dev_intakes', 'bp_' + CONTENT)
 LEDGER = (*first.USER, 'sync_content_ledger_dev', CONTENT)
 CHILD = ('batch_pipeline_dev_jobs', IDS[1])
 PRIVACY = ('batch_pipeline_privacy', privacy_owner_key(first.UID))
-pytest_plugins = ('tests.unit.test_record_retry_partial',)
 
 
 @pytest.fixture
