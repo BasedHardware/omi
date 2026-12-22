@@ -383,7 +383,15 @@ async def test_an_end_gets_the_lock_from_a_background_pass_and_both_accounts_end
     assert first['lock_held_at_end'] is False and first['calls_by_end'] == BACKLOG + 1
     assert strip(on) == strip(first)
     found = differences(first['state'], on['state'])
-    assert not found, found[:12]
+    # Each paid key includes the owner and source update times. Only those keys may differ.
+    for seen in (first, on):
+        assert len(seen['state']['outline_cache']) == BACKLOG + 1
+    first_keys = {row['paid_digest'] for row in first['state']['outline_cache']}
+    on_keys = {row['paid_digest'] for row in on['state']['outline_cache']}
+    assert len(first_keys) == len(on_keys) == BACKLOG + 1
+    assert first_keys.isdisjoint(on_keys)
+    expected = [f'/outline_cache[{i}]/paid_digest' for i in range(BACKLOG + 1)]
+    assert [path for path, _, _ in found] == expected, found[:12]
 
     # Against the baseline account whose background pass finished first, the late recordings' four
     # questions are the same. The ended conversation's question differs in its context only: outlined in

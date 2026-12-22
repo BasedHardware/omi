@@ -1482,3 +1482,11 @@ To stop, set `stopped=1` there (create if absent), then remove the override. Eac
 ## Held audio replay acknowledgement
 
 GET leaves custody unchanged. The optional [failure counts](changes/2026-12-19-held-replay.md) on manifest reads carry no identifiers. POST persists the conversation, then validates every job in one transaction before releasing holds. A competing settlement returns 409. Keep the exact request until success covers every ID. Replaying a fully linked set returns its original conversation.
+
+### V3 paid outline replay
+
+`OMI_V3_OUTLINE_REPLAY` defaults on for live `key` and `key_np`. After ordinary misses, match owner,
+source revisions, prompt, [language](changes/2026-12-09-v3-outline-output-language.md), policy and model contract.
+Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cache, first to evict.
+`off` skips replay and drops reserve rows on the next successful pass. Count hits separately from
+[model dispatches](changes/2026-12-10-v3-outline-call-attribution.md). A miss can still stop at admission.

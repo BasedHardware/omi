@@ -2136,6 +2136,21 @@ def test_state_census_counts_only_pending_missing_null_or_unknown_rows(h, monkey
         assert census(client.transaction(read_only=True), client, collection) == 3
 
 
+def test_transactional_fresh_cursor_is_exclusive_and_orders_ties(h):
+    rows = [
+        job(h, segment, merge_pending=True, fresh_capture=segment != 'b', state=state)
+        for segment, state in [('a', 'result_ready'), ('b', 'result_ready'), ('c', 'leased'), ('d', 'result_ready')]
+    ]
+    put_all(h, [('jobs', row['segment_id'], row) for row in rows])
+
+    def following(segment):
+        return h.store.run(lambda tx: tx.fresh_first_pending(rows[0]['owner_key'], after=(1.0, segment)))
+
+    assert following('a')['segment_id'] == 'c'
+    assert following('c')['segment_id'] == 'd'
+    assert following('d') is None
+
+
 def test_transactional_fresh_first_sees_ready_past_40_unready_rows_and_terminal_states(h):
     rows = [
         job(

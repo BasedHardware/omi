@@ -22,7 +22,7 @@ from database import conversations as conversations_db, record_projection_rebuil
 from database.live_producer import LiveProducer, TOKEN, VERSION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
-from database._client import get_firestore_client
+from database._client import get_firestore_client, run_in_transaction
 from database.people_stats_cache import invalidate_people_stats_cache
 
 RECORDING_SESSIONS_COLLECTION = 'recording_sessions'
@@ -106,10 +106,10 @@ def _create_or_get_recording_session_txn(
     uid: str,
     recording_session_id: str,
     proposed_conversation_id: str,
-    now: datetime,
     include_conversation_snapshot: bool,
     live_producer: LiveProducer | None = None,
 ) -> dict[str, Any]:
+    now = _now()
     snapshot = session_ref.get(transaction=transaction)
     session_exists = bool(getattr(snapshot, 'exists', False))
     if session_exists:
@@ -193,16 +193,14 @@ def create_or_get_recording_session(
     if not uid or not recording_session_id or not proposed_conversation_id:
         raise ValueError('uid, recording_session_id, and proposed_conversation_id are required')
     client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_create_or_get_recording_session_txn)
-    return transactional(
-        transaction,
+    return run_in_transaction(
+        client,
+        _create_or_get_recording_session_txn,
         _session_ref(client, uid, recording_session_id),
         client.collection('users').document(uid).collection(CONVERSATIONS_COLLECTION),
         uid,
         recording_session_id,
         proposed_conversation_id,
-        _now(),
         include_conversation_snapshot,
         live_producer,
     )
@@ -214,7 +212,6 @@ def _renew_recording_session_lease_txn(
     uid: str,
     recording_session_id: str,
     conversation_id: str,
-    now: datetime,
     live_producer: LiveProducer | None = None,
 ) -> bool:
     snapshot = session_ref.get(transaction=transaction)
@@ -234,6 +231,7 @@ def _renew_recording_session_lease_txn(
             return False
     elif not live_producer.bound(current) or current.get(TOKEN) != live_producer.token:
         return False
+    now = _now()
     transaction.update(
         session_ref,
         {'lease_expires_at': now + RECORDING_SESSION_LEASE_DURATION, 'updated_at': now},
@@ -253,15 +251,13 @@ def renew_recording_session_lease(
     if not uid or not recording_session_id or not conversation_id:
         return False
     client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_renew_recording_session_lease_txn)
-    return transactional(
-        transaction,
+    return run_in_transaction(
+        client,
+        _renew_recording_session_lease_txn,
         _session_ref(client, uid, recording_session_id),
         uid,
         recording_session_id,
         conversation_id,
-        _now(),
         live_producer,
     )
 
@@ -428,7 +424,6 @@ def _record_lifecycle_event_txn(
     recording_session_id: str,
     conversation_id: str,
     phase: RecordingPhase,
-    now: datetime,
 ) -> RecordingSessionEvent:
     snapshot = session_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
@@ -490,7 +485,7 @@ def _record_lifecycle_event_txn(
     next_sequence = sequence + 1
     transaction.update(
         session_ref,
-        {'lifecycle_phase': phase, 'lifecycle_sequence': next_sequence, 'updated_at': now},
+        {'lifecycle_phase': phase, 'lifecycle_sequence': next_sequence, 'updated_at': _now()},
     )
     return {
         'recording_session_id': recording_session_id,
@@ -515,13 +510,11 @@ def record_lifecycle_event(
     if phase not in _PHASE_ORDER:
         raise ValueError(f'unsupported recording lifecycle phase: {phase}')
     client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_record_lifecycle_event_txn)
-    return transactional(
-        transaction,
+    return run_in_transaction(
+        client,
+        _record_lifecycle_event_txn,
         _session_ref(client, uid, recording_session_id),
         recording_session_id,
         conversation_id,
         phase,
-        _now(),
     )

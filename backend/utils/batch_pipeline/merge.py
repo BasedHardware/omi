@@ -775,7 +775,7 @@ class OrderedMerge:
                 # The usual foreground query can select the deleted head again.
                 if not fresh_query:
                     return None
-                resolved, fresh = foreground_after(tx, owner_id, key, candidate, FRESH_PROBE_ROWS)
+                resolved, fresh = foreground_after(tx, owner_id, key, candidate)
                 if not resolved or (fresh and not depth and not _backlog_held(candidate)):
                     return None
             over_cap = bool(depth and candidate and _awaiting_projection(tx, owner) >= depth)

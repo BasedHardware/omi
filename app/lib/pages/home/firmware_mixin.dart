@@ -215,13 +215,37 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
+  Future<bool> _prepareDfu(FirmwareUpdateTelemetry attempt, String targetId) async {
+    final provider = Provider.of<DeviceProvider>(context, listen: false);
+    try {
+      // Wait for the disconnect call and keep the settling delay for asynchronous radio teardown.
+      await Future.wait([
+        provider.prepareDFU(targetId).timeout(mcuCleanupTimeout),
+        Future<void>.delayed(const Duration(seconds: 2)),
+      ]);
+      return mounted && identical(attempt, _firmwareTelemetry);
+    } catch (error) {
+      Logger.debug('DFU disconnect failed: $error');
+      attempt.failed(failureClass: 'disconnected');
+      if (identical(attempt, _firmwareTelemetry)) _fail(FirmwareUpdateFailure.install);
+      return false;
+    }
+  }
+
+  Future<void> _failMcu(FirmwareUpdateTelemetry attempt, String classification) async {
+    attempt.failed(failureClass: classification);
+    await _awaitMcuCleanup('DFU manager cleanup timed out after failure');
+    if (identical(attempt, _firmwareTelemetry)) _fail(FirmwareUpdateFailure.install);
+  }
+
   Future<void> startMCUDfu(BtDevice btDevice, {bool fileInAssets = false, String? zipFilePath}) async {
     if (!firmwareUpdatePolicy.allowsOmiFirmwareUpdate) {
       Logger.debug('MCU firmware updates are unavailable in the Ray-Ban DAT build');
       return;
     }
     if (!mounted || isInstalling) return;
-    _startFirmwareTelemetry(btDevice, 'mcumgr');
+    final target = btDevice.copyWith();
+    _startFirmwareTelemetry(target, 'mcumgr');
     final telemetry = _firmwareTelemetry!;
     setState(() {
       isInstalling = true;
@@ -230,9 +254,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       observedFirmwareVersion = null;
       updateFailure = null;
     });
-    await Provider.of<DeviceProvider>(context, listen: false).prepareDFU();
-    await Future.delayed(const Duration(seconds: 2));
-    if (!mounted) return;
+    if (!await _prepareDfu(telemetry, target.id)) return;
 
     String firmwareFile = zipFilePath ?? '${(await getApplicationDocumentsDirectory()).path}/firmware.zip';
     final file = File(firmwareFile);
@@ -261,7 +283,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       final images = await processZipFile(bytes);
       await _awaitMcuCleanup('DFU manager cleanup timed out before starting update');
       for (var attempt = 0; mounted; attempt++) {
-        final manager = await managerFactory!.getUpdateManager(btDevice.id);
+        final manager = await managerFactory!.getUpdateManager(target.id);
         if (!mounted) {
           await _releaseMcuManager(manager, []);
           return;
@@ -278,13 +300,11 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
 
         bool isActive() => mounted && identical(_mcuUpdateManager, manager) && !transportFinished;
 
-        void failTransport(String classification, [Object? error]) {
+        Future<void> failTransport(String classification, [Object? error]) async {
           if (!isActive()) return;
           transportFinished = true;
           if (error != null) Logger.debug('update error: $error');
-          unawaited(killMcuUpdateManager());
-          telemetry.failed(failureClass: classification);
-          _fail(FirmwareUpdateFailure.install);
+          await _failMcu(telemetry, classification);
         }
 
         _mcuSubscriptions.add(manager.setup().listen(
@@ -301,7 +321,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
             transportFinished = true;
             telemetry.uploadFinished();
             telemetry.installRequested();
-            unawaited(_verifyInstallation(btDevice));
+            unawaited(_verifyInstallation(target));
           },
           onError: (Object error) => failTransport(failureClass(), error),
           onDone: () => failTransport('native_dfu_error'),
@@ -332,7 +352,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
               error.code == 'UpdateManagerDoesNotExist' &&
               !transportAdvanced;
           if (!canRetry) {
-            failTransport(failureClass(), error);
+            await failTransport(failureClass(), error);
             return;
           }
           await _awaitMcuCleanup('DFU manager cleanup timed out before retrying update');
@@ -341,11 +361,8 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
         }
       }
     } catch (e) {
-      unawaited(killMcuUpdateManager());
-      if (!mounted) return;
-      telemetry.failed(failureClass: 'native_dfu_error');
       Logger.debug('update preparation failed: $e');
-      _fail(FirmwareUpdateFailure.install);
+      await _failMcu(telemetry, 'native_dfu_error');
     }
   }
 
@@ -354,7 +371,8 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       Logger.debug('Legacy firmware updates are unavailable in the Ray-Ban DAT build');
       return;
     }
-    _startFirmwareTelemetry(btDevice, 'nordic_dfu');
+    final target = btDevice.copyWith();
+    _startFirmwareTelemetry(target, 'nordic_dfu');
     setState(() {
       isInstalling = true;
       isInstalled = false;
@@ -362,8 +380,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       observedFirmwareVersion = null;
       updateFailure = null;
     });
-    await Provider.of<DeviceProvider>(context, listen: false).prepareDFU();
-    await Future.delayed(const Duration(seconds: 2));
+    if (!await _prepareDfu(_firmwareTelemetry!, target.id)) return;
     String firmwareFile = zipFilePath ?? '${(await getApplicationDocumentsDirectory()).path}/firmware.zip';
     if (!fileInAssets && !await File(firmwareFile).exists()) {
       _firmwareTelemetry?.failed(failureClass: 'firmware_file_missing');
@@ -374,7 +391,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     var dfuFinished = false;
     try {
       await dfu.startDfu(
-        btDevice.id,
+        target.id,
         firmwareFile,
         fileInAsset: fileInAssets,
         numberOfPackets: 8,
@@ -413,7 +430,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
           _firmwareTelemetry?.uploadFinished();
           // Nordic exposes the activate/reset completion as one callback.
           _firmwareTelemetry?.installRequested();
-          unawaited(_verifyInstallation(btDevice));
+          unawaited(_verifyInstallation(target));
         },
       );
     } catch (e) {

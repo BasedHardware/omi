@@ -15,8 +15,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 /// Everything a day holds over the plan's limit, as one row: locked conversations and held audio
-/// together. Unlock opens the plans (or the free-cap choice sheet while [PlanChoice] is active); a
-/// build that sells no plan says the recordings are kept, so the row is never a dead end.
+/// together. A build that sells no plan says the recordings are kept.
 class HomeLockedRowView extends StatefulWidget {
   const HomeLockedRowView({super.key, required this.row});
 
@@ -46,8 +45,9 @@ class _HomeLockedRowViewState extends State<HomeLockedRowView> {
     if (_opening) return;
     _opening = true;
     try {
-      final usage = context.read<UsageProvider?>();
-      if (PlanChoice.of(usage) != null) {
+      // The adjacent plan choice still offers phone transcription. Keep card recovery
+      // for a declined first charge instead of starting another purchase.
+      if (PlanChoice.of(context.read<UsageProvider?>())?.trialChargeDeclined == true) {
         await FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_audio');
       } else {
         await openHeldAudioPlansAsync(context);

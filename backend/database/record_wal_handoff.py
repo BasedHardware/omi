@@ -12,6 +12,7 @@ from uuid import uuid4
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from prometheus_client import Counter
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 
 from config.firestore_read_levers import lever_enabled
@@ -151,7 +152,7 @@ def check_owner_authority(
         and (row.get('source') != source or row.get('client_device_id') != device)
         or row.get('uses_custom_stt')
         or not row.get('private_cloud_sync_enabled')
-        or not user.get('private_cloud_sync_enabled', True)
+        or not account_cloud_sync_setting(user)
     ):
         raise HandoffConflict('native owner context changed')
     return generation, user.get('data_protection_level', 'enhanced'), row

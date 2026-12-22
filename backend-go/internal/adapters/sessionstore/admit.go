@@ -243,7 +243,11 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if unfundedBackfill(plan, details.Lane, chunks) {
 		return out, queue.ErrState
 	}
-	return insertUpload(ctx, tx, uid, handle, chunks, details, plan)
+	out, err := insertUpload(ctx, tx, uid, handle, chunks, details, plan)
+	if err == nil && s.SecondTranscriber && details.Kind == session.ExternalUpload {
+		err = s.reopenFailed(ctx, tx, chunks, &out)
+	}
+	return out, err
 }
 
 func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
@@ -456,7 +460,7 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 		id = found[0].ID
 	}
 	if id == "" {
-		id = "bss_" + string(c.Key)
+		id = c.Key.SessionID()
 	}
 	c.SessionID = id
 	// Keep matching deleted intervals as tombstones. A late upload cannot create
@@ -468,7 +472,9 @@ func bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, kind session.
 		  capture_start_s=LEAST(sessions.capture_start_s,excluded.capture_start_s),
 		  capture_end_s=GREATEST(sessions.capture_end_s,excluded.capture_end_s),
 		  last_chunk_at=clock_timestamp()
-		RETURNING deleted_at IS NOT NULL`, c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration).Scan(&deleted)
+		RETURNING deleted_at IS NOT NULL OR ($6='external_upload' AND EXISTS (
+            SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($8,$9)))`,
+		c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration, c.Key.SessionID(), c.Key.ReplayFence()).Scan(&deleted)
 	if err == nil && deleted {
 		return session.ErrDeleted
 	}

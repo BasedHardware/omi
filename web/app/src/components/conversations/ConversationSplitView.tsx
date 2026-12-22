@@ -99,10 +99,17 @@ export function ConversationSplitView() {
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-  const [submittedSearchQuery, setSubmittedSearchQuery] = useState('');
+  const [submittedSearchQuery, setSubmittedQueryState] = useState('');
+  // A card retry can finish after the search was changed or cleared.
+  const submittedQueryRef = useRef('');
+  const setSubmittedSearchQuery = useCallback((query: string) => {
+    submittedQueryRef.current = query;
+    setSubmittedQueryState(query);
+  }, []);
   const {
     results: searchResults,
     loading: searchLoading,
+    error: searchError,
     search: performSearch,
     clear: clearSearch,
     replaceConversation: replaceSearchConversation,
@@ -453,12 +460,11 @@ export function ConversationSplitView() {
         updateSelectedConversation(updated);
       }
       void refresh();
-      if (submittedSearchQuery) void performSearch(submittedSearchQuery);
+      if (submittedQueryRef.current) void performSearch(submittedQueryRef.current);
     },
     [
       updateSelectedConversation,
       refresh,
-      submittedSearchQuery,
       performSearch,
       replaceConversation,
       replaceSearchConversation,
@@ -504,7 +510,7 @@ export function ConversationSplitView() {
         clearSearch();
       }
     },
-    [submittedSearchQuery, clearSearch],
+    [submittedSearchQuery, setSubmittedSearchQuery, clearSearch],
   );
 
   const handleSearch = useCallback(
@@ -517,7 +523,7 @@ export function ConversationSplitView() {
         clearSearch();
       }
     },
-    [performSearch, clearSearch],
+    [performSearch, setSubmittedSearchQuery, clearSearch],
   );
 
   // Handle date filter change
@@ -532,7 +538,7 @@ export function ConversationSplitView() {
         clearSearch();
       }
     },
-    [searchQuery, submittedSearchQuery, clearSearch],
+    [searchQuery, submittedSearchQuery, setSubmittedSearchQuery, clearSearch],
   );
 
   // Handle resize. The detail pane sits on the right, so dragging the handle
@@ -854,10 +860,11 @@ export function ConversationSplitView() {
               {/* Active filter indicators */}
               {(isSearching || filterDate || selectedFolderId === FOLDER_STARRED) && (
                 <div className="flex items-center gap-2 text-xs text-text-tertiary">
-                  {isSearching && (
+                  {isSearching && !searchError && !searchLoading && (
                     <span className="flex items-center gap-1 rounded-chip bg-bg-tertiary px-2 py-0.5">
                       <SearchIcon className="h-3 w-3" />
-                      {searchResults.length} results
+                      {searchResults.length}{' '}
+                      {searchResults.length === 1 ? 'result' : 'results'}
                     </span>
                   )}
                   {filterDate && (
@@ -910,6 +917,25 @@ export function ConversationSplitView() {
           )}
 
           {/* Error state */}
+          {isSearching && searchError && (
+            <div
+              role="alert"
+              className="m-5 flex items-center justify-between gap-3 rounded-section border border-stroke p-4 text-sm text-text-secondary"
+            >
+              <span>
+                Search couldn’t load.
+                {searchResults.length > 0 && ' Showing previous results.'}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={searchLoading}
+                onClick={() => void performSearch(submittedSearchQuery)}
+              >
+                Retry search
+              </Button>
+            </div>
+          )}
           {listError && !isSearching && (
             <div className="m-5 rounded-section border border-error/20 bg-error/10 p-4 text-sm text-error">
               {listError}
@@ -949,8 +975,7 @@ export function ConversationSplitView() {
               </div>
             )}
           {isEmpty &&
-            !listError &&
-            !recapsError &&
+            (isSearching ? !searchError : !listError && !recapsError) &&
             !(
               selectedFolderId === FOLDER_ACTIVITY &&
               (attention.items.length || attention.loadError)
