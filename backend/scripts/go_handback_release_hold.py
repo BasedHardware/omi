@@ -11,8 +11,10 @@ no receipt, the held audio is still in its coalescing group, whose individual
 drain admits it to Python once the owner is back on Python. Nothing here calls
 Go, writes a receipt, moves the pin or touches audio.
 
-    source ~/.local/bin/gcp-agent-env.sh ro-prod        # prod-operator with --apply
+    source ~/.local/bin/gcp-agent-env.sh ro-prod
     python scripts/go_handback_release_hold.py --target-file F
+
+    source ~/.local/bin/gcp-agent-env.sh prod-operator  # --apply refuses any other tier
     python scripts/go_handback_release_hold.py --target-file F --plan-sha256 D --undo-file U --apply
     python scripts/go_handback_release_hold.py --target-file F --undo-file U --undo [--apply]
 
