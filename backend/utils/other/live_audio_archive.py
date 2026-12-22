@@ -24,6 +24,7 @@ from utils.executors import db_executor, get_rollout_executor, run_blocking, sto
 from utils.other.raw_audio import CapturePack
 from utils.other.storage import archive_capture_bytes
 from utils.other.audio_outbox import commit_capture
+from utils.other.listen_packet_projection import ListenPacket
 from utils.other.audio_outbox_metrics import BACKGROUND_STT_LAST_RISK, BACKPRESSURE, record_failure, record_would_drop
 from utils.observability.fallback import record_fallback
 from utils.other.relay_recovery_metrics import SAMPLES
@@ -37,7 +38,8 @@ def _receipt_frame(row):
 
 
 class LiveAudioArchive:
-    def __init__(self, host):
+    def __init__(self, host, *, packet_tags: bool = False):
+        self._packet_tags = packet_tags is True
         self.host = host
         self.background_stt_exposed = False
         self.shared_receipts: bool | None = None
@@ -118,9 +120,9 @@ class LiveAudioArchive:
         channel: int = 0,
         decoded: bytes | None = None,
         source_frame: dict | None = None,
-    ) -> None:
+    ) -> ListenPacket | None:
         async with self.lock:
-            await self._append(raw, conversation_id, timestamp, samples, channel, decoded, source_frame)
+            return await self._append(raw, conversation_id, timestamp, samples, channel, decoded, source_frame)
 
     async def retarget(self, retired: str, successor: str) -> None:
         """After this returns, no frame can join `retired`; its packs can be finished and sealed."""
@@ -160,6 +162,7 @@ class LiveAudioArchive:
         previous_end = pack.end
         if self.durable:
             timestamp = monotonic_frame_start(timestamp, previous_end)
+        tag = None
         offset = len(pack.data)
         pack.append(raw, conversation_id, timestamp, samples, decoded)
         if self.durable:
@@ -177,6 +180,27 @@ class LiveAudioArchive:
                     'source': source_frame,
                 }
             )
+            if (
+                self._packet_tags
+                and request.codec == 'opus'
+                and request.sample_rate == 16000
+                and channel == 0
+                and getattr(self.host, 'is_multi_channel', None) is False
+                and conversation_id
+                and decoded
+                and len(decoded) == samples * 2
+            ):
+                row = self.frames[id(pack)][-1]
+                tag = ListenPacket(
+                    request.uid,
+                    conversation_id,
+                    self.capture_session_id,
+                    sequence,
+                    offset,
+                    samples,
+                    row['sha256'],
+                    hashlib.sha256(decoded).hexdigest(),
+                )
         if (
             getattr(self.host, 'server_batch_only', False) is True
             and conversation_id
@@ -206,6 +230,7 @@ class LiveAudioArchive:
             and pack.end - pack.start >= seconds - 0.0001
         ):
             await self.flush(channel)
+        return tag
 
     def note_background_stt_risk(self) -> None:
         # A pack can fail after foreground resume or during disconnect. Keep

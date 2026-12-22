@@ -1074,3 +1074,23 @@ behind the same gate, flag and caller identity. The body is the batched raw PCM
 24 per-process background slots (503 when full); that function keeps its own
 account-deletion check, app lookup, delivery, breaker and health. Pushd makes one
 attempt per batch and never retries, as the Python pusher drops optional audio.
+
+### Listen packet projection writer (inert)
+
+Only an explicit in-process `packet_tags=True` on a durable mono 16 kHz Opus archive
+returns a tag from append. It identifies the owner, recording, capture stream, packet
+sequence, WAL prefix offset, sample count and SHA-256 of the packet and live PCM.
+No deployed caller requests tags. There is no socket protocol or rollout switch yet.
+
+A tagged Pusher checkpoint stores ordered `listen_cuts_v1` (packet tag, offset and
+sample count) in the framed custody manifest. The writer requires the create-only
+chunk generation paired with its original window receipt, plus the ordered Listen
+receipts from sequence zero. It verifies the pinned manifests, actual WAL payloads
+and processed bytes using one Opus decoder across objects. Any missing cut,
+sequence discontinuity or mismatch invalidates the stream.
+
+For an already selected chunk reference, `bind` returns a copy with `pusher_window_v1`
+and `listen_packets_v1`. Each range pins the source and manifest, inclusive packet
+numbers, half-open WAL bytes including length prefixes, and exact PCM offsets in
+the first packet, pack, chunk and job. All PCM coordinates count mono samples.
+A partial packet describes only those samples. No reader grants replay from this data.
