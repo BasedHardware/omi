@@ -317,3 +317,32 @@ func TestReservedModulateCountsOnlyHTTP429(t *testing.T) {
 		t.Fatalf("HTTP 429 count = %d, want 1", limited.Load())
 	}
 }
+
+// A job already paid for is read again after a 5xx or a dropped connection.
+func TestReservedSonioxKeepsPollingAPaidJob(t *testing.T) {
+	var polls, reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count, reply := &polls, `{"status":"completed"}`
+		if r.URL.Path == "/job/transcript" {
+			count, reply = &reads, `{"text":"","tokens":[]}`
+		}
+		switch count.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		case 2:
+			panic(http.ErrAbortHandler)
+		}
+		if _, err := w.Write([]byte(reply)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	client := &ReservedSoniox{origin: server.URL, http: server.Client(), clock: &sonioxPollClock{}}
+	if _, err := client.readTranscript(t.Context(), "/job", sonioxState{Status: "queued"}, "en"); err != nil {
+		t.Fatal(err)
+	}
+	if polls.Load() < 3 || reads.Load() < 3 {
+		t.Fatalf("polls %d, reads %d", polls.Load(), reads.Load())
+	}
+}
