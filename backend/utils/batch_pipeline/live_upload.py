@@ -67,6 +67,7 @@ from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
+from utils.batch_pipeline.missing_job_retry import can_wait_for_jobs
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
@@ -155,6 +156,7 @@ class _WaitResponse(JSONResponse):
     coverage_wait_conversation: str | None = None
     handoff_held: bool = False
     awaiting_recovery: bool = False
+    waiting_for_jobs: bool = False
 
 
 # A failed read or write is not an intentional wait, even though it shares the same
@@ -169,7 +171,14 @@ _WAIT_FAILURES = frozenset(
 )
 
 
-def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str = '-', memo: str = '-'):
+def _pending(
+    reason: RecordUploadWait,
+    record: str | None = None,
+    *,
+    path: str = '-',
+    memo: str = '-',
+    waiting_for_jobs: bool = False,
+):
     # These are custody waits, not evidence of Cloud Run refusing a request.
     # Keep the branch vocabulary static and omit identities/audio/error text.
     # ``record`` is a 16-hex prefix of the record content hash (the intake key
@@ -191,20 +200,17 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
         path,
         memo,
     )
+    retry_seconds = 3600 if waiting_for_jobs else RECORD_WAIT_CACHE_SECONDS
     response = _WaitResponse(
         status_code=503,
         headers={
-            'Retry-After': format_datetime(
-                datetime.now(timezone.utc) + timedelta(seconds=RECORD_WAIT_CACHE_SECONDS), usegmt=True
-            )
+            'Retry-After': format_datetime(datetime.now(timezone.utc) + timedelta(seconds=retry_seconds), usegmt=True)
         },
         content={
             'code': 'record_capture_pending',
             'detail': 'Retain local audio until the registered record is complete',
             'retry_after_seconds': (
-                coverage_wait_retry_after_seconds()
-                if path == 'coverage' and memo == 'hit'
-                else RECORD_WAIT_CACHE_SECONDS
+                coverage_wait_retry_after_seconds() if path == 'coverage' and memo == 'hit' else retry_seconds
             ),
         },
     )
@@ -216,6 +222,9 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
     # response itself. A wrapper that replaces this 503 drops it and the event
     # reports ``unknown`` instead of a reason that no longer describes the answer.
     capture_receipt_telemetry.mark(response, reason=reason.value, branch=path, memo=memo)
+    if waiting_for_jobs:
+        response.waiting_for_jobs = True
+        response.headers['X-Omi-Record-Retry'] = 'missing-jobs-v1'
     response.wait_reason = reason
     response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
     return response
@@ -724,6 +733,7 @@ async def registered_record_response(
         and isinstance(response, _WaitResponse)
         and response.wait_reason in _BOUNDED_WAITS
         and not response.awaiting_recovery
+        and not response.waiting_for_jobs
     ):
         # An unresolved Go replay, immutable prior receipt, or wrong device
         # must never fall through to an unrelated Python/Go dispatcher.
@@ -1080,6 +1090,7 @@ async def _registered_record_response(
             coalesced=coalesced,
             expired=expired,
             gap_fill=replay_pin is None,
+            job_retry_session=recording_session_id if expired and not coverage_recovery else None,
             replay_receipt=replay_receipt if expired else None,
         )
         if isinstance(response, _WaitResponse) and response.coverage_wait:
@@ -1279,6 +1290,7 @@ async def _answer_registered_upload(
     coalesced=False,
     expired=False,
     gap_fill=True,
+    job_retry_session=None,
     replay_receipt=None,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
@@ -1431,6 +1443,18 @@ async def _answer_registered_upload(
             if acked:
                 return covered_response()
         if expired:
+            if (
+                gap_fill
+                and not coalesced
+                and can_wait_for_jobs(row, job_retry_session, now=datetime.fromtimestamp(time(), timezone.utc))
+            ):
+                return _pending(
+                    RecordUploadWait.RECORD_JOBS_MISSING,
+                    content,
+                    path='conversation',
+                    memo='off',
+                    waiting_for_jobs=True,
+                )
             return _custody_conflict(RecordUploadWait.RECORD_JOBS_MISSING)
         return await conversation_pending(RecordUploadWait.RECORD_JOBS_MISSING, uid, conversation_id)
     if (
