@@ -26,7 +26,7 @@ const parkDeadline = `LEAST(statement_timestamp()+interval '6 days',
  CASE WHEN c.object_generation>1000000000000000 THEN to_timestamp(c.object_generation/1000000.0)+interval '6 days' END)`
 const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND
  (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp()) AND
- (` + parkedChunk + ` OR (c.route='gpu' AND t.entitlement_check_at IS NOT NULL))`
+ (` + parkedChunk + ` OR ((c.route='gpu' OR COALESCE(c.metadata ? 'gpu_handover',false)) AND t.entitlement_check_at IS NOT NULL))`
 
 const visibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
  SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)

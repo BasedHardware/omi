@@ -23,7 +23,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from typing import Annotated, Any, Dict, List, Literal, Optional, cast
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
-from google.api_core.exceptions import Aborted, InvalidArgument
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -2358,19 +2357,6 @@ def delete_conversation(
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
         ) from error
-    except (
-        DestructiveGateTakeover,
-        DestructiveOperationInProgress,
-        LegalHoldActive,
-        LegalHoldAuthorityUnavailable,
-    ) as error:
-        raise account_gate_busy_http_exception() from error
-    # Raw Firestore transaction decorators report these two retryable failures
-    # outside the typed gate refusals. Keep unrelated ValueErrors unchanged.
-    except (Aborted, InvalidArgument, ValueError) as error:
-        if db_client_module.firestore_failure_reason(error) not in {'contention', 'expired_transaction'}:
-            raise
-        raise account_gate_busy_http_exception() from error
 
 
 # Same-account deletes queue behind each other; stays under the released app's 30 s read timeout.
@@ -2933,11 +2919,6 @@ def _assign_manual_speaker(
             background_tasks=background_tasks,
             **({"time_range": time_range} if time_range is not None else {}),
         )
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
-        # The write fence stays exclusive; while a destructive operation owns the
-        # account gate the edit is retryable, not a server fault (#SCA-4074).
-        # Released clients map every 409 from this legacy route to stale speaker data.
-        raise account_gate_busy_http_exception(status_code=503) from error
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except PermissionError as error:

@@ -208,7 +208,9 @@ def observed_post(case, expected, route='sync', **kwargs):
     before = outcomes()
     path = '/v2/sync-local-files' if route == 'sync' else '/v2/capture-receipts/upload'
     labels = (
-        ('202', 'accepted', '-') if expected == 'replayed' else ('409', 'record_capture_conflict', 'session_mismatch')
+        ('202', 'accepted', '-')
+        if expected in ('replayed', 's1_replayed')
+        else ('409', 'record_capture_conflict', 'session_mismatch')
     )
     series = dict(zip(('status', 'reason', 'branch'), labels), route=path, memo='-')
     original = 'omi_sync_upload_responses_total'

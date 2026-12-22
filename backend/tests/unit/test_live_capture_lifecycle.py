@@ -114,7 +114,6 @@ async def test_finalize_persisted_conversation_preserves_capture_and_identity(wo
     monkeypatch.setattr(finalizer.lifecycle_service, 'ensure_processing', lambda *args, **kwargs: True)
     monkeypatch.setattr(finalizer, 'await_meeting_evidence', AsyncMock(return_value='not_applicable'))
     monkeypatch.setattr(finalizer, 'get_cached_user_geolocation', lambda *args, **kwargs: None)
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', lambda *args, **kwargs: None)
     monkeypatch.setattr(finalizer, 'process_conversation', _stub_process(calls, processed))
     monkeypatch.setattr(
         finalizer.lifecycle_service,

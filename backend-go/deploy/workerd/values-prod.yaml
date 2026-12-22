@@ -16,3 +16,6 @@ podMonitoring:
 intake:
   nativeRecord: "on"
   routeMetrics: "true"
+  # SCA-10220: vendor calls per pod, shared by Modulate and Soniox. The default 2 (4 fleet-wide) left Modulate chunks
+  # waiting up to 85 minutes at 100% Go. 6 is 12 fleet-wide and 18 during a roll, under Python's Soniox bound of 20.
+  vendorConcurrency: "6"
