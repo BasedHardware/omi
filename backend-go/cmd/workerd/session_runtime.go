@@ -295,6 +295,9 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.expireCompute) })
+	// SCA-10393: recovers audio that workers before the vendor resend failed for good.
+	// Staged audio lives seven days, so delete this a week after they stop.
+	group.Go(func() { s.tick(ctx, logger, "vendor_recovery", 20*time.Minute, s.recoverVendor) })
 	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
 		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
 	}
@@ -309,6 +312,14 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	})
 	s.tick(ctx, logger, "publish", time.Second, s.publish)
 	group.Wait()
+}
+
+// recoverVendor scans every stored chunk, so it runs rarely and reopens a bounded
+// number. At 200 a pass, a few passes cover the known failures.
+func (s *sessionRuntime) recoverVendor(ctx context.Context) error {
+	pass, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	return s.store.ReopenFailedVendor(pass, 200)
 }
 
 func (s *sessionRuntime) expireCompute(ctx context.Context) error {

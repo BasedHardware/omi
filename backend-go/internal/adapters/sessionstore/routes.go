@@ -43,6 +43,9 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 			}
 		}
 	}
+	for _, route := range []session.Route{session.Modulate, session.Soniox} {
+		interrupted.WithLabelValues(string(route), string(vendorRecovered), "retried")
+	}
 	reg.MustRegister(events, handovers, interrupted)
 	s.observeInterrupted = func(route session.Route, cause VendorFailure, outcome string, count int) {
 		interrupted.WithLabelValues(string(route), string(cause), outcome).Add(float64(count))

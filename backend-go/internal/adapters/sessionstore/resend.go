@@ -21,6 +21,8 @@ const (
 	VendorNoWords VendorFailure = "no_words"
 	// leaseExpired is a granted reservation whose worker never reported.
 	leaseExpired VendorFailure = "lease_expired"
+	// vendorRecovered is a chunk an older worker failed after its first vendor send.
+	vendorRecovered VendorFailure = "recovered"
 )
 
 // resent marks the second and last vendor send of a chunk routed to a vendor.
