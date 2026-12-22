@@ -221,9 +221,24 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
                         windows,
                     )
                     continue
-                for name in metric_names(node.get('model', {}).get('expr', '')) - recorded:
-                    if name.startswith(('omi_', 'privacy_')) and 'cluster="__run__"' not in node['model']['expr']:
-                        assert retained(fast, name), (rule['uid'], name)
+                expr = node.get('model', {}).get('expr', '')
+                for name in metric_names(expr) - recorded:
+                    if not name.startswith(('omi_', 'privacy_')):
+                        continue
+                    for selector in re.findall(rf'(?<![\w:]){name}(?![\w:])(\{{[^}}]*\}})?', expr):
+                        if 'cluster="__run__"' in selector:
+                            continue
+                        job = re.search(r'\bjob(=~|=)"([^"]*)"', selector)
+                        if job is None:
+                            assert retained(fast, name), (rule['uid'], name)
+                            continue
+                        # A query that names its jobs must name a scrape that keeps the family.
+                        admits = [
+                            endpoint
+                            for suffix, endpoint in (('', fast), ('-bulk', bulk_endpoint['metricRelabeling']))
+                            if re.fullmatch(job.group(2), f'prod-omi-{chart}{suffix}')
+                        ]
+                        assert not admits or any(retained(rules_, name) for rules_ in admits), (rule['uid'], name)
         # A missing partition expression must fail rather than drop all fast metrics.
         failed = subprocess.run(
             command + ['--set-string', 'podMonitoring.fastMetrics='], capture_output=True, text=True, timeout=30

@@ -21,6 +21,12 @@ step 1 and 2 checks against the reviewed head before queueing, then merge and
 apply in one window. A Pusher rollback that reimports rules from a pre-merge
 commit restores local readers: reapply current main before step 4.
 
+**Listen and Pusher must roll after the rules apply.** The Firestore read-step
+alert now reads `omi_firestore_documents_per_operation` in GMP, so this change
+removes that family from both charts' `unreadFamilies`. Until both releases
+roll, the warning sees Cloud Run only. Read back GMP series for
+`prod-omi-backend-listen-bulk` and `prod-omi-pusher-bulk` before step 4.
+
 ### 1. Establish the baseline without writes
 
 Release owns the following operations. Pin reviewed main, serialize monitoring

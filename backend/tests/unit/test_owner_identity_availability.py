@@ -170,7 +170,7 @@ def test_labels_are_closed_and_denominators_use_direct_gmp():
     exporters = list(
         (root / 'charts/monitoring/prometheus-stackdriver-exporter').glob('*omi_cloud_run_metrics_exporter.yaml')
     )
-    assert len(exporters) == 4
+    assert len(exporters) == 2  # dev only; production reads GMP directly
     for exporter in exporters:
         prefixes = yaml.safe_load(exporter.read_text())['stackdriver']['metrics']['prefixes']
         for family in families:
