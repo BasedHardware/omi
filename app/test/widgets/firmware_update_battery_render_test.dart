@@ -32,6 +32,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import '../helpers/sfpro_font_fixtures.dart';
 
 bool _offerZip = false;
+int _downloadStatus = 200;
 void Function()? _onDownload;
 Map<String, dynamic> _lookupBody = const {};
 int _lookupRequests = 0;
@@ -115,6 +116,7 @@ void main() {
   });
   setUp(() {
     _offerZip = false;
+    _downloadStatus = 200;
     _onDownload = null;
     _lookupBody = const {};
     _lookupRequests = 0;
@@ -609,6 +611,37 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('a refused firmware download keeps the pendant connected and offers retry', (tester) async {
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    final directory = Directory.systemTemp.createTempSync('omi-fw-refusal-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (_) async => directory.path);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+    _offerZip = true;
+    _downloadStatus = 503;
+    var requests = 0;
+    _onDownload = () => requests++;
+    final provider = _DeviceProvider(batteryLevel: 80);
+    await pumpPage(tester, provider);
+    await tester.tap(find.byKey(const Key('firmware_update_start')));
+    await tester.pumpAndSettle();
+    final sheet = tester.widget<FirmwareUpdateSheet>(find.byType(FirmwareUpdateSheet));
+    Navigator.of(tester.element(find.byType(FirmwareUpdateSheet))).pop();
+    await tester.runAsync(sheet.onUpdateStart);
+    await tester.pumpAndSettle();
+    expect(requests, 1);
+    expect(provider.updateStarts, 1);
+    expect(provider.updateResets, 1);
+    expect(directory.listSync(), isEmpty);
+    expect(find.text(en.firmwareDownloadFailedMessage), findsOneWidget);
+    await capture(tester, 'firmware-refused-download.png');
+    await tester.tap(find.byKey(const Key('firmware_update_try_again')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('firmware_update_sheet_start')), findsOneWidget);
+    expect(requests, 1, reason: 'Retry requires confirmation before fetching another file');
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('battery becoming unknown during download prevents bootloader handoff', (tester) async {
     final directory = (await tester.runAsync(() => Directory.systemTemp.createTemp('omi-firmware-gate-')))!;
     addTearDown(() => tester.runAsync(() => directory.delete(recursive: true)));
@@ -748,7 +781,7 @@ class _FirmwareRequest implements HttpClientRequest {
   Future<HttpClientResponse> close() async {
     if (url.path == '/firmware.zip') {
       _onDownload?.call();
-      return _FirmwareResponse([1, 2, 3]);
+      return _FirmwareResponse([1, 2, 3], statusCode: _downloadStatus);
     }
     return _FirmwareResponse(utf8.encode(jsonEncode({
       'version': '3.0.1',
@@ -768,10 +801,10 @@ class _FirmwareRequest implements HttpClientRequest {
 }
 
 class _FirmwareResponse extends Stream<List<int>> implements HttpClientResponse {
-  _FirmwareResponse(this._body);
+  _FirmwareResponse(this._body, {this.statusCode = 200});
   final List<int> _body;
   @override
-  int get statusCode => 200;
+  final int statusCode;
   @override
   int get contentLength => _body.length;
   @override

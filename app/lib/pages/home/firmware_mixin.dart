@@ -586,8 +586,6 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       return false;
     }
 
-    String dir = (await getApplicationDocumentsDirectory()).path;
-
     setState(() {
       isDownloading = true;
       isDownloaded = false;
@@ -603,65 +601,73 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     List<List<int>> chunks = [];
     void cancel() {
       if (!abort.isCompleted) abort.complete();
-      unawaited(subscription?.cancel());
+      subscription?.cancel().ignore();
       chunks = [];
       if (!completer.isCompleted) completer.completeError(StateError('firmware download cancelled'));
     }
 
     _cancelFirmwareDownload = cancel;
     try {
+      final dir = await getApplicationDocumentsDirectory();
+      if (abort.isCompleted) return false;
       final r = await requestFirmwareZip(zipUrl, abort.future);
-      if (abort.isCompleted) {
-        unawaited(r.stream.listen(null).cancel());
-        await completer.future;
+      // We requested the complete file. A partial response or an error page
+      // must never replace firmware.zip or trigger the Bluetooth handoff.
+      if (abort.isCompleted || r.statusCode != HttpStatus.ok) {
+        r.stream.listen(null).cancel().ignore();
+        throw HttpException('Firmware download returned HTTP ${r.statusCode}');
       }
-      final int? totalBytes = r.contentLength;
+      // Content-Length describes the encoded response. The HTTP client may
+      // already have decompressed the stream before delivering these bytes.
+      final encoding = r.headers[HttpHeaders.contentEncodingHeader]?.toLowerCase();
+      final totalBytes = encoding == null || encoding == 'identity' ? r.contentLength : null;
 
       int downloaded = 0;
 
-      subscription = r.stream.listen(
+      // The HTTP pool limits the wait for headers. Bound idle time in the
+      // response body too, since navigation is locked during this transfer.
+      final stream = r.stream.timeout(const Duration(minutes: 1));
+      subscription = stream.listen(
         (List<int> chunk) {
           chunks.add(chunk);
           downloaded += chunk.length;
           if (totalBytes != null && totalBytes > 0 && mounted) {
             Logger.debug('downloadPercentage: ${downloaded / totalBytes * 100}');
             setState(() {
-              downloadProgress = (downloaded / totalBytes * 100).toInt();
+              downloadProgress = (downloaded / totalBytes * 100).clamp(0, 100).toInt();
             });
           }
         },
-        onDone: () async {
-          try {
-            Logger.debug('downloadPercentage: 100');
-            File file = File('$dir/firmware.zip');
-            final Uint8List bytes = Uint8List(downloaded);
-            int offset = 0;
-            for (List<int> chunk in chunks) {
-              bytes.setRange(offset, offset + chunk.length, chunk);
-              offset += chunk.length;
-            }
-            await file.writeAsBytes(bytes);
-            if (mounted) {
-              setState(() {
-                isDownloading = false;
-                isDownloaded = true;
-                downloadProgress = 100;
-              });
-            }
-            if (!completer.isCompleted) completer.complete();
-          } catch (e) {
-            if (!completer.isCompleted) completer.completeError(e);
-          }
-        },
-        onError: (error) {
-          Logger.debug('Download error: $error');
+        onError: (Object error) {
           if (!completer.isCompleted) completer.completeError(error);
+        },
+        onDone: () {
+          if (!completer.isCompleted) completer.complete();
         },
       );
 
       await completer.future;
+      if (abort.isCompleted) return false;
+      if (downloaded == 0 || (totalBytes != null && totalBytes != downloaded)) {
+        throw const HttpException('Incomplete firmware download');
+      }
+      final bytes = Uint8List(downloaded);
+      int offset = 0;
+      for (final chunk in chunks) {
+        bytes.setRange(offset, offset + chunk.length, chunk);
+        offset += chunk.length;
+      }
+      await File('${dir.path}/firmware.zip').writeAsBytes(bytes);
+      if (!mounted) return false;
+      setState(() {
+        isDownloading = false;
+        isDownloaded = true;
+        downloadProgress = 100;
+      });
       return true;
     } catch (e) {
+      // Release the page even if the transport is slow to finish cancellation.
+      cancel();
       Logger.debug('Download error: $e');
       _fail(FirmwareUpdateFailure.download);
       return false;
