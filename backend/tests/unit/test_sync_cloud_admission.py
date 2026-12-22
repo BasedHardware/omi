@@ -214,3 +214,14 @@ def test_percentage_user_is_refused_only_when_free_with_header(
         assert accept.await_args.kwargs['should_lock'] is lock
         if header is None:
             assert all('enforce' not in call.kwargs for call in seen.call_args_list)  # exactly today's call
+
+
+@pytest.mark.parametrize('request_keys,active', [(True, False), (False, True)])
+def test_percentage_user_with_byok_keeps_todays_answer(monkeypatch, request_keys, active):
+    """Real helper, real resolver module: a basic percentage user with BYOK is never enforced."""
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=SimpleNamespace(plan='basic')))
+    monkeypatch.setattr(sync.users_db, 'is_byok_active', Mock(return_value=active))
+    resolver = Mock(side_effect=AssertionError('enforced resolver must not run'))
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolver)
+    assert sync._enrolled_upload_allowance('u', 'percent', request_keys) is None
+    resolver.assert_not_called()

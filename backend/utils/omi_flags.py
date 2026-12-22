@@ -128,11 +128,12 @@ class _SnapshotCache:
         self._snapshot = EMPTY
         self._redis_checked_at = float('-inf')
         self._store_checked_at = float('-inf')
+        self._refreshed_ok_at = float('-inf')
 
     def reset(self) -> None:
         with self._lock:
             self._snapshot = EMPTY
-            self._redis_checked_at = self._store_checked_at = float('-inf')
+            self._redis_checked_at = self._store_checked_at = self._refreshed_ok_at = float('-inf')
 
     def get(self) -> Snapshot:
         now = time.monotonic()
@@ -167,6 +168,7 @@ class _SnapshotCache:
                     version, docs = store.read_all(client)
                 if docs is not None:
                     self._snapshot = Snapshot(version, {key: _rule_from_store(key, doc) for key, doc in docs.items()})
+            self._refreshed_ok_at = now
         except Exception as exc:
             record_fallback(
                 component='feature_flags',
@@ -200,6 +202,12 @@ _cache = _SnapshotCache()
 
 def snapshot() -> Snapshot:
     return _cache.get()
+
+
+def snapshot_age_seconds() -> float:
+    """Seconds since a refresh last succeeded (inf if never). Other flags keep serving the last good
+    snapshot regardless; a policy that must not outlive an "off" bounds this itself."""
+    return time.monotonic() - _cache._refreshed_ok_at
 
 
 def resolve(key: str, uid: str) -> Resolved | None:

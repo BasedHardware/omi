@@ -131,6 +131,7 @@ def _log_switch(env, policy_id: str, name: str, enabled: bool) -> None:
 
 
 CLOUD_ADMISSION_ROLLOUT_KEY = 'cloud_admission_gate'
+CLOUD_ADMISSION_MAX_SNAPSHOT_AGE_SECONDS = 300.0
 
 
 def _cloud_admission_rule():
@@ -144,6 +145,9 @@ def _cloud_admission_rule():
         from utils import omi_flags
 
         rule = omi_flags.snapshot().rules.get(CLOUD_ADMISSION_ROLLOUT_KEY)
+        # A failed refresh keeps the last good snapshot; this policy must not outlive an "off" that way.
+        if omi_flags.snapshot_age_seconds() > CLOUD_ADMISSION_MAX_SNAPSHOT_AGE_SECONDS:
+            return None
     except Exception:
         return None
     return rule if rule is not None and rule.active else None

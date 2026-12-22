@@ -310,7 +310,7 @@ _V1_DEPRECATION_HEADERS = {'Deprecation': 'true', 'Link': '</v2/sync-local-files
 SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
 
 
-def _enrolled_upload_allowance(uid: str, scope: str):
+def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False):
     """The enforced allowance for an enrolled upload, or None to continue with today's behaviour.
 
     Only a free (basic) plan is refused. A paid plan, an unknown plan or a lookup failure for a
@@ -321,7 +321,9 @@ def _enrolled_upload_allowance(uid: str, scope: str):
         plan = getattr(subscription, 'plan', None)
         plan = getattr(plan, 'value', plan)
         if scope == 'percent':
-            if plan != 'basic':
+            # BYOK funding is not what the enforced resolver admits (Deepgram no longer serves), so a
+            # percentage user with BYOK keeps today's answer.
+            if plan != 'basic' or byok_request or users_db.is_byok_active(uid):
                 return None
             allowance = resolve_transcription_allowance(
                 uid, enforce=True, subscription=subscription, provision_subscription=False
@@ -1116,7 +1118,7 @@ async def sync_local_files_v2(
     phone_first = (x_omi_phone_first or '').strip() == '1'
     upload_scope = cloud_admission_upload_scope(uid, phone_first)
     gate = (
-        await run_blocking(critical_executor, _enrolled_upload_allowance, uid, upload_scope)
+        await run_blocking(critical_executor, _enrolled_upload_allowance, uid, upload_scope, has_byok_keys())
         if upload_scope is not None
         else None
     )

@@ -69,3 +69,30 @@ def test_percentage_is_stable_and_nested(monkeypatch):
     assert all(t for o, t in zip(one, ten) if o)
     enroll_percent(monkeypatch, 0)
     assert not any(cloud_admission_upload_scope(u, True) for u in users)
+
+
+def test_stale_snapshot_turns_both_scopes_off_at_the_bound(monkeypatch):
+    set_rule(monkeypatch, omi_flags.FlagRule(key=KEY, active=True, rollout_percentage=100, allow_uids=frozenset({'t'})))
+    for age, on in ((10.0, True), (299.0, True), (301.0, False)):
+        monkeypatch.setattr(omi_flags, 'snapshot_age_seconds', lambda age=age: age)
+        assert cloud_admission_enabled('t') is on
+        assert (cloud_admission_upload_scope('p', True) == 'percent') is on
+
+
+def test_snapshot_age_tracks_last_successful_refresh(monkeypatch):
+    cache = omi_flags._SnapshotCache()
+    assert cache._refreshed_ok_at == float('-inf')
+    monkeypatch.setattr(omi_flags.store, 'store_target', lambda: ('p', 'd'))
+    monkeypatch.setattr(omi_flags.store, 'read_redis_version', lambda: None)
+    monkeypatch.setattr(omi_flags.store, 'flags_client', lambda: object())
+    monkeypatch.setattr(omi_flags.store, 'read_all', lambda c: (1, {}))
+    cache._refresh(100.0)
+    assert cache._refreshed_ok_at == 100.0
+
+    def boom(client):
+        raise RuntimeError('down')
+
+    monkeypatch.setattr(omi_flags.store, 'read_all', boom)
+    monkeypatch.setattr(omi_flags.store, 'read_version', boom)
+    cache._refresh(500.0)
+    assert cache._refreshed_ok_at == 100.0  # failed refresh does not freshen the snapshot

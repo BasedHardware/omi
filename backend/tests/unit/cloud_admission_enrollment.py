@@ -13,6 +13,7 @@ class _Everyone(frozenset):
 def set_rule(monkeypatch, rule):
     rules = {} if rule is None else {KEY: rule}
     monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, rules))
+    monkeypatch.setattr(omi_flags, 'snapshot_age_seconds', lambda: 0.0)
 
 
 def enroll_named(monkeypatch, *uids):
