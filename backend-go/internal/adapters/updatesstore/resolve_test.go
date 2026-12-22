@@ -178,7 +178,7 @@ func TestLateGoCacheWriterCannotReplaceEitherNewerCopy(t *testing.T) {
 	}
 }
 
-func TestTheUnitServesFirmwareThroughTheRealCacheAndSaysAskAgainWhenItCannot(t *testing.T) {
+func TestTheUnitServesFirmwareThroughTheRealCacheAndAnswersAsPythonWhenGitHubIsDown(t *testing.T) {
 	b := newBench(t)
 	s := &store{}
 	unit, err := updates.Unit(updates.Ports{
@@ -205,11 +205,12 @@ func TestTheUnitServesFirmwareThroughTheRealCacheAndSaysAskAgainWhenItCannot(t *
 		t.Fatal("no stable firmware route")
 		return apix.Output{}, nil
 	}
-	// GitHub is down and nothing is cached: ask again, never "no firmware".
+	// GitHub is down and nothing is cached: Python's answer from the empty list it read (U1).
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchFailed, Cause: rules.CauseTransport}
 	_, err = stable()
 	var refused *apix.Error
-	if !errors.As(err, &refused) || refused.Status != 503 || refused.Reason != updates.ReasonReleasesUnavailable || refused.Header["Retry-After"] != "60" {
+	if !errors.As(err, &refused) || refused.Status != 404 || refused.Reason != updates.ReasonNoReleases ||
+		refused.Detail != "No releases found for the repository" {
 		t.Fatalf("GitHub down, no cache: %v", err)
 	}
 	// A list cached by Python is served without asking GitHub.

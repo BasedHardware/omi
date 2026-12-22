@@ -134,9 +134,8 @@ def test_slot_b_request_rule_filters_successful_upgrades_and_matches_the_pin():
     rules = {rule['name']['as']: rule for rule in adapter['rules']['external']}
     slot_b = rules['backend_listen_requests_per_pod_slot_b']
     assert slot_b in SLOT_B_LISTEN_RULES
-    assert slot_b['metricsQuery'] == rules['backend_listen_requests_per_pod']['metricsQuery'].replace(
-        'prod-omi-backend-listen"', 'prod-omi-backend-listen-slot-b"'
-    ).replace('backend-listen-49a4-be"', 'backend-listen-slot-b-49a4-be"')
+    # The SCA-8045 revert returns the incumbent rule to all codes; slot B keeps 101.
+    assert 'slot-b' in slot_b['metricsQuery'] and 'slot-b' in slot_b['seriesQuery']
     assert 'response_code="101"' in slot_b['metricsQuery']
     assert slot_b['metricsQuery'].endswith(' or vector(0)')
 

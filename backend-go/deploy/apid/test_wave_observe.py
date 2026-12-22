@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -123,16 +124,18 @@ def test_p99_is_nearest_rank():
     assert wave_observe._p99([float(i) for i in range(1, 101)]) == 99.0 and wave_observe._p99([]) == 0
 
 
-def pod(revision=REVISION, restarts=0, memory='512Mi'):
-    return {'metadata': {'labels': {'omi_image_revision': revision}},
+def pod(revision=REVISION, restarts=0, memory='512Mi', name='apid-a', created='2026-12-15T14:56:51Z'):
+    return {'metadata': {'labels': {'omi_image_revision': revision}, 'name': name, 'creationTimestamp': created},
             'spec': {'containers': [{'name': 'apid', 'resources': {'limits': {'memory': memory}}}]},
             'status': {'containerStatuses': [{'restartCount': restarts}]}}
 
 
 def test_pods_reads_revisions_restarts_and_peak_memory():
-    revisions, health = wave_observe.pods({'items': [pod(), pod(restarts=2)]}, 'apid-a 3m 100Mi\napid-b 4m 200Mi\n')
+    revisions, health = wave_observe.pods({'items': [pod(), pod(restarts=2, name='apid-b', created='2026-12-15T17:27:59Z')]},
+                                          'apid-a 3m 100Mi\napid-b 4m 200Mi\n')
     assert revisions == [REVISION]
-    assert health == {'pods': 2, 'restarts': 2, 'max_memory_bytes': 200 * 2**20, 'memory_limit_bytes': 512 * 2**20}
+    assert health == {'pods': 2, 'restarts': 2, 'max_memory_bytes': 200 * 2**20, 'memory_limit_bytes': 512 * 2**20,
+                      'created': {'apid-a': '2026-12-15T14:56:51Z', 'apid-b': '2026-12-15T17:27:59Z'}}
 
 
 @pytest.mark.parametrize(('items', 'top'), [
@@ -152,9 +155,9 @@ def test_observation_feeds_the_gate(monkeypatch):
         [entry('POST', 200, receipts + f'?n={i % 50}', BACKEND, '20.000s') for i in range(3600)]
     obs = observe('receipts-wait', entries)
     _, health = wave_observe.pods({'items': [pod(memory='1Gi')]}, 'a 1m 100Mi')
-    obs.update(revisions=[REVISION], pods=health)
+    obs.update(revisions=[REVISION], pods=health, window={'start': '2026-12-15T16:39:10Z', 'end': '2026-12-15T17:39:10Z'})
     result = wave_plan.gate(obs, 'receipts-wait', REVISION, 10)
-    assert result['decision'] == 'ADVANCE' and result['to_weight'] == 50
+    assert result['decision'] == 'ADVANCE' and result['to_weight'] == 100
     assert result['routes'] == {'POST /v2/sync-local-files/receipts/wait': 'url'}
 
 
@@ -167,7 +170,12 @@ def test_cli_refuses_a_window_inside_the_log_lag():
 
 def test_refusals_come_from_managed_prometheus_with_coverage():
     coverage, series, sampled, counts = wave_observe.refusal_queries('omi_apid_conversation_read_refused_total', 60)
-    assert coverage == 'min_over_time((count by (revision) (up{job="prod-omi-apid",namespace="prod-omi-backend"} == 1))[60m:1m])'
+    sel = 'job="prod-omi-apid",namespace="prod-omi-backend"'
+    # Coverage is the fewest targets up at any minute; the gate compares it with kubectl's pods (F3).
+    assert coverage == f'min_over_time((count by (revision) (up{{{sel}}} == 1))[60m:1m])'
+    one = wave_observe.refusals('c', [{'metric': {'revision': 'r1'}, 'value': [0, '1']}], [], [], [], {'r1': 2})
+    assert one['scraped_targets'] == {'r1': 1} and one['pods'] == {'r1': 2}
+    assert wave_observe.pods_by_revision({'items': [pod(), pod(), pod('r2')]}) == {REVISION: 2, 'r2': 1}
     assert series == ('count by (revision) (last_over_time(omi_apid_conversation_read_refused_total'
                       '{job="prod-omi-apid",namespace="prod-omi-backend"}[60m]))')
     assert sampled == ('count by (revision) (count_over_time(omi_apid_conversation_read_refused_total'
@@ -178,7 +186,131 @@ def test_refusals_come_from_managed_prometheus_with_coverage():
                                  [vec('0', revision='r1', route='GET /v1/conversations', reason='a'),
                                   vec('0.4', revision='r1', route='GET /v1/conversations', reason='b')])
     # increase() extrapolates: a fraction of a refusal is still a refusal.
-    assert seen == {'counter': 'c', 'scraped_targets': {'r1': 2}, 'series': {'r1': 4}, 'sampled': {'r1': 3},
+    assert seen == {'counter': 'c', 'pods': {}, 'scraped_targets': {'r1': 2}, 'series': {'r1': 4}, 'sampled': {'r1': 3},
                     'counts': {'r1': {'GET /v1/conversations a': 0, 'GET /v1/conversations b': 1}}}
-    assert wave_observe.refusals('c', [], [], [], []) == {'counter': 'c', 'scraped_targets': {}, 'series': {}, 'sampled': {},
+    assert wave_observe.refusals('c', [], [], [], []) == {'counter': 'c', 'pods': {}, 'scraped_targets': {}, 'series': {}, 'sampled': {},
                                                           'counts': {}}
+
+
+def test_a_template_wave_path_matches_one_segment():
+    """Panel F1 (#28725): P2's `{conversation_id}` is one path segment in the log filter and the
+    aggregate, not the literal template."""
+    rx = re.compile("^" + wave_observe._path_re("/v1/conversations/{conversation_id}") + "$")
+    assert rx.match("/v1/conversations/abc") and not rx.match("/v1/conversations/a/b") and not rx.match("/v1/conversations/")
+    assert "/v1/conversations/[^/]+" in wave_observe.log_filter(wave_plan.wave("P2"), "a", "b")
+
+
+def test_the_backend_read_keeps_only_drift_names_and_secret_references(monkeypatch):
+    service = {'status': {'traffic': [{'revisionName': 'backend-1', 'percent': 100},
+                                      {'revisionName': 'backend-0', 'percent': 0}, {'percent': 0, 'tag': 'x'}]}}
+    revision = {'spec': {'containers': [{'env': [
+        {'name': 'REVIEW_SURFACE_MODE', 'value': 'on'},
+        {'name': 'OPENAI_API_KEY', 'valueFrom': {'secretKeyRef': {'name': 's', 'key': 'k'}}},
+        {'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT', 'valueFrom': {'secretKeyRef': {'name': 'c', 'key': '1'}}},
+        {'name': 'BUCKET_OBJECT_LAKE'}]}]}}
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        return json.dumps(service if 'services' in argv else revision)
+    monkeypatch.setattr(wave_observe, '_run', run)
+    names = ['BUCKET_OBJECT_LAKE', 'CONVERSATIONS_V3_LIVE_RECAP_COHORT', 'REVIEW_SURFACE_MODE']
+    got = wave_observe.backend_env(names)
+    assert list(got) == ['backend-1']  # only revisions with positive traffic
+    assert got['backend-1'] == [{'name': 'REVIEW_SURFACE_MODE', 'value': 'on'},
+                                {'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT',
+                                 'valueFrom': {'secretKeyRef': {'name': 'c', 'key': '1'}}},
+                                {'name': 'BUCKET_OBJECT_LAKE'}]
+    assert all('--project' in a and 'us-central1' in a for a in calls)
+    assert 'backend' in calls[0]
+    assert wave_observe.backend_service(wave_plan.wave('2A')) == 'backend'
+    for name in ('mcp-hosted', 'mcp-read-post'):
+        assert wave_observe.backend_service(wave_plan.wave(name)) == 'backend-integration'
+    for name in ('sync-upload', 'user-migration'):
+        calls.clear()
+        wave_observe.backend_env(names, service_name=wave_observe.backend_service(wave_plan.wave(name)))
+        assert 'backend-sync' in calls[0]
+    # Panel F2 (#28730): a secretRefs name set as a plain value keeps its name, never its value.
+    plain = {'spec': {'containers': [{'env': [{'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT', 'value': 'leak'}]}]}}
+    assert wave_observe.drift_entries(plain, names, ('CONVERSATIONS_V3_LIVE_RECAP_COHORT',)) == [
+        {'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT'}]
+    plain['spec']['containers'][0]['env'][0]['name'] = 'SYNC_CONTENT_ID_SECRET'
+    assert wave_observe.drift_entries(plain, ['SYNC_CONTENT_ID_SECRET']) == [{'name': 'SYNC_CONTENT_ID_SECRET'}]
+    with pytest.raises(ValueError, match='positive traffic'):
+        wave_observe.serving_revisions({'status': {'traffic': [{'revisionName': 'r', 'percent': 0}]}})
+
+
+def test_status_poll_sample_includes_short_hex_but_excludes_legacy_and_head():
+    path = '/v2/sync-local-files/bp_go_' + 'ab' * 32
+    obs = observe('status-poll', [
+        entry('GET', 200, path + '?surface_open=true'), entry('GET', 200, path, BACKEND),
+        entry('GET', 404, path[:-1], BACKEND), entry('GET', 200, path.replace('bp_go_', 'bp_'), BACKEND),
+        entry('HEAD', 200, path, BACKEND), entry('HEAD', 200, path),
+    ])
+    assert obs['canary']['requests'] == 1 and obs['incumbent']['requests'] == 2
+    assert obs['canary']['non_get']['requests'] == 1
+    assert '/v2/sync-local-files/bp_go_[a-f0-9]+' in wave_observe.log_filter(wave_plan.wave('status-poll'), 'a', 'b')
+
+
+def test_detail_and_poll_cannot_count_each_others_requests():
+    rows = [entry('GET', 200, '/v1/conversations/id?status_poll=1'),
+            entry('GET', 500, '/v1/conversations/id?source=omi'),
+            entry('GET', 200, '/v1/conversations/id?status_poll=', BACKEND),
+            entry('GET', 200, '/v1/conversations/live', BACKEND),
+            entry('GET', 200, '/v1/conversations/id?translation_cursor=', BACKEND)]
+    for name, failures in [('P2', 0), ('D1', 1)]:
+        obs = observe(name, rows)
+        assert obs['canary']['requests'] == 1 and obs['canary']['status_5xx'] == failures
+        assert obs['incumbent']['requests'] == 0
+
+
+def test_migration_compares_against_sync_only():
+    path = '/v1/users/migration/batch-requests'
+    obs = observe('user-migration', [
+        entry('POST', 200, path), entry('POST', 200, path, 'custom-domains-api-omi-me-backend-sync-49a4-be'),
+        entry('POST', 500, path, BACKEND),
+    ])
+    assert obs['incumbent']['requests'] == 1 and obs['incumbent']['status_5xx'] == 0
+    assert obs['other_backends'] == {BACKEND: 1}
+
+
+def test_short_window_is_refused_before_collection(monkeypatch, capsys):
+    monkeypatch.setattr(wave_observe, '_entries', lambda *_: pytest.fail('unexpected collection'))
+    assert wave_observe.main(['--wave', 'D1', '--weight', '10', '--start', '2026-12-15T00:00:00Z',
+                              '--end', '2026-12-15T00:00:59.999Z']) == 2
+    out = capsys.readouterr()
+    assert not out.out and 'at least 1 full minute' in out.err
+    with pytest.raises(ValueError, match='1 full minute'):
+        wave_observe.refusal_queries('c', 0)
+    assert '[1m:1m]' in wave_observe.refusal_queries('c', 1)[0]
+
+
+def test_failed_prom_query_keeps_auth_out_of_argv_and_errors(monkeypatch, capsys):
+    token = 'ya29.synthetic'
+    header = f'Authorization: Bearer {token}'
+    monkeypatch.setattr(wave_observe, '_run', lambda argv: token)
+
+    def fail_curl(argv, **kwargs):
+        assert argv[0] == 'curl' and argv[argv.index('-H') + 1] == '@-'
+        assert token not in str(argv) and 'Authorization' not in str(argv)
+        assert kwargs['input'] == header + '\n' and kwargs['capture_output']
+        raise subprocess.CalledProcessError(56, argv, stderr=header)
+
+    monkeypatch.setattr(subprocess, 'run', fail_curl)
+    monkeypatch.setattr(wave_observe, '_entries', lambda *_: wave_observe._prom('up', 'now'))
+    assert wave_observe.main(['--wave', 'D1', '--weight', '10', '--start', '2026-12-15T00:00:00Z',
+                              '--end', '2026-12-15T00:01:00Z']) == 2
+    out = capsys.readouterr()
+    assert not out.out and out.err == 'error: collector command exited 56\n'
+
+
+@pytest.mark.parametrize('detail', ['Authorization: Bearer synthetic', 'ya29.synthetic'])
+def test_observer_redacts_exception_details(monkeypatch, capsys, detail):
+    def fail(*_):
+        raise RuntimeError(detail)
+
+    monkeypatch.setattr(wave_observe, '_entries', fail)
+    assert wave_observe.main(['--wave', 'D1', '--weight', '10', '--start', '2026-12-15T00:00:00Z',
+                              '--end', '2026-12-15T00:01:00Z']) == 2
+    out = capsys.readouterr()
+    assert not out.out and out.err == 'error: collector error (details redacted)\n'

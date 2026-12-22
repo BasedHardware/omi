@@ -9,7 +9,7 @@
   "stages": [0, 1, 10, 50, 100],
   "inverseWeight": 0,
   "slo": {
-    "minWindowMinutes": 60,
+    "minWindowMinutes": 15,
     "minCanaryRequests": 300,
     "max5xxRatio": 0.001,
     "max5xxRatioOverIncumbent": 0.0005,

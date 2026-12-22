@@ -46,6 +46,16 @@ func (t TenantReadTx) Get(path []string, dst any) (bool, error) {
 	return t.tx.Get(ref, dst)
 }
 
+// RolloutCohorts reads rollout_cohorts/{tenant}, the fenced owner's rollout membership (owner
+// data: account erasure deletes it), in the snapshot that passed the fence.
+func (t TenantReadTx) RolloutCohorts(dst any) (bool, error) {
+	ref, err := Doc("rollout_cohorts", t.tx.owner)
+	if err != nil {
+		return false, err
+	}
+	return t.tx.Get(ref, dst)
+}
+
 // ScanChildren reads one page under a tenant-relative parent. Row paths
 // retain their database-relative form for use with GroupScan.AfterRow.
 func (t TenantReadTx) ScanChildren(parent []string, scan GroupScan) ([]ScanRow, error) {
@@ -54,6 +64,15 @@ func (t TenantReadTx) ScanChildren(parent []string, scan GroupScan) ([]ScanRow, 
 		return nil, err
 	}
 	return t.tx.ScanChildren(ref, scan)
+}
+
+// ScanChildrenEach streams one page under a tenant-relative parent, as Tx.ScanChildrenEach.
+func (t TenantReadTx) ScanChildrenEach(parent []string, scan GroupScan, fn func(ScanRow) (bool, error)) error {
+	ref, err := Doc("users", t.tx.owner, parent...)
+	if err != nil {
+		return err
+	}
+	return t.tx.ScanChildrenEach(ref, scan, fn)
 }
 
 // CountChildren counts documents matching every filter in a single direct
@@ -187,4 +206,22 @@ func (t TenantReadTx) BatchAdmissionJobs(stage string, ids []string, limit int) 
 		}
 	}
 	return rows, nil
+}
+
+// RecentPendingAudio projects one page of the fenced owner's pending queue. The
+// owner_key is scheduler.owner_key, derived here rather than supplied by the caller.
+func (t TenantReadTx) RecentPendingAudio(stage string, since float64, limit int) ([]map[string]any, error) {
+	if (stage != "dev" && stage != "prod") || limit < 1 || limit > 160 {
+		return nil, ErrPath
+	}
+	q := t.tx.store.client.Collection("batch_pipeline_"+stage+"_jobs").
+		Where("owner_key", "==", digest(t.tx.owner)).Where("merge_pending", "==", true).
+		Where("capture_at", ">=", since).OrderBy("capture_at", firestore.Asc).OrderBy("segment_id", firestore.Asc).
+		Select("capture_at", "duration_seconds", "enqueued_at", "state", "compute_decision", "recovery_state").Limit(limit)
+	var rows []map[string]any
+	err := t.tx.each(q, func(r ScanRow) (bool, error) {
+		rows = append(rows, r.Fields)
+		return false, nil
+	})
+	return rows, err
 }

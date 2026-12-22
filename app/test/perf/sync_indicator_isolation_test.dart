@@ -37,6 +37,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   BtDevice? get pairedDevice => null; // No BLE feature discovery in a hermetic test.
   @override
+  BtDevice? get accountPairedDevice => null;
+  @override
   bool get isConnected => true;
   @override
   bool get isSyncStalled => false; // The watchdog's stall (#15501) is not under test here.
@@ -62,6 +64,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   bool get havingNewFirmware => false;
   @override
   String get latestStableFirmwareVersion => '';
+  @override
+  bool get offersStableFirmwareRollback => false;
   @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
   @override

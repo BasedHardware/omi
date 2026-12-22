@@ -147,4 +147,37 @@ void main() {
       expect(DeviceUtils.isOmiCv1(modelNumber: '   ', deviceName: '  '), isFalse);
     });
   });
+
+  group('DeviceUtils.firmwareFloor', () {
+    FirmwareFloor floor(String current, Object? min) =>
+        DeviceUtils.firmwareFloor(currentFirmware: current, minVersion: min);
+
+    test('below, equal and above the minimum', () {
+      expect(floor('3.0.21', '3.0.22'), FirmwareFloor.belowMinimum);
+      expect(floor('3.0.22', '3.0.22'), FirmwareFloor.met);
+      expect(floor('3.0.27', '3.0.22'), FirmwareFloor.met);
+    });
+
+    test('reads a v prefix and whitespace on either side like the backend', () {
+      expect(floor('3.0.21', 'v3.0.22'), FirmwareFloor.belowMinimum);
+      expect(floor('3.0.21', ' V3.0.22 '), FirmwareFloor.belowMinimum);
+      expect(floor(' 3.0.22 ', 'v3.0.22'), FirmwareFloor.met);
+      expect(floor('v3.0.21', '3.0.22'), FirmwareFloor.belowMinimum);
+    });
+
+    test('a malformed declared minimum fails closed; an absent one refuses nothing', () {
+      expect(floor('3.0.27', 'not-a-version'), FirmwareFloor.floorUnreadable);
+      expect(floor('3.0.27', 'v'), FirmwareFloor.floorUnreadable);
+      expect(floor('3.0.21', null), FirmwareFloor.met);
+      expect(floor('3.0.21', '  '), FirmwareFloor.met);
+    });
+
+    test('a failed revision read is unknown; a custom non-semver build may proceed', () {
+      for (final sentinel in ['', ' ', 'Unknown', 'unknown']) {
+        expect(floor(sentinel, '3.0.22'), FirmwareFloor.currentUnknown, reason: sentinel);
+      }
+      expect(floor('not-a-version', '3.0.22'), FirmwareFloor.met);
+      expect(floor('dev', '3.0.22'), FirmwareFloor.met);
+    });
+  });
 }

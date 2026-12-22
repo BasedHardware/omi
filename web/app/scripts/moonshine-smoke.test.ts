@@ -2,14 +2,22 @@ import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GET as searchApps } from '../src/app/api/apps/search/route';
 import { GET as proxy } from '../src/app/api/proxy/[...path]/route';
+import { GET as root } from '../src/app/route';
 import { GET as robots } from '../src/app/robots.txt/route';
 import {
   BUN_REQUEST_TIMEOUT_SECONDS,
   buildPublicEnvironment,
   deriveWebSocketBaseUrl,
 } from './copy-moonshine-assets';
+import { marketplaceLinks } from './marketplace-metadata';
 
 describe('Moonshine web routes', () => {
+  test('keeps the public login redirect relative behind TLS termination', () => {
+    const response = root(new Request('http://internal:8080/?source=test'));
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('/login');
+  });
+
   test('returns an empty result for a blank app search', async () => {
     const response = await searchApps(new Request('http://localhost/api/apps/search?q='));
     expect(response.status).toBe(200);
@@ -89,5 +97,28 @@ describe('Moonshine web routes', () => {
         NEXT_PUBLIC_WS_BASE_URL: 'wss://recording.example.com',
       }).NEXT_PUBLIC_WS_BASE_URL,
     ).toBe('wss://recording.example.com');
+  });
+});
+
+describe('Marketplace previews', () => {
+  test('publishes HTTPS links and an available image on both public hosts', async () => {
+    for (const host of ['app.omi.me', 'home.omi.me']) {
+      const request = new URL('http://' + host + '/apps?source=share');
+      expect(marketplaceLinks(request, '/apps', '/og-apps.png')).toEqual({
+        canonical: 'https://' + host + '/apps',
+        image: 'https://' + host + '/og-apps.png',
+      });
+    }
+    const image = Bun.file(new URL('../public/og-apps.png', import.meta.url));
+    expect(await image.exists()).toBe(true);
+  });
+
+  test('preserves local origins, external images and absent metadata', () => {
+    const url = new URL('http://localhost:3000/apps/example');
+    expect(marketplaceLinks(url, url.pathname, 'https://cdn.example/icon.png')).toEqual({
+      canonical: 'http://localhost:3000/apps/example',
+      image: 'https://cdn.example/icon.png',
+    });
+    expect(marketplaceLinks(url)).toEqual({ canonical: undefined, image: undefined });
   });
 });

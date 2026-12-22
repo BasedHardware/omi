@@ -293,7 +293,9 @@ async def test_paid_outline_is_kept_when_the_commit_conflicts(builder, monkeypat
     _, messages = builder
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
     saved = []
-    monkeypatch.setattr(store, 'save_outline', lambda uid, token, fp, entries: saved.append((fp, entries)))
+    monkeypatch.setattr(
+        store, 'save_outline', lambda uid, token, fp, entries, **kw: saved.append((fp, entries, kw.get('extra')))
+    )
 
     def conflict(*a, **kw):
         raise Conflict('target_exists')
@@ -303,6 +305,7 @@ async def test_paid_outline_is_kept_when_the_commit_conflicts(builder, monkeypat
     await service.reconcile('u')
     assert len(messages) == 1
     assert len(saved) == 1 and saved[0][1][0]['title'] == 'A plan'
+    assert saved[0][2]['lines_key'] == saved[0][0]  # the saved row is found by its lines key on the next pass
 
 
 def test_backoff_is_fenced_doubles_to_an_hour_and_a_commit_clears_it(strict):
@@ -349,6 +352,9 @@ def test_saved_outline_survives_and_is_fenced(strict, monkeypatch):
     store.save_outline('synthetic', token, 'fp', [{'title': 'kept'}], firestore_client=strict)
     cache = json.loads(strict.rows[L]['outline_cache'])
     assert [c['entries'] for c in cache if c['fingerprint'] == 'fp'] == [[{'title': 'kept'}]]
+    store.save_outline('synthetic', token, 'lk', [], extra={'lines_key': 'lk', 'c_lines': 3}, firestore_client=strict)
+    cache = json.loads(strict.rows[L]['outline_cache'])
+    assert cache[-1] == {'fingerprint': 'lk', 'entries': [], 'lines_key': 'lk', 'c_lines': 3}
     leases.release('synthetic', 'builder', token, firestore_client=strict)
     with pytest.raises(Conflict, match='lease_lost'):
         store.save_outline('synthetic', token, 'fp', [], firestore_client=strict)

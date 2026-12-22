@@ -13,6 +13,7 @@ def main(argv: list[str]) -> int:
         'export-owner': 'testing.pipeline_lab.speakers.owner_export',
         'silver': 'testing.pipeline_lab.speakers.silver',
         'diagnose': 'testing.pipeline_lab.speakers.prod_diagnose',
+        'tapsim': 'testing.pipeline_lab.speakers.tapsim',
     }
     if not argv or argv[0] not in commands:
         print('usage: python -m testing.pipeline_lab.speakers {' + '|'.join(commands) + '} ...', file=sys.stderr)

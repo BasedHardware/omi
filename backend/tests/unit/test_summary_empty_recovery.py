@@ -6,11 +6,12 @@ import importlib
 from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import DeadlineExceeded
 
 from database import summary_processing
 from database.enrichment_outbox_schema import RECEIPT_OWNER_FIELD, receipt_owner_key
 from services import summary_debt_repair as repair
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
 from utils.conversations import summary_delivery as delivery
 from utils.enrichment import age_gate, custody, outbox
@@ -247,11 +248,18 @@ def test_first_week_nonempty_attempt_failure_persists_receipt(store, monkeypatch
 
 
 @pytest.mark.parametrize('engine', ['go', 'python'])
-def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(store, engine, monkeypatch):
+@pytest.mark.parametrize('lifetime_exhausted', [False, True])
+def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(
+    store, engine, lifetime_exhausted, monkeypatch
+):
     store.rows[OUTBOX].update(
         dormant=False, summary_empty_failures=0, batch_rollout_engine=engine, batch_rollout_accepted_at=1
     )
-    store.rows[CONVERSATION].update(summary_blocked_reason=None, summary_due_at=220)
+    store.rows[CONVERSATION].update(
+        summary_blocked_reason=None,
+        summary_due_at=220,
+        summary_empty_rearms=delivery.MAX_EMPTY_REARMS if lifetime_exhausted else 0,
+    )
     tracked = Mock()
     monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
     before = deepcopy(store.rows[CONVERSATION]['structured'])
@@ -271,7 +279,11 @@ def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(
         summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token')
         is summary_processing.EmptyFailureOutcome.STALE
     )
-    tracked.assert_called_once_with(engine, 'error')
+    if lifetime_exhausted:
+        tracked.assert_called_once_with(engine, 'error')
+        assert store.rows[CONVERSATION][batch_rollout.SESSION_ERROR_RECEIPT]
+    else:
+        tracked.assert_not_called()
 
 
 def test_lost_ack_preserves_a_banked_summary_despite_owner_change(store, monkeypatch):
@@ -293,9 +305,18 @@ def test_lost_ack_preserves_a_banked_summary_despite_owner_change(store, monkeyp
     assert receipt['expires_at'] == datetime.fromtimestamp(1000, timezone.utc) + timedelta(days=30)
 
 
-def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(store):
-    store.rows[OUTBOX].update(dormant=False, summary_empty_failures=0, summary_blocked_reason=None)
+@pytest.mark.parametrize('engine', ['go', 'python'])
+def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(store, engine, monkeypatch):
+    store.rows[OUTBOX].update(
+        dormant=False,
+        summary_empty_failures=0,
+        summary_blocked_reason=None,
+        batch_rollout_engine=engine,
+        batch_rollout_accepted_at=100,
+    )
     store.rows[CONVERSATION].update(summary_empty_failures=0, summary_blocked_reason=None, summary_due_at=220)
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
     calls = 0
     for cycle in range(3):
         token = store.rows[OUTBOX]['task_token']
@@ -314,6 +335,12 @@ def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(
         if cycle < 2:
             assert row['summary_empty_rearms'] == cycle + 1
             assert repair.redrive(store, 'u', 'c', now=row['summary_due_at'] + 1)
+            assert batch_rollout.summary_source(store.rows[OUTBOX]) == (engine, 100)
+            store.rows[OUTBOX], _ = outbox.mark_update(
+                'u', 'c', 'en', current=1200, settle_at=1210, coalesce='max', effects_only=False, batch=False
+            )(store.rows[OUTBOX])
+            assert batch_rollout.summary_source(store.rows[OUTBOX]) == (engine, 100)
+            tracked.assert_not_called()
             store.rows[OUTBOX]['owner'] = 'worker'
         else:
             assert row['summary_empty_rearms'] == 2
@@ -328,6 +355,65 @@ def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(
         assert delivery.refusal(row) == delivery.EMPTY_LIFETIME_BLOCKED_REASON
         assert not repair.redrive(store, 'u', 'c', now=10000)
     assert store.rows[OUTBOX]['dormant']
+    tracked.assert_called_once_with(engine, 'error')
+
+
+@pytest.mark.parametrize(
+    'engine,committed,read_failures',
+    [('go', True, 0), ('python', True, 1), ('go', True, 1), ('go', True, 2), ('python', False, 1), (None, True, 0)],
+)
+def test_terminal_strike_commit_timeout_confirms_only_its_own_stamped_receipt(
+    store, monkeypatch, caplog, engine, committed, read_failures
+):
+    store.rows[OUTBOX].update(
+        dormant=False, summary_empty_failures=2, batch_rollout_engine=engine, batch_rollout_accepted_at=100
+    )
+    store.rows[CONVERSATION].update(summary_blocked_reason=None, summary_empty_rearms=delivery.MAX_EMPTY_REARMS)
+    before = deepcopy(store.rows)
+    original_transaction = store.transaction
+    original_get = StrictFirestoreDocument.get
+    observed = Mock()
+    reads = []
+
+    def get(ref, *args, **kwargs):
+        if kwargs.get('transaction') is None:
+            reads.append(ref.path)
+            if len(reads) <= read_failures:
+                raise DeadlineExceeded('synthetic receipt read timeout')
+        return original_get(ref, *args, **kwargs)
+
+    def transaction(max_attempts=None):
+        tx = original_transaction(max_attempts)
+
+        def timeout():
+            # StrictFirestore applies writes on update(). Rewind the fixture
+            # when simulating a deadline before the server applied the write.
+            if not committed:
+                store.rows.clear()
+                store.rows.update(deepcopy(before))
+            raise DeadlineExceeded('synthetic commit response timeout')
+
+        tx._commit = timeout
+        return tx
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
+    monkeypatch.setattr(store, 'transaction', transaction)
+    monkeypatch.setattr(batch_rollout, 'observe_session', observed)
+    result = summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token')
+    monkeypatch.setattr(store, 'transaction', original_transaction)
+    if read_failures == 2:
+        assert 'event=batch_rollout_session outcome=unconfirmed engine=go' in caplog.text
+    if committed and engine and read_failures < 2:
+        assert result is summary_processing.EmptyFailureOutcome.BLOCKED
+        assert (
+            summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token')
+            is summary_processing.EmptyFailureOutcome.STALE
+        )
+        observed.assert_called_once_with(engine, 'error')
+    else:
+        assert result is summary_processing.EmptyFailureOutcome.UNAVAILABLE
+        observed.assert_not_called()
+    assert reads == ([CONVERSATION] * min(2, 1 + read_failures) if engine else [])
 
 
 @pytest.mark.parametrize('rearms', [0, 2])
@@ -360,7 +446,14 @@ def test_final_record_replacement_rearms_in_its_assignment_transaction(store, re
 def test_redirect_accounts_for_surviving_custody_and_preserves_empty_budgets(store, monkeypatch, target, expected):
     donor_key = outbox.key('u', 'donor')
     source = (outbox.COLLECTION, donor_key)
-    store.rows[source] = {**store.rows[OUTBOX], 'conversation_id': 'donor', 'dormant': False, 'due_at': 220}
+    store.rows[source] = {
+        **store.rows[OUTBOX],
+        'conversation_id': 'donor',
+        'dormant': False,
+        'due_at': 220,
+        'batch_rollout_engine': 'go',
+        'batch_rollout_accepted_at': 100,
+    }
     if target == 'absent':
         del store.rows[OUTBOX]
     elif target == 'receipt':
@@ -395,6 +488,7 @@ def test_redirect_accounts_for_surviving_custody_and_preserves_empty_budgets(sto
     assert source not in store.rows
     assert events == [('enrichment_outbox', event, 1) for event in expected]
     pending = store.rows[OUTBOX]
+    assert pending['batch_rollout_engine'] == 'go' and pending['batch_rollout_accepted_at'] == 100
     if target in delivery.EMPTY_BLOCKED_REASONS:
         assert result is None and pending['dormant'] and pending['due_at'] is None
         assert pending['summary_blocked_reason'] == target and pending['summary_empty_failures'] == 3

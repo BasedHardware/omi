@@ -31,14 +31,15 @@ abstract final class NewOwnerReminders {
   /// Answers of this app session, so a tap applies at once whatever the disk does.
   static final Set<String> _session = {};
 
-  /// The moment due now for [usage], or null. The last day wins over used-up minutes.
+  /// The moment due now for [usage], or null. The last day wins over used-up minutes. Used-up minutes
+  /// yield to the held-audio card, which already owns that moment when recordings are waiting.
   static NewOwnerReminder? due(UsageProvider? usage, DateTime now) {
     final offer = usage?.newOwnerOffer;
     if (usage == null || offer == null || !offer.isOpenAt(now) || !usage.mayOfferNewOwnerPrice) return null;
     final NewOwnerReminder? kind;
     if (offer.isLastDayAt(now)) {
       kind = NewOwnerReminder.lastDay;
-    } else if (usage.isOutOfCredits) {
+    } else if (usage.isOutOfCredits && usage.cloudHeldAudio == null) {
       kind = NewOwnerReminder.minutesUsed;
     } else {
       kind = null;

@@ -54,6 +54,10 @@ func (s Store) Admit(ctx context.Context, uid string, spans []Capture, gap float
 	})
 }
 
+const purgeDueSQL = `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
+			WHERE finished_at IS NULL AND retry_at<=statement_timestamp()
+			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`
+
 // Purge processes a single durable obligation. The object remover accepts a
 // blank chunk key for the session staging prefix of exactly one owner.
 func (s Store) Purge(
@@ -66,9 +70,7 @@ func (s Store) Purge(
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var uid, conversation string
 		var fenced, inferred bool
-		err := tx.QueryRow(ctx, `SELECT uid,conversation_id,fenced_at IS NOT NULL,inferred FROM session_privacy_purges
-			WHERE finished_at IS NULL AND retry_at<=clock_timestamp()
-			ORDER BY retry_at,enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&uid, &conversation, &fenced, &inferred)
+		err := tx.QueryRow(ctx, purgeDueSQL).Scan(&uid, &conversation, &fenced, &inferred)
 		if errors.Is(err, pgx.ErrNoRows) {
 			processed, err = purgeRefusedStaging(ctx, tx, remove, &cleanupErr)
 			if processed || err != nil {
@@ -115,7 +117,10 @@ func purgeRefusedStaging(ctx context.Context, tx pgx.Tx, remove func(context.Con
 		return true, lockErr
 	}
 	if locked {
-		*cleanupErr = remove(ctx, uid, key)
+		*cleanupErr = purgeOriginals(ctx, tx, uid, key, remove)
+		if *cleanupErr == nil {
+			*cleanupErr = remove(ctx, uid, key)
+		}
 	}
 	if !locked || *cleanupErr != nil {
 		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=clock_timestamp()+interval '30 seconds'
@@ -185,14 +190,40 @@ func retryPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 	return err
 }
 
+// purgeChunksSQL lists one page of a conversation's chunks. Each branch is
+// keyed by the owner, so neither joins nor sorts the whole chunk table; an OR
+// across a LEFT JOIN did both and spilled to disk on every page.
+const purgeChunksSQL = `SELECT chunk_key FROM (
+	SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING (uid,session_id) WHERE s.` + matchesPurge + `
+	UNION
+	SELECT c.chunk_key FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
+		AND c.metadata->>'conversation_id'=$2
+) page ORDER BY chunk_key LIMIT $3`
+
+// Save the debit in the same transaction that removes its only evidence.
+// The session is already fenced, so use its last flushed revision here.
+const savePurgeReceiptSQL = `WITH part AS (
+ SELECT c.metadata,c.speech_seconds,c.upload_ids,
+ c.state='silent' OR (c.state='complete' AND (c.result IS NULL OR
+ (s.conversation_id IS NOT NULL AND c.backfill_revision IS DISTINCT FROM 0 AND s.flushed >= COALESCE(c.backfill_revision,s.revision)))) AS projected
+ FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
+ WHERE c.uid=$1 AND c.chunk_key=$2)
+ UPDATE session_external_receipts r SET cancelled=true,
+ purged_count=COALESCE(purged_count,0)+1,
+ purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
+ purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
+ AND part.metadata->>'journal_content'=r.content_id THEN part.speech_seconds ELSE 0 END,
+ purged_hold_seconds=COALESCE(purged_hold_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
+ AND part.metadata->>'hold_content'=r.content_id THEN part.speech_seconds ELSE 0 END
+ FROM part WHERE r.uid=$1 AND $2=ANY(r.keys)`
+
 func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
 	if conversation == "" {
 		err := remove(ctx, uid, "")
 		return err == nil, err
 	}
 	const pageSize = 16
-	rows, err := tx.Query(ctx, `SELECT c.chunk_key FROM session_chunks c JOIN sessions s USING (uid,session_id)
-		WHERE s.`+matchesPurge+" ORDER BY c.chunk_key LIMIT $3", uid, conversation, pageSize)
+	rows, err := tx.Query(ctx, purgeChunksSQL, uid, conversation, pageSize)
 	if err != nil {
 		return false, err
 	}
@@ -201,11 +232,13 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		return false, err
 	}
 	for _, key := range keys {
+		if err := purgeOriginals(ctx, tx, uid, key, remove); err != nil {
+			return false, err
+		}
 		if err := remove(ctx, uid, key); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE session_external_receipts SET cancelled=true
-			WHERE uid=$1 AND $2=ANY(keys)`, uid, key); err != nil {
+		if _, err := tx.Exec(ctx, savePurgeReceiptSQL, uid, key); err != nil {
 			return false, err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2", uid, key); err != nil {
@@ -217,6 +250,9 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 
 func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
 	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE "+matchesPurge, uid, conversation); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM session_record_retention WHERE uid=$1 AND ($2='' OR conversation_id=$2)`, uid, conversation); err != nil {
 		return err
 	}
 	if conversation == "" {

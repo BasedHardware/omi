@@ -57,7 +57,7 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> get displaySortedWals => wals;
   @override
-  List<Wal> get retryableAttentionWals => derivedWals.retryable;
+  int get needsAttentionWalsCount => wals.where((w) => w.status == WalStatus.corrupted).length;
   @override
   StorageAmounts get storageAmounts => StorageAmounts.of(const []);
   @override
@@ -73,8 +73,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> get filteredByStatusWals => [...missingWals, ...uploadedWals];
   @override
-  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) =>
-      wals.where((w) => isAudioSynced(w.syncDisplayState) == (filter == WalDisplayFilter.synced)).toList();
+  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => wals
+      .where((w) => (w.syncDisplayState == WalSyncDisplayState.synced) == (filter == WalDisplayFilter.synced))
+      .toList();
   @override
   Future<void> refreshWals() async {}
   @override
@@ -95,6 +96,16 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   Future<void> refreshRingStorageStatus() async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _CountingSync extends _Sync {
+  _CountingSync(super.wals);
+  int builds = 0;
+  @override
+  SyncState get syncState {
+    builds++;
+    return super.syncState;
+  }
 }
 
 class _User extends ChangeNotifier implements UserProvider {
@@ -308,6 +319,35 @@ void main() {
     expect(find.text('20m ready to sync'), findsOneWidget, reason: 'copies never inflate the ready amount');
   });
 
+  testWidgets('Sync details: the 15 s freshness tick makes no callbacks while the app is hidden (SCA-9445)',
+      (tester) async {
+    final sync = _CountingSync(rows()), device = _Device();
+    addTearDown(sync.dispose);
+    addTearDown(device.dispose);
+    await _pump(
+        tester, Scaffold(body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})), WalStatus.miss);
+    await tester.pump(const Duration(seconds: 15));
+    final shown = sync.builds;
+    expect(shown, greaterThan(1), reason: 'in front, the tick refreshes the relative times');
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    final hidden = sync.builds;
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(seconds: 15));
+    }
+    expect(sync.builds, hidden, reason: 'zero tick callbacks over 10 min hidden');
+    for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(sync.builds, hidden + 1, reason: 'one refresh on return');
+    await tester.pump(const Duration(seconds: 15));
+    expect(sync.builds, hidden + 2, reason: 'then the normal tick');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   group('backup copies of saved conversations are internal custody, never shown as waiting', () {
     Wal phoneOnly(int ago, int seconds, {String? conversationId}) => Wal(
           timerStart: now.subtract(Duration(seconds: ago)).millisecondsSinceEpoch ~/ 1000,
@@ -395,7 +435,7 @@ void main() {
     testWidgets('On the Way lists neither a day row nor a stalled row for it', (tester) async {
       await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(40 * 86400, 600, held: true, uploadedAgo: 39 * 86400)]);
-      expect(find.text('All recordings are synced'), findsNothing);
+      expect(find.text('All recordings are synced'), findsOneWidget);
       expect(find.byKey(const Key('on_the_way_days')), findsNothing);
       expect(find.byKey(const Key('on_the_way_stalled_details')), findsNothing);
       expect(find.text('Transcribing'), findsNothing);
@@ -442,11 +482,11 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     });
 
-    testWidgets('the Offline Sync card flags held transcripts without retry', (tester) async {
+    testWidgets('the Offline Sync card is calm when only held uploads remain', (tester) async {
       await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(40 * 86400, 600, held: true, uploadedAgo: 39 * 86400)]);
-      // A durable upload can still need attention.
-      expect(find.text('2 recordings'), findsOneWidget);
+      // Calm, but no completion claim: the server made no conversation from them.
+      expect(find.text('No new recordings to sync'), findsOneWidget);
       expect(find.text('All recordings synced'), findsNothing);
       expect(find.textContaining('Transcribing ·'), findsNothing);
       expect(find.text('Processing on Omi…'), findsNothing);
@@ -464,15 +504,15 @@ void main() {
       // Only held uploads: nothing is pending, and both are listed as synced recordings.
       await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(40 * 86400, 600, held: true, uploadedAgo: 39 * 86400)]);
-      expect(find.text('2 recordings'), findsOneWidget);
+      expect(find.text('No new recordings to sync'), findsOneWidget);
       expect(find.text('Pending'), findsOneWidget, reason: 'no amount beside Pending');
       expect(find.textContaining('Pending ·'), findsNothing);
       expect(find.text('No pending recordings'), findsOneWidget);
       expect(find.text('Transcribing'), findsNothing);
-      expect(find.text('Transcription unavailable'), findsOneWidget);
+      expect(find.text('Transcription unavailable'), findsNothing);
       await tester.tap(find.text('Synced'));
       await tester.pump();
-      expect(find.text('Transcription unavailable'), findsNWidgets(3));
+      expect(find.text('Transcription unavailable'), findsNWidgets(2));
       expect(find.text('Processed'), findsNothing, reason: 'the server made no conversation from them');
       expect(find.text('Transcribing'), findsNothing);
       expect(find.text('No synced recordings yet'), findsNothing);
@@ -484,7 +524,7 @@ void main() {
           recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
       expect(find.text('Pending · 5m'), findsOneWidget);
       expect(find.text('Transcribing'), findsOneWidget);
-      expect(find.textContaining('· 2m'), findsNothing);
+      expect(find.textContaining('· 2m'), findsNothing, reason: 'the held recording is not in the Pending list');
       expect(find.text('Transcription unavailable'), findsNothing);
       await tester.tap(find.text('Synced'));
       await tester.pump();
@@ -500,10 +540,10 @@ void main() {
       final done = upload(3600, 75)..status = WalStatus.synced;
       await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
           recordings: [upload(3525, 75, held: true), done, upload(9 * 3600, 60)..status = WalStatus.synced]);
-      expect(find.text('1 recording'), findsOneWidget);
+      expect(find.text('No new recordings to sync'), findsOneWidget);
       await tester.tap(find.text('Synced'));
       await tester.pump();
-      expect(find.text('Transcription unavailable'), findsNWidgets(2), reason: 'the two-file recording');
+      expect(find.text('Transcription unavailable'), findsOneWidget, reason: 'the two-file recording');
       expect(find.text('Processed'), findsOneWidget, reason: 'the recording with no held file');
       expect(tester.takeException(), isNull);
     });
@@ -579,7 +619,7 @@ void main() {
         ];
 
     await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: phone());
-    expect(find.text('1 recording'), findsOneWidget);
+    expect(find.text('No new recordings to sync'), findsOneWidget);
     expect(find.text('All recordings synced'), findsNothing);
     expect(find.textContaining('ready to sync'), findsNothing);
     expect(find.textContaining('Transcribing'), findsNothing);
@@ -589,16 +629,16 @@ void main() {
     expect(find.textContaining('Pending ·'), findsNothing);
     expect(find.text('On this phone'), findsNothing);
     expect(find.text('Waiting to sync'), findsNothing);
-    expect(find.text('Transcription unavailable'), findsOneWidget);
+    expect(find.text('Transcription unavailable'), findsNothing);
     expect(find.textContaining('· 2m'), findsNothing, reason: 'the held recording is not in the Pending list');
     // Synced tab: the held recording only.
     await tester.tap(find.text('Synced'));
     await tester.pump();
-    expect(find.text('Transcription unavailable'), findsNWidgets(2));
+    expect(find.text('Transcription unavailable'), findsOneWidget);
     expect(find.textContaining('· 2m'), findsOneWidget);
     expect(find.text('On this phone'), findsNothing);
     expect(find.text('Processed'), findsNothing);
-    expect(find.text('1 recording'), findsOneWidget);
+    expect(find.text('No new recordings to sync'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
 

@@ -79,7 +79,9 @@ export function useAffiliatePayouts() {
         }
         setAffiliates([]);
         setError(
-          "Pending payouts are unavailable. Refresh to check the latest balances."
+          failure instanceof AffiliateReadError && failure.permissionDenied
+            ? failure.message
+            : "Pending payouts are unavailable. Refresh to check the latest balances."
         );
       }
     } finally {
@@ -164,6 +166,11 @@ export function useAffiliatePayouts() {
       if (!response.ok && result?.transfer_started === false) {
         if (response.status === 429)
           return "No transfer started. Wait, then review the payout again.";
+        if (
+          result?.permission_denied === true &&
+          typeof result?.error === "string"
+        )
+          return result.error;
         setRequiresRefresh(true);
         return response.status === 409
           ? "Payout details changed. Refresh and review before transferring."

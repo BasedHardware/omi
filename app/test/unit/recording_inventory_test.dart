@@ -6,6 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 
+Future<FileStat> _addReferenceAfterListing(File file) async {
+  await File('${file.parent.path}/wals_backup.json').writeAsString('{"wals":[]}');
+  return file.stat();
+}
+
 Future<FileStat> _workerStat(File file) async {
   if (Isolate.current.debugName != 'recording_census') throw StateError('wrong isolate');
   return file.stat();
@@ -40,6 +45,37 @@ void main() {
   });
   tearDown(() async {
     await dir.delete(recursive: true);
+  });
+
+  test('CV1 legacy receipts are readable and protect audio, malformed receipts block orphan cleanup', () async {
+    final ring = await Directory('${dir.path}/pendant_ring_custody').create();
+    const device = '00000000-0000-0000-0000-000000000001';
+    final receipts = <Object>[];
+    final body = {'version': 1, 'device': device, 'owner': 'a' * 28, 'receipts': receipts};
+    final target = File('${ring.path}/legacy_receipts_$device.json');
+    Future<RecordingOrphanCensus> scan() async {
+      await target.writeAsString(jsonEncode(body));
+      return captureRecordingCensus(documents: dir.path, phoneSeconds: now, memoryBuckets: {'active': []});
+    }
+
+    expect((await scan()).complete, isTrue);
+    expect(await target.length(), 114);
+    await file('audio_private-held.bin', [1, 2, 3]);
+    receipts.add({
+      'file': 'audio_private-held.bin',
+      'bytes': 3,
+      'frames': 1,
+      'sha256': 'a' * 64,
+      'created': 1,
+      'start': 0,
+      'count': 1,
+      'fps': base64Encode(List.filled(16, 0)),
+    });
+    final census = await scan();
+    expect(census.complete, isTrue);
+    expect(census.orphans, isEmpty);
+    receipts.add({'file': 'unknown.bin'});
+    expect((await scan()).complete, isFalse);
   });
 
   test('census finds orphan, missing row, retired bucket and journals without modifying files', () async {
@@ -139,6 +175,18 @@ void main() {
     expect(await File('${dir.path}/wals.json.corrupt-123').exists(), true);
     expect(jsonEncode(result), isNot(contains('private')));
   });
+  for (final bounded in [false, true]) {
+    test('new same-tick reference during listing breaks the source fence, bounded=$bounded', () async {
+      await file('audio_fixture.bin', [1]);
+      final census = await captureRecordingCensus(
+          documents: dir.path,
+          phoneSeconds: now,
+          memoryBuckets: {'active': []},
+          bounded: bounded,
+          statForTesting: _addReferenceAfterListing);
+      expect(census.sourcesUnchanged(), isFalse);
+    });
+  }
   test('large 16000-row index decode and summaries run off UI with no fallback', () async {
     await json('wals.json', {'wals': List.generate(16000, (i) => row('audio_private-$i.bin'))});
     final census = await captureRecordingCensus(

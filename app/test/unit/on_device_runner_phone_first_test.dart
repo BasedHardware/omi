@@ -172,21 +172,26 @@ void main() {
       expect(controller.phoneFirstActive, isTrue);
       expect(controller.phoneFirstCapable, isFalse);
       expect(PhoneFirst.headers(), isEmpty);
+      // It still reads its held cloud audio.
+      expect(PhoneFirst.subscriptionHeaders(), {'X-Omi-Phone-First': '1'});
       controller.dispose();
     });
 
     test('a kill set while the app was closed holds before the gates are read in this process', () async {
       // The last process left phone-first on and a fresh out-of-minutes read behind.
+      SharedPreferencesUtil().uid = 'owner-a';
       final now = DateTime.now().toUtc();
       await SharedPreferencesUtil().saveBool('phoneFirstCapable', true);
-      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: now);
+      await PhoneFirst.recordAllowance(owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: now);
       PhoneFirst.debugReset();
       // Before the controller has read the gates: no header anywhere, and uploads are not skipped.
       expect(PhoneFirst.headers(), isEmpty);
+      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
       expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
 
       final killed = await loaded(phoneFirst: false);
       expect(PhoneFirst.headers(), isEmpty);
+      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
       expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
       killed.dispose();
 
@@ -201,6 +206,7 @@ void main() {
       final killed = await loaded(phoneFirst: false);
       expect(killed.phoneFirstActive, isFalse);
       expect(PhoneFirst.headers(), isEmpty);
+      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
       expect(SharedPreferencesUtil().getBool('onDeviceOverflowConfigured'), isFalse);
       killed.dispose();
 

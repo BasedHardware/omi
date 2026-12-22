@@ -315,11 +315,19 @@ void _heldAllowanceGroup() {
     expect(_dayTexts(tester, '2026-10-17').last, isNot('Waiting to process'));
   });
 
-  testWidgets('a held date already past shows no allowance row', (tester) async {
+  testWidgets('a held date already past still waits, with the allowance row', (tester) async {
     await _pump(tester, [
       _wal(DateTime(2026, 10, 18, 8, 15), 60, WalStatus.uploaded)
         ..allowanceHeldUntil = _now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000,
     ]);
-    expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
+    expect(find.byKey(const Key('on_the_way_allowance_held')), findsOneWidget);
+    expect(_dayTexts(tester, '2026-10-18').last, 'Waiting to process');
+    expect(find.text('Processing'), findsNothing);
+  });
+
+  testWidgets('a hold the server reports without a date waits, with the allowance row', (tester) async {
+    await _pump(tester, [_wal(DateTime(2026, 10, 18, 8, 15), 60, WalStatus.uploaded)..allowanceHeld = true]);
+    expect(find.byKey(const Key('on_the_way_allowance_held')), findsOneWidget);
+    expect(_dayTexts(tester, '2026-10-18').last, 'Waiting to process');
   });
 }

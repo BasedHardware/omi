@@ -38,6 +38,11 @@ def test_private_by_default(name, port, grace):
     assert container["securityContext"]["capabilities"]["drop"] == ["ALL"]
     assert container["readinessProbe"]["exec"]["command"] == ["/" + name, "--probe", "/readyz"]
     assert container["livenessProbe"]["exec"]["command"] == ["/" + name, "--probe", "/healthz"]
+    if name == "apid":
+        # SCA-9167: keep serving through the NEG detach (about 12.5 s plus reprogramming), then
+        # leave apid's shutdown (8 s) and the ops probe window (2 s) inside the grace.
+        sleep = container["lifecycle"]["preStop"]["sleep"]["seconds"]
+        assert sleep >= 25 and pod["terminationGracePeriodSeconds"] >= sleep + 8 + 2 + 5
     assert {p["containerPort"] for p in container["ports"]} == {port, port + 1010}
     env = {v["name"]: v.get("value") for v in container["env"]}
     if name == "apid":

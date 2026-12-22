@@ -2,34 +2,26 @@ package updates
 
 import (
 	"context"
-	"errors"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// live is the live desktop releases of one platform, and whether the legacy GitHub list was
-// needed and could not be read.
+// live is the live desktop releases of one platform and, when it was needed, the legacy GitHub
+// list.
 type live struct {
 	entries []rules.Entry
 	// raw is the desktop release list, loaded when it was needed.
 	raw       []rules.Release
 	rawLoaded bool
-	// unknown is true when some channel's answer rests on a list that could not be read. A
-	// "nothing" answer is then not known to be true.
-	unknown bool
 }
 
 // loadRaw loads the desktop release list once per request.
 func (u unit) loadRaw(ctx context.Context, call apix.Call, l *live) error {
-	if l.rawLoaded || l.unknown {
+	if l.rawLoaded {
 		return nil
 	}
 	list, err := u.ports.Releases.Load(ctx, call, FeedDesktop)
-	if errors.Is(err, ErrReleasesUnavailable) {
-		l.unknown = true
-		return nil
-	}
 	if err != nil {
 		return err
 	}
@@ -84,12 +76,9 @@ func (u unit) betaAssets(ctx context.Context, call apix.Call, l *live, asset str
 	return u.loadRaw(ctx, call, l)
 }
 
-// nothing is the answer for "there is none": the Python 404, unless the answer rests on a
-// list that could not be read, in which case the client is told to ask again.
+// nothing is the answer for "there is none": the Python 404. A list a failed refresh could not
+// read in full is answered from what it read, as Python answers (U1).
 func (l *live) nothing(reason apix.Reason, detail string) *apix.Error {
-	if l.unknown {
-		return unavailable()
-	}
 	return notFound(reason, detail)
 }
 
@@ -148,10 +137,6 @@ func (u unit) appcast(ctx context.Context, call apix.Call, req desktopRequest) (
 		}
 	}
 	items := rules.AppcastItems(l.entries, req.identity, l.raw)
-	if len(items) == 0 && l.unknown {
-		// An empty feed tells Sparkle "you are current". That is not known here.
-		return page{}, unavailable()
-	}
 	return page{contentType: contentXML, cacheControl: "max-age=300", body: rules.AppcastXML(items, req.platform)}, nil
 }
 

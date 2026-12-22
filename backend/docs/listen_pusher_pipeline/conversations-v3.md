@@ -1,18 +1,26 @@
 # Recording-derived conversations v3
 
-Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
+Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outline cache controls](../runbooks/conversation-flex-replay.md#outline-cache-controls) for the gateway wire contract and rollback.
+
+## Day pagination and reconcile reads
+
+Both Python `FIRESTORE_READ_LEVERS` keys default to 100. Set either key to 0 to restore its previous read path. With `conversation_day_list_cursor` enabled, the day list echoes the client's `X-Omi-Day-Cursor: 1` header. Only then may the app resume with `X-Omi-Next-Cursor`. It also sends the cumulative storage offset for fallback. If the day switch is off, the route ignores cursors from this opt-in client. Home keeps its existing cursor policy.
+
+With `conversation_reconcile_snapshot_reuse` enabled, the first live reconcile load under `lean_builder_pass` can use full pending scan snapshots for linked sources. Retries read fresh documents. Commit still validates the lease, source revisions and tombstones. [Rollout and checks](changes/2026-12-19-firestore-origin-reads.md).
+
+## Correcting an early title from the first notes
+
+[`CONVERSATIONS_V3_NOTES_RETITLE`](changes/2026-12-15-v3-first-notes-title.md) defaults on. First notes can correct a locked title when the overview supports the new title. Manual edits win. [Wrong-language and repeated titles, unowned junk](changes/2026-12-21-v3-unowned-junk-and-titles.md).
+
+## Daily synthesis coverage
+
+`CONVERSATIONS_V3_DAILY_RECALL` (default on): omitted runs of 3+ episodes, episodes of 30+ minutes and money episodes get a free highlight or an overview mention; extra threads fold into the last of ten highlights. `off` restores the old guard and cutoff. [Note](changes/2026-12-15-v3-daily-recall.md).
+
+`CONVERSATIONS_V3_DAILY_OWNER_SHARE` (default on): an episode with recognised owner speech carries the owner's share of its words, and a share below 0.30 is attributed neutrally. `off` restores the previous prompt. [Note](changes/2026-12-21-owner-attribution-quality.md).
 
 ## Manual End and builder lock contention
 
-The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the
-`stage_queues` user lane. On its first pass, an admitted delivery that finds the builder lease held
-may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An
-already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting
-End. Before an outline model call, a background pass may yield the lease and schedule a next-minute
-wake. It retains previously completed outlines. The first yield opens a 60-second window per account.
-Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run.
-A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the
-existing route contract.
+The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the `stage_queues` user lane. On its first pass, an admitted delivery that finds the builder lease held may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting End. Before an outline model call, a background pass may yield the lease and schedule a next-minute wake. It retains previously completed outlines. The first yield opens a 60-second window per account. Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run. A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the existing route contract.
 
 ## Recording-derived conversations v3
 
@@ -66,15 +74,14 @@ They must share a device clock, source and lock setting. Closed batch-live captu
 explicit producer origin. A manual End, another published interval or the two-hour cap bounds the extension.
 A qualifying burst can finish appending speech after the card's single late notes rewrite has been used.
 See the [change note](changes/2026-12-04-home-receipts-and-late-bursts.md).
-With the flag-store rule `pending_audio_card` on for an account, the first default Home page of the phone
-app carries one unstored `processing` row (`tile_state: transcribing`) for audio that is on the server
-and not transcribed yet: batch units without a result, captured in the last 2 hours, at least 60 s of audio
-in one stretch whose last unit ended 120 s ago, from the moment it is queued. The row is left out
-when one of the account's conversations covers that time or an open one's last speech is within 5 minutes
-of it, and `GET /v1/conversations/{id}` answers it for its id from the same decision.
-The row's `finished_at` is when that audio was queued if that is later than its recorded end: the app
-counts its "Taking longer than usual" deadline from `finished_at`, and audio that arrived late has only
-then begun to wait.
+With `pending_audio_card` enabled, the phone's first default Home page shows one unstored `processing`
+row (`tile_state: transcribing`) for queued, untranscribed audio captured in the last 2 hours. A stretch
+qualifies with at least 60 s of audio ending at least 120 s ago. Omit it if a conversation overlaps it
+or an open conversation's last speech falls within 5 minutes of it.
+`GET /v1/conversations/{id}` shares [4 s](changes/2026-12-17-pending-audio-detail-budget.md) across unit pages
+and overlap checks. Only confirmed absence returns 404 and removes the card. Failed reads return 503 with
+`Retry-After: 2`. The list keeps its 1.5 s timeout per read and still serves stored rows on failure.
+The app times "Taking longer than usual" from `finished_at`, the later of the audio end and queue arrival.
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 
@@ -106,7 +113,7 @@ to restore the previous cut and silence rules; rows already written keep their b
 Server-only reliability flag `manual_end_landing_wake` defaults off. An admitted owner's earliest
 held cut can get one immediate wake when its last awaited batch transcript projects. The
 authenticated reconcile task carries optional `finish_landed_at` (UTC timestamp of the triggering
-speech commit); it uses the existing builder queue or the user queue when stage queues are enabled.
+speech commit); it uses `conversations-v3-user` (falling back to `conversations-v3` on enqueue failure).
 Timed wakes and the sweep still cover missing signals. Deactivate the flag to stop new landing-wake dispatches. See [the change note](./changes/2026-11-30-v3-manual-end-landing-wake.md).
 
 `CONVERSATIONS_V3_FINISH_NO_POINTER` defaults to `on`. When the existing in-progress
@@ -202,8 +209,9 @@ those chunks to the Soniox file API first, which answers in about half the time;
 Soniox failure the rest of that pass uses the default provider.
 
 For a native explicit Finish (`v3_native_manual_stop`), the provisional writer is deliberately skipped:
-notes require the canonical whole-record ledger proof. The same fast-finish mode and Soniox owner bucket
-instead select canonical Soniox provider jobs, split into five-minute units at retained-audio admission.
+notes require the canonical whole-record ledger proof. For `config.server_batch.UNSUPPORTED` languages only
+(Parakeet and auto languages keep the GPU lane unless `BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED=false`), the
+same mode and Soniox owner bucket select canonical Soniox jobs, split into five-minute units at admission.
 The ordinary provider-STT outbox, consent/funding checks, privacy fences, ordered merge and all-sibling
 completion still own the transcript and readiness proof. This replaces GPU transcription rather than
 paying for a duplicate provisional pass. Automatic and partial captures keep their existing route.
@@ -211,7 +219,7 @@ The long-owner canary and three-hour ceiling apply; canonical paid attempts use 
 vendor caps rather than the provisional duplicate-audio daily budget. Failures follow the canonical
 provider attempt ledger and configured vendor failover/held redrive, never the provisional pass retry.
 The provisional CHUNKED switch does not affect this canonical native route.
-Setting the Soniox percent to zero restores GPU routing for new native admissions; admitted jobs keep
+Setting the Soniox percent to zero restores GPU routing for new unsupported-language native admissions; admitted jobs keep
 their immutable provider route. The provider-stt queue is served by backend-integration, so its image
 must contain this change. Measure End to the persisted notes, not the outline's one-line preview.
 
@@ -238,19 +246,19 @@ measures skipped and written rows by caller. `omi_conversations_v3_reconcile_bil
 measures confirmed builder writes, including leases and Home feed writes. Downstream notes
 processing has separate write attribution.
 
-`CONVERSATIONS_V3_WAKE_COALESCE` is off unless set to `on` (SCA-6050 Phase 1). On, a speech, batch-commit or
-sync-assignment write to a recording whose `v3_pending_since` is at least 90 s old is woken by a task named
-`-owed-<epoch>-<300 s slot>` instead of the minute name; a refused owed name keeps the `instant_live_text`
-follow-up. Ends, native ready, held Finish landings and keyed wakes keep their names. A committed builder pass
-creates only its earliest ordinary wake (race retry, unfinished group, held End); every settlement deadline keeps
-its own task, and one due first replaces the ordinary wake. A paged pass names its continuation `-<minute>-unvisited`
-or `-backoff-<expiry second>` instead of by lease token. The `instant_live_text` follow-up is skipped only while
-the refused task is undispatched and due no later than the follow-up (Cloud Tasks `GetTask`, BASIC view). Unset
-or `off` restores every wake.
+`CONVERSATIONS_V3_WAKE_COALESCE` unset/off restores every wake. Both `passes` and `on` enable C2/C3.
+`CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT` selects C1 when SHA-256(UTF-8 conversation ID) modulo 100
+is below the integer percent (unset, invalid or outside 0–100 means zero). C1 names speech, batch-commit
+and sync-assignment wakes pending at least 90 s `-owed-<epoch>-<300 s slot>` instead of by minute.
+Refused writes keep the independent `instant_live_text` slot wake even if a task is due but busy (#29397).
+Ends, native ready, held Finish landings and keyed wakes keep their names. C2 keeps the earliest ordinary
+wake per committed pass and every settlement deadline. An earlier settlement replaces the ordinary wake.
+C3 names continuations `-<minute>-unvisited` or `-backoff-<expiry second>`.
+Write wakes and slot follow-ups carry optional `c1_cohort` (`on` or `passes`) and `c1_wake_ms` (Unix ms at enqueue)
+for [C1 telemetry](changes/2026-12-20-c1-guard-inputs.md). Retries keep both. Budget continuations keep only the cohort.
 
-Before the builder first locks a device-sync window, its commit checks the loaded sync sources' speech
-landing stamps and content revisions against the transaction's reads. A changed source stays pending
-for the owner's coalesced retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
+At first lock, device-sync commits check source speech timestamps and content revisions against transaction reads.
+Changed sources stay pending for retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
 
 `CONVERSATIONS_V3_SETTLE_ON_LANDING` defaults to on. Live stretch cohesion at the default
 timing settles from the later of recorded speech end and `v3_speech_landed_at`, so a late

@@ -144,20 +144,37 @@ void main() {
     expect(server.received, ['com.omi.app.plus:legacy', 'omi_pro:current']);
   });
 
+  test('a second restored purchase supersedes the first account refusal', () async {
+    platform.owned = [
+      playPurchase(PurchaseStatus.restored, token: 'other'),
+      playPurchase(PurchaseStatus.restored, token: 'current'),
+    ];
+    server.answer = (token, _) => token == 'other'
+        ? const PlayVerifyResult('error', code: 'purchase_owned_elsewhere', entitledElsewhere: true)
+        : const PlayVerifyResult('active');
+    final result = await billing.restore(obfuscatedAccountId: 'a');
+    expect(result.outcome, PlayPurchaseOutcome.purchased);
+    expect(result.entitledElsewhere, isFalse);
+  });
+
   test('server answers map to keep-or-drop decisions for the stored token', () async {
     Env.overrideApiBaseUrl('http://127.0.0.1:1/');
     addTearDown(Env.clearApiBaseUrlOverrideForTesting);
-    Future<PlayVerifyResult> answer(int status, String body) => verifyPlayPurchase(
+    Future<PlayVerifyResult> answer(int status, String body, {bool entitled = false}) => verifyPlayPurchase(
           purchaseToken: 't',
           productId: 'omi_pro',
           send: (request) async {
             expect(request.url, endsWith('v1/payments/play/purchases'));
             expect(request.body, contains('"purchase_token":"t"'));
-            return http.Response(body, status);
+            return http.Response(body, status, headers: entitled ? {'X-Omi-Play-Restore': 'entitled'} : {});
           },
         );
     expect((await answer(200, '{"status":"active"}')).status, 'active');
     final owned = await answer(409, '{"detail":"purchase_owned_elsewhere","message":"x"}');
+    expect(owned.entitledElsewhere, isFalse);
+    expect((await answer(409, '{"detail":"purchase_owned_elsewhere"}', entitled: true)).entitledElsewhere, isTrue);
+    expect((await answer(409, '{"detail":"legacy_product"}', entitled: true)).entitledElsewhere, isFalse);
+    expect((await answer(503, '{"detail":"purchase_owned_elsewhere"}', entitled: true)).entitledElsewhere, isFalse);
     expect((owned.code, owned.retryable), ('purchase_owned_elsewhere', false));
     expect((await answer(503, '{"detail":"play_unavailable"}')).retryable, isTrue);
     expect((await answer(200, 'not json')).retryable, isTrue);

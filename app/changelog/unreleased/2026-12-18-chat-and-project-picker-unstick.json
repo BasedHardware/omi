@@ -1,0 +1,3 @@
+{
+  "change": "Chat no longer stays unable to send after switching apps hits a history error or Omi fails to stop speaking, and the task project picker shows a retryable error instead of spinning forever when projects fail to load."
+}

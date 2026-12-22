@@ -33,7 +33,7 @@ type Waiter struct {
 	// Window overrides the published-completion window; zero is the Python bound.
 	Window time.Duration
 	// Sessions, when set, also wakes the wait when a named Go Batch session handle finishes:
-	// workerd leaves no Redis note or wake for those. Its Run must be running.
+	// covers older workers and lost Redis hints. Its Run must be running.
 	Sessions *Poller
 }
 

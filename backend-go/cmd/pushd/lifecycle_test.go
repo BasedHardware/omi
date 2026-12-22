@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -49,9 +50,101 @@ func TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded(t *testing.T) {
 	}
 }
 
+func TestShutdownSpreadsRestartsWithinGrace(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig()
+		cfg.shutdownGrace = 12 * time.Second
+		s := newServer(cfg, sinks{}, newMetrics(), slog.Default())
+		for range 5 {
+			s.register(&connection{srv: s})
+		}
+		s.beginDrain()
+		start := time.Now()
+		count := 0
+		s.restartSockets(t.Context(), func(c *connection) {
+			// The fake clock advances to each timer. Whatever the jitter, each
+			// socket must get its own one-second slot in the last five seconds.
+			elapsed := time.Since(start)
+			earliest := time.Duration(7+count) * time.Second
+			if elapsed < earliest || elapsed >= earliest+time.Second {
+				t.Fatalf("restart %d at %s, want slot starting at %s", count, elapsed, earliest)
+			}
+			count++
+			s.unregister(c)
+		})
+		if count != 5 || s.sessions() != 0 {
+			t.Fatalf("restarted %d sockets, %d remaining", count, s.sessions())
+		}
+	})
+}
+
+func TestShutdownShortDeadlineCompressesRestartWindow(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig()
+		cfg.shutdownGrace = 10 * time.Second
+		s := newServer(cfg, sinks{}, newMetrics(), slog.Default())
+		for range cfg.maxSessions {
+			s.register(&connection{srv: s})
+		}
+		s.beginDrain()
+		const budget = 200 * time.Millisecond
+		ctx, cancel := context.WithTimeout(t.Context(), budget)
+		defer cancel()
+		start := time.Now()
+		s.restartSockets(ctx, s.unregister)
+		if elapsed := time.Since(start); elapsed < budget/4 || elapsed >= budget/2 || s.sessions() != 0 {
+			t.Fatalf("restart took %s, %d sockets left, want all closed with half the budget left", elapsed, s.sessions())
+		}
+	})
+}
+
+func TestShutdownEmptySkipsGrace(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig()
+		cfg.shutdownGrace = time.Minute
+		s := newServer(cfg, sinks{}, newMetrics(), slog.Default())
+		start := time.Now()
+		if err := s.shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Fatalf("empty shutdown took %s", elapsed)
+		}
+	})
+}
+
+func TestShutdownDeadlineBoundsFullPod(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig()
+		cfg.shutdownGrace = 10 * time.Second
+		s := newServer(cfg, sinks{}, newMetrics(), slog.Default())
+		for range cfg.maxSessions {
+			// The close has started but the handler is still draining.
+			s.register(&connection{srv: s, closing: true})
+		}
+		const budget = 200 * time.Millisecond
+		ctx, cancel := context.WithTimeout(t.Context(), budget)
+		defer cancel()
+		start := time.Now()
+		err := s.shutdown(ctx)
+		if err == nil || !strings.Contains(err.Error(), "sockets still open") {
+			t.Fatalf("shutdown must report stuck handlers: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed != budget {
+			t.Fatalf("shutdown took %s, want %s", elapsed, budget)
+		}
+	})
+}
+
 func TestShutdownClosesOpenSocketsWith1012(t *testing.T) {
 	t.Parallel()
-	h := startHarness(t, testConfig(), newRecorder(pushd.Settings{}).sinks())
+	cfg := testConfig()
+	cfg.shutdownGrace = 50 * time.Millisecond
+	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
 	ws := h.dial(t, "uid=u")
 	eventually(t, "open socket registration", func() bool { return h.srv.sessions() == 1 })
 	ended := make(chan error, 1)

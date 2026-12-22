@@ -266,12 +266,16 @@ def test_job_without_a_capture_time_gets_no_token(capture, reach):
     row = dict(state='open', rate_per_hour=2, reach_seconds=reach, window=0, tokens_used=0, updated_at=NOW)
     assert (
         gate.read(
-            Mock(get=Mock(return_value=row)), {'capture_at': NOW - 20, 'duration_seconds': 10}, lambda: NOW, 'test'
+            Mock(get=Mock(return_value=row)),
+            {'capture_at': NOW - 20, 'duration_seconds': 10},
+            lambda: NOW,
+            'test',
+            store=MemoryStore(),
         )[1]
         is None
     )
     job = {'duration_seconds': 10} if capture is None else {'capture_at': capture, 'duration_seconds': 10}
-    assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test') == (None, 'job')
+    assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore()) == (None, 'job')
 
 
 @pytest.mark.parametrize('release,expected', [('false', False), ('true', True), (None, True)])
@@ -289,7 +293,7 @@ def test_override_and_reach(release, expected, monkeypatch):
 def test_reach_boundary_is_inclusive(ended_ago, reason):
     row = dict(state='open', rate_per_hour=2, reach_seconds=100, window=0, tokens_used=0, updated_at=NOW)
     job = {'capture_at': NOW - ended_ago - 10, 'duration_seconds': 10}
-    assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test')[1] == reason
+    assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore())[1] == reason
 
 
 def test_uncommittable_fresh_waits_while_backlog_uses_tokens(monkeypatch):
@@ -587,3 +591,39 @@ def test_credit_read_failure_does_not_debit_and_contention_propagates(monkeypatc
         take(store)
     assert store.rows == before
     fallback.assert_called_once()
+
+
+def test_fresh_gpu_pressure_pauses_even_prepaid_release_until_idle(monkeypatch):
+    store = MemoryStore()
+    opened(store)
+    row = store.rows['backlog_release', 'gate']
+    row['rate_per_hour'] = 25000
+    ready(store, 'old')
+    ready(store, 'later', capture=1100)
+    assert merge(store)['segment_id'] == 'old'
+    prepaid = deepcopy(store.rows)
+    count = Mock(return_value=1)
+    monkeypatch.setattr(store, 'ready_for_capacity', count)
+    for _ in range(12):
+        assert merge(store) is None
+        assert store.rows == prepaid
+    assert all(c.args[0] == 0 and c.kwargs == {'cap': 1} for c in count.call_args_list)
+    assert count.call_count == 12
+    count.side_effect = RuntimeError('unavailable')
+    assert merge(store) is None and store.rows == prepaid
+    count.side_effect = None
+    count.return_value = 0
+    assert merge(store)['segment_id'] == 'later'
+    assert store.rows['results', 'later']['backlog_release']
+
+
+def test_pause_rollback_still_requires_the_operator_gate(monkeypatch):
+    store = MemoryStore()
+    ready(store, 'old')
+    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_PAUSE_ON_FRESH', 'false')
+    count = Mock(return_value=1)
+    monkeypatch.setattr(store, 'ready_for_capacity', count)
+    assert merge(store) is None
+    opened(store)
+    assert merge(store)['segment_id'] == 'old' and tokens(store) == 1
+    count.assert_not_called()

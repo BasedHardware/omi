@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "FC-conversation-delete-omits-primary-audio-purge",
+  "family": "security-privacy-boundary",
+  "violated_contract": "Primary conversation audio is primary content of the conversation being deleted, not cascade-only derived data. Every single-conversation delete route must purge primary conversation audio (under the audio deletion gate and respecting legal holds and merged-donor redirects) even when cascade is false, without arming full-cascade erasure jobs or retracting derived memories on non-cascade requests.",
+  "canonical_prevention": "Run delete_privacy_conversation_audio synchronously inside the audio_conversation_deletion gate before deleting the conversation document on non-cascade DELETE /v1/conversations/{id} and DELETE /v1/dev/user/conversations/{id}, matching delete_conversation_screen_frames; keep cascade=true on its owed post-response audio purge path; reject stale merged-donor redirect deletes without touching active survivor audio. Guard both cascade modes and the Developer API route with unit and Firestore emulator tests.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_conversation_delete_accept.py",
+    "backend/tests/unit/test_dev_api_deleted_conversation_bypass.py",
+    "backend/tests/integration/test_conversation_batch_purge_emulator.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/conversations.py",
+    "backend/routers/developer.py",
+    "backend/database/conversation_tombstones.py",
+    "backend/database/legal_holds.py"
+  ],
+  "status": "open"
+}

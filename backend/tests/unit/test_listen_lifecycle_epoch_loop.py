@@ -13,6 +13,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 from config import listen_lifecycle_epoch as config
+from config import listen_reconnect
 from database.conversation_epoch import EpochObservation
 from database.firestore_read_metrics import FirestoreReadSite
 from routers.listen.conversations import LiveConversationController
@@ -188,7 +189,8 @@ async def test_on_renew_refusal_on_a_finalized_row_rolls_over_instead_of_1013(mo
     )
     controller = _Controller(host)
     controller._batch_producer_tokens[CID] = 'tok'
-    controller._batch_renewed_at = T0  # renew next falls due at 30 s, on the cached row
+    # Renew next falls due at 30 s, on the cached row.
+    controller._batch_renewed_at = T0 - timedelta(seconds=listen_reconnect.RENEW_SECONDS - 30)
     await controller.lifecycle_loop()
     assert host.renews == 1
     assert getattr(host.state, 'close_code', None) is None

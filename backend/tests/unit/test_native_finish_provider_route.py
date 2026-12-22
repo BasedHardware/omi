@@ -5,12 +5,12 @@ import pytest
 from utils.batch_pipeline import live, record_provider
 
 
-def row(seconds=180):
+def row(seconds=180, language='ja'):
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     return {
         'started_at': start,
         'finished_at': start + timedelta(seconds=seconds),
-        'language': 'en',
+        'language': language,
         'v3_native_manual_stop': {'revision': 1},
     }
 
@@ -27,6 +27,13 @@ def test_short_and_hour_finish_choose_canonical_soniox(enabled):
         route = record_provider.native_finish_route('synthetic-owner', row(seconds))
         assert route.provider_service == 'soniox'
         assert route.stt_route == 'provider'
+
+
+@pytest.mark.parametrize('language', ['en', 'de', '', 'multi'])
+def test_parakeet_languages_keep_the_gpu_lane_until_the_switch_is_off(enabled, monkeypatch, language):
+    assert record_provider.native_finish_route('synthetic-owner', row(language=language)) is None
+    monkeypatch.setenv('BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED', 'false')
+    assert record_provider.native_finish_route('synthetic-owner', row(language=language)).provider_service == 'soniox'
 
 
 @pytest.mark.parametrize(

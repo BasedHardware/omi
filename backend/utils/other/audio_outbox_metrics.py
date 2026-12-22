@@ -14,6 +14,11 @@ LAST_RISK = Gauge(
     'omi_audio_custody_last_risk_timestamp_seconds', 'Latest custody refusal/failure, including before first scrape'
 )
 
+BACKGROUND_STT_LAST_RISK = Gauge(
+    'omi_listen_background_stt_last_risk_timestamp_seconds',
+    'Latest Listen custody risk on a receiver that retired a vendor for background capture',
+)
+
 # Failure class vocabulary: 'conflict' is a deterministic projection mismatch
 # (content collision at the millisecond-keyed chunk name, or a custody read-back
 # verify failure) where retrying replays the same collision; 'transient' is any

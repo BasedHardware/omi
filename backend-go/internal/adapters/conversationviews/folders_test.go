@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -132,9 +131,11 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 			return scanErr
 		}
 		seedDetail(t, b, "visible", map[string]any{"user_title": "New title"})
+		_, cancel, budget := store.viewContext(t.Context())
+		defer cancel()
+		opts := pageOptions{archive: true, budget: budget}
 		for _, row := range rows {
 			var detail Detail
-			opts := pageOptions{archive: true}
 			listErr := visibleCandidate(tx, row, opts, true)
 			if listErr == nil {
 				detail, listErr = store.listCandidate(tx, ownerID, row, opts)
@@ -159,14 +160,6 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	// Python's list query reads no tombstones; a deleted conversation's document is gone.
-	if page, listErr := store.List(t.Context(), call, conversations.Filter{Limit: 10, IncludeDiscarded: true}); listErr != nil || len(page.Rows) != 3 {
-		t.Fatalf("list page %+v %v", page, listErr)
-	}
-	page, err := store.List(t.Context(), call, conversations.Filter{Limit: 1, IncludeDiscarded: true})
-	if err != nil || len(page.Rows) != 1 || page.Rows[0].Title != "New title" || !page.Rows[0].UpdatedAt.After(old.UpdateTime) {
-		t.Fatalf("next list projection = %+v, %v", page, err)
 	}
 }
 

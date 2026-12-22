@@ -40,6 +40,7 @@ def _pending_head(client, combo, trial):
     head = {
         'id': 'source',
         'v3_pending': True,
+        'v3_pending_since': FROZEN_NOW,
         'started_at': FROZEN_NOW,
         'finished_at': FROZEN_NOW + timedelta(seconds=120),
         'status': 'completed',
@@ -209,6 +210,10 @@ def entries():
         DriverEntry(
             'database.conversations_v3._head_check',
             base={'uid': SHAPE_UID, 'head': 'source'},
+            domains={'strict': [False, True]},
+            neutrals={
+                'revisions': (None, 'collects revision stamps from this same bounded query for a BatchGet fence')
+            },
             setup=_pending_head,
             patchers=(_decode,),
         ),
@@ -442,6 +447,7 @@ def entries():
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.service.sweep'),
+        DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),
         CoveredByEntry(
             'utils.conversations.v3.memory.redrive_pending',
             covered_by=('utils.conversations.v3.service.sweep',),

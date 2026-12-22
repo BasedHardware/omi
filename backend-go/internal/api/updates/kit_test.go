@@ -22,10 +22,9 @@ var now = time.Date(2026, 12, 10, 21, 0, 0, 0, time.UTC)
 // calls; it decides nothing.
 type world struct {
 	updates.Registry
-	lists       map[updates.Feed][]rules.Release
-	unavailable map[updates.Feed]bool
-	listErr     error
-	loads       map[updates.Feed]int
+	lists   map[updates.Feed][]rules.Release
+	listErr error
+	loads   map[updates.Feed]int
 
 	pointers map[rules.Channel]updates.PointerLookup
 	resolves int
@@ -52,9 +51,6 @@ func (w *world) Load(_ context.Context, call apix.Call, feed updates.Feed) (upda
 	}
 	if w.listErr != nil {
 		return updates.ReleaseList{}, w.listErr
-	}
-	if w.unavailable[feed] {
-		return updates.ReleaseList{}, updates.ErrReleasesUnavailable
 	}
 	source := rules.ListFresh
 	if len(w.lists[feed]) == 0 {

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -29,6 +30,8 @@ abstract final class PaywallRouter {
   /// counts it, false is the same presentation coming back (no second impression), null means it
   /// could not be kept and nothing is shown. Openers without it count every open, as before.
   /// [onOfferPresented] (trial page): the page rendered an offer the reader can buy.
+  /// [hold] (onboarding's hard arms, `PaywallHold`): while it is true the trial page, or Superwall's
+  /// paywall, has no close control and no back.
   static Future<bool> openVariant(
     BuildContext context, {
     required String source,
@@ -38,6 +41,7 @@ abstract final class PaywallRouter {
     void Function(Object? result)? onResult,
     Future<bool?> Function()? firstPresentation,
     VoidCallback? onOfferPresented,
+    ValueListenable<bool>? hold,
   }) async {
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return false;
@@ -68,21 +72,23 @@ abstract final class PaywallRouter {
     }
     if (superwall) {
       SuperwallGate.recordExposure(record: record);
+      void onPresented() {
+        if (!counted) return;
+        const TypedEvents()
+            .emit(PaywallVariantShown(variant: PaywallVariantShownVariant.superwall, source: sourceWire(source)));
+        if (trackOpen) {
+          final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
+          PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
+        }
+      }
+
+      final testPage = superwallPageForTesting;
       final result = await routeToPage(
         context,
-        (superwallPageForTesting ?? SuperwallPaywallPage.new)(
-          source: source,
-          onOfferPresented: onOfferPresented,
-          onPresented: () {
-            if (!counted) return;
-            const TypedEvents()
-                .emit(PaywallVariantShown(variant: PaywallVariantShownVariant.superwall, source: sourceWire(source)));
-            if (trackOpen) {
-              final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
-              PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
-            }
-          },
-        ),
+        testPage != null
+            ? testPage(source: source, onOfferPresented: onOfferPresented, onPresented: onPresented)
+            : SuperwallPaywallPage(
+                source: source, onOfferPresented: onOfferPresented, onPresented: onPresented, hold: hold),
       );
       if (result != SuperwallPaywallPage.notShown) {
         onResult?.call(result);
@@ -109,7 +115,7 @@ abstract final class PaywallRouter {
       PaywallVariant.web when usage.playBilledPurchaser || usage.billingProviderUnknown =>
         OutlinePaywallPage(source: source),
       PaywallVariant.web => WebPaywallPage(source: source, url: resolved.webUrl!),
-      PaywallVariant.trial => TrialPaywallPage(source: source, onOfferPresented: onOfferPresented),
+      PaywallVariant.trial => TrialPaywallPage(source: source, onOfferPresented: onOfferPresented, hold: hold),
       PaywallVariant.control => null,
     };
     if (page == null) return false;
@@ -128,14 +134,16 @@ abstract final class PaywallRouter {
   /// there too, followed by the same close offer. True when it was shown; the opener then does
   /// nothing else. Otherwise the opener shows its trial page as before.
   /// [record] replaces the exposure sink for tests.
+  /// [beforeOpen] lets an automatic opener recheck visibility after the asynchronous decision.
   static Future<bool> openSuperwallInstead(
     BuildContext context, {
     required String source,
+    bool Function()? beforeOpen,
     bool Function(String key, String variant)? record,
   }) async {
     final usage = context.read<UsageProvider>();
     if (!await (superwallForTesting ?? _superwallShows)(context, source)) return false;
-    if (!context.mounted) return false;
+    if (!context.mounted || (beforeOpen != null && !beforeOpen())) return false;
     SuperwallGate.recordExposure(record: record);
     final result = await routeToPage(
       context,

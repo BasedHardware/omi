@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"math/big"
+	"slices"
 	"time"
 )
 
@@ -47,15 +48,18 @@ func (c *custodySession) drain(ctx context.Context) {
 // finish is finish_recording for a retained drain. It reports whether the conversation is
 // settled locally: released and sealed, refused terminally, or held for repair.
 func (c *custodySession) finish(ctx context.Context, cid string) bool {
-	if c.fenced || c.uploadFailed || c.failed[cid] {
+	if c.fenced || c.uploadFailed || c.failed[cid] || c.blocked[cid] {
 		c.retire(cid)
 		return true // A held tail is not a successful drain.
 	}
 	if c.now().Before(c.retryAt[cid]) {
 		return false
 	}
-	if c.owed[cid] && !c.markOwed(ctx, cid) {
-		return c.retry(cid)
+	if c.owed[cid] {
+		c.markDebt(ctx)
+		if c.owed[cid] {
+			return c.retry(cid)
+		}
 	}
 	if c.fenced {
 		c.retire(cid)
@@ -72,6 +76,9 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
 		err := c.tokens.Clear(call, c.uid, cid, ref.token)
 		cancel()
+		if c.stopRetained(cid, err) {
+			return true
+		}
 		if err != nil {
 			c.m.custodyTokens.WithLabelValues("clear", "error").Inc()
 			return c.retry(cid)
@@ -83,9 +90,16 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 			c.forgetLease(cid)
 		}
 	}
+	return c.sealDrained(ctx, cid)
+}
+
+func (c *custodySession) sealDrained(ctx context.Context, cid string) bool {
 	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
 	outcome, err := c.tokens.Seal(call, c.uid, cid)
 	cancel()
+	if c.stopRetained(cid, err) {
+		return true
+	}
 	if err != nil {
 		c.m.custodyTokens.WithLabelValues("seal", "error").Inc()
 		return c.retry(cid)
@@ -102,23 +116,6 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		return c.retry(cid)
 	}
 	c.retire(cid)
-	return true
-}
-
-// markOwed makes the conversation's projection debt durable before its producer is released,
-// for as many attempts as Python's close makes; then, as Python's close does, the producer is
-// released and the conversation is left to the rebuild path. It reports false while another
-// attempt is due.
-func (c *custodySession) markOwed(ctx context.Context, cid string) bool {
-	if c.markDebt(ctx); !c.owed[cid] {
-		return true
-	}
-	if c.markFailures[cid]++; c.markFailures[cid] < closeMarkAttempts {
-		return false
-	}
-	delete(c.owed, cid)
-	c.m.custodyDebt.WithLabelValues("abandoned").Inc()
-	c.log.Warn("pushd custody projection debt abandoned after Python's close attempts")
 	return true
 }
 
@@ -144,7 +141,6 @@ func (c *custodySession) retire(cid string) {
 	delete(c.closeFailures, cid)
 	delete(c.retryAt, cid)
 	delete(c.producerPending, cid)
-	delete(c.markFailures, cid)
 	delete(c.checked, cid)
 }
 
@@ -170,10 +166,16 @@ func (c *custodySession) outstanding() []tokenRef {
 // with backoff until stamped or ctx ends; it reports whether every token was stamped.
 func (c *custodySession) abandon(ctx context.Context) bool {
 	for _, ref := range c.outstanding() {
+		if c.blocked[ref.cid] {
+			continue
+		}
 		for attempt := 1; ; attempt++ {
 			call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
 			_, err := c.tokens.Abandon(call, c.uid, ref.cid, ref.token)
 			cancel()
+			if c.stopRetained(ref.cid, err) {
+				break
+			}
 			if err == nil {
 				c.m.custodyTokens.WithLabelValues("abandon", "ok").Inc()
 				break
@@ -214,4 +216,47 @@ func sealLabel(o sealOutcome) string {
 		return string(o)
 	}
 	return "other"
+}
+
+// hold is hold_recording: the token is kept and the conversation is never cleared by this
+// socket; repair releases it on proof.
+func (c *custodySession) hold(cid string) {
+	if len(c.failed) < maxSocketRecordings {
+		c.failed[cid] = true
+	} else {
+		c.uploadFailed = true
+	}
+}
+
+// fail is fail_recording: hold, forget the lease, and record the sticky failure marker.
+func (c *custodySession) fail(ctx context.Context, cid string) {
+	c.hold(cid)
+	c.forgetLease(cid)
+	if c.latched() {
+		return
+	}
+	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
+	defer cancel()
+	if err := c.tokens.MarkFailed(call, c.uid, cid); err != nil {
+		c.stopRetained(cid, err)
+		c.m.custodyTokens.WithLabelValues("mark_failed", "error").Inc()
+		return
+	}
+	c.m.custodyTokens.WithLabelValues("mark_failed", "ok").Inc()
+}
+
+func (c *custodySession) forgetLease(cid string) {
+	delete(c.registered, cid)
+	delete(c.renewFailed, cid)
+	delete(c.lateAppends, cid)
+	delete(c.renewedAt, cid)
+}
+
+func (c *custodySession) requestClose(cid string) {
+	if slices.Contains(c.closeRequests, cid) {
+		return
+	}
+	if len(c.closeRequests) < maxSocketRecordings {
+		c.closeRequests = append(c.closeRequests, cid)
+	}
 }

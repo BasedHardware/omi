@@ -11,6 +11,7 @@ from threading import Lock
 
 KILL_SWITCHES = {
     'CLOUD_ADMISSION_GATE_ENABLED': False,
+    'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED': False,
     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': True,
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED': True,
     'BATCH_ALLOWANCE_PARK_ENABLED': True,
@@ -25,6 +26,7 @@ KILL_SWITCHES = {
     'BATCH_PIPELINE_DELIVERED_SHARE_ENABLED': True,
     'BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED': False,
     'BATCH_TIMELINESS_ALL_TIME_COUNTS_ENABLED': False,
+    'BATCH_WAL_PAIR_SAMPLE_ENABLED': False,
     'CONVERSATION_TERMINAL_FAMILY_MODE': True,
     'BATCH_HELD_DEAD_LETTER_ENABLED': True,
     'BATCH_PARKED_JOB_SWEEPER_ENABLED': True,
@@ -37,6 +39,7 @@ KILL_SWITCHES = {
     'BATCH_PIPELINE_RECOVERED_MERGE_RELEASE_ENABLED': True,
     'BATCH_PIPELINE_RECOVERY_OWNER_ONLY_ENABLED': True,
     'BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED': True,
+    'BATCH_PROVIDER_RUNNING_STABLE_WAKE_ENABLED': True,
     'BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED': True,
     'BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED': True,
     'BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED': True,
@@ -82,6 +85,8 @@ KILL_SWITCHES = {
     'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED': True,
     # SCA-3363: batch-arrival realtime webhook and app dispatch.
     'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED': True,
+    # SCA-3664: native Finish in a Parakeet language stays on GPU; only unsupported languages use Soniox.
+    'BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED': True,
 }
 DISABLE_ONLY_SWITCHES = frozenset(
     {
@@ -108,7 +113,8 @@ _log_lock = Lock()
 
 def _log_switch(env, policy_id: str, name: str, enabled: bool) -> None:
     message = 'event=batch_policy_kill_switch policy_id=%s switch=%s enabled=%s count=1'
-    if env.get('BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED', '').strip().lower() != 'true':
+    # SCA-3664: change-only by default (per-read INFO was 20.4 GiB/d); explicit false restores per-read logs.
+    if env.get('BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED', 'true').strip().lower() == 'false':
         logger.info(message, policy_id, name, enabled)
         return
     if not logger.isEnabledFor(logging.INFO):
@@ -132,6 +138,18 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
     if name not in KILL_SWITCHES:
         raise ValueError('unregistered live batch switch')
     env = os.environ if flags is None else flags
+    if name == 'BATCH_WAL_PAIR_SAMPLE_ENABLED':
+        # One-shot measurement requires literal opt-in even in capture-coverage serve mode.
+        enabled = env.get(name) == 'true'
+        if log:
+            _log_switch(env, policy_id, name, enabled)
+        return enabled
+    if name == 'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED':
+        # This replay-only control must stay opt-in even in capture-coverage serve mode.
+        enabled = env.get(name, '').lower() in ('true', '1', 'on')
+        if log:
+            _log_switch(env, policy_id, name, enabled)
+        return enabled
     if name in TRUE_ONLY_SWITCHES:
         # Match the other true-only switches: trim and case-fold; unknown
         # values fail closed and unset uses the registered default.

@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
@@ -31,22 +32,9 @@ func (p *PlanReader) read(ctx context.Context, a queue.Admitting) (AudioPlan, er
 		if !found {
 			return rules.ErrSubscription
 		}
-		sub, err := rules.ParseSubscription(user, false)
-		if err != nil {
-			return err
-		}
-		id, err := sub.ValidPlan(now, nil)
-		if err != nil {
-			return err
-		}
-		plan = AudioPlan{Plan: id, Now: now}
-		if id != "" && id != rules.Basic && sub.End != nil {
-			plan.PaidUntil = *sub.End
-		} else {
-			plan.Plan = rules.Basic
-			plan.NewFree = user["new_free_transcription_grant"] == true
-		}
-		return nil
+		observed, err := rules.ObserveAccountPlan(user, now)
+		plan = AudioPlan{Plan: observed.ID, PaidUntil: observed.PaidUntil, NewFree: observed.NewFree, Now: now}
+		return err
 	})
 	return plan, err
 }
@@ -109,4 +97,43 @@ func (s *Store) Process(ctx context.Context, c apix.Call, key string) (*userstai
 		return err
 	})
 	return &out, err
+}
+
+// PaidReleaseRate paces ReleasePaid: seconds of held audio made claimable per
+// wall-clock second, oldest first. Released chunks keep their intake priority
+// and sort ahead of newer work, so the pace bounds the vendor share one
+// release can take. Above real time (1), no chunk becomes claimable at an age
+// beyond the oldest chunk's age at release, so pacing cannot carry a chunk past
+// the staging deletion the oldest one beats.
+const PaidReleaseRate = 4.0
+
+// PaidRelease reports one ReleasePaid call. State "unpaid" means workerd does
+// not see a paid plan and nothing was released or recorded.
+type PaidRelease struct {
+	State   string
+	Chunks  int64
+	Seconds float64
+}
+
+// ReleasePaid unparks a newly paid owner's held chunks through ProcessHeld's
+// statement, paced at PaidReleaseRate. It reads the plan itself and never acts
+// for an unpaid owner, so it cannot spend the free allowance. A repeated key
+// returns its first state and releases nothing. A dry run reports the same
+// answer and writes nothing.
+func (s *Store) ReleasePaid(ctx context.Context, uid, key string, dryRun bool) (PaidRelease, error) {
+	out := PaidRelease{State: "unpaid"}
+	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		plan, err := s.Plans.read(ctx, a)
+		if errors.Is(err, rules.ErrSubscription) {
+			return nil
+		}
+		if err != nil || !plan.paid() {
+			return err
+		}
+		backlog, done, err := s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun})
+		out = PaidRelease{State: backlog.State, Chunks: done.Chunks, Seconds: done.Seconds}
+		return err
+	})
+	return out, err
 }

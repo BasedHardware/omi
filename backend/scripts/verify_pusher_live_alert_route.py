@@ -40,7 +40,7 @@ from scripts.redis_pager_route import (  # noqa: E402
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-RULES = ROOT / "backend/charts/monitoring/alerts/resilience.json"
+RULES = ROOT / "backend/charts/monitoring/alerts/pusher-finalization.json"
 ALERT_SOURCES = ROOT / "backend/charts/monitoring/alerts"
 GATE_FILE = ROOT / "backend/charts/monitoring/live-alert-gate.json"
 RULE_UIDS = (

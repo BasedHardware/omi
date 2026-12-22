@@ -175,7 +175,7 @@ func TestDelete(t *testing.T) {
 				t.Fatal(out)
 			}
 			if outcome == "tombstoned" {
-				if !slices.Equal(f.ports.effects, []string{"frames", "pinecone", "gcs-audio", "task-vectors"}) {
+				if !slices.Equal(f.ports.effects, []string{"frames", "conversation-vectors", "gcs-audio", "task-vectors"}) {
 					t.Fatal(f.ports.effects)
 				}
 			} else if len(f.ports.effects) > 0 || f.read(t, "id")["deleted"] != true {

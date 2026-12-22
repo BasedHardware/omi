@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
@@ -25,6 +27,9 @@ type sessionGPU struct {
 	objects     batchobjects.SessionObjects
 	lease       time.Duration
 	maxAttempts int
+	language    languageGate
+	vendorSlots *prometheus.GaugeVec
+	slotSeconds *prometheus.CounterVec
 }
 
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
@@ -38,6 +43,13 @@ func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batc
 		var meta session.Metadata
 		if err := json.Unmarshal(chunk.Metadata, &meta); err != nil {
 			return nil, err
+		}
+		checkErr := s.checkJournalLease(ctx, held, meta)
+		if errors.Is(checkErr, session.ErrDeleted) {
+			continue
+		}
+		if checkErr != nil {
+			return nil, checkErr
 		}
 		if meta.EngineEpoch < 1 {
 			meta.EngineEpoch = 1
@@ -141,6 +153,7 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 	}
 	receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
 	if state == session.Failed {
+		s.store.ObserveGPUFailure()
 		s.deadLetter(ctx, a, key, receipt)
 	}
 	return nil
@@ -203,6 +216,16 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	}
 	chunk, err := s.store.Lookup(ctx, a, key)
 	if err != nil {
+		return err
+	}
+	var meta session.Metadata
+	if len(chunk.Metadata) > 0 && json.Unmarshal(chunk.Metadata, &meta) != nil {
+		return session.ErrInvalid
+	}
+	if err = s.store.JournalOpen(ctx, a, meta.JournalGeneration); err != nil {
+		if errors.Is(err, session.ErrDeleted) {
+			return s.fail(ctx, a, key, token, true, receipt)
+		}
 		return err
 	}
 	wire := report.Result
@@ -279,4 +302,20 @@ func (s sessionGPU) attemptCap() int {
 		return s.maxAttempts
 	}
 	return sessionstore.DefaultMaxAttempts
+}
+
+func (s sessionGPU) checkJournalLease(ctx context.Context, held sessionstore.Lease, meta session.Metadata) error {
+	if meta.JournalGeneration == nil {
+		return nil
+	}
+	return s.queue.Tenant(ctx, held.Chunk.UID, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		err := s.store.JournalOpen(ctx, a, meta.JournalGeneration)
+		if errors.Is(err, session.ErrDeleted) {
+			if _, failErr := s.store.FailGPU(ctx, a, held.Chunk.Key, held.Reservation(), s.attemptCap(), true); failErr != nil {
+				return failErr
+			}
+		}
+		return err
+	})
 }

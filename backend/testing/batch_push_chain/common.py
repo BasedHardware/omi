@@ -10,6 +10,7 @@ Cloud Task, the usage-plan lookup, artifact storage. The GPU and its stored resu
 """
 
 from contextlib import ExitStack
+import fcntl
 from functools import lru_cache
 import json
 import logging
@@ -146,6 +147,25 @@ class ContendedCallers(logging.Filter):
         return True
 
 
+class _SerializedStore(FirestoreStore):
+    """Keep the emulator's collection locks out of timing comparisons.
+
+    Even with one flight, the pump, admissions and both writers run transactions concurrently.
+    A query can lock a whole collection in the emulator and cost an unrelated owner multiple
+    two-second retries. Serialize only the batch transactions in one world. Each call opens its
+    own descriptor so threads in one process contend just like the separate processes do.
+    """
+
+    def __init__(self, client, lock_path: str):
+        super().__init__(NAMESPACE, firestore_client=client)
+        self.lock_path = lock_path
+
+    def run(self, body, *, before_attempt=None):
+        with open(self.lock_path, 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return super().run(body, before_attempt=before_attempt)
+
+
 _network = ExitStack()
 
 
@@ -192,7 +212,8 @@ def connect(world: dict) -> SimpleNamespace:
     payload = json.dumps({'interval_seconds': float(seconds)}) if pace and seconds else None
     everyone_payload = lambda name: payload if name == PACE else None
     reliability_experiments.configure_resolver(resolver, None, everyone=everyone, everyone_payload=everyone_payload)
-    store = FirestoreStore(NAMESPACE, firestore_client=client)
+    lock = world.get('transaction_lock')
+    store = _SerializedStore(client, lock) if lock else FirestoreStore(NAMESPACE, firestore_client=client)
     return SimpleNamespace(
         client=client, store=store, redis=shared, resolver=resolver, rules=rules, pace=pace, recent=recent
     )

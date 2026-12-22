@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart';
+import 'package:omi/pages/conversations/widgets/phone_recordings_picker.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
 
 /// Presents unfinished phone recordings separately from cloud progress.
 /// An empty cloud queue can still leave unfinished recordings here or at the server.
@@ -161,20 +164,10 @@ class HeldOnPhone extends ChangeNotifier {
 ({List<Wal> automatic, String? label})? heldRowLabel(List<Wal> members, HeldOnPhone? held, AppLocalizations l,
     {bool failed = false}) {
   if (held == null || failed) return null;
-  final automatic = <Wal>[];
-  var anyHeld = false, allAvailable = true;
-  for (final w in members) {
-    final state = w.syncDisplayState;
-    final file = state == WalSyncDisplayState.waiting || state == WalSyncDisplayState.retrying ? held.fileOf(w) : null;
-    if (file == null) {
-      automatic.add(w);
-    } else {
-      anyHeld = true;
-      if (file != HeldFile.available) allAvailable = false;
-    }
-  }
-  if (!anyHeld) return null;
+  final automatic = automaticRecordingMembers(members, held._uid);
+  if (automatic.length == members.length) return null;
   if (automatic.isNotEmpty) return (automatic: automatic, label: null);
+  final allAvailable = members.every((w) => held.fileOf(w) == HeldFile.available);
   return (automatic: const [], label: allAvailable ? l.privateAndSecureOnDevice : l.syncStatusWaiting);
 }
 
@@ -208,22 +201,6 @@ class PhoneRecordings extends StatelessWidget {
     );
   }
 
-  Future<void> _review(BuildContext context) async {
-    final l = context.l10n;
-    final review = sync.reviewPhoneRecordings();
-    if (review == null) {
-      OmiFeedback.error(context, l.syncPhoneReviewFailed);
-      return;
-    }
-    final send = await showOmiConfirm(
-      context,
-      title: l.syncReviewRecordings,
-      message: l.syncPhoneReviewBody(OmiDuration.long(review.seconds, l)),
-      confirmLabel: l.syncSendToCloud,
-      cancelLabel: l.syncKeepOnPhone,
-    );
-    if (!send || !context.mounted) return;
-    final queued = await sync.confirmPhoneRecordings(review);
-    if (!queued && context.mounted) OmiFeedback.error(context, l.syncPhoneReviewFailed);
-  }
+  // A browsable list the user picks from, never one send-everything button.
+  void _review(BuildContext context) => routeToPage(context, PhoneRecordingsPicker(sync: sync));
 }

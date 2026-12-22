@@ -30,6 +30,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_smart_merge import UID as MERGE_UID, world  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: F401
 from utils.batch_pipeline import enrichment as batch_enrichment
+from utils.conversations import summary_delivery
 from utils.enrichment import callback  # noqa: F401 (heavy import at collection time, not in a test call)
 from utils.enrichment.admission import TRANSCRIPT_DECODE_FAILURES
 from utils.enrichment import consumer as consumer_module
@@ -80,20 +81,34 @@ def test_processed_delivery_retires_the_row(rows):
 
 
 @pytest.mark.parametrize('engine', ['go', 'python'])
-def test_batch_session_ignores_transient_retry_and_callback_return(rows, engine, monkeypatch):
+@pytest.mark.parametrize('committed', [False, True])
+def test_batch_session_replay_counts_only_the_first_summary_commit(rows, engine, committed, monkeypatch):
     rows[0][KEY].update(batch_rollout_engine=engine, batch_rollout_accepted_at=1)
     tracked = Mock()
     monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
-    callback = Mock(side_effect=[Aborted('retry'), SUMMARY])
-    assert _deliver(rows, callback).outcome == 'retry'
-    assert _deliver(rows, callback, now=rows[0][KEY]['due_at']).outcome == 'done'
+    callback = Mock(side_effect=Aborted('retry'))
+    for _ in range(4):
+        assert _deliver(rows, callback, now=max(10_000, rows[0][KEY]['due_at'])).outcome == 'retry'
     tracked.assert_not_called()
+
+    def finish(*_):
+        if committed:
+            write = {'status': 'completed', 'summary_output_present': True}
+            receipt = summary_delivery.merge_result({}, write, 'u', now=10_100)
+            summary_delivery.emit(receipt)
+        return SUMMARY
+
+    assert _deliver(rows, finish, now=rows[0][KEY]['due_at']).outcome == 'done'
+    if committed:
+        tracked.assert_called_once_with(engine, 'ok')
+    else:
+        tracked.assert_not_called()
     assert batch_rollout.SUMMARY_SOURCE.get() is None
 
 
 @pytest.mark.parametrize('engine', ['go', 'python'])
 @pytest.mark.parametrize('legacy', [False, True])
-def test_batch_session_counts_unreadable_only_when_the_row_parks(rows, engine, legacy, monkeypatch):
+def test_batch_session_ignores_recoverable_unreadable_park(rows, engine, legacy, monkeypatch):
     rows[0][KEY].update(batch_rollout_engine=engine, batch_rollout_accepted_at=1)
     tracked = Mock()
     monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
@@ -107,7 +122,7 @@ def test_batch_session_counts_unreadable_only_when_the_row_parks(rows, engine, l
         assert _deliver(rows, callback).outcome == 'stale'
     assert rows[0][KEY]['dormant']
     callback.assert_called_once()
-    tracked.assert_called_once_with(engine, 'error')
+    tracked.assert_not_called()
 
 
 def test_first_summary_keeps_a_dormant_receipt(rows, monkeypatch):
@@ -255,6 +270,66 @@ def test_enrichment_handback_requires_the_interrupted_notes_receipt(rows, client
     resume.assert_called_once_with('u', 'c', source)
     assert reprocess.ownership_parked(rows[0][KEY])
     process.assert_not_called()
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_survivor_lost_persistence_defers_until_current_snapshot(
+    rows, client, world, monkeypatch, deleted
+):  # noqa: F811
+    from utils.conversations import smart_merge
+
+    world.add(
+        'survivor',
+        0,
+        10,
+        smart_merge={'role': 'survivor', 'revision': 1, 'refreshed_revision': 0},
+        sync_content_revision=1,
+    )
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_args: True)
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true')
+    now = 7200.0
+    monkeypatch.setattr(time, 'time', lambda: now)
+    reprocess.mark(MERGE_UID, 'survivor', 'en', now=0, sync_hold=True)
+    key = reprocess.key(MERGE_UID, 'survivor')
+    payload = {'kind': 'enrichment', 'key': key, 'task_token': rows[0][key]['task_token']}
+    snapshot = {}
+
+    def lose_persistence(*args, **kwargs):
+        raw = world.raw('survivor')
+        raw.update({'deleted': True} if deleted else {'sync_content_revision': 2})
+        snapshot.update(deepcopy(raw))
+        world.process_persisted = False
+        return world.process(*args, **kwargs)
+
+    monkeypatch.setattr(smart_merge, 'process_conversation', lose_persistence)
+    response = client.post('/v2/enrichment/run', json=payload)
+    assert response.status_code == 200
+    assert response.json() == {'status': 'deferred', 'reason': 'not_due'}
+    pending = rows[0][key]
+    assert pending['deferred_reason'] == 'refresh_not_persisted'
+    assert pending['task_due_at'] == now + reprocess.LIVE_DEFER_SECONDS
+    assert pending['task_token'] != payload['task_token']
+    assert rows[1][-1]['task_token'] == pending['task_token']
+    if not deleted:
+        snapshot['smart_merge'].pop('refresh_lease')
+    assert world.raw('survivor') == snapshot
+    assert world.vectors == []
+
+    now = pending['task_due_at']
+    world.process_persisted = True
+    monkeypatch.setattr(smart_merge, 'process_conversation', world.process)
+    replay = client.post('/v2/enrichment/run', json={**payload, 'task_token': pending['task_token']})
+    assert replay.status_code == 200
+    if deleted:
+        assert key not in rows[0]
+        assert world.raw('survivor') == snapshot
+        assert world.processed == world.vectors == []
+    else:
+        assert replay.json() == {'status': 'done', 'reason': 'processed'}
+        state = world.raw('survivor')['smart_merge']
+        assert state['processed_sync_revision'] == 2 and state['refreshed_revision'] == 1
+        assert world.vectors == ['survivor']
 
 
 @pytest.mark.parametrize(

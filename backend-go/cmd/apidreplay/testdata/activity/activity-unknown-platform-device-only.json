@@ -1,0 +1,99 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Activity Owner"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "activity-unknown-platform-device-only",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "01c973c6e779a82d5260a0725aaa2e3508cb0a5f",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "activity.platforms"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "count": 0
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/client_devices/linux_abcdef05": {
+        "fields": {
+          "app_version": {
+            "stringValue": "3.1"
+          },
+          "device_class": {
+            "nullValue": null
+          },
+          "first_seen_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_seen_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "platform": {
+            "stringValue": "linux"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "users:uid-test-w1:client_device_write:linux_abcdef05": {
+        "ttl": 600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "activity",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "linux"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef05"
+      ],
+      [
+        "X-App-Version",
+        "3.1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/stats/chat-messages",
+    "query": []
+  }
+}

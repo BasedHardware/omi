@@ -18,6 +18,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
@@ -27,12 +28,22 @@ var errDeleting = errors.New("owner is being deleted")
 
 // fence records every check and answers from its fields.
 type fence struct {
+	docs        *docstore.Store
 	mu          sync.Mutex
 	writeErr    error
 	tombstoned  bool
 	commitErr   error
 	writes      int
 	commitCheck int
+}
+
+type testOwner string
+
+func (o testOwner) Tenant() string { return string(o) }
+func (testOwner) Err() error       { return nil }
+
+func (f *fence) WithWriteFence(ctx context.Context, uid, _ string, write func(*docstore.Tx) error) error {
+	return f.docs.Fenced(ctx, testOwner(uid), uid, write)
 }
 
 func (f *fence) CheckWrite(context.Context, string, string) error {

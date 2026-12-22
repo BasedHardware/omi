@@ -247,3 +247,12 @@ async def test_admission_redis_timeout_admits_and_restores_client(monkeypatch, c
     with redis_db.bounded_redis():
         assert redis_db.request_deadline_redis_client() is redis_db._REQUEST_DEADLINE_REDIS_CLIENT
     assert redis_db.request_deadline_redis_client() is redis_db.r
+
+
+@pytest.mark.parametrize("reason", ["response_size", "response_budget"])
+def test_truncated_by_counts_once_even_with_boolean_flag(reason):
+    metric = tool_metrics.MCP_TOOL_TRUNCATED_TOTAL.labels("get_memories")._value
+    before = metric.get()
+    for flag in (True, False):
+        tool_metrics.record_tool_result("get_memories", {"truncated": flag, "truncated_by": reason}, {})
+    assert metric.get() == before + 2

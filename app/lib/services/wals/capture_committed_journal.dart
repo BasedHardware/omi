@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:pool/pool.dart';
 
 import 'package:omi/backend/schema/capture_committed_event.dart';
@@ -44,6 +45,10 @@ class CaptureCommittedJournal {
   static final _lock = Pool(1);
   static final _failedWrites = <String>{};
   static int _revision = 0;
+
+  /// Rows handed to [evaluateBatch] so far, for tests.
+  @visibleForTesting
+  static int evaluatedWalsForTesting = 0;
   ({String path, FileStat stat, int revision, _ProofLog proof})? _cache;
 
   /// Return the source intervals whose evidence changed, to limit receipt-time
@@ -136,6 +141,27 @@ class CaptureCommittedJournal {
     }
   }
 
+  /// The `(captureRoot, sourceClockEpoch)` streams [owner]'s journal holds proof
+  /// for. A WAL outside them can only evaluate to unknown, so a pass skips it
+  /// before any claim validation. Served from the cached proof index while the
+  /// file is unchanged. Empty when the journal is absent or empty, or a write
+  /// failed (every evaluation is unknown for the rest of the process); null
+  /// when it could not be read, so the caller judges these rows again later.
+  Future<Set<(String, int)>?> activeStreams(String owner) async {
+    if (owner.isEmpty || owner == 'legacy') return const {};
+    try {
+      return await _lock.withResource(() async {
+        final ownerHash = _ownerHash(owner);
+        final file = await _file(ownerHash);
+        if (_failedWrites.contains(file.path)) return const <(String, int)>{};
+        final proof = await _read(file, ownerHash);
+        return proof.streams.isEmpty ? const <(String, int)>{} : proof.streams.keys.toSet();
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Batch-scoped variant of [evaluate]. Resolves the owner's journal and
   /// checks on-disk integrity once under [_lock] for the entire pass, then
   /// evaluates each candidate against that proof without per-WAL stat/read
@@ -143,17 +169,25 @@ class CaptureCommittedJournal {
   ///
   /// If [shouldContinue] returns false before or during the pass, evaluation
   /// stops early and returns only the decisions computed so far.
+  ///
+  /// [releaseIdentities], when given, are the caller's [releaseIdentity] values
+  /// for [wals] (same order), so a row is not validated twice before the lock.
+  /// Each row is still revalidated against its current identity after every await.
   Future<List<({bool covered, bool? audited})>> evaluateBatch(
     String owner,
     Iterable<Wal> wals, {
     bool shadow = false,
     bool Function()? shouldContinue,
+    List<Object?>? releaseIdentities,
+    void Function()? onJournalUnavailable,
   }) async {
     final list = wals is List<Wal> ? wals : wals.toList(growable: false);
     if (list.isEmpty || (shouldContinue != null && !shouldContinue())) return const [];
+    evaluatedWalsForTesting += list.length;
+    final supplied = releaseIdentities != null && releaseIdentities.length == list.length ? releaseIdentities : null;
     final identities = List<_WalIdentity?>.generate(
       list.length,
-      (i) => _identity(owner, list[i]),
+      (i) => supplied != null ? supplied[i] as _WalIdentity? : _identity(owner, list[i]),
       growable: false,
     );
     if (identities.every((id) => id == null)) {
@@ -191,6 +225,7 @@ class CaptureCommittedJournal {
         return results;
       });
     } catch (_) {
+      onJournalUnavailable?.call();
       return List.filled(list.length, _unknownDecision, growable: false);
     }
   }

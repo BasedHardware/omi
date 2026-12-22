@@ -2,11 +2,11 @@
 
 Each class has its own switch in config/policy/kill_switches.py, parsed
 with trimming and case folding: only ``true`` is on; other set values fail
-closed, and unset is the registered default. Defaults follow the lead2 rule (64b2fa): ON only where a class just
-cuts wasted work or retries, OFF where it changes custody, settle or expiry
-semantics. Class 1/3 rollback stops new enforcement/resets; telemetry rollback preserves custody.
+closed, and unset uses the batch defaults below. The 2026-12-16 class 1 approval
+supersedes 64b2fa for retained lease-expiry quarantine only.
+Class 1/3 rollback stops new enforcement/resets; telemetry rollback preserves custody.
 
-- ``CAPTURE_RETRY_CAP_ENFORCED`` (class 1, default OFF): the batch lease-expiry
+- ``CAPTURE_RETRY_CAP_ENFORCED`` (class 1, default ON): the batch lease-expiry
   retry cap ends work (retained quarantine) for every uid, not only the
   CAPTURE_COVERAGE_MODE serve cohort. The sync path is main's, unchanged.
 - ``BATCH_HELD_REDRIVE_COUNTER_ENABLED`` (class 6 counter, default ON): report the first committed re-drive after a unit spends its budget. Durable
@@ -26,6 +26,9 @@ None of these transitions deletes audio, results, custody tokens or privacy
 fences. See backend/docs/runbooks/backlog-state-machine.md.
 """
 
+from collections import ChainMap
+import os
+
 from config.policy.kill_switches import kill_switch
 
 RETRY_CAP_SWITCH = 'CAPTURE_RETRY_CAP_ENFORCED'
@@ -37,7 +40,8 @@ MAX_HELD_REDRIVES = 3
 
 
 def retry_cap_enforced() -> bool:
-    return kill_switch(RETRY_CAP_SWITCH)
+    # Batch owns this default. Preserve the shared parser and its explicit-off telemetry.
+    return kill_switch(RETRY_CAP_SWITCH, flags=ChainMap(os.environ, {RETRY_CAP_SWITCH: 'true'}))
 
 
 def held_redrive_counter_enabled() -> bool:

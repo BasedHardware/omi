@@ -25,6 +25,7 @@ type connection struct {
 	// custody is the socket's producer-token custody, nil unless the owner has private cloud
 	// sync and every custody port is present.
 	custody *custodySession
+	mirror  *custodyMirror
 
 	mu        sync.Mutex
 	closeCode int
@@ -75,6 +76,25 @@ func (c *connection) run(ctx context.Context) {
 		s.log.Error("pushd settings read failed", "error_type", errorType(err))
 		s.m.sessions.WithLabelValues(pushd.SessionOutcome(pushd.CloseInternal, true), reasonApplication).Inc()
 		s.closeSocket(c.ws, pushd.CloseInternal, "")
+		return
+	}
+	if c.mirror != nil {
+		if !settings.PrivateCloudSync {
+			s.closeSocket(c.ws, pushd.ClosePolicy, "")
+			return
+		}
+		// No sink workers, producer tokens, replies or storage adapters on this route.
+		c.session = pushd.NewSession(c.params, "", c.timelineV2, pushd.Settings{PrivateCloudSync: true}, s.m)
+		defer c.session.Close()
+		c.receive(ctx)
+		code, reason := c.terminal()
+		if reason == reasonPeer && code == int(websocket.StatusNormalClosure) && c.mirror.cut() == nil {
+			m := c.mirror
+			s.log.Info("custody mirror", "event", "custody_mirror", "mirror_id", m.id,
+				"windows", m.windows, "samples", m.samples, "digest", m.digest())
+		} else {
+			s.log.Warn("custody mirror incomplete", "event", "custody_mirror_drop", "mirror_id", c.mirror.id)
+		}
 		return
 	}
 	if settings.PrivateCloudSync {
@@ -143,6 +163,9 @@ func (c *connection) receive(ctx context.Context) {
 			continue
 		}
 		s.m.frame(f.Op, true)
+		if c.mirror != nil && (f.Op == pushd.OpTranscript || f.Op == pushd.OpSpeakerSample) {
+			continue
+		}
 		c.act(ctx, c.session.Handle(f, time.Now()))
 	}
 }
@@ -166,6 +189,12 @@ func (c *connection) peerClosed(err error) {
 
 func (c *connection) act(ctx context.Context, a pushd.Action) {
 	s := c.srv
+	if c.mirror != nil {
+		if err := c.mirror.accept(a); err != nil {
+			c.closeFor(pushd.CloseInternal, reasonCustody)
+		}
+		return
+	}
 	switch a.Kind {
 	case pushd.ActNone:
 	case pushd.ActCustody:

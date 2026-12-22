@@ -6,6 +6,7 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/new_owner_offer.dart';
+import 'package:omi/pages/paywall/offer_sheet_code_entry.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -63,11 +64,14 @@ abstract final class NewOwnerCloseOffer {
     required String source,
     Future<PaywallCheckoutOutcome> Function(BuildContext context, NewOwnerOffer offer)? checkout,
   }) async {
+    var redeemed = false;
     final claimed = await showOmiSheet<bool>(
       context: context,
       showCloseButton: false,
-      builder: (_) => NewOwnerOfferSheet(offer: offer),
+      builder: (_) => NewOwnerOfferSheet(offer: offer, onCodeRedeemed: () => redeemed = true),
     );
+    // A Pro code redeemed from the sheet: the reader is Pro now, as after a purchase, with no checkout.
+    if (redeemed) return true;
     if (claimed != true || !context.mounted) return false;
     final outcome = await (checkout?.call(context, offer) ?? startCheckout(context, offer, source: source));
     return outcome == PaywallCheckoutOutcome.purchased;
@@ -91,11 +95,17 @@ abstract final class NewOwnerCloseOffer {
 /// charge and renewal terms beside it (App Store 3.1.2). Built from the app theme (surfaces, type
 /// scale, pill button), so it follows light and dark like every other sheet.
 class NewOwnerOfferSheet extends StatelessWidget {
-  const NewOwnerOfferSheet({super.key, required this.offer, this.claimEnabled = true, this.claimPending = false});
+  const NewOwnerOfferSheet(
+      {super.key, required this.offer, this.claimEnabled = true, this.claimPending = false, this.onCodeRedeemed});
 
   final NewOwnerOffer offer;
   final bool claimEnabled;
   final bool claimPending;
+
+  /// Set: a reader who can redeem a Pro code from an Omi order (SCA-9589) gets the code entry in the
+  /// sheet's top corner, and a redeemed code calls this, then closes the sheet with true. Unset (a
+  /// decline-moment arm, whose page has its own code entry): no code entry.
+  final VoidCallback? onCodeRedeemed;
 
   /// "US$199.00" reads as "US$199" on the card when it has no cents; the terms keep the exact amount.
   static String _whole(int amountMinor, String currency) {
@@ -111,7 +121,7 @@ class NewOwnerOfferSheet extends StatelessWidget {
     final regular = formatBillingPrice(offer.regularAmountMinor!, currency);
     // The date never breaks across lines ("Nov" / "23").
     final until = OmiDateFormat.of(context).monthDay(offer.expiresAt!.toLocal()).replaceAll(' ', '\u00A0');
-    return SingleChildScrollView(
+    final sheet = SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.lg, OmiSpacing.md),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -196,6 +206,16 @@ class NewOwnerOfferSheet extends StatelessWidget {
           ),
         ],
       ),
+    );
+    final redeemed = onCodeRedeemed;
+    return OfferSheetCodeEntry(
+      enabled:
+          redeemed != null && context.select<UsageProvider?, bool>((usage) => usage?.canRedeemPrepaidCode ?? false),
+      onRedeemed: () {
+        redeemed!();
+        Navigator.of(context).pop(true);
+      },
+      child: sheet,
     );
   }
 }

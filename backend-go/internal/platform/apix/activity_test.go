@@ -172,3 +172,72 @@ func TestConcurrentActivityIsRequestScoped(t *testing.T) {
 		})
 	}
 }
+
+// A read-only route Python records on (Config.RecordsActivity) runs the hook after the
+// deletion gate and fences and before the rate limit, as get_current_user_uid records before
+// with_rate_limit counts: a 429 has recorded. Other read-only routes, refused requests and
+// public routes record nothing.
+func TestReadOnlyRecordsActivityBeforeTheLimit(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	records := func(_, pattern string) bool { return pattern == "/recorded" || pattern == "/public" }
+	b := newServer(t, withActivity(func(_ context.Context, a apix.Activity) {
+		if a.Tenant != testUID || a.Pattern != "/recorded" || a.AppPlatform != "macos" {
+			t.Errorf("unexpected hook input %+v", a)
+		}
+		calls.Add(1)
+	}), withConfig(func(c *apix.Config) { c.RecordsActivity = records }))
+	limited := limitedPolicy(apix.OutageRefuse)
+	limited.Effect = apix.EffectPureRead
+	plain := userPolicy()
+	plain.Effect = apix.EffectPureRead
+	public := publicPolicy()
+	public.Effect = apix.EffectPureRead
+	u := unitOf(route("GET", "/recorded", limited, func(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
+		if calls.Load() == 0 {
+			t.Error("handler ran before the hook")
+		}
+		return echo(ctx, c, in)
+	}), route("GET", "/plain", plain, echo), route("GET", "/public", public, echo))
+	if err := b.server.MountReadOnly(u, nil); err != nil {
+		t.Fatal(err)
+	}
+	req := request{method: "GET", path: "/recorded", uid: testUID, headers: map[string]string{"X-App-Platform": "macos"}}
+	check := func(r request, status int, want int32) {
+		t.Helper()
+		if got := b.do(t, r); got.Code != status || calls.Load() != want {
+			t.Fatalf("%s: got %d with %d hook calls, want %d with %d", r.path, got.Code, calls.Load(), status, want)
+		}
+	}
+	check(request{method: "GET", path: "/plain", uid: testUID}, http.StatusOK, 0)
+	check(request{method: "GET", path: "/public"}, http.StatusOK, 0)
+	check(request{method: "GET", path: "/recorded"}, http.StatusUnauthorized, 0)
+	b.gate.set(testUID, apix.Marker{Exists: true, Status: "pending_deletion"})
+	check(req, http.StatusForbidden, 0)
+	b.gate.set(testUID, apix.Marker{})
+	for i := range int32(5) {
+		check(req, http.StatusOK, i+1)
+	}
+	check(req, http.StatusTooManyRequests, 6)
+	b.limiter.err = errors.New("offline")
+	check(req, http.StatusServiceUnavailable, 7)
+}
+
+// Without the hook, or with no predicate, a read-only route records nothing.
+func TestReadOnlyRecordsActivityNeedsHookAndPredicate(t *testing.T) {
+	t.Parallel()
+	p := userPolicy()
+	p.Effect = apix.EffectPureRead
+	for _, option := range []benchOption{
+		withConfig(func(c *apix.Config) { c.RecordsActivity = func(string, string) bool { return true } }),
+		withActivity(func(context.Context, apix.Activity) { t.Error("hook ran") }),
+	} {
+		b := newServer(t, option)
+		if err := b.server.MountReadOnly(unitOf(route("GET", "/read", p, echo)), nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := b.do(t, request{method: "GET", path: "/read", uid: testUID}); got.Code != http.StatusOK {
+			t.Fatalf("got %d", got.Code)
+		}
+	}
+}

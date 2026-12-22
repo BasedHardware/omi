@@ -304,3 +304,18 @@ func closedAddr(t *testing.T) string {
 	}
 	return addr
 }
+
+func TestWorkerNoteAnswersALateProductionWait(t *testing.T) {
+	f := open(t, "prod")
+	id := "bp_go_" + fmt.Sprintf("%064x", 1)
+	if err := syncreceipts.Publish(t.Context(), f.redis, "prod", f.owner, id); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.waiter.Wait(t.Context(), f.call, []string{id})
+	if err != nil || !slices.Equal(got, []string{id}) {
+		t.Fatal(got, err)
+	}
+	if _, ok, err := f.redis.Get(t.Context(), "prod:sync_receipt_done:"+f.owner+":"+id); err != nil || ok {
+		t.Fatal("production must not have a stage prefix")
+	}
+}

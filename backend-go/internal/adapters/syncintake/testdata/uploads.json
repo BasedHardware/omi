@@ -1,0 +1,111 @@
+{
+  "uploads": [
+    {
+      "case": "pcm",
+      "files": {
+        "audio_omimobilebatch_pcm16_16000_1800000000.bin": "CAAAAP//IgDIALv9"
+      },
+      "content_id": "f870126336d0e7e7f867e6d6141b3ea2f04e297070e0e52c16d4272547d2633b",
+      "manifest": "eyJjb252ZXJzYXRpb24iOiJsaXZlIiwiZGV2aWNlIjoiaW9zXzAxMjNhYmNkIiwiZXhwIjoxODAwMDAxMDAwLCJmaWxlcyI6W3sibmFtZSI6ImF1ZGlvX29taW1vYmlsZWJhdGNoX3BjbTE2XzE2MDAwXzE4MDAwMDAwMDAuYmluIiwic2hhMjU2IjoiMzZiMzRlNGQ4MGE5YmY3YWQ1MjQ4ZDliNDkwN2ZhODUzZjE4ODdiNmQyNzhiNDkwMzFlNmIwYTAwMTQyNDc3YSJ9XSwiaWF0IjoxODAwMDAwMTAwLCJ1aWQiOiJmaXh0dXJlLW93bmVyIiwidiI6MX0.2fdd06da1523685de562ffdc722a733f64ab75241e6b47e0690731d08e69e2a3",
+      "digests": [
+        "43975605bf1bc2a71d2c2354e0910d9d1b43c539c303b375652df55a825d46d3"
+      ],
+      "start": {
+        "job_id": "bp_go_f4ec970c5b51871b22d2f5a5d0bb1bfc21acfbb18c97fe715ae3585ab79421ba",
+        "status": "queued",
+        "total_files": 1,
+        "total_segments": 1,
+        "poll_after_ms": 3000,
+        "lane": "backfill"
+      }
+    },
+    {
+      "case": "joined",
+      "files": {
+        "audio_omimobilebatch_pcm8_8000_1800000001.bin": "BAAAAACA/wE=",
+        "audio_omimobilebatch_pcm16_16000_1800000000.bin": "CAAAAP//IgDIALv9"
+      },
+      "content_id": "9c58b40a2e616183f92734e01468b54051cc376c1cb20c3da7716379128bbb9b",
+      "digests": [
+        "b3686ca19d3d37df136b666f406175b37b08bf59bb527c2bb5e1e73f9455a3fa"
+      ],
+      "start": {
+        "job_id": "bp_go_db777077cc15a7a90c794e46e4e638486315f4c2d030e97fddacda3eb4896ba7",
+        "status": "queued",
+        "total_files": 2,
+        "total_segments": 1,
+        "poll_after_ms": 3000,
+        "lane": "backfill"
+      }
+    },
+    {
+      "case": "split",
+      "files": {
+        "audio_omimobilebatch_pcm16_16000_1800000060.bin": "CAAAAP//IgDIALv9",
+        "audio_omimobilebatch_pcm16_16000_1800000000.bin": "CAAAAP//IgDIALv9"
+      },
+      "content_id": "bf6d2c54ddefffc88b9cf5b6c5df4a14e069c8e136c3e423c6598cb159c98153",
+      "digests": [
+        "43975605bf1bc2a71d2c2354e0910d9d1b43c539c303b375652df55a825d46d3",
+        "43975605bf1bc2a71d2c2354e0910d9d1b43c539c303b375652df55a825d46d3"
+      ],
+      "start": {
+        "job_id": "bp_go_b45ee429dd1549ea45f1c0933611f3c5ba90efea1b2585afe65084225e135bde",
+        "status": "queued",
+        "total_files": 2,
+        "total_segments": 2,
+        "poll_after_ms": 3000,
+        "lane": "backfill"
+      }
+    },
+    {
+      "case": "torn",
+      "files": {
+        "audio_omimobilebatch_pcm16_16000_1800000000.bin": "CAAAAP//IgDIALv9",
+        "audio_omimobilebatch_pcm16_16000_1800000060.bin": "CAAAAP//IgDIALv9eHg="
+      },
+      "content_id": "51c0d1e03d0f2b6263db1fc12c4f793d8a0bb7e17616de2318d7a892d4e0170d",
+      "error": "audio_decode_failed"
+    },
+    {
+      "case": "silence",
+      "files": {
+        "audio_omimobilebatch_pcm16_16000_1800000000.bin": "UAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "content_id": "ecdca363ed7decbcdbd1a1cd4f873ed9afcae8671991c16a1df8c985504804c3",
+      "digests": [
+        "ce3a656afa9da1c18964a99f034af43488b8f126901eddb26fb173083b845698"
+      ],
+      "start": {
+        "job_id": "bp_go_c1d4e4ef57e9bd65d27a6faee32710c7161e4654021c36358d220de60a04d6df",
+        "status": "queued",
+        "total_files": 1,
+        "total_segments": 1,
+        "poll_after_ms": 3000,
+        "lane": "backfill"
+      }
+    },
+    {
+      "case": "opus",
+      "files": {
+        "audio_omimobilebatch_opus_fs320_1800000000.bin": "AwAAAPj//g=="
+      },
+      "content_id": "76be9af40de506e14d428c688ade80902edb91476382c42568bb8de8064c501b",
+      "digests": [
+        "6d5a57285af5ab10fd11ee5fb4f564281eac95b3131bcadad5812952a39558e1"
+      ],
+      "start": {
+        "job_id": "bp_go_1628b4187b7a125d2154828ca204c111925d29fba9d995e0475d3bc871cdcf2f",
+        "status": "queued",
+        "total_files": 1,
+        "total_segments": 1,
+        "poll_after_ms": 3000,
+        "lane": "backfill"
+      }
+    }
+  ],
+  "unavailable": {
+    "code": "sync_batch_unavailable",
+    "detail": "Sync is temporarily unavailable; retain local audio"
+  }
+}

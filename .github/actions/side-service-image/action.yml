@@ -1,0 +1,86 @@
+name: Roll a qualified side-service image
+description: Check both releases and retain the inverse before an image-only production update
+inputs:
+  enabled:
+    description: Per-service production enable switch
+    required: true
+  project_id:
+    description: Runtime project for Firestore readiness
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Admit both pins from the protected dispatch
+      id: admission
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ENABLED: ${{ inputs.enabled }}
+      run: python3 .github/scripts/side_service_image.py admit
+
+    - name: Checkout immutable Firestore gate controls
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: .github/firestore-workflow
+        persist-credentials: false
+        fetch-depth: 1
+        sparse-checkout: |
+          .github/actions/firestore-readiness
+          backend/scripts
+          backend/database
+          backend/deploy
+
+    - name: Verify serving Firestore indexes
+      uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
+      with:
+        source_sha: ${{ steps.admission.outputs.destination_sha }}
+        project_id: ${{ inputs.project_id }}
+        database: omi-uc1
+        workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+        service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
+
+    - uses: google-github-actions/auth@v3
+      with:
+        workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+        service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+        project_id: based-hardware
+    - uses: google-github-actions/setup-gcloud@v3
+    - name: Verify both shared images
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        gcloud auth configure-docker gcr.io --quiet
+        python3 .github/scripts/side_service_image.py qualify
+
+    - uses: google-github-actions/get-gke-credentials@v3
+      if: steps.admission.outputs.seal == 'true'
+      with:
+        project_id: based-hardware
+        location: us-central1
+        cluster_name: prod-omi-gke
+
+    - name: Validate both projections and prepare a configuration fingerprint
+      shell: bash
+      run: |
+        set -euo pipefail
+        sdk="$(gcloud info --format='value(installation.sdk_root)')"
+        PYTHONPATH="backend/scripts:$sdk/lib/third_party" python3 .github/scripts/side_service_roll.py prepare
+    - uses: actions/upload-artifact@v7
+      if: steps.admission.outputs.inverse == 'false'
+      with:
+        name: side-service-inverse
+        path: ${{ runner.temp }}/side-service.json
+        if-no-files-found: error
+    - name: Compare live state again, update one image and verify
+      shell: bash
+      run: |
+        set -euo pipefail
+        sdk="$(gcloud info --format='value(installation.sdk_root)')"
+        PYTHONPATH="backend/scripts:$sdk/lib/third_party" python3 .github/scripts/side_service_roll.py apply
+    - name: Check batch health after record seal
+      if: steps.admission.outputs.seal == 'true'
+      shell: bash
+      run: timeout 120 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service batch-pipeline-worker

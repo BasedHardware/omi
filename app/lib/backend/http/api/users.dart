@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/http/api_result.dart' show ApiExecutionSeams;
 import 'package:omi/backend/preferences.dart';
@@ -21,6 +22,8 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show PendantStopQuestionAnsweredReason;
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -350,17 +353,24 @@ Future<bool?> getStoreRecordingPermission() async {
 }
 
 Future<bool> deletePermissionAndRecordings() async {
+  final auth = AuthService.instance;
+  final session = auth.captureSessionSnapshot();
+  if (session == null) return false;
+  bool current() => auth.isSessionSnapshotCurrent(session);
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/store-recording-permission',
     headers: {},
     method: 'DELETE',
+    canSend: current,
     body: '',
   );
   if (response == null) return false;
   Logger.debug('deletePermissionAndRecordings response: ${response.body}');
   if (response.statusCode != 200) return false;
   final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-  return data.status == 'ok';
+  if (data.status != 'ok' || !current()) return false;
+  await PendantJournal.instance.erase(session.ownerUid, pendingOnly: false, authorized: current);
+  return true;
 }
 
 Future<bool> setPrivateCloudSyncEnabled(
@@ -770,11 +780,13 @@ Future<bool> setTranscriptionPreferences({bool? singleLanguageMode, List<String>
 }
 
 Future<UserSubscriptionResponse?> getUserSubscription() async {
+  final owner = PhoneFirst.captureAllowanceOwner();
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/me/subscription',
-    headers: {},
+    headers: PhoneFirst.subscriptionHeaders(),
     method: 'GET',
     body: '',
+    canSend: owner == null ? null : () => owner == PhoneFirst.captureAllowanceOwner(),
   );
   if (response == null) return null;
   Logger.debug('getUserSubscription response: ${response.body}');
@@ -783,6 +795,103 @@ Future<UserSubscriptionResponse?> getUserSubscription() async {
     return UserSubscriptionResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
   return null;
+}
+
+/// What `POST /v1/users/cloud-held-audio/process` answered (SCA-6157 C, contract §4).
+sealed class CloudHeldProcessOutcome {
+  const CloudHeldProcessOutcome();
+}
+
+/// Held units released newest first within this month's remaining minutes; [leftCount] stay held.
+class CloudHeldProcessReleased extends CloudHeldProcessOutcome {
+  const CloudHeldProcessReleased({
+    required this.releasedCount,
+    required this.releasedSeconds,
+    required this.leftCount,
+    required this.leftSeconds,
+    this.remainingSeconds,
+    this.truncated = false,
+  });
+
+  final int releasedCount;
+  final int releasedSeconds;
+  final int leftCount;
+  final int leftSeconds;
+
+  /// Minutes left after the run; null means unlimited.
+  final int? remainingSeconds;
+
+  /// The server stopped at its per-request bound; another request (new key) may release more.
+  final bool truncated;
+
+  static CloudHeldProcessReleased fromJson(Map<String, dynamic> json) {
+    int readInt(Object? value) => value is num ? value.toInt() : 0;
+    final remaining = json['remaining_seconds'];
+    return CloudHeldProcessReleased(
+      releasedCount: readInt(json['released_count']),
+      releasedSeconds: readInt(json['released_seconds']),
+      leftCount: readInt(json['left_count']),
+      leftSeconds: readInt(json['left_seconds']),
+      remainingSeconds: remaining is num ? remaining.toInt() : null,
+      truncated: json['truncated'] == true,
+    );
+  }
+}
+
+/// 402: no minutes left this month and nothing was released.
+class CloudHeldProcessNoMinutes extends CloudHeldProcessOutcome {
+  const CloudHeldProcessNoMinutes();
+}
+
+/// 404: nothing is held (for that conversation).
+class CloudHeldProcessNothingHeld extends CloudHeldProcessOutcome {
+  const CloudHeldProcessNothingHeld();
+}
+
+/// 409: another process run for this owner is already going.
+class CloudHeldProcessInProgress extends CloudHeldProcessOutcome {
+  const CloudHeldProcessInProgress();
+}
+
+/// Transport failure, 503 or an unexpected answer; the same idempotency key may be retried.
+class CloudHeldProcessFailed extends CloudHeldProcessOutcome {
+  const CloudHeldProcessFailed();
+}
+
+/// Explicit, idempotent: process held cloud audio newest first within this month's minutes, or
+/// only [conversationId]'s held audio.
+Future<CloudHeldProcessOutcome> postCloudHeldAudioProcess(
+    {required String idempotencyKey, String? conversationId}) async {
+  if (idempotencyKey.length < 8 || idempotencyKey.length > 128) {
+    throw ArgumentError.value(idempotencyKey, 'idempotencyKey', 'Must contain 8..128 characters');
+  }
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v1/users/cloud-held-audio/process',
+    headers: {'Idempotency-Key': idempotencyKey},
+    method: 'POST',
+    body: jsonEncode({if (conversationId != null) 'conversation_id': conversationId}),
+  );
+  return cloudHeldProcessOutcome(response?.statusCode, response?.body);
+}
+
+@visibleForTesting
+CloudHeldProcessOutcome cloudHeldProcessOutcome(int? statusCode, String? body) {
+  switch (statusCode) {
+    case 200:
+      try {
+        final decoded = jsonDecode(body ?? '');
+        if (decoded is Map<String, dynamic>) return CloudHeldProcessReleased.fromJson(decoded);
+      } catch (_) {}
+      return const CloudHeldProcessFailed();
+    case 402:
+      return const CloudHeldProcessNoMinutes();
+    case 404:
+      return const CloudHeldProcessNothingHeld();
+    case 409:
+      return const CloudHeldProcessInProgress();
+    default:
+      return const CloudHeldProcessFailed();
+  }
 }
 
 /// Explicit, authenticated and idempotent backlog choice. Reset alone never calls this.
@@ -1089,4 +1198,131 @@ Future<Map<String, dynamic>?> getFairUseStatus() async {
     return wire.GeneratedFairUseStatusResponse.fromJson(decoded).toJson();
   }
   return null;
+}
+
+class DevicePairingState {
+  const DevicePairingState({
+    required this.previouslyPaired,
+    this.firstPairedAt,
+    this.firstDevicePairedAt,
+    this.accountCreatedAt,
+    this.isFirstTimeBuyer,
+    this.firstPairingSeenAt,
+  });
+
+  final bool previouslyPaired;
+  final String? firstPairedAt;
+  final String? firstDevicePairedAt;
+  final String? accountCreatedAt;
+  final bool? isFirstTimeBuyer;
+  final String? firstPairingSeenAt;
+
+  factory DevicePairingState.fromJson(Map<String, dynamic> json) {
+    final previouslyPaired = json['previously_paired'];
+    if (previouslyPaired is! bool) {
+      throw const FormatException('Missing boolean previously_paired field');
+    }
+    return DevicePairingState(
+      previouslyPaired: previouslyPaired,
+      firstPairedAt: json['first_paired_at'] as String?,
+      firstDevicePairedAt: json['first_device_paired_at'] as String?,
+      accountCreatedAt: json['account_created_at'] as String?,
+      isFirstTimeBuyer: json['is_first_time_buyer'] as bool?,
+      firstPairingSeenAt: json['first_pairing_seen_at'] as String?,
+    );
+  }
+}
+
+/// Normalizes a hardware serial or device identifier into a stable pairing key.
+String? normalizeDevicePairingKey(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || trimmed.toLowerCase() == 'unknown') return null;
+  final normalized = trimmed.replaceAll(':', '').replaceAll('-', '').toUpperCase();
+  return normalized.isEmpty ? null : normalized;
+}
+
+String _safeCurrentUserId() {
+  try {
+    return SharedPreferencesUtil().uid;
+  } catch (_) {
+    return '';
+  }
+}
+
+/// Queries or records server-side device pairing state for [deviceKey].
+///
+/// Fails safe by returning `null` when unconfigured, offline, timed out, or
+/// when the server returns non-200 / invalid JSON.
+Future<DevicePairingState?> checkOrMarkDevicePairingState({
+  required String deviceKey,
+  String? firmwareVersion,
+  required bool markPaired,
+  ApiExecutionSeams? execution,
+  String? uid,
+  void Function(ApiFallbackEvent)? fallback,
+}) async {
+  final normalizedKey = normalizeDevicePairingKey(deviceKey);
+  if (normalizedKey == null) return null;
+
+  String? baseUrl;
+  try {
+    baseUrl = Env.apiBaseUrl;
+  } catch (_) {
+    baseUrl = null;
+  }
+  if ((baseUrl == null || baseUrl.isEmpty) && execution == null) {
+    return null;
+  }
+
+  final currentUid = uid ?? _safeCurrentUserId();
+  if (currentUid.isEmpty && execution == null) {
+    return null;
+  }
+
+  final effectiveBase = (baseUrl != null && baseUrl.isNotEmpty) ? baseUrl : 'https://api.omi.me/';
+  final normalizedBase = effectiveBase.endsWith('/') ? effectiveBase : '$effectiveBase/';
+  final body = <String, dynamic>{
+    'device_key': normalizedKey,
+    if (firmwareVersion != null && firmwareVersion.isNotEmpty && firmwareVersion != 'Unknown')
+      'firmware_version': firmwareVersion,
+    'mark_paired': markPaired,
+  };
+
+  void emitFallback(ApiFallbackReason reason) {
+    (fallback ?? recordFallback)(ApiFallbackEvent(reason: reason, outcome: ApiFallbackOutcome.degraded));
+  }
+
+  try {
+    final response = await makeApiCall(
+      url: '${normalizedBase}v1/users/devices/pairing-state',
+      headers: const {},
+      method: 'POST',
+      body: jsonEncode(body),
+      timeout: const Duration(seconds: 10),
+      retries: 0,
+      retryServerErrors: false,
+      signOutOn401: false,
+      execution: execution,
+      canSend: currentUid.isEmpty ? null : () => _safeCurrentUserId() == currentUid,
+    );
+    if (response == null) {
+      emitFallback(ApiFallbackReason.offline);
+      return null;
+    }
+    if (response.statusCode != 200) {
+      emitFallback(ApiFallbackReason.error);
+      return null;
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      emitFallback(ApiFallbackReason.partialDecode);
+      return null;
+    }
+    return DevicePairingState.fromJson(decoded);
+  } catch (e) {
+    Logger.debug('checkOrMarkDevicePairingState failed: $e');
+    emitFallback(ApiFallbackReason.error);
+    return null;
+  }
 }

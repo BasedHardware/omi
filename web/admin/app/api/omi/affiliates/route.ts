@@ -4,6 +4,9 @@ import {
   goaffproGet,
   pendingRows,
   GoAffProRateLimit,
+  GoAffProError,
+  GOAFFPRO_ROSTER_PERMISSION_MESSAGE,
+  errorSummary,
   rateLimitResponse,
 } from "@/lib/goaffpro";
 export const dynamic = "force-dynamic";
@@ -48,9 +51,10 @@ export async function GET(request: NextRequest) {
   const authResult = await requireScope(request, "finance:read");
   if (authResult instanceof NextResponse) return authResult;
 
+  let action = "list";
   try {
     const { searchParams } = new URL(request.url);
-    const action = searchParams.get("action") || "list";
+    action = searchParams.get("action") || "list";
 
     if (action === "list") {
       const limit = Math.min(
@@ -176,8 +180,16 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     if (error instanceof GoAffProRateLimit)
       return rateLimitResponse(authResult, error);
+    console.error(`[affiliates] GET ${action} failed: ${errorSummary(error)}`);
+    const permissionDenied =
+      error instanceof GoAffProError && error.permissionDenied;
     return authResult.json(
-      { error: "Unable to load affiliates. Try refreshing." },
+      {
+        error: permissionDenied
+          ? GOAFFPRO_ROSTER_PERMISSION_MESSAGE
+          : "Unable to load affiliates. Try refreshing.",
+        ...(permissionDenied ? { permission_denied: true } : {}),
+      },
       { status: 502 }
     );
   }

@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 from google.api_core import exceptions as google_api_exceptions
 
 from config.mcp_agents import agent_for_oauth_client, bounded_agent
+import database.agent_reader as agent_reader_db
 import database.mcp_api_key as mcp_api_key_db
 import database.mcp_oauth as mcp_oauth_db
 import database.mcp_token_cache as mcp_token_cache_db
@@ -147,6 +148,9 @@ def authenticate_mcp_request(
         context = _authenticate_mcp_token(token, request)
         if context is None and token.startswith("omi_mcp_"):
             raise invalid_mcp_auth_exception(unknown_api_key_detail(MCP_FAMILY), path_kind=path_kind)
+        if context is not None:
+            # Keeps an active MCP account's V3 summaries eager (SCA-3655) without a Firestore read.
+            agent_reader_db.note(context.uid)
         return context
     except google_api_exceptions.GoogleAPIError as exc:
         logger.warning("MCP auth lookup failed against the token store: %s", exc)

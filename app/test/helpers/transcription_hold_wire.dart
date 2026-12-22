@@ -119,6 +119,7 @@ UserSubscriptionResponse allowanceSubscription({
   bool showSubscriptionUi = true,
   String? reason = 'plan_allowance_exhausted',
   Map<String, Object>? heldAudio,
+  CloudHeldAudio? cloudHeldAudio,
 }) =>
     UserSubscriptionResponse.fromJson({
       'subscription': {
@@ -140,4 +141,5 @@ UserSubscriptionResponse allowanceSubscription({
           'remaining_seconds': remaining,
         },
       if (heldAudio != null) 'held_audio': heldAudio,
+      if (cloudHeldAudio != null) 'cloud_held_audio': cloudHeldAudio.toJson(),
     });

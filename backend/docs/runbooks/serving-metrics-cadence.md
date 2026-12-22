@@ -33,12 +33,15 @@ upgrade, including 1xx–3xx responses.
 Release's `infra/rollout/bin/train.sh` invokes the full-chart Pusher workflow.
 Its postrollout guard (`backend/scripts/verify_pusher_http_guard.py`) starts
 a 15-minute evidence window after rollout completion and after recording the
-candidate's Ready pod identities. It then allows two minutes for ingestion.
-The guard queries only those pods and requires healthy scrapes and request
-counters for each pod before accepting a nonzero denominator with at most 1%
-5xx. If evidence is missing, stale, or has zero requests, the guard exits
-nonzero. It reports readiness, GKE restarts, and Pusher container ERROR logs
-for the same candidate pods and window as diagnostics.
+candidate template. It then allows two minutes for ingestion. Every Ready
+replica must match the candidate pod-template hash and exact image digest.
+The guard requires healthy scrapes and request counters for the live serving
+pods created by the start of the window. Pods added during the window are
+checked for template identity and join coverage once they span a full window.
+Passing requires a nonzero denominator with at most 1% 5xx. If evidence is
+missing, stale, or has zero requests, the guard exits nonzero. It reports
+readiness, GKE restarts, and Pusher container ERROR logs for the measured
+candidate pods and window as diagnostics.
 
 After merging, use the authorized full-chart rollout to introduce both the
 PodMonitoring allowlist and a qualified image with the exporter. The image-only
@@ -57,13 +60,15 @@ Record the request denominator and 5xx rate. A measured 5xx rate of zero is a
 valid result. Verify separately that the next eligible automatic Pusher run
 passes `verify_incumbent_request_metrics` (SCA-8005). Automatic promotion
 compares settled 15-minute incumbent and candidate windows after enforcing
-digest custody and draining old pods. It requires HTTP counters, healthy
-scrapes, and latency samples for each serving pod. It keeps the existing 5xx sample and
-regression rules, the absolute 5xx-per-second cap, and the p95 regression
-thresholds of 25% and 50 ms. Empty GMP vectors produce
-`production_request_guard_no_rows`; failed queries and other unproven windows
-produce `production_request_guard_telemetry_unavailable`. Both refuse a
-promotion before a write or trigger recovery if the candidate is serving.
+digest custody and draining old pods. It also requires HTTP counters, healthy
+scrapes, and latency samples for the live serving pods created by the start
+of each window. It applies the 5xx sample and regression rules, the absolute
+5xx-per-second cap, and the p95 regression thresholds of 25% and 50 ms. Empty
+GMP vectors produce `production_request_guard_no_rows`. Failed queries and
+other unproven windows produce `production_request_guard_telemetry_unavailable`.
+An unproven cohort or a missing or changed template produces
+`production_request_guard_cohort_or_template_mismatch`. These findings refuse
+a promotion before a write or trigger recovery if the candidate is serving.
 
 SCA-5739 tracks the follow-up for Grafana alert consumers.
 

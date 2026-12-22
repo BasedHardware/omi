@@ -353,7 +353,16 @@ predict pull order, concurrent claims, or subsequent admission decisions.
 One sampling worker renews a 480-second lease every 300 seconds. Each pass has a 90-second
 deadline and one read-only Firestore snapshot. A limited count scans at most
 16,385 matching index entries (up to 17 billed reads). Above 16,384 due rows
-the scan stops there. Otherwise the pass reads at most 16,384 projected job
+the scan stops there and the same snapshot runs a bounded census instead
+(SCA-5987). It walks the active scheduler rings head-first, skips a FIFO whose head
+fails the privacy or duration gate or whose shard priority is backed off, and stops at
+1,024 reachable units. The HPA saturates at 12 x 41 = 492, so the cap does not change
+scaling. Its reads share the 8,192 point-read cap. It gates heads only and omits
+protected splices behind a parked head. It walks FRESH rings, then RECENT, then DEEP,
+one priority per batch, so the foreground count is complete before DEEP takes what is
+left of the cap. Each class publishes only its reachable
+count, with no growth term, and `omi_batch_pipeline_claimable_bounded` reads 1.
+Otherwise the pass reads at most 16,384 projected job
 documents and 8,192 projected queue, shard and privacy documents, including
 missing keys. That is at most 24,593 reads per pass plus lease coordination.
 Between walks the holder reuses each complete capacity refresh. For each class
@@ -371,7 +380,7 @@ source with `omi_batch_pipeline_claimable_refreshed_at_seconds` younger than 180
 seconds and `omi_batch_pipeline_claimable_census_at_seconds` younger than 480
 seconds. The former dates the capacity estimate and the latter dates its gate
 evidence. Same-token renewal keeps the previous complete census until replacement.
-When an exceeded read budget (>16,384 due rows), failed walk, or lost lease causes
+When a failed walk (including an exhausted bounded census) or lost lease causes
 the claimable clocks to expire, the adapter falls back (`or`) to fresh three-priority
 `omi_batch_pipeline_admissible_ready_units` (`omi_batch_pipeline_capacity_refreshed_at_seconds < 120`;
 a 45 s refresh plus reads and scrape lands at 60–80 s),
@@ -379,6 +388,26 @@ matching the prior admissible HPA baseline during backlog surges rather than dro
 the metric. An incomplete capacity refresh never advances its clock; if capacity
 refreshes themselves become stale (`>= 120s`), both branches return empty so the HPA
 still fails closed (blocking scale-down while allowing GPU-chain scale-up).
+
+Production also sets `autoscaling.claimableExcludesDeep=true` (SCA-5987, 2026-12-18):
+the HPA reads `omi_batch_pipeline_foreground_claimable_ready_units`, the same rule over
+FRESH and RECENT only, with the same admissible fallback over those two classes. DEEP
+is idle-only work (audio admitted more than 15 minutes after capture, backfill older
+than 7 days, released holds). The scheduler leases it only when foreground work is idle,
+and the pump times deep-only flights as `worker_flight_deep`, outside the chain metric.
+Counting it in the backlog signal let a 175k-unit overnight DEEP backlog, and the
+bounded census's 1,024 cap, hold all 12 replicas while foreground work needed 6 to 8.
+DEEP now drains on the capacity foreground work leaves idle. On 12-18 the replay
+modeled the morning DEEP drain finishing about 20 to 50 minutes later.
+Release order: the adapter upgrade first. Before the batch Helm update, confirm that
+`/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_batch_pipeline_foreground_claimable_ready_units`
+returns an item. An unserved External metric leaves the HPA at FailedGetExternalMetric,
+holding its current replica count in both directions.
+Rollback: `autoscaling.claimableExcludesDeep=false`, an HPA-only Helm update with zero
+pod restarts. Watch `omi_batch_pipeline_admissible_ready_units_uncapped{priority="deep"}`
+and the deep ready age. The falsifier: the DEEP stock does not return to its daytime
+plateau (about 933 units on 12-17) by 13Z, or the RECENT ready age, excluding the
+privacy-parked floor, rises.
 
 Before applying the production values, verify the sampler, adapter ConfigMap
 (including the Rev 30 surge fallback), and continuous freshness on

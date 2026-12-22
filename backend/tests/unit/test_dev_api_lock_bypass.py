@@ -4,6 +4,7 @@ Verifies that is_locked conversations/memories/action_items are properly guarded
 in the Developer API write endpoints and knowledge graph rebuild.
 """
 
+from contextlib import nullcontext
 from unittest.mock import patch, MagicMock
 import os
 import pytest
@@ -304,7 +305,10 @@ class TestDevApiConversationLockEnforcement:
         from routers.developer import delete_conversation_endpoint
 
         # Deletion also erases the conversation's WAL handoff objects in GCS.
-        with patch('database.batch_pipeline_purge.purge_record_wal_owner') as wal_purge:
+        with (
+            patch('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext()),
+            patch('database.batch_pipeline_purge.purge_record_wal_owner') as wal_purge,
+        ):
             result = delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert result == {"success": True}
         conversations_db.delete_conversation.assert_called_once_with('test-uid', 'conv-1')

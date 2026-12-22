@@ -32,7 +32,6 @@ const int largeSyncBacklogSeconds = 30 * 60;
 /// refusal with no stored token (records refused before the token existed)
 /// still reads as refused by the server rather than a bare "Failed".
 String walAttentionLabel(WalSyncDisplayState state, AppLocalizations l, {String? rejectionReason}) => switch (state) {
-      WalSyncDisplayState.transcriptionUnavailable => l.transcriptionUnavailable,
       WalSyncDisplayState.corrupted => l.syncStatusFileUnavailable,
       WalSyncDisplayState.outsideRecoveryWindow => l.syncStatusTooOld,
       WalSyncDisplayState.unsupportedAudio => l.syncStatusUnsupportedAudio,

@@ -159,7 +159,7 @@ func TestReaderRejectsOutOfBoundsReads(t *testing.T) {
 		}
 	}
 
-	scan := docstore.GroupScan{Collection: "items", Fields: []string{"name"}, Limit: 501}
+	scan := docstore.GroupScan{Collection: "items", Fields: []string{"name"}, Limit: 502}
 	if _, err := reader.ScanChildren(t.Context(), ref(t, "users", "u"), scan); !errors.Is(err, docstore.ErrPath) {
 		t.Errorf("ScanChildren above limit = %v, want ErrPath", err)
 	}

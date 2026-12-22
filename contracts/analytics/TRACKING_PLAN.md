@@ -276,6 +276,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | homeTasksCardShown | Home Tasks Card Shown | count | active | home-discovery-prompts |
 | homeTasksCardTapped | Home Tasks Card Tapped | count | active | home-discovery-prompts |
 | homeTasksCardDismissed | Home Tasks Card Dismissed | none | active | home-discovery-prompts |
+| homeRemoteCardShown | Home Remote Card Shown | card_id | active | home-discovery-prompts |
+| homeRemoteCardTapped | Home Remote Card Tapped | card_id | active | home-discovery-prompts |
+| homeRemoteCardDismissed | Home Remote Card Dismissed | card_id | active | home-discovery-prompts |
 | settingsGetMacTapped | Settings Get Mac Tapped | none | active | home-discovery-prompts |
 | homeSampleConversationShown | Home Sample Conversation Shown | none | active | home-sample-conversation |
 | homeSampleConversationOpened | Home Sample Conversation Opened | none | active | home-sample-conversation |
@@ -289,6 +292,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | paywallTrialTermsCheckout | Paywall Trial Terms Checkout | arm, interval, trial, outcome | active | paywall-trial-yearly-only |
 | onboardingSecondPaywallShown | Onboarding Second Paywall Shown | none | active | onboarding-trial-paywall-placement |
 | onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
+| lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts, entry_wait_s, native_attempts, held_dispatches | active | locked-uplink-park |
 
 ## App Review Opportunity decisions
 

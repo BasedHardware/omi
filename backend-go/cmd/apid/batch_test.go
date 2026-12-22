@@ -30,9 +30,19 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const batchUnits = "--allowlist=edge,updates,appscatalog,desktop"
+
+func TestQuietSuccessDefaultsOn(t *testing.T) {
+	t.Parallel()
+	for value, quiet := range map[string]bool{"": true, "off": true, "true": true, "on": false} {
+		if got := quietSuccess(func(string) string { return value }); got != quiet {
+			t.Errorf("APID_LOG_SUCCESS_REQUESTS=%q: quiet %v, want %v", value, got, quiet)
+		}
+	}
+}
 
 func TestBatchManifest(t *testing.T) {
 	dump := func(units string) []byte {
@@ -309,6 +319,7 @@ func TestCombinedHTTP(t *testing.T) {
 	t.Setenv("ADMIN_KEY", admin)
 	t.Setenv("ADMIN_KEY_AUTH_ENABLED", "true")
 	t.Setenv("ENCRYPTION_SECRET", strings.Repeat("x", 32))
+	t.Setenv("GO_BATCH_SESSION_UID_ALLOWLIST", "fixture-protected")
 	keys, token := firebaseFixture(t, os.Getenv("FIRESTORE_PROJECT"), uid)
 	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
 	t.Setenv("REVIEW_SURFACE_MODE", "off")
@@ -326,7 +337,8 @@ func TestCombinedHTTP(t *testing.T) {
 					names = append(names, d.Declaration.Name)
 				}
 			}
-			api, ops := startSelected(t, &batch{}, mode, "--allowlist="+strings.Join(names, ","))
+			deps := &batch{uploadObjects: &originalObjects{staged: make(map[session.IdempotencyKey][]byte)}}
+			api, ops := startSelected(t, deps, mode, "--allowlist="+strings.Join(names, ","))
 			client := &http.Client{Timeout: 5 * time.Second}
 			defer client.CloseIdleConnections()
 			awaitReady(t, client, "http://"+ops.String()+"/readyz")

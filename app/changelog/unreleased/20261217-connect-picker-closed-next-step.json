@@ -1,0 +1,4 @@
+{
+  "change": "If you close the pairing window on the Connect page, it now lists what to check, with Try Again and pairing help. When it found nothing nearby, it says No Omi Found.",
+  "platforms": ["ios"]
+}

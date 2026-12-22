@@ -14,6 +14,7 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts' / 'verify_pusher_http_guard.py'
 NOW = 1_800_000_000.0
 PODS = {'pusher-one', 'pusher-two'}
+DIGEST = 'sha256:' + 'a' * 64
 
 
 @pytest.fixture(scope='module')
@@ -61,10 +62,19 @@ def test_queries_use_only_the_primary_managed_pusher_job_and_serving_pods(guard)
     assert 'internal_http_lb_rule' not in query
     assert 'pod=~"pusher-one|pusher-two"' in query
     assert 'count_over_time(' in query
+    assert '>= 14' in query
+    assert 'timestamp(' in query and '<= 75' in query
     scrapes = guard.scrape_query(selector)
     assert 'timestamp(' in scrapes
     assert 'min_over_time(' in scrapes
     assert 'count_over_time(' in scrapes
+    assert '>= 14' in scrapes
+
+
+@pytest.mark.parametrize('age', [59, 60, 75])
+def test_primary_gmp_scrapes_pass_through_freshness_limit(guard, age):
+    scrapes = _vector([_sample(age, pod=pod) for pod in PODS])
+    assert _run(guard, _http(), scrapes=scrapes).verdict == 'PASS'
 
 
 def test_nonzero_http_denominator_and_zero_5xx_pass_without_diagnostics(guard):
@@ -115,7 +125,7 @@ def test_clean_diagnostics_do_not_pass_missing_zero_or_partial_http_evidence(gua
     'rows',
     [
         [_sample(15, pod='pusher-one')],
-        [_sample(15, pod='pusher-one'), _sample(121, pod='pusher-two')],
+        [_sample(15, pod='pusher-one'), _sample(76, pod='pusher-two')],
         [_sample(15, pod='pusher-one'), _sample(-31, pod='pusher-two')],
     ],
 )
@@ -158,15 +168,82 @@ def test_malformed_status_class_fails_closed(guard):
     assert result.source == 'http'
 
 
-def test_full_chart_cli_queries_the_settled_rollout_window_and_refuses_empty_http(guard, monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize(
+    ('scenario', 'verdict', 'finding'),
+    [
+        ('empty-http', 'UNAVAILABLE', 'request series are missing'),
+        ('scale-up', 'PASS', None),
+        ('scale-down', 'PASS', None),
+        ('zero-replicas', 'UNAVAILABLE', 'not fully ready'),
+        ('changed-template', 'UNAVAILABLE', 'template changed'),
+        ('missing-receipt-template', 'UNAVAILABLE', 'template is missing or mixed'),
+        ('mixed-template', 'UNAVAILABLE', 'template is missing or mixed'),
+        ('wrong-digest', 'UNAVAILABLE', 'exact candidate digest'),
+        ('no-full-window-pods', 'UNAVAILABLE', 'No serving Pusher pods span'),
+    ],
+)
+def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
+    guard, monkeypatch, tmp_path, capsys, scenario, verdict, finding
+):
     rollout_completed = int(NOW - 10)
     recorded_at = datetime.fromtimestamp(NOW - 5, timezone.utc).isoformat()
-    identity = {'pods': [{'name': pod} for pod in sorted(PODS)], 'ready_replicas': 2, 'replicas': 2}
+    image = f'pusher@{DIGEST}'
+    containers = [{'name': 'pusher', 'image': image}]
+
+    def deployment(replicas, generation):
+        return {
+            'metadata': {'name': guard.WORKLOAD, 'uid': 'deployment-uid', 'generation': generation},
+            'spec': {'template': {'spec': {'containers': containers}}},
+            'status': dict.fromkeys(('replicas', 'readyReplicas', 'availableReplicas'), replicas)
+            | {'observedGeneration': generation},
+        }
+
+    def ready_pod(name, created, pod_hash):
+        return {
+            'metadata': {
+                'name': name,
+                'uid': name + '-uid',
+                'creationTimestamp': datetime.fromtimestamp(created, timezone.utc).isoformat(),
+                'labels': {'pod-template-hash': pod_hash},
+            },
+            'spec': {'containers': containers},
+            'status': {
+                'phase': 'Running',
+                'containerStatuses': [{'name': 'pusher', 'ready': True, 'imageID': image}],
+            },
+        }
+
+    original_pods = [ready_pod(name, NOW - 30, 'candidate') for name in sorted(PODS)]
+    live_pods = original_pods.copy()
+    if scenario == 'scale-down':
+        original_pods.append(ready_pod('pusher-removed', NOW - 30, 'candidate'))
+    identity = guard.validate_live_identity(
+        deployment(len(original_pods), 1),
+        {'items': original_pods},
+        namespace=guard.NAMESPACE,
+        repository='pusher',
+        digest=DIGEST,
+    )
+    if scenario == 'missing-receipt-template':
+        identity.pop('pod_template_hash')
+    if scenario == 'zero-replicas':
+        live_pods = []
+    elif scenario not in {'empty-http', 'scale-down'}:
+        live_pods.append(ready_pod('pusher-added', NOW + 300, 'candidate'))
+    if scenario == 'changed-template':
+        live_pods = [ready_pod(pod['metadata']['name'], NOW + 300, 'other') for pod in live_pods]
+    if scenario == 'mixed-template':
+        live_pods[-1]['metadata']['labels']['pod-template-hash'] = 'other'
+    if scenario == 'wrong-digest':
+        live_pods[-1]['status']['containerStatuses'][0]['imageID'] = 'pusher@sha256:' + 'b' * 64
+    if scenario == 'no-full-window-pods':
+        live_pods = live_pods[-1:]
+    live_deployment = deployment(len(live_pods), 2)
     receipt = tmp_path / 'receipt.json'
     receipt.write_text(
         json.dumps(
             {
-                'image': {'repository': 'pusher', 'digest': 'sha256:digest'},
+                'image': {'repository': 'pusher', 'digest': DIGEST},
                 'live_identity': identity,
                 'recorded_at': recorded_at,
             }
@@ -185,7 +262,8 @@ def test_full_chart_cli_queries_the_settled_rollout_window_and_refuses_empty_htt
     )
     namespace = guard.main.__globals__
     state = {'time': NOW}
-    queries = _queries(guard, _vector([]), scrapes=None, restarts=0)
+    http = _vector([]) if scenario == 'empty-http' else _http()
+    queries = _queries(guard, http, scrapes=None, restarts=0)
     seen_ends = []
 
     def sleep(seconds):
@@ -204,11 +282,22 @@ def test_full_chart_cli_queries_the_settled_rollout_window_and_refuses_empty_htt
 
     monkeypatch.setitem(namespace, 'time', SimpleNamespace(time=lambda: state['time'], sleep=sleep))
     monkeypatch.setitem(namespace, 'Prometheus', lambda _project: SimpleNamespace(query=query))
-    monkeypatch.setitem(namespace, 'read_live_identity', lambda _image: identity)
+    monkeypatch.setitem(
+        namespace,
+        'command_json',
+        lambda args: live_deployment if args[6] == 'deployment' else {'items': live_pods},
+    )
     monkeypatch.setitem(namespace, 'container_error_count', container_errors)
 
     end = int(NOW - 5) + 1 + guard.WINDOW_SECONDS
-    assert guard.main() == 1
-    assert seen_ends == [end, end]
-    assert diagnostic_windows == [(end, PODS)]
-    assert json.loads(capsys.readouterr().out)['verdict'] == 'UNAVAILABLE'
+    assert guard.main() == (0 if verdict == 'PASS' else 1)
+    result = json.loads(capsys.readouterr().out)
+    assert result['verdict'] == verdict
+    if scenario in {'empty-http', 'scale-up', 'scale-down'}:
+        assert seen_ends == [end, end]
+        assert diagnostic_windows == ([(end, PODS)] if scenario == 'empty-http' else [])
+    else:
+        assert not seen_ends
+        assert result['findings'][0].startswith('Pusher cohort or template mismatch')
+    if finding:
+        assert finding in result['findings'][0]

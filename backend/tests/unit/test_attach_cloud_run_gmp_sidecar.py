@@ -1655,6 +1655,9 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
     config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
     endpoint = config['spec']['endpoints'][0]
     histograms = [
+        'omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds',
+        'omi_batch_pipeline_fresh_ambient_ready_to_commit_seconds',
+        'omi_batch_pipeline_fresh_ambient_end_to_summary_seconds',
         'omi_batch_pipeline_admitted_to_text_by_priority_seconds',
         'omi_batch_pipeline_sync_tail_admitted_to_text_seconds',
         'omi_batch_pipeline_sync_tail_pcm_end_to_text_seconds',

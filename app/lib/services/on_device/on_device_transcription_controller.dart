@@ -200,7 +200,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   /// Reads the gate once; when on, loads settings and checks the model. Safe to call from every
   /// surface's initState.
-  Future<void> ensureLoaded() => _loading ??= _load();
+  Future<void> ensureLoaded() async {
+    await (_loading ??= _load());
+    await _syncPhoneFirstCapability();
+  }
 
   Future<void> _load() async {
     if (!await _readGate()) {
@@ -226,6 +229,8 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     model.addListener(notifyListeners);
     model.addListener(_onModelChanged);
     await _syncNativeCustody();
+    // The kill gates are evaluated: the subscription read can ask for cloud_held_audio now; uploads
+    // carry the header once the model check below says this phone can run an engine.
     await _syncPhoneFirstCapability();
     await model.refresh();
     await _syncPhoneFirstCapability();

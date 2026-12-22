@@ -45,6 +45,7 @@ type parityCase struct {
 		Clock     time.Time                  `json:"clock"`
 		Firestore map[string]json.RawMessage `json:"firestore"`
 		Redis     map[string]string          `json:"redis"`
+		RedisDown bool                       `json:"redis_down"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -66,7 +67,8 @@ type outcome struct {
 	RedisChanged   map[string]any    `json:"redis_changed"`
 }
 
-// env is what a unit is built from: one emulator project and the test Redis.
+// env is what a unit is built from: one emulator project and the test Redis, or an
+// unreachable one when the case has given.redis_down.
 type env struct {
 	Docs  *docstore.Store
 	Redis *redisx.Client
@@ -76,8 +78,12 @@ type env struct {
 
 type build func(t *testing.T, e env) apix.Unit
 
+// mountOption adjusts the shell a case runs on: the activity replay names the read-only
+// routes that record.
+type mountOption func(*apitest.Deps)
+
 // replay replays every case in dir and logs `W1-PARITY <route> passed/total`.
-func replay(t *testing.T, dir string, mount build) {
+func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 	t.Helper()
 	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
 	if host == "" {
@@ -87,7 +93,7 @@ func replay(t *testing.T, dir string, mount build) {
 		t.Skip("no Firestore emulator: run through scripts/with-firestore.sh")
 	}
 	rdb := redistest.Open(t, os.Getenv)
-	files, err := filepath.Glob(filepath.Join(dir, "*-w1-*.json"))
+	files, err := filepath.Glob(filepath.Join(dir, "*-*.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no cases in %s: %v", dir, err)
 	}
@@ -102,7 +108,7 @@ func replay(t *testing.T, dir string, mount build) {
 			t.Fatalf("%s: not a recorded case: %v", file, decodeErr)
 		}
 		route := probe.When.Method + " " + probe.When.Path
-		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, host, rdb, raw, mount) })
+		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, host, rdb, raw, mount, options) })
 		s := score[route]
 		s[1]++
 		if passed {
@@ -120,7 +126,7 @@ func replay(t *testing.T, dir string, mount build) {
 	}
 }
 
-func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount build) {
+func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount build, options []mountOption) {
 	t.Helper()
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
@@ -142,9 +148,22 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 			t.Error(closeErr)
 		}
 	})
+	// Python's Redis is down for the request: every component the request reaches gets a
+	// client for a closed port. Seeding and reading the test Redis still use rdb.
+	served := rdb
+	if c.Given.RedisDown {
+		if served, err = redisx.New(redisx.Config{Addr: "127.0.0.1:1"}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if closeErr := served.Close(); closeErr != nil {
+				t.Log(closeErr)
+			}
+		})
+	}
 	// As cmd/apid's openDocs: a fenced commit that rotates a batch privacy token
 	// invalidates Python's batch privacy decision cache in Redis.
-	docs.OnPrivacyCommits(privacywindow.New(rdb, clock.System{}, project, "").Invalidate)
+	docs.OnPrivacyCommits(privacywindow.New(served, clock.System{}, project, "").Invalidate)
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
 	emulator.seed(t, c.Given.Firestore)
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
@@ -154,10 +173,12 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{Docs: docs, Redis: rdb, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
-	kit, err := apitest.Mount(mount(t, e), apitest.Deps{
-		Gate: markerGate{docs}, Limiter: redisLimiter{rdb}, ActivityHook: activityHook(e), Clock: fixed,
-	})
+	e := env{Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
+	for _, option := range options {
+		option(&deps)
+	}
+	kit, err := apitest.Mount(mount(t, e), deps)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -79,6 +79,7 @@ def live_row_protection(raw, *, since, until, run_id=None):
     ours = run_id is not None and raw.get('v3_rederive_live_run') == run_id
     if (
         raw.get('v3_process_pending')
+        or raw.get('v3_unopened')
         or (raw.get('v3_backfill_process_pending') and not ours)
         or raw.get('tile_state') == 'transcribing'
         or raw.get('status') not in ('completed', 'processing', 'failed')

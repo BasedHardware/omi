@@ -534,6 +534,8 @@ def test_raw_coverage_reads_back_and_never_replaces_the_pcm_write(monkeypatch, b
 
 def test_sync_rendition_in_the_regional_bucket_remains_readable(monkeypatch, buckets):
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'regional')
+    # Legacy regional chunk route: rollback mode since SCA-6215 (prod held no derived chunks).
+    monkeypatch.setenv('AUDIO_DERIVED_CHUNKS_SKIP_ENABLED', 'false')
     monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda data: b'derived-opus')
     monkeypatch.setattr(storage, 'decode_opus_to_pcm', lambda data, **kwargs: b'\x01\x00' * 160)
     path = storage.upload_audio_chunk(b'\x01\x00' * 160, 'owner', 'conversation', 1000, 'standard')

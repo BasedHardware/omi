@@ -142,8 +142,8 @@ func TestStatusPollMatchesPython(t *testing.T) {
 	}
 }
 
-// One apid serving synchttp-status-poll alone on the emulator, Redis and Postgres. Each poll
-// costs exactly one Firestore read, the shell's deletion-marker get; the unit reads none,
+// One apid serving synchttp-status-poll alone on the emulator, Redis and Postgres. Only a cache miss
+// costs a Firestore read, the shell's deletion-marker get. The unit reads none,
 // including on a session miss, an erased tenant or a misrouted id. firestoreTap counts every
 // RPC apid sends the emulator.
 func TestStatusPollHTTP(t *testing.T) {

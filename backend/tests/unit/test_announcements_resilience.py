@@ -13,9 +13,13 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from google.api_core.exceptions import AlreadyExists
 
 import database.announcements as announcements_db
 from models.announcement import Announcement, AnnouncementType, Display, Targeting, TriggerType
+from routers import announcements as announcements_router
 
 
 class _FakeDocSnapshot:
@@ -33,6 +37,11 @@ class _FakeDocRef:
         self._store = store
         self._path = path
         self.id = path[-1]
+
+    def create(self, data: dict):
+        if self._path in self._store:
+            raise AlreadyExists('fixture announcement already exists')
+        self._store[self._path] = dict(data)
 
     def set(self, data: dict, merge: bool = False):
         current = self._store.get(self._path, {})
@@ -286,3 +295,19 @@ def test_custom_firestore_client_injection(fake_client):
     all_ann = announcements_db.get_all_announcements(firestore_client=fake_client)
     assert len(all_ann) == 1
     assert all_ann[0].id == "ann_injected"
+
+
+def test_announcement_create_preserves_an_existing_announcement(fake_client, monkeypatch):
+    app = FastAPI()
+    app.include_router(announcements_router.router)
+    monkeypatch.setattr(announcements_db, 'db', fake_client)
+    monkeypatch.setenv('ADMIN_KEY', 'test-admin-key-value-0123456789')
+    headers = {'secret-key': 'test-admin-key-value-0123456789'}
+    original = {'id': 'fixture', 'type': 'announcement', 'content': {'title': 'Original', 'body': 'Text'}}
+    duplicate = {**original, 'content': {'title': 'Replacement', 'body': 'New text'}}
+
+    with TestClient(app) as client:
+        assert client.post('/v1/announcements', json=original, headers=headers).status_code == 200
+        assert client.post('/v1/announcements', json=duplicate, headers=headers).status_code == 409
+
+    assert fake_client.store[('announcements', 'fixture')]['content'] == original['content']

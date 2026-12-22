@@ -2,10 +2,16 @@
 
 `omi_runtime_percent{name,revision,revision_name}` reports the numeric control
 used after the process's `_ramp` TTL read, including environment fallback and
-batch nesting. It exports all eight registered `RAMP_NAMES`: batch-pipeline,
+batch nesting. It exports all nine registered `RAMP_NAMES` including batch-pipeline,
 first-summary, batch-live-stt-retire, legacy-sync, batch-vendor-routing,
-new-owner-cell1, go-finalization, and go-finalization-bucket-percent. Enable switches, explicit owner allowlists and the legacy mode
-remain separate controls; this gauge is not a count of admitted owners.
+new-owner-cell1, go-finalization, go-finalization-bucket-percent, and
+go-batch-bucket-percent. Enable switches, explicit owner allowlists and the
+legacy mode remain separate controls.
+
+For `go-batch-bucket-percent`, an idle process can report the last cached
+control with `source="firestore"` after its 30-second TTL expires while a
+refresh is pending. A fresh scrape alone cannot prove admission eligibility.
+Admission uses the environment fallback at expiry until a fresh read succeeds.
 
 `go-finalization` and `go-finalization-bucket-percent` are retired and inert.
 Go ordinary-sync admission was removed in Wave B2, so no serving code reads either

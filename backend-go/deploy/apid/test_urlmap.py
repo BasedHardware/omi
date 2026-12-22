@@ -5,8 +5,10 @@ dry diff, and canary.py / wave_plan.py in both matcher modes.
 """
 
 from copy import deepcopy
+from functools import lru_cache
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -19,8 +21,63 @@ import urlmap  # noqa: E402
 import wave_plan  # noqa: E402
 
 ROOT = canary.ROOT
-SYNC, LISTEN, INTEGRATION = ROOT + "backend-sync-be", ROOT + "backend-listen-be", ROOT + "integration-be"
+SYNC, LISTEN, INTEGRATION = ROOT + "custom-domains-api-omi-me-backend-sync-49a4-be", ROOT + "backend-listen-be", ROOT + "prod-omi-backend-integration"
 NAMES = list(wave_plan.WAVES)
+
+
+
+# Production backend-p7011d70-43692 and backend-p7233630-41874 at ro-prod 2026-12-15T14:12Z:
+# REVIEW_SURFACE_MODE=on. Walks and stage tests plan 2C (review-surface precondition) against it.
+CONTRACT_WAVES = {w["name"]: w for w in deepcopy(wave_plan.CONTRACT["waves"])}
+
+
+@lru_cache
+def upload_manifest(name="sync-upload"):
+    return subprocess.check_output(
+        ["helm", "template", "dark", HERE, "-f", HERE / "values-prod.yaml", "-f", "-",
+         "--set-string", "image.digest=sha256:" + "a" * 64],
+        input=json.dumps({"canary": wave_plan.values(name)}), text=True)
+
+
+def installed_manifest(env):
+    """An installed apid release (as `helm get manifest`) whose container carries `env`."""
+    import yaml
+    return yaml.safe_dump({"kind": "Deployment", "spec": {"template": {"spec": {"containers": [
+        {"name": "apid", "args": ["serve", "--allowlist=x"], "env": [{"name": e["name"], "value": e["value"]} for e in env]}]}}}})
+
+
+def matching_backend(w):
+    """A backend revision whose drift-list names hold exactly what each precondition asks."""
+    env = {}
+    for _, pre in wave_plan.route_preconditions(w):
+        rules = pre["backendEnv"]
+        apid = {e["name"]: e["value"] for e in w["env"]}
+        env.update({n: "false" for n in rules.get("off", [])})
+        env.update({n: "off" for n in rules.get("modeOff", [])})
+        env.update({n: apid[n] for n in rules.get("sameAsApid", []) if n in apid})
+        if "levers" in rules:
+            env[rules["levers"]["name"]] = apid.get(rules["levers"]["name"], "")
+    return {"backend-prod-00001": [{"name": k, "value": v} for k, v in sorted(env.items())]}
+
+
+@pytest.fixture(autouse=True)
+def contract_waves_read_a_matching_backend(monkeypatch):
+    # Walks and stage tests plan the contract's waves against a backend that meets their
+    # preconditions; the drift refusals themselves are tested with explicit readings.
+    real = wave_plan.backend_drift
+
+    def drift(w, backend_env):
+        if backend_env is None and CONTRACT_WAVES.get(w["name"]) == w:
+            backend_env = matching_backend(w)
+        return real(w, backend_env)
+    monkeypatch.setattr(wave_plan, "backend_drift", drift)
+    real_install = wave_plan.apid_install_drift
+
+    def install(w, apid_manifest):
+        if apid_manifest is None:  # the installed release carries the wave's env (tested directly below)
+            apid_manifest = installed_manifest(w["env"])
+        return real_install(w, apid_manifest)
+    monkeypatch.setattr(wave_plan, "apid_install_drift", install)
 
 
 @pytest.fixture(autouse=True)
@@ -281,13 +338,20 @@ def test_a_carried_rule_steps_back_to_zero_and_forward_in_the_method_scoped_form
     assert rule["matchRules"] == [{"fullPathMatch": canary.PATH, "headerMatches": [{"headerName": ":method", "exactMatch": "GET"}]}]
 
 
+@pytest.fixture
+def cards_budget_accepted(monkeypatch):
+    # Simulate the future budget decision only in route-shape and inverse tests.
+    monkeypatch.delitem(wave_plan.CONTRACT["routePreconditions"]["developer-cards"], "blocked")
+
+
 @pytest.mark.parametrize("name", NAMES)
-def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
+def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name, cards_budget_accepted):
     start = converted(live(canary.rule(100)))
     snap = start
     st = wave_plan.stages(wave_plan.wave(name))  # receipts-wait has its own stages
     for before, after in zip(st, st[1:]):
-        snap = apply(snap, wave_plan.plan(snap, name, before, after))
+        snap = apply(snap, wave_plan.plan(snap, name, before, after,
+                                          apid_timeout_seconds=130, apid_manifest=upload_manifest(name) if name in ("sync-upload", "developer-cards") else None))
         assert wave_plan.current_weight(snap, name) == after
         assert apply(snap, wave_plan.plan(snap, name, after, 0))["pathMatchers"] == start["pathMatchers"]
     w = wave_plan.wave(name)
@@ -296,10 +360,16 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
     m = api(snap)
     for r in w["routes"]:
         probe = urlmap.sample(wave_plan.url_path(r))
-        assert urlmap.resolve(m, r["method"], probe) == {"service": canary.TARGET}
+        if wave_plan.predicates(r):
+            # A predicated route moves only the requests its predicates select; its bare path stays.
+            assert urlmap.resolve(m, r["method"], probe) == {"service": wave_plan.incumbent(w)}
+            (match,) = urlmap.native_matches([(r["method"], wave_plan.url_path(r), wave_plan.predicates(r))])
+            probe = urlmap.predicate_sample(urlmap.match_path(match), match)
+        probe, headers = (probe, ()) if isinstance(probe, str) else probe
+        assert urlmap.resolve(m, r["method"], probe, headers) == {"service": canary.TARGET}
         own = {x["method"] for x in w["routes"] if wave_plan.url_path(x) == wave_plan.url_path(r)}
         for method in {"POST", "PATCH", "DELETE", "OPTIONS"} - own:  # 2D and receipts-wait move POSTs
-            assert urlmap.resolve(m, method, probe) == {"service": canary.INCUMBENT}
+            assert urlmap.resolve(m, method, probe) == {"service": wave_plan.incumbent(w)}
     assert canary.current_weight(snap) == 100
 
 
@@ -348,8 +418,10 @@ def test_path_mode_refuses_a_path_rules_cannot_express(monkeypatch):
     w = deepcopy(wave_plan.wave("2A"))
     w["routes"] = [{"unit": "updates", "method": "GET", "pattern": "/v2/x/{id}", "urlPath": "/v2/x/bp_*"}]
     monkeypatch.setitem(wave_plan.WAVES, "2A", w)
+    # Path rules cannot hold the wave, so it is not live there, and planning it refuses.
+    assert wave_plan.current_weight(live(), "2A") == 0
     with pytest.raises(ValueError, match="cannot express"):
-        wave_plan.current_weight(live(), "2A")
+        wave_plan.plan(live(), "2A", 0, 10)
 
 
 def test_guard_reads_route_rules():
@@ -412,7 +484,7 @@ def assert_tests_hold(snap):
     assert [t for t in snap["tests"] if t["host"] == "api.omi.me"] == urlmap.tests("api.omi.me", m)
 
 
-def test_every_stage_and_inverse_keeps_every_test_true():
+def test_every_stage_and_inverse_keeps_every_test_true(cards_budget_accepted):
     """From the live shape (update-policy carried at 100), every update-policy stage and its
     inverse, then every wave stage and its inverse, leave only tests the resolver agrees with."""
     snap = converted(live(canary.rule(100)))
@@ -430,7 +502,8 @@ def test_every_stage_and_inverse_keeps_every_test_true():
     for name in NAMES:
         st = wave_plan.stages(wave_plan.wave(name))
         for before, after in zip(st, st[1:]):
-            snap = apply(snap, wave_plan.plan(snap, name, before, after))
+            snap = apply(snap, wave_plan.plan(snap, name, before, after,
+                                              apid_timeout_seconds=130, apid_manifest=upload_manifest(name) if name in ("sync-upload", "developer-cards") else None))
             assert_tests_hold(snap)
             assert_tests_hold(apply(snap, wave_plan.plan(snap, name, after, 0)))
             seen += 2
@@ -703,3 +776,467 @@ def test_a_partial_segment_prefix_with_predicates_plans():
     routes = [("GET", "/v2/sync-local-files/bp_go_*", {"queryParameterMatches": [{"name": "statuses", "exactMatch": "in_progress"}]})]
     planned = urlmap.managed_plan(m, routes, 300, "apid test", 10, canary.INCUMBENT, canary.TARGET)
     assert urlmap.managed_weight(planned, routes, 300, "apid test", (0, 10, 100), canary.INCUMBENT, canary.TARGET) == 10
+
+
+# --- The poll waves (P1, P2) ---------------------------------------------------------------------
+# The Home list stays on Python until its owner closes cutoff_missing and query_invalid: every
+# default-Home page, from any client, falls through to backend at every stage.
+
+HOME_PAGES = [
+    "/v1/conversations", "/v1/conversations?limit=25&offset=0", "/v1/conversations?limit=50&offset=50",
+    "/v1/conversations?statuses=processing,completed&limit=25", "/v1/conversations?cursor=abc&limit=25",
+    "/v1/conversations?include_discarded=false&limit=1", "/v1/conversations?statuses=in_progress",
+    "/v1/conversations?limit=1", "/v1/conversations?statuses=in_progress&limit=2",
+    "/v1/conversations?statuses=in_progress,processing&limit=1",
+    # P1 takes offset exact 0: a poll with offset > 0 (Go refuses it) or none stays on Python.
+    "/v1/conversations?statuses=in_progress&limit=1&offset=20", "/v1/conversations?statuses=in_progress&limit=1",
+]
+CLIENTS = [(), (("X-App-Platform", "ios"),), (("X-App-Platform", "android"),),
+           (("X-Omi-Home-Page-Mode", "indexed"), ("X-Omi-Home-List-Transcript", "1"))]
+
+
+def walked(*names):
+    snap = converted(live(canary.rule(100)))
+    for name in names:
+        st = wave_plan.stages(wave_plan.wave(name))
+        for a, b in zip(st, st[1:]):
+            snap = apply(snap, wave_plan.plan(snap, name, a, b))
+            yield b, api(snap)
+
+
+def test_the_poll_waves_move_only_the_polls_and_never_a_home_page():
+    for weight, m in walked("P1", "P2"):
+        for url in HOME_PAGES:
+            for headers in CLIENTS:
+                assert urlmap.resolve(m, "GET", url, headers) == {"service": canary.INCUMBENT}, (weight, url, headers)
+        for url in ("/v1/conversations/abc", "/v1/conversations/abc?status_poll=0", "/v1/conversations/abc?status_poll=true",
+                    "/v1/conversations/abc?include_translations=true", "/v1/conversations/count",
+                    "/v1/conversations/abc/photos?status_poll=1", "/v1/conversations/count?status_poll=1",
+                    "/v1/conversations/hidden-noise-counts?status_poll=1"):
+            assert urlmap.resolve(m, "GET", url) == {"service": canary.INCUMBENT}, (weight, url)
+        live_waves = {r.get("description") for r in m["routeRules"]}
+        moved = [u for name, u in (("P1", "/v1/conversations?statuses=in_progress&limit=1&offset=0"),
+                                   ("P2", "/v1/conversations/abc?status_poll=1")) if f"apid wave {name}" in live_waves]
+        for url in moved:
+            target = urlmap.resolve(m, "GET", url)
+            assert target == {"service": canary.TARGET} or canary.TARGET in json.dumps(target), (weight, url)
+            for method in ("HEAD", "POST", "DELETE", "OPTIONS"):
+                assert urlmap.resolve(m, method, url) == {"service": canary.INCUMBENT}
+
+
+# --- Guards: requests on a wave's path that stay on Python at every weight ----------------------
+
+GUARD_ROUTE = {"unit": "updates", "method": "GET", "pattern": "/v1/guard-test", **POLL}
+OFFSET_GUARD = {"method": "GET", "pattern": "/v1/guard-test", "queryParameterMatches": [{"name": "offset", "presentMatch": True}]}
+MODE_GUARDS = [{"method": "GET", "pattern": "/v1/guard-test",
+                "headerMatches": [{"headerName": "X-Omi-Home-Page-Mode", "exactMatch": v}]} for v in ("auto", "indexed")]
+POLL_URL = "/v1/guard-test?statuses=in_progress&limit=1"
+
+
+def guard_wave(monkeypatch, guards=(OFFSET_GUARD,), name="guard-test"):
+    w = {**deepcopy(wave_plan.wave("2A")), "name": name, "routes": [GUARD_ROUTE], "guards": list(guards)}
+    monkeypatch.setitem(wave_plan.WAVES, name, w)
+    return w
+
+
+def walk(snap, name):
+    st = wave_plan.stages(wave_plan.wave(name))
+    for a, b in zip(st, st[1:]):
+        snap = apply(snap, wave_plan.plan(snap, name, a, b))
+        yield b, snap
+
+
+def test_guards_stand_above_the_wave_rule_at_every_weight_and_leave_with_it(monkeypatch):
+    guard_wave(monkeypatch, [OFFSET_GUARD, *MODE_GUARDS])
+    start = converted(live(canary.rule(100)))
+    for weight, snap in walk(start, "guard-test"):
+        m = api(snap)
+        assert wave_plan.current_weight(snap, "guard-test") == weight
+        (g,) = urlmap.managed_guards(m, "apid wave guard-test")
+        (r,) = [x for x in m["routeRules"] if x.get("description") == "apid wave guard-test"]
+        assert g["priority"] < r["priority"] and g["service"] == canary.INCUMBENT and len(g["matchRules"]) == 3
+        # Every request a guard selects stays on Python, even when it also matches the wave.
+        for url, headers in ((POLL_URL + "&offset=20", ()), (POLL_URL + "&offset=0", ()),
+                             (POLL_URL, (("X-Omi-Home-Page-Mode", "auto"),)), (POLL_URL, (("X-Omi-Home-Page-Mode", "indexed"),))):
+            assert urlmap.resolve(m, "GET", url, headers) == {"service": canary.INCUMBENT}, (weight, url, headers)
+        # Everything else the wave selects moves; a header value other than the guarded ones moves too.
+        for headers in ((), (("X-Omi-Home-Page-Mode", "legacy"),)):
+            assert urlmap.resolve(m, "GET", POLL_URL, headers) != {"service": canary.INCUMBENT}
+        assert_tests_hold(snap)
+        back = apply(snap, wave_plan.plan(snap, "guard-test", weight, 0))
+        assert back["pathMatchers"] == start["pathMatchers"]  # the inverse removes rule and guards together
+        assert wave_plan.dry_diff(snap, back)["problems"] == []
+
+
+def test_a_weighted_wave_rule_without_its_guards_is_refused(monkeypatch):
+    guard_wave(monkeypatch)
+    snap = next(walk(converted(live()), "guard-test"))[1]
+    m = api(snap)
+    stripped = deepcopy(snap)
+    api(stripped)["routeRules"] = [r for r in m["routeRules"] if not r.get("description", "").endswith(" guards")]
+    with pytest.raises(ValueError, match="without all its guards"):
+        wave_plan.current_weight(stripped, "guard-test")
+    with pytest.raises(ValueError, match="without all its guards"):
+        wave_plan.plan(stripped, "guard-test", 10, 100)
+    assert any("without all its guards" in p for p in wave_plan.dry_diff(snap, stripped)["problems"])
+    # Guards below the wave rule are not guards.
+    below = deepcopy(snap)
+    for r in api(below)["routeRules"]:
+        if r.get("description", "").endswith(" guards"):
+            r["priority"] = wave_plan.priority("guard-test") + 1
+    with pytest.raises(ValueError, match="guards"):
+        wave_plan.current_weight(below, "guard-test")
+    # A drifted guard is refused, and so is another rule on the guard slot.
+    drifted = deepcopy(snap)
+    for r in api(drifted)["routeRules"]:
+        if r.get("description", "").endswith(" guards"):
+            r["matchRules"][0]["queryParameterMatches"][0] = {"name": "offset", "exactMatch": "5"}
+    with pytest.raises(ValueError, match="differ from the reviewed guards"):
+        wave_plan.current_weight(drifted, "guard-test")
+    clash = converted(live())
+    api(clash)["routeRules"].append({"priority": wave_plan.guard_priority("guard-test"), "matchRules": [{"fullPathMatch": "/x"}],
+                                     "service": SYNC})
+    with pytest.raises(ValueError, match="priority"):
+        wave_plan.plan(clash, "guard-test", 0, 10)
+
+
+def test_guards_at_weight_zero_are_not_live_rules_and_a_plan_clears_them(monkeypatch):
+    guard_wave(monkeypatch)
+    snap = next(walk(converted(live()), "guard-test"))[1]
+    left = deepcopy(snap)  # the wave rule removed by hand, its guards left behind
+    api(left)["routeRules"] = [r for r in api(snap)["routeRules"] if r.get("description") != "apid wave guard-test"]
+    assert wave_plan.current_weight(left, "guard-test") == 0
+    assert urlmap.managed_rules(api(left), "apid wave guard-test", {"/v1/guard-test"}) == []
+    assert urlmap.managed_guards(api(apply(left, wave_plan.plan(left, "guard-test", 0, 0))), "apid wave guard-test") == []
+
+
+def test_guards_take_no_regex_and_path_rules_refuse_them(monkeypatch):
+    guard_wave(monkeypatch, [{**OFFSET_GUARD, "queryParameterMatches": [{"name": "offset", "regexMatch": "[1-9]"}]}])
+    with pytest.raises(ValueError, match="exactMatch or presentMatch"):
+        wave_plan.plan(converted(live()), "guard-test", 0, 10)
+    guard_wave(monkeypatch)
+    with pytest.raises(ValueError, match="cannot express"):
+        wave_plan.plan(live(), "guard-test", 0, 10)
+
+
+# The Home list as defined (not staged; lead, SCA-9191): GET /v1/conversations with offset exact 0,
+# guarded so a request carrying X-Omi-Home-Page-Mode auto or indexed (Python's cutoff write,
+# routers/conversations.py:1537-1541) stays on Python. It is not in waves.json until its owner
+# closes cutoff_missing and query_invalid; README, Poll waves.
+HOME_LIST = {"routes": [{"unit": "conversations", "method": "GET", "pattern": "/v1/conversations",
+                         "queryParameterMatches": [{"name": "offset", "exactMatch": "0"}]}],
+             "guards": [{"method": "GET", "pattern": "/v1/conversations",
+                         "headerMatches": [{"headerName": "X-Omi-Home-Page-Mode", "exactMatch": v}]} for v in ("auto", "indexed")]}
+
+
+def test_the_home_list_definition_keeps_its_guarded_and_offset_pages_on_python(monkeypatch):
+    monkeypatch.setitem(wave_plan.WAVES, "H1", {**deepcopy(wave_plan.wave("P2")), "name": "H1", **deepcopy(HOME_LIST)})
+    CONTRACT_WAVES["H1"] = wave_plan.WAVES["H1"]  # plan it against a backend that meets its preconditions
+    try:
+        snap = converted(live(canary.rule(100)))
+        st = wave_plan.stages(wave_plan.wave("H1"))
+        for a, b in zip(st, st[1:]):
+            snap = apply(snap, wave_plan.plan(snap, "H1", a, b))
+    finally:
+        del CONTRACT_WAVES["H1"]
+    # P1's rule sits above H1's guards, which sit above H1's rule.
+    assert wave_plan.priority("P1") < wave_plan.guard_priority("H1") < wave_plan.priority("H1")
+    m = api(snap)
+    apid, py = {"service": canary.TARGET}, {"service": canary.INCUMBENT}
+    assert urlmap.resolve(m, "GET", "/v1/conversations?limit=25&offset=0") == apid
+    for url, headers in (("/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "auto"),)),
+                         ("/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "indexed"),)),
+                         ("/v1/conversations?limit=25&offset=50", ()), ("/v1/conversations?limit=25", ())):
+        assert urlmap.resolve(m, "GET", url, headers) == py, (url, headers)
+    assert urlmap.resolve(m, "GET", "/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "legacy"),)) == apid
+
+
+def test_status_poll_matches_only_get_on_lowercase_hex_go_handles():
+    start = converted(live())
+    snap = apply(start, wave_plan.plan(start, "status-poll", 0, 10))
+    matcher = api(snap)
+    rule = next(r for r in matcher["routeRules"] if r.get("description") == "apid wave status-poll")
+    assert rule["matchRules"] == [{"regexMatch": "^/v2/sync-local-files/bp_go_[a-f0-9]+$",
+                                   "headerMatches": [{"headerName": ":method", "exactMatch": "GET"}]}]
+    base = "/v2/sync-local-files/"
+    path = base + "bp_go_" + "0a" * 32
+    for url in (path, path + "?surface_open=true", path[:-1], path + "0"):
+        assert urlmap.resolve(matcher, "GET", url) == urlmap.target(rule)
+    for method in ("HEAD", "DELETE", "POST", "OPTIONS"):
+        assert urlmap.resolve(matcher, method, path) == {"service": canary.INCUMBENT}
+    for url in (base + "bp_go_", path[:-1] + "A", path + "/release-hold",
+                base + "bp_" + "0a" * 32, base + "bp_wh_x", base + "legacy", base + "held-audio"):
+        assert urlmap.resolve(matcher, "GET", url) == {"service": canary.INCUMBENT}
+    del rule["matchRules"][0]["headerMatches"]
+    with pytest.raises(ValueError, match="reviewed form"):
+        wave_plan.current_weight(snap, "status-poll")
+
+
+def test_status_poll_refuses_a_regex_in_another_matcher():
+    snap = converted(live())
+    snap["pathMatchers"].append({"name": "other", "routeRules": [{"matchRules": [{"regexMatch": "^/other$"}]}]})
+    with pytest.raises(ValueError, match="single regex slot"):
+        wave_plan.plan(snap, "status-poll", 0, 10)
+
+
+@pytest.mark.parametrize("poll_weight", [0, 10, 100])
+def test_detail_and_poll_share_a_template_and_roll_back_independently(poll_weight):
+    start = converted(live())
+    if poll_weight:
+        start = apply(start, wave_plan.plan(start, "P2", 0, 10))
+    if poll_weight == 100:
+        start = apply(start, wave_plan.plan(start, "P2", 10, 100))
+    path = "/v1/conversations/abc"
+    explicit = (("x-omi-recording-detail", "1"),)
+    py = {"service": canary.INCUMBENT}
+    poll = urlmap.resolve(api(start), "GET", path + "?status_poll=1")
+    for weight, snap in walk(start, "D1"):
+        m = api(snap)
+        assert wave_plan.current_weight(snap, "P2") == poll_weight
+        assert wave_plan.current_weight(snap, "D1") == weight
+        assert "conversations" in wave_plan.routed_units(snap)
+        target = urlmap.target(next(r for r in m["routeRules"] if r.get("description") == "apid wave D1"))
+        assert urlmap.resolve(m, "GET", path + "?source=omi&include_discarded=1") == target
+        assert urlmap.resolve(m, "GET", path, explicit) == py
+        # Only the second hop of a deferred plain read belongs to Python.
+        marker = (("x-omi-apid-fallback", "1"),)
+        assert urlmap.resolve(m, "GET", path, marker) == py
+        assert urlmap.resolve(m, "GET", path, (("X-Omi-Apid-Fallback", "0"),)) == target
+        assert urlmap.resolve(m, "GET", path + "?status_poll=1", marker) == poll
+        guard = next(r for r in m["routeRules"] if r["description"] == "apid wave D1 guards")
+        assert guard["priority"] == 195 and guard["service"] == canary.INCUMBENT
+        assert urlmap.resolve(m, "GET", path) == target
+        assert urlmap.resolve(m, "GET", path, (("X-Omi-Recording-Detail", "0"),)) == target
+        assert urlmap.resolve(m, "GET", path + "?status_poll=1", explicit) == poll
+        for suffix in ("count", "hidden-noise-counts", "live", "abc?status_poll=0", "abc?status_poll=",
+                       "abc?include_translations=false", "abc?translation_cursor=", "abc?status_poll=1&translation_cursor=x"):
+            assert urlmap.resolve(m, "GET", "/v1/conversations/" + suffix) == py
+        assert apply(snap, wave_plan.plan(snap, "D1", weight, 0))["pathMatchers"] == start["pathMatchers"]
+        without_poll = apply(snap, wave_plan.plan(snap, "P2", poll_weight, 0))
+        assert wave_plan.current_weight(without_poll, "D1") == weight
+        assert urlmap.resolve(api(without_poll), "GET", path + "?status_poll=1") == py
+        broken = deepcopy(snap)
+        api(broken)["routeRules"] = [r for r in api(broken)["routeRules"] if "before P2" not in r.get("description", "")]
+        with pytest.raises(ValueError, match="before P2"):
+            wave_plan.current_weight(broken, "D1")
+
+
+def test_migration_keeps_sync_rule_and_only_splits_post():
+    path = "/v1/users/migration/batch-requests"
+    start = converted(live())
+    snap = apply(start, wave_plan.plan(start, "user-migration", 0, 10))
+    assert urlmap.resolve(api(snap), "POST", path) == {"routeAction": {"weightedBackendServices": [
+        {"backendService": SYNC, "weight": 90}, {"backendService": canary.TARGET, "weight": 10}]}}
+    assert wave_plan.routed_units(snap) == {"user-migration"}
+    for method in set(urlmap.METHODS) - {"POST"}:
+        assert urlmap.resolve(api(snap), method, path) == {"service": SYNC}
+    assert urlmap.resolve(api(snap), "POST", "/v1/sync-local-files") == {"service": SYNC}
+    assert api(apply(snap, wave_plan.plan(snap, "user-migration", 10, 0))) == api(start)
+    original = next(r for r in api(start)["routeRules"] if {"fullPathMatch": path} in r["matchRules"])
+    original["priority"] = 2
+    with pytest.raises(ValueError, match="shadowed"):
+        wave_plan.plan(start, "user-migration", 0, 10)
+    api(start)["routeRules"].remove(original)
+    with pytest.raises(ValueError, match="fall through"):
+        wave_plan.plan(start, "user-migration", 0, 10)
+
+
+def test_wave_2e_preserves_2b_rollback_and_guard_with_all_earlier_waves_at_100():
+    snap = converted(live())
+    earlier = NAMES[:NAMES.index("2E")]
+    for name in earlier:
+        st = wave_plan.stages(wave_plan.wave(name))
+        for frm, to in zip(st, st[1:]):
+            snap = apply(snap, wave_plan.plan(snap, name, frm, to))
+    for weight in (10, 100):
+        prev = 0 if weight == 10 else 10
+        snap = apply(snap, wave_plan.plan(snap, "2E", prev, weight))
+        assert wave_plan.current_weight(snap, "2E") == weight
+        rolled = apply(snap, wave_plan.plan(snap, "2B", 100, 0))
+        assert wave_plan.current_weight(rolled, "2B") == 0
+        assert wave_plan.current_weight(rolled, "2E") == weight
+        for path in ("/v1/goals/all", "/v1/candidates/control",
+                     "/v1/announcements/all", "/v1/announcements/changelogs",
+                     "/v1/announcements/features", "/v1/announcements/general"):
+            assert urlmap.resolve(api(rolled), "GET", path) == {"service": canary.INCUMBENT}
+
+
+def _concrete(r):
+    """A request the contract route or guard `r` selects: templates filled, predicates satisfied."""
+    path = re.sub(r"\{[^}]+\}", "bp_go_" + "a" * 64, r["pattern"])
+    query = "&".join(f'{q["name"]}={q.get("exactMatch", "1")}' for q in r.get("queryParameterMatches", []))
+    headers = tuple((h["headerName"], h["exactMatch"]) for h in r.get("headerMatches", []))
+    return r["method"], path + ("?" + query if query else ""), headers
+
+
+def test_d1_rolls_back_independently_and_captures_no_earlier_wave_with_all_earlier_waves_at_100():
+    earlier = NAMES[:NAMES.index("D1")]
+    assert "2E" in earlier and "2B" in earlier
+    base = converted(live())
+    for name in earlier:
+        st = wave_plan.stages(wave_plan.wave(name))
+        for frm, to in zip(st, st[1:]):
+            base = apply(base, wave_plan.plan(base, name, frm, to))
+    requests = [_concrete(r) for n in earlier for r in (*wave_plan.wave(n)["routes"], *wave_plan.wave(n).get("guards", []))]
+    fallback_2b = ("/v1/goals/all", "/v1/candidates/control", "/v1/announcements/all",
+                   "/v1/announcements/changelogs", "/v1/announcements/features", "/v1/announcements/general")
+    snap = base
+    for weight, snap in walk(base, "D1"):
+        assert wave_plan.current_weight(snap, "D1") == weight
+        for name in earlier:
+            top = wave_plan.stages(wave_plan.wave(name))[-1]
+            assert wave_plan.current_weight(snap, name) == top
+            rolled = apply(snap, wave_plan.plan(snap, name, top, 0))
+            base_rolled = apply(base, wave_plan.plan(base, name, top, 0))
+            assert wave_plan.current_weight(rolled, name) == 0
+            assert wave_plan.current_weight(rolled, "D1") == weight
+            # Zero template capture: D1 changes no earlier wave's request, live or rolled back.
+            for method, url, headers in requests:
+                assert urlmap.resolve(api(snap), method, url, headers) == urlmap.resolve(api(base), method, url, headers), (weight, url)
+                assert urlmap.resolve(api(rolled), method, url, headers) == urlmap.resolve(api(base_rolled), method, url, headers), (weight, name, url)
+            if name == "2B":
+                for path in fallback_2b:
+                    assert urlmap.resolve(api(rolled), "GET", path) == {"service": canary.INCUMBENT}
+            # And rolling D1 back afterwards restores that wave's rolled-back map exactly.
+            assert apply(rolled, wave_plan.plan(rolled, "D1", weight, 0))["pathMatchers"] == base_rolled["pathMatchers"]
+    assert apply(snap, wave_plan.plan(snap, "D1", 100, 0))["pathMatchers"] == base["pathMatchers"]
+
+
+def test_sync_upload_guards_and_rollback():
+    name, path = "sync-upload", "/v2/sync-local-files"
+    start, manifest = converted(live()), upload_manifest()
+    assert wave_plan.current_weight(start, name) == 0
+    with pytest.raises(ValueError, match="upload manifest"):
+        wave_plan.plan(start, name, 0, 10)
+    snap = apply(start, wave_plan.plan(start, name, 0, 10, apid_manifest=manifest))
+    matcher = api(snap)
+    guard, = urlmap.managed_guards(matcher, "apid wave sync-upload")
+    rule, = [r for r in matcher["routeRules"] if r.get("description") == "apid wave sync-upload"]
+    assert (guard["priority"], rule["priority"]) == (205, 210)
+    assert guard["service"] == SYNC
+    assert urlmap.resolve(matcher, "POST", path) == {"routeAction": {"weightedBackendServices": [
+        {"backendService": SYNC, "weight": 90}, {"backendService": canary.TARGET, "weight": 10}]}}
+    for method in set(urlmap.METHODS) - {"POST"}:
+        assert urlmap.resolve(matcher, method, path) == {"service": SYNC}
+    for query in ("conversation_id", "recording_session_id", "repair_job_id", "end_id"):
+        assert urlmap.resolve(matcher, "POST", f"{path}?{query}=x") == {"service": SYNC}
+    for header in ("X-Omi-Phone-First", "X-BYOK-OpenAI", "X-Omi-Capture-Evidence", "X-Omi-Upload-Journal-Recovery"):
+        assert urlmap.resolve(matcher, "POST", path, ((header, "x"),)) == {"service": SYNC}
+    allow = wave_plan.manifest_allowlist(manifest)
+    assert wave_plan.guard(snap, allow, manifest)["routed"] == ["synchttp-upload"]
+    for key in ("POST /v2/sync-local-files", "GO_BATCH_SESSION_NAMESPACE", "GO_BATCH_SESSION_UID_ALLOWLIST", "640MiB"):
+        with pytest.raises(ValueError, match="sync upload"):
+            wave_plan.guard(snap, allow, manifest.replace(key, "wrong"))
+    assert api(apply(snap, wave_plan.plan(snap, name, 10, 0))) == api(start)
+
+def test_mcp_hosted_keeps_tool_posts_issuance_and_explicit_waits_on_python():
+    start = converted(live())
+    assert wave_plan.current_weight(start, "mcp-hosted") == 0
+    snap = apply(start, wave_plan.plan(start, "mcp-hosted", 0, 10))
+    m = api(snap)
+    for path in ("/v1/mcp", "/v1/mcp/sse", "/v1/mcp/"):
+        assert urlmap.resolve(m, "POST", path) == {"service": INTEGRATION}
+    for path in ("/token", "/authorize"):
+        assert urlmap.resolve(m, "POST", path) == {"service": canary.INCUMBENT}
+    for query in ("wait_seconds=50", "after=1-0&wait_seconds=20", "wait_seconds=1&wait_seconds=50"):
+        assert urlmap.resolve(m, "GET", "/v1/mcp/chat/wait?" + query) == {"service": INTEGRATION}
+    assert urlmap.resolve(m, "GET", "/v1/mcp/chat/wait?after=1-0") != {"service": INTEGRATION}
+    assert apply(snap, wave_plan.plan(snap, "mcp-hosted", 10, 0))["pathMatchers"] == start["pathMatchers"]
+
+
+def test_held_manifest_only_moves_exact_get_and_rolls_back_independently():
+    start = converted(live())
+    name = "held-manifest"
+    path = "/v2/sync-local-files/held-audio"
+    poll = "/v2/sync-local-files/bp_go_" + "a" * 64
+    assert wave_plan.current_weight(start, name) == 0
+    active = apply(start, wave_plan.plan(start, "status-poll", 0, 10))
+    both = apply(active, wave_plan.plan(active, name, 0, 10))
+    assert wave_plan.current_weight(both, name) == 10
+    assert wave_plan.current_weight(both, "status-poll") == 10
+    assert urlmap.resolve(api(active), "GET", path) == {"service": canary.INCUMBENT}
+    for query in ("", "?limit=50&cursor=7.0%3Aa"):
+        assert urlmap.resolve(api(both), "GET", path + query) != {"service": canary.INCUMBENT}
+    for other in (path + "/", path + "/segment/audio", path + "/commit", poll, "/v2/sync-local-files/legacy"):
+        for method in ("GET", "POST"):
+            assert urlmap.resolve(api(both), method, other) == urlmap.resolve(api(active), method, other)
+    for method in ("POST", "DELETE", "HEAD", "OPTIONS", "PATCH"):
+        assert urlmap.resolve(api(both), method, path) == {"service": canary.INCUMBENT}
+    assert apply(both, wave_plan.plan(both, name, 10, 0))["pathMatchers"] == active["pathMatchers"]
+    alone = apply(both, wave_plan.plan(both, "status-poll", 10, 0))
+    assert wave_plan.current_weight(alone, name) == 10
+    assert urlmap.resolve(api(alone), "GET", poll) == {"service": canary.INCUMBENT}
+    assert apply(alone, wave_plan.plan(alone, name, 10, 0))["pathMatchers"] == start["pathMatchers"]
+
+
+def test_mcp_read_post_routes_plain_and_annotated_calls_and_rolls_back_independently():
+    start = converted(live())
+    name = "mcp-read-post"
+    assert wave_plan.current_weight(start, name) == 0
+    wave = wave_plan.wave(name)
+    assert len(wave["routes"]) == 2
+    assert any(e["name"] == e["key"] == "MEMORY_V3_CURSOR_SECRET" for e in wave["secretEnv"])
+    probes = apply(start, wave_plan.plan(start, "mcp-hosted", 0, 10))
+    for seconds in (None, 30, 129):
+        with pytest.raises(ValueError, match="--apid-timeout-seconds"):
+            wave_plan.plan(probes, name, 0, 10, apid_timeout_seconds=seconds)
+    snap = apply(probes, wave_plan.plan(probes, name, 0, 10, apid_timeout_seconds=130))
+    with pytest.raises(ValueError, match="--apid-timeout-seconds"):
+        wave_plan.plan(snap, name, 10, 100)
+    assert wave_plan.current_weight(snap, name) == 10
+    assert wave_plan.current_weight(snap, "mcp-hosted") == 10
+    for path in ("/v1/mcp", "/v1/mcp/sse"):
+        for headers in ((), (("Mcp-Method", "tools/list"),),
+                        (("Mcp-Method", "tools/call"), ("Mcp-Name", "create_memory")),
+                        (("Mcp-Method", "tools/call"), ("Mcp-Name", "get_conversations"))):
+            assert urlmap.resolve(api(start), "POST", path, headers) == {"service": INTEGRATION}
+            assert urlmap.resolve(api(snap), "POST", path, headers) != {"service": INTEGRATION}
+        for method in ("GET", "HEAD", "OPTIONS", "DELETE", "PATCH"):
+            assert urlmap.resolve(api(snap), method, path) == urlmap.resolve(api(probes), method, path)
+    assert urlmap.resolve(api(snap), "POST", "/v1/mcp/") == {"service": INTEGRATION}
+    assert apply(snap, wave_plan.plan(snap, name, 10, 0))["pathMatchers"] == probes["pathMatchers"]
+    post_only = apply(snap, wave_plan.plan(snap, "mcp-hosted", 10, 0))
+    assert wave_plan.current_weight(post_only, name) == 10
+
+
+def test_developer_cards_budget_blocks_only_forward_plans(monkeypatch):
+    name = "developer-cards"
+    start, manifest = converted(live()), upload_manifest(name)
+    with pytest.raises(ValueError, match="blocked route: developer-cards: Firestore read budget"):
+        wave_plan.plan(start, name, 0, 10, apid_manifest=manifest)
+    with monkeypatch.context() as allowed:
+        allowed.delitem(wave_plan.CONTRACT["routePreconditions"][name], "blocked")
+        active = apply(start, wave_plan.plan(start, name, 0, 10, apid_manifest=manifest))
+    assert apply(active, wave_plan.plan(active, name, 10, 0))["pathMatchers"] == start["pathMatchers"]
+
+
+def test_developer_cards_get_only_keeps_all_full_reader_queries_and_writes_on_python(cards_budget_accepted):
+    name, path = "developer-cards", "/v1/dev/user/conversations"
+    start, manifest = converted(live()), upload_manifest(name)
+    assert wave_plan.current_weight(start, name) == 0
+    with pytest.raises(ValueError, match="GET stamp route"):
+        wave_plan.plan(start, name, 0, 10, apid_manifest=upload_manifest())
+    active = apply(start, wave_plan.plan(start, "sync-upload", 0, 10, apid_manifest=manifest))
+    both = apply(active, wave_plan.plan(active, name, 0, 10, apid_manifest=manifest))
+    assert wave_plan.current_weight(both, name) == 10
+    assert wave_plan.current_weight(both, "sync-upload") == 10
+    matcher = api(both)
+    incumbent = {"service": canary.INCUMBENT}
+    for query in ("", "?cursor=token&limit=25", "?start_date=2026-12-01&categories=work"):
+        assert urlmap.resolve(matcher, "GET", path + query) != incumbent
+    for key in ("include_transcript", "folder_id", "starred", "offset"):
+        for value in ("", "false", "true", "0", "1"):
+            assert urlmap.resolve(matcher, "GET", f"{path}?limit=5&{key}={value}") == incumbent
+    for method in set(urlmap.METHODS) - {"GET"}:
+        assert urlmap.resolve(matcher, method, path) == incumbent
+    for suffix in ("/", "/id", "/search", "/from-segments"):
+        for method in ("GET", "POST", "PATCH", "DELETE"):
+            assert urlmap.resolve(matcher, method, path + suffix) == incumbent
+    allow = wave_plan.manifest_allowlist(manifest)
+    assert "developer-cards" in wave_plan.guard(both, allow, manifest)["routed"]
+    with pytest.raises(ValueError, match="writable route"):
+        wave_plan.guard(both, allow, manifest.replace("GET " + path, "POST " + path))
+    assert apply(both, wave_plan.plan(both, name, 10, 0))["pathMatchers"] == active["pathMatchers"]
+    alone = apply(both, wave_plan.plan(both, "sync-upload", 10, 0))
+    assert wave_plan.current_weight(alone, name) == 10
+    assert apply(alone, wave_plan.plan(alone, name, 10, 0))["pathMatchers"] == start["pathMatchers"]

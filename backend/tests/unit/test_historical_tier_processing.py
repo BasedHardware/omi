@@ -66,6 +66,8 @@ def test_automatic_triggers_store_without_a_model_before_the_funded_block(monkey
     payloads = _capture_all_persists(monkeypatch, pc)
     submitted = MagicMock(side_effect=AssertionError('no derived work for a historical row'))
     monkeypatch.setattr(pc, 'submit_with_context', submitted)
+    vector = MagicMock()
+    monkeypatch.setattr(pc, 'save_structured_vector', vector)
     disposition = []
     row = _historical(structured=Structured(title=''), status=ConversationStatus.processing, deferred=True)
 
@@ -77,6 +79,7 @@ def test_automatic_triggers_store_without_a_model_before_the_funded_block(monkey
     for key in ('extract_memories', 'extract_memories_inner', 'trigger_apps', 'assign_folder'):
         spies[key].assert_not_called()
     submitted.assert_not_called()
+    vector.assert_not_called()
     assert disposition == [pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS]
     payload = payloads[-1]
     assert payload['status'] == 'completed' and payload['deferred'] is False

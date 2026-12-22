@@ -15,7 +15,12 @@ type manifestRoute struct {
 	Path         string `json:"path"`
 	Effect       string `json:"effect"`
 	AuthActivity string `json:"auth_activity"`
-	Mountable    bool   `json:"mountable_in_mode"`
+	// PythonActivity is what Python's auth dependency does on this route: "records"
+	// (user platform and client device), "none", or "absent" (no Python route). apid records
+	// on a read-only route exactly when this is "records" and APID_READONLY_ACTIVITY is on;
+	// auth_activity is apid's route policy, not Python's behaviour.
+	PythonActivity string `json:"python_activity,omitempty"`
+	Mountable      bool   `json:"mountable_in_mode"`
 	// Writable marks a route listed in --routes; only --mode=routes sets it.
 	Writable bool `json:"writable,omitempty"`
 }
@@ -32,6 +37,10 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 			names = append(names, d.Declaration.Name)
 		}
 	}
+	python, err := pythonActivityByRoute(pythonActivity)
+	if err != nil {
+		return err
+	}
 	rows := make([]manifestRoute, 0)
 	if len(names) > 0 {
 		// Resolve at full capability so excluded routes remain visible. Never bind.
@@ -41,7 +50,9 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 		}
 		for _, d := range selected {
 			for _, r := range d.Declaration.Routes {
-				rows = append(rows, d.manifestRow(mode, r, writes[RouteKey{r.Method, r.Pattern}]))
+				row := d.manifestRow(mode, r, writes[RouteKey{r.Method, r.Pattern}])
+				row.PythonActivity = python[RouteKey{r.Method, r.Pattern}]
+				rows = append(rows, row)
 			}
 		}
 	}

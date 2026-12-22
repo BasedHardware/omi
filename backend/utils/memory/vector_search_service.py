@@ -9,6 +9,7 @@ Neutral ``vector_search_service`` is the source of truth. Canonical vector searc
 import logging
 import time
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, cast
 
 try:
@@ -21,6 +22,7 @@ try:
 except (ModuleNotFoundError, ImportError):
     delete_canonical_memory_vectors_by_ids = None
 
+from config.llm_spend import pinecone_enabled
 from database.memory_vector_repair_outbox import build_vector_repair_purge_outbox_records
 
 try:
@@ -34,6 +36,7 @@ except ImportError:
 
 from models.memory_search_gateway import SearchDecision, SearchMode, SearchVectorHit, hydrate_and_filter_vector_hits
 from models.product_memory import MemoryAccessPolicy, MemoryItem, MemoryItemStatus
+from utils.memory.atom_keyword_index import keyword_search_memory_ids
 from utils.memory.vector_search_telemetry import (
     VectorSearchTelemetryConfig,
     emit_memory_vector_search_telemetry,
@@ -51,6 +54,39 @@ MAX_MEMORY_VECTOR_MAX_QUERIES = 10
 # One search may drop at most this many stale index ids. The remainder waits
 # for a later request so a dirty index cannot turn a read into an unbounded delete.
 MAX_STALE_INDEX_DELETES_PER_REQUEST = 50
+
+
+def _lexical_memory_candidate_query(*, db_client: Any, required_projection_commit_id: str) -> Callable[..., Any]:
+    """Pinecone Exit candidate source: keyword-index ids carrying their authoritative fences.
+
+    Hits describe the item they were read from, so the gateway's freshness and
+    access checks still decide what is returned. Reads stay within the limit.
+    """
+
+    def query(uid: str, query_text: str, *, mode: SearchMode, limit: int) -> SimpleNamespace:
+        del mode
+        hits: List[SearchVectorHit] = []
+        for rank, memory_id in enumerate(keyword_search_memory_ids(uid, query_text, limit=limit, db_client=db_client)):
+            raw_payload: object = db_client.document(f'users/{uid}/memory_items/{memory_id}').get().to_dict()
+            if not isinstance(raw_payload, dict) or not raw_payload:
+                continue
+            item = MemoryItem.model_validate(raw_payload)
+            hits.append(
+                SearchVectorHit(
+                    memory_id=item.memory_id,
+                    score=1.0 / (rank + 1),
+                    projection_commit_id=(item.ledger_commit_id or '').strip() or required_projection_commit_id,
+                    vector_updated_at=item.updated_at,
+                    uid=item.uid,
+                    account_generation=item.account_generation,
+                    item_revision=item.item_revision,
+                    source_commit_id=item.source_commit_id,
+                    content_hash=item.content_hash,
+                )
+            )
+        return SimpleNamespace(hits=hits, rejected_count=0)
+
+    return query
 
 
 def fetch_default_vector_memory_search(
@@ -99,6 +135,10 @@ def fetch_default_vector_memory_search(
         required_account_generation=required_account_generation,
     )
     candidate_query = vector_query or query_memory_vector_candidates
+    if vector_query is None and not pinecone_enabled():
+        candidate_query = _lexical_memory_candidate_query(
+            db_client=db_client, required_projection_commit_id=required_projection_commit_id
+        )
     if candidate_query is None:
         raise RuntimeError('query_memory_vector_candidates is unavailable')
 

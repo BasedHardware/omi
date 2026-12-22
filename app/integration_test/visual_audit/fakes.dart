@@ -171,6 +171,8 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   BtDevice? get pairedDevice => device;
   @override
+  BtDevice? get accountPairedDevice => device;
+  @override
   BtDevice? get capabilityNormalizedDevice => device;
   @override
   bool get hasRememberedDevice => device?.id.isNotEmpty ?? false;
@@ -200,6 +202,8 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   SyncHealthEvaluation? get syncHealth => null;
   @override
   String get latestStableFirmwareVersion => '';
+  @override
+  bool get offersStableFirmwareRollback => false;
   @override
   String get currentFirmwareVersion => 'Unknown';
   @override

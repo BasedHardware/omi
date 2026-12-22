@@ -259,9 +259,12 @@ def test_repair_restages_the_recorded_lineage_and_language_whatever_the_retry_se
         {**ORIGINAL_LINEAGE, 'capture_evidence_claims': None},
         None,
     ):
-        context, languages = _repair_evidence(store, BINDING, {'bad': {}}, {**(retried or {}), 'filenames': ['a.bin']})
+        context, languages, overlap = _repair_evidence(
+            store, BINDING, {'bad': {}}, {**(retried or {}), 'filenames': ['a.bin']}
+        )
         assert context == {**ORIGINAL_LINEAGE, 'filenames': ['a.bin']}
         assert languages == {'bad': ORIGINAL_LANGUAGE}
+        assert overlap is None
     for proofs in ({}, {'bad': None}, {'bad': {'stt_language': None}}):
         assert held_reason(evidence_store({**intake, 'repair_languages': proofs}), None) == 'language_unproven'
     for record in ('not json', '[]', '{"recording_session_id": "x"}', 7):

@@ -15,7 +15,7 @@ if ! jq -e --arg sha "$GITHUB_SHA" '
       environment: "prod", branch: "main", expected_sha: $sha,
       break_glass_lock: "false", gateway_feature_mode: "chart-default",
       chat_agent_route: "chart-default", allow_direct_model_exception: "chart-default",
-      control_sha: "", evidence_request_id: "", evidence_request: "",
+      control_sha: "",
       image_tag: "", image_reference: "", helm_revision: "",
       stt_service_models: "", translation_service_models: "", listen_edge_image_digest: "",
       listend_source_sha: "", listend_image: "", listend_receiver_image: "",
@@ -24,11 +24,17 @@ if ! jq -e --arg sha "$GITHUB_SHA" '
   | ($i | type == "object")
   and (($i | keys) - ($defaults | keys) == [])
   and ($i.environment == "prod" and $i.branch == "main" and $i.expected_sha == $sha)
-  and ((($defaults + $i) | del(.mode, .listend_source_sha, .listend_image,
+  and ((($defaults + $i) | del(.mode, .helm_revision, .listend_source_sha, .listend_image,
                                .listend_receiver_image, .listend_install_run)) ==
-       ($defaults | del(.mode, .listend_source_sha, .listend_image,
+       ($defaults | del(.mode, .helm_revision, .listend_source_sha, .listend_image,
                          .listend_receiver_image, .listend_install_run)))
-  and (if $i.mode == "listend-dark-apply" then
+  and (if $i.mode == "listend-edge-one" or $i.mode == "listend-edge-zero" or $i.mode == "listend-image" then
+         ($i.helm_revision | test("^[1-9][0-9]{0,8}\\z"))
+         and ($i.listend_source_sha | test("^[0-9a-f]{40}\\z"))
+         and ($i.listend_image | test("^gcr[.]io/based-hardware/listend@sha256:[0-9a-f]{64}\\z"))
+         and (($defaults + $i) | .listend_receiver_image == "" and .listend_install_run == "")
+       elif ($defaults + $i).helm_revision != "" then false
+       elif $i.mode == "listend-dark-apply" then
          (($i.listend_source_sha // "") | test("^[0-9a-f]{40}$"))
          and (($i.listend_image // "") | test("^gcr\\.io/based-hardware/listend@sha256:[0-9a-f]{64}$"))
          and (($i.listend_receiver_image // "") | test("^gcr\\.io/based-hardware/backend@sha256:[0-9a-f]{64}$"))
@@ -40,6 +46,6 @@ if ! jq -e --arg sha "$GITHUB_SHA" '
        else false
        end)
 ' "$GITHUB_EVENT_PATH" >/dev/null; then
-  echo "Listend dispatch is outside the pinned dark apply/rollback contract" >&2
+  echo "Listend dispatch is outside the pinned listend contract" >&2
   exit 1
 fi

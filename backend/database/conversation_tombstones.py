@@ -127,11 +127,20 @@ def accept_deletion(
 
     def body(transaction):
         row_snapshot = conversation_ref.get(
-            field_paths=['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status', GO_SESSION_BINDING],
+            field_paths=[
+                'external_data',
+                'created_at',
+                'deleted',
+                'sync_merged_from',
+                'sync_merged_into',
+                'status',
+                GO_SESSION_BINDING,
+            ],
             transaction=transaction,
         )
-        # If undo removed a row this request already observed, do not acknowledge a tombstone-only delete.
-        if expected_exists and not row_snapshot.exists:
+        # If undo removed or a concurrent merge absorbed a row this request already
+        # observed, refuse to tombstone or erase a redirect donor.
+        if expected_exists and (not row_snapshot.exists or (row_snapshot.to_dict() or {}).get('sync_merged_into')):
             raise ConversationDeleteTargetChanged(conversation_id)
         tombstone = tombstone_ref.get(transaction=transaction)
         tombstone_exists = tombstone.exists
@@ -324,7 +333,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
 
         def body(transaction):
             row_snapshot = conversation_ref.get(transaction=transaction)
-            if not row_snapshot.exists:
+            if not row_snapshot.exists or (row_snapshot.to_dict() or {}).get('sync_merged_into'):
                 raise ConversationDeleteTargetChanged(conversation_id)
             tombstone = tombstone_ref.get(transaction=transaction)
             row = row_snapshot.to_dict() or {}

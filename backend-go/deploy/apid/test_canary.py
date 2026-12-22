@@ -15,6 +15,7 @@ import yaml
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 import canary  # noqa: E402
+import wave_plan  # noqa: E402
 
 DIGEST = "sha256:" + "a" * 64
 REVISION = "a" * 40
@@ -77,7 +78,7 @@ def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
     ]  # boost 1 is apid's default: no flag, so an image older than --rate-limit-boost still starts
     assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
     assert env_of(objects) == {
-        "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151",
+        "GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151",
         "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         # The maintenance_notice overlay reads the flag store; without it the body loses parity.
@@ -129,7 +130,7 @@ def test_refuses_malformed_redis_wiring(option):
 def test_dark_chart_can_use_the_shared_redis_without_the_canary():
     env = env_of(render("--set", "redisHostConfigMap.name=prod-omi-backend-config,redisPasswordSecret.name=prod-omi-backend-secrets",
                         "--set", "redisPort=13151"))
-    assert env == {"OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD}
+    assert env == {"GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD}
 
 
 def test_enabled_canary_requires_a_pinned_digest():
@@ -169,20 +170,22 @@ def test_prod_values_render_the_weight_zero_release():
     deployment = objects["Deployment"]
     pod = deployment["spec"]["template"]["spec"]
     (container,) = pod["containers"]
-    assert deployment["spec"]["replicas"] == 2
+    assert deployment["spec"]["replicas"] == 6
     assert container["image"] == f"gcr.io/based-hardware/apid@{DIGEST}"
     assert pod["serviceAccountName"] == "prod-omi-apid"
     assert container["resources"] == {"requests": {"cpu": "250m", "memory": "256Mi"}, "limits": {"cpu": "1", "memory": "1Gi"}}
     # Python's limits are base x RATE_LIMIT_BOOST (100 on the prod backend); apid applies the same.
     assert "--rate-limit-boost=100" in container["args"]
     assert env_of(objects) == {
-        "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
+        "GOMEMLIMIT": "640MiB", "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
         "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
-        # Waves 2A-2D loaded ahead of their routes (test_wave_plan.py pins them to waves.json).
+        "TYPESENSE_HOST": {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "TYPESENSE_HOST"}},
+        "TYPESENSE_API_KEY": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "TYPESENSE_API_KEY"}},
+        # Keep the secret references fixed and match all literals through the hosted MCP waves.
         **{name: {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": name}}
-           for name in ("GITHUB_TOKEN", "ADMIN_KEY", "GOOGLE_MAPS_API_KEY", "ENCRYPTION_SECRET")},
-        "ADMIN_KEY_AUTH_ENABLED": "true", "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD": "1683", "REVIEW_SURFACE_MODE": "on",
+           for name in ("GITHUB_TOKEN", "ADMIN_KEY", "GOOGLE_MAPS_API_KEY", "ENCRYPTION_SECRET", "GO_BATCH_SESSION_UID_ALLOWLIST", "MEMORY_V3_CURSOR_SECRET")},
+        **{e["name"]: e["value"] for e in wave_plan.wave("mcp-read-post")["env"]},
     }
     # Rolls under live traffic: a new pod is Ready before an old one stops, and one always stays.
     assert deployment["spec"]["strategy"] == {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}}
@@ -221,6 +224,9 @@ def test_apid_install_pins_weight_zero_after_prod_values():
     assert '-f "$CHART/values-prod.yaml"' in install
     assert install.index("values-prod.yaml") < install.index("--set canary.weight=0 --set trafficEnabled=false")
     assert "--rollback-on-failure --wait --timeout 5m" in install
+    replicas = render(*INSTALL)["Deployment"]["spec"]["replicas"]
+    assert f'assert docs["Deployment"]["spec"]["replicas"] == {replicas},' in job
+    assert f'[[ "$ready" == {replicas}/{replicas} ]]' in job
     assert "RELEASE: prod-omi-apid" in job and "NAMESPACE: prod-omi-backend" in job
 
 # --- URL-map plan ----------------------------------------------------------------------------
@@ -383,7 +389,7 @@ def test_gate_rolls_back_even_on_thin_data():
 
 
 @pytest.mark.parametrize(("changes", "reason"), [
-    ({"window_minutes": 30}, "window"), ({"canary__requests": 100}, "requests"), ({"parity__samples": 0}, "parity"),
+    ({"window_minutes": 14}, "window"), ({"canary__requests": 100}, "requests"), ({"parity__samples": 0}, "parity"),
 ])
 def test_gate_holds_on_thin_data(changes, reason):
     assert canary.gate(observation(**changes), REVISION, 1) == {"decision": "HOLD", "to_weight": 1, "reasons": [reason]}

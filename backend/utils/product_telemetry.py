@@ -25,6 +25,8 @@ from __future__ import annotations
 import importlib
 import logging
 import os
+import re
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
@@ -85,19 +87,63 @@ MCP_EVENTS = frozenset(
 )
 # utils.capture_day_mark: at most one row per account per captured day.
 CAPTURE_MARK_EVENTS = frozenset({'Capture Day Marked'})
+# Separate from the mobile row impression, which only the client can observe.
+AUTO_MONTHLY_ASSIGNED = 'Subscription Auto Monthly Assigned'
+AUTO_MONTHLY_EVENTS = frozenset(
+    {
+        AUTO_MONTHLY_ASSIGNED,
+        'Subscription Auto Monthly Notice Sent',
+        'Subscription Auto Monthly Paid',
+        'Subscription Auto Monthly Declined',
+        'Subscription Auto Monthly Skipped',
+    }
+)
 # Server-assigned experiments' exposure and outcomes (utils/other/first_week_silence_push.py,
-# utils/other/skip_day_silence_push.py), so the notifications job, whose product family is off,
-# records them and nothing else.
-EXPERIMENT_EVENTS = frozenset(
+# utils/other/skip_day_silence_push.py, utils/other/wear_reactivation.py), so the notifications
+# job, whose product family is off, records them and nothing else.
+EXPERIMENT_EVENTS = AUTO_MONTHLY_EVENTS | frozenset(
     {
         '$feature_flag_called',
+        'Wear Morning Push Experiment Result',
         'First Week Silence Day Recorded',
         'First Week Recording Days',
         'Skip Day Silence Day Recorded',
         'Skip Day Recording Days',
+        'Wear Reactivation Push Result',
+        'Wear Reactivation Recorded',
     }
 )
 SYNC_FAMILIES = frozenset({'billing', 'capture_mark', 'experiment'})
+# SCA-3665: per-process cap on debug-named events (same tokens as DEBUG_TOKENS in
+# scripts/check_posthog_config.py), so a server retry loop cannot flood PostHog.
+# Billing, capture-mark, MCP and experiment events are never capped.
+DEBUG_EVENT_HOURLY_CAP = 20
+DEBUG_EVENT_DAILY_CAP = 100
+_DEBUG_TOKENS = frozenset(
+    ('failed', 'error', 'health', 'wedge', 'stuck', 'diagnostic', 'retry', 'throttled', '401')
+    + ('observation', 'coverage', 'fallback')
+)
+_UNCAPPED_EVENTS = BILLING_EVENTS | CAPTURE_MARK_EVENTS | MCP_EVENTS | EXPERIMENT_EVENTS
+_debug_counts: dict[str, list[int]] = {}  # event -> [utc hour, count, utc day, count]
+_debug_lock = Lock()
+
+
+def debug_cap_reached(event: str, now: Optional[float] = None) -> bool:
+    """True when this process already sent the hourly or daily cap of a debug-named event."""
+    if event in _UNCAPPED_EVENTS or not any(t in _DEBUG_TOKENS for t in re.split(r'[^a-z0-9]+', event.lower())):
+        return False
+    hour = int((time.time() if now is None else now) // 3600)
+    with _debug_lock:
+        counts = _debug_counts.setdefault(event, [hour, 0, hour // 24, 0])
+        if counts[0] != hour:
+            counts[0:2] = [hour, 0]
+        if counts[2] != hour // 24:
+            counts[2:4] = [hour // 24, 0]
+        if counts[1] >= DEBUG_EVENT_HOURLY_CAP or counts[3] >= DEBUG_EVENT_DAILY_CAP:
+            return True
+        counts[1] += 1
+        counts[3] += 1
+    return False
 
 
 def _family(event: str) -> str:
@@ -112,7 +158,7 @@ def _family(event: str) -> str:
     return 'product'
 
 
-def _capture_project_key(event: str) -> Optional[str]:
+def _capture_project_key(event: str, server_assigned: bool = False) -> Optional[str]:
     """Resolve only the owning family's configuration; invalid is not absent."""
     global _invalid_key_logged
     if event in BILLING_EVENTS:
@@ -129,7 +175,12 @@ def _capture_project_key(event: str) -> Optional[str]:
             # A present mark token decides alone, valid or not.
             raw = os.getenv('POSTHOG_CAPTURE_MARK_TOKEN') or raw
         elif event in EXPERIMENT_EVENTS:
-            # Likewise a present experiment token.
+            # The API service owns yearly-decline telemetry and the exposure of an experiment it
+            # assigns itself (utils/flag_experiments.py, ``server_assigned``). It never creates a
+            # second $feature_flag_called for an impression the client records.
+            if os.getenv('K_SERVICE') == 'backend' and event not in AUTO_MONTHLY_EVENTS:
+                if not (server_assigned and event == '$feature_flag_called'):
+                    return None
             raw = os.getenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN') or raw
     key = raw.strip() if raw else ''
     if key.startswith('phc_'):
@@ -250,10 +301,10 @@ def _capture_error(error: Exception, batch: Any) -> None:
     _fallback()
 
 
-def get_server_posthog_client(event: str = '') -> Optional[Any]:
+def get_server_posthog_client(event: str = '', *, server_assigned: bool = False) -> Optional[Any]:
     if _injected_client is not None:
         return _injected_client
-    api_key = _capture_project_key(event)
+    api_key = _capture_project_key(event, server_assigned)
     if api_key is None:
         return None
     family = _family(event)
@@ -283,12 +334,15 @@ def emit_product_event(
     event: str,
     properties: Mapping[str, Any],
     timestamp: Optional[datetime] = None,
+    server_assigned: bool = False,
 ) -> bool:
     """Return capture acceptance; telemetry failures never fail the owning operation."""
     if not uid:
         return False
+    if debug_cap_reached(event):
+        return False
     try:
-        client = get_server_posthog_client(event)
+        client = get_server_posthog_client(event, server_assigned=server_assigned)
         if client is None:
             _fallback('config_incomplete')
             return False
@@ -297,6 +351,8 @@ def emit_product_event(
         )
         if timestamp is not None:
             capture_args['timestamp'] = timestamp
+        if event in (AUTO_MONTHLY_ASSIGNED, '$feature_flag_called') and properties.get('$insert_id'):
+            capture_args['uuid'] = properties['$insert_id']
         if event in BILLING_EVENTS and properties.get('$insert_id'):
             capture_args['uuid'] = properties['$insert_id']
             if properties.get('occurred_at'):
@@ -315,5 +371,6 @@ def emit_product_event(
 def set_product_telemetry_client_for_tests(client: Optional[Any]) -> None:
     global _injected_client, _invalid_key_logged
     _posthog_clients.clear()
+    _debug_counts.clear()
     _injected_client = client
     _invalid_key_logged = False

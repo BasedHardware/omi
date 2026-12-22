@@ -16,6 +16,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
       wal.syncStartedAt = null;
       wal.syncEtaSeconds = null;
       wal.allowanceHeldUntil = 0;
+      wal.allowanceHeld = false;
       wal.onDeviceOnly = true;
       // Recording-time evidence stays "not phone-only"; a null would let the legacy import
       // repair clear [Wal.onDeviceOnly] again on the next load.
@@ -82,6 +83,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
       wal.syncStartedAt = null;
       wal.syncEtaSeconds = null;
       wal.allowanceHeldUntil = 0;
+      wal.allowanceHeld = false;
       wal.holdForUser = false;
       wal.onDeviceOnly = true;
       wal.capturedOnDeviceOnly ??= false;

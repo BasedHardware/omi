@@ -452,12 +452,14 @@ final class ManualDeviceSessionScheduler: DeviceSessionScheduling {
   }
 
   private var actions: [ScheduledAction] = []
+  private(set) var scheduledDelays: [Duration] = []
   var activeActionCount: Int { actions.filter { $0.action != nil }.count }
 
   func schedule(
     after delay: Duration,
     action: @escaping @MainActor () -> Void
   ) -> any DeviceSessionScheduledAction {
+    scheduledDelays.append(delay)
     let scheduled = ScheduledAction(action: action)
     actions.append(scheduled)
     return scheduled

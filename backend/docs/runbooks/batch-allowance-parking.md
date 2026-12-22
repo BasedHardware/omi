@@ -278,6 +278,13 @@ parking/release state transactions; the existing funded-allowance usage-ledger
 read once per changed generation and subsequent normal admission/projection
 work remain separate measured workloads, not zero-cost operations.
 
+## Held audio download returns 404
+
+A 404 alone does not prove that a held job was released or its audio deleted.
+The download also returns `held_unit_not_found` after conversation deletion or
+a [recording privacy change](../listen_pusher_pipeline/changes/2026-12-17-held-replay-privacy.md).
+Both refusals leave the job held. Do not retry the download on that response.
+
 ## Month rollover does not release held audio (SCA-6157)
 
 David, 2026-12-01: over-allowance audio stays parked until the owner chooses

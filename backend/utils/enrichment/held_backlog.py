@@ -122,6 +122,7 @@ def _paid_through(uid: str, *, firestore_client, transaction) -> tuple[float | N
 
 
 SOURCE_FIELDS = (
+    'processing_tier',
     'recording',
     'v3_derived',
     'deleted',
@@ -164,10 +165,10 @@ def _seconds(value) -> float | None:
 def _source_refusal(data: dict) -> str | None:
     """The summary_delivery refusals that apply to a stand-in held conversation, plus this lane's exclusions.
 
-    Its stand-in title is a historical or server minimum, so the provenance and terminal-marker refusals
-    do not apply. v3 recordings and derived cards, idle commitments, merge survivors, redirects and live
-    owners keep their own summary owner.
+    A server minimum can qualify. Historical speech reserves the summary for the owner to open.
     """
+    if data.get('processing_tier') == 'historical':
+        return 'source'
     if present(data.get('structured')) or data.get('summary_completed_at') or data.get('summary_output_present'):
         return 'duplicate'
     if (

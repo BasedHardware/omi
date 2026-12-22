@@ -38,3 +38,9 @@ per column. A filtered run reports only the selected commands.
   need no HTTP or scrape endpoints. Static matches cannot prove a handler is
   mounted at runtime. Check live readiness, drain timing, native images and
   log ingestion separately before cutover.
+* **Rollout delays** (`ruling: R-20261215-01`) are Go tests over `deploy/`, so `make check`
+  runs them: `TestApidStageWindowsAreShort` holds apid's stage window at 15 minutes or less and
+  refuses wave stages other than 0, 10, 100 without `physicsClockReason`;
+  `TestDeployDocsHaveNoBareHourHolds` refuses a hold over 15 minutes in a deploy or cmd README
+  or an apid script unless its paragraph names a `PHYSICS:` clock or a `ruling: R-` ID
+  (`TestBareHoldDetector` pins what counts as a hold).

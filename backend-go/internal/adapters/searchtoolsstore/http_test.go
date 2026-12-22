@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	st "github.com/BasedHardware/omi/backend-go/internal/api/searchtools"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -42,6 +43,21 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+func TestRetrievalWithoutVectorProjection(t *testing.T) {
+	b := open(t, nil)
+	auth := apitest.Bearer(owner)
+	b.put(t, "users/"+owner+"/memory_control/state", st.Object{
+		"grants": st.Object{"omi_chat": st.Object{"default_memory": true}},
+	})
+	b.request(t, "GET", "/memory/search?query=topic", "", auth, 200, "short_term")
+	b.request(t, "GET", "/v1/tools/conversations?offset=2&include_transcript=no", "", auth, 200, "recent")
+	b.request(t, "POST", "/v1/tools/conversations/search", `{"query":"topic","transcript_query":"literal"}`, auth, 200, "topic")
+	b.request(t, "GET", "/memory/vector/search?query=topic", "", auth, 403, "missing_vector_projection_commit_id")
+	if b.svc.calls != 0 {
+		t.Fatalf("vector candidate requests without projection = %d", b.svc.calls)
+	}
+}
+
 func TestOverview(t *testing.T) {
 	b := open(t, nil)
 	const base = "users/" + owner + "/"
@@ -61,6 +77,19 @@ func TestOverview(t *testing.T) {
 		b.put(t, base+"memory_items/"+id, st.Object{"status": "active"})
 	}
 	b.request(t, "GET", "/v1/search/overview", "", apitest.Bearer(owner), 200, `"memories":2`)
+}
+
+func TestRecentTasksWithoutVectorProjection(t *testing.T) {
+	b := open(t, nil)
+	const base = "users/" + owner + "/"
+	b.put(t, base+"memory_control/state", st.Object{})
+	now := b.store.Clock.Now()
+	b.put(t, base+"action_items/a", st.Object{"description": "older", "created_at": now.Add(-time.Hour)})
+	b.put(t, base+"action_items/z", st.Object{"description": "newest", "created_at": now})
+	w := b.request(t, "GET", "/v1/tools/action-items?limit=1", "", apitest.Bearer(owner), 200, "newest")
+	if strings.Contains(w.Body.String(), "older") {
+		t.Fatal(w.Body.String())
+	}
 }
 
 func TestTaskLifecycle(t *testing.T) {

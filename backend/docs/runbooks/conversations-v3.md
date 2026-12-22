@@ -40,8 +40,10 @@ containing this PR; unset/invalid yields unknown and cannot qualify deletion evi
 ## Stage queues
 
 Rollout switch `stage_queues` (Omi flag store rule, per account, default off; one reader,
-`utils/conversations/v3/handoff.py`). It only chooses where the next stage of an owner's work runs. Design and
-evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
+`utils/conversations/v3/handoff.py`). It chooses whether background summaries and memories run in their own
+stage queues or inline; user-End wakes (`manual_end_id`, `native_manual_ready`, `finish_wake`) route onto
+`conversations-v3-user` regardless of `stage_queues` (falling back to `conversations-v3` on enqueue failure).
+Design and evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
 
 | Queue | Carries | Handler |
 |---|---|---|
@@ -99,10 +101,14 @@ conversation's summary.
 ## Reconcile pass budget
 
 Cloud Tasks reconcile deliveries share a 120-second monotonic budget across builder passes, inline
-summaries and subsequent work. Outline and notes model waits use the remaining budget. Admission of
+summaries and subsequent work. A leased background summary with Flex headroom can extend that pass
+once by 42 seconds (162 seconds total). Retries and later rows share the same deadline.
+See the [Flex budget](conversation-flex-replay.md). Outline and notes model waits use the remaining budget. Admission of
 additional work pauses at a safe boundary, and the route returns HTTP 409 `policy_defer` to retry the
-original payload. A delivery that settled a summary before the budget ran out instead re-creates the same
-payload, due now, on the queue that delivered it, and answers 200 `continued`; a refused name, a failed create
+original payload. A delivery that settled a summary before the budget ran out instead re-creates the task 3 s ahead
+(`CONTINUATION_DELAY_SECONDS`) so the current handler unwinds cleanly, on the queue that delivered it—or back
+onto `conversations-v3` with `lane='user'` stripped if a `conversations-v3-user` delivery yielded on
+background rows after its manual Ends settled—and answers 200 `continued`; a refused name, a failed create
 or missing Cloud Tasks headers keep the 409
 ([change note](../listen_pusher_pipeline/changes/2026-12-13-budget-yield-continuation.md)). Rows a user ended
 are written first on every lane, so an End that lands during such a chain is written on the next pass.
@@ -463,11 +469,18 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   is due on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the backoff
   ladder up to the one-hour ceiling. Another head or another reason starts a new run; parks that name no
   head leave it as it is. A run from before the recording last became pending is dropped.
-- **Alone in time.** Checked only on a due park. Not while another pending recording's time is within
-  10 seconds of the head's own (the widest window the outline matches two recordings over): the park
-  then counts `outcome="overlap"` and the owner stays parked. A head whose time cannot be checked (still
+- **Isolation.** On a due park the builder checks pending recordings within 10 seconds of the head's
+  time. An overlap keeps the owner parked unless the entire group qualifies below. A source closure
+  budget always requires isolation. A head whose time cannot be checked (still
   recording, unreadable, more than 32 other pending recordings from 12 hours before it to its end, a
   failed read) counts `outcome="unproven"`.
+- **Derived budget groups.** For `v3_derived_budget`, all overlaps must be unclaimed, completed and inside
+  the head's speech span. Each source must be readable, pending and unchanged for at least 75 minutes,
+  past any settlement wait by that much, with no outstanding batch transcript. A truncated page,
+  unreadable nonterminal peer, competing hold or insufficient room blocks the group. The lease transaction
+  rechecks each member's revision and pending bit in one masked BatchGet of at most 32 documents. A late
+  write invalidates the entire group. The builder never extends an active peer hold. On success the
+  next pass can reach unrelated recordings while every group member remains pending.
 - **Fence while held.** A load that reads any recording within 10 seconds of a held head's time, as a
   seed or through a closure, placed or owed, loads the head too. If that load overflows, the park names no
   head, ends the head's hold and counts `outcome="pulled_back"`. `v3_set_aside_reason` then reads
@@ -483,9 +496,20 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   pruning are the size quarantine's.
 - **Deleted target.** A `target_deleted` park is set aside the same way when its commit names the head:
   every tombstoned id in the plan is a new window and one pending recording alone feeds them. The head
-  stays `v3_pending` and unplanned while held, so nothing is created under another id. The allowlist does
+  and all completed pending recordings meeting its time in the bounded peer read are held together.
+  Each uses one head slot and the same loader fence. An open overlap, truncated read, conflicting hold
+  or insufficient room leaves the group parked. Held recordings stay pending and the deletion tombstone
+  continues to prevent publication under the deleted id. The allowlist does
   not apply. A held head that feeds a deleted id again after a load pulled it back in is released as
   `pulled_back`. A set-aside clears the backoff so the next seed runs on the post-park wake.
+- **Indirect size failures.** If direct quarantine cannot attribute a named oversized derived
+  document, the builder checks whether the only pending seed loaded that document through
+  stored claims, sources or time neighbours. All loaded rows must be complete and readable,
+  without deleted spans, independent roots or held sources. After the same five parks over
+  75 minutes the bounded peer check must prove isolation. The head stays pending, uses the
+  time fence and does not receive the direct size quarantine alert. The blocked reason stays
+  `document_too_large`. Count these decisions under `reason="oversize_dependency"` on the
+  set-aside counter. See the [change note](../listen_pusher_pipeline/changes/2026-12-22-v3-oversize-dependency.md).
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
   (a stored row, a patched neighbour, or a window fed by more than one recording).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
@@ -606,7 +630,9 @@ one-line windows) parks with `v3_bounded_pending_attempted` already set. The own
 `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` is bound on every loader from its Secret Manager secret, pinned to
 one version (`deploy/runtime_env/prod.overlay.yaml`). Version 1 is `none` and admits nobody; version 2 admits
 the first measured owner (#27655); version 3 is version 2 plus one watch-high parked owner (David 2026-12-15,
-SCA-9095). Rollback from version 3: pin version 2. Owner tags never go in Git (this repository is public), so the list reaches
+SCA-9095); version 4 is version 3 plus Support's parked account (Chief of Staff 2026-12-15 after #28497 24h
+clean check; paired with `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'40'` on all four loaders). Rollback from
+version 4 / `'40'`: pin `version: '3'` and `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'20'`. Owner tags never go in Git (this repository is public), so the list reaches
 the loaders only through Secret Manager. Rollback: pin version 1 and roll the four loaders.
 
 **Before the first owner (done 2026-12-10, #27910; kept for a rebuild).** This step needs an operator with Secret Manager and
@@ -649,7 +675,7 @@ and the owner is woken again each minute, so the budget counts attempts. Every b
 owner charges one attempt to `v3_locked_day` / `v3_locked_passes` on the builder lease, in its own
 transaction under the held lease, before the load reads anything. That covers a capped attempt and each
 smaller-page retry, a commit interrupted after a committed prefix, a smaller page that fits the origin
-bound, and a parked pass. `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` (default 20) is the day's budget. A
+bound, and a parked pass. `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` (default 20; production sets 40) is the day's budget. A
 spent day, a lease that is not held, or a charge that cannot be written loads with the origin bound, so
 the owner parks as before.
 
@@ -682,28 +708,30 @@ is **about 1.6M Firestore reads (20 x 78k) and about 0.12M lake GETs (20 x 6k)**
 closure's rows are inline, which is every row in prod today: prod admits no lake writes (`OBJECT_LAKE_WRITE_ENABLED`
 false, and the prod stage is not a lake write stage). If lake writes are ever admitted, each offloaded row's upload
 also runs the upload-candidate protocol (owner-fence reads and candidate transactions, reuse included); restate
-this ceiling before that rollout. Measured attempts read 6.5k to 22k, so a typical day is well under it. A listed owner can spend its 20
-attempts early in the UTC day and then runs at the origin bound, parking as before, until 00:00Z resets the
-day: in the readback, a `v3_locked_passes` of 20 with pending still owed is that case, not a regression. The
+this ceiling before that rollout. Measured attempts read 6.5k to 22k, so a typical day is well under it. A listed owner can spend its daily
+budget (40 attempts in production, code default 20) early in the UTC day and then runs at the origin bound, parking as before, until 00:00Z resets the
+day: in the readback, a `v3_locked_passes` at the configured cap (40 in prod; 20 default) with pending still owed is that case, not a regression. The
 readback reports both terms: Firestore reads per attempt, and lake object GETs on the lake bucket (Cloud Monitoring
 `storage.googleapis.com/api/request_count`, method `ReadObject`, an aggregate read with `ro-prod`). Parked retries after the
 budget is spent run at the origin bound, as for any parked owner today. Admit owners one at a time first. A
 step expected to exceed 10M reads a day (more than about six listed owners) needs the Firestore cost owner
 (SCA-2173).
 
-**Production is set to 16 batches** (since 2026-12-13, all four loaders), so that a closure whose stored speech splits into more
-than six batches can be saved. The figures above are the code default's, 6. At 16:
+**Production is set to 16 batches and 40 daily passes** (16 batches since 2026-12-13; 40 passes since 2026-12-15, all four loaders), so that a closure whose stored speech splits into more
+than six batches can be saved. The figures above are the code default's, 6 batches / 20 passes. At 16 batches:
 - rows: the allowance is the bound (1,024 + 2,048 = 3,072), not 16 x 449;
 - load: at most 2 x 3,072 + 1 derived documents and 400 sources, about 6.5k reads;
 - commit: each batch reads the closure again, 16 x (3,072 + 2), and looks its own rows up among the deleted
   conversations, 3,072 in all. That is about 52k, three times at most, plus one read back of the stored rows (3,072):
   about 160k;
-- an attempt: about 166k. Twenty attempts: **about 3.3M Firestore reads per listed owner per day**. If all
-  16 x 449 = 7,184 slots held new conversations, which are also looked up among the stored ones, it would be about 204k
-  and **4.1M**. `tests/unit/test_conversations_v3_locked_save.py` keeps the production values under 10M;
-- lake GETs: about 7k per attempt and 0.14M per day, still zero while rows are inline.
+- an attempt: about 166k (204k if all 16 x 449 = 7,184 slots held new conversations looked up among the stored ones).
+  At production's **40 attempts** (code default 20 would be 3.3M / 4.1M): worst-case **about 6.6M Firestore reads per listed
+  owner per day** (8.2M if every slot were new, 9.2M worst-day bound in `tests/unit/test_conversations_v3_locked_save.py`,
+  which keeps one owner's production values under 10M). By comparison, `#28497` 24h readback observed ~66k reads/day
+  on the first owner (now drained to 0 pending);
+- lake GETs: about 7k per attempt and 0.28M per day at 40 attempts (0.14M at 20), still zero while rows are inline.
 
-So at most **two** listed owners fit under 10M reads a day, not six: a third needs the Firestore cost owner (SCA-2173).
+Version 4 lists 3 owners (first already drained, SCA-9095, and Support's parked account), approved by Chief of Staff 2026-12-15 under the existing stop gates; further expansion needs the Firestore cost owner (SCA-2173).
 
 A 16-batch save is 16 transactions. It can stop between two of them (instance gone, lease lost). What is stored by then
 is whole conversations with their claims, and every recording stays owed until the last batch, so the next pass finishes

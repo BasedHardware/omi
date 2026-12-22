@@ -6,6 +6,7 @@ import { requireScope } from "@/lib/auth";
 import type {
   PayoutApp,
   PayoutWithAppInfo,
+  SkippedPayoutAccount,
 } from "@/lib/services/omi-api/types";
 import { getStripeRead } from "@/lib/stripe";
 
@@ -175,6 +176,8 @@ export async function GET(request: NextRequest) {
   }
   try {
     const accounts = await discoverAccounts();
+    // Keep every discovered account's position fixed, even when its read
+    // fails. Filtering this roster would shift the cursor's tie-break order.
     const roster = createHash("sha256")
       .update(JSON.stringify([auth.uid, accounts]))
       .digest("hex");
@@ -187,7 +190,7 @@ export async function GET(request: NextRequest) {
     if (!accounts.length)
       return reply({ payouts: [], nextCursor: null, partial: false });
     const stripe = getStripeRead();
-    let failedAccounts = 0;
+    const skippedAccounts: SkippedPayoutAccount[] = [];
     let providerHasMore = false;
     type Candidate = {
       payout: Stripe.Payout;
@@ -215,8 +218,13 @@ export async function GET(request: NextRequest) {
           })
       );
       batch.forEach((result, offset) => {
+        const index = start + offset;
         if (result.status === "rejected") {
-          failedAccounts++;
+          const { account, apps } = accounts[index];
+          skippedAccounts.push({
+            account,
+            apps: apps.map(({ id, name }) => ({ id, name })),
+          });
           return;
         }
         const page = result.value;
@@ -224,7 +232,7 @@ export async function GET(request: NextRequest) {
         page.data.forEach((payout, i) =>
           candidates.push({
             payout,
-            index: start + offset,
+            index,
             lastKnown: page.has_more && i === page.data.length - 1,
           })
         );
@@ -237,19 +245,16 @@ export async function GET(request: NextRequest) {
       candidates = candidates.slice(0, limit + 1);
     }
 
-    if (failedAccounts) {
-      // A missing account may own the newest row. Returning even a prefix
-      // would let a retry skip records. The caller keeps its input cursor.
-      const partial = failedAccounts < accounts.length;
+    if (skippedAccounts.length === accounts.length) {
       return reply(
         {
           payouts: [],
           nextCursor: null,
-          partial,
-          failedAccounts,
+          partial: false,
+          failedAccounts: skippedAccounts.length,
           error: "Could not load all payout sources.",
         },
-        partial ? 200 : 502
+        502
       );
     }
 
@@ -274,7 +279,11 @@ export async function GET(request: NextRequest) {
         row(payout, accounts[index].apps)
       ),
       nextCursor,
-      partial: false,
+      partial: skippedAccounts.length > 0,
+      ...(skippedAccounts.length > 0 && {
+        failedAccounts: skippedAccounts.length,
+        skippedAccounts,
+      }),
     });
   } catch {
     return reply({ error: "Could not load payout sources." }, 502);

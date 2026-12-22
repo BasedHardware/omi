@@ -3,6 +3,7 @@
 from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import provider_stt_admission
 
+import asyncio
 import json
 import logging
 import time
@@ -1130,11 +1131,15 @@ async def test_active_legacy_owner_is_acknowledged_never_readmitted(dark_intake)
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [True, False])
 @pytest.mark.parametrize(
-    'mode_name,vendor_table,service',
-    [('DRAINING', True, 'soniox'), ('DRAINING', False, 'modulate'), ('ON', True, 'modulate')],
+    'mode_name,vendor_table,ja_service,und_service',
+    [
+        ('DRAINING', True, 'modulate', 'soniox'),
+        ('DRAINING', False, 'modulate', 'modulate'),
+        ('ON', True, 'modulate', 'modulate'),
+    ],
 )
 async def test_guarded_sync_units_use_provider_before_gpu_admission(
-    dark_intake, monkeypatch, enabled, mode_name, vendor_table, service
+    dark_intake, monkeypatch, enabled, mode_name, vendor_table, ja_service, und_service
 ):
     from types import SimpleNamespace
 
@@ -1205,7 +1210,7 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(
     if not enabled:
         assert outbox.enqueued == [] and dark_intake.woken == []
         return
-    assert [row['policy']['provider_service'] for row in rows] == ['none', service, service]
+    assert [row['policy']['provider_service'] for row in rows] == ['none', ja_service, und_service]
     assert [row['stt_route']['language'] for row in rows[1:]] == ['ja', 'und']
     assert [entry[0] for entry in outbox.enqueued] == ids[1:]
     assert [entry[0] for entry in dark_intake.woken] == ids[1:]
@@ -1222,7 +1227,7 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(
         assert provider.run(segment_id).reason == 'processed'
         assert job(store, segment_id)['state'] == 'result_ready'
     assert vendor.calls == 2
-    assert {result['words_provider'] for result in artifacts.results.values()} == {service}
+    assert [result['words_provider'] for result in artifacts.results.values()] == [ja_service, und_service]
     merge = OrderedMerge(store)
     assert [merge.commit_next(OWNER, now)['segment_id'] for _ in ids] == ids
 
@@ -2089,7 +2094,7 @@ def test_native_finish_shadow_handoff_requires_current_provider_owner(world, mon
 
 def test_paid_vad_clips_valid_end_of_file_overrun_to_pcm_duration():
     inspection = (SPEECH[0], 5.0, [{'start': 0.0, 'end': 5.05}])
-    assert provider_stt._attempt_vad(inspection) == {'audio': 5.0, 'speech': 5.0, 'retained': 5.0}
+    assert provider_stt._vad_measurement(inspection) == {'audio': 5.0, 'speech': 5.0, 'retained': 5.0}
 
 
 def _paid_vad():
@@ -2144,3 +2149,68 @@ def test_legacy_or_invalid_measurement_cannot_bias_any_paid_vad_series(measureme
     before = _paid_vad()
     vendor_route_metrics.paid_vad('modulate', {'attempt_vad': measurement}, 'ja')
     assert _paid_vad() == before
+
+
+def test_provider_stt_sends_full_audio_for_unsupported_language(world, monkeypatch):
+    """K-043 removed vendor VAD slicing: the vendor, health caps and billing all see the full unit."""
+    _, store = world
+    route = SttRoute('provider', 'unsupported_language', 'modulate', 'ja')
+    admit(monkeypatch, store, [replace(item('p1', 10), duration_seconds=10.0)], 'content-p', route)
+    original = (b''.join(bytes([i, 0]) * 4000 for i in range(40)), 10.0, [{'start': 1.0, 'end': 9.0}])
+    health = Mock()
+    health.allows.return_value = (True, None)
+    health.reserve.return_value = (True, None)
+    vendor = Mock(side_effect=Vendor())
+    ProviderSttStage(
+        store,
+        Artifacts(),
+        stt=vendor,
+        allowed=lambda *_: True,
+        inspect=lambda *_: original,
+        clock=lambda: 200.0,
+        health=health,
+        armed=lambda: True,
+    ).run('p1')
+    assert vendor.call_count == 1 and vendor.call_args.args[2] == original
+    health.reserve.assert_called_once_with('modulate', 10.0)
+    assert 'sent' not in job(store, 'p1')['provider_intent']['attempt_vad']
+    assert job(store, 'p1')['provider_attempts'][0]['audio_seconds'] == 10
+
+
+@pytest.mark.parametrize('timing', ['queued', 'before_intent', 'after_intent', 'unmarked'])
+@pytest.mark.parametrize('native', [True, False])
+def test_retained_provider_redelivery_preserves_obligation(world, monkeypatch, timing, native):
+    _, store = world
+    admit(monkeypatch, store, [item('late', 10)], 'content-late', JA)
+    unit = store.rows['jobs', 'late']
+    unit['projection_binding'].update(native_record=native, record_origin=not native, target_conversation_id='conv-1')
+    target = store.rows['conversations', f'{OWNER}/conv-1'] = {'record_audio_closed': True}
+    if timing == 'queued':
+        target['retained_without_transcription_at'] = False
+
+    def inspect(*args):
+        if timing == 'before_intent':
+            target['retained_without_transcription_at'] = None
+        return SPEECH
+
+    artifacts, vendor = Artifacts(), Vendor()
+    worker = stage(store, artifacts, vendor, inspect=inspect)
+    if timing == 'after_intent':
+        start = worker.protocol.start
+
+        def tag_after_start(*args, **kwargs):
+            started = start(*args, **kwargs)
+            target['retained_without_transcription_at'] = None
+            return started
+
+        monkeypatch.setattr(worker.protocol, 'start', tag_after_start)
+    outcome = worker.run('late')
+    if timing == 'unmarked':
+        assert vendor.calls == 1
+        return
+    assert outcome.outcome == 'deferred'
+    assert worker.run('late').outcome == 'deferred'
+    assert not vendor.calls and not artifacts.results
+    assert job(store, 'late')['state'] == (RUNNING if timing == 'after_intent' else PENDING)
+    assert ('provider_intent' in job(store, 'late')) == (timing == 'after_intent')
+    assert artifacts.fetches == int(timing != 'queued')

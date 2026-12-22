@@ -163,6 +163,34 @@ it("formats native amounts in the correct Stripe currency units", async () => {
   }
 });
 
+it("shows healthy payouts and skipped accounts until the operator refreshes", async () => {
+  fixtures.fetchPage
+    .mockResolvedValueOnce({
+      ...page([row()], "opaque"),
+      partial: true,
+      skippedAccounts: [
+        {
+          account: "acct_unavailable",
+          apps: [{ id: "3", name: "Unavailable App" }],
+        },
+      ],
+    })
+    .mockResolvedValueOnce(page([row("po_extra")]))
+    .mockResolvedValueOnce(page([row("po_recovered")]));
+  render(<Payouts />);
+  await screen.findByText("Payout ID: po_example");
+  expect(screen.getByRole("alert").textContent).toContain("Unavailable App");
+  expect(screen.getByRole("alert").textContent).toContain("acct_unavailable");
+  await loadMore();
+  await screen.findByText("Payout ID: po_extra");
+  expect(screen.getByRole("alert").textContent).toContain(
+    "1 Stripe account skipped"
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText("Payout ID: po_recovered");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it.each(["partial", "offline"])(
   "preserves loaded payouts and retries the same cursor after a %s source failure",
   async (kind) => {

@@ -73,6 +73,29 @@ def clear_admission(uid: str) -> int:
     return int(redis_db.r.delete(*[key.format(uid=uid) for key in MARKER_KEYS]) or 0)
 
 
+def install_action_item_ids(stack: ExitStack, day: str) -> None:
+    """A generated task id can enter the next notes prompt and break a cache-only replay.
+
+    Only replace Firestore's automatic document names on the emulator's action-item collection.
+    Use the simulated day so a multi-day replay never reuses yesterday's sequence.
+    """
+    from hashlib import sha256
+    from itertools import count
+    from unittest.mock import patch
+
+    from google.cloud.firestore_v1.collection import CollectionReference
+
+    original = CollectionReference.document
+    sequence = count()
+
+    def document(collection, document_id=None):
+        if document_id is None and collection.id == 'action_items':
+            document_id = sha256(f'{day}:{next(sequence)}'.encode()).hexdigest()[:20]
+        return original(collection, document_id)
+
+    stack.enter_context(patch.object(CollectionReference, 'document', document))
+
+
 def install_attribution(stack: ExitStack) -> None:
     """Tag outline and notes LLM calls with a conversation id (see module docstring)."""
     from unittest.mock import patch

@@ -276,6 +276,8 @@ async def test_exhaustion_log_keeps_a_dialed_death_over_a_later_skip(monkeypatch
 
 
 def test_skip_series_are_exposed_before_the_first_exhaustion():
+    # Only backend-listen pre-initializes the STT zero matrix (OMI_FALLBACK_STT_ZERO_BASELINE=1).
+    fallback.initialize_live_stt_exhausted_children()
     sample = fallback.OMI_FALLBACK_TOTAL.labels(
         component='stt_selection',
         from_mode='soniox',

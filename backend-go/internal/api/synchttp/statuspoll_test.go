@@ -93,7 +93,8 @@ const retrying = `{"detail":"Sync recovery finalization is retrying; local audio
 func TestStatusPollGuardReadsNothing(t *testing.T) {
 	hex := strings.TrimPrefix(sessionID, "bp_go_")
 	for name, id := range map[string]string{
-		"b1 short": "bp_go_" + hex[:63], "b1 long": sessionID + "0", "b1 upper": "bp_go_" + strings.ToUpper(hex),
+		"bad id and query": "bp_go_bad?surface_open=invalid",
+		"b1 short":         "bp_go_" + hex[:63], "b1 long": sessionID + "0", "b1 upper": "bp_go_" + strings.ToUpper(hex),
 		"b1 non-hex": "bp_go_" + hex[:63] + "g", "b2 over 128": "bp_go_" + strings.Repeat("a", 123),
 		"c bp": "bp_" + hex, "c wal handoff": "bp_wh_x", "c legacy": "0b0c6c2e-4f39-4d55-9f43-7f3f6a3b2e10",
 	} {

@@ -235,6 +235,8 @@ type Config struct {
 	ReconcileMax int
 	// Workers is the number of jobs one replica runs at once.
 	Workers int
+	// ExtraConns reserves main pool capacity for long-lived Tenant callbacks.
+	ExtraConns int
 	// BeforeConnect, when set, edits each new connection's config before it dials, in both
 	// pools (pgxpool.Config.BeforeConnect). IAM database login sets the password here.
 	BeforeConnect func(context.Context, *pgx.ConnConfig) error
@@ -255,6 +257,7 @@ func (c Config) Validate() error {
 		{c.DeterministicMax >= 1, "DeterministicMax must be at least 1"},
 		{c.ReconcileMax >= 1, "ReconcileMax must be at least 1"},
 		{c.Workers >= 1, "Workers must be at least 1"},
+		{c.ExtraConns >= 0, "ExtraConns must not be negative"},
 	}
 	for _, check := range checks {
 		if !check.ok {

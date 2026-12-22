@@ -51,31 +51,37 @@ func (s *Store) Reconcile(ctx context.Context, call apix.Call, req chatsessions.
 func (s *Store) history(ctx context.Context, call apix.Call, req chatsessions.MessageQuery,
 	reconcile bool) (chatsessions.ReconcilePage, error) {
 	owner := call.Tenant()
+	var rows []docstore.ScanRow
 	var page chatsessions.ReconcilePage
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		scan := historyScan(req.MessageScope)
 		if cursorErr := setCursor(tx, owner, &scan, req.Cursor); cursorErr != nil {
 			return cursorErr
 		}
-		rows, next, more, scanErr := scanHistory(tx, scan, req, reconcile)
-		if scanErr != nil {
-			return scanErr
-		}
-		result := make([]chatsessions.Message, 0, len(rows))
-		for _, row := range rows {
-			msg, projectErr := s.projectMessage(owner, row.Fields)
-			if errors.Is(projectErr, errMalformedMessage) {
-				continue
-			}
-			if projectErr != nil {
-				return projectErr
-			}
-			result = append(result, msg)
-		}
-		page = chatsessions.ReconcilePage{Messages: result, NextCursor: next, HasMore: more}
-		return nil
+		var scanErr error
+		rows, page.NextCursor, page.HasMore, scanErr = scanHistory(tx, scan, req, reconcile)
+		return scanErr
 	})
-	return page, storageError(err)
+	if err != nil {
+		return page, storageError(err)
+	}
+	// Python signs the stored rows' thumbnails after the read and before the model check
+	// (sign_message_chat_thumbnails, then Message.deserialize_many_safe).
+	page.Messages = make([]chatsessions.Message, 0, len(rows))
+	for _, row := range rows {
+		if signErr := s.thumbs.signMessage(ctx, owner, row.Fields); signErr != nil {
+			return chatsessions.ReconcilePage{}, signErr
+		}
+		msg, projectErr := s.projectMessage(owner, row.Fields)
+		if errors.Is(projectErr, errMalformedMessage) {
+			continue
+		}
+		if projectErr != nil {
+			return chatsessions.ReconcilePage{}, storageError(projectErr)
+		}
+		page.Messages = append(page.Messages, msg)
+	}
+	return page, nil
 }
 
 func setCursor(tx docstore.TenantReadTx, owner string, scan *docstore.GroupScan, cursor string) error {
@@ -275,13 +281,16 @@ func (s *Store) projectMessage(owner string, fields map[string]any) (chatsession
 		return nil, errMalformedMessage
 	}
 	meta := metadataObject(fields["metadata"])
-	if truthy(fields["files"]) || truthy(fields["memories"]) || fields["evidence"] != nil ||
-		fields["chart_data"] != nil || metadataNeedsSigning(meta) {
-		return nil, gatedHistory()
+	files, filesOK := projectFiles(fields)
+	memories, memoriesOK := projectMemories(fields)
+	evidence, evidenceOK := projectEvidence(fields["evidence"])
+	chart, chartOK := projectChart(fields["chart_data"])
+	if !filesOK || !memoriesOK || !evidenceOK || !chartOK {
+		return nil, errMalformedMessage
 	}
 	msg := chatsessions.Message{
 		"id": id, "text": text, "created_at": chatsessions.Timestamp{Time: created}, "sender": sender, "type": kind,
-		"app_id": app, "plugin_id": app, "memories": []any{}, "files": []any{}, "evidence": nil, "chart_data": nil,
+		"app_id": app, "plugin_id": app, "memories": memories, "files": files, "evidence": evidence, "chart_data": chart,
 	}
 	if !scalarFields(msg, fields) || !arrayFields(msg, fields, meta) {
 		return nil, errMalformedMessage
@@ -367,26 +376,4 @@ func validItems[T any](items []any) bool {
 		}
 	}
 	return true
-}
-
-func metadataNeedsSigning(meta map[string]any) bool {
-	for _, source := range []struct {
-		field string
-		keys  []string
-	}{{"attachments", []string{"thumbnail"}}, {"resources", []string{"thumbnailURL", "thumbnailUrl"}}} {
-		entries, ok := meta[source.field].([]any)
-		if !ok {
-			continue
-		}
-		for _, entry := range entries {
-			if record, ok := entry.(map[string]any); ok {
-				for _, key := range source.keys {
-					if value := optionalText(record[key]); value != nil && *value != "" {
-						return true
-					}
-				}
-			}
-		}
-	}
-	return false
 }

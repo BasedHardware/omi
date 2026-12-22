@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -85,7 +86,9 @@ func newMeteredFixture(t *testing.T, now time.Time) *meteredFixture {
 			t.Error(closeErr)
 		}
 	})
-	f.store = New(docs, crypt.New(""))
+	f.store = New(docs, crypt.New("")).WithList(ListConfig{
+		MaxDocuments: 25_000, ReadBudget: 24 * time.Second, Zones: rowfacts.NewZoneCache(4),
+	}, clock.Fixed{T: now}, nil)
 	kit, err := apitest.Mount(conversations.Unit(f.store, clock.Fixed{T: now}), apitest.Deps{Gate: markerGate{f}, Limiter: apitest.Unlimited{}})
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +130,9 @@ func (f *meteredFixture) markDeleting(status string) {
 
 func seedCapture(t *testing.T, b docstoretest.Bench, created time.Time) {
 	t.Helper()
-	seedDetail(t, b, "live", map[string]any{"status": "in_progress", "discarded": false, "created_at": created})
+	// A capture row as the listen path stores it: the list's wire needs its clock fields.
+	seedDetail(t, b, "live", map[string]any{"status": "in_progress", "discarded": false, "created_at": created,
+		"started_at": created, "finished_at": created.Add(7 * time.Second)})
 }
 
 // Guard (1): the store behind the capture poll has no Redis, queue or SQL client to write
@@ -227,7 +232,8 @@ func readCounts(t *testing.T, now time.Time, seeded bool) {
 	}
 	gateMarker, data := f.take()
 	// The same read through a call the gate did not admit: the fence this change removes.
-	if _, err := f.store.List(t.Context(), apitest.CallForTest(t, ownerID), capturePoll(now)); err != nil {
+	poll := conversations.Filter{Now: now, Limit: 1, Statuses: []string{"in_progress"}}
+	if _, err := f.store.ListPage(t.Context(), apitest.CallForTest(t, ownerID), poll); err != nil {
 		t.Fatal(err)
 	}
 	fenceMarker, fencedData := f.take()

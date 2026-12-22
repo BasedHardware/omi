@@ -169,15 +169,26 @@ class VendorCassette:
         """Replacement for ``pre_recorded.modulate_prerecorded_from_bytes`` (same signature)."""
         from utils.stt import pre_recorded
 
-        def replay(audio_bytes, sample_rate=16000, diarize=True, attempts=0, return_language=False, language=None):
+        def replay(
+            audio_bytes,
+            sample_rate=16000,
+            diarize=True,
+            attempts=0,
+            return_language=False,
+            language=None,
+            *,
+            language_hint=None,
+        ):
             row = self.lookup('modulate', audio_bytes)
             if row is None:
-                row = self._record_modulate(original, audio_bytes, sample_rate, diarize, attempts, language)
+                row = self._record_modulate(
+                    original, audio_bytes, sample_rate, diarize, attempts, language, language_hint
+                )
             return pre_recorded.modulate_batch_words(row['body'], return_language, language)
 
         return replay
 
-    def _record_modulate(self, original, audio_bytes, sample_rate, diarize, attempts, language) -> dict:
+    def _record_modulate(self, original, audio_bytes, sample_rate, diarize, attempts, language, language_hint) -> dict:
         from utils.stt import pre_recorded
 
         if not self.record:
@@ -207,6 +218,7 @@ class VendorCassette:
                     attempts=attempts,
                     return_language=True,
                     language=language,
+                    language_hint=language_hint,
                 )
         except BaseException:
             # A sent request may still be billed: keep it against the cap.

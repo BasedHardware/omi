@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -21,9 +22,11 @@ type PublicationTarget struct {
 const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
     AND c.state IN ('pending','reserved'))`
 
+const publicationTargetsSQL = `SELECT uid, session_id FROM session_publication_targets($1, $2)`
+
 // PublicationTargets lists sessions due for publication.
 func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, `SELECT uid, session_id FROM session_publication_targets($1, $2)`, now, limit)
+	rows, err := s.pool.Query(ctx, publicationTargetsSQL, now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +40,7 @@ type InitRecovery interface {
 
 const sessionColumns = `uid,session_id,COALESCE(conversation_id,''),live,capture_start_s,capture_end_s,last_chunk_at,
 dirty_since,last_result_at,revision,flushed,deleted_at,summary_at,initialize_started_at,COALESCE(protection_level,''),first_flush_started_at,conversation_version,empty_at IS NOT NULL,revision=0 AND ` + noActiveChunks + `,
-kind,record_ranges,finish,finished_at,` + noActiveChunks
+kind,record_ranges,finish,finished_at,journal_generation,` + noActiveChunks
 
 func readSession(ctx context.Context, db database, uid, id string, lock bool) (session.Session, bool, error) {
 	var row session.Session
@@ -50,7 +53,7 @@ func readSession(ctx context.Context, db database, uid, id string, lock bool) (s
 	err := db.QueryRow(ctx, q, uid, id).Scan(&row.UID, &row.ID, &row.ConversationID, &row.Live,
 		&row.CaptureStart, &row.CaptureEnd, &row.LastChunkAt, &dirty, &latest, &row.Revision, &row.Flushed,
 		&deleted, &summary, &init, &row.Protection, &firstFlush, &version, &row.Empty, &row.DrainedEmpty,
-		&row.Kind, &ranges, &finish, &finished, &row.Drained)
+		&row.Kind, &ranges, &finish, &finished, &row.Metadata.JournalGeneration, &row.Drained)
 	if err == nil && (json.Unmarshal(ranges, &row.RecordRanges) != nil ||
 		(finish != nil && json.Unmarshal(finish, &row.Finish) != nil)) {
 		err = session.ErrInvalid
@@ -81,8 +84,8 @@ func (s *Store) RecordFinished(ctx context.Context, a queue.Admitting, id string
 	if err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET finished_at=clock_timestamp()
-		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND finished_at IS NULL AND deleted_at IS NULL`,
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions s SET finished_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND finished_at IS NULL AND deleted_at IS NULL AND `+recordPermission,
 		a.Tenant(), id, string(raw))
 	return tag.RowsAffected() == 1, err
 }
@@ -128,7 +131,7 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 		}
 		row.FirstFlush = tag.RowsAffected() == 1
 	}
-	return s.flush(ctx, a, id, now, row.FirstFlush, writer)
+	return s.flush(ctx, a, row, now, writer)
 }
 
 func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
@@ -157,8 +160,10 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 		target, err = writer.Initialize(ctx, a, row)
 	}
 	if errors.Is(err, session.ErrDeleted) {
-		_, err = s.pool.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE uid=$1 AND session_id=$2", a.Tenant(), row.ID)
-		return err
+		uid := a.Tenant()
+		return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+			return markSessionDeleted(ctx, tx, uid, row.ID)
+		})
 	}
 	if err != nil {
 		return err
@@ -171,18 +176,39 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 	return err
 }
 
-func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now time.Time, first bool, writer session.ConversationWriter) (err error) {
+// Lock in the same order as undo (retention, then session). A block must
+// wait for every Firestore replacement, even before its marker exists.
+func lockPublication(ctx context.Context, tx pgx.Tx, prior session.Session) error {
+	if prior.Kind != session.NativeRecord {
+		return nil
+	}
+	var permitted bool
+	if err := tx.QueryRow(ctx, `SELECT `+recordPermission+` FROM sessions s
+		WHERE uid=$1 AND session_id=$2`, prior.UID, prior.ID).Scan(&permitted); err != nil {
+		return err
+	}
+	if !permitted {
+		return session.ErrRetained
+	}
+	return nil
+}
+
+func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Session, now time.Time, writer session.ConversationWriter) (err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer rollbackSession(ctx, tx, &err)
+	id := prior.ID
+	if err = lockPublication(ctx, tx, prior); err != nil {
+		return err
+	}
 	row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
 	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
 		return err
 	}
 	// The session interval also includes admitted chunks without a transcript result.
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,
 		EXISTS (SELECT 1 FROM session_chunks
 		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
 		FROM session_chunks c
@@ -191,23 +217,26 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 		return err
 	}
 	var chunks []rules.Captured[session.Chunk]
+	var handles []string
 	for results.Next() {
 		var c session.Chunk
-		if queryErr := results.Scan(append(chunkFields(&c), &row.Metadata.UntrustedCapture)...); queryErr != nil {
+		var ids []string
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &row.Metadata.UntrustedCapture)...); queryErr != nil {
 			results.Close()
 			return queryErr
+		}
+		if c.Kind == session.ExternalUpload {
+			handles = append(handles, ids...)
 		}
 		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
 	}
 	if queryErr := results.Err(); queryErr != nil {
 		return queryErr
 	}
-	row.FirstFlush = first && row.Flushed == 0
+	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
 	if errors.Is(err, session.ErrDeleted) {
-		_, err = tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
-			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
-		if err != nil {
+		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)
@@ -220,7 +249,10 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err == nil && len(handles) > 0 && s.ReceiptCandidates != nil {
+		s.ReceiptCandidates(ctx, a.Tenant(), handles)
+	}
+	return err
 }
 
 type emptyDiscarder interface {
@@ -246,8 +278,7 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		}
 		err = discard.DiscardEmpty(ctx, a, row)
 		if errors.Is(err, session.ErrDeleted) {
-			_, err = tx.Exec(ctx, "UPDATE sessions SET deleted_at=clock_timestamp() WHERE uid=$1 AND session_id=$2", row.UID, id)
-			if err != nil {
+			if err = markSessionDeleted(ctx, tx, row.UID, id); err != nil {
 				return err
 			}
 			return tx.Commit(ctx)
@@ -261,4 +292,20 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2`, uid, id); err != nil {
+		return err
+	}
+	// Compute claims skip deleted sessions, so unclaimable pending chunks and
+	// expired unauthorized reservations must settle here instead of blocking SealEpoch.
+	// Active or authorized reservations stay open until their worker settles or expires.
+	_, err := tx.Exec(ctx, `UPDATE session_chunks
+		SET state='failed',lease_until=NULL,settled_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2
+		  AND (state='pending' OR (state='reserved' AND authorized_at IS NULL AND lease_until<=statement_timestamp()))`,
+		uid, id)
+	return err
 }

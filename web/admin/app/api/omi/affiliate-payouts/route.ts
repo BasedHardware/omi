@@ -4,9 +4,12 @@ import { requireScope } from "@/lib/auth";
 import {
   goaffproGet,
   pendingRows,
-  usdCents,
+  usdMicros,
   goaffproPost,
   GoAffProRateLimit,
+  GoAffProError,
+  GOAFFPRO_PERMISSION_MESSAGE,
+  errorSummary,
   rateLimitResponse,
 } from "@/lib/goaffpro";
 import {
@@ -89,9 +92,10 @@ export async function GET(request: NextRequest) {
   if (authResult instanceof NextResponse) return authResult;
 
   let holds: PayoutHold[] = [];
+  let action = "pending";
   try {
     const { searchParams } = new URL(request.url);
-    const action = searchParams.get("action") || "pending";
+    action = searchParams.get("action") || "pending";
 
     // Load attribution only when an operator inspects an affiliate. Loading
     // every order feed at once exhausted the quota needed to confirm payouts.
@@ -135,7 +139,9 @@ export async function GET(request: NextRequest) {
       // Keep the pending list to a single GoAffPro request.
       const enriched = await Promise.all(
         pending
-          .filter((p) => p.pending >= 10 && !blocked.has(p.affiliate_id))
+          .filter(
+            (p) => p.payable_cents >= 1000 && !blocked.has(p.affiliate_id)
+          )
           .map(async (p) => {
             let stripeAccountId = destination(p.payment_details_data);
             if (stripeAccountId) {
@@ -179,9 +185,17 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     if (error instanceof GoAffProRateLimit)
       return rateLimitResponse(authResult, error, holds);
+    console.error(
+      `[affiliate-payouts] GET ${action} failed: ${errorSummary(error)}`
+    );
+    const permissionDenied =
+      error instanceof GoAffProError && error.permissionDenied;
     return authResult.json(
       {
-        error: "Unable to load payout information. Try refreshing.",
+        error: permissionDenied
+          ? GOAFFPRO_PERMISSION_MESSAGE
+          : "Unable to load payout information. Try refreshing.",
+        ...(permissionDenied ? { permission_denied: true } : {}),
         payout_holds: holds,
       },
       { status: 502 }
@@ -218,7 +232,7 @@ export async function POST(request: NextRequest) {
       const pendingEntry = pendingRows(pendingRes.pending).find(
         (entry) => entry.affiliate_id === affiliate_id
       );
-      if (!pendingEntry || pendingEntry.pending < 10) {
+      if (!pendingEntry || pendingEntry.payable_cents < 1000) {
         return authResult.json(
           { error: "No pending amount above minimum threshold" },
           { status: 400 }
@@ -226,6 +240,7 @@ export async function POST(request: NextRequest) {
       }
 
       const amount = pendingEntry.pending;
+      const cents = pendingEntry.payable_cents;
       const stripeAccountId = destination(pendingEntry.payment_details_data);
       if (!stripeAccountId) {
         return authResult.json(
@@ -276,11 +291,11 @@ export async function POST(request: NextRequest) {
       if (!Array.isArray(unpaid.transactions))
         throw new Error("Missing unpaid transactions");
       const txIds = new Set<number>();
-      let unpaidCents = 0;
-      const cents = usdCents(amount);
+      // Sum GoAffPro's exact amounts; Stripe receives the total rounded down.
+      let unpaidMicros = 0;
       for (const tx of unpaid.transactions) {
         const txId = Number(tx.tx_id);
-        const txCents = usdCents(tx.amount);
+        const txMicros = usdMicros(tx.amount);
         if (
           !["number", "string"].includes(typeof tx.tx_id) ||
           !/^\d+$/.test(String(tx.tx_id)) ||
@@ -291,8 +306,8 @@ export async function POST(request: NextRequest) {
           !/^\d+$/.test(String(tx.affiliate_id)) ||
           Number(tx.affiliate_id) !== affiliate_id ||
           tx.currency !== "USD" ||
-          txCents === null ||
-          !Number.isSafeInteger(unpaidCents + txCents)
+          txMicros === null ||
+          !Number.isSafeInteger(unpaidMicros + txMicros)
         ) {
           return authResult.json(
             {
@@ -303,9 +318,9 @@ export async function POST(request: NextRequest) {
           );
         }
         txIds.add(txId);
-        unpaidCents += txCents;
+        unpaidMicros += txMicros;
       }
-      if (!txIds.size || cents === null || unpaidCents !== cents) {
+      if (!txIds.size || unpaidMicros !== pendingEntry.pending_micros) {
         return authResult.json(
           {
             error: "Payout transactions changed. Refresh and review again.",
@@ -347,7 +362,8 @@ export async function POST(request: NextRequest) {
           items: [
             {
               affiliate_id: Number(affiliate_id),
-              amount,
+              // GoAffPro's own exact balance, not the rounded-down transfer.
+              amount: pendingEntry.pending_micros / 1_000_000,
               tx_ids: Array.from(txIds),
               payment_method: "stripe",
               payment_note: `Stripe transfer ${transfer.id}`,
@@ -361,6 +377,11 @@ export async function POST(request: NextRequest) {
         }
         await reservation.complete(transfer.id);
       } catch (markError) {
+        console.error(
+          `[affiliate-payouts] POST transfer ${
+            transfer.id
+          } sent but not recorded: ${errorSummary(markError)}`
+        );
         return authResult.json({
           ...(markError instanceof GoAffProRateLimit
             ? { retry_after: markError.seconds }
@@ -395,11 +416,25 @@ export async function POST(request: NextRequest) {
         );
       if (error instanceof GoAffProRateLimit)
         return rateLimitResponse(authResult, error);
+      console.error(
+        `[affiliate-payouts] POST preflight failed: ${errorSummary(error)}`
+      );
+      const permissionDenied =
+        error instanceof GoAffProError && error.permissionDenied;
       return authResult.json(
-        { error: "Could not verify payout details.", transfer_started: false },
+        {
+          error: permissionDenied
+            ? GOAFFPRO_PERMISSION_MESSAGE
+            : "Could not verify payout details.",
+          ...(permissionDenied ? { permission_denied: true } : {}),
+          transfer_started: false,
+        },
         { status: 502 }
       );
     }
+    console.error(
+      `[affiliate-payouts] POST transfer status unknown: ${errorSummary(error)}`
+    );
     return authResult.json(
       { error: "Transfer status unknown. Check Stripe before paying again." },
       { status: 500 }

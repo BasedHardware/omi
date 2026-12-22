@@ -34,6 +34,16 @@ const visibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
  AND (p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))
  OR (p.conversation_id='' AND p.finished_at IS NULL)))`
 
+const heldAudioSQL = `WITH recordings AS (
+ SELECT c.session_id, min(c.capture_start_s) AS started,
+ sum(c.capture_end_s-c.capture_start_s) AS duration
+ FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
+ WHERE c.uid=$1 AND ` + heldChunk + ` AND ` + visibleSession + `
+ GROUP BY c.session_id)
+ SELECT session_id,floor(started)::bigint,ceil(duration)::bigint,
+ count(*) OVER(),ceil(sum(duration) OVER())::bigint FROM recordings
+ ORDER BY started DESC,session_id LIMIT 20`
+
 // HeldAudio returns the complete owner totals and a bounded recording page in
 // one snapshot. Multiple uploads referencing the same chunk never double count.
 func (s *Store) HeldAudio(ctx context.Context, a queue.Admitting) (userstail.HeldAudio, error) {
@@ -41,15 +51,7 @@ func (s *Store) HeldAudio(ctx context.Context, a queue.Admitting) (userstail.Hel
 	if err := a.Err(); err != nil {
 		return out, err
 	}
-	rows, err := s.pool.Query(ctx, `WITH recordings AS (
- SELECT c.session_id, min(c.capture_start_s) AS started,
- sum(c.capture_end_s-c.capture_start_s) AS duration
- FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
- WHERE c.uid=$1 AND `+heldChunk+` AND `+visibleSession+`
- GROUP BY c.session_id)
- SELECT session_id,floor(started)::bigint,ceil(duration)::bigint,
- count(*) OVER(),ceil(sum(duration) OVER())::bigint FROM recordings
- ORDER BY started DESC,session_id LIMIT 20`, a.Tenant())
+	rows, err := s.pool.Query(ctx, heldAudioSQL, a.Tenant())
 	if err != nil {
 		return out, err
 	}
@@ -101,6 +103,22 @@ func reserve(ctx context.Context, tx pgx.Tx, uid, request, period, state string,
 	return err
 }
 
+const parkSQL = `WITH inputs AS (
+ SELECT c.chunk_key,c.route='gpu' AND t.entitlement_check_at IS NOT NULL AS blocked,
+ sum(c.capture_end_s-c.capture_start_s) OVER(ORDER BY c.capture_start_s,c.chunk_key) AS seconds
+ FROM session_chunks c JOIN queue_tenants t ON t.uid=$1
+ WHERE c.uid=$1 AND c.chunk_key=ANY($2) AND NOT ` + byokChunk + `
+ ), decisions AS (
+ SELECT chunk_key,blocked OR ($3 AND $4::bigint=0 AND seconds>$5) AS held FROM inputs
+ ), stamped AS (
+ UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
+ allowance_deadline=CASE WHEN d.held THEN ` + parkDeadline + ` ELSE c.allowance_deadline END,
+ metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
+ ELSE c.metadata END
+ FROM decisions d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key
+ RETURNING CASE WHEN NOT d.held THEN c.capture_end_s-c.capture_start_s ELSE 0 END AS duration)
+ SELECT COALESCE(sum(duration),0) FROM stamped`
+
 // stampAdmission only sees newly inserted rows. A replay cannot re-arm a grant.
 func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, plan *AudioPlan) error {
 	if len(keys) == 0 {
@@ -119,21 +137,7 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 		}
 	}
 	var seconds float64
-	err := tx.QueryRow(ctx, `WITH inputs AS (
- SELECT c.chunk_key,c.route='gpu' AND t.entitlement_check_at IS NOT NULL AS blocked,
- sum(c.capture_end_s-c.capture_start_s) OVER(ORDER BY c.capture_start_s,c.chunk_key) AS seconds
- FROM session_chunks c JOIN queue_tenants t USING(uid)
- WHERE c.uid=$1 AND c.chunk_key=ANY($2) AND NOT `+byokChunk+`
- ), decisions AS (
- SELECT chunk_key,blocked OR ($3 AND $4::bigint=0 AND seconds>$5) AS held FROM inputs
- ), stamped AS (
- UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
- allowance_deadline=CASE WHEN d.held THEN `+parkDeadline+` ELSE c.allowance_deadline END,
- metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
- ELSE c.metadata END
- FROM decisions d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key
- RETURNING CASE WHEN NOT d.held THEN c.capture_end_s-c.capture_start_s ELSE 0 END AS duration)
- SELECT COALESCE(sum(duration),0) FROM stamped`, uid, keys, plan != nil, paidUntil, remaining).Scan(&seconds)
+	err := tx.QueryRow(ctx, parkSQL, uid, keys, plan != nil, paidUntil, remaining).Scan(&seconds)
 	if err != nil {
 		return err
 	}
@@ -143,15 +147,57 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 	return nil
 }
 
+// releaseHeldSQL paces released rows oldest first when $5>0: each becomes
+// claimable once the audio parked before it has had $5 seconds per second.
+const releaseHeldSQL = `WITH held AS (
+ SELECT c.chunk_key,t.entitlement_check_at IS NULL AS funded,
+ sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s DESC,c.chunk_key) AS seconds,
+ sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s,c.chunk_key)-(c.capture_end_s-c.capture_start_s) AS earlier
+ FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
+ WHERE c.uid=$1 AND ` + heldChunk + ` AND ` + visibleSession + `
+ ), chosen AS (
+ UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
+ allowance_deadline=NULL,
+ metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint) ELSE c.metadata END
+ FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
+ AND ($2 OR h.seconds<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
+ SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`
+
 // ProcessHeld only releases the authenticated owner's currently funded rows.
 // Never clear a tenant-wide entitlement or grant permission for future uploads.
 func (s *Store) ProcessHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan) (userstail.Backlog, error) {
+	out, _, err := s.processHeld(ctx, a, key, plan, releaseMode{})
+	return out, err
+}
+
+// releaseMode tunes processHeld for ReleasePaid. The zero value is ProcessHeld's.
+type releaseMode struct {
+	// Rate paces released rows oldest first, Rate seconds of audio per
+	// wall-clock second; zero makes every released row claimable now.
+	Rate float64
+	// DryRun runs the same statement and rolls it back, reporting what a
+	// release would do without writing a row or a receipt.
+	DryRun bool
+}
+
+// errDryRun rolls back a dry run's transaction.
+var errDryRun = errors.New("dry run")
+
+// released is what one ProcessHeld statement unparked.
+type released struct {
+	Chunks  int64
+	Seconds float64
+}
+
+// processHeld is ProcessHeld with a release mode.
+func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, plan AudioPlan, mode releaseMode) (userstail.Backlog, released, error) {
 	var out userstail.Backlog
+	var done released
 	if err := a.Err(); err != nil {
-		return out, err
+		return out, done, err
 	}
-	if key == "" || plan.Now.IsZero() {
-		return out, session.ErrInvalid
+	if key == "" || plan.Now.IsZero() || mode.Rate < 0 {
+		return out, done, session.ErrInvalid
 	}
 	uid := a.Tenant()
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
@@ -169,21 +215,12 @@ func (s *Store) ProcessHeld(ctx context.Context, a queue.Admitting, key string, 
 		}
 		var waiting bool
 		var seconds float64
-		err = tx.QueryRow(ctx, `WITH held AS (
- SELECT c.chunk_key,t.entitlement_check_at IS NULL AS funded,
- sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s DESC,c.chunk_key) AS seconds
- FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
- WHERE c.uid=$1 AND `+heldChunk+` AND `+visibleSession+`
- ), chosen AS (
- UPDATE session_chunks c SET ready_at=statement_timestamp(),allowance_deadline=NULL,
- metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint) ELSE c.metadata END
- FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
- AND ($2 OR h.seconds<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
- SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0) FROM chosen`,
-			uid, plan.paid(), remaining, plan.PaidUntil).Scan(&waiting, &seconds)
+		err = tx.QueryRow(ctx, releaseHeldSQL,
+			uid, plan.paid(), remaining, plan.PaidUntil, mode.Rate).Scan(&waiting, &seconds, &done.Chunks)
 		if err != nil {
 			return err
 		}
+		done.Seconds = seconds
 		switch {
 		case seconds > 0:
 			out.State = "processing"
@@ -195,8 +232,16 @@ func (s *Store) ProcessHeld(ctx context.Context, a queue.Admitting, key string, 
 		if plan.paid() {
 			seconds = 0
 		}
-		return reserve(ctx, tx, uid, digest, plan.period(), out.State, seconds)
+		if err := reserve(ctx, tx, uid, digest, plan.period(), out.State, seconds); err != nil || !mode.DryRun {
+			return err
+		}
+		return errDryRun
 	})
+	// The rolled-back transaction committed nothing; a failed rollback leaves an
+	// uncommitted transaction that Postgres discards with the connection.
+	if mode.DryRun && errors.Is(err, errDryRun) {
+		err = nil
+	}
 	out.Exhausted = out.State == "capped"
-	return out, err
+	return out, done, err
 }

@@ -11,10 +11,12 @@ import "slices"
 // A route may be listed only if it is a side-effect-free read behind the gate: Mount
 // refuses a listed route that is not EffectPureRead, AuthReadOnly, GateEnforced and
 // NoRateLimit: such a route writes nothing (no Firestore, no Redis but the gate's own
-// marker-cache publish, no queue), so a marker it misses cannot let a write through.
+// marker-cache publish, no queue), so a marker it misses cannot let a write through. The one
+// exception is Config.RecordsActivity's hook, Python's activity record: its writes run in
+// their own fenced transaction (docstore.Fenced), never on the admission check alone.
 func admissionOnly(method, pattern string) bool {
 	return slices.Contains([]string{
-		"GET /v1/conversations", // the capture poll: Go serves only statuses=in_progress&limit=1
+		"GET /v1/conversations", // the list: get_conversations checks the marker only at auth, for every shape
 	}, method+" "+pattern)
 }
 

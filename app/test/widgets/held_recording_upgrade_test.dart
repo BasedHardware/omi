@@ -24,7 +24,7 @@ import 'package:omi/ui/ui.dart';
 import '../helpers/transcription_hold_wire.dart';
 
 /// #25918: a recording held by the free plan's monthly allowance is not a failure. Activity says it
-/// is waiting and offers Upgrade when the allowance is exhausted, never "Couldn't
+/// is waiting and offers Upgrade (or Process Now while minutes remain, SCA-6157 C), never "Couldn't
 /// transcribe" with a Try Again that the server can only refuse. The fixture was captured Nov 16, and
 /// the clock reads Nov 20.
 
@@ -41,13 +41,22 @@ UsageProvider _usage(PlanType plan, {TranscriptionAllowanceSnapshot? allowance =
       insightsGainedUsed: 0,
       transcriptionAllowance: allowance));
 
-ServerConversation _recording({String? admission = 'allowance_held', String homeStep = 'failed', String? title}) =>
+ServerConversation _recording(
+        {String? admission = 'allowance_held', String homeStep = 'failed', String? title, DateTime? capturedAt}) =>
     ServerConversation.fromJson({
       ...heldListRowJson(),
       'transcription_admission': admission,
       'home_step': homeStep,
       if (title != null) 'structured': {...heldListRowJson()['structured'] as Map<String, dynamic>, 'title': title},
+      if (capturedAt != null) ...{
+        'created_at': capturedAt.toIso8601String(),
+        'started_at': capturedAt.toIso8601String(),
+      },
     });
+
+/// Captured in the last minute of a month and read in the first minute of the next one.
+final _lastMinute = DateTime.utc(2026, 12, 31, 23, 59);
+final _nextMonth = DateTime.utc(2027, 1, 1, 0, 1);
 
 void main() {
   setUp(() async {
@@ -179,14 +188,14 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a replenished allowance cannot release a held row by itself', (tester) async {
+  testWidgets('a replenished allowance offers Process Now for the held row', (tester) async {
     await pump(
         tester, _usage(PlanType.basic, allowance: _left), _recording(homeStep: 'transcribing', title: 'Transcribing…'));
     expect(find.text('Not transcribed yet'), findsOneWidget);
     expect(find.textContaining('Waiting to process'), findsOneWidget);
     expect(find.textContaining('Processes free'), findsNothing);
     expect(find.textContaining('Dec 1'), findsNothing);
-    expect(find.text('Process Now'), findsNothing);
+    expect(find.text('Process Now'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     expect(find.text('Upgrade'), findsNothing);
     expect(find.text('Transcribing…'), findsNothing);
@@ -204,11 +213,25 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a new month cannot turn a server hold into processing', (tester) async {
-    await pump(tester, _usage(PlanType.basic, allowance: _left), _recording(), at: DateTime.utc(2026, 12, 3));
+  testWidgets('after its capture month closes the held row still waits and still offers Upgrade', (tester) async {
+    final attempts = await pump(tester, _usage(PlanType.basic), _recording(capturedAt: _lastMinute), at: _nextMonth);
+    expect(find.byKey(const Key('activity_held_$heldConversationId')), findsOneWidget);
     expect(find.textContaining('Waiting to process'), findsOneWidget);
+    expect(find.textContaining('Processing'), findsNothing);
+    expect(find.text('Upgrade'), findsOneWidget);
     expect(find.text('Process Now'), findsNothing);
-    expect(find.text('Upgrade'), findsNothing);
+    expect(find.text('Try Again'), findsNothing);
+    await tester.tap(find.text('Upgrade'));
+    await tester.pump(const Duration(seconds: 3));
+    expect(attempts(), 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('after its capture month closes the held row still offers Process Now with minutes left', (tester) async {
+    await pump(tester, _usage(PlanType.basic, allowance: _left), _recording(capturedAt: _lastMinute), at: _nextMonth);
+    expect(find.textContaining('Waiting to process'), findsOneWidget);
+    expect(find.textContaining('Processing'), findsNothing);
+    expect(find.text('Process Now'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });

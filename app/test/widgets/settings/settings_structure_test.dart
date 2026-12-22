@@ -47,6 +47,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   String get latestStableFirmwareVersion => '';
   @override
+  bool get offersStableFirmwareRollback => false;
+  @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
 
   _Device({this.connected = true, this.paired, this.persistedPairing = false});

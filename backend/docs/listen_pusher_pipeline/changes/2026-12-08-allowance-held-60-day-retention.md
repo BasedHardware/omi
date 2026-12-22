@@ -24,6 +24,6 @@ boundary (and still flooring any future Delete).
 
 ## Rollout
 
-`BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED` stays off until the coordinated B+D
-activation. This note records the retention ruling. It does not turn the switch
-on.
+`BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED` is on in every environment ahead of
+the 2027-01-01 rollover. The idle-backlog switches stay off. This note records
+the retention ruling.

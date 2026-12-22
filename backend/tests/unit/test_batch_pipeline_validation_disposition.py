@@ -96,7 +96,7 @@ async def test_deterministic_failure_first_attempt_keeps_custody_and_drains_sibl
     store = MemoryStore()
     scheduler = Scheduler(store)
     before = item('poison')
-    after = replace(before, segment_id='after', capture_at=101)
+    after = replace(before, segment_id='after', capture_at=before.capture_at + 1)
     for work in [before, after]:
         scheduler.enqueue(work, time.time())
 

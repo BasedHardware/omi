@@ -7,9 +7,11 @@ const capture = vi.hoisted(() =>
   }),
 );
 
-const createCheckoutSession = vi.fn(async (_priceId: string) => ({
-  url: 'https://checkout.stripe.test/pay',
-}));
+const createCheckoutSession = vi.fn(
+  async (_priceId: string, _promotionCode?: string) => ({
+    url: 'https://checkout.stripe.test/pay',
+  }),
+);
 const upgradeSubscription = vi.fn();
 
 vi.mock('posthog-js', () => ({
@@ -24,7 +26,7 @@ vi.mock('posthog-js', () => ({
 
 vi.mock('@/lib/api', () => ({
   getAvailablePlans: vi.fn(),
-  createCheckoutSession: (priceId: string) => createCheckoutSession(priceId),
+  createCheckoutSession: (...args: [string, string?]) => createCheckoutSession(...args),
   upgradeSubscription: (priceId: string) => upgradeSubscription(priceId),
   cancelSubscription: vi.fn(),
   getCustomerPortal: vi.fn(),
@@ -157,12 +159,18 @@ describe('PlansSheet checkout', () => {
     expect(screen.getByText('Unlimited Annual')).toBeTruthy();
     expect(screen.queryByText('Plus Monthly')).toBeNull();
 
+    fireEvent.change(screen.getByRole('textbox', { name: /Promotion code/ }), {
+      target: { value: '  ANNUAL-GIFT  ' },
+    });
     // Annual is selectable and becomes the checkout target.
     fireEvent.click(screen.getByRole('button', { name: /Unlimited Annual/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue to Payment' }));
 
     await waitFor(() => {
-      expect(createCheckoutSession).toHaveBeenCalledWith('price_omi_pro_year');
+      expect(createCheckoutSession).toHaveBeenCalledWith(
+        'price_omi_pro_year',
+        'ANNUAL-GIFT',
+      );
     });
     expect(window.open).toHaveBeenCalledWith(
       'https://checkout.stripe.test/pay',

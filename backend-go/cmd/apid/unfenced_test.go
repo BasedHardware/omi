@@ -15,9 +15,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// unfencedRead is a docstore read with no deletion fence of its own. Its contract: every
-// route whose unit reaches it declares apix.GateEnforced.
-const unfencedRead = "ScanTenantChildrenUnfenced"
+// unfencedRead suffixes every docstore read with no deletion fence of its own. Their
+// contract: every route whose unit reaches one declares apix.GateEnforced.
+const unfencedRead = "Unfenced"
 
 // Discovery is mechanical: adapter packages that call the read, the batch constructors that
 // reference them (transitively through other batch methods), and the registry entries that
@@ -37,7 +37,7 @@ func TestUnfencedReadsSitBehindTheDeletionGate(t *testing.T) {
 		for _, name := range names {
 			if ctors[name] {
 				for _, problem := range ungated(reg[i]) {
-					t.Errorf("(*batch).%s reaches %s: %s", name, unfencedRead, problem)
+					t.Errorf("(*batch).%s reaches an unfenced read: %s", name, problem)
 				}
 			}
 		}
@@ -109,7 +109,7 @@ func unfencedAdapters(t *testing.T) map[string]bool {
 		}
 		for _, f := range parseDir(t, dir) {
 			ast.Inspect(f, func(n ast.Node) bool {
-				if s, ok := n.(*ast.SelectorExpr); ok && s.Sel.Name == unfencedRead {
+				if s, ok := n.(*ast.SelectorExpr); ok && strings.HasSuffix(s.Sel.Name, unfencedRead) {
 					rel, relErr := filepath.Rel("../..", dir)
 					if relErr != nil {
 						t.Fatal(relErr)

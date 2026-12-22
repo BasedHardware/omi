@@ -32,6 +32,7 @@ except ImportError:
 from utils.byok import get_byok_key, get_byok_uid
 from utils.executors import storage_executor, submit_with_context
 from utils.llm.gateway_error_contract import (
+    BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS,
     classify_byok_provider_failure,
     classify_conversation_topic_byok_failure,
     is_openrouter_account_restriction_error,
@@ -67,6 +68,10 @@ def get_llm_error_source(provider: Optional[str]) -> str:
 def classify_byok_llm_error(error: Exception) -> Optional[str]:
     """Classify user-actionable BYOK failures for structured logging."""
     status_code = _get_status_code(error)
+    if status_code == 404:
+        failure = classify_byok_provider_failure(error)
+        if failure and failure.failure_class == BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS:
+            return 'route_unavailable'
     error_name = type(error).__name__
     raw_error_text = str(error)[:2000].lower()
     error_text = sanitize(raw_error_text)
@@ -113,11 +118,18 @@ def handle_llm_error(
     # Lazy import keeps byok_errors free of provider_route_errors -> model_config -> langchain_openai
     # at module import time for lightweight routers/tests that stub openai.
     if source == 'byok' and provider == 'openrouter':
-        from utils.llm.provider_route_errors import openrouter_route_reroute_pending, provider_route_exclusion
+        from utils.llm.provider_route_errors import is_notes_route_exclusion, openrouter_route_reroute_pending
 
-        if openrouter_route_reroute_pending() and provider_route_exclusion(error) is not None:
+        if openrouter_route_reroute_pending() and is_notes_route_exclusion(error):
             return
     reason = classify_byok_llm_error(error) if source == 'byok' else None
+    if reason == 'route_unavailable':
+        logger.warning(
+            'byok provider route unavailable: byok=true failure_class=%s provider=openrouter route=llm/%s',
+            BYOK_ROUTE_UNAVAILABLE_FAILURE_CLASS,
+            feature or 'unknown',
+        )
+        return
     byok_failure = classify_byok_provider_failure(error) if source == 'byok' and reason is None else None
     uid = get_byok_uid()
     status_code = _get_status_code(error)

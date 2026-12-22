@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,11 +32,51 @@ func TestDetailQuery(t *testing.T) {
 	if result.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid filter returned %d: %s", result.Code, result.Body.String())
 	}
-	query, refused := decodeDetail(apix.Input{
-		Path: func(string) string { return "note" }, Query: func(key string) []string { return url.Values{"include_discarded": {"false"}}[key] },
-	})
-	if refused != nil || query.ID != "note" || query.IncludeDiscarded {
-		t.Fatalf("decoded %+v, %v", query, refused)
+	explicit := func(name string) string {
+		if name == "X-Omi-Recording-Detail" {
+			return "1"
+		}
+		return ""
+	}
+	for _, tc := range []struct {
+		raw          string
+		header       func(string) string
+		served, poll bool
+	}{
+		{"status_poll=1&include_discarded=false", nil, true, true},
+		{"include_discarded=false", nil, true, false},
+		{"source=omi", nil, true, false},
+		{"", explicit, false, false},
+		{"status_poll=1", explicit, true, true},
+		{"status_poll=1&status_poll=1", nil, false, false},
+		{"status_poll=0&source=omi", nil, false, false},
+		{"status_poll=1&source=omi", nil, true, true},
+		{"status_poll=1&include_translations=false", nil, false, false},
+		{"include_translations=false", nil, false, false},
+		{"status_poll=1&translation_cursor=x", nil, false, false},
+	} {
+		values, err := url.ParseQuery(tc.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := tc.header
+		if header == nil {
+			header = func(string) string { return "" }
+		}
+		query, refused := decodeDetail(apix.Input{
+			Path: func(string) string { return "note" }, Query: func(key string) []string { return values[key] },
+			Header: header,
+		})
+		if (refused == nil) != tc.served || (refused != nil && refused.Status != http.StatusServiceUnavailable) {
+			t.Errorf("%s: served = %v (%v), want %v", tc.raw, refused == nil, refused, tc.served)
+			continue
+		}
+		if tc.served && (query.ID != "note" || query.StatusPoll != tc.poll) {
+			t.Errorf("%s: decoded %+v", tc.raw, query)
+		}
+		if tc.raw == "include_discarded=false" && (query.IncludeDiscarded == nil || *query.IncludeDiscarded) {
+			t.Errorf("decoded %+v", query)
+		}
 	}
 }
 
@@ -173,46 +214,45 @@ func TestLockedConversationPaymentDetail(t *testing.T) {
 	}
 }
 
-// Only the capture poll reaches the list reader; every other shape stays on Python.
-func TestCapturePollGate(t *testing.T) {
+// The list decode is get_conversations' parameter handling: Python's statuses default and
+// split, the raw cursor and headers, and the forms Go leaves on Python, marked for the store
+// to count.
+func TestListDecode(t *testing.T) {
 	t.Parallel()
-	poll := "include_discarded=false&limit=1&offset=0&statuses=in_progress"
 	for _, tc := range []struct {
-		query  string
-		header string
-		served bool
+		query, unsupported string
+		status             int
+		statuses           []string
+		hideHome           bool
 	}{
-		{query: poll, served: true},
-		{query: "limit=1&statuses=in_progress", served: true},
-		{query: poll + "&unknown=1", served: true},
-		{query: poll, header: homeModeHeader},
-		{query: poll, header: listTranscriptHeader},
-		{query: "include_discarded=true&limit=1&offset=0&statuses=in_progress"},
-		{query: "include_discarded=false&limit=2&offset=0&statuses=in_progress"},
-		{query: "include_discarded=false&limit=1&offset=1&statuses=in_progress"},
-		{query: "include_discarded=false&limit=1&offset=0&statuses=in_progress,processing"},
-		{query: "include_discarded=false&limit=1&offset=0&statuses="},
-		{query: "limit=1&limit=1&statuses=in_progress"},
-		{query: "limit=1"},
-		{query: poll + "&cursor=abc"},
-		{query: poll + "&sources=omi"},
-		{query: poll + "&start_date=2026-01-01"},
-		{query: poll + "&end_date=2026-01-01"},
-		{query: poll + "&folder_id=work"},
-		{query: poll + "&starred=false"},
+		{query: "", statuses: []string{"processing", "completed"}, hideHome: true},
+		{query: "statuses=", statuses: []string{"processing", "completed"}, hideHome: true},
+		{query: "statuses=completed,%20processing,", statuses: []string{"completed", " processing", ""}},
+		{query: "statuses=processing,completed&sources=,", statuses: []string{"processing", "completed"}},
+		{query: "start_date=2026-12-05T00:00:00Z", statuses: []string{"processing", "completed"}, hideHome: true},
+		{query: "limit=0", unsupported: ReasonQueryInvalid},
+		{query: "include_discarded=maybe", unsupported: ReasonQueryInvalid},
+		{query: "start_date=yesterday", unsupported: ReasonQueryInvalid},
+		{query: "start_date=2026-12-05T00:00:00%2B05:30", unsupported: ReasonDateOffset},
+		{query: "start_date=2026-12-09T00:00:00Z&end_date=2026-12-08T00:00:00Z", status: 400},
+		{query: "sources=omi,friend&statuses=processing,completed", status: 400},
 	} {
 		values, err := url.ParseQuery(tc.query)
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, refused := decodeCapturePoll(apix.Input{
+		f, refused := decodeList(apix.Input{
 			Query:  func(k string) []string { return values[k] },
-			Header: func(k string) string { return map[bool]string{true: "auto"}[k == tc.header] },
+			Header: func(k string) string { return map[string]string{homeModeHeader: "auto", platformHeader: "ios"}[k] },
 		})
-		if tc.served != (refused == nil) || refused != nil && (refused.Status != 503 || refused.Reason != unavailable) {
-			t.Errorf("%s %s: refused %v", tc.query, tc.header, refused)
-		}
-		if tc.served && (f.Limit != 1 || f.Offset != 0 || f.IncludeDiscarded || f.HideHome || len(f.Statuses) != 1 || f.Statuses[0] != "in_progress") {
+		switch {
+		case tc.status != 0:
+			if refused == nil || refused.Status != tc.status {
+				t.Errorf("%s: %+v, want %d", tc.query, refused, tc.status)
+			}
+		case refused != nil || f.Unsupported != tc.unsupported:
+			t.Errorf("%s: refused %+v, unsupported %q", tc.query, refused, f.Unsupported)
+		case tc.unsupported == "" && (!slices.Equal(f.Statuses, tc.statuses) || f.HideHome != tc.hideHome || f.HomeMode != "auto" || f.Platform != "ios"):
 			t.Errorf("%s: filter %+v", tc.query, f)
 		}
 	}

@@ -35,6 +35,20 @@ from testing.import_isolation import AutoMockModule, load_module_fresh, stub_mod
 # guard measuring the test rather than a one-time import.
 import utils.memory.learned_today  # noqa: F401
 
+# Cases whose assertions are the legacy batch barrier's own timing or turn order.
+_LEGACY_ENGINE_ONLY = {
+    'test_job_budget_checkpoints_the_unfinished_tail',
+    'test_repeated_deadlines_preserve_turns_and_do_not_wrap_or_rewind',
+}
+
+
+@pytest.fixture(autouse=True, params=['legacy', 'paged'])
+def _recipient_engine(request, monkeypatch):
+    # Every cohort contract below holds on both recipient engines (SCA-6618 kill switch).
+    if request.param == 'paged' and request.function.__name__ in _LEGACY_ENGINE_ONLY:
+        pytest.skip('asserts the legacy batch barrier; the paged engine has its own test')
+    monkeypatch.setenv('DAILY_SUMMARY_PAGED_COHORTS_ENABLED', 'true' if request.param == 'paged' else 'false')
+
 
 @pytest.fixture(autouse=True)
 def _calendar_day_recap_window(monkeypatch):
@@ -115,6 +129,18 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         get_users_for_daily_summary_indexed=no_db_work,
         get_users_token_in_timezones=no_db_work,
     )
+
+    # The paged engine reads through the same per-test selector: uid order from the frontier.
+    def read_page(zones, hour, start, limit):
+        rows = sorted(notification_db.get_users_for_daily_summary_indexed(zones, hour), key=lambda r: str(r[0]))
+        rows = [row for row in rows if not start or str(row[0]) >= start]
+        return rows[:limit], (str(rows[limit][0]) if len(rows) > limit else None)
+
+    def read_by_uid(uids, zones, hour):
+        return [row for row in notification_db.get_users_for_daily_summary_indexed(zones, hour) if str(row[0]) in uids]
+
+    notification_db.get_daily_summary_recipients_page = read_page
+    notification_db.get_daily_summary_recipients_by_uid = read_by_uid
     notification_message = type(
         'NotificationMessage',
         (),

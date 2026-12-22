@@ -33,6 +33,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -40,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from config import historical_tier
 from config.batch_pipeline import (
     PLACEMENT_RUN_FIELD,
     missing_target_placement_admits,
@@ -67,6 +69,8 @@ TITLE_RETRIES = OVERVIEW_TITLE_ATTEMPTS
 # How near a scrap another piece must land for it to be tried again: one piece of at most a gap's length, and a gap.
 RETRY_SECONDS = 2 * CONTINUE_GAP_SECONDS
 CARD_FIELDS = [
+    'processing_tier',
+    'structured.title',
     'structured.overview',
     'structured.title_provenance',
     'home_hidden',
@@ -110,6 +114,13 @@ def card_state(row: dict) -> str:
     if row.get('home_hidden'):
         return 'hidden'
     structured = row.get('structured') or {}
+    # Transcript-only cards keep their deterministic title until the owner requests notes.
+    if (
+        historical_tier.is_historical(row)
+        and structured.get('title_provenance') == historical_tier.TITLE_PROVENANCE
+        and structured.get('title')
+    ):
+        return 'historical'
     if not structured.get('overview') or structured.get('title_provenance') == 'server_minimum':
         return 'untitled'
     through, finished = (row.get('idle_backlog') or {}).get('title_claimed_through'), row.get('finished_at')
@@ -329,6 +340,13 @@ def _retry_title_tx(client, uid: str, cid: str, run: str, now: float) -> str:
         if not fresh:
             return 'waiting'
         prior_dispatch = (before or {}).get('dispatch')
+        # Older workerd rows stored the entire parent. Keep the server's routing and OIDC fields.
+        if isinstance(prior_dispatch, dict) and isinstance(prior_dispatch.get('queue'), str):
+            path = re.fullmatch(
+                r'projects/[A-Za-z0-9-]+/locations/[A-Za-z0-9-]+/queues/([A-Za-z0-9_-]+)', prior_dispatch['queue']
+            )
+            if path:
+                prior_dispatch = {**prior_dispatch, 'queue': path[1]}
         pending: list = []
         outbox.enqueue(
             key,

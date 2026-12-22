@@ -25,7 +25,8 @@ from database.batch_pipeline_privacy import (
 )
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
 from database.batch_pipeline_staging import artifact_id
-from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD, OWNERS as ALLOWANCE_OWNERS
+from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD
+from database.batch_pipeline_detach import detach_job as _detach_job
 
 NAMESPACES = ('batch_pipeline_prod', 'batch_pipeline_dev')
 PAGE_SIZE = 100
@@ -190,43 +191,6 @@ def erase_intake_segments(
 
 def result_document(client: Any, namespace: str, segment_id: str) -> Any:
     return client.collection(f'{namespace}_results').document(segment_id)
-
-
-def _detach_job(client, namespace, segment_id, job, transaction):
-    key = job['owner_key']
-    control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
-    control = control_ref.get(transaction=transaction).to_dict() or {'rings': {}}
-    queue_key = f"{job['priority']}_{key}"
-    queue_ref = client.collection(f'{namespace}_queues').document(queue_key)
-    queue = queue_ref.get(transaction=transaction).to_dict() or {}
-    # Segment IDs are globally unique; this needs only a single-field index.
-    predecessors = queries.predecessor_documents(client, namespace, segment_id, transaction)
-    hold_ref = client.collection(f'{namespace}_{ALLOWANCE_OWNERS}').document(key)
-    hold = hold_ref.get(transaction=transaction).to_dict() if job.get('state') == ALLOWANCE_HELD else None
-    if predecessors and (predecessors[0].to_dict() or {}).get('owner_key') != key:
-        raise RuntimeError('batch queue ownership mismatch')
-    touched = [('queues', queue_key)]
-    touched.extend([('control', scheduler_control_key(key)), *(('jobs', p.id) for p in predecessors)])
-    if hold:
-        hold['held_count'] = max(0, hold.get('held_count', 0) - 1)
-        hold['active'] = hold['held_count'] > 0
-        transaction.set(hold_ref, hold)
-        touched.append((ALLOWANCE_OWNERS, key))
-    if queue.get('head') == segment_id:
-        queue['head'] = job.get('next', '')
-    if queue.get('tail') == segment_id:
-        queue['tail'] = predecessors[0].id if predecessors else ''
-    if queue and not queue.get('head'):
-        for ring in control.get('rings', {}).values():
-            while queue_key in ring:
-                ring.remove(queue_key)
-        transaction.delete(queue_ref)
-    elif queue:
-        transaction.set(queue_ref, queue)
-    for predecessor in predecessors:
-        transaction.update(predecessor.reference, {'next': job.get('next', '')})
-    transaction.set(control_ref, control)
-    return touched
 
 
 def _delete_job(
@@ -598,5 +562,6 @@ def _erase_result(client: Any, namespace: str, snapshot: Any, fence: Callable[[A
 row_belongs = _belongs
 row_references = _references
 delete_job = _delete_job
+detach_job = _detach_job
 erase_artifact = _erase_artifact
 erase_result = _erase_result

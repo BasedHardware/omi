@@ -77,7 +77,7 @@ def sync_http(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: artifacts)
     monkeypatch.setattr(sync, 'archive_mobile_batch_raw_files', archive)
-    monkeypatch.setattr(sync.auth, 'verify_token', lambda token: uid if token == 'synthetic-token' else None)
+    monkeypatch.setattr(sync.auth, 'verify_token', lambda token, **_: uid if token == 'synthetic-token' else None)
 
     app = FastAPI()
     app.include_router(sync.router)

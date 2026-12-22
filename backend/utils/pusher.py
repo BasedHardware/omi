@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Any, Callable, List, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from utils.custody_mirror import attach_mirror
 from utils.metrics import PUSHER_CIRCUIT_BREAKER_STATE
 from utils.other.backoff import calculate_backoff_with_jitter
 
@@ -145,6 +146,8 @@ async def connect_to_trigger_pusher(
     record_close_protocol: Optional[int] = None,
     *,
     pushd_url: str | None = None,
+    mirror_url: str | None = None,
+    reconnect: bool = False,
 ):
     breaker = _pushd_circuit_breaker if pushd_url is not None else get_circuit_breaker()
     logger.info(f"connect_to_trigger_pusher {uid} (breaker={breaker.state.value})")
@@ -173,6 +176,10 @@ async def connect_to_trigger_pusher(
                 extra['pushd_url'] = pushd_url
             result = await _connect_to_trigger_pusher(uid, sample_rate, client_kind, audio_timeline, **extra)
             breaker.record_success(is_probe=is_probe)
+            if mirror_url and pushd_url is None:
+                return attach_mirror(
+                    result, mirror_url, uid, sample_rate, client_kind, audio_timeline, record_close_protocol, reconnect
+                )
             return result
         except asyncio.CancelledError:
             if is_probe:
