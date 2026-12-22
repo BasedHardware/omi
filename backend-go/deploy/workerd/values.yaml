@@ -48,6 +48,8 @@ intake:
   # GO_BATCH_CHUNK_RECOVERY: "on" reopens chunks older workers failed for good. Keep "off" until workerd keeps the audio of
   # chunks it completes: a recovered chunk would get its words and lose its audio.
   chunkRecovery: "off"
+  # GO_BATCH_VENDOR_PAUSE: ops kill switch. A pod stops claiming a vendor's chunks while it is down. "" or "on" is on; "off" sends anyway.
+  vendorPause: ""
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.
   summaryCohort: true

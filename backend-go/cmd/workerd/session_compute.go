@@ -32,6 +32,8 @@ type sessionGPU struct {
 	failoverUSD float64
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
+	// gates pause a vendor that is down. Nil pauses nothing.
+	gates map[session.Route]*vendorGate
 	// shutdownCall replaces defaultShutdownCall in tests.
 	shutdownCall time.Duration
 }

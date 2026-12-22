@@ -124,7 +124,7 @@ func TestShutdownClaimsNothingFromAFreedSlot(t *testing.T) {
 	// Both cases of the slot select are ready, so repeat until each has been taken.
 	for range 50 {
 		var group sync.WaitGroup
-		claimed, err := f.gpu.startVendor(stopped, session.Modulate, &countingVendor{}, make(chan struct{}, 1), &group)
+		claimed, err := f.gpu.startVendor(stopped, session.Modulate, &countingVendor{}, make(chan struct{}, 1), &group, func() {})
 		group.Wait()
 		if claimed || !errors.Is(err, context.Canceled) {
 			t.Fatalf("claimed %t during shutdown: %v", claimed, err)

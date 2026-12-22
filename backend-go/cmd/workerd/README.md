@@ -356,6 +356,14 @@ compute reports. Expiry and privacy fences can also reduce depth.
 without a transcript and grants whose worker was lost. `outcome="failed"` is a
 chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
 
+A pod stops claiming a vendor's chunks after five failed sends in a row that point to
+the vendor (outage, credentials or balance), then sends one probe after a minute, backing
+off to five. Waiting chunks keep both sends. A chunk already on its second send waits for
+the same vendor; if that send may have been billed, it gets at most three tries. Each
+vendor may hold all but one of the pod's vendor slots.
+`omi_go_batch_vendor_paused{route,reason}` and `omi_go_batch_vendor_paused_seconds{route}`
+show a pause. `GO_BATCH_VENDOR_PAUSE=off` is the kill switch.
+
 `GO_BATCH_FAILOVER_DAILY_USD` (default 20) caps what second vendor sends may cost
 in one UTC day, across every pod. At the cap a chunk waits and asks again each
 hour; it doesn't fail or use an attempt. `0` stops second sends. Staged audio is

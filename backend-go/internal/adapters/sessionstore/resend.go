@@ -3,6 +3,7 @@ package sessionstore
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -65,6 +66,28 @@ const resumeSQL = `UPDATE session_chunks c SET state='pending',reservation=NULL,
 		FROM sessions s
 		WHERE c.authorized_at IS NOT NULL AND c.result IS NULL AND ` + resumable + ` AND ` + liveComputeReservation + `
 		  AND ` + visibleSession + ` AND ` + recordEligible
+
+// WaitForVendor returns a chunk whose last send met a vendor that is down to pending on
+// the same vendor, after a delay. It reports false when the chunk still has its other
+// vendor. A refusal that was certainly not billed uses nothing. Any other send may have
+// been, so those stop at the attempt cap.
+func (s *Store) WaitForVendor(ctx context.Context, a queue.Admitting, held Lease, cause VendorFailure, after time.Duration) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',reservation=NULL,reserved_at=NULL,
+			lease_until=NULL,authorized_at=NULL,ready_at=statement_timestamp()+$5::bigint*interval '1 microsecond',
+			attempts=c.attempts-CASE WHEN $4 THEN 1 ELSE 0 END,metadata=COALESCE(c.metadata,'{}'::jsonb)-'vendor_job'
+		FROM sessions s
+		WHERE c.authorized_at IS NOT NULL AND c.result IS NULL AND NOT `+mayResend+` AND ($4 OR c.attempts < $6)
+		  AND `+liveComputeReservation+` AND `+visibleSession+` AND `+recordEligible,
+		a.Tenant(), held.Chunk.Key, held.Reservation(), cause == VendorRefused, after.Microseconds(), DefaultMaxAttempts)
+	waiting := err == nil && tag.RowsAffected() == 1
+	if waiting {
+		s.observeInterruptedChunks(held.Chunk.Route, cause, true, 1)
+	}
+	return waiting, err
+}
 
 // RecordVendorJob saves the Soniox job a granted chunk has paid for.
 func (s *Store) RecordVendorJob(ctx context.Context, a queue.Admitting, key, token, job string) error {

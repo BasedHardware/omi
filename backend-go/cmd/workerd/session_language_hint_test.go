@@ -135,7 +135,7 @@ func TestVendorSendsGatedLanguageHint(t *testing.T) {
 			}
 			vendor := capturingVendor{make(chan speech.Request, 1)}
 			var group sync.WaitGroup
-			claimed, err := gpu.startVendor(ctx, session.Modulate, vendor, make(chan struct{}, 1), &group)
+			claimed, err := gpu.startVendor(ctx, session.Modulate, vendor, make(chan struct{}, 1), &group, func() {})
 			group.Wait()
 			if !claimed || err != nil {
 				t.Fatalf("claim %t: %v", claimed, err)
@@ -159,7 +159,7 @@ func TestVendorSendsNothingForADeletingOwner(t *testing.T) {
 	}
 	vendor := capturingVendor{make(chan speech.Request, 1)}
 	var group sync.WaitGroup
-	claimed, err := gpu.startVendor(ctx, session.Modulate, vendor, make(chan struct{}, 1), &group)
+	claimed, err := gpu.startVendor(ctx, session.Modulate, vendor, make(chan struct{}, 1), &group, func() {})
 	group.Wait()
 	if !claimed || err != nil {
 		t.Fatalf("claim %t: %v", claimed, err)

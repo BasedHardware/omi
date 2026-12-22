@@ -103,6 +103,9 @@ fi
 # SCA-10393: chunk recovery stays off until workerd keeps the audio of completed chunks.
 [[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "off"}'* ]] || { echo 'chunk recovery is not pinned off' >&2; exit 1; }
 
+[[ "$intake_render" != *GO_BATCH_VENDOR_PAUSE* && "$(render "${intake[@]}" --set-string intake.vendorPause=off)" == *'{name: GO_BATCH_VENDOR_PAUSE, value: "off"}'* ]] ||
+  { echo 'vendor pause kill switch did not render' >&2; exit 1; }
+
 # SCA-10393: the second transcriber is on in the binary; the chart renders only an explicit choice.
 [[ "$intake_render" != *GO_BATCH_GPU_SECOND_TRANSCRIBER* ]] || { echo 'default intake pinned the second transcriber switch' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set-string intake.gpuSecondTranscriber=off)" == *'{name: GO_BATCH_GPU_SECOND_TRANSCRIBER, value: "off"}'* ]] ||
@@ -162,8 +165,8 @@ claims_ok '[]' "$spend_cap" && claims_ok "$spend_cap" '[]' ||
 off_switch='[{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the second transcriber kill switch' >&2; exit 1; }
-claims_ok '[]' '[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"}]' ||
-  { echo 'claims preflight refused the chunk recovery switch' >&2; exit 1; }
+claims_ok '[]' '[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_VENDOR_PAUSE","value":"off"}]' ||
+  { echo 'claims preflight refused the chunk recovery or vendor pause switch' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||

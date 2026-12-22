@@ -20,7 +20,7 @@ type sessionConfig struct {
 	disableAmbientIdleOnly            bool
 	routeMetrics                      bool
 	secondTranscriber                 bool
-	chunkRecovery                     bool
+	chunkRecovery, vendorPause        bool
 	vendorConcurrency                 int
 	failoverUSD                       float64
 	summary                           batchfollow.Dispatch
@@ -77,6 +77,10 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 		return err
 	}
 	s.secondTranscriber, err = sessionSwitch(lookup, "GO_BATCH_GPU_SECOND_TRANSCRIBER")
+	if err != nil {
+		return err
+	}
+	s.vendorPause, err = sessionSwitch(lookup, "GO_BATCH_VENDOR_PAUSE")
 	if err != nil {
 		return err
 	}
