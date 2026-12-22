@@ -7,6 +7,7 @@ from google.cloud import firestore
 
 from utils.owner_voice_evidence import owner_base
 from utils.speaker_tag_prompts.keys import ignored_voice_key
+from utils.speakers.auto_enroll import MODEL as SPEAKER_EMBEDDING_MODEL
 
 from ._client import get_firestore_client, run_transactional
 from .speaker_profile_authority import owner_teaching_authorized
@@ -187,6 +188,7 @@ def add_owner_voice_confirmation(
         confirmations.append(
             {
                 'embedding': list(embedding),
+                'model_version': SPEAKER_EMBEDDING_MODEL,
                 'conversation_id': conversation_id,
                 'segment_ids': list(segment_ids or []),
                 'generation': expected_receipt_generation,
@@ -195,8 +197,15 @@ def add_owner_voice_confirmation(
         )
         confirmations = confirmations[-OWNER_VOICE_CONFIRMATIONS_MAX:]
         vectors = ([list(base)] if base else []) + [list(item['embedding']) for item in confirmations]
+        # A pool names its model only when every vector in it is known to come from that model.
+        known = [item.get('model_version') for item in confirmations] + (
+            [data.get('speaker_embedding_model_version')] if base else []
+        )
         update: Dict[str, Any] = {
             'speaker_embedding': pool(vectors),
+            'speaker_embedding_model_version': (
+                SPEAKER_EMBEDDING_MODEL if set(known) == {SPEAKER_EMBEDDING_MODEL} else None
+            ),
             'speaker_embedding_updated_at': now,
             'owner_voice_pooled_at': now,
             'owner_voice_confirmations': confirmations,
