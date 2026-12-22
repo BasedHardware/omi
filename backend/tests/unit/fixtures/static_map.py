@@ -1,14 +1,7 @@
-"""Static map preview images — the single provider seam for app map previews.
+"""Reference for the apid map and pin vector generators and cache tests.
 
-Every in-app map preview is rendered through ``GET /v1/static-map``
-(``routers/static_map.py``): the server holds the only Maps key, builds the
-provider URL here, and caches rendered bytes in Redis keyed by the quantized
-pin set, size and theme, so repeat renders of the same place (the home recap carousel
-re-renders often) cost one upstream call per distinct pin set. Swapping the
-provider means changing this module only.
-
-Coordinates are never logged — only counts and outcomes (see
-``utils/conversations/location.py`` for the same rule).
+The serving implementation is in backend-go/internal/api/edge. Keep the reference
+independent so regenerating vectors still checks Go against Python behavior.
 """
 
 import asyncio

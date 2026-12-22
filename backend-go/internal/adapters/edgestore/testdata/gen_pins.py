@@ -5,7 +5,7 @@ Run from the repository root with the backend virtualenv and no cloud credential
     backend/.venv/bin/python backend-go/internal/adapters/edgestore/testdata/gen_pins.py
 
 It executes ``_pin_sprite``, ``frame_pins``, ``pin_pixels`` and ``draw_pins`` lifted from
-``backend/utils/static_map.py`` by name, so nothing connects to Redis or the provider.
+``backend/tests/unit/fixtures/static_map.py`` by name, so nothing connects to Redis or the provider.
 
 Outputs:
 - ``../pin_dark.png`` and ``../pin_light.png``: the sprite Python pastes at each pin. The Go
@@ -62,7 +62,7 @@ def lift() -> dict[str, Any]:
         'Optional': Optional,
         'Literal': Literal,
     }
-    tree = ast.parse((ROOT / 'backend/utils/static_map.py').read_text())
+    tree = ast.parse((ROOT / 'backend/tests/unit/fixtures/static_map.py').read_text())
     keep = []
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in NAMES:

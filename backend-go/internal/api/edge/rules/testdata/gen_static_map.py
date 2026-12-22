@@ -23,7 +23,7 @@ def static_map_vectors() -> None:
         'Literal': Literal,
     }
     lift(
-        'backend/utils/static_map.py',
+        'backend/tests/unit/fixtures/static_map.py',
         {
             '_MAX_AXIS_PX',
             '_PIN_PRECISION',

@@ -6,12 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-import utils.static_map as static_map_mod
+from tests.unit.fixtures import static_map as static_map_mod
 
 # The real drawing, kept before any test swaps it for a passthrough.
 _REAL_DRAW_PINS = static_map_mod.draw_pins
 
-# utils/static_map.py: parsing, URL shape, cache
 # ---------------------------------------------------------------------------
 
 

@@ -397,7 +397,6 @@ edge:
   - backend/routers/trends.py
   - backend/utils/omi_flags.py
   - backend/utils/rate_limit_config.py
-  - backend/utils/static_map.py
 updates:
   - backend/config/app_channel.py
   - backend/database/desktop_previews.py
