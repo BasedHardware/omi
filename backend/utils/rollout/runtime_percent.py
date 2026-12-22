@@ -284,10 +284,19 @@ class _CeilingCache(_RampCache):
         return loaded is None or time.monotonic() - loaded.read_at > CEILING_MAX_AGE_SECONDS
 
     def ceiling(self, name: str) -> float | None:
-        """The cached ceiling; 0 when never read; None while the first read is still pending."""
+        """The cached ceiling, or 0 when never read.
+
+        None while a read is pending with nothing usable: no value yet, or one past
+        CEILING_MAX_AGE_SECONDS (its refresh is queued behind other work). Routing
+        treats None as private and the gauge reports nothing. A failed read is not
+        pending: it keeps the last value.
+        """
         with self.lock:
+            unresolved = self.inflight is not None and self.error_since is None and self._must_wait()
+            if unresolved:
+                return None
             if self.loaded is None:
-                return None if self.inflight is not None and self.error_since is None else 0.0
+                return 0.0
             return (self.loaded.env_doc or {}).get('ceilings', {}).get(name, NO_CEILING)
 
 
@@ -453,7 +462,7 @@ _ceiling_cache = _CeilingCache(_read_ceiling_document)
 
 
 def runtime_ceiling(name: str) -> float:
-    """The `_ramp_ceiling` value for this environment. Never raises; unknown serves 0."""
+    """The `_ramp_ceiling` value for this environment. Never raises; unresolved serves 0."""
     try:
         _ceiling_cache.refresh_for_read()
         if os.getenv('PROMETHEUS_MULTIPROC_DIR'):

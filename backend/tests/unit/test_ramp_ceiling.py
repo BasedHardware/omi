@@ -336,3 +336,28 @@ def test_gauge_on_an_idle_process_does_not_report_the_value_from_before_a_trip(w
         )
         world.now[0] += 61
         assert gauge() == [(NAME, 0.0)]
+
+
+def test_stale_value_with_a_queued_refresh_is_private_and_not_reported(world, monkeypatch):
+    monkeypatch.setattr(rp, '_cache', rp._RampCache(lambda: None))
+    monkeypatch.setattr(rp, 'COLD_READ_WAIT_SECONDS', 0.01)
+    assert new_raw_live_route('synthetic-owner') == 'regional'
+    queued = []
+    monkeypatch.setattr(rp, '_background_submitter', queued.append)
+    world.now[0] += 61
+    assert new_raw_live_route('synthetic-owner') is None
+    assert gauge() == []
+    for refresh in queued:  # the ceiling's read and the gauge scrape's `_ramp` read
+        refresh()
+    assert new_raw_live_route('synthetic-owner') == 'regional'
+
+
+def test_queued_refresh_after_a_read_error_still_holds_the_last_value(world, monkeypatch):
+    monkeypatch.setattr(rp, 'COLD_READ_WAIT_SECONDS', 0.01)
+    assert new_raw_live_route('synthetic-owner') == 'regional'
+    world.broken = True
+    world.now[0] += 31
+    assert new_raw_live_route('synthetic-owner') == 'regional'
+    monkeypatch.setattr(rp, '_background_submitter', lambda fn: None)
+    world.now[0] += 61
+    assert new_raw_live_route('synthetic-owner') == 'regional'
