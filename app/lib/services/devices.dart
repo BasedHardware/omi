@@ -62,8 +62,7 @@ class DeviceService {
         final device = SharedPreferencesUtil().btDevice;
         return device.id.isNotEmpty && device.locator?.kind == TransportKind.bluetooth ? device.id : null;
       },
-      blocked: (id) =>
-          _staleBondRecoveryRequired || (!savedReconnect.killed && reconnectPaused) || _manuallyDisconnected(id),
+      blocked: (id) => _staleBondRecoveryRequired || reconnectPaused || _manuallyDisconnected(id),
       connected: (id) => _connections[id]?.status == DeviceConnectionState.connected,
       configure: _configureSavedReconnect,
       connect: (id, legacy) async {
