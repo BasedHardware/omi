@@ -53,13 +53,17 @@ def seeded(*jobs, state=None):
 
 
 def reader(store):
-    def read_jobs(_store, uid, conversation_ids, *, limit, timeout):
+    def read_jobs(_store, uid, conversation_id, *, limit, timeout):
+        conversation_ids = None if conversation_id is None else [conversation_id]
         rows = [
             dict(row)
             for (table, _), row in store.rows.items()
-            if table == 'jobs' and row['owner_id'] == uid and row['conversation_id'] in conversation_ids
+            if table == 'jobs'
+            and row['owner_id'] == uid
+            and row['state'] == STATE
+            and (conversation_ids is None or row['conversation_id'] in conversation_ids)
         ]
-        return rows[:limit]
+        return sorted(rows, key=lambda row: (row['capture_at'], row['segment_id']))[:limit]
 
     return read_jobs
 
@@ -157,8 +161,9 @@ def test_an_interleaved_key_is_still_replayed():
 
 
 def test_a_running_press_blocks_another_key_until_its_lease_ends():
-    store = seeded(job('a', 1), state={'running': {'key': 'key-00000001', 'until': NOW + 30}})
+    store = seeded(job('a', 1), state={'running': {'token': 'old-run', 'until': NOW + 30}})
     assert press(store, 'key-00000002').status == 409
+    assert press(store, 'key-00000001').status == 409  # the same key too, while the lease is active
     assert store.rows['jobs', 'a']['state'] == STATE
     assert press(store, 'key-00000002', now=NOW + 31).status == 200
 
@@ -224,7 +229,7 @@ def test_an_expired_lease_stops_the_press_without_releasing():
     calls = []
 
     def read(*args, **kwargs):
-        store.rows[OWNERS, KEY]['process_now']['running'] = {'key': 'someone-else', 'until': NOW + 99}
+        store.rows[OWNERS, KEY]['process_now']['running'] = {'token': 'someone-else', 'until': NOW + 99}
         calls.append(1)
         return reader(store)(*args, **kwargs)
 
@@ -321,7 +326,7 @@ def test_the_route_returns_the_counts_and_needs_a_key_and_a_conversation(monkeyp
     url = '/v1/users/cloud-held-audio/process'
     assert http.post(url, headers={'Idempotency-Key': 'key-00000001'}, json={'conversation_id': 'c1'}).json() == body
     assert http.post(url, json={'conversation_id': 'c1'}).status_code == 422
-    assert http.post(url, headers={'Idempotency-Key': 'key-00000001'}, json={}).status_code == 400
+    assert http.post(url, headers={'Idempotency-Key': 'key-00000001'}, json={}).json() == body
     monkeypatch.setenv(process_now.SWITCH, 'off')
     assert (
         http.post(url, headers={'Idempotency-Key': 'key-00000001'}, json={'conversation_id': 'c1'}).status_code == 503
@@ -335,11 +340,91 @@ def test_funding_reads_the_ordinary_allowance_then_the_plan(monkeypatch):
         return SimpleNamespace(managed=managed, remaining_seconds=remaining, reason=reason)
 
     for resolved, paid, expected in [
-        (allowance(True, 90, 'plan_within_allowance'), None, ('ordinary', 90)),
-        (allowance(False, 0, 'allowance_unavailable'), None, ('unavailable', 0)),
+        (allowance(True, 90, 'plan_within_allowance'), True, ('ordinary', 90)),
+        (allowance(False, 0, 'allowance_unavailable'), True, ('unavailable', 0)),
         (allowance(False), True, ('exhausted', 0)),
         (allowance(False), False, ('free', None)),
+        # A free-plan owner with plan minutes left still spends the press budget.
+        (allowance(True, 90, 'plan_within_allowance'), False, ('free', None)),
     ]:
         monkeypatch.setattr(stt_cap_dispatch, 'funded_allowance', lambda uid, *, lane, value=resolved: value)
         monkeypatch.setattr(funded_processing, 'paid_owner', lambda uid, value=paid: value)
         assert process_now._funding(UID) == expected
+
+
+def test_a_second_press_reaches_units_beyond_the_first_page():
+    store = seeded(*(job(f's{n}', n, 1) for n in range(process_now.MAX_UNITS + 10)))
+    first = press(store, 'key-00000001')
+    assert (first.body['released_count'], first.body['truncated']) == (process_now.MAX_UNITS, True)
+    second = press(store, 'key-00000002')
+    assert (second.body['released_count'], second.body['truncated']) == (10, False)
+    assert press(store, 'key-00000003').status == 404
+
+
+def test_the_conversation_query_filters_on_held_state():
+    from database import batch_pipeline_admission_view as view
+
+    class Query:
+        def __init__(self):
+            self.filters = []
+
+        def where(self, field, op, value):
+            self.filters.append((field, op, value))
+            return self
+
+        def select(self, fields):
+            return self
+
+        def limit(self, count):
+            return self
+
+        def stream(self, **kwargs):
+            return []
+
+    query = Query()
+    store = SimpleNamespace(namespace='ns', client=SimpleNamespace(collection=lambda name: query))
+    view.read_jobs(store, UID, ['c1'], limit=51, timeout=1.0, state=STATE)
+    assert ('state', '==', STATE) in query.filters
+
+
+def test_an_empty_body_releases_the_owners_units_in_capture_order_within_the_limits():
+    store = seeded(job('a', 1, conversation='c1'), job('b', 2, conversation='c2'), job('x', 3, owner='other'))
+    outcome = press(store, conversation=None)
+    assert outcome.status == 200 and outcome.body['released_count'] == 2
+    assert store.rows['jobs', 'x']['state'] == STATE
+    spent = process_now.MONTHLY_FREE_SECONDS - 100
+    store = seeded(
+        job('a', 1, 600, conversation='c1'),
+        job('b', 2, 600, conversation='c2'),
+        state={'month': '2026-12', 'seconds': spent},
+    )
+    outcome = press(store, conversation=None)
+    assert outcome.status == 402 and store.rows['jobs', 'a']['state'] == STATE
+
+
+def test_an_expired_lease_is_fenced_off_by_a_new_run_token():
+    store = seeded(job('a', 1), job('b', 2))
+    state = {'running': {'token': 'old-run', 'until': NOW - 1}}
+    store.rows[OWNERS, KEY]['process_now'] = state
+    assert press(store).status == 200
+    # The old run, still alive, cannot release anything under its replaced token.
+    store.rows['jobs', 'c'] = job('c', 3)
+    store.rows[OWNERS, KEY]['held_count'] = 1
+    assert process_now._release_one(store, 'c', UID, 'c1', KEY, 'old-run', NOW, 'free', None) == 'lost'
+    assert store.rows['jobs', 'c']['state'] == STATE
+
+
+def test_a_retained_capture_stays_held_and_uncharged(monkeypatch):
+    from database.batch_pipeline_recovery_fence import RetainedCapture
+
+    def retained(tx, row):
+        if row['segment_id'] == 'b':
+            raise RetainedCapture()
+
+    monkeypatch.setattr(process_now, 'check_record_retention', retained)
+    store = seeded(job('a', 1), job('b', 2))
+    outcome = press(store)
+    assert outcome.body['released_count'] == 1
+    assert store.rows['jobs', 'b']['state'] == STATE
+    assert 'process_now' not in store.rows['jobs', 'b']
+    assert store.rows[OWNERS, KEY]['process_now']['seconds'] == 600

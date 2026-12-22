@@ -1603,21 +1603,18 @@ def process_cloud_held_audio(
     """
     import time
 
-    from database.batch_pipeline_admission_view import read_jobs
     from database.batch_pipeline_store import FirestoreStore
     from utils.batch_pipeline import process_now
     from utils.sync.stage import current_stage
 
-    if not process_now.enabled() or not body.conversation_id:
-        # The owner-wide press needs a newest-first index that does not exist; nothing is guessed.
-        raise HTTPException(status_code=503 if not process_now.enabled() else 400, detail='Unavailable')
+    if not process_now.enabled():
+        raise HTTPException(status_code=503, detail='Unavailable')
     outcome = process_now.process(
         FirestoreStore(f'batch_pipeline_{current_stage()}'),
         uid,
         body.conversation_id,
         idempotency_key,
         time.time(),
-        read_jobs=read_jobs,
     )
     if outcome.status == 200:
         return outcome.body

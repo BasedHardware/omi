@@ -19,10 +19,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
 import math
+import uuid
 from typing import Any, Callable
 
 from config.policy.kill_switches import kill_switch
 from database.batch_pipeline_allowance_hold import OWNERS, STATE
+from database import batch_pipeline_admission_view as view
+from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from utils.batch_pipeline.scheduler import Scheduler
 
@@ -76,16 +79,28 @@ def _answer(released: list[int], left: list[int], remaining: int | None, truncat
 
 
 def _funding(uid: str) -> tuple[str, int | None]:
-    """``('ordinary', seconds left or None)``, ``('free', None)``, ``('exhausted', 0)`` or ``('unavailable', 0)``."""
+    """``('ordinary', seconds left or None)`` for a paid owner, ``('free', None)`` for anyone else on the free plan.
+
+    A free-plan owner always spends the press budget, even with plan minutes left, so one owner never
+    releases more than ``MONTHLY_FREE_SECONDS`` of held audio a month. ``('exhausted', 0)`` and
+    ``('unavailable', 0)`` release nothing.
+    """
     from utils import funded_processing
     from utils.stt_cap_dispatch import funded_allowance
 
     allowance = funded_allowance(uid, lane='batch')
-    if allowance.managed:
-        return 'ordinary', allowance.remaining_seconds
     if allowance.reason in {'allowance_unavailable', 'usage_invalid'}:
         return 'unavailable', 0
-    return ('exhausted', 0) if funded_processing.paid_owner(uid) else ('free', None)
+    if not funded_processing.paid_owner(uid):
+        return 'free', None
+    return ('ordinary', allowance.remaining_seconds) if allowance.managed else ('exhausted', 0)
+
+
+def read_held(store, uid: str, conversation_id: str | None, *, limit: int, timeout: float) -> list[dict]:
+    """The owner's held units: one conversation's (state filtered), or the owner's own in capture order."""
+    if conversation_id is not None:
+        return view.read_jobs(store, uid, [conversation_id], limit=limit, timeout=timeout, state=STATE)
+    return view.read_held_units(store, privacy_owner_key(uid), limit=limit, timeout=timeout)
 
 
 class _LostLease(Exception):
@@ -95,11 +110,11 @@ class _LostLease(Exception):
 def process(
     store,
     uid: str,
-    conversation_id: str,
+    conversation_id: str | None,
     key: str,
     now: float,
     *,
-    read_jobs: Callable[..., list[dict]],
+    read_jobs: Callable[..., list[dict]] = read_held,
     funding: Callable[[str], tuple[str, int | None]] = _funding,
 ) -> Outcome:
     """One press. 200 released, 402 no minutes, 404 nothing held, 409 another press running, 503 retry."""
@@ -107,6 +122,7 @@ def process(
 
     owner_key = privacy_owner_key(uid)
     month = _month(now)
+    token = uuid.uuid4().hex
 
     def claim(tx):
         row = tx.get(OWNERS, owner_key)
@@ -116,19 +132,18 @@ def process(
         receipt = (state.get('receipts') or {}).get(key)
         if receipt is not None:
             return 'replay', receipt
-        running = state.get('running') or {}
-        if running.get('until', 0) > now and running.get('key') != key:
+        if (state.get('running') or {}).get('until', 0) > now:
             return 'busy', None
         if not row.get('held_count'):
             return 'nothing', None
-        row[STATE_FIELD] = {**state, 'running': {'key': key, 'until': now + RUN_LEASE_SECONDS}}
+        row[STATE_FIELD] = {**state, 'running': {'token': token, 'until': now + RUN_LEASE_SECONDS}}
         tx.put(OWNERS, owner_key, row)
         return 'go', state.get('seconds', 0) if state.get('month') == month else 0
 
     def finish(tx, receipt=None):
         row = tx.get(OWNERS, owner_key)
         state = row.get(STATE_FIELD) or {}
-        if (state.get('running') or {}).get('key') != key:
+        if (state.get('running') or {}).get('token') != token:
             return
         state.pop('running')
         if receipt is not None:
@@ -153,24 +168,18 @@ def process(
         # More than the bound: this press takes the first MAX_UNITS read (the query has no newest-first
         # index) and says truncated, so the owner can press again for the rest.
         truncated, rows = len(rows) > MAX_UNITS, rows[:MAX_UNITS]
-        held = sorted(
-            (
-                row
-                for row in rows
-                if row.get('state') == STATE
-                and row.get('owner_key') == owner_key
-                and row.get('conversation_id') == conversation_id
-            ),
-            key=lambda row: (row.get('capture_at', 0), row.get('segment_id', '')),
-            reverse=True,
-        )
+        held = [row for row in rows if row.get('segment_id')]
+        if conversation_id is not None:
+            held.sort(key=lambda row: (row.get('capture_at', 0), row['segment_id']), reverse=True)
         # Newest first, stopping at the first unit that does not fit: an older unit never jumps a newer one.
         for row in held:
             seconds = _seconds(row)
             if left or mode not in {'free', 'ordinary'}:
                 left.append(seconds)
                 continue
-            outcome = _release_one(store, row['segment_id'], uid, conversation_id, owner_key, key, now, mode, remaining)
+            outcome = _release_one(
+                store, row['segment_id'], uid, conversation_id, owner_key, token, now, mode, remaining
+            )
             if outcome == 'lost':
                 raise _LostLease
             if isinstance(outcome, int):
@@ -185,6 +194,10 @@ def process(
     except Exception:
         # The lease expires on its own; a retry of the same key resumes.
         logger.warning('event=process_now outcome=retry', exc_info=True)
+        try:
+            store.run(finish)
+        except Exception:
+            pass  # The lease expires on its own.
         return Outcome(503)
 
     answer = _answer(released, left, remaining, truncated)
@@ -196,25 +209,29 @@ def process(
     return Outcome(402 if left else 404)
 
 
-def _release_one(store, segment, uid, conversation_id, owner_key, key, now, mode, remaining):
+def _release_one(store, segment, uid, conversation_id, owner_key, token, now, mode, remaining):
     """Seconds released, or 'skip' (not held any more), 'out' (does not fit), 'revoked' or 'lost'."""
     month = _month(now)
 
     def release(tx):
         row = tx.get(OWNERS, owner_key)
         state = row.get(STATE_FIELD) or {}
-        if (state.get('running') or {}).get('key') != key:
+        if (state.get('running') or {}).get('token') != token:
             return 'lost'
         job = tx.get('jobs', segment)
         if (
             job.get('state') != STATE
             or job.get('owner_key') != owner_key
             or job.get('owner_id') != uid
-            or job.get('conversation_id') != conversation_id
+            or (conversation_id is not None and job.get('conversation_id') != conversation_id)
         ):
             return 'skip'
         sources = (job.get('conversation_id'), job.get('capture_source_conversation_id'))
         tx.check_privacy(uid, tuple(value for value in sources if value), job.get('privacy_generation'))
+        try:
+            check_record_retention(tx, job)
+        except RetainedCapture:
+            return 'retained'  # Stays held and uncharged.
         seconds = _seconds(job)
         if mode == 'free':
             used = state.get('seconds', 0) if state.get('month') == month else 0

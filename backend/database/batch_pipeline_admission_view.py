@@ -12,14 +12,24 @@ if TYPE_CHECKING:
 
 
 def read_jobs(
-    store: FirestoreStore, uid: str, conversation_ids: list[str], *, limit: int, timeout: float
+    store: FirestoreStore,
+    uid: str,
+    conversation_ids: list[str],
+    *,
+    limit: int,
+    timeout: float,
+    state: str | None = None,
 ) -> list[dict[str, Any]]:
     """Query the primary's owner-scoped evidence; the sampled mirror cannot prove the current state."""
-    docs = (
+    query = (
         store.client.collection(f'{store.namespace}_jobs')
         .where('owner_id', '==', uid)
         .where('conversation_id', 'in', conversation_ids)
-        .select(
+    )
+    if state is not None:
+        query = query.where('state', '==', state)
+    docs = (
+        query.select(
             (
                 'owner_id',
                 'conversation_id',
