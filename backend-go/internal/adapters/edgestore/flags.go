@@ -119,15 +119,18 @@ func due(state held, now time.Time) bool {
 
 // Snapshot returns the held snapshot, refreshing it first when a check is due.
 func (f *Flags) Snapshot(ctx context.Context, call apix.Call) rules.FlagSnapshot {
-	return f.snapshot(ctx, call.Err() != nil)
+	return f.snapshot(ctx, call.Err() != nil, true)
 }
 
-// WorkerSnapshot reads the same global rules for work outside an HTTP request.
+// WorkerSnapshot reads the same global rules for work outside an HTTP request. The caller's
+// deadline bounds its own work, not the store read: a worker that gives a wake 500 ms would
+// otherwise cut every 3 s read short and never load the rules (loaded: false). The refresh
+// keeps the 3 s read bound, and a worker never waits behind another caller's refresh.
 func (f *Flags) WorkerSnapshot(ctx context.Context) rules.FlagSnapshot {
-	return f.snapshot(ctx, ctx.Err() != nil)
+	return f.snapshot(context.WithoutCancel(ctx), ctx.Err() != nil, false)
 }
 
-func (f *Flags) snapshot(ctx context.Context, stopped bool) rules.FlagSnapshot {
+func (f *Flags) snapshot(ctx context.Context, stopped, wait bool) rules.FlagSnapshot {
 	if f.docs == nil {
 		return rules.FlagSnapshot{}
 	}
@@ -136,7 +139,7 @@ func (f *Flags) snapshot(ctx context.Context, stopped bool) rules.FlagSnapshot {
 	if !due(state, now) || stopped {
 		return view(state, now)
 	}
-	if state.loaded {
+	if state.loaded || !wait {
 		// Once loaded, a refresh in another request never blocks this one.
 		if !f.refreshing.TryLock() {
 			return view(state, now)

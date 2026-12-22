@@ -15,13 +15,13 @@ type Custody struct {
 
 // custodyPage is the most rows one query reads. A pass is a walk of pages in
 // index order, so no statement grows with the backlog.
-const custodyPage = 5000
+var custodyPage int64 = 5000
 
-// CustodyMaxPages bounds a pass: 1,200 pages cover six million outstanding chunks or
+// custodyMaxPages bounds a pass: 1,200 pages cover six million outstanding chunks or
 // unlinked sessions. A longer walk fails loudly instead of reporting a partial count.
-const CustodyMaxPages = 1200
+var custodyMaxPages = 1200
 
-// ErrCustodyScanBound reports a backlog larger than CustodyMaxPages pages.
+// ErrCustodyScanBound reports a backlog larger than custodyMaxPages pages.
 var ErrCustodyScanBound = errors.New("session custody scan exceeded its bound")
 
 // activeCustodyPage reads one page of outstanding chunks older than 24 hours in
@@ -56,7 +56,7 @@ const unlinkedCustodyPage = `WITH page AS MATERIALIZED (
 // CustodyCounts counts owners, not chunks, so each gauge is a distinct-owner set
 // merged across bounded pages. A page is an index range scan of at most
 // custodyPage rows, so the cost grows with the backlog only in the number of
-// pages, never in one statement. A backlog beyond CustodyMaxPages pages is an
+// pages, never in one statement. A backlog beyond custodyMaxPages pages is an
 // error, never a silent undercount. Rows that change state mid-pass are read at
 // the state the page saw; the counts are a gauge, not a ledger.
 func (s *Store) CustodyCounts(ctx context.Context, now time.Time) (Custody, error) {
@@ -64,7 +64,7 @@ func (s *Store) CustodyCounts(ctx context.Context, now time.Time) (Custody, erro
 	missing := map[string]struct{}{}
 	from := time.Time{}
 	for pages := 0; ; pages++ {
-		if pages >= CustodyMaxPages {
+		if pages >= custodyMaxPages {
 			return Custody{}, ErrCustodyScanBound
 		}
 		var n int64
@@ -89,7 +89,7 @@ func (s *Store) CustodyCounts(ctx context.Context, now time.Time) (Custody, erro
 	}
 	uid, sid := "", ""
 	for pages := 0; ; pages++ {
-		if pages >= CustodyMaxPages {
+		if pages >= custodyMaxPages {
 			return Custody{}, ErrCustodyScanBound
 		}
 		var n int64
