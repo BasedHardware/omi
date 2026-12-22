@@ -54,7 +54,7 @@ def split():
                     'env': [{'name': STAMP, 'value': 'b' * 40}, {'name': 'LEASE_MODE', 'value': 'shadow'}],
                 },
                 {
-                    'name': 'sidecar',
+                    'name': 'collector',
                     'image': 'collector@sha256:' + 'c' * 64,
                     'resources': {'limits': {'cpu': '0.25', 'memory': '512Mi'}},
                 },
@@ -81,6 +81,7 @@ def test_split_clone_preserves_donor_config_and_traffic(split):
     expected['containers'][0]['image'] = IMAGE
     expected['containers'][0]['env'][0]['value'] = SOURCE
     expected['containers'][0]['resources']['limits']['memory'] = '3Gi'
+    expected['containers'][1]['resources']['limits']['cpu'] = '0.08'
     assert template['spec'] == expected
     assert donor['spec']['containers'][0]['env'][0]['value'] == 'b' * 40
 
@@ -163,11 +164,30 @@ def test_a_4gi_donor_yields_a_3gi_candidate_and_nothing_else_changes(split):
     assert donor == before  # the immutable donor revision is never edited
     ingress = template['spec']['containers'][0]
     assert ingress['resources']['limits'] == {'cpu': '2', 'memory': '3Gi'}
-    # Reverting only the three intended fields reproduces the donor byte for byte.
+    collector = template['spec']['containers'][1]
+    assert collector['resources']['limits'] == {'cpu': '0.08', 'memory': '512Mi'}
+    # Reverting only the intended fields reproduces the donor byte for byte.
+    collector['resources']['limits']['cpu'] = '0.25'
     ingress['resources']['limits']['memory'] = '4Gi'
     ingress['image'] = 'old'
     ingress['env'][0]['value'] = 'b' * 40
     assert json.dumps(template['spec'], sort_keys=True) == json.dumps(donor['spec'], sort_keys=True)
+
+
+def test_split_collector_cpu_matches_the_fresh_deploy_sidecar_attach():
+    from scripts import attach_cloud_run_gmp_sidecar
+
+    assert (stage_split_image.COLLECTOR, stage_split_image.COLLECTOR_CPU) == (
+        attach_cloud_run_gmp_sidecar.SIDECAR_NAME,
+        attach_cloud_run_gmp_sidecar.BACKEND_COLLECTOR_CPU,
+    )
+
+
+def test_a_donor_without_exactly_one_collector_is_refused(split):
+    service, donor, plan = split
+    donor['spec']['containers'][1]['name'] = 'other'
+    with pytest.raises(Refused, match='donor_collector_missing'):
+        stage_body(service, donor, plan, CANDIDATE, IMAGE, SOURCE, '3Gi')
 
 
 def test_memory_is_added_when_the_donor_declares_no_limit(split):

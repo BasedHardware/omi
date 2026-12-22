@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Stage a Backend candidate from the named Ready donor at zero traffic.
 
-The candidate is the donor template with the image, the release stamp and the
-ops-owned ingress memory limit replaced. Nothing else changes.
+The candidate is the donor template with the image, the release stamp, the
+ops-owned ingress memory limit and the collector CPU limit replaced. Nothing else changes.
 """
 
 import argparse
@@ -45,6 +45,9 @@ else:
     )
 
 SERVICE = 'backend'
+# Mirrors attach_cloud_run_gmp_sidecar.BACKEND_COLLECTOR_CPU (a test pins them equal): that module
+# imports PyYAML at load, which this -I script avoids. Split deploys skip the sidecar attach step.
+COLLECTOR, COLLECTOR_CPU = 'collector', '0.08'
 OPS_TRAIN = Path(__file__).resolve().parent / 'ops_train.py'
 URL = f'https://{REGION}-run.googleapis.com/apis/serving.knative.dev/v1/namespaces/{PROJECT}'
 SERVER_ANNOTATIONS = {
@@ -123,6 +126,9 @@ def stage_body(service, donor, plan, candidate, image, source, memory):
     ingress['image'] = image
     # Split deploys skip the --memory deploy step, so the donor's limit must not carry forward.
     ingress.setdefault('resources', {}).setdefault('limits', {})['memory'] = memory
+    collectors = [c for c in cloned['spec']['containers'] if c.get('name') == COLLECTOR]
+    require(len(collectors) == 1, 'donor_collector_missing')
+    collectors[0].setdefault('resources', {}).setdefault('limits', {})['cpu'] = COLLECTOR_CPU
     env = ingress['env']
     require(
         sum(entry.get('name') == STAMP and 'value' in entry for entry in env) == 1
