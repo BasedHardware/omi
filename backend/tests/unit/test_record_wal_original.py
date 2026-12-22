@@ -405,7 +405,12 @@ def original_audio(chunks, world, monkeypatch):
     from routers import sync
 
     monkeypatch.setattr(sync, 'FirestoreStore', lambda _: world.store)
-    monkeypatch.setattr(sync.conversations_db, 'get_conversation', lambda *_a, **_kw: deepcopy(chunks.rows[ROW_PATH]))
+    monkeypatch.setattr(
+        sync.conversations_db,
+        'get_conversation',
+        lambda uid, key, **kw: deepcopy(chunks.rows.get(('users', uid, 'conversations', key))),
+    )
+    monkeypatch.setattr(sync.sync_playback, 'close_fast_path_enabled', lambda: False)
     return lambda job: f'/v1/sync/audio/{CID}/{job}'
 
 
@@ -417,9 +422,6 @@ def test_play_original_separately_from_live_audio(chunks, world, client, monkeyp
     from utils.other.raw_audio import WAL_FORMAT, decode_capture
 
     job = chunks.post(headers=chunks.signed, route=route).json()['job_id']
-    from routers import sync
-
-    monkeypatch.setattr(sync.sync_playback, 'close_fast_path_enabled', lambda: False)
     monkeypatch.delenv(KEY)
     listing = client.get(f'/v1/sync/audio/{CID}/urls').json()
     assert listing['audio_files'] == [] and listing['original_file_ids'] == [job]
@@ -555,12 +557,6 @@ def visible_card(chunks, world, original_audio, monkeypatch):
         id=cid, v3_derived=True, status='completed', v3_recording_ids=[CID], recording_pieces=[dict(recording_id=CID)]
     )
     chunks.rows[('users', UID, 'conversations', cid)] = card
-    monkeypatch.setattr(
-        sync.conversations_db,
-        'get_conversation',
-        lambda uid, key, **kw: deepcopy(chunks.rows.get(('users', uid, 'conversations', key))),
-    )
-    monkeypatch.setattr(sync.sync_playback, 'close_fast_path_enabled', lambda: False)
     monkeypatch.setattr(sync.sync_playback, 'get_conversation_playback_unavailable_fingerprint', lambda *_: None)
     monkeypatch.setattr(sync.sync_playback, 'enqueue_conversation_artifact_build', lambda *a, **kw: None)
     return card
@@ -593,8 +589,26 @@ def test_original_requires_a_visible_reciprocal_claim(chunks, world, visible_car
     assert world.bucket.attempts == 0
 
 
+def test_merge_with_projected_original_is_deferred(chunks, visible_card):
+    from database import record_wal_merge
+
+    assert record_wal_merge.plan_retention({'visible-card': visible_card}) == {}
+    assert chunks.post(headers=chunks.signed).status_code == 202
+    with pytest.raises(record_wal_merge.RetainedMergeDeferred):
+        record_wal_merge.plan_retention({'visible-card': visible_card})
+
+
+def test_rule_discard_before_acceptance(chunks, world, visible_card):
+    visible_card.update(
+        discarded=False, relevance_decision=dict(decided_by='rule', verdict='discard', reason='mic_check')
+    )
+    assert chunks.post(headers=chunks.signed).status_code == 409
+    assert world.bucket.attempts == 0
+
+
+@pytest.mark.parametrize('hidden_by_rule', [False, True])
 def test_separate_playback_uses_visible_card_and_rechecks_claim(
-    chunks, world, client, visible_card, original_audio, monkeypatch
+    hidden_by_rule, chunks, world, client, visible_card, original_audio, monkeypatch
 ):
     card = visible_card
     result = chunks.post(headers=chunks.signed)
@@ -609,7 +623,12 @@ def test_separate_playback_uses_visible_card_and_rechecks_claim(
     download = Blob.download_as_bytes
 
     def disappear(self, **opts):
-        card['home_hidden'] = True
+        if hidden_by_rule:
+            card.update(
+                discarded=False, relevance_decision=dict(decided_by='rule', verdict='discard', reason='mic_check')
+            )
+        else:
+            card['home_hidden'] = True
         return download(self, **opts)
 
     monkeypatch.setattr(Blob, 'download_as_bytes', disappear)

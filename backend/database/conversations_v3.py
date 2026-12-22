@@ -83,6 +83,7 @@ from config.record_wal_duplicate import (
     ORIGINAL_IDS_FIELD,
     SETTLED_FIELD,
     has_retained_custody,
+    has_separate_original,
 )
 from config.refactor_modes import pipeline_ledger_enabled
 from config.reliability_experiments import TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, enabled as experiment
@@ -3750,6 +3751,8 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
         records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
         if not target_row or target_row.get('deleted'):
             raise Conflict('merge_target_unavailable')
+        if any(has_separate_original(snap.to_dict()) for _, snap in source_rows):
+            raise Conflict('merge_original_unavailable')
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
             if row.get('deleted'):

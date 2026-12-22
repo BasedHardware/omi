@@ -75,6 +75,11 @@ AUDIO_PURGE_CUSTODY_FIELDS = (
 )
 
 
+def has_separate_original(row) -> bool:
+    # Both the recording and the visible playback card are bound to the receipt.
+    return bool(row and (row.get(ORIGINAL_FIELD) or row.get(PROJECTED_ORIGINAL_IDS_FIELD)))
+
+
 def has_retained_custody(row) -> bool:
     """Unsupported lineage writers must defer even when settlement is disabled."""
     return bool(row and row.get(ORIGINAL_FIELD)) or has_duplicate_custody(row)

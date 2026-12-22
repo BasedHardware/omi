@@ -564,6 +564,8 @@ async def completed(
     if isinstance(status, Original):
         try:
             return await status.retain(store, paths[0]), 'stored'
+        except receipts.OriginalUnavailable:
+            return None, 'authority_refused'
         except BatchPrivacyBlocked:
             return None, 'privacy_blocked'
         except Exception:

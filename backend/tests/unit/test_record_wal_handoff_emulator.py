@@ -1734,6 +1734,14 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
         if erase == 'projected':
             assert handoff.published_ids(card.get().to_dict()) == [answers[0]['job_id']]
             assert handoff.published_ids(conversation.get().to_dict()) == []
+            merged = conversation.parent.document('merged')
+            merged.set({'id': merged.id})
+            with pytest.raises(conversations_v3.Conflict, match='merge_original_unavailable'):
+                conversations_v3.transfer_claims(
+                    uid, [card.get().to_dict()], {'id': merged.id}, firestore_client=client
+                )
+            assert conversation.get().to_dict()['claims'] == [{'conversation_id': card.id}]
+            assert 'v3_claims_transferred_to' not in card.get().to_dict()
             card.parent.parent.collection('deleted_conversations').document(card.id).set({'deleted': True})
             with pytest.raises((handoff.BatchPrivacyBlocked, handoff.HandoffConflict)):
                 item.transaction(store)

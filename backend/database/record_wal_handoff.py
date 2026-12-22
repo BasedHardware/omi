@@ -10,6 +10,7 @@ import re
 import time
 from uuid import uuid4
 
+from utils.conversations.fragment_visibility import is_completed_rule_discard
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
@@ -58,6 +59,10 @@ FIRST_ACCEPTS = Counter(
 
 class HandoffConflict(RuntimeError):
     """Unresolved ownership or lost exact-request fence; keep the phone copy."""
+
+
+class OriginalUnavailable(HandoffConflict):
+    """No eligible conversation can expose this copy for playback."""
 
 
 def identity(value):
@@ -586,7 +591,9 @@ def original_blocked(row):
     # Deleted intervals may remain on a recording whose other claims still need audio.
     return (
         is_pre_pairing_quarantined(row)
-        or row.get('status') == 'failed'
+        or is_completed_rule_discard(row)
+        or row.get('status') in ('failed', 'merging')
+        or bool(row.get('merge_job_id'))
         or any(
             row.get(k)
             for k in (
@@ -608,14 +615,14 @@ def original_blocked(row):
 def original_card(client, tx, uid, cid, row, generation):
     """Return the unique reciprocal, visible V3 claimant, or None for an ordinary row."""
     if original_blocked(row):
-        raise HandoffConflict('original unavailable')
+        raise OriginalUnavailable('original unavailable')
     if not row.get('recording'):
         if row.get('home_hidden') or row.get('v3_derived') or row.get('claims'):
-            raise HandoffConflict('unsupported original target')
+            raise OriginalUnavailable('unsupported original target')
         return None
     claims = row.get('claims')
     if not isinstance(claims, list) or not claims or not all(isinstance(c, dict) for c in claims):
-        raise HandoffConflict('no visible claim')
+        raise OriginalUnavailable('no visible claim')
     card_id = claims[0].get('conversation_id')
     if (
         not isinstance(card_id, str)
@@ -624,7 +631,7 @@ def original_card(client, tx, uid, cid, row, generation):
         or '/' in card_id
         or any(c.get('conversation_id') != card_id for c in claims)
     ):
-        raise HandoffConflict('ambiguous original claim')
+        raise OriginalUnavailable('ambiguous original claim')
     from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 
     snapshots = {}
@@ -648,7 +655,7 @@ def original_card(client, tx, uid, cid, row, generation):
         or cid not in (card.get('v3_recording_ids') or [])
         or not any(piece.get('recording_id') == cid for piece in card.get('recording_pieces') or [])
     ):
-        raise HandoffConflict('visible original binding unavailable')
+        raise OriginalUnavailable('visible original binding unavailable')
     return card
 
 
