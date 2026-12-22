@@ -146,6 +146,22 @@ describe('AboutTab', () => {
     expect(screen.getByText('Check for updates')).toBeTruthy()
   })
 
+  it('hides a check result when the initial staged update arrives late', async () => {
+    let finish!: () => void
+    getPendingUpdate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve({ version: '2.0.0' })
+      })
+    )
+    checkForUpdates.mockResolvedValue({ status: 'update-available', version: '2.0.0' })
+    renderTab()
+    fireEvent.click(screen.getByText('Check for updates'))
+    await screen.findByText(/downloading in the background/)
+    await act(async () => finish())
+    expect(screen.getByText('Restart to update')).toBeTruthy()
+    expect(screen.queryByText(/downloading in the background/)).toBeNull()
+  })
+
   it('stops reporting a download once the update is staged', async () => {
     checkForUpdates.mockResolvedValue({ status: 'update-available', version: '2.0.0' })
     renderTab()

@@ -63,6 +63,7 @@ export function AboutTab(): React.JSX.Element {
   const [beta, setBeta] = useState<boolean | null>(null)
 
   const [switching, setSwitching] = useState(false)
+  const [channelError, setChannelError] = useState(false)
   const revision = useRef(0)
 
   const refreshPending = (): void => {
@@ -126,11 +127,12 @@ export function AboutTab(): React.JSX.Element {
   // updater flips its channel + re-checks live; opting IN also kicks a UI check so
   // a newer beta shows up here immediately rather than on the next background poll.
   const toggleBeta = async (on: boolean): Promise<void> => {
+    setChannelError(false)
     setSwitching(true)
     try {
       const next = await window.omi?.setBetaUpdatesOptIn?.(on).catch(() => undefined)
       if (typeof next !== 'boolean' || next === beta) {
-        setCheckMsg("Couldn't change the update channel. Try again.")
+        setChannelError(true)
         return
       }
       // Main invalidates the old channel's download when the preference changes.
@@ -200,7 +202,7 @@ export function AboutTab(): React.JSX.Element {
         title="Software updates"
         subtitle="Omi updates itself in the background and installs the next time you restart."
         keywords="update upgrade version check for updates release"
-        note={checkMsg && <p className="text-xs text-white/60">{checkMsg}</p>}
+        note={!pending && checkMsg && <p className="text-xs text-white/60">{checkMsg}</p>}
         control={
           <button
             type="button"
@@ -217,6 +219,11 @@ export function AboutTab(): React.JSX.Element {
         icon={FlaskConical}
         dot={beta ? 'on' : 'off'}
         title="Receive beta updates"
+        note={
+          channelError && (
+            <p className="text-xs text-white/60">Couldn't change the update channel. Try again.</p>
+          )
+        }
         subtitle="Get pre-release versions early. Beta builds get new features first but may be less stable. Turn off to stay on stable releases."
         keywords="beta prerelease pre-release channel early access insider unstable updates test"
         control={
