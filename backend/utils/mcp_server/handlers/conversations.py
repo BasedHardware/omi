@@ -947,7 +947,9 @@ def get_conversations_by_ids(
             'truncated_fields': [],
         }
         conv_card = item.get('conversation')
-        if isinstance(conv_card, dict):
+        if isinstance(conv_card, dict) and (
+            detail_filters['fields'] is None or 'transcript_truncated' in detail_filters['fields']
+        ):
             conv_card['transcript_truncated'] = item['truncated']
         return localize_timestamps(item, zone) if zone is not None else item
 
