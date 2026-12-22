@@ -212,7 +212,7 @@ def test_ops_memory_refuses_when_the_renderer_fails(monkeypatch):
         ops_memory()
 
 
-def staged_main(split, monkeypatch, *, live_memory):
+def staged_main(split, monkeypatch, *, live_memory, live_collector_cpu='0.08'):
     """Run stage then --verify through main() against a fake Cloud Run; return both exit codes."""
     service, donor, plan = split
     wire = canary.encode_plan(canary.plan_for('backend', f'{BASE}=90,{SHADOW}=10', SHADOW, split=True))
@@ -231,6 +231,7 @@ def staged_main(split, monkeypatch, *, live_memory):
         template = puts[-1]['spec']['template']
         spec = deepcopy(template['spec'])
         spec['containers'][0]['resources']['limits']['memory'] = live_memory
+        spec['containers'][1]['resources']['limits']['cpu'] = live_collector_cpu
         return {
             'metadata': {
                 'name': CANDIDATE,
@@ -261,6 +262,12 @@ def test_split_guards_accept_a_3gi_candidate_from_a_4gi_donor(split, monkeypatch
     assert (staged, verified) == (0, 0)
     assert puts[0]['spec']['template']['spec']['containers'][0]['resources']['limits']['memory'] == '3Gi'
     assert split[1]['spec']['containers'][0]['resources']['limits']['memory'] == '4Gi'
+
+
+@pytest.mark.parametrize('live_cpu, verdict', [('0.08', 0), ('80m', 0), ('0.25', 1), ('250m', 1)])
+def test_verify_accepts_either_spelling_of_the_collector_cpu_and_no_other_value(split, monkeypatch, live_cpu, verdict):
+    staged, verified, _ = staged_main(split, monkeypatch, live_memory='3Gi', live_collector_cpu=live_cpu)
+    assert (staged, verified) == (0, verdict)
 
 
 def test_verify_refuses_a_candidate_that_still_carries_the_donor_memory(split, monkeypatch):

@@ -47,7 +47,7 @@ else:
 SERVICE = 'backend'
 # Mirrors attach_cloud_run_gmp_sidecar.BACKEND_COLLECTOR_CPU (a test pins them equal): that module
 # imports PyYAML at load, which this -I script avoids. Split deploys skip the sidecar attach step.
-COLLECTOR, COLLECTOR_CPU = 'collector', '0.08'
+COLLECTOR, COLLECTOR_CPU, COLLECTOR_MILLICORES = 'collector', '0.08', '80m'
 OPS_TRAIN = Path(__file__).resolve().parent / 'ops_train.py'
 URL = f'https://{REGION}-run.googleapis.com/apis/serving.knative.dev/v1/namespaces/{PROJECT}'
 SERVER_ANNOTATIONS = {
@@ -239,6 +239,11 @@ def main():
             # The v1 Revision reports a resolved digest where the template has
             # the commit tag. Normalize only the application image we proved.
             app(actual['spec'])['image'] = args.image
+            # Cloud Run returns this CPU as written today; Kubernetes may spell it in millicores.
+            for container in actual['spec']['containers']:
+                limits = container.get('resources', {}).get('limits', {})
+                if container.get('name') == COLLECTOR and limits.get('cpu') == COLLECTOR_MILLICORES:
+                    limits['cpu'] = COLLECTOR_CPU
             require(actual == template_config(body['spec']['template']), 'candidate_config_mismatch')
             if args.expected_state is not None:
                 require_inherited_env(
