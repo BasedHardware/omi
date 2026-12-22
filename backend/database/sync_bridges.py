@@ -1,7 +1,6 @@
 """Revision-fenced completion receipts for retained sync bridge tombstones."""
 
 from google.cloud import firestore
-from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database._client import get_firestore_client, run_transactional
 from database.firestore_index_registry import SYNC_BRIDGE_PENDING_WAITERS_QUERY
@@ -13,7 +12,7 @@ def pending_bridge_waiter_ids(uid, target_id, *, limit, firestore_client=None):
     query = SYNC_BRIDGE_PENDING_WAITERS_QUERY.build(
         client.collection('users').document(uid).collection('conversations'),
         {'target_id': target_id},
-        field_filter_factory=FieldFilter,
+        field_filter_factory=firestore.FieldFilter,
     ).limit(limit)
     return [snapshot.id for snapshot in query.stream()]
 

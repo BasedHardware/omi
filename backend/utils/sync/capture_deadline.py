@@ -12,7 +12,6 @@ from datetime import datetime, timedelta, timezone
 
 from database import conversation_finalization_jobs as jobs_db
 from database import conversations as conversations_db
-from database._client import get_firestore_client
 from utils.conversations import lifecycle
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import policy as v3_policy
@@ -30,7 +29,9 @@ def finishing(uid: str, conversation_id: str, row: dict | None = None) -> bool:
     if row.get('status') == 'processing' and row.get('finalization_job_id'):
         return True
     now = datetime.now(timezone.utc)
-    sessions = get_firestore_client().collection('users').document(uid).collection('recording_sessions')
+    sessions = (
+        conversations_db.get_firestore_client().collection('users').document(uid).collection('recording_sessions')
+    )
     lease = jobs_db.recording_session_lease_expiry(None, sessions, uid, conversation_id, row, now)
     if lease is not None and lease > now:
         return True

@@ -25,7 +25,7 @@ def world(monkeypatch):
     monkeypatch.setattr(bridge_pending, 'current_time', lambda: clock[0])
     monkeypatch.setattr(bridge.conversations_db, 'get_conversation', lambda uid, cid, **kw: deepcopy(rows.get(cid)))
     monkeypatch.setattr(bridge, 'sync_finalize_target_recovery_enabled', lambda: False)
-    monkeypatch.setattr(capture_deadline, 'get_firestore_client', Mock())
+    monkeypatch.setattr(capture_deadline.conversations_db, 'get_firestore_client', Mock())
     lease = Mock(return_value=None)
     monkeypatch.setattr(capture_deadline.jobs_db, 'recording_session_lease_expiry', lease)
     finalize = Mock(return_value={'status': 'refused_source', 'job_id': None})

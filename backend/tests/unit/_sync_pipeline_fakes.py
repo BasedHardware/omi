@@ -45,7 +45,6 @@ def _build_pipeline_fakes() -> dict:
         'database.sync_ledger',
         'database.sync_cap_recovery',
         'database.conversation_finalization_jobs',
-        'database._client',
         'utils.conversations.v3.triggers',
         'database.redis_db',
         'database.owner_profile_updates',
