@@ -94,7 +94,10 @@ class DeviceService {
     }
   }
 
-  bool reconnectPaused = false;
+  Object? _reconnectPause;
+  bool get reconnectPaused => _reconnectPause != null;
+  set reconnectPaused(bool value) => _reconnectPause = value ? Object() : null;
+
   bool _manuallyDisconnected(String id) =>
       !savedReconnect.killed && SharedPreferencesUtil().getStringList('manualBleDisconnects').contains(id);
 
@@ -508,31 +511,45 @@ class DeviceService {
   Future<void> disconnectDevice(String deviceId,
       {bool userInitiated = false, bool requireNativeRelease = false}) async {
     if (userInitiated) _setManualDisconnect(deviceId, true);
-    if (userInitiated || reconnectPaused || _staleBondRecoveryRequired || _manuallyDisconnected(deviceId)) {
+    final pause = _reconnectPause;
+    var reconnectDisarmed = false;
+    if (requireNativeRelease ||
+        userInitiated ||
+        reconnectPaused ||
+        _staleBondRecoveryRequired ||
+        _manuallyDisconnected(deviceId)) {
       // Explicit retirement precedes transport release. Capture recovery leaves
       // native saved intent armed even if its Dart continuation is cancelled.
       try {
         await _configureSavedReconnect(deviceId, false);
+        reconnectDisarmed = true;
       } catch (e) {
         // Keep the failed disarm retryable, but never strand explicit teardown.
         Logger.debug("DeviceService: saved reconnect disarm for $deviceId failed: $e");
       }
     }
+    // A timed-out DFU can finish disarming after reconnect or a new attempt.
+    if (requireNativeRelease && !identical(pause, _reconnectPause)) {
+      throw StateError('DFU handoff expired');
+    }
     final connection = _connections.remove(deviceId);
     if (connection == null) {
       await BleHostApi().unmanageDevice(deviceId);
-      return;
-    }
-    Logger.debug("DeviceService: Disconnecting device $deviceId...");
-    final transport = connection.transport;
-    try {
-      await connection.disconnect();
-      // Ordinary teardown tolerates a failed unmanage. DFU needs exclusive ownership.
-      if (requireNativeRelease && transport is NativeBleTransport && !transport.unmanageAcknowledged) {
-        throw StateError('Native BLE release was not acknowledged');
+    } else {
+      Logger.debug("DeviceService: Disconnecting device $deviceId...");
+      final transport = connection.transport;
+      try {
+        await connection.disconnect();
+        if (requireNativeRelease && transport is NativeBleTransport && !transport.unmanageAcknowledged) {
+          throw StateError('Native BLE release was not acknowledged');
+        }
+      } finally {
+        await transport.dispose();
       }
-    } finally {
-      await transport.dispose();
+    }
+    // iOS can acknowledge unmanage while retaining saved reconnect intent.
+    if (requireNativeRelease && !reconnectDisarmed) {
+      throw StateError('Native BLE reconnect disarm was not acknowledged');
     }
   }
 

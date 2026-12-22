@@ -64,14 +64,41 @@ void main() {
     expect(prepared, isTrue);
   });
 
+  test('a late disarm after timeout cannot release the next DFU attempt', () async {
+    final owner = DeviceService(reconnectKilled: () => true)..reconnectPaused = true;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final disarm = Completer<void>();
+    final calls = <String>[];
+    for (final method in ['configureSavedReconnect', 'unmanageDevice']) {
+      final channel = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.$method';
+      addTearDown(() => messenger.setMockMessageHandler(channel, null));
+      messenger.setMockMessageHandler(channel, (_) async {
+        calls.add(method);
+        if (method == 'configureSavedReconnect') await disarm.future;
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[]);
+      });
+    }
+    final old = owner.disconnectDevice('dfu', requireNativeRelease: true);
+    await expectLater(old.timeout(Duration.zero), throwsA(isA<TimeoutException>()));
+    expect(calls, ['configureSavedReconnect']);
+    owner.reconnectPaused = false;
+    owner.reconnectPaused = true;
+    disarm.complete();
+    await expectLater(old, throwsStateError);
+    expect(calls, ['configureSavedReconnect']);
+  });
+
   for (final scenario in [
-    (dfu: true, failed: true),
-    (dfu: true, failed: false),
-    (dfu: false, failed: true),
+    (dfu: true, connected: true, failure: 'unmanage'),
+    (dfu: true, connected: true, failure: null),
+    (dfu: false, connected: true, failure: 'unmanage'),
+    for (final connected in [true, false])
+      for (final error in ['temporarily_unavailable', 'unsupported', 'missing_channel'])
+        (dfu: true, connected: connected, failure: error),
   ]) {
-    test('native release on connected Omi $scenario', () async {
+    test('native release on Omi $scenario', () async {
       final service = ServiceManager.instance().device;
-      final id = 'dfu-${scenario.dfu}-${scenario.failed}';
+      final id = 'dfu-${scenario.dfu}-${scenario.connected}-${scenario.failure}';
       final device = BtDevice(
         id: id,
         name: 'Omi Pendant',
@@ -81,7 +108,7 @@ void main() {
       );
       addTearDown(() => BleBridge.instance.clearPeripheralForTesting(id));
       final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      var releases = 0;
+      final calls = <Object?>[];
       for (final method in [
         'getBluetoothState',
         'manageDevice',
@@ -93,35 +120,55 @@ void main() {
       ]) {
         final channel = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.$method';
         addTearDown(() => messenger.setMockMessageHandler(channel, null));
-        messenger.setMockMessageHandler(channel, (_) async {
+        messenger.setMockMessageHandler(channel, (message) async {
           final reply = <Object?>[];
           if (method == 'getBluetoothState') reply.add('on');
           if (method == 'manageDevice') scheduleMicrotask(() => BleBridge.instance.onDeviceReady(id, []));
           if (method == 'isPeripheralConnected') reply.add(true);
           if (method == 'readCharacteristic') reply.add(Uint8List(0));
-          if (method == 'unmanageDevice') {
-            releases++;
-            if (scenario.failed) reply.addAll(['release_failed', 'native still owns the link', null]);
+          if (method == 'configureSavedReconnect' || method == 'unmanageDevice') {
+            calls.add([method, BleHostApi.pigeonChannelCodec.decodeMessage(message)]);
+          }
+          if (method == 'configureSavedReconnect' && scenario.failure != null && scenario.failure != 'unmanage') {
+            if (scenario.failure == 'missing_channel') return null;
+            reply.addAll([scenario.failure, 'native intent still armed', null]);
+          }
+          if (method == 'unmanageDevice' && scenario.failure == 'unmanage') {
+            reply.addAll(['release_failed', 'native still owns the link', null]);
           }
           return BleHostApi.pigeonChannelCodec.encodeMessage(reply);
         });
       }
-      service.addAuthorizedDevice(device);
-      await service.ensureConnection(id, force: true);
-      final connection = service.connectionFor(id)!;
-      expect(connection.status, DeviceConnectionState.connected);
+      if (scenario.connected) {
+        service.addAuthorizedDevice(device);
+        await service.ensureConnection(id, force: true);
+      }
+      final connection = service.connectionFor(id);
+      expect(connection?.status, scenario.connected ? DeviceConnectionState.connected : null);
       final provider = DeviceProvider()..connectedDevice = device;
       addTearDown(provider.dispose);
       final release = scenario.dfu ? provider.prepareDFU() : service.disconnectDevice(id);
-      if (scenario.dfu && scenario.failed) {
+      if (scenario.dfu && scenario.failure != null) {
         await expectLater(release, throwsStateError);
       } else {
         await release;
       }
-      expect(releases, 1);
+      expect(calls, [
+        if (scenario.dfu)
+          [
+            'configureSavedReconnect',
+            [id, false]
+          ],
+        [
+          'unmanageDevice',
+          [id]
+        ],
+      ]);
       expect(service.connectionFor(id), isNull);
       expect(service.reconnectPaused, scenario.dfu);
-      expect(await connection.transport.connectionStateStream.isEmpty.timeout(const Duration(seconds: 1)), isTrue);
+      if (connection != null) {
+        expect(await connection.transport.connectionStateStream.isEmpty.timeout(const Duration(seconds: 1)), isTrue);
+      }
     });
   }
 }
