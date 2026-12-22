@@ -33,6 +33,7 @@ from config.batch_pipeline import (
 from config.go_batch import record_wal_route_enabled
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
+from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
 from config.record_wal_packet_diff import packet_diff_mode
@@ -67,7 +68,7 @@ from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
-from utils.batch_pipeline.missing_job_retry import can_wait_for_jobs
+from utils.batch_pipeline.missing_job_retry import pending_job_route
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
@@ -949,11 +950,11 @@ async def _registered_record_response(
             and tx.get('content', f'{uid}/{content}').get('engine') != 'go'
             and duplicate_ledger.completed_alias_status(tx, uid, conversation_id, content, intake, generation)
         )
-        wait_for_jobs = bool(
+        job_route = (
             expired
             and recording_session_id
             and not (jobs or prior or coalesced or replay_pin or coverage_recovery_handle)
-            and can_wait_for_jobs(
+            and pending_job_route(
                 tx,
                 uid,
                 conversation_id,
@@ -963,10 +964,10 @@ async def _registered_record_response(
                 now=datetime.fromtimestamp(time(), timezone.utc),
             )
         )
-        return prior, jobs, _current_attestation(intake, row), coalesced, bool(can_defer), wait_for_jobs
+        return prior, jobs, _current_attestation(intake, row), coalesced, bool(can_defer), job_route
 
     try:
-        prior, jobs, attestation, coalesced, can_defer, wait_for_jobs = await run_blocking(db_executor, store.run, read)
+        prior, jobs, attestation, coalesced, can_defer, job_route = await run_blocking(db_executor, store.run, read)
     except BatchPrivacyBlocked:
         return _privacy_blocked()
     claims = capture_claims or {}
@@ -1104,9 +1105,28 @@ async def _registered_record_response(
             coalesced=coalesced,
             expired=expired,
             gap_fill=replay_pin is None,
-            wait_for_jobs=wait_for_jobs,
+            wait_for_jobs=bool(job_route),
             replay_receipt=replay_receipt if expired else None,
         )
+        if (
+            isinstance(response, _WaitResponse)
+            and response.waiting_for_jobs
+            and before_coverage is not None
+            and retry_partial_selected(content)
+        ):
+            from utils.batch_pipeline.retry_partial_upload import attempt
+
+            await attempt(
+                store,
+                uid,
+                conversation_id,
+                recording_session_id,
+                source,
+                client_device_id,
+                content_id,
+                paths,
+                continuation=job_route == "continuation",
+            )
         if isinstance(response, _WaitResponse) and response.coverage_wait:
             response.coverage_wait_conversation = conversation_id
             if (
