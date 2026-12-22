@@ -1395,9 +1395,12 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 # A not-ready or deterministic refusal re-lists the conversation and
                 # re-downloads each pack's custody manifest on every attempt: at a
                 # flat 60 s that was ~1.1k manifests/s fleet-wide (2026-12-03,
-                # SCA-6215). Young rows keep the fast retry, the delay is capped at
-                # 15 min, transient failures stay at 60 s, and a seal wake still
-                # pulls a row forward.
+                # SCA-6215). Young rows keep the fast retry and the delay is capped
+                # at 15 min, except an inventory-limit refusal, which retries daily
+                # after the first hour (a fixed object count cannot clear). Transient
+                # failures stay at 60 s, and a seal wake still pulls a row forward.
+                # A row already deferred stays up to 24 h out after a kill switch or
+                # rollback unless its available_at is reset.
                 delay = inventory_limit_retry_delay(age) if inventory_limit else failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.

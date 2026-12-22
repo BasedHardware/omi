@@ -300,8 +300,10 @@ the old full-page behavior. Privacy blocking, partial-page waits and
 See [drain pacing](changes/2026-11-14-record-drain-pacing.md).
 
 [Inventory overflow](changes/2026-12-18-inventory-overflow.md) retries after
-60s, 5m at age 10m and 15m at age 1h. Set `RECORD_DRAIN_INVENTORY_BACKOFF=off`
-to restore 60s. Compare [admission retries](changes/2026-12-11-audio-discovery-admission.md)
+60s, 5m at age 10m and, past age 1h, daily (24h; was 15m). Set
+`RECORD_DRAIN_INVENTORY_BACKOFF=off` to restore 60s for new deferrals; a row
+already deferred stays up to 24h out unless its `available_at` is reset. See
+[daily inventory retry](changes/2026-12-22-inventory-limit-daily-retry.md). Compare [admission retries](changes/2026-12-11-audio-discovery-admission.md)
 with [retained reads](changes/2026-12-16-retained-gcs-fragments.md).
 
 ### Held staging input expiry

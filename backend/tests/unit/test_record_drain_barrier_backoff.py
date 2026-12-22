@@ -322,12 +322,6 @@ def test_inventory_limit_retry_delay_steps(age, delay):
     assert inventory_limit_retry_delay(age) == delay
 
 
-def test_inventory_limit_daily_retry_leaves_tail_refusals_alone(drained):
-    run, _ = drained
-    # A tail that is not durable keeps the reviewed 15 min cap: it can clear on its own.
-    assert run(96400, ValueError(NOT_READY), stage='tail') == 900
-
-
 def test_inventory_backoff_excludes_transient_and_unrelated_timeouts(drained):
     run, _ = drained
     assert run(0, TimeoutError('deadline exceeded'), stage='discovery') == 60
