@@ -329,6 +329,20 @@ or one being deleted (final: Python stops retrying) and 503 for a store error. `
 | --- | --- |
 | Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
 
+## Session cleanup and publication failures
+
+Use `max by (kind) (omi_session_privacy_pending_age_seconds)` across replicas.
+Account and conversation ages start at enqueue. Staging age starts at chunk
+settlement and includes retries scheduled for later. The existing
+`omi_session_privacy_oldest_pending_purge_age_seconds` is their maximum.
+A failed age read leaves the previous sample in place.
+
+`omi_session_privacy_purge_failures_total` counts failed passes by stage
+(`age_read` or `cleanup`) and cause. A pass can complete work before failing.
+`omi_go_batch_publication_failures_total` counts deferred publication attempts
+by cause. Handoffs and erased or absent sessions are excluded. Neither counter
+measures distinct owners or proves that objects remain in storage.
+
 ## Compute route metrics
 
 Set `GO_BATCH_ROUTE_METRICS_ENABLED=true` on both workerd and apid to measure
