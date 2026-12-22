@@ -12,7 +12,6 @@ from fastapi.exception_handlers import http_exception_handler
 from google.api_core.exceptions import Aborted, InvalidArgument
 from starlette.exceptions import HTTPException
 
-from database._client import firestore_failure_reason
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -21,6 +20,7 @@ from database.legal_holds import (
     LegalHoldAuthorityUnavailable,
 )
 from utils.other.account_gate_http import account_gate_busy_http_exception
+from utils.other.firestore_contention import is_contention
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +44,6 @@ ROUTES_ANSWERING_409 = frozenset(
         ('POST', '/v3/memories/review-queue/{review_id}/resolve'),
     }
 )
-
-
-def _is_contention(error: BaseException) -> bool:
-    return firestore_failure_reason(error) in ('contention', 'expired_transaction')
 
 
 def _chain(error: BaseException) -> Iterator[BaseException]:
@@ -76,7 +72,7 @@ async def _busy(request: Request, error: BaseException) -> Response:
 
 
 async def _contention_or_reraise(request: Request, error: Exception) -> Response:
-    if not _is_contention(error):
+    if not is_contention(error):
         raise error
     return await _busy(request, error)
 
@@ -86,7 +82,7 @@ async def _http_error(request: Request, error: Exception) -> Response:
     # A route's catch-all turns these into its own 500; the cause still says "retry".
     if error.status_code == 500:
         for cause in _chain(error):
-            if isinstance(cause, _GATE_ERRORS) or _is_contention(cause):
+            if isinstance(cause, _GATE_ERRORS) or is_contention(cause):
                 return await _busy(request, cause)
     return await http_exception_handler(request, error)
 
