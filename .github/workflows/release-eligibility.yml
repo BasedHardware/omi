@@ -46,21 +46,68 @@ jobs:
 
       - name: Recover checkout after a truncated blob fetch
         if: steps.checkout.outcome == 'failure'
+        shell: bash
         timeout-minutes: 10
+        # The same script as Backend Go Checks.
+        env:
+          TARGET_SHA: ${{ github.sha }}
+          SPARSE_PATTERNS: ''
         run: |
-          deadline=$(( SECONDS + 480 ))
-          until rm -f .git/index.lock &&
-                git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --filter=blob:none origin \
-                  '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$GITHUB_SHA" &&
-                git checkout --progress --force "$GITHUB_SHA" &&
-                git diff --quiet HEAD --; do
-            if (( SECONDS >= deadline )); then
-              echo "::error::checkout still fails after ${SECONDS}s; see the git error above"
-              exit 1
+          hydrate() {
+            if [ -n "${SPARSE_PATTERNS:-}" ]; then
+              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+              git sparse-checkout init --no-cone \
+                && git sparse-checkout set --no-cone "${sparse_paths[@]}" \
+                || return 1
             fi
-            echo "::warning::checkout failed; retrying in 20s"
-            sleep 20
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f .git/index.lock
+            # The SHA is its own refspec: a merge-group checkout targets the
+            # synthetic group commit, which no branch or tag carries, while a
+            # failed ref fetch leaves even an ordinary SHA absent. The all-refs
+            # refspec keeps the full history both scopes diff against.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && hydrate; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
           done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
 
       - name: Resolve deterministic-check range
         id: range

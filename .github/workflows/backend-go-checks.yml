@@ -371,7 +371,7 @@ jobs:
       - name: Recover checkout after a truncated blob fetch
         if: steps.checkout.outcome == 'failure'
         shell: bash
-        working-directory: .
+        working-directory: ${{ github.workspace }}
         timeout-minutes: 10
         env:
           TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
