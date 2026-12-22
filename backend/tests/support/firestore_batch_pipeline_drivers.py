@@ -701,7 +701,7 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_store.fresh_first_pending',
             base={'owner_key': 'owner-hash'},
-            domains={'namespace': namespaces, 'ready': [False, True]},
+            domains={'namespace': namespaces, 'ready': [False, True], 'after': [None, (0.0, 'synthetic-cursor')]},
             neutrals={'transaction': (None, 'transaction binding only, no shape change')},
         ),
         CoveredByEntry(
@@ -709,7 +709,7 @@ def entries():
             covered_by=('database.batch_pipeline_store.fresh_first_pending',),
             reason='thin transactional adapter selects the ready equality without changing query ordering',
             expect_observed=False,
-            body_digest='3eda52b96735afad17b1471efc6e912998c1d9720a02fff4ce80260099bd7f59',
+            body_digest='4f39ccf9ae86a51ead9d6d4c43ce46f2455c10ce999918cf293fd142b0c3756c',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.fresh_first_ready_pending',
