@@ -203,7 +203,14 @@ attempt as if all its ranges were billed, the terminal pair costs at most
 about 222,000 reads per hour or 5.4 million per day with a recovery every hour,
 compared with the current 111,000 per hour or 2.7 million per day without
 retries. This is an additional upper bound of 2.7 million reads per day and
-requires batch-custody budget approval before rollout.
+was approved by the Pipeline batch-custody owner in SCA-10341 comment
+`01a29c92-bbcc-7ea8-a59c-a639d70827e4` for PR #29557 at head
+`64350439ea35eeceb82846c996b292d6bda76aaa`. The owner extended that approval
+to this documentation-only successor; the runtime and test files are
+unchanged. The approved ceiling is one recovery attempt per missing terminal
+stock per UTC hour after ten minutes, at most 16 extra count RPCs/hour across
+both stocks and about 5.4 million terminal reads/day at current volumes. Revert
+PR #29557 to restore the prior budget.
 
 A stock with a clock adds 144 single-row lookups. The frame, vector, playback
 marker, and Dream stocks use only COUNT. At two million playback markers the
