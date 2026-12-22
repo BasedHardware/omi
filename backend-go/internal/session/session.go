@@ -216,6 +216,9 @@ type Metadata struct {
 	VendorJob string `json:"vendor_job,omitempty"`
 }
 
+// StoreOnly reports a value that only the store may set, so no request carries it.
+func (m Metadata) StoreOnly() bool { return m.GPUHandover != nil || m.VendorJob != "" }
+
 // SpeechSpan is a strict local VAD interval on a normalized chunk's clock.
 type SpeechSpan struct {
 	Start float64 `json:"start"`
