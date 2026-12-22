@@ -14,6 +14,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
+from config.selfheal_pilot import PILOT_ID_HEADER
+from utils.llm.idempotency_request import NOTES_V2_ROUTE
 from database.firestore_tier_context import FirestoreTierMiddleware
 from llm_gateway.gateway import flex_admission
 from llm_gateway.gateway.request_context import REQUEST_ID_HEADER, request_id_for, resolve_request_id
@@ -79,6 +81,20 @@ async def request_correlation(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
+    if (
+        request.method == 'POST'
+        and PILOT_ID_HEADER in request.headers
+        and request.url.path
+        not in {
+            '/v1/chat/completions',
+            '/v1/chat/completions/operations',
+            NOTES_V2_ROUTE,
+            '/v1/messages',
+            '/v1/embeddings',
+            '/v1/systemone',
+        }
+    ):
+        return JSONResponse(status_code=400, content={'detail': 'unmetered pilot route'})
     request_id = resolve_request_id(request.headers.get(REQUEST_ID_HEADER))
     request.state.request_id = request_id
     token = request_id_context.set(request_id)

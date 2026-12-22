@@ -102,6 +102,16 @@ The Omi rule `wear-reactivation-v1` in the flag store:
 Payload `{"daily_cap": N}` sets the steps per UTC day, both arms together: 3,000 without a
 payload, at most 30,000. About nine in ten steps are pushes.
 
+The same payload can replace everything in the Steps section without a deploy: the steps and the
+rotation (id, title, body, tap target, text in other languages), the silence before step 1, the
+wait before each later step, the days between rotation steps and the send hours. What is written
+above is the built-in value of each, used for any field the payload leaves out. A payload that does
+not read is refused whole: the pass logs `wear_reactivation payload_refused`, counts a
+`feature_flags` fallback and runs on the built-in values and the cap of 3,000. The ids an owner was
+sent are stored, so an edited list never sends a numbered step twice. Fields, limits, commands and
+what an edit does to owners already waiting:
+[`backend/docs/runbooks/wear-sequences.md`](../../backend/docs/runbooks/wear-sequences.md).
+
 One step per owner per local day. While more owners wait for step 1 than the day has room for (the
 launch), each is let in that day by a draw with the same odds in every time zone, and the rest wait
 for their next 10:00. Owners already in the sequence are not drawn: they keep their days.

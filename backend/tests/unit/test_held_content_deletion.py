@@ -216,6 +216,7 @@ def test_account_wipe_enumerates_custody_and_choice_subcollections_even_without_
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda _key: None)
     recursive = Mock()
     retirements = []

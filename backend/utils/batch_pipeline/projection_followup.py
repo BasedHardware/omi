@@ -486,7 +486,7 @@ class ProjectionFollowups:
         # Finish launching this bounded page before advancing discovery. Slow
         # tasks must not cause the next serving pass to discard queued rows.
         # Owed rows fall through to discovery once the queue has launched.
-        elif self.pending:
+        elif self.pending or self.targeted_pending or self.recent_pending:
             self.launch()
             if (self.pending or not self.owed) and not self.only_owed_queued_and_discovery_due():
                 await self.offer_recent(recent)

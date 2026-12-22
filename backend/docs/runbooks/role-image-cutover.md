@@ -28,7 +28,6 @@ digests the build-only run of the **same** `release_sha` printed:
 ```
 backend=gcr.io/based-hardware-dev/backend-api@sha256:<64 hex>
 backend-sync=gcr.io/based-hardware-dev/backend-workers@sha256:<64 hex>
-backend-sync-backfill=gcr.io/based-hardware-dev/backend-workers@sha256:<64 hex>
 backend-integration=gcr.io/based-hardware-dev/backend-workers@sha256:<64 hex>
 backend-listen=gcr.io/based-hardware-dev/backend-realtime@sha256:<64 hex>   # needs deploy_targets=all
 llm-gateway=gcr.io/based-hardware-dev/backend-gateway@sha256:<64 hex>       # needs deploy_gateway=true (development)
@@ -153,7 +152,7 @@ inputs are the default everywhere and deploy exactly what ships today.
 4. `backend-listen`: `service_images=backend-listen=…` with `deploy_targets=all`
    (development), then the production path.
 
-5. The Cloud Run four in one train (`backend` → `backend-api`, the other three →
+5. The three active Cloud Run services in one train (`backend` → `backend-api`, the other two →
    `backend-workers`; `OMI_ROLE` stays unread until B8).
 
 After each cutover, delete the replaced image entry, its `outside_role_split`

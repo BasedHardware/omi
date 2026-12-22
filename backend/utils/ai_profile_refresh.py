@@ -3,9 +3,8 @@
 ``users/{uid}.ai_user_profile`` is the one profile every surface reads (desktop chat and
 assistants, the notes agent, MCP, owner-name fallback). The backend selects the sources
 itself, runs ``utils.llm.ai_user_profile`` and writes the field; clients only read it,
-edit it (``source=user_edit``) or seed it (``source=exploration``). There is no history:
-the stored text, including a user's edit, is the past profile the next synthesis
-consolidates, so knowledge accumulates and corrections carry forward.
+edit it (``source=user_edit``) or seed it (``source=exploration``). Only an explicit
+user edit enters the next merge. Generated text is rebuilt from current inputs.
 
 Cadence: ``schedule_refresh`` runs after a processed conversation and when a client reads
 the profile. It is a no-op unless the last backend refresh is older than
@@ -41,7 +40,8 @@ from database.conversation_effect_fence import (
     ConversationEffectSourceChanged,
     ProfileConversationInput,
 )
-from models.knowledge_ledger_policy import is_prompt_memory_visible
+from models.knowledge_ledger_policy import is_prompt_memory_eligible, is_prompt_memory_visible
+from models.memories import MemoryDB
 from utils.executors import postprocess_executor, submit_with_context
 from utils.generated_compute import generated_compute_allowed
 from utils.llm import ai_user_profile as profile_llm
@@ -80,6 +80,10 @@ def automatic_refresh_enabled() -> bool:
     return os.getenv(KILL_SWITCH_ENV, 'true').strip().lower() not in {'false', '0', 'off', 'no'}
 
 
+def _strict_memory_gate_enabled() -> bool:
+    return os.getenv('AI_PROFILE_STRICT_MEMORY_GATE_ENABLED', 'true').strip().lower() not in {'false', '0', 'off', 'no'}
+
+
 def _parse_time(value: Any) -> Optional[datetime]:
     if isinstance(value, datetime):
         return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
@@ -106,15 +110,44 @@ def _safe(name: str, uid: str, read) -> list[str]:
         return []
 
 
-def _memories(uid: str) -> list[str]:
-    # The canonical default-visible read the memories list and prompt context use.
+def _historical_backfill(arrival: Any, source: Any) -> bool:
+    arrived, captured = _parse_time(arrival), _parse_time(source)
+    return arrived is not None and captured is not None and arrived - captured > timedelta(days=CONVERSATION_DAYS)
+
+
+def _profile_memory_eligible(memory: MemoryDB) -> bool:
+    if not is_prompt_memory_eligible(memory) or memory.subject_attribution == 'third_party':
+        return False
+    if memory.manually_added or memory.memory_tier == 'long_term':
+        return True
+
+    # The API's source_at is the earliest evidence capture, not the evidence insertion time.
+    evidence = [item for item in memory.evidence if item.redaction_status == 'active' and item.source_usable]
+    source_at = min((item.captured_at for item in evidence if item.captured_at), default=None)
+    if _historical_backfill(memory.created_at, source_at):
+        return False
+    if memory.user_review is True or memory.memory_tier != 'short_term':
+        return True
+    if memory.subject_attribution in ('user', 'owner', 'primary_user'):
+        return True
+    if not memory.evidence and memory.veracity is None:
+        return True  # Legacy rows predate confidence tracking.
+    # A stored score may still reflect evidence that has since been withdrawn.
+    if len(evidence) == len(memory.evidence) and memory.veracity is not None and memory.veracity >= 0.5:
+        return True
+    groups = {item.independence_group or item.source_id for item in evidence}
+    return len(groups - {None, '', 'unknown'}) >= 2
+
+
+def _memories(uid: str) -> list[tuple[str, str]]:
     rows = MemoryService(db_client=get_firestore_client()).read(uid, limit=MEMORY_LINES)
+    admit = _profile_memory_eligible if _strict_memory_gate_enabled() else is_prompt_memory_visible
     lines = []
     for memory in rows or []:
-        if not is_prompt_memory_visible(memory) or not memory.content:
+        if not memory.content.strip() or not admit(memory):
             continue
         category = getattr(memory.category, 'value', memory.category)
-        lines.append(f'[{category}] {memory.content}')
+        lines.append((memory.id, f'[{category}] {memory.content}'))
     return lines
 
 
@@ -152,7 +185,10 @@ def _conversations(uid: str, now: datetime) -> tuple[list[str], tuple[ProfileCon
     )
     lines = []
     inputs = []
+    strict = _strict_memory_gate_enabled()
     for row in rows:
+        if strict and _historical_backfill(row.get('arrival_at'), row.get('finished_at')):
+            continue
         structured = (row or {}).get('structured') or {}
         title = structured.get('title')
         conversation_id, updated_at = row.get('id'), row.get('updated_at')
@@ -180,8 +216,14 @@ def collect_sources(
     except Exception as error:
         logger.warning('event=ai_profile_source_failed source=conversations uid=%s exc=%s', uid, type(error).__name__)
         conversations, inputs = [], ()
+    try:
+        memories = _memories(uid)
+    except Exception as error:
+        logger.warning('event=ai_profile_source_failed source=memories uid=%s exc=%s', uid, type(error).__name__)
+        memories = []
     sources = profile_llm.ProfileSources(
-        memories=_safe('memories', uid, lambda: _memories(uid)),
+        memories=[line for _, line in memories],
+        source_memory_ids=[memory_id for memory_id, _ in memories],
         tasks=_safe('tasks', uid, lambda: _tasks(uid)),
         goals=_safe('goals', uid, lambda: _goals(uid)),
         conversations=conversations,
@@ -198,12 +240,14 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
     sources, conversation_inputs = collect_sources(uid, now)
     if sources.total_items() == 0:
         raise RefreshError('ai_profile_insufficient_data')
+    user_edited = previous.get('source') == SOURCE_USER_EDIT
+    merge_previous = user_edited or not _strict_memory_gate_enabled()
     try:
         synthesis = profile_llm.synthesize_ai_user_profile(
             uid,
             sources,
-            past_profiles=[previous_text] if previous_text else [],
-            latest_past_user_edited=previous.get('source') == SOURCE_USER_EDIT,
+            past_profiles=[previous_text] if previous_text and merge_previous else [],
+            latest_past_user_edited=user_edited,
         )
     except profile_llm.ProfileSynthesisInsufficientCredits as error:
         raise RefreshError('ai_profile_synthesis_insufficient_credits') from error
@@ -215,6 +259,7 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
         'generated_at': stamp,
         'refreshed_at': stamp,
         'data_sources_used': synthesis.item_count,
+        'source_memory_ids': sources.source_memory_ids[: synthesis.memory_count],
         'source': SOURCE_BACKEND,
     }
     # The user may have edited or deleted the profile while the model ran; their

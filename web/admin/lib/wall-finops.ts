@@ -85,6 +85,50 @@ export interface FinopsHistory {
   nonUsdPaying: Record<string, number>;
   /** snapshot_date → producer computed_at, the book's own as-of watermark. */
   refreshed: Record<string, string>;
+  /** Day → the snapshot_date whose book `mrr` repeats on it (`carryBookGaps`).
+   * Only `mrr` is carried; the counts and `refreshed` stay real snapshots. */
+  carriedFrom?: Record<string, string>;
+}
+
+/** Longest run of missing snapshot days the board bridges with the book before it. */
+export const BOOK_CARRY_MAX_DAYS = 3;
+/** A gap whose two bounding books differ by more than this stays a gap: the
+ * book moved for real across it, and a flat carry would hide that move. */
+export const BOOK_CARRY_MAX_MOVE = 0.03;
+
+const dayAfter = (day: string, n = 1) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+const bookTotal = (plans: Record<string, number>) =>
+  Object.values(plans).reduce((s, v) => s + v, 0);
+
+/** MRR is a stock, and a snapshot_date is missing only because that day's
+ * producer run failed (the next run gap-fills the settled dates under its own
+ * snapshot_date). So a run of at most BOOK_CARRY_MAX_DAYS missing days BETWEEN
+ * two snapshots repeats the earlier book, marked in `carriedFrom`. Never past
+ * the latest snapshot, never across a longer hole (2026-10-07..11-07 has no
+ * book), and never when the bounding books differ by more than
+ * BOOK_CARRY_MAX_MOVE. */
+export function carryBookGaps(history: FinopsHistory): FinopsHistory {
+  const days = Object.keys(history.mrr).sort();
+  const carriedFrom: Record<string, string> = {};
+  for (let i = 1; i < days.length; i++) {
+    const before = days[i - 1];
+    const after = days[i];
+    const missing: string[] = [];
+    for (let d = dayAfter(before); d < after; d = dayAfter(d)) missing.push(d);
+    if (!missing.length || missing.length > BOOK_CARRY_MAX_DAYS) continue;
+    const a = bookTotal(history.mrr[before]);
+    const b = bookTotal(history.mrr[after]);
+    if (!(a > 0) || Math.abs(b - a) / a > BOOK_CARRY_MAX_MOVE) continue;
+    for (const d of missing) {
+      history.mrr[d] = { ...history.mrr[before] };
+      carriedFrom[d] = before;
+    }
+  }
+  history.carriedFrom = carriedFrom;
+  return history;
 }
 
 export async function fetchFinopsHistory(
@@ -152,7 +196,7 @@ export function parseFinopsHistory(json: string): FinopsHistory {
       ? new Date(t).toISOString()
       : r.refreshed;
   }
-  return history;
+  return carryBookGaps(history);
 }
 
 /** FinOps plan cost by day: the latest run's `fully_loaded` and `variable_total`

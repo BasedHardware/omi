@@ -97,6 +97,13 @@ def pending(source):
     return source[0].run(lambda tx: tx.get('jobs', record_identity('synthetic', 'record')[1]))
 
 
+def test_retained_partial_finish_preserves_audio_and_does_not_register(source):
+    source[1].rows[ROW]['retained_without_transcription_at'] = False
+    before = deepcopy(source[1].rows)
+    assert finish(source) == 'state_changed'
+    assert source[1].rows == before
+
+
 def test_partial_is_distinct_from_complete_and_api_exposes_it(source):
     from models.conversation import Conversation
 
@@ -440,7 +447,7 @@ async def test_continuation_refuses_before_storage_reads(source, audio, monkeypa
     assert len([row for row in source[1].rows.values() if row.get('projection_binding')]) == 0
 
 
-@pytest.mark.parametrize('refusal', ['byok', 'discarded'])
+@pytest.mark.parametrize('refusal', ['byok', 'discarded', 'retained'])
 async def test_continuation_intake_rechecks_after_staging_race(source, audio, monkeypatch, refusal):
     audio.add(100)
     assert finish(source) == 'partial_finished'
@@ -451,6 +458,8 @@ async def test_continuation_intake_rechecks_after_staging_race(source, audio, mo
         uri = original(item, body, record_origin=record_origin, record_lane_owner=record_lane_owner)
         if refusal == 'byok':
             set_byok(source)
+        elif refusal == 'retained':
+            source[1].rows[ROW]['retained_without_transcription_at'] = None
         else:
             source[1].rows[ROW]['discarded'] = True
         return uri
@@ -461,7 +470,7 @@ async def test_continuation_intake_rechecks_after_staging_race(source, audio, mo
     assert not any(row.get('projection_binding') for row in source[1].rows.values())
 
 
-@pytest.mark.parametrize('refusal', ['byok', 'discarded'])
+@pytest.mark.parametrize('refusal', ['byok', 'discarded', 'retained'])
 async def test_continuation_rechecks_after_listing_before_reading_audio(source, audio, monkeypatch, refusal):
     audio.add(100)
     assert finish(source) == 'partial_finished'
@@ -469,6 +478,8 @@ async def test_continuation_rechecks_after_listing_before_reading_audio(source, 
     def racing(*args, **kwargs):
         if refusal == 'byok':
             set_byok(source)
+        elif refusal == 'retained':
+            source[1].rows[ROW]['retained_without_transcription_at'] = None
         else:
             source[1].rows[ROW]['discarded'] = True
         return list(audio.chunks)

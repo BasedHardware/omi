@@ -586,7 +586,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(omi_batch_pipeline_census_registered_stocks or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
+      "expression": "(max(omi_batch_pipeline_census_registered_stocks) or vector(0)) - count(count by (machine, state) (omi_batch_pipeline_census_state_observed_at_seconds > (time() - 1800)))",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
@@ -622,6 +622,19 @@
       ],
       "owner_title": "Batch delivered share sampler stale or missing",
       "owner_uid": "omi-batch-delivered-share-stale",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (rate(omi_batch_pipeline_owner_wait_seconds_bucket{namespace=\"prod-omi-backend\",relet=\"false\",priority=\"fresh\"}[30m])))",
+      "file": "alerts/batch-gpu-capacity.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_owner_wait_seconds_bucket"
+      ],
+      "owner_title": "Fresh batch audio is waiting longer for a GPU worker",
+      "owner_uid": "omi-batch-gpu-fresh-wait-rising",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -7334,7 +7347,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 475
+    "query_consumers": 476
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

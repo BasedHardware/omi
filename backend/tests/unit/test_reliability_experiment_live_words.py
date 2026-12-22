@@ -461,3 +461,42 @@ def test_the_page_only_stream_stands_down_while_this_experiment_is_on(monkeypatc
     assert watched_stream.admitted(receiver)
     monkeypatch.setenv(reliability_experiments.ENV, f'instant_live_text,{EXPERIMENT}')
     assert not watched_stream.admitted(receiver)
+
+
+async def test_idle_closed_stream_reopens_before_the_frame_counts_as_sent(monkeypatch, h):
+    # STT-IDLE-001: an idle-closed Soniox stream accepts PCM into a local hold; only
+    # complete_send reopens it. Without that call the audio is acked and never transcribed.
+    from tests.unit.fixtures.idle_stt_socket import IdleSocket
+
+    socket = IdleSocket()
+    h.dial.return_value = socket
+    phone = Phone()
+    task = start(phone)
+    first, second = b'\x01\x00' * 160, b'\x02\x00' * 160
+    phone.audio(first)
+    await until(lambda: socket.sent == [first])
+    socket.idle = True
+    phone.audio(second)
+    await until(lambda: socket.sent == [first, second])
+    assert socket.completes >= 2
+    phone.leave()
+    await asyncio.wait_for(task, timeout=1)
+
+
+async def test_failed_reopen_returns_held_audio_to_the_next_stream_before_finish(monkeypatch, h):
+    from tests.unit.fixtures.idle_stt_socket import IdleSocket
+
+    monkeypatch.setattr(module, 'REDIAL_SECONDS', 0.0)
+    old, new = IdleSocket(reopen_ok=False), IdleSocket()
+    h.dial.side_effect = [old, new]
+    phone = Phone()
+    task = start(phone)
+    first, second = b'\x01\x00' * 160, b'\x02\x00' * 160
+    phone.audio(first)
+    await until(lambda: old.sent == [first])
+    old.idle = True
+    phone.audio(second)
+    await until(lambda: new.sent[:1] == [second])
+    assert old.held_at_finish == 0  # Taken back before the stream was finished.
+    phone.leave()
+    await asyncio.wait_for(task, timeout=1)

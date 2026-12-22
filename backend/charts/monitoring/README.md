@@ -1234,9 +1234,9 @@ helm upgrade prod-omi-prometheus-adapter prometheus-community/prometheus-adapter
   --values prometheus-adapter/prod_omi_prometheus_adapter.yaml \
   --atomic --wait --timeout 10m
 
-# Loki
+# Loki (chart pinned to the serving 6.33.0; an unpinned upgrade moves the chart)
 helm -n prod-omi-monitoring --kube-context "$PROD_CONTEXT" upgrade --install prod-omi-loki \
-  grafana/loki \
+  grafana/loki --version 6.33.0 \
   -f loki/prod_omi_loki_values.yaml
 
 # Alloy (k8s-monitoring) — release name is prod-omi-alloy (not prod-omi-k8s-monitoring)

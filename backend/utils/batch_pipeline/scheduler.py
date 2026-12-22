@@ -20,7 +20,7 @@ from database.batch_engine_pin import require_python_admission
 from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.batch_pipeline_recovery_fence import RecoveryFence
+from database.batch_pipeline_recovery_fence import RecoveryFence, RetainedCapture, check_record_retention
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from config.batch_pipeline import (
     FRESH_CAPTURE_LAG_SECONDS,
@@ -33,6 +33,7 @@ from config.batch_pipeline import (
     shard_spread_enabled,
     skip_unchanged_control_write_enabled,
 )
+from config.record_latency import recent_record_end
 from config.policy import resolve_batch_policy
 from config.batch_pipeline_packing import sample_rate as packing_sample_rate
 from config import batch_pipeline_protected_share as protected_share
@@ -112,8 +113,21 @@ def _keep_fresh(job: dict) -> bool:
     return job.get('fresh_capture') is True and job['priority'] == Priority.FRESH and fresh_gpu_priority_enabled()
 
 
+def _recent_admitted_record(job: dict) -> bool:
+    # A recording that ended recently was admitted on time even when its capture is old.
+    enqueued_at = job.get('enqueued_at')
+    if isinstance(enqueued_at, bool) or not isinstance(enqueued_at, (int, float)):
+        return False
+    return recent_record_end(job.get('record_finished_at'), enqueued_at)
+
+
 def _append(tx: Transaction, control: dict, job: dict, *, admitting: bool = False) -> None:
-    if not job.get('idle_backlog') and ambient.late(job) and fresh_gpu_priority_enabled():
+    if (
+        not _recent_admitted_record(job)
+        and not job.get('idle_backlog')
+        and ambient.late(job)
+        and fresh_gpu_priority_enabled()
+    ):
         if job['priority'] != Priority.DEEP:
             job.setdefault('admitted_priority', job['priority'])
             job['priority'] = int(Priority.DEEP)
@@ -875,11 +889,15 @@ class Scheduler:
                         try:
                             if job['segment_id'] != privacy_checked_segment:
                                 probe_queue_head(tx, job)
+                            # Legacy leases can dispatch without a compute RPC.
+                            if not job.get('requires_compute_admission'):
+                                check_record_retention(tx, job)
                             stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
                             # Move pre-rollout ready stock on its first visit, under
                             # the same privacy fence, without consuming a lease.
                             if (
                                 priority < Priority.DEEP
+                                and not _recent_admitted_record(job)
                                 and not job.get('idle_backlog')
                                 and ambient.late(job)
                                 and fresh_gpu_priority_enabled()
@@ -893,7 +911,7 @@ class Scheduler:
                                 tx.put('jobs', job['segment_id'], job)
                                 continue
                             allowed = _pool_allows(job, max_seconds)
-                        except BatchPrivacyBlocked:
+                        except (BatchPrivacyBlocked, RetainedCapture):
                             allowed, park = False, 'privacy'
                         if allowed:
                             if protected_phase:

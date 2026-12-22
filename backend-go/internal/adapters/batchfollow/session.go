@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -15,10 +16,17 @@ import (
 
 // SessionOutbox reuses the Python sync reprocessing row and wake protocol.
 type SessionOutbox struct {
-	Docs   *docstore.Store
-	Policy EnrichmentPolicy
-	Tasks  *NamedTasks
-	Count  func(path, operation string, n int)
+	// Submit is set only when an authorized, registered native consumer exists.
+	// Nil retains the Cloud Tasks producer, including every deployed worker.
+	Submit func(session.Session, string, int64) error
+	// Admission controls new SQL jobs only. A nil gate keeps Python dispatch.
+	Admit func(string) bool
+	// Observe runs once after a successful transaction, never on a retried read.
+	Observe func(session.Session, map[string]any, map[string]any, time.Time, bool)
+	Docs    *docstore.Store
+	Policy  EnrichmentPolicy
+	Tasks   *NamedTasks
+	Count   func(path, operation string, n int)
 }
 
 func (s SessionOutbox) count(operation string) {
@@ -45,7 +53,13 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	if err != nil {
 		return session.SummaryDeferred, err
 	}
-	token := digest("session\x00" + row.ID + "\x00" + rowID)[:32]
+	identity := row.ID
+	if row.Kind == session.NativeRecord {
+		identity += "\x00" + strconv.FormatInt(row.Revision, 10) + "\x00" + strconv.FormatInt(row.RetentionGeneration, 10)
+	}
+	token := digest("session\x00" + identity + "\x00" + rowID)[:32]
+	var version int64
+	var source, obligation document
 	var task *EnrichmentTask
 	var replay bool
 	var settled session.SummaryDisposition
@@ -56,22 +70,17 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		if readErr != nil {
 			return readErr
 		}
-		replay = old["go_session_summary"] == row.ID
-		// The consumer can finish before the SQL acceptance receipt commits.
-		if replay && old["dormant"] == true && old["summary_seen"] == true {
-			settled = session.SummaryAlreadyAccepted
-			return nil
-		}
-		// Only the same session or the finalization owner keeps dormancy
-		// closed. A new session can reopen an ordinary Python settlement.
-		if outboxParked(old) || (old["dormant"] == true && (replay || old["finalization_owner_parked"] == true)) {
-			settled = session.SummaryParked
+		replay = sameSummary(old, row)
+		if disposition, stop := summaryDisposition(row.Kind, current, old, replay); stop {
+			settled = disposition
 			return nil
 		}
 		patch, patchErr := s.sessionSummaryPatch(tx, ref, current, old, row, rowID, token, now)
 		if patchErr != nil {
 			return patchErr
 		}
+		source, obligation = current, patch
+		version = field[int64](patch, "version")
 		task, patchErr = summaryWake(patch, rowID)
 		return patchErr
 	})
@@ -86,7 +95,45 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	if task == nil {
 		return settled, nil
 	}
+	s.observeSummary(row, source, obligation, now, task, replay)
+	return s.submitSummary(ctx, a, row, task, version, replay)
+}
+
+func (s SessionOutbox) observeSummary(row session.Session, source, obligation document, now time.Time, task *EnrichmentTask, replay bool) {
+	if s.Observe != nil && !replay {
+		s.Observe(row, source, obligation, now, s.nativeRoute(row, task))
+	}
+}
+
+func (s SessionOutbox) submitSummary(ctx context.Context, a queue.Admitting, row session.Session, task *EnrichmentTask, version int64, replay bool) (session.SummaryDisposition, error) {
+	if s.Submit != nil && s.Admit != nil && s.nativeRoute(row, task) && s.Admit(row.UID) {
+		if err := s.Submit(row, task.Token, version); err != nil {
+			return session.SummaryDeferred, err
+		}
+		return session.SummaryAccepted, nil
+	}
 	return s.dispatchSummary(ctx, a, task, replay)
+}
+
+// A true result ends the transaction without staging another wake.
+func summaryDisposition(kind session.Kind, current, old document, replay bool) (session.SummaryDisposition, bool) {
+	// The consumer can finish before the SQL acceptance receipt commits.
+	if replay && old["dormant"] == true && old["summary_seen"] == true {
+		return session.SummaryAlreadyAccepted, true
+	}
+	if kind == session.NativeRecord && (session.RetainedCapture(current) || current["record_lane_owner"] != session.RecordLaneOwner) {
+		return session.SummaryDeferred, true // Go still owes this revision after handback.
+	}
+	// Only the same session or the finalization owner keeps dormancy
+	// closed. A new session can reopen an ordinary Python settlement.
+	if outboxParked(old) || (old["dormant"] == true && (replay || old["finalization_owner_parked"] == true)) {
+		return session.SummaryParked, true
+	}
+	return session.SummaryDeferred, false
+}
+
+func (s SessionOutbox) nativeRoute(row session.Session, task *EnrichmentTask) bool {
+	return row.Revision > 0 && row.Flushed == row.Revision && task.Dispatch == s.Policy.Default && task.Dispatch.valid() && strings.HasSuffix(task.Dispatch.Handler, "/v2/enrichment/run")
 }
 
 // Repair can rotate the token before the SQL receipt commits. Confirm the
@@ -96,14 +143,19 @@ func summaryWake(patch document, rowID string) (*EnrichmentTask, error) {
 	if token == "" {
 		return nil, session.ErrInvalid
 	}
+	name := sessionWakeName(rowID, token, field[int64](patch, "wake_generation"))
+	due := time.Unix(int64(math.Ceil(number(patch["due_at"]))), 0).UTC()
+	return &EnrichmentTask{Dispatch: dispatchOf(patch), Name: name, RowID: rowID, Token: token, DueAt: due}, nil
+}
+
+func sessionWakeName(rowID, token string, generation int64) string {
 	name := "sr-" + rowID + "-" + token
 	// Repair can advance the generation without rotating the token. An old
 	// task name can still return a conflict after that task was deleted.
-	if generation := field[int64](patch, "wake_generation"); generation > 0 {
+	if generation > 0 {
 		name += "-repair-" + strconv.FormatInt(generation, 10)
 	}
-	due := time.Unix(int64(math.Ceil(number(patch["due_at"]))), 0).UTC()
-	return &EnrichmentTask{Dispatch: dispatchOf(patch), Name: name, RowID: rowID, Token: token, DueAt: due}, nil
+	return name
 }
 
 func warnSummary(ctx context.Context, err error) {
@@ -152,8 +204,15 @@ func (s SessionOutbox) dispatchSummary(ctx context.Context, a queue.Admitting, t
 	return session.SummaryAccepted, nil
 }
 
+// A repair may rotate the task token within one obligation. Compare the
+// staged identity independently so only that obligation can reuse the repair.
+func sameSummary(old document, row session.Session) bool {
+	return old["go_session_summary"] == row.ID && (row.Kind != session.NativeRecord ||
+		(old["go_session_revision"] == row.Revision && old["go_retention_generation"] == row.RetentionGeneration))
+}
+
 func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, current, old document, row session.Session, rowID, token string, now time.Time) (document, error) {
-	if old["go_session_summary"] == row.ID {
+	if sameSummary(old, row) {
 		// Bind a previously unconfigured row without renewing its version or due time.
 		if old["task_token"] == token && old["dispatch"] == nil && s.Policy.Default.valid() {
 			old["dispatch"] = s.Policy.Default.fields()
@@ -176,6 +235,12 @@ func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, cu
 	// The SQL gate has already waited the entire quiet interval.
 	patch["due_at"], patch["task_due_at"] = epochSeconds(now), epochSeconds(now)
 	patch["go_session_summary"], patch["task_token"] = row.ID, token
+	if row.Kind == session.NativeRecord {
+		patch["go_session_revision"], patch["go_retention_generation"] = row.Revision, row.RetentionGeneration
+	} else {
+		delete(patch, "go_session_revision")
+		delete(patch, "go_retention_generation")
+	}
 	kind, _ := row.Kind.Normalize()
 	if kind == session.ExternalUpload && !row.LastChunkAt.IsZero() {
 		patch["batch_rollout_engine"] = "go"
@@ -210,4 +275,13 @@ func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore
 		path = "summary_replay"
 	}
 	return current, old, nil
+}
+
+// SendSessionWake sends a post-commit hint through the existing trusted
+// configuration. Never route using a caller-supplied URL or service account.
+func (s SessionOutbox) SendSessionWake(ctx context.Context, g queue.Guarded, id, token string, due time.Time, generation int64) error {
+	if s.Tasks == nil || !s.Policy.Default.valid() || len(id) != 64 || len(token) != 32 {
+		return ErrConfiguration
+	}
+	return s.Tasks.send(ctx, g, s.Policy.Default, sessionWakeName(id, token, generation), due, taskPayload{Kind: "sync_reprocess", Key: id, Token: token})
 }

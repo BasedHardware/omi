@@ -1,3 +1,5 @@
+import os
+import subprocess
 import sys
 from types import ModuleType
 
@@ -5,14 +7,18 @@ import pytest
 
 from services import conversation_frame_evidence
 
-# Snapshot at collection: this file imports conversation_frame_evidence and
-# nothing else from the merge/memory graph. A module-level merge import would
-# already be in sys.modules before any test body runs.
-_MERGE_LOADED_AT_IMPORT = "utils.conversations.merge_conversations" in sys.modules
-
 
 def test_conversation_frame_evidence_keeps_merge_off_import_graph():
-    assert not _MERGE_LOADED_AT_IMPORT
+    # A fresh interpreter: in a shared pytest process an earlier test file may have loaded merge.
+    backend = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    code = (
+        "import sys, services.conversation_frame_evidence; "
+        "print('utils.conversations.merge_conversations' in sys.modules)"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], cwd=backend, capture_output=True, text=True, timeout=120, check=True
+    )
+    assert out.stdout.strip().splitlines()[-1] == "False"
 
 
 def test_conversation_frame_read_requires_owner_conversation_and_photo(monkeypatch):

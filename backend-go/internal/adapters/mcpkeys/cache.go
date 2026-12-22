@@ -62,7 +62,7 @@ func (a *Authenticator) cached(ctx context.Context, hash string) (Identity, bool
 	id, hasID := doc["key_id"].(string)
 	uid, app := userID(doc["user_id"]), appID(doc["app_id"])
 	scopes := normalizeScopes(doc["scopes"], true)
-	if doc["auth_context_version"] != float64(3) || uid == "" || app == "" || !hasID || id == "" ||
+	if doc["auth_context_version"] != float64(4) || uid == "" || app == "" || !hasID || id == "" ||
 		len(scopes) == 0 || scopeRepair(doc["scopes"], scopes) {
 		return Identity{}, true
 	}
@@ -76,7 +76,7 @@ func cacheJSON(uid, id, app, agent string, scopes []string) string {
 	}
 	body := `{"user_id": ` + rules.ASCIIQuote(uid) + `, "scopes": [` + strings.Join(list, ", ") +
 		`], "key_id": ` + rules.ASCIIQuote(id) + `, "app_id": ` + rules.ASCIIQuote(app) +
-		`, "memory_grant_seeded": true, "auth_context_version": 3`
+		`, "memory_grant_seeded": true, "auth_context_version": 4`
 	if agent != "" {
 		body += `, "agent": ` + rules.ASCIIQuote(agent)
 	}

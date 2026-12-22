@@ -469,6 +469,7 @@ def _stream_action_items_bounded(
     max_docs: int,
     budget: Optional[ListReadBudget] = None,
     extra_fields: tuple[str, ...] = (),
+    preserve_missing_owner: bool = False,
 ) -> tuple[List[Dict[str, Any]], int]:
     """Stream at most max_docs Firestore documents; skip soft-deleted rows.
 
@@ -499,6 +500,8 @@ def _stream_action_items_bounded(
                     break
                 continue
             data['id'] = doc.id
+            if preserve_missing_owner:
+                data.setdefault("owner", None)
             action_items.append(prepare_action_item_for_read(data))
             if document_count >= max_docs:
                 break
@@ -614,7 +617,9 @@ def _probe_legacy_completion_rows(
     )
 
 
-def _harvest_legacy_docs(base_query_fn, budget, need, seen, active, can_probe_legacy, probe_query_fn=None):
+def _harvest_legacy_docs(
+    base_query_fn, budget, need, seen, active, can_probe_legacy, probe_query_fn=None, preserve_missing_owner=False
+):
     should_scan_legacy = True
     total_docs = 0
 
@@ -655,12 +660,11 @@ def _harvest_legacy_docs(base_query_fn, budget, need, seen, active, can_probe_le
             total_docs += probe_ledger.billed_reads
 
     if should_scan_legacy and (budget is None or not budget.truncated):
-        legacy_scan = min(
-            _ACTION_ITEMS_LIST_HARD_MAX,
-            max(need * 8, 128),
-        )
+        legacy_scan = min(_ACTION_ITEMS_LIST_HARD_MAX, max(need * 8, 128))
         with read_component(ReadComponent.LEGACY):
-            raw_legacy, docs = _stream_action_items_bounded(base_query_fn(), max_docs=legacy_scan, budget=budget)
+            raw_legacy, docs = _stream_action_items_bounded(
+                base_query_fn(), max_docs=legacy_scan, budget=budget, preserve_missing_owner=preserve_missing_owner
+            )
         total_docs += docs
         for item in raw_legacy:
             if item['id'] in seen:
@@ -688,25 +692,14 @@ def get_action_items(
     budget: Optional[ListReadBudget] = None,
     extra_fields: tuple[str, ...] = (),
     probe_filtered_legacy: bool = False,
+    preserve_missing_owner: bool = False,
 ) -> List[Dict[str, Any]]:
     """
-    Get action items for a user with optional filters.
-
-    Default (completed=None) lists preserve active-first product order by reading the
-    incomplete bucket first, then the completed bucket — never a full-collection stream.
-    Legacy documents with missing/null ``completed`` are harvested via a separate bounded
-    unfiltered scan and treated as active after ``prepare_action_item_for_read``.
-    All paths are hard-capped so GET /v1/action-items cannot unbounded-scan under
-    HTTP_GET_TIMEOUT. Pagination is applied after the product sort. When
-    ``completed`` is set, the scan budget is the page plus deleted slack
-    (not 2× the page). Offset is a live-item slice after that sort so it stays
-    aligned with Windows ``offset += items.length`` — Firestore ``offset``
-    counts deleted documents and would skip/duplicate across pages.
-    With a request ``budget`` the active, legacy, and completed queries share
-    that one budget — every fetched document charges it and every stream runs
-    under its per-RPC timeout — so the aggregate read cannot outlive the
-    request (#11831). Budget exhaustion stops at a bucket boundary and the
-    route reports ``truncated``/``has_more`` honestly.
+    Page live rows in product order, active before completed. The bounded
+    legacy scan includes missing/null completed rows. Apply offset after
+    filtering deleted rows so Windows can advance by the returned count.
+    All buckets share the request budget and per-RPC timeout (#11831).
+    MCP preserves missing owners as null instead of the app default.
     """
     offset = max(0, int(offset or 0))
     if limit is None or limit <= 0:
@@ -744,7 +737,11 @@ def get_action_items(
         component = ReadComponent.COMPLETED if completed_filter else ReadComponent.INCOMPLETE
         with read_component(component):
             items, docs = _stream_action_items_bounded(
-                q, max_docs=_list_scan_budget(row_budget), budget=budget, extra_fields=extra_fields
+                q,
+                max_docs=_list_scan_budget(row_budget),
+                budget=budget,
+                extra_fields=extra_fields,
+                preserve_missing_owner=preserve_missing_owner,
             )
         total_docs += docs
         if completed_filter is False:
@@ -788,6 +785,7 @@ def get_action_items(
                 # The historical scan also refills canonical active rows when
                 # >32 deleted rows saturate the first prefix. Keep that path.
                 unfiltered or (probe_filtered_legacy and active_bucket_exhausted),
+                preserve_missing_owner=preserve_missing_owner,
                 probe_query_fn=_owner_query if probe_filtered_legacy and not unfiltered else None,
             )
             total_docs += docs_billed

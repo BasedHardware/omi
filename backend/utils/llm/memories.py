@@ -19,8 +19,8 @@ from utils.conversations.owner_attribution import (
     speaker_role_projection,
 )
 from config.conversations_v3 import quality_guards_enabled
+from config.memory_l1_admission import memory_biography_guard_enabled
 from utils.prompts import (
-    extract_learnings_prompt,
     extract_memories_prompt,
     extract_memories_prompt_guarded,
     extract_memories_text_content_prompt,
@@ -225,6 +225,10 @@ def extract_canonical_l1_memory_candidates(
         rejected_memory_examples=tuple(rejected_memory_examples),
         before_model_call=before_model_call,
     )
+    # Deferred for the same reason as the transcript renderer above.
+    from utils.llm.known_spellings import canonicalize_known_terms
+
+    fix_names = memory_biography_guard_enabled()
     candidates: List[CanonicalL1MemoryCandidate] = []
     for item in items:
         quotes = list(getattr(item, "evidence_quotes", None) or [])
@@ -235,7 +239,8 @@ def extract_canonical_l1_memory_candidates(
         )
         candidates.append(
             CanonicalL1MemoryCandidate(
-                content=item.text,
+                # Quotes stay verbatim: they bind the claim to its segments.
+                content=canonicalize_known_terms(uid, item.text) if fix_names else item.text,
                 archive_class=item.archive_class,
                 source_refs=list(getattr(item, "source_refs", None) or []),
                 source_id=source_id,
@@ -468,51 +473,6 @@ def extract_memories_from_text(
             raise
         if strict:
             raise MemoryExtractionError("external_text_memory_extractor") from e
-        return []
-
-
-class Learnings(BaseModel):
-    result: List[str] = Field(
-        min_length=0,
-        max_length=2,
-        description="List of **new** learnings. If any",
-        default=[],
-    )
-
-
-def new_learnings_extractor(
-    uid: str,
-    segments: List[TranscriptSegment],
-    user_name: Optional[str] = None,
-    learnings_str: Optional[str] = None,
-    language: Optional[str] = None,
-) -> List[Memory]:
-    if user_name is None or learnings_str is None:
-        user_name, learnings_str = get_prompt_memories(uid)
-
-    person_ids = list(set([s.person_id for s in segments if s.person_id]))
-    people = Person.deserialize_many_safe(users_db.get_people_by_ids(uid, person_ids)) if person_ids else []
-    content = TranscriptSegment.segments_as_string(segments, user_name=user_name, people=people)
-    if not content or len(content) < 100:
-        return []
-
-    try:
-        language_instruction = _get_language_instruction(uid, language)
-        parser = PydanticOutputParser(pydantic_object=Learnings)
-        with track_usage(uid, Features.MEMORIES):
-            chain = extract_learnings_prompt | get_llm('learnings') | parser
-            response: Learnings = chain.invoke(
-                {
-                    'user_name': user_name,
-                    'conversation': content,
-                    'learnings_str': learnings_str,
-                    'language_instruction': language_instruction,
-                    'format_instructions': parser.get_format_instructions(),
-                }
-            )
-        return list(map(lambda x: Memory(content=x, category=MemoryCategory.interesting), response.result))
-    except Exception as e:
-        logger.error(f'Error extracting new facts: {e}')
         return []
 
 

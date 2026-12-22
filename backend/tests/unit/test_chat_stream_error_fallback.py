@@ -103,7 +103,6 @@ def _make_client():
     graph.execute_graph_chat = MagicMock()
     graph.execute_graph_chat_stream = MagicMock()
     graph.execute_chat_stream = MagicMock()
-    graph.execute_persona_chat_stream = MagicMock()
 
     chat_utils = harness.load_real_module('utils.chat', BACKEND_DIR / 'utils' / 'chat.py')
 

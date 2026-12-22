@@ -684,9 +684,13 @@ export async function computeWall(
           : finopsResult.status === "rejected"
           ? (finopsResult.reason as Error)
           : null;
-      // Latest complete-day book: never today's half-written snapshot.
+      // Latest complete-day book: never today's half-written snapshot, and
+      // never a day the board carried a neighbour's book onto.
       const snapshotDays = Object.keys(finops?.mrr || {})
-        .filter((day) => day <= isoDay(shiftDay(end, -1)))
+        .filter(
+          (day) =>
+            day <= isoDay(shiftDay(end, -1)) && !finops?.carriedFrom?.[day]
+        )
         .sort();
       const snap = snapshotDays.at(-1);
       windowFinops = finops;

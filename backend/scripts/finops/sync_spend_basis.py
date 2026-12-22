@@ -15,6 +15,8 @@ import argparse
 import json
 import pathlib
 
+from mercury_costs import saas_groups
+
 HERE = pathlib.Path(__file__).resolve().parent
 VERSION = '2026-11-28.1'
 
@@ -63,12 +65,7 @@ def project(basis: dict) -> dict:
         raise ValueError('spend taxonomy requires measured subscription Stripe fees')
     if not any(rule['id'] == 'vertex_pt_fee' for rule in basis['exclusions']):
         raise ValueError('spend taxonomy requires the Vertex PT fee memo rule')
-    shares = basis['adjustments']['saas_classes']['shares']
-    if (
-        abs(sum(shares[k] for k in ('product_runtime', 'engineering_tooling', 'unknown', 'company_overhead')) - 1)
-        > 1e-6
-    ):
-        raise ValueError('SaaS class shares must sum to 1')
+    saas_groups(basis['adjustments']['saas_classes'])
     if set(basis['adjustments']['prepaid_run_rate']['vendors'].values()) - set(TAXONOMY):
         raise ValueError('prepaid run-rate line missing from the taxonomy')
     classes = {**basis['split']['line_classes'], **basis['split']['stripe_and_pinecone']}

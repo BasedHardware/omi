@@ -201,3 +201,40 @@ describe('startOmiListen', () => {
     expect(cb.onSegments).not.toHaveBeenCalled()
   })
 })
+
+describe('startOmiListen reconnect (WIN-AUDIO-002)', () => {
+  it('reopens the same session without restarting capture, and reports connected again', async () => {
+    const cb = callbacks()
+    const handle = await startOmiListen('mic', cb, 'conversation', 'conv-xyz')
+    const sessionId = startedSessionId()
+    emitMsg({ sessionId, kind: 'connected' })
+    emitEvent({ type: 'audio-source-ready', sessionId })
+    expect(cb.onConnected).toHaveBeenCalledOnce()
+    const commandsBefore = bridge.commands.length
+
+    await handle.reconnect()
+
+    expect(bridge.listenStart).toHaveBeenCalledTimes(2)
+    expect(bridge.listenStart.mock.calls[1][0]).toMatchObject({
+      sessionId,
+      token: 'test-token',
+      mode: 'conversation',
+      clientConversationId: 'conv-xyz'
+    })
+    expect(bridge.commands.slice(commandsBefore)).toEqual([])
+    expect(bridge.listenStop).not.toHaveBeenCalled()
+
+    emitMsg({ sessionId, kind: 'connected' })
+    expect(cb.onConnected).toHaveBeenCalledTimes(2)
+    handle.stop()
+  })
+
+  it('a failed reopen is a fatal onError', async () => {
+    const cb = callbacks()
+    const handle = await startOmiListen('mic', cb)
+    bridge.listenStart.mockRejectedValueOnce(new Error('ipc down'))
+    await handle.reconnect()
+    expect(cb.onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'ipc down' }), true)
+    handle.stop()
+  })
+})

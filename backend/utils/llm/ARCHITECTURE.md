@@ -108,7 +108,7 @@ the v2 packet (`NOTES_PACKET_V2_MODE`) was retired on 2026-11-28 without serving
 language, then English. Both one-shot and agentic notes carry the shared
 `NOTE_OUTPUT_LANGUAGE_RULES`, including the agent lookup-efficiency switch.
 Request construction normalizes the supplied language before it reaches a model.
-`notes-agent-v10` and its legacy variant refresh the cache prefix. The notes-17
+`notes-agent-v11` and its legacy variant refresh the cache prefix. The notes-17
 version preserves historical checkpoints while applying title and language rules to new calls.
 
 `notes_output.py` is the internal parser/tool schema. `notes_output_contract.py`

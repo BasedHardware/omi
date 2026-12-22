@@ -258,6 +258,64 @@ def check_baseline(
             errors.append(f"{BASELINE_PATH}: cannot remove still-broken key {key}")
 
 
+def check_expiry(base, registry, today, errors, *, rulings=None, base_rulings=None):
+    def effective_date(row, active_rulings, raw_due):
+        ruling = (active_rulings or {}).get(row["key"])
+        if ruling and raw_due < ruling[1] and today < ruling[1] + GRACE:
+            return ruling[1]
+        return raw_due
+
+    def is_expired(row, active_rulings):
+        review_due = effective_due(row) if row.get("review_by") else None
+        delete_due = date.fromisoformat(row["delete_after"]) if row.get("delete_after") else None
+        return any(
+            effective_date(row, active_rulings, due) < today
+            for due in (review_due, delete_due)
+            if due is not None
+        )
+
+    def expired(rows, active_rulings):
+        return {row["key"] for row in rows if is_expired(row, active_rulings)}
+
+    old = {row["key"]: row for row in base["flags"]}
+    current = {row["key"]: row for row in registry["flags"]}
+    for key in sorted(current.keys() - old.keys()):
+        row = current[key]
+        if row.get("lifecycle") == "rollout" and row.get("auto_action") not in ("advance", "revert", "retire"):
+            errors.append(f"{key}: new rollout needs auto_action (advance, revert or retire) at its deadline")
+
+    old_overdue = expired(old.values(), base_rulings if base_rulings is not None else rulings)
+    overdue = expired(current.values(), rulings)
+    # Diff-scoped ratchet: fail only when this PR adds or modifies an expired row (never fail
+    # unrelated PRs on untouched grandfathered rows rolling past midnight UTC).
+    changed = sorted(key for key in overdue if key not in old_overdue or current[key] != old.get(key))
+    if changed:
+        errors.append(
+            f"{REGISTRY_PATH}: {len(overdue)} expired ({len(changed)} added or modified), retire {', '.join(changed)}. "
+            "Remove readers and bindings first, then remove the row with "
+            f"""vim +'/"key": *{json.dumps(changed[0])}/' +d {REGISTRY_PATH} """
+            "and run python3 scripts/render_feature_flag_registry.py"
+        )
+
+
+def check_record_route(root, errors):
+    import yaml
+
+    overlay = root / "backend/deploy/runtime_env/prod.overlay.yaml"
+    if not overlay.exists():
+        return
+    document = yaml.safe_load(overlay.read_text())
+    services = document.get("overlay", {}).get("cloud_run", {}).get("services", {})
+    for service, config in services.items():
+        env = config.get("env", {})
+        settlement = str(env.get("GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED", {}).get("value", "")).lower()
+        if str(env.get("GO_BATCH_RECORD_WAL_ROUTE", {}).get("value", "")).strip().lower() == "on" and (
+            settlement not in {"1", "true", "on"}
+        ):
+            errors.append(f"{overlay}: {service} must enable GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED "
+                          "before routing Record WAL (#29267)")
+
+
 def check_diff_rules(base: dict[str, Any], registry: dict[str, Any], errors: list[str]) -> None:
     base_flags = {entry["key"]: entry for entry in base["flags"]}
     for entry in registry["flags"]:
@@ -439,6 +497,16 @@ def base_read_keys(root: Path, base_sha: str, candidates: set[str], known: set[s
     return found & candidates
 
 
+# Count each live spelling once, including aliases and grandfathered code-only reads.
+GO_BATCH_CAP = 12
+
+
+def check_go_batch_cap(keys: set[str], errors: list[str]) -> None:
+    count = sum(key.startswith("GO_BATCH_") for key in keys)
+    if count > GO_BATCH_CAP:
+        errors.append(f"GO_BATCH_* flag cap exceeded ({count}/{GO_BATCH_CAP}): retire an existing flag and its reads")
+
+
 def known_keys(registry: dict[str, Any]) -> set[str]:
     return (
         {entry["key"] for entry in registry["flags"]}
@@ -472,6 +540,11 @@ def check_fast(root: Path, changed_files: list[str], base: str, *, as_of: date |
         return [*errors, f"cannot resolve base {base}: {error}"]
     base_content = base_file(root, base_sha, REGISTRY_PATH)
     base_registry = load_base_registry(base_content) if base_content is not None else None
+    if base_registry is not None:
+        rulings_path = root / RULINGS_PATH
+        rulings = parse_rulings(rulings_path.read_text(encoding="utf-8")) if rulings_path.is_file() else {}
+        old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
+        check_expiry(base_registry, registry, current_date, errors, rulings=rulings, base_rulings=old_rulings)
     previous = load_base_admission(root, base_sha, admission, errors)
     known = known_keys(registry)
     if admission is not None:
@@ -507,6 +580,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     errors = validate_registry(registry, root=root, as_of=current_date)
     if errors:
         return errors, []
+    check_record_route(root, errors)
     for owner, count in sorted(owner_backlog(registry, current_date).items()):
         print(f"FLAG_OWNER_BACKLOG owner={owner} unramped={count}")
     warnings: list[str] = []
@@ -544,6 +618,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     known = set(flags) | set(alias_to_key) | ignored | retired
     reads = extract_code_reads(root, known)
     present = {read.key for read in reads}
+    check_go_batch_cap(set(flags) | set(alias_to_key) | present, errors)
     # A baseline row exists to grandfather a live flag's past-due deadline. Once the key is
     # retired or gone from the registry (and nothing reads it), the row is stale: delete it.
     for key in sorted(baseline.keys() - flags.keys()):
@@ -573,9 +648,10 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
             warnings.append(f"WARNING: registry diff rules and owner backlog gate skipped: {message}")
     else:
         previous_admission = load_base_admission(root, base_sha, admission, errors)
+        old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
+        check_expiry(base, registry, current_date, errors, rulings=rulings, base_rulings=old_rulings)
         check_diff_rules(base, registry, errors)
         check_owner_backlog(base, registry, current_date, errors, warnings)
-        old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
         old_baseline = base_file(root, base_sha, BASELINE_PATH)
         if old_baseline is not None or baseline_path.is_file():
             check_baseline(baseline, old_baseline, flags, base_flags, present, current_date, errors)

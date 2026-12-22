@@ -83,6 +83,8 @@ class _StaticVoice extends ChangeNotifier implements VoiceRecorderProvider {
   @override
   void setCallbacks({Function(String transcript, bool autoSend)? onTranscriptReady, VoidCallback? onClose}) {}
   @override
+  void clearCallbacksOwnedBy(Function(String transcript, bool autoSend) onTranscriptReady) {}
+  @override
   void dispose() {
     waveformTick.dispose();
     super.dispose();

@@ -871,3 +871,61 @@ def test_publisher_rest_urls_and_missing_token_mapping():
         ('GET', f'{base}/purchases/subscriptionsv2/tokens/missing%2Ftoken'),
         ('POST', f'{base}/purchases/subscriptions/omi_pro/tokens/tok:acknowledge'),
     ]
+
+
+@pytest.mark.parametrize('case', ['disabled', 'active', 'expired', 'revoked', 'conflict', 'malformed', 'bound'])
+def test_restore_hint_requires_current_unambiguous_access(env, monkeypatch, play_routes, case):
+    monkeypatch.setenv('ANDROID_PLAY_RESTORE_HINT', '0' if case == 'disabled' else '1')
+    account = play_billing.obfuscated_account_id(OTHER)
+    data = resource(
+        account='invalid' if case == 'malformed' else account, expiry=NOW - 1 if case == 'expired' else NOW + DAY
+    )
+    if case == 'bound':
+        data['externalAccountIdentifiers'] = {}
+    env.publisher.resources[TOKEN] = data
+    if case in ('revoked', 'conflict', 'bound'):
+        env.store.docs[play_db.token_key(TOKEN)] = {
+            'uid': UID if case == 'conflict' else OTHER,
+            'revoked': case == 'revoked',
+        }
+    with pytest.raises(play_billing.PlayBillingError) as error:
+        _verify()
+    response = play_routes._error(error.value)
+    assert json.loads(response.body)['detail'] == 'purchase_owned_elsewhere'
+    assert (response.headers.get('X-Omi-Play-Restore') == 'entitled') == (case in ('active', 'bound'))
+    assert not env.publisher.acks and not env.users.writes
+
+
+def test_restore_counter_has_bounded_retention(monkeypatch):
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    from database import play_restore_counts as counts
+
+    bucket = Mock()
+    monkeypatch.setattr(counts, '_bucket', bucket)
+    before = datetime.now(timezone.utc)
+    counts.increment('hint_shown')
+    write = bucket.return_value.set.call_args
+    assert write.kwargs == {'merge': True}
+    assert set(write.args[0]) == {'hint_shown', 'expires_at'}
+    recorded = write.args[0]['expires_at'] - timedelta(days=90)
+    assert before <= recorded <= datetime.now(timezone.utc)
+    bucket.assert_called_once_with(recorded.date())
+
+
+def test_restore_counts_suppress_before_division(monkeypatch):
+    from datetime import date
+    from database import play_restore_counts as counts
+
+    row = {'hint_shown': 11, 'restore_succeeded': 9}
+    first = date(2026, 12, 1)
+    monkeypatch.setattr(
+        counts,
+        '_bucket',
+        lambda day: SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: row if day == first else {})),
+    )
+    assert counts.fortnight(first)['restore_succeeded'] is None
+    assert counts.fortnight(first)['restore_per_hint'] is None
+    row['restore_succeeded'] = 10
+    assert counts.fortnight(first)['restore_per_hint'] == 10 / 11

@@ -1953,6 +1953,13 @@ def test_retired_job_status_poll_settings_are_absent(monkeypatch, environment):
         assert retired.isdisjoint(dict(_MODULE['_parse_deploy_cloud_run_env_vars'](rendered)))
 
 
+@pytest.mark.parametrize('service', ['backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'])
+def test_prod_record_routing_and_settlement_settings(service):
+    env = _MANIFEST['environments']['prod']['cloud_run']['services'][service]['env']
+    assert env['GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED'] == {'value': 'false', 'category': 'rollout'}
+    assert env['GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED'] == {'value': 'true', 'category': 'rollout'}
+
+
 def test_prod_import_jobs_tasks_queue_binds_on_backend_and_integration(monkeypatch):
     prod = _MANIFEST['environments']['prod']
     _set_workflow_bound_env(monkeypatch, prod)
