@@ -33,6 +33,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		moved = new(string(raw))
 	}
 	var handles []string
+	var seconds float64
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
 		route=CASE WHEN $6::jsonb IS NULL THEN c.route ELSE 'modulate' END,
@@ -46,8 +47,8 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END`,
-		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles)
+		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s`,
+		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -59,6 +60,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		return true, nil
 	}
 	s.observeHandoverTo("no_speech")
+	s.observeAudio(AudioEvent{Kind: "completed", Outcome: "silence", Seconds: seconds})
 	if s.observeRoute != nil {
 		s.observeRoute(session.GPU, "settled")
 	}
@@ -78,18 +80,23 @@ func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key sessi
 		return false, err
 	}
 	var moved int
+	var seconds float64
 	err := s.pool.QueryRow(ctx, `WITH moved AS (
 		UPDATE session_chunks c SET state='pending',route='soniox',attempts=0,reservation=NULL,reserved_at=NULL,
 			lease_until=NULL,authorized_at=NULL,ready_at=statement_timestamp()
 		FROM sessions s
 		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+handedOver+` AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING c.uid,`+byokChunk+` AS byok
+		RETURNING c.uid,`+byokChunk+` AS byok,c.capture_end_s-c.capture_start_s AS seconds
 	), metered AS (
 		INSERT INTO owner_usage(uid,paid_calls) SELECT uid,1 FROM moved WHERE $4 AND NOT byok
 		ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls
-	) SELECT count(*) FROM moved`, a.Tenant(), key, token, paid).Scan(&moved)
+	) SELECT count(*),COALESCE(sum(seconds),0) FROM moved`, a.Tenant(), key, token, paid).Scan(&moved, &seconds)
 	if moved == 1 {
 		s.observeHandoverTo("soniox")
+		// Modulate answered with no words, which is a paid attempt.
+		if paid {
+			s.observeAudio(AudioEvent{Vendor: string(session.Modulate), VendorOutcome: "empty_validated", Seconds: seconds})
+		}
 	}
 	return moved == 1, err
 }

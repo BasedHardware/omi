@@ -276,18 +276,30 @@ const expireAuthorizedSQL = `WITH expired AS (
 		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true,
         retention_ambiguous=CASE WHEN c.kind='native_record' THEN true END
 		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp() AND result IS NULL
-		RETURNING uid,` + byokChunk + ` AS byok
-	)
+		RETURNING uid,` + byokChunk + ` AS byok,COALESCE(c.route,'') AS route,c.capture_end_s-c.capture_start_s AS seconds
+	), metered AS (
 	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM expired WHERE NOT byok GROUP BY uid ORDER BY uid
-	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`
+	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls
+	) SELECT route,COALESCE(sum(seconds),0) FROM expired GROUP BY route`
 
 // ExpireAuthorized settles abandoned paid reservations once, even if no
 // compute workers are polling for their route. A BYOK chunk keeps its paid
 // mark as cost evidence but is not metered against the owner.
 func (s *Store) ExpireAuthorized(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, expireAuthorizedSQL)
+	rows, err := s.pool.Query(ctx, expireAuthorizedSQL)
 	if err != nil {
 		return err
+	}
+	expired, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (settledAudio, error) {
+		var a settledAudio
+		return a, r.Scan(&a.route, &a.seconds)
+	})
+	if err != nil {
+		return err
+	}
+	for _, a := range expired {
+		// An authorized reservation that expired was paid and its reply lost.
+		s.observeSettled(a, session.Result{Paid: true, Failed: true})
 	}
 	for {
 		recovered, err := s.ReplayVendorReceipt(ctx, "")
@@ -335,15 +347,19 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
 		return "", err
 	}
 	var state session.State
+	var seconds float64
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
         state=CASE WHEN $5 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
         reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
         ready_at=statement_timestamp()+LEAST(600, 5 * (1 << LEAST(GREATEST(attempts-1,0),7))) * interval '1 second'
         FROM sessions s
         WHERE c.route='gpu' AND `+liveComputeReservation+`
-        RETURNING c.state`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state)
+        RETURNING c.state,c.capture_end_s-c.capture_start_s`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state, &seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrLease
+	}
+	if err == nil && state == session.Failed {
+		s.observeAudio(AudioEvent{Kind: "failed", Seconds: seconds})
 	}
 	return state, err
 }

@@ -89,7 +89,7 @@ func TestMetricsScrapeServesCustodyCountersWhenDatabaseTimesOut(t *testing.T) {
 			return 0, 0, ctx.Err()
 		},
 	}
-	registry.MustRegister(custody, stranded, newCustodyCollector(nil, nil))
+	registry.MustRegister(custody, stranded, newCustodyCollector(nil, nil, nil))
 	body := scrape(t, metricsHandler(registry))
 	if !strings.Contains(body, `omi_go_batch_custody_failures_total{reason="epoch_sealed"} 1`) {
 		t.Fatalf("custody counter missing after a database timeout:\n%s", body)

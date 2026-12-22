@@ -1,0 +1,132 @@
+package sessionstore
+
+import (
+	"errors"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+// AudioEvent is one committed chunk transition, in capture seconds. Each is emitted
+// after the transaction that made it commits and only when that transaction changed
+// the row, so a retried upload, a replayed vendor receipt, a duplicate settle or a
+// second vendor send counts once per real event. A process that dies between the
+// commit and the increment loses the event; it never repeats one.
+type AudioEvent struct {
+	// Kind is "admitted", "completed" or "failed".
+	Kind string
+	// Outcome is the completed outcome: success, silence or no_recoverable_speech.
+	Outcome string
+	// Vendor is the vendor attempt this event settled: "modulate", "soniox" or "".
+	Vendor string
+	// VendorOutcome is the attempt outcome: ok, empty_validated or abandoned.
+	VendorOutcome string
+	Seconds       float64
+}
+
+func (s *Store) observeAudio(e AudioEvent) {
+	if s.observeAudioEvent != nil && e.Seconds > 0 {
+		s.observeAudioEvent(e)
+	}
+}
+
+// RegisterAudioEvents exports the audio-second counters under the names, labels and
+// unit (seconds) Python uses, so a query over both engines adds them:
+// omi_batch_pipeline_correctness_audio_seconds_total{event}, omi_batch_pipeline_completed_audio_seconds_total{outcome}
+// and omi_batch_pipeline_vendor_attempt_audio_seconds_total{provider,outcome}.
+// Python's series come from Cloud Run, these from GKE, so the sets never overlap.
+func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
+	correctness := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_batch_pipeline_correctness_audio_seconds_total",
+		Help: "Captured duration at each observed transition",
+	}, []string{"event"})
+	completed := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_batch_pipeline_completed_audio_seconds_total",
+		Help: "Capture audio seconds at unique fenced completion, including silence",
+	}, []string{"outcome"})
+	vendor := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_batch_pipeline_vendor_attempt_audio_seconds_total",
+		Help: "Audio seconds sent to a vendor, by settled outcome",
+	}, []string{"provider", "outcome"})
+	for _, c := range []prometheus.Collector{correctness, completed, vendor} {
+		if err := reg.Register(c); err != nil {
+			var dup prometheus.AlreadyRegisteredError
+			if !errors.As(err, &dup) {
+				return err
+			}
+			switch c {
+			case correctness:
+				correctness = dup.ExistingCollector.(*prometheus.CounterVec)
+			case completed:
+				completed = dup.ExistingCollector.(*prometheus.CounterVec)
+			default:
+				vendor = dup.ExistingCollector.(*prometheus.CounterVec)
+			}
+		}
+	}
+	for _, event := range []string{"admitted", "failed"} {
+		correctness.WithLabelValues(event)
+	}
+	for _, outcome := range []string{"success", "silence", "no_recoverable_speech"} {
+		completed.WithLabelValues(outcome)
+	}
+	for _, provider := range []string{"modulate", "soniox"} {
+		for _, outcome := range []string{"ok", "empty_validated", "abandoned"} {
+			vendor.WithLabelValues(provider, outcome)
+		}
+	}
+	s.observeAudioEvent = func(e AudioEvent) {
+		switch e.Kind {
+		case "admitted", "failed":
+			correctness.WithLabelValues(e.Kind).Add(e.Seconds)
+		case "completed":
+			completed.WithLabelValues(e.Outcome).Add(e.Seconds)
+		}
+		if e.Vendor == string(session.Modulate) || e.Vendor == string(session.Soniox) {
+			vendor.WithLabelValues(e.Vendor, e.VendorOutcome).Add(e.Seconds)
+		}
+	}
+	return nil
+}
+
+// vendorAttempt names a settled vendor attempt. Go cannot yet tell a lost reply from an
+// invalid one at settlement, so a paid failure is "abandoned".
+func vendorAttempt(route session.Route, paid, failed, hasPayload bool) (vendor, outcome string) {
+	if route != session.Modulate && route != session.Soniox || !paid {
+		return "", ""
+	}
+	switch {
+	case failed:
+		return string(route), "abandoned"
+	case hasPayload:
+		return string(route), "ok"
+	}
+	return string(route), "empty_validated"
+}
+
+// settledAudio is what settle read from the row it changed: the route the chunk
+// actually ran on (the route column, not the gpu-handover display route) and its length.
+type settledAudio struct {
+	route   session.Route
+	seconds float64
+}
+
+func (s *Store) observeSettled(a settledAudio, r session.Result) {
+	if s.observeAudioEvent == nil {
+		return
+	}
+	e := AudioEvent{Seconds: a.seconds}
+	e.Vendor, e.VendorOutcome = vendorAttempt(a.route, r.Paid, r.Failed, r.Payload != nil)
+	switch {
+	case r.Failed:
+		e.Kind = "failed"
+	case r.Payload != nil:
+		e.Kind, e.Outcome = "completed", "success"
+	case r.SpeechDetectedNoText:
+		e.Kind, e.Outcome = "completed", "no_recoverable_speech"
+	default:
+		e.Kind, e.Outcome = "completed", "silence"
+	}
+	s.observeAudio(e)
+}

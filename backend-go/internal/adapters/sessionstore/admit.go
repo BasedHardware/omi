@@ -158,6 +158,10 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		s.ObserveCompleted("silent", out.silent)
 	}
 	s.observeAdmissions(out.routes, err)
+	if err == nil {
+		s.observeAudio(AudioEvent{Kind: "admitted", Seconds: out.seconds})
+		s.observeAudio(AudioEvent{Kind: "completed", Outcome: "silence", Seconds: out.silentSeconds})
+	}
 	return out.chunks, out.inserted && err == nil, err
 }
 
@@ -218,6 +222,8 @@ type admittedUpload struct {
 	inserted bool
 	silent   int
 	routes   []session.Route
+	// Capture seconds of rows this call newly inserted, for the audio counters.
+	seconds, silentSeconds float64
 }
 
 func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
@@ -261,12 +267,16 @@ func insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []s
 		}
 		out.chunks = append(out.chunks, row)
 		out.inserted = out.inserted || fresh
+		if fresh {
+			out.seconds += row.CaptureEnd - row.CaptureStart
+		}
 		if fresh && row.State == session.Pending {
 			pending = append(pending, string(row.Key))
 			out.routes = append(out.routes, row.Route)
 		}
 		if fresh && row.State == session.Silent {
 			out.silent++
+			out.silentSeconds += row.CaptureEnd - row.CaptureStart
 		}
 	}
 	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {

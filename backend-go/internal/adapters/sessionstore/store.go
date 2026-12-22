@@ -40,6 +40,8 @@ type Store struct {
 	ObserveCompleted func(outcome string, count int)
 	observeRoute     func(session.Route, string)
 	observeHandover  func(string)
+	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
+	observeAudioEvent func(AudioEvent)
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

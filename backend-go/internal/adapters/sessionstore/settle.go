@@ -41,10 +41,12 @@ const replayReceiptSQL = `SELECT uid,chunk_key,reservation,result,speech_seconds
 func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (bool, error) {
 	var changed bool
 	var actual session.Route
+	var audio settledAudio
+	var result session.Result
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var uid, token string
 		var key session.IdempotencyKey
-		var result session.Result
+		result = session.Result{}
 		err := tx.QueryRow(ctx, replayReceiptSQL, route).
 			Scan(&uid, &key, &token, &result.Payload, &result.SpeechSeconds, &result.Paid)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -54,7 +56,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			return err
 		}
 		var handles []string
-		changed, err = settle(ctx, tx, uid, key, token, result, &handles, &actual)
+		changed, err = settle(ctx, tx, uid, key, token, result, &handles, &actual, &audio)
 		if err != nil || !changed {
 			return err
 		}
@@ -70,6 +72,9 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 	if changed && err == nil && s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
 	}
+	if changed && err == nil {
+		s.observeSettled(audio, result)
+	}
 	return changed && err == nil, err
 }
 
@@ -84,10 +89,11 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 	}
 	var changed bool
 	var route session.Route
+	var audio settledAudio
 	uid := a.Tenant()
 	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		updated, err := settle(ctx, tx, uid, key, token, result, &handles, &route)
+		updated, err := settle(ctx, tx, uid, key, token, result, &handles, &route, &audio)
 		changed = updated
 		return err
 	})
@@ -105,6 +111,9 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 	if changed && err == nil && !result.Failed && s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
 	}
+	if changed && err == nil {
+		s.observeSettled(audio, result)
+	}
 	return changed && err == nil, err
 }
 
@@ -113,16 +122,17 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
         lease_until=NULL,settled_at=clock_timestamp()
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
-		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk
+		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
+		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s`
 
-func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route) (bool, error) {
+func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, audio *settledAudio) (bool, error) {
 	state := session.Complete
 	if result.Failed {
 		state = session.Failed
 	}
 	var sid string
 	var byok bool
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(route, &sid, handles, &byok)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(route, &sid, handles, &byok, &audio.route, &audio.seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks
