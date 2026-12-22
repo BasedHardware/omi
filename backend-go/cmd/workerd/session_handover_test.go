@@ -303,6 +303,46 @@ func TestHandoverEmptyRepliesGetOneSonioxThenComplete(t *testing.T) {
 	}
 }
 
+// A free Modulate refusal goes on to Soniox; one that may have been billed never does.
+func TestHandoverModulateRefusal(t *testing.T) {
+	for name, paid := range map[string]bool{"unbilled": false, "maybe billed": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newHandoverFixture(t)
+			f.admit()
+			f.failGPU(new(6.0))
+			leases, err := f.gpu.claimVendor(t.Context(), session.Modulate)
+			if err != nil || len(leases) != 1 {
+				t.Fatalf("claim: %v %v", leases, err)
+			}
+			var refusal sessionVendor = refusingVendor{}
+			if !paid {
+				// A real client with an unusable input refuses before any send.
+				refusal = &speech.Modulate{}
+			}
+			if err := f.gpu.executeVendor(t.Context(), t.Context(), leases[0], refusal); err == nil {
+				t.Fatal("refusal hidden")
+			}
+			if paid {
+				f.want(session.Failed, session.Modulate)
+				return
+			}
+			f.want(session.Pending, session.Soniox)
+			f.vendor(session.Soniox, &countingVendor{words: heardWords()})
+			f.want(session.Complete, session.Soniox)
+			var calls int
+			if err := f.pool.QueryRow(t.Context(), "SELECT paid_calls FROM owner_usage").Scan(&calls); err != nil || calls != 1 {
+				t.Fatalf("paid calls = %d, %v", calls, err)
+			}
+		})
+	}
+}
+
+type refusingVendor struct{}
+
+func (refusingVendor) SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error) {
+	return speech.Transcript{}, errors.New("lost reply")
+}
+
 func TestHandoverSendsOncePerVendorAcrossRestartsAndExpiry(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.admit()

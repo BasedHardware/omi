@@ -131,6 +131,12 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		}
 		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint})
 		if err != nil {
+			if m.GPUHandover && c.Route == session.Modulate && s.store.SecondTranscriber && !speech.ReservedSendMayBePaid(err) {
+				// Modulate did no work, so the chunk still gets its Soniox send.
+				if moved, moveErr := s.store.HandoverSoniox(ctx, a, c.Key, token, false); moved || moveErr != nil {
+					return errors.Join(err, moveErr)
+				}
+			}
 			// A lost vendor response offers no evidence that another call is
 			// safe. Record the attempt and never send this chunk again.
 			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: speech.ReservedSendMayBePaid(err), Failed: true})
@@ -193,7 +199,7 @@ func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held s
 		defer transcript.Release()
 	}
 	if c.Route == session.Modulate {
-		moved, err := s.store.HandoverEmpty(ctx, a, c.Key, token)
+		moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token, true)
 		if err == nil && !moved {
 			err = session.ErrLease
 		}

@@ -71,9 +71,9 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	return true, nil
 }
 
-// HandoverEmpty gives a handed-over chunk that Modulate answered with no words
-// its one Soniox send. The empty Modulate call is still a paid call.
-func (s *Store) HandoverEmpty(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
+// HandoverSoniox gives a handed-over chunk its one Soniox send after Modulate
+// answered with no words, which is a paid call, or refused it without charge.
+func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, paid bool) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
@@ -85,9 +85,9 @@ func (s *Store) HandoverEmpty(ctx context.Context, a queue.Admitting, key sessio
 		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+handedOver+` AND `+liveComputeReservation+`
 		RETURNING c.uid,`+byokChunk+` AS byok
 	), metered AS (
-		INSERT INTO owner_usage(uid,paid_calls) SELECT uid,1 FROM moved WHERE NOT byok
+		INSERT INTO owner_usage(uid,paid_calls) SELECT uid,1 FROM moved WHERE $4 AND NOT byok
 		ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls
-	) SELECT count(*) FROM moved`, a.Tenant(), key, token).Scan(&moved)
+	) SELECT count(*) FROM moved`, a.Tenant(), key, token, paid).Scan(&moved)
 	if moved == 1 {
 		s.observeHandoverTo("soniox")
 	}
