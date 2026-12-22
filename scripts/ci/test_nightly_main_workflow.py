@@ -147,6 +147,11 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
     ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
     ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
+    # SCA-10317 (FC-checkout-retry-window-shorter-than-outage): the OpenAPI
+    # Contract full-history checkout now carries a 10-minute ceiling and a
+    # 10-minute recovery step, so the job ceiling must admit both plus the
+    # contract checks instead of cancelling a recovering job at 15 minutes.
+    ("openapi-contract.yml", "openapi-contract", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
     # SCA-9085 (FC-blobless-checkout-truncated-hydration): each detect/scope job
     # now carries a 10-minute checkout ceiling and a 10-minute hydration
