@@ -342,6 +342,20 @@ func TestHandoverEmptyRepliesGetOneSonioxThenComplete(t *testing.T) {
 	}
 }
 
+// Only two empty replies prove there are no words. If one vendor failed, the
+// other's empty reply fails the chunk and keeps its audio.
+func TestHandoverFailureThenEmptyReplyKeepsTheAudio(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admit()
+	f.failGPU(new(6.0))
+	f.fail(session.Modulate, refusingVendor{})
+	f.fail(session.Soniox, &countingVendor{})
+	f.wantExhausted(session.Soniox, "no_words")
+	if row := f.want(session.Failed, session.Soniox); row.Object.URI == "" || f.deletes.Load() != 0 {
+		t.Fatalf("audio not kept: %+v, %d deletes", row.Object, f.deletes.Load())
+	}
+}
+
 // A failed Modulate send goes on to Soniox once. The owner is metered once, for the completed chunk.
 func TestHandoverModulateRefusal(t *testing.T) {
 	for name, paid := range map[string]bool{"unbilled": false, "maybe billed": true} {
