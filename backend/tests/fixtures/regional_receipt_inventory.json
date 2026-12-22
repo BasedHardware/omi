@@ -1,0 +1,4 @@
+[
+  {"name": "complete", "published_receipts": 3, "refuse_after": 0, "media_objects": 3},
+  {"name": "incomplete", "published_receipts": 3, "refuse_after": 1, "media_objects": 0}
+]
