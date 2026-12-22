@@ -374,3 +374,21 @@ func TestConcurrentAdmissionAndProcessNeverPassTheSignedDecision(t *testing.T) {
 		t.Fatalf("reserved %v against a signed 600", used)
 	}
 }
+
+// The release when an owner becomes paid carries no decision and must work as it
+// did before: every held chunk is released, never "waiting_choice".
+func TestAPaidReleaseWithNoDecisionStillReleasesEverything(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"becameplus": plusPlan})
+	admitClaimed(t, s, "becameplus", 1000, 600, nil) // held, and no decision was ever recorded
+	var state string
+	var seconds float64
+	err := s.queue.Tenant(t.Context(), "becameplus", func(sc *queue.Scope) error {
+		plan := AudioPlan{Plan: "plus", PaidUntil: claimNow.Add(30 * 24 * time.Hour).Unix(), Now: claimNow}
+		out, done, err := s.processHeld(t.Context(), sc.Admitting(), "paid-release", plan, releaseMode{Rate: PaidReleaseRate})
+		state, seconds = out.State, done.Seconds
+		return err
+	})
+	if err != nil || state != "processing" || seconds != 600 {
+		t.Fatalf("paid release = %q %v %v", state, seconds, err)
+	}
+}
