@@ -574,6 +574,7 @@
       ],
       "guards": [
         {"method": "GET", "pattern": "/v1/conversations/{conversation_id}", "headerMatches": [{"headerName": "X-Omi-Recording-Detail", "exactMatch": "1"}]},
+        {"method": "GET", "pattern": "/v1/conversations/{conversation_id}", "headerMatches": [{"headerName": "X-Omi-Apid-Fallback", "exactMatch": "1"}]},
         {"method": "GET", "pattern": "/v1/conversations/{conversation_id}", "queryParameterMatches": [{"name": "status_poll", "presentMatch": true}]}
       ]
     },

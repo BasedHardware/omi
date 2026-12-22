@@ -134,7 +134,7 @@ func assertMCPMetrics(t *testing.T, metrics *prometheus.Registry) {
 func TestMCPPostPinnedOrigin(t *testing.T) {
 	var cfg apix.Config
 	opts := options{mode: ModeRoutes, names: []string{"mcp-hosted"}}
-	tr := mcpTransport()
+	tr := singleUseTransport()
 	if !tr.DisableKeepAlives || !tr.DisableCompression || tr.Protocols.HTTP2() || !tr.Protocols.HTTP1() || tr.Proxy != nil {
 		t.Fatal("transport can reuse connections, negotiate HTTP/2, or use a proxy")
 	}

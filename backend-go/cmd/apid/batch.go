@@ -175,7 +175,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
 	// crypto/rand.Read always fills its buffer or terminates the process.
 	_, _ = rand.Read(cfg.LogSalt)
-	if err = configureMCPProxy(&cfg, opt, b.metrics, mcpTransport()); err != nil {
+	if err = b.configureProxies(&cfg, opt); err != nil {
 		return nil, err
 	}
 	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
@@ -194,6 +194,14 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		}
 	}
 	return server, nil
+}
+
+func (b *batch) configureProxies(cfg *apix.Config, opt options) error {
+	transport := singleUseTransport()
+	if err := configureMCPProxy(cfg, opt, b.metrics, transport); err != nil {
+		return err
+	}
+	return configureDetailProxy(cfg, opt, b.primary, b.metrics, transport)
 }
 
 // quietSuccess drops successful request lines (SCA-3664). Counts and latency
