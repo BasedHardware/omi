@@ -97,7 +97,6 @@ def rpcs(monkeypatch):
     client._firestore_api_internal = api
     monkeypatch.setattr(rpc_deadline, 'now', lambda: api.now)
     monkeypatch.setattr(mcp_auth_read, 'time', Mock(monotonic=lambda: api.now))
-    monkeypatch.setattr(mcp_auth_read, 'MCP_AUTH_DB_TIMEOUT_SECONDS', 5)
     monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: client)
     monkeypatch.setattr(mcp_api_key, '_db', lambda: client)
     # Use the real cache clients and signing code against an empty Redis store.
