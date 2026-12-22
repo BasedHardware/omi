@@ -22,6 +22,7 @@ from tests.support.dream_firestore import DreamFirestore
 from utils import dream_review_policy, entity_pages, review
 from utils.agent_capabilities import reads, staging, tools
 from utils.task_intelligence import chat_first_eligibility
+from utils.other.account_gate_app import register_account_gate_handlers
 
 UID = 'synthetic-stale-owner'
 NOW = datetime.now(timezone.utc)
@@ -86,6 +87,7 @@ def harness(monkeypatch):
             {'id': 'person:' + key, 'label': key, 'node_type': 'person', 'aliases': []}
         )
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(router.router)
     app.dependency_overrides[router.auth.get_current_user_uid] = lambda: UID
     with TestClient(app) as client:
