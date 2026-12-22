@@ -2069,6 +2069,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'makePrivate',
     'makePublic',
     'manageApp',
+    'manageCancelPlan',
     'managePaymentMethod',
     'managePeople',
     'managePlan',
@@ -13742,6 +13743,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get manageApp => RemoteCopy.active?.text('manageApp', localeName) ?? super.manageApp;
+
+  @override
+  String get manageCancelPlan => RemoteCopy.active?.text('manageCancelPlan', localeName) ?? super.manageCancelPlan;
 
   @override
   String get managePaymentMethod =>

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-plan-active.png",
+      "platform": "mobile-ios",
+      "description": "Active Stripe plan",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-plan-trialing.png",
+      "platform": "mobile-ios",
+      "description": "Stripe trial without paid access",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-plan-past-due.png",
+      "platform": "mobile-ios",
+      "description": "Overdue Stripe plan without paid access",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-plan-retry.png",
+      "platform": "mobile-ios",
+      "description": "Failed portal session with retry",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

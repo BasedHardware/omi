@@ -756,6 +756,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Διαχείριση / ακύρωση πλάνου';
+
+  @override
   String get managePlan => 'Διαχείριση Προγράμματος';
 
   @override

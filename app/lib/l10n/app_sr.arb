@@ -920,6 +920,7 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
+    "manageCancelPlan": "Управљај планом / откажи план",
     "managePlan": "Управљај планом",
     "@managePlan": {
         "description": "Manage plan button"

@@ -740,6 +740,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => '管理 / 取消套餐';
+
+  @override
   String get managePlan => '管理套餐';
 
   @override

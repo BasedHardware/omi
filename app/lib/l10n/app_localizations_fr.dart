@@ -757,6 +757,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Gérer / résilier l’abonnement';
+
+  @override
   String get managePlan => 'Gérer le forfait';
 
   @override

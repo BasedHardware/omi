@@ -751,6 +751,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Halda / tühista pakett';
+
+  @override
   String get managePlan => 'Halda plaani';
 
   @override

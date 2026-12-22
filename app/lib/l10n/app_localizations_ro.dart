@@ -755,6 +755,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Gestionează / anulează planul';
+
+  @override
   String get managePlan => 'Gestionează planul';
 
   @override

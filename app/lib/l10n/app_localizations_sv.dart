@@ -753,6 +753,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
+  String get manageCancelPlan => 'Hantera / säg upp abonnemang';
+
+  @override
   String get managePlan => 'Hantera plan';
 
   @override
