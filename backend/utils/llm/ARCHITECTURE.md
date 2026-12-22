@@ -110,7 +110,7 @@ resolves the account preference, then the conversation language, then English.
 Both one-shot and agentic notes carry the shared `NOTE_OUTPUT_LANGUAGE_RULES`,
 including legacy/shadow packets and the agent lookup-efficiency switch. Legacy
 request construction normalizes the supplied language before it reaches a model;
-packet-v2 retains its existing preference authority. `notes-agent-v10` (and its
+packet-v2 retains its existing preference authority. `notes-agent-v11` (and its
 legacy variant) refreshes the cache prefix; notes-17 preserves valid historical
 notes checkpoints while applying the combined title/language rules to new calls.
 

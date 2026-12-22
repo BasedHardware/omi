@@ -59,8 +59,8 @@ def owner_said(content):
     return {'content': content, 'capture_context': {'attribution': 'user_spoken'}}
 
 
-def seg(sid, start, end, text='words'):
-    return SimpleNamespace(id=sid, start=start, end=end, text=text)
+def seg(sid, start, end, text='words', is_user=True):
+    return SimpleNamespace(id=sid, start=start, end=end, text=text, is_user=is_user)
 
 
 # --- voice work -----------------------------------------------------------------------------------------------
