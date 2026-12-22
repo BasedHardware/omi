@@ -13,7 +13,12 @@ retries unconfirmed writes. A notice, a Firestore deletion tombstone or a
 bound document marked deleted can confirm deletion. A missing binding
 alone leaves speech and the attempt marker pending. Recovery reads again
 without creating another conversation. A migration or protection refusal
-before commit permits a fresh attempt once policy allows it.
+before commit permits a fresh attempt only after a single callback.
+
+Named initialization checks the tombstone even for a missing target.
+A device match saves its conversation ID with the binding in one owner-fenced
+transaction. A confirmed deletion purges by session ID even after the native
+purge finishes. First flush, empty discard or purge removes the lookup.
 
 After a standalone purge, exact replay checks the initiating ID and
 owner-scoped digests for subsequent chunks. New named keys remain eligible.

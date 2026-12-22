@@ -165,23 +165,30 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 // in SQL. Several journal generations can name the same recording. Retain
 // their fenced session rows until every cleanup has been acknowledged.
 func (s Store) discardProvisional(ctx context.Context, tx pgx.Tx, uid, conversation string) error {
-	rows, err := tx.Query(ctx, `SELECT session_id FROM sessions
-        WHERE uid=$1 AND target_conversation_id=$2 AND session_id<>$2
-          AND kind='external_upload' AND conversation_id IS NULL
-          AND initialize_started_at IS NOT NULL AND deleted_at IS NOT NULL
-        ORDER BY session_id`, uid, conversation)
+	// Device witnesses survive until the first acknowledged flush or an
+	// empty discard. Both the session and the live target can be purged.
+	rows, err := tx.Query(ctx, `SELECT session_id, target_conversation_id='' FROM sessions
+		WHERE `+matchesPurge+` AND kind='external_upload'
+		  AND initialize_started_at IS NOT NULL AND deleted_at IS NOT NULL
+		  AND ((target_conversation_id=$2 AND session_id<>$2 AND conversation_id IS NULL)
+		    OR (target_conversation_id='' AND flushed=0 AND (conversation_id IS NULL OR live)))
+		ORDER BY session_id`, uid, conversation)
 	if err != nil {
 		return err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	type cleanup struct {
+		ID     string
+		Device bool
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[cleanup])
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
+	for _, item := range items {
 		if s.DiscardProvisional == nil {
-			return errors.New("missing session placeholder cleanup")
+			return errors.New("missing provisional session cleanup")
 		}
-		if err := s.DiscardProvisional(ctx, uid, id); err != nil {
+		if err := s.DiscardProvisional(ctx, uid, item.ID, item.Device); err != nil {
 			return err
 		}
 	}

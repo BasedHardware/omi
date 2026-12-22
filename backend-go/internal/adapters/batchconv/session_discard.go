@@ -40,6 +40,9 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 			}
 			return session.ErrDeleted
 		}
+		if err := s.retireDeviceBinding(tx, path, row); err != nil {
+			return err
+		}
 		s.count(path, "write", 1)
 		if row.Live || (provisional && !created.Equal(updated)) || truthy(fields["has_content"]) || truthy(fields["has_transcript_corrections"]) || fields["status"] != "processing" {
 			return tx.Update(ref, map[string]any{sessionBinding: nil})
@@ -48,11 +51,16 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 	})
 }
 
-// ProvisionalCleanup retires only the generated placeholder of a fenced session.
-// Missing, deleted and detached documents need no further cleanup.
-func (s SessionWriter) ProvisionalCleanup(q *queue.Store) func(context.Context, string, string) error {
-	return func(ctx context.Context, uid, id string) error {
+// ProvisionalCleanup retires a fenced session's device witness or named
+// placeholder. Device cleanup must never touch the native conversation.
+func (s SessionWriter) ProvisionalCleanup(q *queue.Store) func(context.Context, string, string, bool) error {
+	return func(ctx context.Context, uid, id string, device bool) error {
 		return q.Tenant(ctx, uid, func(scope *queue.Scope) error {
+			if device {
+				return s.tx(ctx, scope.Admitting(), "discard_empty", func(tx *docstore.Tx) error {
+					return s.deleteDeviceBinding(tx, "discard_empty", uid, id)
+				})
+			}
 			return s.discardEmpty(ctx, scope.Admitting(), session.Session{UID: uid, ID: id, ConversationID: id}, true)
 		})
 	}

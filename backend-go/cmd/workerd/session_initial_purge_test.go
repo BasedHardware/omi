@@ -141,8 +141,8 @@ func TestNamedPurgeAfterLostInitialize(t *testing.T) {
 	}
 	discard := f.privacy.DiscardProvisional
 	lost := false
-	f.privacy.DiscardProvisional = func(ctx context.Context, uid, id string) error {
-		if cleanupErr := discard(ctx, uid, id); cleanupErr != nil {
+	f.privacy.DiscardProvisional = func(ctx context.Context, uid, id string, device bool) error {
+		if cleanupErr := discard(ctx, uid, id, device); cleanupErr != nil {
 			return cleanupErr
 		}
 		if !lost && id == ids[0] {

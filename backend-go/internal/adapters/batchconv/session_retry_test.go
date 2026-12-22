@@ -77,3 +77,13 @@ func TestSessionRetryAfterLostPublicationResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestInitializeRefusalAfterTransactionRetry(t *testing.T) {
+	refused := errors.Join(ErrPrivacy, session.ErrInitializeRefused)
+	if err := initializationError(1, refused); !errors.Is(err, session.ErrInitializeRefused) || !errors.Is(err, ErrPrivacy) {
+		t.Fatalf("single precommit refusal: %v", err)
+	}
+	if err := initializationError(2, refused); !errors.Is(err, session.ErrMissingBinding) || errors.Is(err, session.ErrInitializeRefused) {
+		t.Fatalf("second callback cleared an ambiguous attempt: %v", err)
+	}
+}

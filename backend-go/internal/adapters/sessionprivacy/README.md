@@ -22,6 +22,16 @@
 | An ambiguous request with no binding keeps its speech and attempt marker. Only a proven pre-commit refusal allows initialization to start over. | `TestExternalInitializeUnavailable` and `TestExternalInitializePolicyRefusal` in workerd |
 | A standalone purge blocks replay of every admitted chunk before, during and after removal. The existing time window applies to targetless captures. | `TestNamedStandaloneReplayAfterLostReply` in workerd |
 
+A device match commits only the native conversation ID under
+`users/{uid}/sync_device_bindings/{session_id}` alongside its live binding.
+Recovery checks that ID for a tombstone, explicit notice or soft deletion.
+A missing conversation alone leaves the session pending. A confirmed
+deletion queues the session ID even if the native purge already finished.
+First flush, empty discard and conversation purge retire the lookup. Account
+erasure covers it in the user subtree. See `TestDeviceDeletionAfterLostInitialize`,
+`TestRecoveredDeviceBindingRetiredOnFlush` and `TestDevicePurgeBeforeFirstFlushRetriesCleanup`.
+`TestNamedDeletionBeforeFirstInitialize` covers a named tombstone before binding.
+
 For named external uploads, the generated conversation ID identifies the
 initiating chunk. During a purge the chunk table identifies later members.
 When each additional member is removed, the same transaction saves a

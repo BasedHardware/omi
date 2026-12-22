@@ -35,8 +35,8 @@ var publicationParkedSchema string
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct {
 	pool *pgxpool.Pool
-	// DiscardProvisional retires a placeholder after its named target was purged.
-	DiscardProvisional func(ctx context.Context, uid, id string) error
+	// DiscardProvisional retires a device witness or an unacknowledged named placeholder.
+	DiscardProvisional func(ctx context.Context, uid, id string, device bool) error
 }
 
 // New constructs a privacy store using the supplied pool.
