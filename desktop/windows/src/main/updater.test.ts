@@ -147,6 +147,23 @@ describe('updater feed and beta channel wiring', () => {
     })
   })
 
+  it.each(['0.9.9', '2.0.0'])(
+    'ignores ineligible feed version %s in a manual check',
+    async (version) => {
+      autoUpdater.checkForUpdates.mockResolvedValueOnce({
+        isUpdateAvailable: false,
+        updateInfo: { version }
+      })
+      autoUpdater.downloadUpdate.mockClear()
+      await expect(checkForUpdatesNow()).resolves.toEqual({
+        status: 'up-to-date',
+        version: '1.0.0'
+      })
+      expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled()
+      expect(getPendingUpdate()).toBeNull()
+    }
+  )
+
   it('fails a manual check closed when feed resolution is unavailable', async () => {
     autoUpdater.checkForUpdates.mockClear()
     feedFetch.mockRejectedValueOnce(new Error('resolver unavailable'))
@@ -233,12 +250,10 @@ describe('installUpdateNow', () => {
     expect(downloaded).toBeTypeOf('function')
     downloaded({ version: '2.0.0' })
     stableDownload.resolve([])
-    await checking
+    await expect(checking).resolves.toEqual({ status: 'update-available', version: '2.0.0' })
 
     expect(getPendingUpdate()).toEqual({ version: '2.0.0' })
     expect(installUpdateNow()).toBe(true)
-    await vi.waitFor(() =>
-      expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(true, true)
-    )
+    await vi.waitFor(() => expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(true, true))
   })
 })
