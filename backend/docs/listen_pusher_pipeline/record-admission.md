@@ -807,10 +807,21 @@ proof aliases the existing upload-content ledger to that public job, so retries
 survive artifact expiry and producer rollback. Upload 503s carry `Retry-After`.
 A record wait uses an HTTP-date plus per-recording `retry_after_seconds` so
 integer-only clients avoid an account-wide pause. One hour after capture end,
-existing authorized coverage and receipt paths still run. Unproven coverage,
-unresolved ownership and missing prior receipts return 409 `record_capture_conflict`
-with local retention. Age cannot authorize new custody or override rollout pins.
+existing authorized coverage and receipt paths still run. Unresolved ownership,
+missing prior receipts and unproven coverage return 409 `record_capture_conflict`
+with local retention. A [bounded exception](changes/2026-12-21-coverage-recovery-deadline.md)
+keeps a verified Python coverage miss retryable for recovery-capable uploads in
+a default-empty subset of the recovery cohort for up to three daily attempts.
+New canary custody stops before the oldest WAL or committed unit reaches 29 days.
+Age cannot authorize new custody or override rollout pins.
 Privacy refusals stay closed. Storage failures remain paced.
+A matching mobile session on the Python path can still have an open
+server-batch recording with no jobs. From the one-hour deadline until 29
+days after server creation, a private-sync recording in this state returns
+503 `record_capture_pending` with `X-Omi-Record-Retry: missing-jobs-v1`
+and a one-hour retry hint. The current session, device and source must
+match. A retry rechecks custody. The hint is never a receipt or permission
+to start another pipeline. Released clients can ignore the header.
 No path creates a legacy twin. Desktop uploads targeting an existing
 from-segments row use the same projection contract and atomically reserve
 `batch_sync_v1`; sync upload metering remains on the existing sync path. Native

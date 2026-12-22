@@ -105,10 +105,14 @@ func Typed[Req, Resp any](
 
 // Input is the read-only view of a request. It carries no net/http type.
 type Input struct {
+	// CanForwardDetail is set only on a gated, effect-free, bare detail GET.
+	CanForwardDetail bool
 	// Path returns a path value by its name in the pattern.
 	Path func(name string) string
 	// Query returns every value of a query parameter.
 	Query func(name string) []string
+	// QueryNames enumerates decoded parameter names, including empty values.
+	QueryNames func() ([]string, error)
 	// Header returns a request header. A handler sees only the headers its Policy.Headers
 	// lists. Authenticators and fences see all of them.
 	Header func(name string) string

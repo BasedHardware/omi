@@ -46,6 +46,7 @@ func newRPC(t *testing.T) *rpcFixture {
 	t.Setenv("OMI_ENV_STAGE", "local")
 	t.Setenv("MCP_RESOURCE_URL", "https://api.omi.me/v1/mcp")
 	t.Setenv("ENCRYPTION_SECRET", strings.Repeat("z", 32))
+	t.Setenv("MEMORY_V3_CURSOR_SECRET", strings.Repeat("u", 32))
 	t.Setenv("TYPESENSE_HOST", "search.invalid")
 	t.Setenv("TYPESENSE_API_KEY", "test-index")
 	f := &rpcFixture{t: t, uid: redistest.Unique(t, "rpc-")}
@@ -92,7 +93,7 @@ func newRPC(t *testing.T) *rpcFixture {
 	f.h = server.Handler()
 	secret := fmt.Sprintf("%x", sha256.Sum256([]byte(f.uid)))[:32]
 	f.key = "omi_mcp_" + secret
-	scopes := []string{"conversations.read", "memories.read", "chat.read", "action_items.read"}
+	scopes := []string{"conversations.read", "memories.read", "chat.read", "action_items.read", "screen_activity.read", "goals.read", "people.read"}
 	f.write("mcp_api_keys/key", rpcDoc{"user_id": f.uid, "app_id": "app", "hashed_key": fmt.Sprintf("%x", sha256.Sum256([]byte(secret))), "explicit_scopes": true, "scopes": scopes})
 	f.oauth = "omi_oat_" + f.uid
 	grant := rpcDoc{"uid": f.uid, "client_id": "client", "id": f.uid, "resource": "https://api.omi.me/v1/mcp", "scopes": scopes, "status": "active", "revoked_at": nil}
@@ -134,7 +135,7 @@ func TestMCPRPCTransport(t *testing.T) {
 			Tools []json.RawMessage `json:"tools"`
 		} `json:"result"`
 	}
-	if json.Unmarshal([]byte(out), &tools) != nil || len(tools.Result.Tools) != 9 {
+	if json.Unmarshal([]byte(out), &tools) != nil || len(tools.Result.Tools) != 18 {
 		t.Fatalf("registry: %s", out)
 	}
 	out = f.post(f.oauth, "/v1/mcp/sse", `{"jsonrpc":"2.0","id":"x","method":"initialize","params":{"protocolVersion":"2025-06-18"}}`, "text/event-stream", 200)

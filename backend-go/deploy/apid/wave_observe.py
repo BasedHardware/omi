@@ -344,6 +344,8 @@ def drift_entries(revision: dict, names: list[str], secret_names: tuple = ()) ->
 
 
 def backend_service(w: dict) -> str:
+    if w.get('incumbentBackendService') == 'prod-omi-backend-integration':
+        return 'backend-integration'
     return 'backend-sync' if w.get('incumbentBackendService') == 'custom-domains-api-omi-me-backend-sync-49a4-be' else BACKEND_SERVICE
 
 

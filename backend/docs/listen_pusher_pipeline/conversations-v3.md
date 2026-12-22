@@ -10,11 +10,13 @@ With `conversation_reconcile_snapshot_reuse` enabled, the first live reconcile l
 
 ## Correcting an early title from the first notes
 
-`CONVERSATIONS_V3_NOTES_RETITLE` (default on): the first notes pass on a derived, title-locked card with 150+ words, no late rewrite and no user curation takes the notes model's proposed title when the overview supports it and shares no topic word with the old one. The transaction rechecks the stored row (a manual edit wins) and records `first_notes_correction`. No extra model call. [Note](changes/2026-12-15-v3-first-notes-title.md).
+[`CONVERSATIONS_V3_NOTES_RETITLE`](changes/2026-12-15-v3-first-notes-title.md) defaults on. First notes can correct a locked title when the overview supports the new title. Manual edits win. [Wrong-language and repeated titles, unowned junk](changes/2026-12-21-v3-unowned-junk-and-titles.md).
 
 ## Daily synthesis coverage
 
 `CONVERSATIONS_V3_DAILY_RECALL` (default on): omitted runs of 3+ episodes, episodes of 30+ minutes and money episodes get a free highlight or an overview mention; extra threads fold into the last of ten highlights. `off` restores the old guard and cutoff. [Note](changes/2026-12-15-v3-daily-recall.md).
+
+`CONVERSATIONS_V3_DAILY_OWNER_SHARE` (default on): an episode with recognised owner speech carries the owner's share of its words, and a share below 0.30 is attributed neutrally. `off` restores the previous prompt. [Note](changes/2026-12-21-owner-attribution-quality.md).
 
 ## Manual End and builder lock contention
 

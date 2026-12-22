@@ -14,7 +14,11 @@ from utils.conversations import admission, followups_section, quality_text
 from utils.conversations.v3 import retitle
 from utils.conversations.v3.policy import field, flag
 from utils.summary_quality import valid_title
-from config.memory_l1_admission import memory_claim_dedupe_enabled, memory_source_guard_enabled
+from config.memory_l1_admission import (
+    memory_biography_guard_enabled,
+    memory_claim_dedupe_enabled,
+    memory_source_guard_enabled,
+)
 from utils.observability.reasons import MemoryGateReason, ReasonFamily, reason_label
 
 RECENT_MEMORY_LIMIT = 200
@@ -130,6 +134,28 @@ _IDENTITY = re.compile(
     r"married|divorced|engaged)\b",
     re.IGNORECASE,
 )
+# More biography: education, vehicle or property, company and personal insurance. "Attended" needs a school or a
+# proper name after it, and "owns" an article, so meetings and work ownership are not biography.
+_SCHOOL = r"(?:college|university|school|institute|academy)"
+_BELONGING = (
+    r"(?:car|truck|vehicle|house|home|apartment|condo|company|startup|employer|alma mater|hometown|"
+    r"(?:(?:personal|auto|car|health|home) )?insurance)"
+)
+_BIOGRAPHY = re.compile(
+    rf"\battend(?:s|ed)\s+(?:(?-i:[A-Z])|[^.;,]*\b{_SCHOOL}\b)|\bwent to [^.;,]*\b{_SCHOOL}\b|"
+    r"\b(?:graduated|studied at|majored in|alma mater|alum(?:nus|na|ni)?)\b|"
+    r"\b(?:owns?|drives?) (?:an?|his|her|their|two|three|property)\b|"
+    r"\b(?:his|her|their|['’]s) (?:car|truck|vehicle|house|apartment|condo)\b|"
+    r"\blegal name\b|\bcompany is\b|\b(?:co-?)?founded\b|\b(?:personal|auto|car) insurance\b",
+    re.IGNORECASE,
+)
+# Joining a meeting is not joining an employer.
+_JOINED_EVENT = re.compile(
+    r"\bjoined (?:(?:the|a|an|his|her|their|our|this|that|today['’]s) )?(?:[\w-]+ )?"
+    r"(?:standup|stand-up|call|meeting|sync|chat|session|conversation|discussion|huddle|zoom)\b",
+    re.IGNORECASE,
+)
+_UNNAMED_COMPANY = re.compile(r"\blegal name of (?:the|our|my|his|her|their) company\b", re.IGNORECASE)
 # One segment this long states the fact on its own; a 2-second fragment does not.
 IDENTITY_MIN_SECONDS = 3.0
 
@@ -185,6 +211,45 @@ def _uncorroborated_identity(
     return about_owner and seconds is not None and seconds < IDENTITY_MIN_SECONDS
 
 
+def _states_owner_biography(content: str, persisted_subject: Any, user_name: Any) -> bool:
+    """A biographical claim whose subject is the owner, not somebody else's claim that mentions them.
+
+    "Jan joined David's company" is about Jan; "David's company is Acme" is about David.
+    """
+    content = _JOINED_EVENT.sub(' ', content)
+    matches = [m for pattern in (_IDENTITY, _BIOGRAPHY) for m in pattern.finditer(content)]
+    if not matches:
+        return False
+    if persisted_subject == 'user' or _UNNAMED_COMPANY.search(content):
+        return True
+    names = '|'.join(['the user', *(re.escape(word) for word in sorted(_owner_words(user_name)))])
+    if re.search(rf"\b(?:{names})['’]s (?:\w+ )?{_BELONGING}\b", content, re.IGNORECASE):
+        # "Jan joined David's company" still opens with another subject.
+        opening = re.match(rf"\s*(?:{names})\b", content, re.IGNORECASE)
+        if opening or re.search(r"\blegal name\b", content, re.IGNORECASE):
+            return True
+    before = content[: max(m.start() for m in matches)]
+    # Neither "David's friend Sam" nor "David Zhang's friend Sam" makes Sam's fact the owner's.
+    return bool(re.search(rf"\b(?:{names})\b(?!(?: (?:{names}))?['’]s)", before, re.IGNORECASE))
+
+
+def _owner_segment(segment: Any) -> bool:
+    return field(segment, 'is_user') is True or field(segment, 'speaker_identity_status') == 'user'
+
+
+def _non_owner_biography(
+    memory: Any, persisted_subject: Any, user_name: Any, evidence_segments: list[Any] | None
+) -> bool:
+    """An owner biographical claim whose only evidence is one segment not recognised as the owner's voice.
+
+    Only this claim is dropped, never the card or its other memories: the owner's voice is often unlabelled (K-063).
+    Imported text has no segments, and a claim heard in two or more segments counts as corroborated.
+    """
+    if not evidence_segments or len(evidence_segments) != 1 or _owner_segment(evidence_segments[0]):
+        return False
+    return _states_owner_biography(str(field(memory, 'content') or ''), persisted_subject, user_name)
+
+
 def claim(content: Any) -> tuple[frozenset[str], tuple[str, ...], bool] | None:
     """(content words, numbers, negated) of the first clause, or None when too short to compare."""
     text = re.sub(r"n['’]t\b", ' not', _CLAUSE.split(str(content or ''), maxsplit=1)[0], flags=re.IGNORECASE)
@@ -210,6 +275,36 @@ def claim_match(new: Any, old: Any) -> str | None:
     return 'claim_conflict' if new[1] and old[1] and new[1] != old[1] else 'claim_duplicate'
 
 
+# "Has not skied for about ten years" and "his last skiing was more than ten years ago" are one claim.
+_COUNT = rf"(?P<count>\d+|{'|'.join(sorted(_NUMBER_WORDS))})"
+_SPAN = rf"{_COUNT}\s+(?P<unit>year|month|week|winter|summer|season)s?\b"
+_ABOUT = r"(?:about|around|roughly|approximately|nearly|almost|over|under|more|less|than|at|least|just|the|last|past)"
+_ELAPSED = (
+    re.compile(rf"\bnot\s+(?P<verb>[a-z]+)\b(?P<rest>[^.;,]*?)\b(?:for|in)\s+(?:{_ABOUT}\s+){{0,3}}{_SPAN}"),
+    re.compile(rf"\blast\s+(?!time\b)(?P<verb>[a-z]+)\b(?P<rest>[^.;,]*?)\b{_SPAN}\s+ago\b"),
+    re.compile(rf"\blast time\s+(?:he|she|they|\w+)\s+(?P<verb>[a-z]+)\b(?P<rest>[^.;,]*?)\b{_SPAN}\s+ago\b"),
+)
+_ELAPSED_FILLER = _CLAIM_STOPWORDS | {'more', 'less', 'than', 'least', 'ago', 'time'}
+
+
+def elapsed_claim(content: Any) -> tuple[str, frozenset[str], str, str] | None:
+    """(activity, its other words, count, unit) of a "last did X N years ago" claim, or None."""
+    text = re.sub(r"n['’]t\b", ' not', str(content or '').casefold())
+    for pattern in _ELAPSED:
+        if match := pattern.search(text):
+            rest = frozenset(
+                w for w in quality_text.tokens(match['rest']) if w not in _ELAPSED_FILLER and not w.endswith('ly')
+            )
+            return re.sub(r'(?:ing|ed|s)$', '', match['verb']), rest, match['count'], match['unit']
+    return None
+
+
+def elapsed_match(new: Any, old: Any) -> str | None:
+    if new is None or old is None or new[:2] != old[:2]:
+        return None
+    return 'claim_duplicate' if new[2:] == old[2:] else 'claim_conflict'
+
+
 class MemoryGate:
     """Drop memory candidates that are not durable facts about a person, or that the owner already has.
 
@@ -231,9 +326,17 @@ class MemoryGate:
         self.enabled = memory_hygiene_enabled()
         self.source_guard = memory_source_guard_enabled()
         self.claim_dedupe = memory_claim_dedupe_enabled()
+        self.biography_guard = memory_biography_guard_enabled()
         self.text_pool: set[tuple[str, str]] | None = None
         self.structured_pool: set[tuple[str, str, str]] | None = None
         self.claim_pool: list[tuple[str, tuple[frozenset[str], tuple[str, ...], bool]]] = []
+        self.elapsed_pool: list[tuple[str, tuple[str, frozenset[str], str, str]]] = []
+
+    def _index_claims(self, content: Any, subject: str) -> None:
+        if (parsed := claim(content)) is not None:
+            self.claim_pool.append((subject, parsed))
+        if self.biography_guard and (elapsed := elapsed_claim(content)) is not None:
+            self.elapsed_pool.append((subject, elapsed))
 
     def _index_pool_item(self, item: Any) -> None:
         assert self.text_pool is not None and self.structured_pool is not None
@@ -241,8 +344,8 @@ class MemoryGate:
         if skey is not None:
             self.structured_pool.add(skey)
             return
-        if self.claim_dedupe and (parsed := claim(field(item, 'content'))) is not None:
-            self.claim_pool.append((_subject_id(item), parsed))
+        if self.claim_dedupe:
+            self._index_claims(field(item, 'content'), _subject_id(item))
         other = quality_text.normalized_text(field(item, 'content'))
         if len(other.split()) >= quality_text.MEMORY_MIN_TOKENS:
             self.text_pool.add((_subject_id(item), other))
@@ -308,16 +411,23 @@ class MemoryGate:
                 return 'spec'
             if _uncorroborated_identity(memory, persisted_subject, user_name, evidence_segments):
                 return 'uncorroborated_identity'
+        if self.biography_guard and _non_owner_biography(memory, persisted_subject, user_name, evidence_segments):
+            return 'non_owner_biography'
         if self.enabled and (reason := self._hygiene_reason(memory, persisted_subject, subject_entity_id)):
             return reason
         # A structured memory is compared by its value only: a changed argument is never a duplicate.
         if not self._claim_eligible(memory, subject_entity_id):
             return None
+        subject = _subject_id(memory, subject_entity_id)
         if (parsed := claim(content)) is not None:
             self._load_pool()
-            subject = _subject_id(memory, subject_entity_id)
             for existing_subject, existing in self.claim_pool:
                 if existing_subject == subject and (reason := claim_match(parsed, existing)):
+                    return reason
+        if self.biography_guard and (elapsed := elapsed_claim(content)) is not None:
+            self._load_pool()
+            for existing_subject, existing_elapsed in self.elapsed_pool:
+                if existing_subject == subject and (reason := elapsed_match(elapsed, existing_elapsed)):
                     return reason
         return None
 
@@ -346,8 +456,8 @@ class MemoryGate:
                 norm = quality_text.normalized_text(field(memory, 'content'))
                 if len(norm.split()) >= quality_text.MEMORY_MIN_TOKENS:
                     self.text_pool.add((_subject_id(memory, subject_entity_id), norm))
-        if self._claim_eligible(memory, subject_entity_id) and (parsed := claim(field(memory, 'content'))):
-            self.claim_pool.append((_subject_id(memory, subject_entity_id), parsed))
+        if self._claim_eligible(memory, subject_entity_id):
+            self._index_claims(field(memory, 'content'), _subject_id(memory, subject_entity_id))
         return False
 
     def _claim_eligible(self, memory: Any, subject_entity_id: Any) -> bool:

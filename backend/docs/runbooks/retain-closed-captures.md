@@ -15,7 +15,8 @@ finish clocks remain separate (SCA-9678, SCA-6701).
    repair runners. Verify actual 100% serving revisions and worker image digests,
    drain older consumers, use the same reviewed source for manual repair.
    Verify a fresh gauge timestamp and run readback before any writes.
-3. Dry-run with a new private checkpoint. Compare eligible to the readback
+3. Establish the [Python dispatch drain](#python-dispatch-drain) below.
+   Dry-run with a new private checkpoint. Compare eligible to the readback
    residual. Reconcile any drift with Pipeline including preexisting markers,
    unexpected post-cutoff markers, pending work, reader errors or changing
    traffic. Stop before apply on any discrepancy. Do not target a fixed quota.
@@ -30,6 +31,37 @@ finish clocks remain separate (SCA-9678, SCA-6701).
    post-cutoff marker. Near-zero closed over two hours supports the migration.
    All remaining overdue rows still count toward the parent target. Only then
    may Pipeline consider SCA-9808 separately.
+
+## Python dispatch drain
+
+**Stop before writes unless Release can maintain exclusion for the entire
+operation.** A marker update conflicts with a transactional conversation
+read. It cannot recall an issued GPU grant, a cached dispatch receipt or
+a provider request. The workerd fence below covers a separate authority.
+
+1. Obtain batch-custody approval for the reviewed commit. Release must show
+   that the serving revisions or image digests include both sets of guards
+   on backend, backend-sync, backend-sync-backfill, backend-integration,
+   backend-listen, pusher, record-seal-worker and batch-pipeline-worker.
+   Include scheduled seal repair, sweepers, manual redrives and every queue
+   destination. Verify 100% traffic and no old pods, tasks or running jobs
+   using older code. Resolve any other deployment gap with Release.
+2. Pause new processing for the candidate set, including admission,
+   promotion, seal repair, GPU pulls, provider and recovery dispatch,
+   projection, summaries and cleanup. If isolation is unavailable, require
+   a coordinated pause of those consumers or keep writes off. Preserve
+   upload custody and durable queues. Turning off the token lease flag
+   alone leaves promotion active.
+3. Drain all in-flight work. Reconcile the exact candidates against original
+   and recovery jobs, partial children, outstanding leases and grants,
+   provider intents, retry queues, results and follow-ups. Require zero
+   unresolved matches. Stop on any ambiguous vendor outcome, active work,
+   unavailable evidence or count drift. A waiting-count sample cannot
+   establish exclusion. Never delete a job or audio to clear this gate.
+4. Maintain the pause through apply and readback, including each restart
+   and any authorized rollback. Recheck exclusion and serving before
+   resuming a writer. Resume guarded consumers only after reconciliation.
+   Never roll back a guard while any marker remains. Keep SCA-9808 off.
 
 ## Required writer coordination
 

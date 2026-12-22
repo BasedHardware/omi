@@ -23,7 +23,12 @@ from utils.mcp_server.constants import (
     MCP_MEMORY_LIST_MAX_LIMIT,
 )
 from utils.mcp_server.errors import ToolExecutionError
-from utils.mcp_server.helpers import CONVERSATION_KINDS, MCP_RECORDED_CLOCKS
+from utils.mcp_server.card_schema import (
+    CONVERSATION_CARD_FIELDS,
+    DATETIME_OR_NULL,
+    DETAIL_CARD_FIELDS,
+    LIST_CARD_FIELDS,
+)
 from utils.mcp_server import detail_views, search_views
 from utils.mcp_server.handlers import action_items, conversations, memories, other, profile, sync, transcripts
 
@@ -57,22 +62,6 @@ def _object_schema(required: List[str], **properties: Any) -> Dict[str, Any]:
 
 _ARRAY_OF_OBJECTS = {"type": "array", "items": {"type": "object"}}
 
-_DATETIME_OR_NULL = {"type": ["string", "null"], "format": "date-time"}
-
-_CONVERSATION_TIMESTAMPS: Dict[str, Any] = {
-    "created_at": _DATETIME_OR_NULL,
-    "started_at": {
-        **_DATETIME_OR_NULL,
-        "description": "Capture time, estimated when clock is estimated_device.",
-    },
-    "arrival_at": {
-        **_DATETIME_OR_NULL,
-        "description": "When the server first stored the card, or a later reprocess for cards recorded before 2026-10-29.",
-    },
-    "updated_at": {**_DATETIME_OR_NULL, "description": "Firestore document revision at read time."},
-    "finished_at": _DATETIME_OR_NULL,
-}
-
 _TIMEZONE_INPUT = {
     'type': 'string',
     'description': 'IANA timezone (e.g. Asia/Ho_Chi_Minh), or profile to use the user profile. Omitted preserves the released UTC-day contract.',
@@ -87,66 +76,11 @@ _SUMMARY_ONLY_INPUT = {
     'description': 'Return the conversation card without transcript segments.',
 }
 
-_CONVERSATION_CARD_FIELDS: Dict[str, Any] = {
-    'source': {'type': ['string', 'null']},
-    'discarded': {'type': 'boolean'},
-    'status': {
-        'type': ['string', 'null'],
-        'description': 'in_progress or processing means still being captured or written',
-    },
-    'kind': {
-        'type': 'string',
-        'enum': list(CONVERSATION_KINDS),
-        'description': "media and background are not the user's own conversation (TV, other people nearby)",
-    },
-    'shown_on_home': {'type': 'boolean', 'description': 'false when Home hides the card'},
-    'clock': {'type': 'string', 'enum': list(MCP_RECORDED_CLOCKS)},
-    'summary_covers_through': {**_DATETIME_OR_NULL, 'description': 'Last speech the stored summary covers'},
-    'duration_seconds': {
-        'type': ['integer', 'null'],
-        'description': 'Speech span of the transcript; null on list and search cards, which carry no transcript',
-    },
-    'is_call': {'type': ['boolean', 'null']},
-    'call_platform': {'type': ['string', 'null']},
-    'calendar_event_id': {'type': ['string', 'null']},
-    'revision': search_views.CARD_REVISION_OUTPUT,
-    **_CONVERSATION_TIMESTAMPS,
-    "participants_included": {
-        "type": "boolean",
-        "description": "Whether stored transcript speaker mappings were loaded; false also for locked content",
-    },
-    "participants": {
-        "type": "array",
-        "items": {
-            "type": "object",
-            "properties": {
-                "speaker_id": {
-                    "type": ["integer", "string", "null"],
-                    "description": "Legacy nullable field; display voice identity is speaker_key",
-                },
-                "speaker_key": {"type": "string"},
-                "speaker_label": {"type": "string"},
-                "person_id": {"type": ["string", "null"]},
-                "is_user": {"type": "boolean"},
-            },
-        },
-    },
-    "person_ids": {"type": "array", "items": {"type": "string"}},
-}
-
-_DETAIL_CARD_FIELDS: Dict[str, Any] = {
-    **_CONVERSATION_CARD_FIELDS,
-    'transcript': detail_views.LINES_OUTPUT,
-    'transcript_range': detail_views.RANGE_OUTPUT,
-}
-
-_LIST_CARD_FIELDS: Dict[str, Any] = {**_DETAIL_CARD_FIELDS, **detail_views.LIST_TRANSCRIPT_OUTPUT}
-
 _ACTION_ITEM_TIMESTAMPS: Dict[str, Any] = {
-    "created_at": _DATETIME_OR_NULL,
-    "due_at": _DATETIME_OR_NULL,
-    "completed_at": _DATETIME_OR_NULL,
-    "updated_at": _DATETIME_OR_NULL,
+    "created_at": DATETIME_OR_NULL,
+    "due_at": DATETIME_OR_NULL,
+    "completed_at": DATETIME_OR_NULL,
+    "updated_at": DATETIME_OR_NULL,
 }
 
 
@@ -317,7 +251,12 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     _object_schema(
                         ["profile_text"],
                         profile_text={"type": "string"},
-                        generated_at=_DATETIME_OR_NULL,
+                        generated_at=DATETIME_OR_NULL,
+                        source_memory_ids={
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Memory inputs to the last synthesis, without per-fact attribution.",
+                        },
                         data_sources_used={
                             "anyOf": [
                                 {"type": "integer", "minimum": 0},
@@ -390,6 +329,22 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "description": "Include obvious focus/screen/activity memories. Durable memory reads exclude these by default.",
                     "default": False,
                 },
+                "include_evidence": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Include evidence in memory rows. With fields, also select evidence.",
+                },
+                "exclude_backfill": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Exclude rows created more than seven days after source_at.",
+                },
+                "fields": {
+                    "type": "array",
+                    "maxItems": 30,
+                    "items": {"type": "string", "enum": list(memories.MEMORY_FIELDS)},
+                    "description": "Select compact memory fields. id is always included.",
+                },
                 "include_sensitive": {
                     "type": "boolean",
                     "description": "Include memories marked above standard data protection. Defaults to true for backward compatibility.",
@@ -400,7 +355,17 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         output_schema=_output_schema(
             _object_schema(
                 ["memories"],
-                memories=_ARRAY_OF_OBJECTS,
+                memories=_object_array_with(
+                    id={"type": "string"},
+                    conversation_id={"type": ["string", "null"]},
+                    source_id={"type": ["string", "null"]},
+                    source_type={
+                        "type": "string",
+                        "description": "conversation, integration:<app>, chat, manual, or unknown",
+                    },
+                    is_backfill={"type": "boolean"},
+                    evidence=_ARRAY_OF_OBJECTS,
+                ),
                 effective_limit={"type": "integer"},
                 filters={"type": "object"},
                 next_cursor=_NEXT_CURSOR_OUTPUT,
@@ -639,7 +604,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         output_schema=_output_schema(
             _object_schema(
                 ["conversations"],
-                conversations=_object_array_with(**_LIST_CARD_FIELDS),
+                conversations=_object_array_with(**LIST_CARD_FIELDS),
                 has_more={"type": "boolean"},
                 next_cursor=_NEXT_CURSOR_OUTPUT,
                 next_ingested_since={"type": "string", "format": "date-time"},
@@ -718,7 +683,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         output_schema=_output_schema(
             _object_schema(
                 ["conversation"],
-                conversation={"type": "object", "properties": _DETAIL_CARD_FIELDS},
+                conversation={"type": "object", "properties": DETAIL_CARD_FIELDS},
                 truncated={"type": "boolean"},
                 total_segments={"type": "integer", "minimum": 0},
                 next_cursor={"type": ["string", "null"]},
@@ -738,7 +703,8 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         description=(
             "Deep-read up to 20 conversations in one call — the preferred follow-up after "
             "get_conversations or search_conversations returns several relevant ids. Each item returns the "
-            "same bounded card and transcript as get_conversation_by_id with its own truncated flag; ids "
+            "same bounded card and transcript as get_conversation_by_id with its own truncated flag and "
+            "conversation.transcript_truncated; ids "
             "that resolve to nothing are listed in not_found. When the response budget is hit, later items "
             "are listed in omitted_ids/next_ids with next_cursor. If the first item alone exceeds the response "
             "budget, it returns a shorter transcript page with a cursor. "
@@ -786,7 +752,10 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                         "required": ["id"],
                         "properties": {
                             "id": {"type": "string"},
-                            "conversation": {"type": "object", "properties": _DETAIL_CARD_FIELDS},
+                            "conversation": {
+                                "type": "object",
+                                "properties": {**DETAIL_CARD_FIELDS, "transcript_truncated": {"type": "boolean"}},
+                            },
                             "truncated": {"type": "boolean"},
                             "total_segments": {"type": "integer", "minimum": 0},
                             "next_cursor": {"type": ["string", "null"]},
@@ -883,7 +852,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             _object_schema(
                 ["conversations"],
                 conversations=_object_array_with(
-                    **_CONVERSATION_CARD_FIELDS,
+                    **CONVERSATION_CARD_FIELDS,
                     match_snippets={
                         "type": "array",
                         "items": {
@@ -969,7 +938,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             },
             "required": ["query"],
         },
-        output_schema=_output_schema(_object_schema(["posts"], posts=_object_array_with(created_at=_DATETIME_OR_NULL))),
+        output_schema=_output_schema(_object_schema(["posts"], posts=_object_array_with(created_at=DATETIME_OR_NULL))),
         scope="memories.read",
         operation="x_post_search",
         write_operation=_READ,
@@ -1002,7 +971,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                 "timezone": _TIMEZONE_INPUT,
             },
         },
-        output_schema=_output_schema(_object_schema(["posts"], posts=_object_array_with(created_at=_DATETIME_OR_NULL))),
+        output_schema=_output_schema(_object_schema(["posts"], posts=_object_array_with(created_at=DATETIME_OR_NULL))),
         scope="memories.read",
         operation="x_post_list",
         write_operation=_READ,
@@ -1056,7 +1025,11 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         output_schema=_output_schema(
             _object_schema(
                 ["action_items"],
-                action_items=_object_array_with(**_ACTION_ITEM_TIMESTAMPS, **search_views.SOURCE_STARTED_AT_OUTPUT),
+                action_items=_object_array_with(
+                    owner={"type": ["string", "null"]},
+                    **_ACTION_ITEM_TIMESTAMPS,
+                    **search_views.SOURCE_STARTED_AT_OUTPUT,
+                ),
                 next_cursor=_NEXT_CURSOR_OUTPUT,
             )
         ),
@@ -1275,7 +1248,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             _object_schema(
                 ["messages"],
                 messages=_object_array_with(
-                    created_at=_DATETIME_OR_NULL,
+                    created_at=DATETIME_OR_NULL,
                     input_source={
                         "type": "string",
                         "enum": ["voice_upload"],
@@ -1302,7 +1275,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         annotations=_read_annotations("Get people"),
         input_schema={"type": "object", "properties": {}},
         output_schema=_output_schema(
-            _object_schema(["people"], people=_object_array_with(created_at=_DATETIME_OR_NULL))
+            _object_schema(["people"], people=_object_array_with(created_at=DATETIME_OR_NULL))
         ),
         scope="people.read",
         operation="people_list",
@@ -1474,6 +1447,12 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "maximum": 100000,
                 },
                 "cursor": _CURSOR_INPUT,
+                "fields": {
+                    "type": "array",
+                    "maxItems": 30,
+                    "items": {"type": "string", "enum": list(other.DAILY_FIELDS)},
+                    "description": "Select summary fields. date is always included. An empty array retains date, id and status.",
+                },
             },
         },
         output_schema=_output_schema(

@@ -193,6 +193,28 @@ def test_read_canonical_memories_excludes_archive_unless_explicit(monkeypatch):
     assert with_archive[1].memory_tier == MemoryLayer.archive
 
 
+@pytest.mark.parametrize(
+    "inactive",
+    [
+        {"source_state": SourceState.missing, "source_state_reason": "deleted_by_user"},
+        {"encryption_or_redaction_status": "redacted"},
+    ],
+)
+def test_profile_uses_only_active_canonical_evidence(inactive):
+    from utils.ai_profile_refresh import _profile_memory_eligible
+
+    now = datetime(2026, 8, 12, 12, 0, tzinfo=timezone.utc)
+    item = _item("mem-1", tier=MemoryLayer.short_term, content="synthetic", updated_at=now)
+    first = _evidence("a").model_copy(update={"independence_group": "a"})
+    second = _evidence("b").model_copy(update={"independence_group": "b"})
+    item.evidence = [first, second]
+    assert _profile_memory_eligible(memory_item_to_memorydb(item))
+    item.evidence = [first, second.model_copy(update=inactive)]
+    projected = memory_item_to_memorydb(item)
+    assert not _profile_memory_eligible(projected)
+    assert "source_usable" not in projected.evidence[1].model_dump()
+
+
 def test_memory_item_projection_preserves_canonical_arguments():
     now = datetime(2026, 8, 12, 12, 0, tzinfo=timezone.utc)
     item = _item("mem-arguments", tier=MemoryLayer.long_term, content="Lives in Austin", updated_at=now)

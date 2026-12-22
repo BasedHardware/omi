@@ -504,7 +504,7 @@ def test_prefetched_calendar_and_screen_answer_at_zero_budget(monkeypatch):
 def test_efficiency_switch_restores_prompt_tools_packet_and_charging(monkeypatch):
     monkeypatch.delenv(policy.LOOKUP_EFFICIENCY)
     assert policy.lookup_efficiency_enabled()
-    assert prompt.version_for_run() == 'notes-agent-v10'
+    assert prompt.version_for_run() == 'notes-agent-v11'
     assert 'five to eight' not in prompt.instructions_for_run()
     assert prompt.INSTRUCTIONS.count('then confirm with search_people,') == 1
     assert (
@@ -517,9 +517,10 @@ def test_efficiency_switch_restores_prompt_tools_packet_and_charging(monkeypatch
         if t['function']['name'] == 'search_people'
     )
     monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, 'off')
+    monkeypatch.setenv('ACTION_ITEM_OWNERSHIP_RULES_ENABLED', 'off')
     assert prompt.instructions_for_run() == prompt.INSTRUCTIONS
     assert prompt.tools_for_run() == prompt.TOOL_SCHEMAS
-    assert prompt.version_for_run() == 'notes-agent-v10-legacy'
+    assert prompt.version_for_run() == 'notes-agent-v11-legacy'
     box = CountingToolbox()
     result = run_agent(
         ScriptedModel(lookups_per_turn=4),

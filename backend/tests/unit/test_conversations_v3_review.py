@@ -732,7 +732,7 @@ async def test_uncertain_visibility_counter_counts_committed_first_exposure(buil
         lambda *a, **kw: (
             {
                 'r': source(
-                    transcript_segments=[{'id': 's', 'text': 'speech ' * 300, 'start': 0, 'end': 10, 'is_user': False}]
+                    transcript_segments=[{'id': 's', 'text': 'speech ' * 300, 'start': 0, 'end': 90, 'is_user': False}]
                 )
             },
             {},
@@ -756,7 +756,7 @@ async def test_uncertain_visibility_counter_counts_committed_first_exposure(buil
         lambda *a, **kw: (
             {
                 'r': source(
-                    transcript_segments=[{'id': 's', 'text': 'speech ' * 300, 'start': 0, 'end': 10, 'is_user': False}]
+                    transcript_segments=[{'id': 's', 'text': 'speech ' * 300, 'start': 0, 'end': 90, 'is_user': False}]
                 )
             },
             {prior['id']: prior},

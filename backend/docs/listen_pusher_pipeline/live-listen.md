@@ -16,6 +16,12 @@ creates the indexed check. Unsupported requests retain the existing proxy or LEP
 [Passive socket measurements](changes/2026-12-21-listend-direct-readiness.md)
 separate local handshake candidates from actual direct upgrades.
 
+[Offline Soniox replay](changes/2026-12-21-listend-soniox-replay.md)
+accepts only an explicit zero replay percentage. Its [native persistence differential](changes/2026-12-21-listend-live-segments.md)
+runs against local emulators only. The [shared producer fence and Home receipts](changes/2026-12-21-listend-live-fence.md)
+cover explicitly marked replay rows. The [loopback session harness](changes/2026-12-21-listend-live-orchestration.md)
+exercises the mobile handler through disconnect and drain. No serving route enrolls these rows.
+
 ## Windowed live transcription deadlines
 
 Prod listen explicitly sets `PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED=false`
@@ -1072,12 +1078,12 @@ or duplicate receipt; timeout/unknown outcomes have no Go fallback or retry.
 Python remains the owner of app lookup, signed webhook delivery, health, usage,
 proactive processing and user-visible sinks.
 
-The adapter defaults off in both pushd and backend-sync. Enabling either side
-does not route traffic: the chart remains at zero replicas until separately
-approved. Authorization approval and backend-sync capacity readbacks are both
-required; the rolling 7-day p99.9 peak concurrency must be no more than 50% of
-measured free backend-sync capacity before headroom approval. See the
-[implementation note](changes/2026-12-11-pushd-app-integration-adapter.md).
+The [adapter](changes/2026-12-11-pushd-app-integration-adapter.md) defaults off in pushd
+and backend-sync. The chart stays at zero replicas until separately approved.
+Authorization and a backend-sync capacity check are required. Rolling seven-day
+p99.9 peak concurrency must be at most 50% of measured free backend-sync capacity.
+[Writer routing](changes/2026-12-21-pushd-writer-route.md) defaults to Python.
+Only `serve:N` selects a Go cohort for new sessions. Reconnects keep the original writer.
 
 Audio-bytes apps use the sibling route `POST /internal/pushd/realtime-audio-bytes`
 behind the same gate, flag and caller identity. The body is the batched raw PCM

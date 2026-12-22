@@ -69,6 +69,7 @@ def action_items_list_page_core(
             completed=completed,
             due_start_date=due_start,
             due_end_date=due_end,
+            preserve_missing_owner=True,
             limit=limit + 1,
             offset=offset,
         )

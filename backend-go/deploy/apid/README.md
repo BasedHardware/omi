@@ -406,7 +406,8 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
 | mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
 | held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), weight zero |
-| mcp-read-post | no new unit | 18 | POST on /v1/mcp and /v1/mcp/sse for nine named read tools, weight zero |
+| mcp-read-post | no new unit | 2 | Exact POST on /v1/mcp and /v1/mcp/sse, weight zero |
+| developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, blocked at zero pending read budget |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -576,7 +577,10 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
   though, makes their install carry everything before them, including `synchttp-receipts-wait`
   and its Cloud SQL env. Their install therefore follows receipts-wait's own approved install. Their env pins apid's conversation settings to the serving backend's, read at `ro-prod` 2026-12-15T12:32-12:43Z (`test_wave_plan.py` `PROD_BACKEND`), and the `conversation-reads` precondition re-reads them at every stage. The chart now accepts those names.
 
-**D1, plain detail (#28744).** Verify the serving image includes #28744 before applying D1.
+**D1, plain detail (SCA-9171).** Start at zero. Before applying D1, verify every
+serving apid runs the enrichment handoff in routes mode on the production Firestore
+plane with read-only activity recording off. Use the matching planner and check
+that priority 195 sends `X-Omi-Apid-Fallback: 1` to the Python backend.
 The first guard keeps translations (either parameter present), `/live`, `/count` and
 `/hidden-noise-counts` on Python. P2 then gets its exact `status_poll=1` at its existing
 weight. D1's second guard sends every remaining `status_poll` and explicit open
@@ -587,8 +591,20 @@ guards. D1 uses that sample to require 248 canary requests over at least 15 minu
 at 10% before advancing to 100% (ruling: R-20261215-01). P2 samples are separate.
 D1 uses P2's 10,000 ms transfer cap and the same relative p99 limit. David's A4 decision
 (`event:ev-4c0b5dbe22b316fea262`) calls for cutover on zero enrichment debt, observed in
-`event:ev-10fd5e2efe7efbf02c17`. The paid-lock repair still runs only in Python. Require
-a sampled zero for `detail paid_lock_heal` at the gate. Missing or positive counts hold D1.
+`event:ev-10fd5e2efe7efbf02c17`. Python owns both
+paid-lock repair and the deferred enrichment lease. Require sampled zero refusals for
+both `detail paid_lock_heal` and `detail enrichment_owed`. Missing or positive
+counts hold D1.
+
+For a bare GET only, once a gated, read-only snapshot finds enrichment due, apid
+forwards once to the pinned HTTPS API host with the fallback header. Python checks
+the original credential and deletion state again, reads the current row and owns
+all writes. This costs a second read path on those requests. The header grants
+no authority and never marks an explicit open. A marked request reaching Go
+fails closed. The handoff shares a 25 s budget from request start under the 30 s
+load balancer timeout. Watch `omi_apid_conversation_detail_fallback_total`
+alongside HTTP outcomes and refused reads. A handoff is an attempt and Python
+can still return an error. Roll D1 to zero before reverting the image or guard.
 
 ### Prerequisites per wave
 
@@ -671,7 +687,7 @@ marker, a get.
 
 ### Held replay manifest
 
-The cumulative release loads `wave_plan.py values --wave held-manifest` at weight zero.
+The cumulative release includes the `held-manifest` wave at weight zero.
 Only GET on the exact `/v2/sync-local-files/held-audio` path is eligible. The status
 poll regex matches a different set of handles. Return this wave to zero independently
 to restore Python. WAV downloads, commit, preflight and all other methods stay there.
@@ -682,29 +698,71 @@ projects N matching jobs and checks the deletion marker once for nonempty pages,
 versus Python's N query hits and N job rereads. Both incur the same empty-query minimum
 and share admission. The manifest writes no documents and never opens audio objects.
 
+### Developer conversation cards
+
+`wave_plan.py values --wave developer-cards` loads the exact GET under routed-write
+mode. The mounted `developer-cards.txt` preserves both previous POSTs. Supply the
+rendered manifest to the forward planner with `--apid-manifest`. Python keeps all
+other methods and paths and any query containing `include_transcript`, `folder_id`,
+`starred` or `offset`, including empty, false and zero values. A misrouted query
+fails closed. The inverse removes only this wave's rules.
+
+The planner blocks traffic above zero pending a read-budget decision. With six
+matching documents and no folders, `TestDeveloperCardBudget` measures these Go
+Firestore RPC document counts against the Python source contract.
+
+| Credential cache | Deletion cache | Python reads / writes | Go reads / writes |
+| --- | --- | --- | --- |
+| Cold | Cold | 8 / 1 | 10 / 1 |
+| Cold | Warm | 7 / 1 | 9 / 1 |
+| Warm | Cold | 7 / 0 | 8 / 0 |
+| Warm | Warm | 6 / 0 | 7 / 0 |
+
+The extra marker reads fence the page snapshot and the cold credential update.
+Each page scans at most 500 card documents and fetches folder names only for
+referenced folders via the shared folder list. Confirm the backend environment,
+shared Redis, rate boosts and list-cache assumptions in `waves.json` before routing.
+
 ### Hosted MCP
 
-The `mcp-hosted` wave loads at weight zero. This adds
+The `mcp-hosted` wave is included in the cumulative installation at weight zero. It adds
 only the read unit to the previous wave. Before a URL-map change, check the installed
 allowlist, the backend-integration revision against the wave preconditions and the
 wait pool headroom. The explicit `wait_seconds` guard keeps waits up to 50 seconds on
 backend-integration while the apid backend timeout is 30 seconds. Returning this wave
 to zero sends all seven routes back independently of the POST wave.
 
-The separate `mcp-read-post` wave reuses the held-manifest allowlist and starts at zero. Its
-route rules require POST, the exact path `/v1/mcp` or `/v1/mcp/sse`, `Mcp-Method:
-tools/call` and an exact `Mcp-Name` from the nine hosted reads. Headers select
-traffic only. Authorization, scopes, memory grants and dispatch use the authenticated
-request and its body. Unannotated clients, discovery, writes, other tools and
-interactive OAuth stay on backend-integration. Roll back only this wave by returning
-it to zero. Never apply a path-only rule to either shared path.
+The separate `mcp-read-post` wave matches POST on exactly `/v1/mcp` and
+`/v1/mcp/sse` at weight zero. Clients need no routing headers. The bounded
+JSON body selects the destination before admission. Go serves discovery and
+18 reads. Python handles any request containing another tool, an unknown
+method, or a search that needs vectors. A batch always has one owner for
+authentication, revocation, rate limits, activity and execution.
 
-Before moving any traffic, measure the eligible header share and verify the
-cross-runtime continuation contract. Mixed-memory and corrected or multipart
-transcript cursors carry Go-specific state. Keep these requests on one runtime
-until interoperability is established. Verify the existing Typesense and encryption
-settings and memory visibility policy. Search uses keyword candidates hydrated
-from Firestore and reports the missing vector index.
+The chart and binary require `APID_MCP_FALLBACK_ORIGIN` to match the pinned
+HTTPS origin of backend-integration. A fresh direct connection avoids the
+public URL map. Forward the original body and caller credential once, stream
+SSE responses and refuse redirects. Native reads retain their 24-second
+handler deadline. Python fallback retains the 120-second HTTP budget, including
+time spent reading the request. For example, `create_memories` can take 45 seconds.
+
+Release must confirm or raise the apid load-balancer backend timeout before
+sending any POST traffic. Read `timeoutSec` from the global backend service
+`custom-domains-api-omi-me-apid-49a4-be` and pass the observed value to
+`wave_plan.py plan --apid-timeout-seconds SECONDS` at every forward step.
+A missing value or anything below 130 seconds (120 seconds plus 10 seconds
+for response writes) blocks the step. Rollback to zero needs no observation.
+
+`omi_apid_mcp_post_dispatch_total` counts one decision per POST by destination,
+known tool or protocol method, and reason. A mixed batch reports its first
+fallback reason. These counts include requests later denied at admission.
+
+Before routing, check the backend-integration revisions for matching vector
+mode, disabled demand processing, matching Typesense and key references,
+cursor TTLs, memory visibility and index-window settings. Verify direct
+ingress with the caller credential. See the [hosted registry](../../internal/api/mcpoauth/README.md)
+for Python tools and cursor interoperability. Roll back POST independently
+by setting this wave to zero. Never apply a path-only rule to either shared path.
 
 ### Sync upload
 
@@ -734,12 +792,12 @@ Rollout order (Release; verify before queueing/merging this PR — do NOT set `D
 ### Activating a wave
 
 1. On the admitted SHA, from `backend-go`, run
-   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/sync-upload.txt --allowlist="$(python3 -c 'import json; print(",".join(json.load(open("deploy/apid/waves.json"))["waves"][-1]["allowlist"]))')" > apid.json`.
+   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/developer-cards.txt --allowlist="$(python3 -c 'import json; print(",".join(json.load(open("deploy/apid/waves.json"))["waves"][-1]["allowlist"]))')" > apid.json`.
    Dump the FastAPI routes of
    `backend/main.py` as `[{"method", "path"}]` with `OMI_ROLE=all` under the hermetic bootstrap
    in `backend/scripts/export_openapi.py`. Then run `python3 wave_plan.py audit apid.json python.json`.
    It must say `clean`; on path rules `path_rule_unsafe` must also be empty.
-2. `values-prod.yaml` loads through `2E` (`python3 wave_plan.py values --wave 2E`),
+2. `values-prod.yaml` loads through `developer-cards` (`python3 wave_plan.py values --wave developer-cards`),
    installed like any apid release, while update-policy serves. Loading units routes nothing. On
    2026-12-14 the production build booted dark with the 14 units of 2C, exactly that env and
    placeholder secrets, against the Firestore emulator and Redis. `/readyz` answered 200. The

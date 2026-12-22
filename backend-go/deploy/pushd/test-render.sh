@@ -205,6 +205,11 @@ approved+=(--set-string 'recordProducerProofCoverage=pusher\,pushd')
 fails "live speaker learning needs" "${approved[@]}"
 cutover="$(render "${approved[@]}" --set speakerLearning.readback=approved \
   --set speakerLearning.handlerUrl=https://sync.example/learn --set speakerLearning.invokerServiceAccount=learn@example.com)"
+fails "serve Service requires" "${approved[@]}" --set-string sharedSecretName=
+grep -qFx '  name: prod-omi-pushd-serve' <<<"$cutover"
+test "$(grep -c 'pushd-serve: "true"' <<<"$cutover")" = 2
+grep -qF 'secretKeyRef: {name: "prod-omi-backend-secrets", key: PUSHER_SHARED_SECRET}' <<<"$cutover"
+grep -qF '{name: PUSHER_SHARED_SECRET_REQUIRED, value: "true"}' <<<"$cutover"
 grep -qF '{name: PUSHD_MODE, value: "serve"}' <<<"$cutover"
 grep -qF '{name: PUSHD_MAX_SESSIONS, value: "140"}' <<<"$cutover"
 grep -A1 -Fx '            limits:' <<<"$cutover" | grep -Fxq '              memory: 4Gi'
@@ -215,7 +220,7 @@ grep -Fxq '  maxReplicas: 12' <<<"$cutover"
 grep -qF '{name: PUSHD_REGIONAL_RAW_LIVE, value: "on"}' <<<"$cutover"
 grep -qF '{name: BUCKET_AUDIO_CANONICAL_REGIONAL, value: "omi-audio-canonical-uc1"}' <<<"$cutover"
 grep -qF '{name: BUCKET_AUDIO_DERIVED, value: "omi-audio-derived-uc1"}' <<<"$cutover"
-grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "25"}' <<<"$cutover"
+grep -qF '{name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT, value: "100"}' <<<"$cutover"
 fails "regionalRawLiveOptIn must match" "${approved[@]}" --set regionalRawLiveOptIn=false
 fails "regionalBucket must be distinct" "${approved[@]}" --set regionalBucket=omi-audio-derived-uc1
 fails "regionalBucket must be distinct" "${approved[@]}" --set regionalBucket=omi-private-cloud-sync

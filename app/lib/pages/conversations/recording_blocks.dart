@@ -204,6 +204,11 @@ FailedRecordings failedRecordings(WalDerivedViews views, String? uid) {
   return failed;
 }
 
+/// Whether [uid], the live session's owner, has a failed recording on this phone that Try Again can
+/// help. Offline Sync shows its retry without the wearable, so this work skips the device gate.
+bool ownerHasPhoneRetry(WalDerivedViews views, String? uid) =>
+    uid != null && views.retryable.any((w) => !walIsOnDevice(w) && _ownerCanRetry(w, uid));
+
 /// The multi-file list and its details sheet share one set of Pending rows. Even a waiting
 /// file can join two failed pieces, so select the actions only after grouping the whole row.
 class PendingRecordingBlocks {

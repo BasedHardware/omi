@@ -47,11 +47,11 @@ func (s *Store) mcpSegments(uid string, row storedDetail) ([]mcpDoc, error) {
 }
 
 func cursorContext(uid string, q mcpoauth.ReadQuery) []byte {
-	view := mcpDoc{"conversation_id": q.ID, "max_segments": q.MaxSegments, "max_chars": q.MaxChars, "fields": q.Fields, "summary_only": q.Summary, "include_participants": q.Participants}
+	view := mcpDoc{"conversation_id": q.ID, "max_segments": q.MaxSegments, "max_chars": q.MaxChars, "fields": q.FieldSelection, "summary_only": q.Summary, "include_participants": q.Participants}
 	if q.Format != "segments" {
 		view["format"] = q.Format
 	}
-	raw, err := json.Marshal(mcpDoc{"owner": uid, "view": view})
+	raw, err := mcpoauth.CursorJSON(mcpDoc{"owner": uid, "view": view})
 	if err != nil {
 		return nil
 	}
@@ -59,10 +59,11 @@ func cursorContext(uid string, q mcpoauth.ReadQuery) []byte {
 }
 
 type transcriptPosition struct {
-	V        int    `json:"v"`
-	Revision string `json:"revision,omitempty"`
-	Offset   int    `json:"offset"`
-	Char     int    `json:"char_offset"`
+	V          int    `json:"v"`
+	Revision   string `json:"revision,omitempty"`
+	Correction string `json:"correction,omitempty"`
+	Offset     int    `json:"offset"`
+	Char       int    `json:"char_offset"`
 }
 
 func (s *Store) mcpTranscript(uid string, row storedDetail, card mcpDoc, q mcpoauth.ReadQuery) (mcpDoc, error) {
@@ -70,7 +71,7 @@ func (s *Store) mcpTranscript(uid string, row storedDetail, card mcpDoc, q mcpoa
 	if err != nil {
 		return nil, err
 	}
-	pos := transcriptPosition{V: 1, Offset: q.Offset}
+	pos := transcriptPosition{V: 1, Offset: q.Offset, Correction: row.mcpCorrection}
 	if row.mcpRevision != "" {
 		pos.V = 2
 		pos.Revision = row.mcpRevision
@@ -79,10 +80,11 @@ func (s *Store) mcpTranscript(uid string, row storedDetail, card mcpDoc, q mcpoa
 	if q.Cursor != "" {
 		raw, e := s.codec.MCPCursor(q.Cursor, nil, aad)
 		var decoded transcriptPosition
-		if e != nil || json.Unmarshal(raw, &decoded) != nil || decoded.V != pos.V || decoded.Revision != pos.Revision || decoded.Offset < 0 || decoded.Char < 0 {
+		if e != nil || json.Unmarshal(raw, &decoded) != nil || decoded.V != pos.V || decoded.Revision != pos.Revision || decoded.Correction != "" && decoded.Correction != pos.Correction || decoded.Offset < 0 || decoded.Char < 0 {
 			return nil, mcpoauth.ReadError(400, "Invalid transcript cursor. Restart without cursor.")
 		}
 		pos = decoded
+		pos.Correction = row.mcpCorrection
 	}
 	if pos.Offset > len(segments) || pos.Offset == len(segments) && pos.Char != 0 {
 		return nil, mcpoauth.ReadError(400, "Invalid transcript offset")

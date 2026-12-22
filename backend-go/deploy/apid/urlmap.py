@@ -532,6 +532,10 @@ def managed_rules(matcher: dict, description: str, url_paths: set[str], fallback
         if (description == 'apid wave mcp-read-post' and r.get('description') == 'apid wave mcp-hosted'
                 and all(_methods(m) and 'POST' not in _methods(m) for m in r['matchRules'])):
             continue
+        if (description == 'apid wave mcp-hosted' and r.get('description') == 'apid wave mcp-read-post'
+                and all(_methods(m) == {'POST'} and match_path(m) in ('/v1/mcp', '/v1/mcp/sse')
+                        and 'fullPathMatch' in m for m in r['matchRules'])):
+            continue
         if fallback and r.get('service') == fallback and r.get('description') != description:
             continue  # Keep the incumbent's own exact rule underneath a method-only split.
         if r.get('description', '').endswith(GUARDS):

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
@@ -42,7 +43,8 @@ func (s *Store) prepareMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoaut
 }
 
 func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *storedDetail, r docstore.ScanRow, budget *viewBudget) error {
-	_, multipart := row.Transcript.(mcpDoc)
+	manifest, multipart := row.Transcript.(mcpDoc)
+	compressed := row.Compressed
 	if err := s.hydrateDetailMultipart(tx, uid, id, row, false, budget); err != nil {
 		return err
 	}
@@ -58,9 +60,17 @@ func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *
 	for i, seg := range segments {
 		data[i] = seg
 	}
+	var overlay any
 	if corrected {
+		overlay = r.Fields["transcript_correction_overlay"]
+		if multipart && overlay == nil {
+			overlay, err = readCorrection(tx, id, budget)
+			if err != nil {
+				return err
+			}
+		}
 		facts := rowfacts.New(tx, uid, s.codec, budget.clk, nil, &budget.Budget)
-		entries, e := facts.Overlay(id, r.Fields["transcript_correction_overlay"])
+		entries, e := facts.Overlay(id, overlay)
 		if e != nil {
 			return mcpoauth.ReadError(503, "Transcript corrections unavailable.")
 		}
@@ -69,12 +79,19 @@ func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *
 			return err
 		}
 	}
-	// A continuation may never splice together two versions of a transcript.
-	b, err := json.Marshal(data)
+	// Python binds multipart pages to the manifest and its correction document.
+	// Inline pages use v1. Keep an additive digest on Go-issued corrected pages
+	// so a continuation returning to this runtime also checks the prepared text.
+	if multipart {
+		row.mcpRevision, err = multipartCursorRevision(manifest, row.Protection == "enhanced", compressed, overlay)
+	} else {
+		var b []byte
+		b, err = json.Marshal(data)
+		row.mcpCorrection = fmt.Sprintf("%x", sha256.Sum256(b))
+	}
 	if err != nil {
 		return err
 	}
-	row.mcpRevision = fmt.Sprintf("%x", sha256.Sum256(b))
 	row.Transcript = openedEnhancedParts(data)
 	return nil
 }
@@ -118,7 +135,10 @@ func (s *Store) mcpCards(tx docstore.TenantReadTx, uid string, rows []docstore.S
 
 func (s *Store) listSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, r docstore.ScanRow, card mcpDoc, budget *viewBudget) error {
 	q.Cursor, q.Offset, q.ID = "", 0, mcpValue[string](card["id"])
-	q.Fields, q.Participants, q.Summary = nil, true, false
+	q.Fields, q.FieldSelection, q.Participants, q.Summary = nil, nil, true, false
+	if !q.ExplicitFormat {
+		q.Format = "lines"
+	}
 	var data mcpDoc
 	found, err := tx.Get([]string{"conversations", q.ID}, &data)
 	if err != nil {
@@ -206,7 +226,10 @@ func (s *Store) MCPBatch(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery)
 	ctx, cancel, budget := s.viewContext(ctx)
 	defer cancel()
 	uid := c.Tenant()
-	filters := mcpDoc{"ids": q.IDs, "max_segments": q.MaxSegments, "max_chars": q.MaxChars, "fields": q.Fields, "summary_only": q.Summary, "include_participants": q.Participants, "format": q.Format}
+	filters := mcpDoc{"ids": q.IDs, "max_segments": q.MaxSegments, "max_chars": q.MaxChars, "fields": q.FieldSelection, "summary_only": q.Summary, "include_participants": q.Participants}
+	if q.ExplicitFormat && q.Format != "segments" {
+		filters["format"] = q.Format
+	}
 	offset, err := mcpoauth.Offset(q, uid, "get_conversations_by_ids", filters)
 	if err != nil || offset > len(q.IDs) {
 		return nil, mcpoauth.ReadError(400, "Invalid cursor")
@@ -296,6 +319,21 @@ func (s *Store) batchDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.Rea
 	if err != nil {
 		return nil, err
 	}
+	if selected, ok := item["conversation"].(mcpDoc); ok && (len(q.Fields) == 0 || slices.Contains(q.Fields, "transcript_truncated")) {
+		selected["transcript_truncated"] = item["truncated"]
+	}
 	item["id"], item["truncated_fields"] = q.ID, []string{}
 	return item, nil
+}
+
+func readCorrection(tx docstore.TenantReadTx, id string, budget *viewBudget) (mcpDoc, error) {
+	if e := budget.charge(1); e != nil {
+		return nil, e
+	}
+	var raw mcpDoc
+	found, e := tx.Get([]string{"transcript_corrections", id}, &raw)
+	if e != nil || !found {
+		return nil, mcpoauth.ReadError(503, "Transcript corrections unavailable.")
+	}
+	return raw, nil
 }

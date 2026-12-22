@@ -257,7 +257,7 @@ func (p Ports) callTool(ctx context.Context, c apix.Call, id any, params object,
 		return failure(id, -32602, "Tool name is required")
 	}
 	scope := p.registry.scope(name)
-	if scope == "" {
+	if scope == "" || p.hosted != nil && !nativeRead(name) {
 		return failure(id, -32601, "Unknown tool: "+name)
 	}
 	if !slices.Contains(c.Principal().Scopes, scope) {

@@ -171,12 +171,14 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 			return nil, err
 		}
 	}
-	salt := make([]byte, 32)
-	if _, err = rand.Read(salt); err != nil {
+	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
+	// crypto/rand.Read always fills its buffer or terminates the process.
+	_, _ = rand.Read(cfg.LogSalt)
+	if err = b.configureProxies(&cfg, opt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
-		LogSalt: salt, QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
+	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -194,29 +196,18 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	return server, nil
 }
 
-// quietSuccess drops the request line for successful requests (SCA-3664): they were
-// about 7 GiB/day of Cloud Logging, and the request counter and latency histogram already
-// carry them. 4xx, 5xx, panics and undeclared reasons still log.
-// APID_LOG_SUCCESS_REQUESTS=on restores every line.
-func quietSuccess(getenv func(string) string) bool {
-	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
+func (b *batch) configureProxies(cfg *apix.Config, opt options) error {
+	transport := singleUseTransport()
+	if err := configureMCPProxy(cfg, opt, b.metrics, transport); err != nil {
+		return err
+	}
+	return configureDetailProxy(cfg, opt, b.primary, b.metrics, transport)
 }
 
-// writeEffects lists what each listed route writes, primary effect first. Every route
-// records activity, which may create users/{uid} and so rotate its batch privacy token.
-func writeEffects(routes map[RouteKey]bool) map[string][]writeacct.Effect {
-	own := map[string][]writeacct.Effect{
-		"POST /v1/users/desktop-usage/daily": {writeacct.UsageRow, writeacct.TZSeed, writeacct.TZHint},
-		"PATCH /v1/users/geolocation":        {writeacct.Geolocation},
-		"PATCH /v1/users/onboarding":         {writeacct.Onboarding},
-	}
-	effects := make(map[string][]writeacct.Effect, len(routes))
-	for key := range routes {
-		route := key.Method + " " + key.Pattern
-		effects[route] = append(slices.Clone(own[route]),
-			writeacct.ActivityUser, writeacct.ActivityDevice, writeacct.PrivacyToken, writeacct.PrivacyWindow)
-	}
-	return effects
+// quietSuccess drops successful request lines (SCA-3664). Counts and latency
+// remain in metrics. Errors and undeclared reasons still log.
+func quietSuccess(getenv func(string) string) bool {
+	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
 }
 
 // admitted is an admitted request's liveness for the activity hook, which runs before
@@ -386,6 +377,15 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 			cfg.Docs = b.flagDocs
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
+	}
+	return b.configureRegistryAuth(auth, names, project)
+}
+
+func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, project string) error {
+	if slices.Contains(names, "developer-cards") {
+		if err := b.configureDeveloperAuth(auth); err != nil {
+			return err
+		}
 	}
 	b.configureMCPAuth(auth, names)
 	return b.configureAuth(auth, project)

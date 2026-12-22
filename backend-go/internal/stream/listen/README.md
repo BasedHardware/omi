@@ -12,6 +12,7 @@ instead of a queue capability (see `tools/archcheck/stream.go`).
 | Package | Holds |
 | --- | --- |
 | `listen` | the rollout cohort; later the session, its ports and `Session` |
+| [`soniox`](soniox/README.md) | offline Soniox wire and final-word replay with no provider or writer authority |
 | [`lep`](lep/README.md) | the LEP1 codec and `edge_control` parsing |
 | [`rules`](rules/README.md) | admission, flush, close and client-text decisions as pure functions |
 

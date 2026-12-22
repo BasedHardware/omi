@@ -802,6 +802,8 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'v3_process_pending',
         'v3_recording_ids',
         'v3_rewrites',
+        # Server-computed v3 planner metadata. NOT projection-family.
+        'v3_title_repeats',
     }
 )
 

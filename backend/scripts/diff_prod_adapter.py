@@ -304,21 +304,36 @@ LISTEN_WS_QUERIES = {
 # replica floor; the HPA takes the max with the demand metrics.
 SCHEDULED_FLOOR_OFF_PEAK = 6
 SCHEDULED_FLOOR_PEAK = 10
-SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+SCHEDULED_FLOOR_STATIC = f"""{SCHEDULED_FLOOR_OFF_PEAK} + {SCHEDULED_FLOOR_PEAK - SCHEDULED_FLOOR_OFF_PEAK} * (
+    (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+    + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
+  )"""
+SCHEDULED_FLOOR_ANCHOR = """max by (namespace, worker_release) (
+  0 * omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>}
+)
+"""
+# #29349 form: the static schedule alone (superseded by SCHEDULED_FLOOR_RULE).
+SCHEDULED_FLOOR_RULE_STATIC: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_claimable_refreshed_at_seconds{namespace!="",worker_release!=""}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
     'name': {
         'matches': '^omi_batch_pipeline_claimable_refreshed_at_seconds$',
         'as': 'omi_batch_pipeline_scheduled_floor_replicas',
     },
-    'metricsQuery': f"""max by (namespace, worker_release) (
-  0 * omi_batch_pipeline_claimable_refreshed_at_seconds{{<<.LabelMatchers>>}}
-)
-+ scalar(
-  {SCHEDULED_FLOOR_OFF_PEAK} + {SCHEDULED_FLOOR_PEAK - SCHEDULED_FLOOR_OFF_PEAK} * (
-    (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
-    + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
-  )
+    'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
+  {SCHEDULED_FLOOR_STATIC}
+)""",
+}
+# David, 2026-12-22 (event:ev-879da04e1736ae72d5ec): the floor follows 7 days of measured
+# demand (charts/monitoring/batch-cost/auto-floor-recording-rules.yaml). While that series
+# is absent or its last sample is 15 m old, the static schedule above answers. A range is
+# needed for the age check: an instant read drops the 5 m series between evaluations.
+SCHEDULED_FLOOR_RULE: dict[str, Any] = {
+    **SCHEDULED_FLOOR_RULE_STATIC,
+    'metricsQuery': f"""{SCHEDULED_FLOOR_ANCHOR}+ scalar(
+  max(last_over_time(omi:batch_gpu_auto_floor_replicas[15m]))
+  or
+  {SCHEDULED_FLOOR_STATIC}
 )""",
 }
 # Listen HPA request guard: the 101-only form (BasedHardware/omi#27963) served from
@@ -398,6 +413,8 @@ def expected_config(live):
     floor = [r for r in expected['externalRules'] if r['name']['as'] == SCHEDULED_FLOOR_RULE['name']['as']]
     if not floor:
         expected['externalRules'].append(copy.deepcopy(SCHEDULED_FLOOR_RULE))
+    elif floor == [SCHEDULED_FLOOR_RULE_STATIC]:
+        floor[0].update(copy.deepcopy(SCHEDULED_FLOOR_RULE))
     elif floor != [SCHEDULED_FLOOR_RULE]:
         raise ValueError('Unexpected live scheduled floor rule: reconcile and review first')
     for slot_b_rule in SLOT_B_LISTEN_RULES:

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,11 +26,17 @@ type mcpReads struct {
 	memories      *memorystore.Store
 	index         memorystore.KeywordIndex
 	history       *crypt.Codec
+	cursors       memorystore.MCPCursors
 }
 
 func (b *batch) mcpProduct() (*mcpReads, error) {
 	secret := os.Getenv("ENCRYPTION_SECRET")
-	p := &mcpReads{batch: b, conversations: conversationviews.New(b.docs, crypt.New(secret)), memories: memorystore.New(b.docs)}
+	p := &mcpReads{batch: b, conversations: conversationviews.New(b.docs, crypt.New(secret)).WithMCPSearchCursor(secret, cursorTTL(os.Getenv("FSR_CONVERSATION_CURSOR_TTL_SECONDS"))), memories: memorystore.New(b.docs)}
+	ttl, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MEMORY_V3_CURSOR_TTL_SECONDS")))
+	if err != nil {
+		ttl = 86400
+	}
+	p.cursors = memorystore.MCPCursors{Key: os.Getenv("MEMORY_V3_CURSOR_SECRET"), TTL: time.Duration(max(ttl, 1)) * time.Second}
 	if crypt.Check(secret) == nil {
 		codec := crypt.New(secret)
 		p.history = &codec
@@ -76,6 +83,18 @@ func (p *mcpReads) CanReadMemory(ctx context.Context, c apix.Call) (bool, error)
 }
 
 func (p *mcpReads) Execute(ctx context.Context, c apix.Call, op mcpoauth.Operation) (mcpoauth.Result, error) {
+	if op.Arguments["timezone"] == "profile" {
+		var profile struct {
+			Zone string `firestore:"time_zone"`
+		}
+		if _, err := p.docs.ReadTenantRoot(ctx, c, []string{"time_zone"}, &profile); err != nil {
+			return mcpoauth.Result{}, err
+		}
+		if profile.Zone == "" {
+			profile.Zone = "UTC"
+		}
+		op.Arguments["timezone"] = profile.Zone
+	}
 	q, err := mcpoauth.ParseRead(op)
 	if err != nil {
 		return mcpoauth.Result{}, err
@@ -103,11 +122,11 @@ func (p *mcpReads) Execute(ctx context.Context, c apix.Call, op mcpoauth.Operati
 	case "get_conversation_by_id":
 		body, err = p.conversations.MCPDetail(ctx, c, q)
 	case "get_memories":
-		body, err = p.memories.MCPList(ctx, c, q, p.history)
+		body, err = p.memories.MCPList(ctx, c, q, p.history, p.cursors)
 	case "search_memories":
 		body, err = p.memories.MCPSearch(ctx, c, q, p.index)
 	default:
-		return mcpoauth.Result{}, errors.New("unknown MCP read")
+		body, err = p.otherRead(ctx, c, op.Name, q)
 	}
 	if err == nil {
 		if rows, ok := body["memories"].([]map[string]any); ok {

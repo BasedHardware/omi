@@ -3404,6 +3404,7 @@ def update_ai_user_profile(
     # could overwrite newer profile fields.
     existing = _get_ai_user_profile_from_firestore(uid) or {}
     if profile_text is not None:
+        existing.pop('source_memory_ids', None)
         existing['profile_text'] = profile_text
         existing['source'] = source or 'client'
     if generated_at is not None:
