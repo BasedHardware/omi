@@ -146,6 +146,13 @@ class PluginTransport:
         checked_query(urlsplit(result).query)
         return result
 
+    def launch_url(self, url: str, uid: str) -> str:
+        """Sign a user-facing link on this service. A link to another HTTPS host is returned as stored, with no grant."""
+        parts = urlsplit(url)
+        if parts.scheme == 'https' and parts.hostname and parts.hostname != urlsplit(self.base_url).hostname:
+            return url
+        return self.setup_url(url, uid)
+
     def delivery_headers(
         self, uid: str, url: str, payload, method: str = 'POST', *, idempotency_key: str | None = None
     ) -> dict[str, str]:
@@ -238,9 +245,9 @@ def authorize_app_setup(app, uid: str):
     result = app.model_copy(deep=True)
     integration = result.external_integration
     for step in integration.auth_steps or []:
-        step.url = transport.setup_url(step.url, uid)
+        step.url = transport.launch_url(step.url, uid)
     if integration.app_home_url:
-        integration.app_home_url = transport.setup_url(integration.app_home_url, uid)
+        integration.app_home_url = transport.launch_url(integration.app_home_url, uid)
     if integration.setup_completed_url:
         integration.setup_completed_url = transport.setup_url(integration.setup_completed_url, uid, 'status')
     return result
