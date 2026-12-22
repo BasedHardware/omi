@@ -1,18 +1,22 @@
 """Firestore reads of the wear reactivation sequence (utils/other/wear_reactivation.py).
 
-None of them writes. The account page is a key-ordered read of ``users``; the pendant read is one
-account's newest rows of a pendant source, served by the ``conversations_source_created`` index.
+None of them writes. The paired-owner page is an indexed read of ``users`` ordered by
+``first_device_paired_at`` (populated alongside ``paired_pendants`` by ``device_pairing_state``),
+so phone-only accounts are never scanned. The pendant conversation read is served by the
+``conversations_source_created`` index and provides the true recording end time (pairing-state
+timestamps are used only for owner enumeration, never as recording activity).
 """
 
 from datetime import datetime
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple, cast
 
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined, utc_datetime
 
 # Conversation sources an Omi pendant writes, and the platforms the phone app names on what it
 # relays (database/notifications.py; a test pins the two).
 _PENDANT_SOURCES = ('omi', 'friend')
 _PHONE_APP_PLATFORMS = ('ios', 'android')
+_PAIRED_ACCOUNT_FIELDS = ['time_zone', 'first_device_paired_at']
 _PENDANT_FIELDS = [
     'created_at',
     'finished_at',
@@ -28,10 +32,11 @@ _MAX_PROOF_RECORDINGS = 3
 
 
 class Account(NamedTuple):
-    """One account of a sweep page."""
+    """One paired-pendant account of a sweep page."""
 
     uid: str
     time_zone: Optional[str]
+    first_device_paired_at: Optional[datetime] = None
 
 
 class PendantHistory(NamedTuple):
@@ -57,17 +62,32 @@ def _fields(doc: Any) -> Dict[str, Any]:
     return cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
 
 
-def get_accounts_page(after_uid: Optional[str], limit: int, *, firestore_client: Any = None) -> List[Account]:
-    """Up to ``limit`` accounts in key order after ``after_uid`` (from the first when None)."""
+def get_paired_accounts_page(
+    after: Optional[Tuple[datetime, str]], limit: int, *, firestore_client: Any = None
+) -> List[Account]:
+    """Up to ``limit`` accounts that have paired a pendant, ordered by ``(first_device_paired_at, __name__)``.
+
+    Firestore excludes documents missing ``first_device_paired_at`` via its automatic single-field
+    index, so phone-only accounts are never read.
+    """
     client = _client(firestore_client)
     users = client.collection('users')
-    query = users.order_by('__name__')
-    if after_uid:
-        query = query.start_after({'__name__': users.document(after_uid)})
+    query = users.order_by('first_device_paired_at').order_by('__name__')
+    if after is not None:
+        after_paired_at, after_uid = after
+        query = query.start_after({'first_device_paired_at': after_paired_at, '__name__': users.document(after_uid)})
     page: List[Account] = []
-    for doc in query.limit(limit).select(['time_zone']).stream():
-        zone = _fields(doc).get('time_zone')
-        page.append(Account(str(doc.id), zone if isinstance(zone, str) and zone else None))
+    for doc in query.limit(limit).select(_PAIRED_ACCOUNT_FIELDS).stream():
+        fields = _fields(doc)
+        zone = fields.get('time_zone')
+        first_paired = utc_datetime(fields.get('first_device_paired_at'))
+        page.append(
+            Account(
+                str(doc.id),
+                zone if isinstance(zone, str) and zone else None,
+                first_paired,
+            )
+        )
     return page
 
 

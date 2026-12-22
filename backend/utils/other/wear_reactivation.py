@@ -1,6 +1,6 @@
 """Reactivation sequence ``wear-reactivation-v1``: every owner who stops wearing the pendant gets
-a push at 72 hours of silence, another 4 days later, another 7 days after that, then one every
-14 days, until a new pendant recording ends the sequence (Nik, 2026-12-17, wear goal).
+a push at 72 hours of silence, another 7 days later, then one every 14 days, until a new pendant
+recording ends the sequence (Nik, 2026-12-17, wear goal).
 Pre-registration: product/experiments/wear-reactivation-v1.md.
 
 Runs inside the notifications job (every 15 minutes), after the skip-day pass. The Omi rule
@@ -9,17 +9,15 @@ sequence; active with any other variant is a dry run, which keeps the owner inde
 would get which step, and takes no claim, records no exposure and sends nothing. The rule's
 payload may carry ``{"daily_cap": N}`` (steps per UTC day, both arms, at most ``MAX_DAILY_CAP``).
 
-Who is an owner. The server keeps no pairing record, so an owner is an account with a
-conversation of a pendant source that the phone app relayed (it names its platform on those), on
-any plan. A pass cannot read every account, so a sweep walks ``users`` in key order, a slice per
-pass, and reads each account's newest pendant rows; owners go into a Redis index with the end of
-their newest pendant row. The first sweep finds everyone who already stopped; later sweeps find new
-owners and new recordings.
+Who is an owner. Accounts that have paired a pendant carry ``first_device_paired_at`` and
+``paired_pendants`` on ``users/{uid}`` (written by ``database/device_pairing_state.py``). A sweep
+reads only those paired-pendant accounts through Firestore's ``first_device_paired_at`` index — no
+full ``users`` scan — and reads each paired owner's newest pendant conversation to anchor silence
+and conversions strictly on real pendant recordings (never on pairing-state sync timestamps).
 
 The sequence, the same for both arms. An owner's silence starts when their newest pendant row
-ended. Step 1 is due once that is 72 hours ago, step 2 four days after step 1, step 3 seven days
-after step 2, and a further step every 14 days, each between 10:00 and 13:59 in the owner's stored
-time zone. Before a step the owner's rows are read again: a pendant row newer than the silence ends the
+ended. Step 1 is due once that is 72 hours ago, step 2 seven days after step 1, and a further step
+every 14 days, each between 10:00 and 13:59 in the owner's stored time zone. Before a step the owner's rows are read again: a pendant row newer than the silence ends the
 sequence, records ``Wear Reactivation Recorded`` when a step had been taken, and starts over from
 that row (a later silence begins at step 1). A step is not taken, and is looked at again later,
 when notifications are off, there is no push token or time zone, another wear push went in the
@@ -91,7 +89,7 @@ DEFAULT_DAILY_CAP = 3000
 MAX_DAILY_CAP = 30000
 
 SILENT_AFTER = timedelta(hours=72)
-STEP_GAPS = (timedelta(days=4), timedelta(days=7))
+STEP_GAPS = (timedelta(days=7),)
 LATER_GAP = timedelta(days=14)
 # A step goes out some minutes into its 10:00 hour, so the next is looked at from a little before
 # the full gap: the 10:00 hour that many days later.
@@ -112,10 +110,11 @@ CAPTURE_WINDOW = timedelta(hours=24)
 SETTING_RETRY = timedelta(days=7)
 DAY = timedelta(days=1)
 
-# The sweep. Rows read per account, accounts per page, and the most accounts a pass reads during
-# the first sweep and after it. Its 40 seconds read 2,500 to 6,500 accounts: a sweep takes 8 hours
-# to a day.
+# The sweep. Paired owners are enumerated via the ``first_device_paired_at`` index (skipping
+# phone-only accounts); each paired owner reads only its newest pendant row (1 row, not 5, since
+# pairing state already proves pendant ownership).
 PENDANT_ROWS = 5
+SWEEP_PENDANT_ROWS = 1
 SWEEP_PAGE_ACCOUNTS = 1000
 SWEEP_ACCOUNTS_FIRST_LOOP = 12000
 SWEEP_ACCOUNTS_PER_PASS = 3000
@@ -174,20 +173,14 @@ class Step(NamedTuple):
 
 
 # No account content, no price, plan or billing word: these show on a lock screen. Every claim
-# is one the shipped product keeps (the release notes of 1.0.568 and 1.0.603, Omi for Mac at
-# macos.omi.me, Settings > Connect AI, the evening recap); the tap targets are routes the app
-# opens (app/lib/pages/home/home_deep_links.dart; a test pins them).
+# is one the shipped product keeps (the release notes of 1.0.568 and 1.0.603, Settings > Connect
+# AI, the evening recap); the tap targets are routes the app opens
+# (app/lib/pages/home/home_deep_links.dart; a test pins them).
 _WHATS_NEW = Step(
     'whats_new',
     "What's new in Omi",
     'Omi now keeps recording through reconnects, and recordings upload on their own. Put it on today.',
     '/conversations',
-)
-_OMI_FOR_MAC = Step(
-    'omi_for_mac',
-    'Omi for Mac',
-    'Omi also runs on your Mac and records your calls there. Get it at macos.omi.me with the same account.',
-    '/settings',
 )
 _CONNECT_AI = Step(
     'connect_ai',
@@ -195,9 +188,9 @@ _CONNECT_AI = Step(
     'Connect them in Settings. They can then answer from your Omi conversations and memories.',
     '/settings',
 )
-# Steps 1 to 3, in order.
-SEQUENCE = (_WHATS_NEW, _OMI_FOR_MAC, _CONNECT_AI)
-# Step 4 on, one every 14 days, round and round: use cases, with the three updates in between.
+# Steps 1 and 2, in order (omi_for_mac removed per R-20261214-01: macOS is maintenance-only).
+SEQUENCE = (_WHATS_NEW, _CONNECT_AI)
+# Step 3 on, one every 14 days, round and round: use cases, with the two updates in between.
 ROTATION = (
     Step(
         'meeting',
@@ -224,7 +217,6 @@ ROTATION = (
         'Wear Omi today. It picks out the tasks you mention and lists them in Tasks.',
         '/action-items',
     ),
-    _OMI_FOR_MAC,
     Step(
         'memories',
         'Omi remembers for you',
@@ -349,13 +341,6 @@ def _push_tokens(uid: str, user: Mapping[str, Any]) -> List[str]:
 # ------------------------------------------------------------------ the owner index
 
 
-def _proven(uid: str, history: reactivation_db.PendantHistory) -> bool:
-    """Whether the rows read prove a pendant: the phone app relayed one, or a recording the newest was cut from."""
-    return history.proven or any(
-        notification_db.recording_relayed_by_phone_app(uid, recording_id) for recording_id in history.recording_ids
-    )
-
-
 def _report_recorded(uid: str, arm_name: str, stored: state.Owner, last_end: int) -> bool:
     """The owner recorded again after a step: the sequence's outcome, timed at the recording."""
     properties: Dict[str, Any] = {
@@ -391,29 +376,52 @@ def _observe(uid: str, time_zone: Optional[str], stored: state.Owner, last_end: 
     return 'new_owner' if stored.lapse is None else 'wearing'
 
 
+def _encode_sweep_cursor(account: reactivation_db.Account) -> Optional[str]:
+    if account.first_device_paired_at is None:
+        return None
+    dt = account.first_device_paired_at
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return f'{dt.astimezone(timezone.utc).isoformat()}|{account.uid}'
+
+
+def _decode_sweep_cursor(raw: Optional[str]) -> Optional[Tuple[datetime, str]]:
+    """Decode ``<iso_utc>|<uid>``; legacy bare-uid cursors return None to restart on the indexed sweep."""
+    if not raw or '|' not in raw:
+        return None
+    ts_text, _, uid = raw.partition('|')
+    if not uid:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts_text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc), uid
+
+
 def _sweep_account(account: reactivation_db.Account) -> str:
-    history = reactivation_db.get_pendant_history(account.uid, PENDANT_ROWS)
+    history = reactivation_db.get_pendant_history(account.uid, SWEEP_PENDANT_ROWS)
     if history is None:
         return 'no_pendant_row'
     stored = state.owner(account.uid)
-    # An indexed owner stays one: their proof was read before.
-    if stored.lapse is None and not _proven(account.uid, history):
-        return 'unproven'
     return _observe(account.uid, account.time_zone, stored, int(history.last_end.timestamp()))
 
 
 async def _sweep(deadline: float, outcomes: Counter[str]) -> None:
-    """Read the next slice of accounts into the owner index."""
-    cursor, loops = await run_blocking(db_executor, state.sweep_position)
+    """Read the next slice of paired-pendant accounts into the owner index."""
+    raw_cursor, loops = await run_blocking(db_executor, state.sweep_position)
+    cursor = _decode_sweep_cursor(raw_cursor)
     room = SWEEP_ACCOUNTS_FIRST_LOOP if loops == 0 else SWEEP_ACCOUNTS_PER_PASS
     while room > 0 and monotonic() < deadline:
         page = await run_blocking(
-            db_executor, reactivation_db.get_accounts_page, cursor, min(SWEEP_PAGE_ACCOUNTS, room)
+            db_executor, reactivation_db.get_paired_accounts_page, cursor, min(SWEEP_PAGE_ACCOUNTS, room)
         )
         if not page:
-            cursor, loops = None, loops + 1
+            loops += 1
             outcomes['sweep_finished'] += 1
-            await run_blocking(db_executor, state.save_sweep, cursor, loops)
+            await run_blocking(db_executor, state.save_sweep, None, loops)
             return
         for start in range(0, len(page), _SWEEP_BATCH):
             if monotonic() >= deadline:
@@ -431,9 +439,10 @@ async def _sweep(deadline: float, outcomes: Counter[str]) -> None:
                 return
             for result in results:
                 outcomes['sweep_error' if isinstance(result, BaseException) else f'sweep_{result}'] += 1
-            cursor = batch[-1].uid
+            encoded = _encode_sweep_cursor(batch[-1])
+            cursor = _decode_sweep_cursor(encoded)
             room -= len(batch)
-            await run_blocking(db_executor, state.save_sweep, cursor, loops)
+            await run_blocking(db_executor, state.save_sweep, encoded, loops)
 
 
 # ------------------------------------------------------------------ a step

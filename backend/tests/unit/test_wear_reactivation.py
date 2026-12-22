@@ -178,8 +178,9 @@ class World:
         self.now = NOW
         self.redis = FakeRedis(lambda: self.now.timestamp())
         self.users: Dict[str, Dict[str, Any]] = {}
-        # End of each account's newest pendant-source row, whether the phone app relayed one of
-        # them, and the recordings the newest was cut from.
+        # Pairing timestamps (from paired_pendants / first_device_paired_at) and newest pendant conversation end.
+        self.paired_at: Dict[str, datetime] = {}
+        self.last_seen: Dict[str, datetime] = {}
         self.last_end: Dict[str, datetime] = {}
         self.unproven: set[str] = set()
         self.recordings: Dict[str, Tuple[str, ...]] = {}
@@ -201,13 +202,18 @@ class World:
         async def run_blocking(_executor: Any, fn: Any, *args: Any) -> Any:
             return fn(*args)
 
-        def accounts_page(after_uid: Optional[str], limit: int) -> List[Account]:
+        def paired_accounts_page(after: Optional[Tuple[datetime, str]], limit: int) -> List[Account]:
             self.reads.append('page')
-            uids = sorted(uid for uid in self.users if after_uid is None or uid > after_uid)
-            return [Account(uid, self.users[uid].get('time_zone')) for uid in uids[:limit]]
+            rows = sorted(
+                ((paired_at, uid) for uid, paired_at in self.paired_at.items() if uid in self.users),
+                key=lambda item: (item[0], item[1]),
+            )
+            if after is not None:
+                rows = [item for item in rows if item > after]
+            return [Account(uid, self.users[uid].get('time_zone'), paired_at) for paired_at, uid in rows[:limit]]
 
         def pendant_history(uid: str, rows: int) -> Optional[PendantHistory]:
-            self.reads.append(f'pendant:{uid}')
+            self.reads.append(f'pendant:{uid}:{rows}')
             if uid in self.failing:
                 raise RuntimeError('firestore down')
             if uid not in self.last_end:
@@ -256,7 +262,7 @@ class World:
 
         monkeypatch.setattr(redis_db, 'r', self.redis, raising=False)
         monkeypatch.setattr(push, 'run_blocking', run_blocking)
-        monkeypatch.setattr(push.reactivation_db, 'get_accounts_page', accounts_page)
+        monkeypatch.setattr(push.reactivation_db, 'get_paired_accounts_page', paired_accounts_page)
         monkeypatch.setattr(push.reactivation_db, 'get_pendant_history', pendant_history)
         monkeypatch.setattr(push.notification_db, 'get_silent_device_user', user)
         monkeypatch.setattr(
@@ -274,11 +280,21 @@ class World:
         """What the skip-day pass keeps in Redis about the owner's first proven pendant conversation."""
         self.redis.set(f'skip_day_silence_push:first:{uid}', str(int(at.timestamp())))
 
-    def add(self, uid: str, silent_hours: Optional[float] = 80, time_zone: Optional[str] = LA) -> None:
-        """An account whose newest pendant row ended ``silent_hours`` ago (None: it has none)."""
+    def add(
+        self,
+        uid: str,
+        silent_hours: Optional[float] = 80,
+        time_zone: Optional[str] = LA,
+        paired_at: Optional[datetime] = None,
+    ) -> None:
+        """An account whose newest pendant activity ended ``silent_hours`` ago (None: phone-only, not paired)."""
         self.users[uid] = {'time_zone': time_zone, 'fcm_token': 'legacy'}
         if silent_hours is not None:
-            self.last_end[uid] = self.now - timedelta(hours=silent_hours)
+            last = self.now - timedelta(hours=silent_hours)
+            self.paired_at[uid] = paired_at or last
+            self.last_end[uid] = last
+        elif paired_at is not None:
+            self.paired_at[uid] = paired_at
         self.tokens[uid] = [f'token-{uid}']
 
     def run(self) -> Counter[str]:
@@ -322,22 +338,83 @@ def test_control_is_the_tenth_the_spec_names() -> None:
 
 
 def test_the_steps_and_their_days() -> None:
-    assert [push.step_for(n).slug for n in (1, 2, 3)] == ['whats_new', 'omi_for_mac', 'connect_ai']
-    later = [push.step_for(n).slug for n in range(4, 4 + 2 * len(push.ROTATION))]
+    assert [push.step_for(n).slug for n in (1, 2)] == ['whats_new', 'connect_ai']
+    later = [push.step_for(n).slug for n in range(3, 3 + 2 * len(push.ROTATION))]
     assert later[: len(push.ROTATION)] == later[len(push.ROTATION) :] == [step.slug for step in push.ROTATION]
     assert len(push.ROTATION) >= 6
     assert [push.gap_after(n) for n in (1, 2, 3, 4, 9)] == [
-        timedelta(days=4),
         timedelta(days=7),
         timedelta(days=14),
         timedelta(days=14),
         timedelta(days=14),
+        timedelta(days=14),
     ]
-    assert [push.step_label(n) for n in (1, 2, 3, 4, 20)] == ['r1', 'r2', 'r3', 'later', 'later']
+    assert [push.step_label(n) for n in (1, 2, 3, 4, 20)] == ['r1', 'r2', 'later', 'later', 'later']
     assert push.SILENT_AFTER == timedelta(hours=72) and push.SEND_LOCAL_HOUR == 10
     assert push.OLD_PUSH_GAP == old_push.MIN_GAP
     assert reactivation_db._PENDANT_SOURCES == notification_db.OMI_DEVICE_SOURCES
     assert reactivation_db._PHONE_APP_PLATFORMS == notification_db.PHONE_APP_PLATFORMS
+
+
+def test_omi_for_mac_is_never_scheduled_or_sent_and_legacy_state_advances_cleanly(world: World) -> None:
+    """Regression (R-20261214-01): omi_for_mac is absent from sequence & rotation, and legacy step>=2 state transitions cleanly."""
+    all_steps = [push.step_for(n) for n in range(1, 50)]
+    assert all(step.slug != 'omi_for_mac' for step in all_steps)
+    assert all('macos.omi.me' not in f'{step.title} {step.body}'.lower() for step in all_steps)
+    assert all('omi for mac' not in f'{step.title} {step.body}'.lower() for step in all_steps)
+
+    # Owner A already received legacy step 2 (omi_for_mac) before this change shipped:
+    # next pass advances cleanly to step 3 (meeting) without crashing or re-sending omi_for_mac/whats_new.
+    legacy_uid = _uid_in(push.TEST, skip=1)
+    world.add(legacy_uid, silent_hours=300)
+    lapse_ts = int(world.last_end[legacy_uid].timestamp())
+    world.redis.zadd('wear_reactivation:owners', {legacy_uid: lapse_ts})
+    world.redis.zadd('wear_reactivation:next', {legacy_uid: int(NOW.timestamp()) - 60})
+    world.redis.hset(
+        f'wear_reactivation:state:{legacy_uid}',
+        mapping={
+            'lapse': str(lapse_ts),
+            'step': '2',
+            'last': str(int((NOW - timedelta(days=7)).timestamp())),
+            'tz': LA,
+        },
+    )
+    world.redis.set(f'wear_reactivation:assigned:{legacy_uid}', 'test')
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '2099-01-01T00:00:00+00:00|zzz', 'loops': '1'})
+
+    outcomes = world.run()
+    assert outcomes['sent:later'] == 1
+    assert world.step(legacy_uid) == 3
+    assert len(world.sent) == 1
+    assert world.sent[0].title == push.step_for(3).title
+    result = world.named(push.RESULT_EVENT)[0][1]
+    assert result['step'] == 3 and result['step_id'] == 'meeting'
+
+    # Owner B already had legacy step 2 (omi_for_mac) and records again: conversion emits cleanly without crashing.
+    converted_uid = _uid_in(push.TEST, skip=2)
+    world.add(converted_uid, silent_hours=300)
+    old_lapse_ts = int(world.last_end[converted_uid].timestamp())
+    world.redis.zadd('wear_reactivation:owners', {converted_uid: old_lapse_ts})
+    world.redis.zadd('wear_reactivation:next', {converted_uid: int(NOW.timestamp()) - 60})
+    world.redis.hset(
+        f'wear_reactivation:state:{converted_uid}',
+        mapping={
+            'lapse': str(old_lapse_ts),
+            'step': '2',
+            'last': str(int((NOW - timedelta(days=2)).timestamp())),
+            'tz': LA,
+        },
+    )
+    world.redis.set(f'wear_reactivation:assigned:{converted_uid}', 'test')
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '2099-01-01T00:00:00+00:00|zzz', 'loops': '1'})
+    world.last_end[converted_uid] = NOW - timedelta(hours=1)
+
+    outcomes2 = world.run()
+    assert outcomes2['recorded_again:test'] == 1
+    recorded = [props for uid, props, _at in world.named(push.RECORDED_EVENT) if uid == converted_uid]
+    assert len(recorded) == 1
+    assert recorded[0]['steps'] == 2 and recorded[0]['last_step_id'] != 'omi_for_mac'
+    assert world.step(converted_uid) == 0
 
 
 def test_the_copy_is_plain_and_names_no_offer() -> None:
@@ -413,53 +490,148 @@ def test_a_failing_pass_does_not_escape(world: World, caplog) -> None:
 # ------------------------------------------------------------------ the owner index
 
 
-def test_the_sweep_indexes_proven_owners_only(world: World) -> None:
+def test_the_sweep_indexes_paired_owners_with_recordings_and_skips_phone_only(world: World) -> None:
     world.add('a-owner', silent_hours=200)
     world.add('b-phone-only', silent_hours=None)
-    world.add('c-unproven', silent_hours=200)
-    world.unproven.add('c-unproven')
-    world.add('d-proven-by-recording', silent_hours=200)
-    world.unproven.add('d-proven-by-recording')
-    world.recordings['d-proven-by-recording'] = ('rec-1', 'rec-2')
-    world.relayed.add(('d-proven-by-recording', 'rec-2'))
+    world.add('c-paired-no-convo', silent_hours=None, paired_at=NOW - timedelta(hours=150))
     world.now = NOW - timedelta(hours=3)  # nobody's 10:00 hour: the sweep alone
     outcomes = world.run()
-    assert outcomes['sweep_new_owner'] == 2 and outcomes['sweep_no_pendant_row'] == 1
-    assert outcomes['sweep_unproven'] == 1
-    assert sorted(world.redis.data['wear_reactivation:owners']) == ['a-owner', 'd-proven-by-recording']
+    assert outcomes['sweep_new_owner'] == 1 and outcomes['sweep_no_pendant_row'] == 1
+    assert sorted(world.redis.data['wear_reactivation:owners']) == ['a-owner']
+    # Phone-only user is never read; paired owners read only 1 newest conversation row (not 5).
+    assert 'pendant:b-phone-only:1' not in world.reads
+    assert 'pendant:a-owner:1' in world.reads and 'pendant:c-paired-no-convo:1' in world.reads
     assert world.sent == [] and world.events == []
+
+
+def test_pairing_timestamp_newer_than_recording_never_triggers_false_conversion_or_delays_lapse(world: World) -> None:
+    """Regression for F1/F2: pairing-state sync timestamps never count as pendant recordings."""
+    recorded_at = NOW - timedelta(days=10)
+    # Pairing state was synced much later (e.g. app update on Dec 18), after the last recording.
+    world.add(TEST_UID, silent_hours=240, paired_at=NOW - timedelta(hours=1))
+    world.last_end[TEST_UID] = recorded_at
+    assert world.run()['sent:r1'] == 1
+    assert world.step(TEST_UID) == 1
+    # Lapse is anchored at the true recording end (10 days ago), not the 1h-old pairing timestamp.
+    assert int(world.redis.hgetall(f'wear_reactivation:state:{TEST_UID}')['lapse']) == int(recorded_at.timestamp())
+    # A subsequent sweep seeing an even newer pairing timestamp must not emit Wear Reactivation Recorded.
+    world.paired_at[TEST_UID] = NOW + timedelta(minutes=30)
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '', 'loops': '1'})
+    world.now = NOW + timedelta(hours=1)
+    outcomes = world.run()
+    assert outcomes['sweep_unchanged'] == 1
+    assert world.step(TEST_UID) == 1
+    assert world.named(push.RECORDED_EVENT) == []
 
 
 def test_the_sweep_goes_round_in_slices_and_keeps_its_place(world: World) -> None:
     total = push.SWEEP_ACCOUNTS_FIRST_LOOP + 500
     assert push.SWEEP_ACCOUNTS_PER_PASS < total and push.SWEEP_PAGE_ACCOUNTS < push.SWEEP_ACCOUNTS_PER_PASS
+    base_paired = NOW - timedelta(days=30)
     for n in range(total):
-        world.add(f'acct-{n:05d}', silent_hours=None)
+        # Include ties on identical first_device_paired_at to prove (paired_at, uid) keyset pagination.
+        world.add(
+            f'acct-{n:05d}',
+            silent_hours=None,
+            paired_at=base_paired + timedelta(seconds=n // 10),
+        )
     world.now = NOW - timedelta(hours=3)
     # The first sweep reads the larger slice a pass.
     assert world.run()['sweep_no_pendant_row'] == push.SWEEP_ACCOUNTS_FIRST_LOOP
-    place = {'cursor': f'acct-{push.SWEEP_ACCOUNTS_FIRST_LOOP - 1:05d}', 'loops': '0'}
-    assert world.redis.hgetall('wear_reactivation:sweep') == place
+    first_stop = push.SWEEP_ACCOUNTS_FIRST_LOOP - 1
+    first_cursor = f'{(base_paired + timedelta(seconds=first_stop // 10)).isoformat()}|acct-{first_stop:05d}'
+    assert world.redis.hgetall('wear_reactivation:sweep') == {'cursor': first_cursor, 'loops': '0'}
     outcomes = world.run()
     assert outcomes['sweep_no_pendant_row'] == 500 and outcomes['sweep_finished'] == 1
     assert world.redis.hgetall('wear_reactivation:sweep') == {'cursor': '', 'loops': '1'}
     # After it a pass reads the smaller slice, from the start again.
     assert world.run()['sweep_no_pendant_row'] == push.SWEEP_ACCOUNTS_PER_PASS
-    place = {'cursor': f'acct-{push.SWEEP_ACCOUNTS_PER_PASS - 1:05d}', 'loops': '1'}
-    assert world.redis.hgetall('wear_reactivation:sweep') == place
+    second_stop = push.SWEEP_ACCOUNTS_PER_PASS - 1
+    second_cursor = f'{(base_paired + timedelta(seconds=second_stop // 10)).isoformat()}|acct-{second_stop:05d}'
+    assert world.redis.hgetall('wear_reactivation:sweep') == {'cursor': second_cursor, 'loops': '1'}
+
+
+def test_legacy_bare_uid_sweep_cursor_restarts_indexed_sweep_cleanly(world: World) -> None:
+    world.add('a-owner', silent_hours=200)
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'legacy-bare-uid', 'loops': '2'})
+    world.now = NOW - timedelta(hours=3)
+    outcomes = world.run()
+    assert outcomes['sweep_new_owner'] == 1 and outcomes['sweep_finished'] == 1
+    assert world.redis.hgetall('wear_reactivation:sweep') == {'cursor': '', 'loops': '3'}
+
+
+def test_get_paired_accounts_page_uses_indexed_first_device_paired_at_query_and_cursor() -> None:
+    calls: Dict[str, Any] = {'order_by': [], 'start_after': None, 'limit': None, 'select': None}
+
+    class _Doc:
+        def __init__(self, doc_id: str, data: Dict[str, Any]) -> None:
+            self.id = doc_id
+            self._data = data
+
+        def to_dict(self) -> Dict[str, Any]:
+            return self._data
+
+    t1 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+
+    class _Query:
+        def order_by(self, field: str, direction: Any = None) -> '_Query':
+            calls['order_by'].append(field)
+            return self
+
+        def start_after(self, cursor: Dict[str, Any]) -> '_Query':
+            calls['start_after'] = cursor
+            return self
+
+        def limit(self, value: int) -> '_Query':
+            calls['limit'] = value
+            return self
+
+        def select(self, fields: List[str]) -> '_Query':
+            calls['select'] = list(fields)
+            return self
+
+        def stream(self):
+            return [
+                _Doc(
+                    'uid-paired',
+                    {
+                        'time_zone': LA,
+                        'first_device_paired_at': t1,
+                    },
+                )
+            ]
+
+    class _Users(_Query):
+        def document(self, doc_id: str) -> str:
+            return f'doc_ref:{doc_id}'
+
+    class _Client:
+        def collection(self, name: str) -> _Users:
+            assert name == 'users'
+            return _Users()
+
+    after = (t1, 'uid-prev')
+    page = reactivation_db.get_paired_accounts_page(after, 250, firestore_client=_Client())
+    assert calls['order_by'] == ['first_device_paired_at', '__name__']
+    assert calls['start_after'] == {'first_device_paired_at': t1, '__name__': 'doc_ref:uid-prev'}
+    assert calls['limit'] == 250
+    assert calls['select'] == ['time_zone', 'first_device_paired_at']
+    assert page == [Account('uid-paired', LA, t1)]
 
 
 def test_a_sweep_that_reads_nothing_stays_where_it_was(world: World, caplog) -> None:
     batch = push._SWEEP_BATCH
+    base_paired = NOW - timedelta(hours=200)
     for n in range(2 * batch):
-        world.add(f'acct-{n:03d}', silent_hours=200)
+        world.add(f'acct-{n:03d}', silent_hours=200, paired_at=base_paired)
     second = {f'acct-{n:03d}' for n in range(batch, 2 * batch)}
     world.failing.update(second)
     world.now = NOW - timedelta(hours=3)
     with caplog.at_level(logging.ERROR):
         outcomes = world.run()
     assert outcomes['sweep_new_owner'] == batch and outcomes['sweep_stopped'] == 1
-    assert world.redis.hgetall('wear_reactivation:sweep')['cursor'] == f'acct-{batch - 1:03d}'
+    expected_cursor = f'{base_paired.isoformat()}|acct-{batch - 1:03d}'
+    assert world.redis.hgetall('wear_reactivation:sweep')['cursor'] == expected_cursor
     assert 'wear_reactivation sweep_failed error_type=RuntimeError' in caplog.text
     # One account that cannot be read does not hold the sweep back.
     world.failing = {f'acct-{batch:03d}'}
@@ -497,7 +669,7 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
         world.now = NOW + timedelta(hours=hours)
         assert not any(name.startswith('sent') for name in world.run())
     days = 0
-    for number, gap in ((2, 4), (3, 7), (4, 14), (5, 14)):
+    for number, gap in ((2, 7), (3, 14), (4, 14)):
         days += gap
         world.now = NOW + timedelta(days=days - 1)
         world.run()
@@ -508,7 +680,6 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
         assert world.sent[-1].title == push.step_for(number).title
     assert [e[1]['step_id'] for e in world.named(push.RESULT_EVENT)] == [
         'whats_new',
-        'omi_for_mac',
         'connect_ai',
         'meeting',
         'daily_recap',
@@ -522,7 +693,7 @@ def test_the_whole_sequence_then_a_recording_ends_it(world: World) -> None:
     assert world.run()['sweep_recorded_again:test'] == 1
     ((uid, properties, at),) = world.named(push.RECORDED_EVENT)
     assert uid == TEST_UID and at == recorded
-    assert properties['steps'] == 5 and properties['arm'] == 'test' and properties['last_step_id'] == 'daily_recap'
+    assert properties['steps'] == 4 and properties['arm'] == 'test' and properties['last_step_id'] == 'daily_recap'
     assert properties['silent_days'] == (recorded - lapse).days and properties['hours_since_last_step'] == 48
     assert properties['channel'] == 'push'
     assert world.step(TEST_UID) == 0
@@ -550,7 +721,7 @@ def test_control_takes_the_same_steps_and_gets_no_push(world: World) -> None:
     assert world.step(CONTROL_UID) == 1
     # No hold on the 24 to 72 h push: control keeps today's pushes.
     assert not world.redis.exists(f'users:{CONTROL_UID}:silent_device_push')
-    world.now = NOW + timedelta(days=4)
+    world.now = NOW + timedelta(days=7)
     assert world.run()['control_held:r2'] == 1
     world.last_end[CONTROL_UID] = world.now + timedelta(hours=5)
     world.now += timedelta(hours=6)
@@ -588,7 +759,7 @@ def test_an_owner_wearing_again_before_step_one_is_left_alone(world: World) -> N
     world.last_end[TEST_UID] = NOW - timedelta(hours=1)
     world.now = NOW
     # The sweep has not come round: the step's own read sees the recording.
-    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '2099-01-01T00:00:00+00:00|zzz', 'loops': '1'})
     outcomes = world.run()
     assert outcomes['wearing'] == 1 and world.sent == [] and world.events == []
     assert world.next_at(TEST_UID) == NOW - timedelta(hours=1) + timedelta(hours=72)
@@ -653,7 +824,7 @@ def test_an_account_that_is_gone_leaves_the_sequence(world: World, gone: str) ->
     world.add(TEST_UID, silent_hours=80)
     world.now = NOW - timedelta(hours=3)
     world.run()
-    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '2099-01-01T00:00:00+00:00|zzz', 'loops': '1'})
     if gone == 'account':
         del world.users[TEST_UID]
     else:
@@ -671,7 +842,7 @@ def test_an_indexed_owner_with_no_pendant_conversation_keeps_their_place(world: 
     world.add(TEST_UID, silent_hours=80)
     world.now = NOW - timedelta(hours=3)
     world.run()
-    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '2099-01-01T00:00:00+00:00|zzz', 'loops': '1'})
     del world.last_end[TEST_UID]
     world.now = NOW
     assert world.run()['sent:r1'] == 1
@@ -681,7 +852,7 @@ def test_an_indexed_owner_with_no_pendant_conversation_keeps_their_place(world: 
     world.now = NOW + timedelta(days=1)
     outcomes = world.run()
     assert outcomes['sweep_no_pendant_row'] == 1 and len(world.sent) == 1
-    world.now = NOW + timedelta(days=4)
+    world.now = NOW + timedelta(days=7)
     assert world.run()['sent:r2'] == 1
 
 
@@ -690,7 +861,7 @@ def test_an_account_never_indexed_with_no_pendant_conversation_is_not_held(world
     del world.last_end[TEST_UID]
     world.redis.zadd('wear_reactivation:next', {TEST_UID: int(NOW.timestamp()) - 60})
     world.redis.hset(f'wear_reactivation:state:{TEST_UID}', mapping={'tz': LA})
-    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '2099-01-01T00:00:00+00:00|zzz', 'loops': '1'})
     assert world.run()['no_pendant_row'] == 1 and world.sent == []
     assert world.next_at(TEST_UID) is None
 
@@ -711,7 +882,7 @@ def test_a_time_zone_that_moved_is_read_fresh(world: World) -> None:
     world.add(TEST_UID, silent_hours=80)
     world.now = NOW - timedelta(hours=3)
     world.run()
-    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': 'zzz', 'loops': '1'})
+    world.redis.hset('wear_reactivation:sweep', mapping={'cursor': '2099-01-01T00:00:00+00:00|zzz', 'loops': '1'})
     world.users[TEST_UID]['time_zone'] = TOKYO
     world.now = NOW
     assert world.run()['not_send_hour'] == 1 and world.sent == []
@@ -786,11 +957,13 @@ def test_a_pass_out_of_time_takes_first_the_owners_whose_hours_end_soonest(
 
 def test_a_busy_pass_gives_the_sweep_less_time(world: World, stopwatch: Dict[str, float]) -> None:
     for n in range(320):
-        world.add(f'never-{n:03d}', silent_hours=None)
+        world.add(f'paired-{n:03d}', silent_hours=10)
     stopwatch['per_read'] = 0.1
 
     def swept(outcomes: Counter[str]) -> int:
-        return sum(count for name, count in outcomes.items() if name.startswith('sweep_no_'))
+        return sum(count for name, count in outcomes.items() if name.startswith('sweep_')) - outcomes.get(
+            'sweep_finished', 0
+        )
 
     assert swept(world.run()) == 320
     # More owners waiting than the pass counts as quiet (here ones whose accounts are gone).
