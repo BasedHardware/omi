@@ -309,6 +309,21 @@ void main() {
     expect(flagReads, 1);
   });
 
+  testWidgets('Omi variants do not start a pendant gap or inherit one from an old classification', (tester) async {
+    seed();
+    final original = preferences.btDevice;
+    for (final model in ['Omi DevKit 2', 'Omi Neo', 'Omi Glass', 'Friend DevKit']) {
+      preferences.btDevice = original.copyWith(modelNumber: model);
+      await pumpHome(tester);
+      expect(flagReads, 0);
+      expect(find.byKey(cardKey), findsNothing);
+      preferences.recordPendantLink(original);
+      preferences.recordPendantLink(preferences.btDevice,
+          disconnectedAt: DateTime.now().subtract(const Duration(days: 4)));
+      expect(preferences.pendantOfflineSince, 0);
+    }
+  });
+
   testWidgets('same-day suppression skips the flag', (tester) async {
     seed();
     preferences.pendantDropoffSurfaceLastDay = DateTime.now().toIso8601String().split('T').first;

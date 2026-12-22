@@ -1377,7 +1377,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
   void _recordPendantLoss() {
     final device = capabilityNormalizedDevice;
-    if (_isDisposed || device == null || connectedDevice?.id != device.id || !device.isPendant) return;
+    if (_isDisposed || device == null || connectedDevice?.id != device.id) return;
     final prefs = SharedPreferencesUtil();
     if (_connectedFor != null && _connectedFor!.uid != prefs.uid) return;
     prefs.recordPendantLink(device, disconnectedAt: _clock());

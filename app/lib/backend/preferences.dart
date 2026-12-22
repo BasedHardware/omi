@@ -29,6 +29,7 @@ import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/logger.dart';
@@ -963,7 +964,7 @@ class SharedPreferencesUtil {
   }
 
   void recordPendantLink(BtDevice device, {DateTime? disconnectedAt}) {
-    if (!device.isPendant || uid.isEmpty) return;
+    if (uid.isEmpty || !PendantAbsence.isPendant(device)) return;
     final key = _offlineKey(device.id);
     if (disconnectedAt == null) {
       if (getInt(key) != 0) unawaited(remove(key));

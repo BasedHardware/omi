@@ -16,6 +16,7 @@ def row(uid, event, hours=0, **props):
         "properties": {
             "client_app_profile": "production",
             "occurred_at": (START + timedelta(hours=hours)).isoformat(),
+            "hardware_family": "friend_pendant" if props.get("type") == "friendPendant" else "omi_cv1",
             **props,
         },
     }
@@ -35,6 +36,9 @@ class ReconnectTest(unittest.TestCase):
             row("b", CONNECTED, -1, type="omi"),
             row("b", CONNECTED, 0, type="omi"),
             row("b", CONNECTED, 1, type="appleWatch"),
+            row("b", CONNECTED, 1, type="omi", hardware_family="omi_devkit"),
+            row("b", CONNECTED, 1, type="omi", hardware_family="omi_neo"),
+            row("b", CONNECTED, 1, type="omi", hardware_family="omi_glass"),
             row("b", CONNECTED, 1, type="omi", client_app_profile="local_dev"),
             row("c", CONNECTED, 168.001, type="omi"),
             row("d", CONNECTED, 24, type="omi"),

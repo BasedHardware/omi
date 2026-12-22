@@ -114,6 +114,7 @@ void main() {
         final connection = analytics.events['Device Connected']!;
         expect(eligible['arm'], 'treatment');
         expect(connection['type'], 'omi');
+        expect(connection['hardware_family'], 'omi_cv1');
         final start = DateTime.parse(eligible['occurred_at'] as String);
         final end = DateTime.parse(connection['occurred_at'] as String);
         expect(start.isUtc && end.isUtc && !end.isBefore(start), isTrue);

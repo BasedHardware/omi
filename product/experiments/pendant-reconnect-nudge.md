@@ -55,7 +55,7 @@ users in the denominator. Never deduplicate by installation.
 
 All of:
 
-1. A saved pendant paired to the signed-in account (`DeviceType.omi` or `DeviceType.friendPendant`).
+1. A saved pendant paired to the signed-in account (Omi CV1 or Friend Pendant, as in the pendant-stop survey).
 2. At least 72 elapsed hours since the observed end of a live link. A new link
    clears the offline clock for that account and pendant. If loss was unobserved,
    start conservatively at the first disconnected launch with pairing evidence.
@@ -80,7 +80,9 @@ no second surface. Control receives nothing and is never contacted.
 
 **Primary outcome** is a successful pendant reconnection in the 168 hours
 after first enrollment. Count at least one mobile `Device Connected` with
-`properties.type` equal to `omi` or `friendPendant` in (start, start + 168h].
+the pair `properties.type` and `properties.hardware_family` equal to
+`omi` and `omi_cv1` or `friendPendant` and `friend_pendant` in (start, start + 168h].
+The hardware family excludes DevKit, Neo and Glass despite a shared Omi type.
 This measures a new link observed by DeviceProvider on any of the person's
 phones. Attempts, taps, watches, pairing events and daily totals do not qualify.
 

@@ -353,7 +353,7 @@ void main() {
         PendantReconnectNudge.evaluate(
           enabled: true,
           uid: preferences.uid,
-          hasPairedPendant: device.isPendant,
+          hasPairedPendant: PendantAbsence.isPendant(device),
           now: now,
           lastConnectedAt: preferences.pendantOfflineSince,
           lastShownAt: 0,

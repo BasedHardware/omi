@@ -62,7 +62,10 @@ def readout(rows, as_of):
                 continue
         elif props.get("client_app_profile") != "production":
             continue
-        if event == CONNECTED and props.get("type") not in ("omi", "friendPendant"):
+        if event == CONNECTED and (props.get("type"), props.get("hardware_family")) not in {
+            ("omi", "omi_cv1"),
+            ("friendPendant", "friend_pendant"),
+        }:
             continue
         uid = row["distinct_id"]
         if not isinstance(uid, str) or not uid.strip():

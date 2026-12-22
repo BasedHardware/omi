@@ -132,7 +132,7 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
   bool get _stillOffline =>
       widget.uid == _preferences.uid &&
       !widget.pendantConnected &&
-      _preferences.btDevice.isPendant &&
+      PendantAbsence.isPendant(_preferences.btDevice) &&
       _shownForGap == _preferences.pendantOfflineSince;
 
   bool _canRestore(DateTime now) =>
@@ -141,7 +141,7 @@ class _PendantReconnectNudgeCardState extends State<PendantReconnectNudgeCard> w
       _preferences.lastSyncAlertTimestamp < _preferences.pendantReconnectNudgeLastShownAt;
 
   Duration? _eligibleGap(DateTime now) => PendantReconnectNudge.eligibleGap(
-        hasPairedPendant: _preferences.btDevice.isPendant,
+        hasPairedPendant: PendantAbsence.isPendant(_preferences.btDevice),
         now: now,
         lastConnectedAt: _preferences.pendantOfflineSince,
         lastShownAt: _preferences.pendantReconnectNudgeLastShownAt,
@@ -315,7 +315,7 @@ class HomePendantReconnectNudge extends StatelessWidget {
     });
     final paying = context.select<UsageProvider?, bool?>((usage) => usage?.subscription?.subscription.plan.isPaid);
     final pendantConnected = context.select<DeviceProvider?, bool>(
-      (device) => device == null || device.isConnected || device.connectedDevice?.isPendant == true,
+      (device) => device == null || device.isConnected || PendantAbsence.isPendant(device.connectedDevice),
     );
     return PendantReconnectNudgeCard(
       uid: uid,
