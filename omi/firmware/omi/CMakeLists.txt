@@ -56,6 +56,8 @@ file(GLOB core_sources
     src/lib/core/battery_guard.c
     src/lib/core/button.c
     src/lib/core/capture_mute.c
+    src/lib/core/capture_mute_feedback.c
+    src/lib/core/led_status.c
     src/lib/core/monitor.c
     src/lib/core/unit_id.c
 )

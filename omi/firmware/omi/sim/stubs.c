@@ -82,6 +82,10 @@ void play_haptic_milli(uint32_t duration)
 {
     ARG_UNUSED(duration);
 }
+void play_haptic_pulses(uint8_t pulses)
+{
+    ARG_UNUSED(pulses);
+}
 void haptic_off(void) {}
 #endif
 

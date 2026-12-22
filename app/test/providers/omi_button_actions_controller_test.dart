@@ -562,6 +562,42 @@ void main() {
     provider.dispose();
   });
 
+  test('mute double-tap leaves pendant haptic to confirmed mute feedback', () async {
+    SharedPreferencesUtil().doubleTapAction = 1;
+    final pulses = <int>[];
+    final provider = _NoSocketCaptureProvider(
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+
+    provider.handleButtonEventForTesting('test-id', 2);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(pulses, isEmpty);
+  });
+
+  test('non-mute double-tap still sends the generic pendant acknowledgement', () async {
+    SharedPreferencesUtil().doubleTapAction = 0;
+    final pulses = <int>[];
+    final provider = _NoSocketCaptureProvider(
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+
+    provider.handleButtonEventForTesting('test-id', 2);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(pulses, [1]);
+  });
+
   test('cancelTutorialOwnedVoiceSession cancels a tutorial-owned session', () {
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
     final provider = _NoSocketCaptureProvider(speakerHaptic: (_, __) async => true);

@@ -24,6 +24,17 @@ int haptic_init(void);
 void play_haptic_milli(uint32_t duration);
 
 /**
+ * @brief Play a short counted pulse pattern.
+ *
+ * Each pulse is 100 ms on, with 100 ms off between pulses. A later
+ * play_haptic_milli() or play_haptic_pulses() call cancels any pattern
+ * still in progress so BLE haptic commands and mute feedback share one motor.
+ *
+ * @param pulses Number of pulses (0 stops the motor).
+ */
+void play_haptic_pulses(uint8_t pulses);
+
+/**
  * @brief Register the Haptic BLE service.
  *
  * Registers the GATT service for controlling the haptic motor over Bluetooth.
