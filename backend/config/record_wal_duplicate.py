@@ -68,6 +68,7 @@ RETAINED_DONORS_FIELD = 'wal_duplicate_retained_donors_v1'
 AUDIO_PURGE_CUSTODY_FIELDS = (
     ORIGINAL_FIELD,
     ORIGINAL_IDS_FIELD,
+    PROJECTED_ORIGINAL_IDS_FIELD,
     SETTLED_FIELD,
     RETAINED_DONORS_FIELD,
     MERGE_TARGET_FIELD,
@@ -82,7 +83,7 @@ def has_separate_original(row) -> bool:
 
 def has_retained_custody(row) -> bool:
     """Unsupported lineage writers must defer even when settlement is disabled."""
-    return bool(row and row.get(ORIGINAL_FIELD)) or has_duplicate_custody(row)
+    return has_separate_original(row) or has_duplicate_custody(row)
 
 
 def has_duplicate_custody(row) -> bool:
