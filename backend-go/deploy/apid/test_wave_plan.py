@@ -1109,10 +1109,20 @@ def test_indexed_list_reads_bind_only_the_list_wave():
 
 
 
-@pytest.mark.parametrize("name", ["OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT", "OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS"])
-def test_transcript_v1_owner_vars_hold_only_p1(name):
-    # SCA-9191 lead decision (2026-12-18): P1 serves only while both owner variables are unset on
-    # every serving backend; P2 and D1 do not read them.
+def test_transcript_percent_is_safe_only_for_the_exact_capture_poll():
+    p1 = wave_plan.wave("P1")
+    serving = matching_backend(p1)
+    serving["backend-prod-00001"].append({"name": "OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT", "value": "25"})
+    assert not wave_plan.backend_drift(p1, serving)[0]
+    for name in ("P1", "future-home"):
+        broader = deepcopy(p1)
+        broader["name"] = name
+        broader["routes"][0]["queryParameterMatches"][0]["exactMatch"] = "completed"
+        assert "outside the capture poll" in wave_plan.backend_drift(broader, serving)[0][0]
+
+
+def test_transcript_certified_owners_still_hold_p1():
+    name = "OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS"
     p1 = wave_plan.wave("P1")
     assert name in wave_plan.backend_env_names(p1)
     assert not any(name in wave_plan.backend_env_names(wave_plan.wave(n)) for n in ("P2", "D1"))
