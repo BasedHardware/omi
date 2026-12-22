@@ -72,9 +72,13 @@ def test_every_declared_collection_is_exported_and_unknown_or_token_collections_
     user.collection('goals').document(marker('goals')).collection('not_declared_child').document('a').set(
         {'note': 'unknown-child-contents'}
     )
-    # A subcollection whose parent document was never written is still the user's data.
-    user.collection('conversations').document('orphan').collection('prerecorded').document('a').set(
-        {'note': 'orphan-segment'}
+    # Nothing below a conversation the export omits may reach the file.
+    deleted = user.collection('conversations').document('deleted-one')
+    deleted.set({**SHAPES['conversations'], 'id': 'deleted-one', 'deleted': True})
+    for parent in (deleted, user.collection('conversations').document('hard-deleted')):
+        parent.collection('prerecorded').document('a').set({'note': 'deleted-segment'})
+    user.collection('phone_numbers').document('damaged').set(
+        {'data_protection_level': 'enhanced', 'phone_number': 'damaged-ciphertext'}
     )
 
     export = data_export.iter_user_data_export_streaming if streaming else data_export.iter_user_data_export
@@ -87,11 +91,13 @@ def test_every_declared_collection_is_exported_and_unknown_or_token_collections_
         if isinstance(entry, registry.Export) and path != 'memories' and marker(path) not in body
     ]
     assert not missing
-    assert 'orphan-segment' in body
+    assert 'deleted-segment' not in body
     manifest = payload['export_manifest']
     assert manifest['undeclared'] == ['goals/not_declared_child', 'not_declared_yet']
     # Importing the database layer makes seeding also write projections, which are left out too.
     assert manifest['left_out']['integrations'] == registry.USER_COLLECTIONS['integrations']
-    assert '$undecodable' not in body
+    assert {'id': 'damaged', '$undecodable': True} in payload['other_data']['phone_numbers']
+    assert body.count('$undecodable') == 1
+    assert 'damaged-ciphertext' not in body
     for secret in ('token-contents', 'unknown-contents', 'unknown-child-contents'):
         assert secret not in body

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import IO, Any, Collection, Iterator, Mapping
+from typing import IO, Any, Collection, Iterable, Iterator, Mapping
 
 from database import _client as database_client
 from utils.other.portability_read import (
@@ -151,22 +151,22 @@ def iter_user_child_collections(
     wanted: Collection[str],
     found: set[str],
     *,
-    skip_ids: Collection[str] = (),
+    parent_ids: Iterable[str] | None = None,
     firestore_client: Any | None = None,
 ) -> Iterator[tuple[str, Mapping[str, Any] | None]]:
     """Walk each parent document's subcollections once.
 
+    ``parent_ids`` limits the walk to those documents, so nothing below a parent the export omits is read.
     Yields ``(name, row)`` for the ``wanted`` ones and adds every name that exists to ``found``. A ``(name, None)``
     tick follows each 100th parent so a streaming response keeps sending while there is nothing to yield.
     """
 
     client = firestore_client if firestore_client is not None else database_client.get_firestore_client()
     parents = client.collection('users').document(uid).collection(parent_collection_name)
-    parent_stream = iter_portability_guarded(parents.list_documents())
+    documents = parents.list_documents() if parent_ids is None else (parents.document(i) for i in parent_ids)
+    parent_stream = iter_portability_guarded(documents)
     try:
         for index, parent in enumerate(parent_stream, start=1):
-            if parent.id in skip_ids:
-                continue
             check_portability_read()
             for child in parent.collections():
                 found.add(f'{parent_collection_name}/{child.id}')

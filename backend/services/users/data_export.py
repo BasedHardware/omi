@@ -270,7 +270,7 @@ def _yield_section(name: str, sections: Mapping[str, Iterable[Mapping[str, Any]]
     yield '  },\n'
 
 
-def _yield_nested_records(uid: str, found: set[str], skip_conversation_ids: set[str]) -> Iterator[str]:
+def _yield_nested_records(uid: str, found: set[str], conversation_ids: Sequence[str]) -> Iterator[str]:
     """Walk every declared parent once, writing the subcollections that have no section of their own."""
     yield '  "nested_records": [\n'
     first = True
@@ -280,8 +280,9 @@ def _yield_nested_records(uid: str, found: set[str], skip_conversation_ids: set[
             for child in registry.children(parent)
             if getattr(registry.USER_COLLECTIONS[f'{parent}/{child}'], 'section', None) == 'nested_records'
         }
+        # Deleted, failed and quarantined conversations are not in the file, so neither is anything below them.
         rows = _iter_user_child_collections(
-            uid, parent, wanted, found, skip_ids=skip_conversation_ids if parent == 'conversations' else ()
+            uid, parent, wanted, found, parent_ids=conversation_ids if parent == 'conversations' else None
         )
         for child, row in rows:
             if row is None:
@@ -322,6 +323,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
     claim_status_cache: dict[str, str] = {}
     anchor_by_device: dict[str, datetime | None] = {}
     quarantined_conv_ids: set[str] = set()
+    exported_conv_ids: list[str] = []
 
     def _anchor_for_row(row: Mapping[str, Any]) -> datetime | None:
         raw_device = row.get("client_device_id") or row.get("device_key")
@@ -384,6 +386,8 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
             if not first:
                 yield ",\n"
             first = False
+            if isinstance(conv_id, str) and conv_id:
+                exported_conv_ids.append(conv_id)
             yield "    " + _dumps_record(conv, indent=4)
     finally:
         raw_conversations.close()
@@ -569,7 +573,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
 
     found = set(_list_user_collections(uid))
     yield ",\n"
-    yield from _yield_nested_records(uid, found, quarantined_conv_ids)
+    yield from _yield_nested_records(uid, found, exported_conv_ids)
     yield ',\n  "export_manifest": ' + _dumps(_export_manifest(found), indent=2)
 
     yield "\n"

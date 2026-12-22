@@ -14,10 +14,9 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional
 
 from database.open_loops import _reveal as reveal_open_loop
-from database.phone_calls import _prepare_phone_number_for_read
 from database.review_store import decode_doc
-from database.screen_frames import _prepare_screen_frame_for_read
 from utils import encryption
+from utils.other.portability_read import verified_encrypted_read
 
 logger = logging.getLogger(__name__)
 
@@ -53,12 +52,30 @@ def _proactivity(uid: str, row: Row) -> Row:
     return row
 
 
+# The product readers tolerate a failed decrypt by returning the ciphertext. An export must not.
+def _decrypted(uid: str, value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    return verified_encrypted_read(value, encryption.decrypt(value, uid))
+
+
 def _phone_number(uid: str, row: Row) -> Row:
-    return _prepare_phone_number_for_read(row, uid)
+    if row.get('data_protection_level') == 'enhanced' and 'phone_number' in row:
+        return {**row, 'phone_number': _decrypted(uid, row['phone_number'])}
+    return row
 
 
 def _screen_frame(uid: str, row: Row) -> Row:
-    return _prepare_screen_frame_for_read(row, uid)
+    if row.get('data_protection_level') != 'enhanced':
+        return row
+    result = dict(row)
+    for field in ('caption', 'screen_summary'):
+        if field in result:
+            result[field] = _decrypted(uid, result[field])
+    names = result.get('visible_participant_names')
+    if isinstance(names, list):
+        result['visible_participant_names'] = [_decrypted(uid, name) for name in names]
+    return result
 
 
 def decode_row(uid: str, entry: Export, row: Mapping[str, Any]) -> Row:
@@ -163,6 +180,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'x_posts': _OTHER,
     'open_loops': Export(decode=_loop),
     'open_loop_cards': Export(decode=_loop),
+    'open_loop_claims': _LEASE,
     'dream_vocabulary': _REVIEWED,
     'review_proposals': _REVIEWED,
     'review_answers': _REVIEWED,
