@@ -33,7 +33,9 @@ void main() {
   tearDown(() => ServiceManager.instance().device.reconnectPaused = false);
 
   testWidgets('DFU waits for native BLE release even beyond the two-second settling delay', (tester) async {
-    final provider = DeviceProvider()..connectedDevice = BtDevice.empty();
+    final provider = DeviceProvider()
+      ..connectedDevice = BtDevice.empty().copyWith(id: 'target')
+      ..isConnected = true;
     addTearDown(provider.dispose);
     final messenger = tester.binding.defaultBinaryMessenger;
     final release = Completer<void>();
@@ -51,7 +53,7 @@ void main() {
     }
     var prepared = false;
     final pending = Future<void>(() async {
-      await provider.prepareDFU();
+      await provider.prepareDFU('target');
       prepared = true;
     });
     await tester.pump(const Duration(seconds: 3));
@@ -63,6 +65,28 @@ void main() {
     await pending;
     expect(prepared, isTrue);
   });
+
+  for (final (live, connected) in [(null, false), ('other', true), ('target', false)]) {
+    test('DFU refuses a stale target before BLE teardown (live: $live, connected: $connected)', () async {
+      final provider = DeviceProvider()
+        ..connectedDevice = live == null ? null : BtDevice.empty().copyWith(id: live)
+        ..isConnected = connected;
+      addTearDown(provider.dispose);
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      for (final method in ['configureSavedReconnect', 'unmanageDevice']) {
+        final channel = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.$method';
+        addTearDown(() => messenger.setMockMessageHandler(channel, null));
+        messenger.setMockMessageHandler(channel, (_) async {
+          calls.add(method);
+          return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[]);
+        });
+      }
+      await expectLater(provider.prepareDFU('target'), throwsStateError);
+      expect(calls, isEmpty);
+      expect(ServiceManager.instance().device.reconnectPaused, isFalse);
+    });
+  }
 
   test('a late disarm after timeout cannot release the next DFU attempt', () async {
     final owner = DeviceService(reconnectKilled: () => true)..reconnectPaused = true;
@@ -145,9 +169,11 @@ void main() {
       }
       final connection = service.connectionFor(id);
       expect(connection?.status, scenario.connected ? DeviceConnectionState.connected : null);
-      final provider = DeviceProvider()..connectedDevice = device;
+      final provider = DeviceProvider()
+        ..connectedDevice = device
+        ..isConnected = true;
       addTearDown(provider.dispose);
-      final release = scenario.dfu ? provider.prepareDFU() : service.disconnectDevice(id);
+      final release = scenario.dfu ? provider.prepareDFU(id) : service.disconnectDevice(id);
       if (scenario.dfu && scenario.failure != null) {
         await expectLater(release, throwsStateError);
       } else {
