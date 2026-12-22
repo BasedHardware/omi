@@ -76,16 +76,15 @@ extension _WalJobCompletion on LocalWalSyncImpl {
           await Future.wait(slice.map((e) async => (e.key, e.value, waited?[e.key] ?? await _jobStatusFetcher(e.key))));
       if (!_isCurrent(generation)) return resp;
 
-      for (final (watchedId, members, fetch) in fetched) {
+      for (final (jobId, members, fetch) in fetched) {
         if (!fetch.pollAdmitted) continue;
         polledJobs++;
-        if (longPoll && waited == null && _receiptWaiter?.handles(watchedId) == true) {
+        if (longPoll && waited == null && _receiptWaiter?.handles(jobId) == true) {
           // Keeps a longer server hint: defer only ever moves a deadline later.
-          _jobPoller.defer(watchedId, ReceiptWaiter.backstop.inMilliseconds);
+          _jobPoller.defer(jobId, ReceiptWaiter.backstop.inMilliseconds);
         }
-        // Baseline reads the handle from the first member after the fetch.
-        final jobId = longPoll ? watchedId : members.first.jobId;
-        if (longPoll && !members.any((w) => _stillUploadedUnder(w, jobId))) continue;
+        // A cancellation can move a sibling to a new job while the original GET is in flight.
+        if (!members.any((w) => _stillUploadedUnder(w, jobId))) continue;
         final memberWalIds = members.map((w) => w.id).toList();
         switch (fetch.outcome) {
           case SyncJobFetchOutcome.throttled:
