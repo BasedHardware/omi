@@ -429,3 +429,27 @@ the listener's acceptance and acknowledgement conditions.
 
 The endpoint depends on Lane B's queue-only operation and read-only marker reader. See
 [the deletion rollout](../../docs/account-deletion-erase.md) for activation and rollback.
+
+## Audio, custody and age metrics (SCA-10339)
+
+Counters count once per committed row change, after commit: a repeated upload, a duplicate
+settle, a replayed receipt and a repeated expiry sweep add nothing. A process that dies between
+commit and increment loses the event and never repeats it. They use Python's names, labels and
+seconds, from GKE instead of Cloud Run, so a query without a `cluster="__run__"` selector adds both
+engines. Each Go chunk is counted only here; Python never sees it.
+
+| Metric | Labels | Meaning |
+| --- | --- | --- |
+| `omi_batch_pipeline_vendor_attempt_audio_seconds_total` | `provider` (modulate, soniox), `outcome` (ok, empty_validated, abandoned) | Capture seconds of paid vendor attempts when they settle. `abandoned` is a paid attempt that failed or whose authorization expired. A refused send that was never paid adds nothing. |
+| `omi_batch_pipeline_completed_audio_seconds_total` | `outcome` (success, silence, no_recoverable_speech) | Seconds of chunks that completed, including silent ones at admission. |
+| `omi_batch_pipeline_correctness_audio_seconds_total` | `event` (admitted, failed) | Seconds of newly inserted chunks, and of chunks that failed on a settle, a terminal GPU failure or an expired paid reservation. Not counted: privacy fences, allowance expiry and engine seals. |
+| `omi_go_batch_held_audio_seconds`, `omi_go_batch_held_audio_truncated` | none | Leader only. Seconds parked for allowance or funding; a lower bound while truncated is 1 (500,000 rows read). |
+| `omi_go_batch_oldest_age_seconds` | `stage` (unpublished_session, ready_chunk, held_chunk) | Leader only. Age of the oldest session the publisher owes, oldest claimable pending chunk, and oldest held chunk. 0 when none waits. |
+| `omi_go_batch_age_observed_at_seconds`, `omi_go_batch_age_samples_total{outcome}` | | Leader only. Time of the last good age sample, and attempts. The age series disappear after three minutes without a sample. |
+| `omi_go_batch_sampler_leader` | none | 1 on the one replica holding the Postgres advisory lock (keys 1651733353, 1) that runs the custody and age passes. |
+| `omi_go_batch_custody_passes_total` | `outcome` (ok, error) | Custody passes. Leader only. |
+| `omi_go_batch_custody_last_success_timestamp_seconds`, `omi_go_batch_custody_pass_duration_seconds` | none | Last good pass. The two owner gauges above are withdrawn 15 minutes after it. |
+
+`CustodyCounts` walks outstanding chunks and unlinked sessions in pages of 5,000 rows by index,
+merging owner sets, and fails with an error beyond 1,200 pages (six million rows) instead of
+undercounting. The age queries are index range reads that stop at their first match.
