@@ -126,7 +126,6 @@ def durable_loop(monkeypatch):
     monkeypatch.setattr(finalizer, 'get_cached_user_geolocation', lambda *_: None)
     monkeypatch.setattr(finalizer, 'apply_call_metadata', lambda _uid, conv: conv)
     monkeypatch.setattr(finalizer, 'warm_rollout_cohorts', AsyncMock())
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', Mock())
     monkeypatch.setattr(
         finalizer, 'process_conversation', lambda uid, lang, conv, **kw: processing._get_structured(uid, lang, conv)
     )

@@ -4,9 +4,78 @@ import copy
 import json
 from pathlib import Path
 
+import yaml
+
 from scripts import check_app_client_openapi_compatibility as checker_module
 
 ROOT = Path(__file__).resolve().parents[3]
+OPENAPI_CONTRACT_RECOVERY_DEADLINE_SECONDS = 480
+
+
+def openapi_contract_checkout_recovery_gaps(text: str) -> list[str]:
+    """Reasons the OpenAPI Contract full-history checkout can red a clean commit during an outage."""
+    gaps: list[str] = []
+    document = yaml.safe_load(text)
+    jobs = document.get('jobs', {}) if isinstance(document, dict) else {}
+    job = jobs.get('openapi-contract')
+    if not isinstance(job, dict):
+        return ['openapi-contract has no openapi-contract job']
+    ceiling = job.get('timeout-minutes')
+    if not isinstance(ceiling, int) or ceiling < 30:
+        gaps.append('openapi-contract job ceiling cannot admit checkout, recovery and checks')
+    steps = job.get('steps', [])
+    checkouts = [index for index, step in enumerate(steps) if str(step.get('uses', '')).startswith('actions/checkout@')]
+    if len(checkouts) != 1:
+        return gaps + ['openapi-contract must have exactly one checkout']
+    index = checkouts[0]
+    checkout = steps[index]
+    options = checkout.get('with', {})
+    if str(options.get('fetch-depth')) != '0':
+        gaps.append('checkout no longer fetches the full history the base-ref compatibility checks need')
+    if checkout.get('id') != 'checkout':
+        gaps.append('checkout has no id for the recovery to test')
+    if checkout.get('continue-on-error') is not True:
+        gaps.append('checkout aborts the job before the recovery can run')
+    if checkout.get('timeout-minutes') != 10:
+        gaps.append('checkout lacks the bounded 10-minute ceiling')
+    recovery = steps[index + 1] if index + 1 < len(steps) else {}
+    if not isinstance(recovery, dict) or recovery.get('name') != 'Recover checkout after a truncated fetch':
+        return gaps + ['checkout is not followed by a recovery step']
+    if recovery.get('if') != "steps.checkout.outcome == 'failure'":
+        gaps.append('recovery is not gated on the failed checkout')
+    if recovery.get('shell') != 'bash':
+        gaps.append('recovery must run in bash')
+    if recovery.get('timeout-minutes') != 10:
+        gaps.append('recovery lacks its bounded 10-minute ceiling')
+    env = recovery.get('env', {})
+    expected_ref = options.get('ref', '${{ github.sha }}')
+    if env.get('TARGET_SHA') != expected_ref:
+        gaps.append('recovery fetches a different commit than the checkout')
+    script = str(recovery.get('run', ''))
+    for needed, reason in (
+        (
+            f'retry_deadline=$(( SECONDS + {OPENAPI_CONTRACT_RECOVERY_DEADLINE_SECONDS} ))',
+            'has no wall-clock retry deadline',
+        ),
+        ('while :; do', 'does not loop until the deadline'),
+        ('remaining=$(( retry_deadline - SECONDS ))', 'never enforces the retry deadline'),
+        ('sleep_for=$(( remaining / 2 ))', 'can sleep its remaining budget away'),
+        (
+            "'+refs/heads/*:refs/remotes/origin/*'",
+            'does not restore the branch heads the base-ref compatibility checks need',
+        ),
+        ('git checkout --progress --force "$TARGET_SHA"', 'does not re-checkout the target'),
+        ('git diff --quiet HEAD --', 'drops the tree-completeness gate'),
+    ):
+        if needed not in script:
+            gaps.append(f'recovery {reason}')
+    if '--depth=1' in script:
+        gaps.append('full-history recovery re-fetches at depth 1')
+    if '--filter=blob:none' in script:
+        gaps.append('full-history recovery uses the blobless filter')
+    if not script.strip() or script.strip().splitlines()[-1].strip() != 'exit 1':
+        gaps.append('recovery does not fail the job when exhausted')
+    return gaps
 
 
 def load_checker():
@@ -632,6 +701,41 @@ def test_compatibility_check_is_wired_in_ci_and_pre_push():
     assert openapi_body.index('PRE_PUSH_SKIP_OPENAPI_CONTRACT') < openapi_body.index(
         'check_app_client_openapi_compatibility.py'
     )
+
+
+def test_openapi_contract_full_history_checkout_retries_through_a_github_outage():
+    """SCA-10317: OpenAPI Contract run 50377469658 attempt 2 died in its full-history checkout.
+
+    Job 155423165450 failed with `RPC failed; curl 7 GnuTLS recv error (-110)`
+    / `expected flush after ref listing`, then two `Failed to connect to
+    github.com port 443` retries, while attempt 3 of the same commit passed.
+    Job 155417947570 in run 50374975017 failed the same way in the same
+    outage window. actions/checkout's three built-in attempts span only
+    ~40s, and the fetch-depth 0 checkout had no recovery step, so a brief
+    github.com outage redded a clean commit. The recovery must restore full
+    branch history for the compatibility checks instead of retrying at a
+    shallow depth.
+    """
+    text = (ROOT / '.github/workflows/openapi-contract.yml').read_text(encoding='utf-8')
+    assert openapi_contract_checkout_recovery_gaps(text) == []
+    for tamper, replacement in (
+        ('timeout-minutes: 30', 'timeout-minutes: 15'),
+        ('continue-on-error: true', 'continue-on-error: false'),
+        ("if: steps.checkout.outcome == 'failure'", 'if: success()'),
+        ('fetch-depth: 0', 'fetch-depth: 1'),
+        ('TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}', 'TARGET_SHA: ${{ github.ref }}'),
+        (
+            'retry_deadline=$(( SECONDS + 480 ))',
+            'retry_deadline=$(( SECONDS + 60 ))',
+        ),
+        ('while :; do', 'for attempt in 1 2 3; do'),
+        ('sleep_for=$(( remaining / 2 ))', 'sleep_for=$remaining'),
+        ('git checkout --progress --force', 'git checkout'),
+        ('git diff --quiet HEAD --', 'true'),
+        ('exit 1', 'exit 0'),
+    ):
+        assert tamper in text, tamper
+        assert openapi_contract_checkout_recovery_gaps(text.replace(tamper, replacement)), tamper
 
 
 def test_pre_push_openapi_guard_is_limited_to_the_impacted_app_client_surface():

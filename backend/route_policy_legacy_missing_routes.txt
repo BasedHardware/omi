@@ -73,7 +73,6 @@ backend-main:http:GET:/v1/admin/fair-use/user/{uid}
 backend-main:http:GET:/v1/advice
 backend-main:http:GET:/v1/agent/tools
 backend-main:http:GET:/v1/announcements/all
-backend-main:http:GET:/v1/announcements/changelogs
 backend-main:http:GET:/v1/announcements/features
 backend-main:http:GET:/v1/announcements/general
 backend-main:http:GET:/v1/announcements/pending
@@ -131,7 +130,6 @@ backend-main:http:GET:/v1/folders/{folder_id}
 backend-main:http:GET:/v1/folders/{folder_id}/conversations
 backend-main:http:GET:/v1/goals
 backend-main:http:GET:/v1/goals/advice
-backend-main:http:GET:/v1/goals/all
 backend-main:http:GET:/v1/goals/suggest
 backend-main:http:GET:/v1/goals/{goal_id}/advice
 backend-main:http:GET:/v1/goals/{goal_id}/history
@@ -172,7 +170,6 @@ backend-main:http:GET:/v1/personas/twitter/profile
 backend-main:http:GET:/v1/personas/twitter/verify-ownership
 backend-main:http:GET:/v1/personas/{persona_id}
 backend-main:http:GET:/v1/phone/numbers
-backend-main:http:GET:/v1/scores
 backend-main:http:GET:/v1/staged-tasks
 backend-main:http:GET:/v1/stripe/onboarded
 backend-main:http:GET:/v1/stripe/return/{account_id}
@@ -194,21 +191,16 @@ backend-main:http:GET:/v1/tools/memories
 backend-main:http:GET:/v1/trends
 backend-main:http:GET:/v1/users/ai-profile
 backend-main:http:GET:/v1/users/analytics/memory_summary
-backend-main:http:GET:/v1/users/assistant-settings
 backend-main:http:GET:/v1/users/daily-summaries
 backend-main:http:GET:/v1/users/daily-summaries/{summary_id}
 backend-main:http:GET:/v1/users/daily-summary-settings
 backend-main:http:GET:/v1/users/developer/webhook/{wtype}
 backend-main:http:GET:/v1/users/developer/webhooks/status
 backend-main:http:GET:/v1/users/export
-backend-main:http:GET:/v1/users/language
 backend-main:http:GET:/v1/users/me/llm-usage
 backend-main:http:GET:/v1/users/me/llm-usage/top-features
-backend-main:http:GET:/v1/users/me/llm-usage/total
 backend-main:http:GET:/v1/users/me/paywall
 backend-main:http:GET:/v1/users/me/subscription
-backend-main:http:GET:/v1/users/me/trial
-backend-main:http:GET:/v1/users/me/usage
 backend-main:http:GET:/v1/users/me/usage-quota
 backend-main:http:GET:/v1/users/mentor-notification-settings
 backend-main:http:GET:/v1/users/migration/requests
@@ -217,11 +209,7 @@ backend-main:http:GET:/v1/users/onboarding
 backend-main:http:GET:/v1/users/people
 backend-main:http:GET:/v1/users/people/{person_id}
 backend-main:http:GET:/v1/users/private-cloud-sync
-backend-main:http:GET:/v1/users/profile
 backend-main:http:GET:/v1/users/stats/chat-messages
-backend-main:http:GET:/v1/users/store-recording-permission
-backend-main:http:GET:/v1/users/training-data-opt-in
-backend-main:http:GET:/v1/users/transcription-preferences
 backend-main:http:GET:/v1/wrapped/{year}
 backend-main:http:GET:/v1/x/connection-status
 backend-main:http:GET:/v1/x/oauth-url
@@ -236,7 +224,6 @@ backend-main:http:GET:/v2/desktop/appcast.xml
 backend-main:http:GET:/v2/desktop/download/beta
 backend-main:http:GET:/v2/desktop/download/latest
 backend-main:http:GET:/v2/desktop/messages
-backend-main:http:GET:/v2/desktop/update-policy
 backend-main:http:GET:/v2/firmware/latest
 backend-main:http:GET:/v2/firmware/stable
 backend-main:http:GET:/v2/firmware/version

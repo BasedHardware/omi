@@ -53,7 +53,6 @@ def test_real_routes_reject_invalid_boundary_query_values_without_500(client, au
         ("/v1/calendar/meetings?limit=101", 422),
         ("/v1/goals/goal-123/history?days=0", 422),
         ("/v1/goals/goal-123/history?days=366", 422),
-        ("/v1/scores?date=2024-02-30", 422),
         ("/v1/daily-score?date=2024-02-30", 422),
         ("/v1/focus-sessions?date=2024-02-30", 422),
     ]
