@@ -2167,10 +2167,7 @@ def update_user_subscription(
     checkout_token: str | None = None,
     checkout_customer: str | None = None,
 ) -> StripeGraceWriteOutcome | None:
-    """Store commercial fields, optionally fencing an invoice-grace downgrade at commit.
-
-    A changed plan above Free owes the release of audio Go holds, in the same commit.
-    """
+    """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
     subscription_data_to_store.pop('features', None)
     subscription_data_to_store.pop('limits', None)
