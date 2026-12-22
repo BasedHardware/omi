@@ -41,7 +41,7 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
     )
     client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda key: root))
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_purge_creator_apps', lambda *_: False)
     monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     outbox = MagicMock()
 

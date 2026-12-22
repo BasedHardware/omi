@@ -62,6 +62,8 @@ def test_edit_and_visibility_use_same_baseline(db, field):
         'chat_tools': [{'endpoint': 'https://example.invalid'}],
         'external_integration': {'chat_tools_manifest_url': 'https://example.invalid/tools'},
         'thumbnails': ['new'],
+        'capabilities': ['chat', 'proactive_notification'],
+        'proactive_notification': {'scopes': ['user_chat', 'user_context']},
     }.get(field, 'new')
     apps.update_app_visibility_in_db('one', True)
     assert DRAFT not in db.rows and view('other') is None
@@ -196,3 +198,14 @@ def test_replaced_server_waits_for_promotion(db, monkeypatch):
     assert view('other')['external_integration']['mcp_server_url'] == 'https://a.invalid'
     assert apps.apply_versioned_app_review('one', 'owner', True, version(db))
     assert db.rows[PARENT]['external_integration'] == {'mcp_server_url': 'https://b.invalid'}
+
+
+def test_legacy_private_mcp_requires_first_review_but_republication_keeps_baseline(db):
+    db.rows[PARENT].update(private=True, external_integration={'mcp_server_url': 'https://a.invalid'})
+    publish = {'id': 'one', 'private': False, 'approved': False, 'status': 'under-review'}
+    apps.update_app_in_db(publish)
+    assert view('other') is None and db.rows[DRAFT]['status'] == 'under-review'
+    assert apps.apply_versioned_app_review('one', 'owner', True, version(db))
+    apps.update_app_visibility_in_db('one', True)
+    apps.update_app_in_db(publish)
+    assert view('other')['approved'] and DRAFT not in db.rows

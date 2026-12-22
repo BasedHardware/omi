@@ -20,6 +20,8 @@ FIELDS = frozenset(
         'memory_prompt',
         'persona_prompt',
         'chat_tools',
+        'capabilities',
+        'proactive_notification',
         'external_integration',
     }
 )
@@ -143,11 +145,17 @@ def stage(tx, client, ref, current, patch, *, creating=False, connection=None, o
         patch['external_integration'] = {**(before.get('external_integration') or {}), **partial}
     candidate = {**before, **_fields(patch)}
     approved = current.get('approved') is True
-    pending = not approved or not _same_content(candidate, _fields(current))
     private = current.get('private') if patch.get('private') is None else patch['private']
+    # Older private MCP registrations used approved for connection setup alone.
+    # Only an actual publication baseline can carry approval across a visibility flip.
+    if current.get('private') and not private and _endpoint(current) and not current.get('baseline_revision'):
+        approved = False
+    pending = not approved or not _same_content(candidate, _fields(current))
     revision = current.get('draft_revision', 0) + 1
     updates = {k: v for k, v in patch.items() if k not in FIELDS | {'approved', 'status', 'uid', 'id'}}
     updates.update(has_draft=pending, draft_revision=revision)
+    if approved and not current.get('private') and private and not current.get('baseline_revision'):
+        updates['baseline_revision'] = 1
     if patch.get('private') is None:
         updates.pop('private', None)
     if current.get('private') is None:

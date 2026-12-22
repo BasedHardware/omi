@@ -385,7 +385,7 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
     tombstones.record_deletion('u', 'c')
     data_plane = Store()
     data_plane.rows['rollout_cohorts/u'] = {'cohorts': {'dev': {'batch-pipeline': True}}}
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_purge_creator_apps', lambda *_: False)
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     data_plane.rows['llm_gateway_attempts/own'] = {'keyed_notes_owner': 'u'}

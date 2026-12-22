@@ -113,7 +113,7 @@ def stores(monkeypatch):
 
 def _wipe(monkeypatch, firestore):
     monkeypatch.setattr("database.batch_pipeline_purge.purge_batch_owner", lambda _uid: None)
-    monkeypatch.setattr(user_data_deletion, "search_apps_db", lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, "_purge_creator_apps", lambda *_: False)
     monkeypatch.setattr(user_data_deletion, "get_data_plane_firestore_client", lambda: MagicMock())
     monkeypatch.setattr(user_data_deletion, "purge_plugin_user_state", lambda *_a: None)
     monkeypatch.setattr(user_data_deletion, "purge_finalization_jobs", lambda *_a, **_kw: None)

@@ -39,7 +39,6 @@ from database.apps import (
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     delete_reviews_by_uid,
     reviewed_app_ids_by_uid,
-    search_apps_db,
 )
 from database.redis_db import delete_app_cache_by_id, delete_generic_cache, remove_app_review_uid
 from utils.observability import speaker_evidence_erasure as metrics
@@ -133,6 +132,24 @@ def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
         batch.commit()
 
 
+def _purge_creator_apps(uid: str, client: Any, delete_collection: Callable) -> bool:
+    # Read raw parents so a missing draft after a partial wipe cannot hide its parent on retry.
+    drafts = client.collection('marketplace_drafts')
+    deleted_popular = False
+    for app in client.collection(apps_collection).where(filter=FieldFilter('uid', '==', uid)).stream():
+        if app.to_dict().get('is_popular'):
+            deleted_popular = True
+        for subcollection in app.reference.collections():
+            delete_collection(subcollection, client=client)
+        drafts.document(app.id).delete()
+        app.reference.delete()
+        delete_app_cache_by_id(app.id)
+    # Also erase submissions left without a parent. Propagate failures to the wipe retry.
+    for draft in drafts.where(filter=FieldFilter('uid', '==', uid)).stream():
+        draft.reference.delete()
+    return deleted_popular
+
+
 @invalidate_around_write
 @suppress_during_account_erasure
 def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> dict:
@@ -160,18 +177,7 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     purge_plugin_user_state(uid, data_plane)
     # Creator-owned marketplace apps live outside users/{uid}; remove their
     # nested API keys/reviews too so final and immediate erasure share parity.
-    deleted_popular = False
-    for app in search_apps_db(uid, my_apps=True):
-        app_id = app.get('id')
-        if not isinstance(app_id, str) or not app_id:
-            raise ValueError('creator-owned app missing id during account deletion')
-        if app.get('is_popular'):
-            deleted_popular = True
-        app_ref = client.collection(apps_collection).document(app_id)
-        for subcollection in app_ref.collections():
-            delete_collection(subcollection, client=client)
-        app_ref.delete()
-        delete_app_cache_by_id(app_id)
+    deleted_popular = _purge_creator_apps(uid, client, delete_collection)
     # This user's reviews of other creators' apps (plugins_data/{app_id}/reviews/{uid}) and their
     # entry in each app's cached review set. Redis goes first so a failure (which fails the wipe)
     # retries while Firestore still lists the apps; it goes again after, for a reader that

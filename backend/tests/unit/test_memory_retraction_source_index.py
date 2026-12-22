@@ -331,7 +331,7 @@ def test_account_wipe_drops_a_late_index_document(monkeypatch):
     from database import batch_pipeline_purge, user_data_deletion
 
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda uid, *, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_purge_creator_apps', lambda *_: False)
     monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
@@ -365,7 +365,7 @@ def test_account_wipe_erases_head_recreated_after_state_collection(monkeypatch, 
     # transaction is exercised by the real Firestore writer suite.
     monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda uid, *, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_purge_creator_apps', lambda *_: False)
     monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
