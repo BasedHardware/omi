@@ -5091,6 +5091,9 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
+            RECORD_WAL_ROLLOVER_S1_OWNER_KEY:
+              secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+              version: '2'
             GO_BATCH_SESSION_EDGE_KEY:
               secret: go-batch-session-edge-key
               version: '1'
