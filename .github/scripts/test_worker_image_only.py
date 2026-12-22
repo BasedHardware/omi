@@ -1209,7 +1209,7 @@ class WorkflowTests(unittest.TestCase):
     def step(self, name):
         return next(s for s in self.steps if s.get("name") == name)
 
-    def replay_rollout(self, *, revoke_credentials=False, ready_at=4800, report_unauthorized=False):
+    def replay_rollout(self, *, revoke_credentials=False, ready_at=4800, report_unauthorized=False, pending_t4=False):
         step = self.step("Verify rollout")
         # Run the workflow shell with a virtual clock and a Kubernetes client fixture.
         fixture = r"""
@@ -1245,13 +1245,13 @@ kubectl() {
   case "$4 $5" in
     'rollout status')
       [[ "$7" == --watch=false ]] || return 2
-      if (( SECONDS >= READY_AT )); then
+      if (( SECONDS >= READY_AT )) && [[ "$6" != "deploy/$TARGET_RELEASE-t4" ]]; then
         echo "deployment ${6#deploy/} successfully rolled out"
       else
         echo 'Waiting for rollout: 11 out of 12 new replicas have been updated...'
       fi
       ;;
-    "get deploy/$TARGET_RELEASE-t4") echo 0 ;;
+    "get deploy/$TARGET_RELEASE-t4") echo "$T4_REPLICAS" ;;
     "get deploy/$TARGET_RELEASE") echo "worker@$EXPECTED_DIGEST" ;;
     *) return 2 ;;
   esac
@@ -1266,7 +1266,7 @@ kubectl() {
                          DEPLOY_NAMESPACE=worker.NAMESPACE, TARGET_RELEASE=worker.TARGET,
                          EXPECTED_DIGEST=NEW.split("@")[1], PRESERVE_LIVE="true", auth_mode="static",
                          REVOKE=str(revoke_credentials).lower(), READY_AT=str(ready_at), GITHUB_OUTPUT=str(output),
-                         REPORT_UNAUTHORIZED=str(report_unauthorized).lower()),
+                         REPORT_UNAUTHORIZED=str(report_unauthorized).lower(), T4_REPLICAS=str(int(pending_t4))),
                 capture_output=True, text=True, timeout=10,
             )
             return result, output.read_text()
@@ -1296,6 +1296,19 @@ kubectl() {
         self.assertIn("successfully rolled out", result.stdout)
         self.assertIn("GKE credential expired", result.stderr)
         self.assertEqual(output, "credential_expired=true\n")
+
+    def test_diagnostics_credential_loss_after_primary_or_t4_timeout(self):
+        for pending_t4 in (False, True):
+            with self.subTest(pending_t4=pending_t4):
+                result, output = self.replay_rollout(
+                    ready_at=4800 if pending_t4 else 6000, pending_t4=pending_t4, report_unauthorized=True,
+                )
+                target = worker.TARGET + ("-t4" if pending_t4 else "")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"timed out waiting for deploy/{target} to roll out", result.stderr)
+                self.assertIn("diagnostics via refreshable at 5400s", result.stdout)
+                self.assertIn("GKE credential expired", result.stderr)
+                self.assertEqual(output, "credential_expired=true\n")
 
     def test_pending_rollout_with_valid_credentials_uses_the_full_budget(self):
         result, output = self.replay_rollout(ready_at=6000)

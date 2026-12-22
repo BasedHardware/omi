@@ -1035,8 +1035,13 @@ jobs:
           }
 
           report() {
-            timeout 120 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
-              --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE"
+            if ! timeout 120 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
+              --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE" 2>"$command_errors"; then
+              cat "$command_errors" >&2
+              classify_credential_error "$(<"$command_errors")"
+              return 1
+            fi
+            cat "$command_errors" >&2
           }
 
           request_budget=30
@@ -1079,12 +1084,7 @@ jobs:
               echo "deploy/$fallback ($fallback_replicas replicas) is ready"
             fi
           fi
-          if ! report 2>"$command_errors"; then
-            cat "$command_errors" >&2
-            classify_credential_error "$(<"$command_errors")"
-            exit 1
-          fi
-          cat "$command_errors" >&2
+          report
 
       # The step conclusion is the deployer's machine-readable failure signal.
       - name: GKE rollout credential expired
