@@ -235,6 +235,9 @@ func TestSecondsReleasedByTheProcessChoiceCountAgainstTheClaim(t *testing.T) {
 	if _, err := s.pool.Exec(t.Context(), `INSERT INTO queue_tenants(uid) VALUES ('free') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO owner_usage(uid) VALUES ('free') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(t.Context(), `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES ('free','process-choice-digest',$1,'processing',600)`, claimMonth); err != nil {
 		t.Fatal(err)
 	}
