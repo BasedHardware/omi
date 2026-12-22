@@ -979,4 +979,7 @@ podMonitoring:
     - omi_stt_stream_close
     - omi_stt_window_first_text_seconds
     - omi_sync_bridge_absorbed
+    - omi_sync_bridge_kept_source
+    - omi_sync_custody_cohort_signals
+    - omi_sync_custody_telemetry_errors
     - omi_sync_published_rows

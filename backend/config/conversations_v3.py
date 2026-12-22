@@ -355,6 +355,7 @@ def daily_synthesis_enabled() -> bool:
 
 # Card cohesion and junk cleanup (2026-12-14). Each is a kill switch: on unless set to a false word, read per call.
 JUNK_LOOP_GUARDS_ENV = 'CONVERSATIONS_V3_JUNK_LOOP_GUARDS'
+UNRESOLVED_LOOP_GUARD_ENV = 'CONVERSATIONS_V3_UNRESOLVED_LOOP_GUARD'
 STALE_OVERVIEW_RESET_ENV = 'CONVERSATIONS_V3_STALE_OVERVIEW_RESET'
 FOLLOWUPS_SKIP_DICTATION_ENV = 'CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION'
 
@@ -363,6 +364,13 @@ def junk_loop_guards_enabled() -> bool:
     """Long runs of a one- or two-word non-owner clause collapse on the card (``pre_filter``), and a short card whose
     only real words are sparse unspaced script from no recognised owner leaves Home (``visibility.hide_fragments``)."""
     return default_on(JUNK_LOOP_GUARDS_ENV)
+
+
+def unresolved_loop_guard_enabled() -> bool:
+    """A card nobody is recognised or labelled on leaves Home when it is a one-voice recognizer loop, mostly transit
+    announcements, or a background clip under a minute and below the word minimum
+    (``visibility.unowned_junk``, ``visibility.project``)."""
+    return default_on(UNRESOLVED_LOOP_GUARD_ENV)
 
 
 def stale_overview_reset_enabled() -> bool:

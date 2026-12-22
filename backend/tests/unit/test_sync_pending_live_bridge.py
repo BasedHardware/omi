@@ -30,7 +30,7 @@ from tests.unit.test_sync_donor_tombstone_visibility import _install_listing, _r
 from utils.capture.shadow import SHADOW
 from utils.conversations.recorded_time import conversation_span, segment_span
 from utils.metrics import OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL
-from utils.sync import bridge, bridge_pending
+from utils.sync import bridge, bridge_pending, custody_keep_metrics
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentConflictReason,
@@ -867,3 +867,92 @@ def test_other_pending_bridge_conflicts_still_raise(monkeypatch, pending):
 
     with pytest.raises(SyncAssignmentConflict):
         bridge.finish_sync_bridges('u', 'wal')
+
+
+def _kept(admission):
+    return custody_keep_metrics.OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL.labels(
+        reason='v3_custody', admission=admission
+    )._value.get()
+
+
+def _kept_all():
+    return {admission: _kept(admission) for admission in ('fixed_tag', 'percent', 'wildcard')}
+
+
+@pytest.mark.parametrize(
+    'value, admission',
+    [
+        (f"pct:47,{hashlib.sha256(b'u').hexdigest()[:12]}", 'fixed_tag'),  # overlap: fixed wins
+        ('pct:47', 'percent'),
+        ('pct:5,*', 'wildcard'),  # bucket 46 is outside pct:5
+    ],
+)
+def test_each_keep_is_counted_once_by_its_admission_before_log_sampling(monkeypatch, caplog, pending, value, admission):
+    _admit(monkeypatch, value)
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    before = _kept_all()
+    # No identifier or retention deadline crosses the telemetry boundary, even on a retry.
+    record = MagicMock(wraps=bridge.record_custody_keep)
+    monkeypatch.setattr(bridge, 'record_custody_keep', record)
+
+    with caplog.at_level(logging.INFO):
+        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+    first = _kept_all()
+    # A retry is a second keep event (no persistent dedupe): counted again, never twice per keep.
+    assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+    second = _kept_all()
+    assert [call.args for call in record.call_args_list] == [(admission,), (admission,)]
+    assert all(not call.kwargs for call in record.call_args_list)
+
+    assert {k: first[k] - before[k] for k in before} == {k: int(k == admission) for k in before}
+    assert {k: second[k] - first[k] for k in before} == {k: int(k == admission) for k in before}
+    assert f'event=sync_bridge outcome=kept_source reason=v3_custody admission={admission}' in caplog.text
+
+
+def test_a_metrics_failure_still_returns_the_kept_conversation(monkeypatch, caplog, pending):
+    class Boom:
+        def labels(self, **_):
+            raise RuntimeError('fixture metrics failure')
+
+    _admit(monkeypatch, 'pct:47')
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    lost = custody_keep_metrics.OMI_SYNC_CUSTODY_TELEMETRY_ERRORS_TOTAL
+    before = lost._value.get()
+    monkeypatch.setattr(custody_keep_metrics, 'OMI_SYNC_BRIDGE_KEPT_SOURCE_TOTAL', Boom())
+
+    with caplog.at_level(logging.INFO):
+        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+    assert lost._value.get() == before + 1
+    assert 'event=sync_bridge outcome=kept_source reason=v3_custody admission=percent' in caplog.text
+
+
+@pytest.mark.parametrize('value', [None, 'pct:46', 'u'])
+def test_a_refusal_is_not_counted_as_a_keep(monkeypatch, pending, value):
+    if value is None:
+        monkeypatch.delenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', raising=False)
+    else:
+        monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', value)
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    before = _kept_all()
+
+    with pytest.raises(SyncAssignmentConflict):
+        bridge.finish_sync_bridges('u', 'wal')
+
+    assert _kept_all() == before
+
+
+def test_a_non_custody_conflict_is_not_counted_as_a_keep(monkeypatch, pending):
+    _admit(monkeypatch, '*')
+    store, _, _, _ = pending
+    store.rows[('users', 'u', 'conversations', 'live')].update(live_row('completed'))
+    conflict = SyncAssignmentConflict('fixture', subtype=SyncAssignmentConflictReason.PROVENANCE_MISMATCH)
+    monkeypatch.setattr(db, 'assign_sync_conversation', lambda *a, **kw: (_ for _ in ()).throw(conflict))
+    before = _kept_all()
+
+    with pytest.raises(SyncAssignmentConflict):
+        bridge.finish_sync_bridges('u', 'wal')
+
+    assert _kept_all() == before

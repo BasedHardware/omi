@@ -911,3 +911,20 @@ def test_fresh_policy_reads_overlap_but_both_precede_lease_seal(monkeypatch, out
     assert receipt['retry_after'] == ({} if outcome == 'allow' else {'segment': 123 if outcome == 'restricted' else 30})
     assert ('compute_admission_token' in store.rows['jobs', 'segment']) == (outcome == 'allow')
     reserve.assert_not_called()
+
+
+def test_retained_native_tag_after_policy_prevents_first_grant(monkeypatch):
+    store, _, lease, _ = setup(monkeypatch, fresh=True)
+    job = store.rows['jobs', 'segment']
+    job['projection_binding'].update(native_record=True, target_conversation_id='record')
+    monkeypatch.setattr(admission, 'cap_dispatch_enabled', lambda *_: True)
+
+    def tag(*args, **kwargs):
+        store.rows['conversations', 'synthetic-owner/record'] = {'retained_without_transcription_at': None}
+        return True, 'entitled'
+
+    monkeypatch.setattr(admission, 'batch_admission', tag)
+    receipt = authorize(store, tokens(lease), now=1)
+    assert receipt['allowed'] == []
+    assert receipt['held_reason'] == {'segment': 'retained_without_transcription'}
+    assert 'compute_admission_token' not in store.rows['jobs', 'segment']

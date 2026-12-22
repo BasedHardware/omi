@@ -118,7 +118,8 @@ class SyncUploadGate {
 
   bool get hasActiveRecordingWaits => _recordingWaits.hasActiveWaits;
 
-  bool isFileParked(String? filePath) => _recordingWaits.isParked(RecordingWaitDeferrals.key(filePath: filePath));
+  bool blocksFileRecovery(String? filePath) =>
+      _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
 
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
     if (!_recordingWaits.hasActiveWaits) return false;
@@ -254,7 +255,7 @@ class SyncUploadGate {
       };
       final coverageRecovery = files.length == 1 && syncWalCoverageRecoveryDue(files.single.path);
       final attemptWaitKeys = {...fileKeys, if (!coverageRecovery && recordingKey != null) recordingKey};
-      if (attemptWaitKeys.any(coverageRecovery ? _recordingWaits.isParked : _recordingWaits.isWaiting)) {
+      if (attemptWaitKeys.any(coverageRecovery ? _recordingWaits.blocksRecovery : _recordingWaits.isWaiting)) {
         throw const SyncRecordingWaitException();
       }
 
@@ -404,7 +405,7 @@ class SyncUploadGate {
           if (error.statusCode == 503) {
             await _recordingWaits.defer(fileKeys, error.retryAfterSeconds);
           } else if (error.statusCode == 409 && error.reasonCode == 'retain_local_audio') {
-            await _recordingWaits.defer(fileKeys, null, park: true);
+            await _recordingWaits.defer(fileKeys, null, park: true, allowDailyRetry: error.allowDailyRetry);
           }
         }
         if (error is SyncUploadHttpException && isRecordingScopedSyncWaitReasonCode(error.reasonCode)) {
@@ -414,6 +415,7 @@ class SyncUploadGate {
               attemptWaitKeys,
               error.retryAfterSeconds,
               recordingWaitSeconds: error.recordingWaitSeconds,
+              allowDailyRetry: error.allowDailyRetry,
             );
           }
           // The WAL stays pending until its record is complete.

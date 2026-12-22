@@ -256,6 +256,8 @@ def cli():
     ],
 )
 def test_cli_tiers_before_any_client_access(monkeypatch, tier, apply_mode, allowed):
+    # The CLI sets prod directly. Track the stage so teardown restores it even on early exit.
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('GCP_AGENT_TIER', tier)
     monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
     reached = Mock(side_effect=RuntimeError('stop before network'))

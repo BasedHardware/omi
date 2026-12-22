@@ -71,6 +71,8 @@ DEFAULT_ALLOWLIST = BACKEND_DIR / "tests" / ".module_stub_legacy_allowlist"
 # restoring sys.modules after each test cannot repair. Keep them selected
 # and run them in fresh processes until their fixtures are order-independent.
 PROCESS_ISOLATED_TESTS = {
+    # The frame evidence import check needs a process that has never imported merge_conversations.
+    "backend/tests/unit/test_conversation_frame_evidence.py",
     "backend/tests/unit/test_go_privacy_push.py",
     "backend/tests/unit/test_sync_enrichment_custody.py",
     "backend/tests/unit/test_sync_transcription_prefs.py",

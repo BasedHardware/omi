@@ -148,12 +148,7 @@ func (pos *memoryResume) advance(end memoryPoint) {
 }
 
 func (page *memoryPage) collect(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, skip int, rows []sourceRow, codec *crypt.Codec, budget *int) error {
-	var ids []string
-	for _, r := range rows {
-		if r.legacy {
-			ids = append(ids, r.point.ID)
-		}
-	}
+	ids := legacyIDs(rows)
 	*budget -= 3 * len(ids)
 	excluded, err := historicalExclusions(tx, codec, uid, ids)
 	if err != nil {
@@ -169,32 +164,51 @@ func (page *memoryPage) collect(tx docstore.TenantReadTx, uid string, q mcpoauth
 		}
 		page.scanned++
 		if page.scanned > skip && mcpMatches(q, item, r.raw) {
+			if q.HostedMemory {
+				enrichMemory(item, r, q)
+				if q.ExcludeBackfill && item["is_backfill"] == true {
+					continue
+				}
+			}
 			page.rows = append(page.rows, item)
 		}
 	}
 	return nil
 }
 
-func (c MCPCursors) present(uid string, page memoryPage, q mcpoauth.ReadQuery, pos memoryResume) (productRow, error) {
-	rows := page.rows
-	start := min(pos.Offset, len(rows))
-	stop := start
-	for left := 52000; stop < len(rows) && stop-start < q.Limit; stop++ {
-		b, err := json.Marshal(rows[stop])
-		if err != nil {
-			return nil, err
-		}
-		left -= len(b) + strings.Count(string(b), "\"") + strings.Count(string(b), "\\") + 2
-		if left < 0 {
-			break
+func legacyIDs(rows []sourceRow) []string {
+	var ids []string
+	for _, r := range rows {
+		if r.legacy {
+			ids = append(ids, r.point.ID)
 		}
 	}
-	if start == stop && start < len(rows) {
-		return nil, mcpoauth.ReadError(400, "Memory exceeds the serialized response budget.")
+	return ids
+}
+
+func (c MCPCursors) present(uid string, page memoryPage, q mcpoauth.ReadQuery, pos memoryResume) (productRow, error) {
+	rows := page.rows
+	if q.Fields != nil {
+		// Keep the original page intact for natural cursor timestamps.
+		rows = slices.Clone(rows)
+		for i, row := range rows {
+			rows[i] = mcpoauth.Project(row, q.Fields, "id")
+		}
+	}
+	start := min(pos.Offset, len(rows))
+	stop, err := memoryPageEnd(rows, start, q.Limit)
+	if err != nil {
+		return nil, err
 	}
 	more := stop < len(rows)
 	older := page.older && page.scanned < 5000
 	out := productRow{"memories": rows[start:stop], "returned_count": stop - start, "has_more": more || older, "offset": pos.Offset, "limit": q.Limit, "more_in_window": more, "more_in_window_known": true, "sort": q.Sort, "scanned_count": max(0, page.scanned-pos.Window), "matched_count": len(rows), "source_window_start": pos.Window, "source_window_limit": pos.Size, "scan_truncated": older, "include_activity": q.Activity, "include_sensitive": q.Sensitive, "coverage": "Bounded newest-updated source window. Follow next_cursor for older records."}
+	if q.HostedMemory {
+		out["effective_limit"] = q.Limit
+		if more && stop-start < q.Limit {
+			out["truncated_by"] = "response_size"
+		}
+	}
 	if !more && !older {
 		return out, nil
 	}
@@ -208,6 +222,24 @@ func (c MCPCursors) present(uid string, page memoryPage, q mcpoauth.ReadQuery, p
 	}
 	out["next_cursor"] = token
 	return out, nil
+}
+
+func memoryPageEnd(rows []productRow, start, limit int) (int, error) {
+	stop := start
+	for left := 52000; stop < len(rows) && stop-start < limit; stop++ {
+		b, err := json.Marshal(rows[stop])
+		if err != nil {
+			return 0, err
+		}
+		left -= len(b) + strings.Count(string(b), "\"") + strings.Count(string(b), "\\") + 2
+		if left < 0 {
+			break
+		}
+	}
+	if start == stop && start < len(rows) {
+		return 0, mcpoauth.ReadError(400, "Memory exceeds the serialized response budget.")
+	}
+	return stop, nil
 }
 
 func (c MCPCursors) next(uid string, page memoryPage, q mcpoauth.ReadQuery, pos memoryResume, stop int) (productRow, error) {

@@ -242,6 +242,9 @@ external:
   # L4 stockout can last all day and a node lands about once an hour while short, so
   # the weekday fleet is held before the peak instead of bought on demand. The batch
   # HPA reads it with target 1 when autoscaling.scheduledFloor is true.
+  # Since 2026-12-22 the floor is the measured one, omi:batch_gpu_auto_floor_replicas
+  # (monitoring/batch-cost/auto-floor-recording-rules.yaml); 10 / 6 answers while that
+  # series is absent or 15 m old.
   - seriesQuery: 'omi_batch_pipeline_claimable_refreshed_at_seconds{namespace!="",worker_release!=""}'
     resources:
       overrides:
@@ -254,6 +257,8 @@ external:
         0 * omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>}
       )
       + scalar(
+        max(last_over_time(omi:batch_gpu_auto_floor_replicas[15m]))
+        or
         6 + 4 * (
           (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
           + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)

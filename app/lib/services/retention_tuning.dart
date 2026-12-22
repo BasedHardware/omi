@@ -2,7 +2,8 @@
 // The Omi flag store rule `mobile-retention-tuning` may carry a JSON payload for the accounts it
 // admits, for example {"quiet_row_days": 7, "low_battery_percent": 15}. Every number has the
 // shipped value as its default and an inclusive range; a missing, mistyped or out-of-range value
-// keeps the default. Runbook: app/docs/retention-tuning.md.
+// keeps the default. Two lists ride in the same payload: the order of Home's prompts and the
+// onboarding steps to leave out, each limited to the ids named here. Runbook: app/docs/retention-tuning.md.
 import 'dart:async';
 import 'dart:convert';
 
@@ -58,12 +59,39 @@ enum RetentionKnob {
   int get value => RetentionTuning.value(this);
 }
 
+/// One tunable list of ids. Only the ids in [allowed] are ever accepted, so a payload cannot name
+/// a prompt or a step this build keeps fixed. No list, or an empty one, is the shipped behaviour.
+enum RetentionList {
+  /// Home's prompt slot: these prompts are tried in the listed order, then the ones left out in
+  /// their shipped order. Payment, a price the server changed, recordings at risk on the phone and
+  /// the plan choice always come first and cannot be listed.
+  homePromptOrder(
+    'home_prompt_order',
+    ['voice_profile', 'device_guide', 'new_owner_offer', 'free_minutes', 'locked_row', 'review'],
+  ),
+
+  /// Onboarding steps that are not shown. Sign-in, the data notice, the name, every permission,
+  /// the language and pairing cannot be listed.
+  onboardingSkip('onboarding_skip', ['first_memory', 'device_tutorial', 'found_omi', 'ai_tools']);
+
+  const RetentionList(this.wireName, this.allowed);
+
+  final String wireName;
+
+  /// Every id a payload may name, in shipped order.
+  final List<String> allowed;
+
+  /// The accepted ids for the signed-in account, in payload order; empty without a valid list.
+  List<String> get value => RetentionTuning.list(this);
+}
+
 /// Why a payload, or one value in it, was refused and the default kept.
 enum RetentionTuningFault {
-  /// The payload is not a JSON object, or a value is not a whole number.
+  /// The payload is not a JSON object, a number is not a whole number, a list is not a list of
+  /// ids, or an id is listed twice.
   malformed('malformed'),
 
-  /// A whole number outside the knob's range.
+  /// A whole number outside the knob's range, or an id a list does not allow.
   outOfRange('out_of_range');
 
   const RetentionTuningFault(this.wireName);
@@ -85,7 +113,11 @@ class RetentionTuningFallbackEvent extends FallbackEvent {
       };
 }
 
-typedef RetentionTuningParse = ({Map<RetentionKnob, int> values, Set<RetentionTuningFault> faults});
+typedef RetentionTuningParse = ({
+  Map<RetentionKnob, int> values,
+  Map<RetentionList, List<String>> lists,
+  Set<RetentionTuningFault> faults,
+});
 
 abstract final class RetentionTuning {
   static const flag = 'mobile-retention-tuning';
@@ -99,15 +131,15 @@ abstract final class RetentionTuning {
   /// No payload at all is the normal case and is not a fault. Unknown keys are ignored: a newer
   /// build may read them.
   static RetentionTuningParse parse(Object? payload) {
-    if (payload == null) return (values: const {}, faults: const {});
+    if (payload == null) return (values: const {}, lists: const {}, faults: const {});
     if (payload is String) {
       try {
         payload = jsonDecode(payload);
       } catch (_) {
-        return (values: const {}, faults: const {RetentionTuningFault.malformed});
+        return _refused;
       }
     }
-    if (payload is! Map) return (values: const {}, faults: const {RetentionTuningFault.malformed});
+    if (payload is! Map) return _refused;
     final values = <RetentionKnob, int>{};
     final faults = <RetentionTuningFault>{};
     for (final knob in RetentionKnob.values) {
@@ -121,10 +153,34 @@ abstract final class RetentionTuning {
         values[knob] = value;
       }
     }
-    return (values: values, faults: faults);
+    final lists = <RetentionList, List<String>>{};
+    for (final list in RetentionList.values) {
+      if (!payload.containsKey(list.wireName)) continue;
+      final value = payload[list.wireName];
+      if (value is! List) {
+        faults.add(RetentionTuningFault.malformed);
+        continue;
+      }
+      // Each id stands alone: a wrong one is dropped and the rest of the list still applies.
+      final ids = <String>[];
+      for (final id in value) {
+        if (id is! String || ids.contains(id)) {
+          faults.add(RetentionTuningFault.malformed);
+        } else if (!list.allowed.contains(id)) {
+          faults.add(RetentionTuningFault.outOfRange);
+        } else {
+          ids.add(id);
+        }
+      }
+      if (ids.isNotEmpty) lists[list] = List.unmodifiable(ids);
+    }
+    return (values: values, lists: lists, faults: faults);
   }
 
+  static const RetentionTuningParse _refused = (values: {}, lists: {}, faults: {RetentionTuningFault.malformed});
+
   static Map<RetentionKnob, int>? _values;
+  static Map<RetentionList, List<String>> _lists = const {};
   static String? _owner;
   static bool _consent = true;
   static String? _raw;
@@ -137,6 +193,13 @@ abstract final class RetentionTuning {
     return _values?[knob] ?? knob.fallback;
   }
 
+  static List<String> list(RetentionList list) {
+    final uid = SharedPreferencesUtil().uid;
+    final consent = AnalyticsManager.trackingEnabled;
+    if (_values == null || _owner != uid || _consent != consent) _restore(uid, consent);
+    return _lists[list] ?? const [];
+  }
+
   static String _digest(String uid) => sha256.convert(utf8.encode('retention-tuning:$uid')).toString();
 
   /// Loads what the store last answered for [uid] on this phone. Without tracking consent the
@@ -145,6 +208,7 @@ abstract final class RetentionTuning {
     _owner = uid;
     _consent = consent;
     _values = const {};
+    _lists = const {};
     _raw = null;
     if (uid.isEmpty || !consent) return;
     try {
@@ -153,7 +217,9 @@ abstract final class RetentionTuning {
       final decoded = jsonDecode(saved);
       if (decoded is! Map || decoded['o'] != _digest(uid)) return;
       _raw = jsonEncode(decoded['p']);
-      _values = parse(decoded['p']).values;
+      final parsed = parse(decoded['p']);
+      _values = parsed.values;
+      _lists = parsed.lists;
     } catch (_) {}
   }
 
@@ -173,9 +239,9 @@ abstract final class RetentionTuning {
     }
     if (raw == _raw) return;
     final fits = raw == null || (raw.isNotEmpty && raw.length <= maxPayloadChars);
-    final parsed =
-        fits ? parse(payload) : (values: const <RetentionKnob, int>{}, faults: const {RetentionTuningFault.malformed});
+    final parsed = fits ? parse(payload) : _refused;
     _values = parsed.values;
+    _lists = parsed.lists;
     _raw = raw;
     for (final fault in parsed.faults) {
       (report ?? recordFallback)(RetentionTuningFallbackEvent(fault));
@@ -204,7 +270,8 @@ abstract final class RetentionTuning {
     unawaited(AnalyticsManager().reloadFeatureFlags().catchError((Object _) => false));
   }
 
-  static Future<Object?> _storePayload() => AnalyticsManager().getFeatureFlagPayload(flag);
+  // The key is spelled out, not read from [flag], so the flag registry check finds this read.
+  static Future<Object?> _storePayload() => AnalyticsManager().getFeatureFlagPayload('mobile-retention-tuning');
 
   static void _onRefresh() => unawaited(readNow().catchError((Object _) {}));
 
@@ -227,6 +294,7 @@ abstract final class RetentionTuning {
   @visibleForTesting
   static void resetForTesting() {
     _values = null;
+    _lists = const {};
     _owner = null;
     _raw = null;
     _consent = true;

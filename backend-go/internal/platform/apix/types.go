@@ -105,6 +105,8 @@ func Typed[Req, Resp any](
 
 // Input is the read-only view of a request. It carries no net/http type.
 type Input struct {
+	// CanForwardDetail is set only on a gated, effect-free, bare detail GET.
+	CanForwardDetail bool
 	// Path returns a path value by its name in the pattern.
 	Path func(name string) string
 	// Query returns every value of a query parameter.
