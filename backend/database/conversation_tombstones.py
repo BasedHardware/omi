@@ -29,7 +29,7 @@ _DEFERRED_BATCH_PURGES: ContextVar[Optional[Tuple[str, List[str]]]] = ContextVar
 )
 
 
-def is_deleted(uid: str, conversation_id: str) -> bool:
+def is_deleted(uid: str, conversation_id: str, *, read_budget=None) -> bool:
     """Inside ``live_privacy_lease.before_write()`` a live operation's socket lease may answer.
 
     Only a check made before a write opts in (SCA-3508 L1). A re-check after a write stays live.
@@ -38,8 +38,15 @@ def is_deleted(uid: str, conversation_id: str) -> bool:
 
     def live():
         return not metrics.read_snapshot(
-            'tombstone', db.collection('users').document(uid).collection(COLLECTION).document(conversation_id), uid=uid
+            'tombstone',
+            db.collection('users').document(uid).collection(COLLECTION).document(conversation_id),
+            uid=uid,
+            read_budget=read_budget,
         ).exists
+
+    if read_budget is not None:
+        # A budgeted read cannot wait for a cache or lease lookup.
+        return not live()
 
     def checked() -> bool:
         return bool(decide('tombstone', uid, db, conversation_id, live, 'tombstone_negative_cache'))

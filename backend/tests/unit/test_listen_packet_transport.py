@@ -10,13 +10,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosedError
 
 from database import raw_live_routes, raw_live_route_writes
 from routers import pusher
 from tests.unit.test_audio_durable_outbox import Bucket, Socket, _window_harness, remote  # noqa: F401
 from tests.unit.test_batch_pipeline_artifacts import item, setup
 from tests.unit.test_listen_audio_timeline_stack import UID, _Stack, _disconnect_frame, _frame, _run_receiver_frames
-from tests.unit.test_listen_packet_projection import capture, enable_packet_qa  # noqa: F401
+from tests.unit.test_listen_packet_projection import _write_chunk, capture, enable_packet_qa  # noqa: F401
 from tests.unit.utils.test_listen_pusher_session import FakePusherWebSocket, frame_type, make_session
 from utils import encryption, listen_packet_wire as wire, listen_pusher_session
 from utils.batch_pipeline import live
@@ -33,13 +34,13 @@ async def _session(ws, **kwargs):
     return session
 
 
-def _send(session, c):
+def _send(session, c, start=1000):
     for i in range(2):
         session.audio_bytes_send(
             c.audio[i * 640 : i * 640 + 640],
-            received_at=1000 + i * 0.02,
+            received_at=start + i * 0.02,
             conversation_id='record',
-            start_wall=1000 + i * 0.02,
+            start_wall=start + i * 0.02,
             packet_tag=c.left[i].packet,
         )
 
@@ -61,6 +62,68 @@ async def test_tagged_uncertain_prefix_trim_and_capability_loss(capture, monkeyp
     _send(session, capture)
     await session._audio_bytes_flush()
     assert frame_type(ws.sent[-1]) == 101
+
+
+async def test_replacement_sockets_reconcile_committed_prefix_then_lose_tags(capture, remote, monkeypatch):
+    enable_packet_qa(monkeypatch)
+    _window_harness(remote, monkeypatch)
+    monkeypatch.setattr(pusher, 'upload_audio_chunks_batch', storage.upload_audio_chunks_batch)
+
+    class LostSend(FakePusherWebSocket):
+        response_headers = {wire.CAPABILITY: '1'}
+
+        async def send(self, data):
+            await super().send(data)
+            if frame_type(data) == wire.OPCODE:
+                raise ConnectionClosedError(None, None)
+
+    first, retry = (LostSend(incoming=[audio_timeline_ack_frame()]) for _ in range(2))
+    legacy = FakePusherWebSocket(incoming=[audio_timeline_ack_frame()])
+    sockets = iter((first, retry, legacy))
+
+    async def connect(*args, **kwargs):
+        assert kwargs['audio_timeline'] == 2
+        return next(sockets)
+
+    session = make_session(
+        current_conversation_id='record',
+        config_overrides=dict(uid='owner', sample_rate=16000, max_audio_buffer_size=64000, audio_timeline_spans=True),
+        deps_overrides={'connect_to_pusher': connect},
+    )
+    await session.connect()
+    _send(session, capture, start=2000)
+    await session._audio_bytes_flush()
+    assert session.audio_runs[0].uncertain
+    start, pcm, cuts = wire.decode_audio(first.sent[-1], 'owner', 'record')
+    # Only 13 samples of packet two reached durable storage. Exercise actual
+    # storage reconciliation on both replacement sockets.
+    receipt, prefix = _write_chunk(remote, pcm[:666], start, [cuts[0], replace(cuts[1], samples=13)], 0)
+    await session.reconnect_task
+    assert session.pusher_ws is retry and first.closed_codes
+    await session._audio_bytes_flush()
+    at, tail, cuts = wire.decode_audio(retry.sent[-1], 'owner', 'record')
+    assert at == start + 333 / 16000 and tail == capture.audio[666:1280]
+    assert cuts == [replace(capture.left[1], offset=13, samples=307)]
+    await session.reconnect_task
+    assert session.pusher_ws is legacy and retry.closed_codes
+    await session._audio_bytes_flush()
+    assert legacy.sent == [struct.pack('<I', 103) + b'record', struct.pack('<Id', 101, at) + tail]
+    assert not session.audio_runs and session.audio_total_size == 0
+
+    peer = Peer(legacy.sent)
+    peer.headers = {}
+    await pusher._websocket_util_trigger(peer, 'owner', 16000, audio_timeline=2)
+    assert peer.sent == [audio_timeline_ack_frame()] and not peer.upgrade
+    left, right = sorted(remote.list_blobs('chunks/owner/record/2000'), key=lambda blob: blob.name)
+    assert left.name == prefix['path'] and left.data + right.data == capture.audio[:1280]
+    assert 'listen_stream_v1' not in right.stored_metadata
+    suffix = type(receipt)(**json.loads(right.stored_metadata['framed_receipt']))
+    assert all('listen_cuts_v1' not in row for row in json.loads(remote.blob(suffix.manifest_path).data)['frames'])
+    capture.windows.update({left.name: receipt, right.name: suffix})
+    writer = capture.writer()
+    assert writer.project('record', left.name, left.generation).bind(prefix)['listen_packets_v1'][0]['frames'] == 333
+    with pytest.raises(ValueError):
+        writer.project('record', right.name, right.generation)
 
 
 @pytest.mark.parametrize('mode', ['default', 'wrong-owner', 'old-peer', 'unknown-version', 'unframed', 'go', 'mirror'])
@@ -209,6 +272,7 @@ async def test_real_opus_receive_to_tagged_frame(capture, monkeypatch, remote, p
         blob.metageneration = 1
     chunks = storage.list_audio_chunks(UID, 'record', require_archive=True, source_metadata=True, strict_raw=True)
     store, _, _ = setup(protection)
+    store.authorize_read = lambda work, *, read_budget: store.authorize(work)
     assert all(r['path'].endswith('.enc') == (protection == 'enhanced') for r in published)
     [(start, duration, refs)] = live.retained_record_units(
         UID, 'record', chunks, client, store.key_for_owner(UID), record_source_proof=True

@@ -1,5 +1,6 @@
 """Bounded, optional evidence for final Python record slices. Never selects audio."""
 
+import asyncio
 import json
 import re
 import time
@@ -19,21 +20,35 @@ from utils.other.audio_outbox import AudioReceipt
 from utils.other.listen_packet_projection import PacketProjectionWriter
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 
+PROJECTION_SECONDS = 6.0
 
-def _authorize(artifacts, item):
-    context = artifacts.authorize(item)
+
+def _authorize(artifacts, item, budget):
+    budget.timeout(PROJECTION_SECONDS)
+    if artifacts.authorize_read is None:
+        raise PermissionError('budgeted authorization unavailable')
+    context = artifacts.authorize_read(item, read_budget=budget)
+    budget.timeout(PROJECTION_SECONDS)
     if (
         item.privacy_generation is None
         or context.generation != item.privacy_generation
-        or conversation_tombstones.is_deleted(item.owner_id, item.conversation_id)
-        or users.get_user_private_cloud_sync_enabled(item.owner_id) is not True
+        or conversation_tombstones.is_deleted(item.owner_id, item.conversation_id, read_budget=budget)
+        or users.get_user_private_cloud_sync_enabled(item.owner_id, read_budget=budget) is not True
     ):
         raise PermissionError('packet evidence unavailable')
+    budget.timeout(PROJECTION_SECONDS)
     return context
 
 
+def _published(item, budget):
+    # Recompute the RPC timeout after the executor queue wait.
+    return raw_live_routes.committed_receipts(item.owner_id, item.conversation_id, limit=65, timeout=budget.timeout(2))
+
+
 @object_get_reader(Reader.BATCH_SOURCE)
-def _bind(client, item, refs, archive, published, budget):
+def _bind(client, item, manifest, archive, published, budget):
+    budget.timeout(PROJECTION_SECONDS)
+    refs = manifest['references']
     uid, cid = item.owner_id, item.conversation_id
     stream = refs[0]['metadata']['listen_stream_v1']
     chunk_bucket = refs[0]['bucket']
@@ -81,6 +96,7 @@ def _bind(client, item, refs, archive, published, budget):
         size = blob.size
         budget.reserve(size)
         raw = blob.download_as_bytes(raw_download=True, timeout=budget.timeout(2), **conditions)
+        budget.timeout(PROJECTION_SECONDS)
         if len(raw) != size:
             raise ValueError('changed payload size')
         return encryption.decrypt_audio_file(raw, uid) if path.endswith('.enc') else raw
@@ -101,13 +117,17 @@ def _bind(client, item, refs, archive, published, budget):
         if projected is None or ref['path'] != projected.path:
             projected = writer.project(cid, ref['path'], ref['generation'])
         result.append(projected.bind(ref))
-    budget.timeout(2)
-    return result
+    budget.timeout(PROJECTION_SECONDS)
+    candidate = dict(manifest, references=result)
+    if len(json.dumps(candidate, separators=(',', ':')).encode()) >= RESULT_LIMIT:
+        raise ValueError('packet evidence exceeds manifest limit')
+    return candidate
 
 
 async def bind_packets(client, artifacts, item, manifest):
     if not packet_projection(item.owner_id):
         return manifest
+    budget = ArtifactReadBudget(time.monotonic() + PROJECTION_SECONDS, 32 * 1024 * 1024, 64)
     archive = raw_live_regional_bucket()
     refs = manifest['references']
     if (
@@ -120,21 +140,15 @@ async def bind_packets(client, artifacts, item, manifest):
     ):
         return manifest
     try:
-        budget = ArtifactReadBudget(time.monotonic() + 6, 32 * 1024 * 1024, 64)
-        context = await run_blocking(db_executor, _authorize, artifacts, item)
-        published = await run_blocking(
-            db_executor,
-            raw_live_routes.committed_receipts,
-            item.owner_id,
-            item.conversation_id,
-            limit=65,
-            timeout=budget.timeout(2),
-        )
-        bound = await run_blocking(storage_executor, _bind, client, item, refs, archive, published, budget)
-        if context != await run_blocking(db_executor, _authorize, artifacts, item):
-            raise PermissionError('packet authorization changed')
-        result = dict(manifest, references=bound)
-        if len(json.dumps(result, separators=(',', ':')).encode()) < RESULT_LIMIT:
+        # Bound the caller even if an SDK ignores its RPC timeout. Workers only
+        # read and construct a new manifest, so a late result cannot be staged.
+        async with asyncio.timeout(budget.timeout(PROJECTION_SECONDS)):
+            context = await run_blocking(db_executor, _authorize, artifacts, item, budget)
+            published = await run_blocking(db_executor, _published, item, budget)
+            result = await run_blocking(storage_executor, _bind, client, item, manifest, archive, published, budget)
+            if context != await run_blocking(db_executor, _authorize, artifacts, item, budget):
+                raise PermissionError('packet authorization changed')
+            budget.timeout(PROJECTION_SECONDS)
             return result
     except Exception:
         # Evidence is all-or-nothing. Normal staging still independently fences

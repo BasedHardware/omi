@@ -122,7 +122,7 @@ def remote(monkeypatch):
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', bucket.name)
     monkeypatch.setattr(storage.users_db, 'get_data_protection_level', lambda uid: 'standard')
     monkeypatch.setattr(storage, 'owner_storage_write_gate', lambda *a: nullcontext())
-    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *a: False)
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *a, **kw: False)
     return bucket
 
 
@@ -1418,7 +1418,7 @@ def _window_harness(remote, monkeypatch, *, chunk_duration=60):
     """Common pusher-harness setup for window-commit tests."""
     monkeypatch.setattr(pusher, 'get_audio_bytes_webhook_seconds', lambda uid: None)
     monkeypatch.setattr(pusher, 'is_audio_bytes_app_enabled', lambda uid: False)
-    monkeypatch.setattr(pusher.users_db, 'get_user_private_cloud_sync_enabled', lambda uid: True)
+    monkeypatch.setattr(pusher.users_db, 'get_user_private_cloud_sync_enabled', lambda uid, **kw: True)
     monkeypatch.setattr(pusher, 'upload_audio_chunks_batch', MagicMock(side_effect=OSError('projection unavailable')))
     monkeypatch.setattr(pusher, 'PRIVATE_CLOUD_SYNC_PROCESS_INTERVAL', 0.001)
     monkeypatch.setattr(pusher, 'PRIVATE_CLOUD_CHUNK_DURATION', chunk_duration)
