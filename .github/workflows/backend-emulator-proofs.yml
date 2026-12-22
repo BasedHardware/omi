@@ -17,8 +17,8 @@ name: Backend Emulator Proofs
 # SCA-9202: the proofs ran ~21.5 min serially on one runner (merge-group run
 # 50213151646: 1288s of proofs), the longest required check in the queue. A
 # scope job decides once; one proof job runs the three deals of
-# run-emulator-proofs.sh (EMULATOR_PROOF_SHARD) side by side, each against an
-# emulator of its own; and the lightweight gate job carries the required
+# run-emulator-proofs.sh (EMULATOR_PROOF_SHARD) side by side, each with its
+# own emulator and Redis, then the proofs that assert elapsed time; and the lightweight gate job carries the required
 # check name and fails closed unless the scope job succeeded and every deal
 # passed (or the change is out of scope and the proofs were skipped). Until
 # 2026-12-22 each deal had its own four-core runner and ran one proof at a
@@ -453,37 +453,47 @@ jobs:
       # emulators:exec starts the emulator, exports FIRESTORE_EMULATOR_HOST from
       # its config, runs the command, and shuts down -- so a failing proof cannot
       # leave a stray emulator holding the port. Each deal has its own emulator and
-      # port, so proofs share a Firestore with exactly the proofs they shared one
-      # with when each deal had its own runner. Every deal runs to the end, so one
-      # red proof does not hide another.
+      # Redis, the two services proofs share, as when each deal had its own runner.
+      # Proofs that assert elapsed time then run with the runner to themselves.
+      # Every deal runs to the end, so one red proof does not hide another.
       - name: Run emulator proofs
         run: |
-          # Download the emulator once; three first starts would race for it.
+          # Download the emulator once; concurrent first starts would race for it.
           firebase setup:emulators:firestore
-          deals=3
-          pids=()
-          for (( deal = 1; deal <= deals; deal++ )); do
-            config="firebase.proof-deal-$deal.json"
-            jq --argjson port "$(( 8084 + deal ))" \
+          run_deal() {
+            local deal="$1" port="$2" name="${1%/*}"
+            jq --argjson port "$port" \
               '.emulators = {firestore: {host: "127.0.0.1", port: $port, websocketPort: ($port + 100)}, hub: {host: "127.0.0.1", port: ($port + 200)}, logging: {host: "127.0.0.1", port: ($port + 300)}, ui: {enabled: false}}' \
-              firebase.json > "$config"
-            EMULATOR_PROOF_SHARD="$deal/$deals" firebase emulators:exec \
-              --config "$config" \
+              firebase.json > "firebase.proof-deal-$name.json" || return 1
+            redis-server --bind 127.0.0.1 --port "$(( port + 400 ))" --save '' --daemonize yes > /dev/null || return 1
+            EMULATOR_PROOF_SHARD="$deal" REDIS_DB_PORT="$(( port + 400 ))" firebase emulators:exec \
+              --config "firebase.proof-deal-$name.json" \
               --only firestore \
               --project demo-omi-isolated-tests \
-              'bash backend/scripts/run-emulator-proofs.sh' > "$RUNNER_TEMP/proof-deal-$deal.log" 2>&1 &
+              'bash backend/scripts/run-emulator-proofs.sh'
+            local status=$?
+            redis-cli -p "$(( port + 400 ))" shutdown nosave || true
+            return "$status"
+          }
+          failed=0
+          pids=()
+          for deal in 1 2 3; do
+            run_deal "$deal/3" "$(( 8084 + deal ))" > "$RUNNER_TEMP/proof-deal-$deal.log" 2>&1 &
             pids+=("$!")
           done
-          failed=0
-          for (( deal = 1; deal <= deals; deal++ )); do
+          for deal in 1 2 3; do
             status=0
             wait "${pids[deal - 1]}" || status=$?
             cat "$RUNNER_TEMP/proof-deal-$deal.log"
             if (( status != 0 )); then
-              echo "::error::emulator proof deal $deal/$deals exited $status"
+              echo "::error::emulator proof deal $deal/3 exited $status"
               failed=1
             fi
           done
+          if ! run_deal timing 8088; then
+            echo "::error::emulator timing proofs failed"
+            failed=1
+          fi
           exit "$failed"
 
   # The required check (ruleset 28966904): its name must stay exactly
