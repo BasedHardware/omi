@@ -1208,7 +1208,6 @@ _add(
                 'candidate-list',
                 {'status': [None] + list(CandidateStatus), 'account_generation': [0, 1]},
             ),
-            CallerProfile('candidate-suggested', {'status': [None], 'account_generation': [0, 1]}),
         ),
     )
 )
@@ -1770,6 +1769,13 @@ _add(
     DriverEntry(
         'database.sync_capture_clock.retained_offsets',
         base={'uid': UID, 'scopes': ['a' * 64, 'b' * 64]},
+    )
+)
+_add(
+    DriverEntry(
+        'database.sync_bridges.pending_bridge_waiter_ids',
+        base={'uid': UID, 'target_id': 'conv-target-1'},
+        neutrals={'limit': _LIMIT},
     )
 )
 _add(

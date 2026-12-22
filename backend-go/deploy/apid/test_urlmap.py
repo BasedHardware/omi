@@ -20,6 +20,17 @@ import canary  # noqa: E402
 import urlmap  # noqa: E402
 import wave_plan  # noqa: E402
 
+
+REAL_GRADUATED = wave_plan.graduated
+
+
+@pytest.fixture(autouse=True)
+def nothing_graduated(monkeypatch):
+    """Walks below cover the two matcher modes' stage mechanics (test_wave_plan.py and
+    test_canary.py hold the graduated refusals)."""
+    monkeypatch.setattr(wave_plan, "graduated", lambda w: [])
+    monkeypatch.setitem(canary.CONTRACT, "graduated", False)
+
 ROOT = canary.ROOT
 SYNC, LISTEN, INTEGRATION = ROOT + "custom-domains-api-omi-me-backend-sync-49a4-be", ROOT + "backend-listen-be", ROOT + "prod-omi-backend-integration"
 NAMES = list(wave_plan.WAVES)
@@ -469,6 +480,18 @@ def test_restore_refuses_when_another_host_selects_the_saved_matcher():
     now["hostRules"][1]["hosts"].append("api2.omi.me")
     with pytest.raises(ValueError):
         wave_plan.restore(saved, now)
+
+
+def test_restore_never_sends_a_graduated_route_back_to_python(monkeypatch):
+    monkeypatch.setitem(canary.CONTRACT, "graduated", True)
+    saved = live()  # before update-policy reached apid
+    with pytest.raises(ValueError, match=r"graduated routes back to Python in \['update-policy'\]"):
+        wave_plan.restore(saved, converted(saved))
+    saved = live(canary.rule(100))
+    assert api(wave_plan.restore(saved, converted(saved))) == api(saved)
+    monkeypatch.setattr(wave_plan, "graduated", REAL_GRADUATED)
+    with pytest.raises(ValueError, match="2B"):
+        wave_plan.restore(saved, converted(saved))
 
 
 def test_restore_drops_the_tests_key_when_none_remain():

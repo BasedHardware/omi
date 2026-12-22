@@ -525,25 +525,6 @@ access; no independent buffer may guess conversation boundaries or retain a
 discarded recording for the next conversation. Architecture, unprovisioned
 runtime bindings and release checklist: [`plugin-transport.md`](../plugin-transport.md).
 
-After a finalization lease is acquired, `finalizer.py` may admit a Parakeet
-**shadow** pass before canonical processing. Admission schedules a tracked task
-on the finalizer host: the pusher GKE pod for live WebSocket handoff, or
-backend-sync Cloud Run for a Cloud Tasks retry. The listen backend dispatches
-finalization and does not run this pass. Shutdown cancels the tracked coroutine;
-an active worker thread can run until process exit, then be lost with no shadow
-retry. Keep the Cloud Run
-shadow flag off until a separate durable task exists. Admission does not await
-STT. The pass waits for the 60-second pusher upload flush,
-reads only registered private-cloud chunks, separates each blob at long runs of
-digital silence, and transcribes up to 90-second Parakeet `/v2` windows on each
-blob's own timestamp. A forced cut keeps 10 seconds of context so an utterance
-crossing it can be recovered. The pass runs Omi speaker matching and
-conversation-wide clustering, then compares the result with the streaming
-record. It never edits the conversation or any user-visible transcript,
-speaker, summary, memory, or translation. See
-[`transcription-shadow.md`](../transcription-shadow.md) for gates, metrics, storage,
-and the known best-effort background-task limit.
-
 The optional cached-evidence alternatives, encrypted shadow receipts, cohort,
 metrics and promotion criteria are documented in the
 [speaker grouping shadow runbook](../speaker_grouping_shadow.mdx).

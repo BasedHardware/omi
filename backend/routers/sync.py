@@ -10,7 +10,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import backfill_hours_cap
-from utils.sync import future_capture_request, minimal_redrive, playback_build
+from utils.sync import future_capture_request, minimal_redrive, playback_build, upload_response_attribution
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
@@ -35,17 +35,14 @@ from config.request_clock import context_fields, parse_upload_age_ms, silence_fi
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
-from redis.exceptions import (
-    ConnectionError as RedisConnectionError,
-    TimeoutError as RedisTimeoutError,
-)
 from pydantic import BaseModel
 
 from config.policy import resolve_batch_policy
-from config.reliability_experiments import enabled as experiment, warm as warm_experiments
 from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_store import FirestoreStore
+from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
@@ -61,8 +58,6 @@ from utils.batch_pipeline.intake import (
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence, record_upload_outcome
 from models.sync_job_status import (
     SyncJobStartResponse,
-    SyncReceiptsWaitRequest,
-    SyncReceiptsWaitResponse,
     SyncJobStatusResponse,
     SyncCaptureManifestRequest,
     SyncCaptureManifestResponse,
@@ -237,7 +232,6 @@ from utils.sync.receipt_clock import (
     retained_source_offsets,
 )
 from utils.stt.outcomes import TranscriptionOutcome, sync_failure_from_exception
-from utils.stt.pod_drain import is_draining
 from utils.sync.rate_limit import (
     FAIR_USE_RATE_LIMIT_CODE,
     bounded_fair_use_retry_after,
@@ -1578,6 +1572,14 @@ async def sync_local_files_v2(
                 evidence=intake_evidence,
                 **({'replay_pin': session_pin} if session_pin else {}),
             )
+            if rollover_skip == 'skip_capture_evidence' and isinstance(record_response, JSONResponse):
+                upload_response_attribution.mark_capture_skip(
+                    record_response,
+                    supplied=x_omi_sync_capture_manifest is not None,
+                    verified=manifest_claims is not None,
+                    bound=has_server_capture_proof,
+                    parsed=bool(capture_claims),
+                )
             if session_pin and not isinstance(record_response, JSONResponse):
                 return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
@@ -1837,6 +1839,21 @@ async def sync_local_files_v2(
         _cleanup_files(paths)
 
 
+@router.post('/v2/sync-local-files/privacy-check')
+def check_sync_resume(body: ResumeCheck, uid: str = Depends(auth.get_current_user_uid)) -> dict[str, bool]:
+    if not admit_sync_job_poll(uid):
+        raise HTTPException(status_code=429, detail='Sync job polling too frequent; retry later')
+    try:
+        store = FirestoreStore(f'batch_pipeline_{sync_stage.current_stage()}')
+        return {'allowed': store.run_read_only(lambda view: may_resume(view, uid, body))}
+    except BatchPrivacyBlocked:
+        return {'allowed': False}
+    except Exception:
+        raise HTTPException(
+            status_code=503, detail='Sync privacy check unavailable', headers={'Retry-After': '60'}
+        ) from None
+
+
 @router.post('/v2/sync-local-files/{job_id}/release-hold', response_model=SyncUploadHoldReleaseResponse)
 def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Precise owner-authenticated user-open hint; no priority promotion.
@@ -1850,7 +1867,6 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
     if not job_id.startswith('bp_') or len(job_id) > 128 or '/' in job_id:
         raise HTTPException(status_code=404, detail='Sync job not found')
     from database.batch_pipeline_coalescing import release_for_open
-    from database.batch_pipeline_store import FirestoreStore
     from utils.sync.stage import current_stage
 
     try:
@@ -2021,135 +2037,6 @@ def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: 
             resp['error'] = job['error']
 
     return with_custody_hold_poll_hint(resp)
-
-
-# Bounds the account-deletion recheck so a hung marker read cannot outlive the client's request.
-RECEIPT_DELETION_CHECK_TIMEOUT_SECONDS = 3
-
-
-@router.post(
-    '/v2/sync-local-files/receipts/wait',
-    response_model=SyncReceiptsWaitResponse,
-    response_model_exclude_none=True,
-    include_in_schema=False,
-)
-async def wait_for_sync_receipts(
-    body: SyncReceiptsWaitRequest, request: Request, uid: str = Depends(auth.get_current_user_uid)
-):
-    # Experiment receipt_long_poll. For an account it is off for, the path answers as an unknown route does.
-    await warm_experiments(uid, 'receipt_long_poll')
-    if not experiment('receipt_long_poll', uid):
-        raise HTTPException(status_code=404, detail='Not Found')
-    if not await run_blocking(db_executor, admit_sync_job_poll, uid):
-        raise HTTPException(
-            status_code=429,
-            detail='Receipt requests too frequent',
-            headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
-        )
-    transport_failure = None
-    try:
-        result = await _wait_for_sync_receipts(body, request, uid)
-    except (RedisConnectionError, RedisTimeoutError, RuntimeError) as error:
-        # uvloop reports a closed TCP handle as RuntimeError when redis-py writes to it.
-        closed_transport = isinstance(error, RuntimeError) and 'TCPTransport closed=True' in str(error)
-        # Redis subclasses ConnectionError for ACL, startup and pool failures as well.
-        redis_transport = type(error) in (RedisConnectionError, RedisTimeoutError)
-        if not (redis_transport or closed_transport):
-            raise
-        transport_failure = 'timeout' if isinstance(error, RedisTimeoutError) else 'connection_error'
-        result = {'receipts': [], 'fallback': sorted(set(body.job_ids))}
-    if not result['receipts'] and not result['fallback']:
-        return result
-    # The auth fence ran before a wait of up to ~23s. Deletion can become pending meanwhile, and a
-    # completed Redis job carries its raw result with no deletion check of its own. One uncached
-    # marker read gates every answer that names a job; an unreadable marker answers no job.
-    try:
-        blocked = await asyncio.wait_for(
-            run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True),
-            RECEIPT_DELETION_CHECK_TIMEOUT_SECONDS,
-        )
-    except Exception as error:
-        logger.error('event=sync_receipts_wait outcome=deletion_check_failed exception_type=%s', type(error).__name__)
-        raise HTTPException(status_code=503, detail='Receipt waiter unavailable')
-    if blocked:
-        logger.info('event=sync_receipts_wait outcome=account_pending_deletion')
-        return JSONResponse(status_code=503, content={'status': 'account_pending_deletion'})
-    if transport_failure is not None:
-        record_fallback(
-            component='sync_dispatch',
-            from_mode='receipt_wait',
-            to_mode='status_poll',
-            reason=transport_failure,
-            outcome='degraded',
-        )
-    return result
-
-
-async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Request, uid: str) -> dict:
-    from database.redis_db import get_async_redis_client
-    from database.sync_jobs import receipt_channel, receipt_note_key, TERMINAL_STATUSES
-
-    jobs = set(body.job_ids)
-
-    def snapshot(named):
-        receipts, fallback = [], []
-        for job_id in named:
-            try:
-                status = _read_sync_job_status(job_id, uid, None)
-            except HTTPException as error:
-                if error.status_code not in (403, 404, 503):
-                    raise
-                fallback.append(job_id)
-                continue
-            if not isinstance(status, dict) or status.get('reason_code') in (
-                'batch_unit_held',
-                'batch_artifact_missing',
-                'source_alignment_pending',
-            ):
-                fallback.append(job_id)
-            elif status.get('status') in TERMINAL_STATUSES:
-                receipts.append(status)
-            else:
-                # Named as finished but not final: the paced status polls own this handle.
-                fallback.append(job_id)
-        return {'receipts': receipts, 'fallback': fallback}
-
-    channel = await run_blocking(db_executor, receipt_channel, uid)
-    redis = await get_async_redis_client()
-    async with redis.pubsub() as sub:
-        await sub.subscribe(channel)
-        # Wait for Redis to acknowledge subscription before reading job state.
-        message = await sub.get_message(timeout=3)
-        if not message or message['type'] != 'subscribe':
-            raise HTTPException(status_code=503, detail='Receipt waiter unavailable')
-        # A job that finished before subscription left a note; later completions publish a wake.
-        listed = sorted(jobs)
-        keys = await run_blocking(db_executor, lambda: [receipt_note_key(uid, job_id) for job_id in listed])
-        notes = await redis.mget(keys)
-        finished = [job_id for job_id, note in zip(listed, notes) if note]
-        result = await run_blocking(db_executor, snapshot, finished) if finished else {'receipts': [], 'fallback': []}
-        deadline = time.monotonic() + 20
-        while not result['receipts'] and not result['fallback']:
-            # Redis is polled at most one second at a time. On SIGTERM release this connection
-            # before Cloud Run's ten-second shutdown deadline; the phone can wait on a new replica.
-            if is_draining():
-                logger.info('event=sync_receipts_wait outcome=instance_draining')
-                return result
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            if await request.is_disconnected():
-                return result
-            message = await sub.get_message(ignore_subscribe_messages=True, timeout=min(1, remaining))
-            if message and message['data'] in jobs:
-                result = await run_blocking(db_executor, snapshot, [message['data']])
-        if not body.has_poll_backstop(request.headers.get('x-app-version')):
-            # An old phone suppresses status GETs for the entire wait set. Return every unresolved
-            # handle even when a different job wakes the request; concurrent completions must not
-            # starve a lost note. The outer deletion fence gates this handoff.
-            completed = {receipt['job_id'] for receipt in result['receipts']}
-            result['fallback'] = sorted(jobs - completed)
-        return result
 
 
 # The sync-jobs preamble must end below every wall that can end the attempt first: the

@@ -51,6 +51,18 @@ def valid_cursor(value):
     return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) is not None
 
 
+def check_subject(uid, epoch):
+    require(
+        valid_uid(uid)
+        and uid.isprintable()
+        and len(uid.encode()) <= 128
+        and uid not in ('.', '..')
+        and not go_batch.step0_session_cohort_contains(uid)
+        and type(epoch) is int
+        and 0 < epoch < 2**63 - 1
+    )
+
+
 def validate_request(request, mode):
     require(mode in ('dry', 'canary', 'batch'))
     require(type(request) is list and len(request) == 2)
@@ -62,29 +74,47 @@ def validate_request(request, mode):
     for row in rows:
         require(type(row) is list and len(row) == 3)
         uid, epoch, cursor = row
-        require(
-            valid_uid(uid)
-            and uid.isprintable()
-            and len(uid.encode()) <= 128
-            and uid not in ('.', '..')
-            and uid not in seen
-            and not go_batch.step0_session_cohort_contains(uid)
-            and type(epoch) is int
-            and 0 < epoch < 2**63 - 1
-            and valid_cursor(cursor)
-        )
+        check_subject(uid, epoch)
+        require(uid not in seen and valid_cursor(cursor))
         seen.add(uid)
     return revision, rows
 
 
-def read_control(store, revision):
-    ramp = rollout_cohorts.read_ramp(firestore_client=store.client)
+def read_control(store, revision, *, transaction=None):
+    if transaction is None:
+        ramp = rollout_cohorts.read_ramp(firestore_client=store.client)
+    else:
+        ref = store.client.collection(rollout_cohorts.COLLECTION).document(rollout_cohorts.RAMP_DOC_ID)
+        ramp = rollout_cohorts.normalize_ramp_document(
+            ref.get(transaction=transaction, timeout=2, retry=None).to_dict()
+        )
     require(ramp and ramp['revision'] == revision)
     prod = ramp['envs']['prod']
     require(
         prod['locked_by'] and prod['locked_by'].strip() and prod['percents'].get(go_batch.GO_BATCH_BUCKET_PERCENT) == 0
     )
     return prod
+
+
+def check_authority(store, uid, owner_key, transaction, get, read_budget):
+    privacy = get(store.client.collection(PRIVACY_COLLECTION).document(owner_key))
+    generation = privacy.get('generation', 0)
+    require(type(generation) is int and generation >= 0 and privacy.get(GO_BATCH_CUSTODY) is True)
+    for key in ('blocked', 'purging', 'go_deleting', 'go_deletion_refused', 'go_user_refused'):
+        require(privacy.get(key, False) is False)
+    snapshots = {}
+    read_batch_owner_snapshot(
+        store.client,
+        transaction,
+        uid,
+        conversation_ids=(),
+        expected_generation=generation,
+        snapshots=snapshots,
+        read_budget=read_budget,
+    )
+    user = snapshots['user']
+    require(user and user.get('uid', uid) == uid and user.get('private_cloud_sync_enabled', True) is True)
+    return generation
 
 
 def observe(store, row):
@@ -106,23 +136,7 @@ def observe(store, row):
             cursor = owner.get(CURSOR)
             require(valid_cursor(cursor))
 
-        privacy = get(store.client.collection(PRIVACY_COLLECTION).document(ref.id))
-        generation = privacy.get('generation', 0)
-        require(type(generation) is int and generation >= 0 and privacy.get(GO_BATCH_CUSTODY) is True)
-        for key in ('blocked', 'purging', 'go_deleting', 'go_deletion_refused', 'go_user_refused'):
-            require(privacy.get(key, False) is False)
-        snapshots = {}
-        read_batch_owner_snapshot(
-            store.client,
-            view.transaction,
-            uid,
-            conversation_ids=(),
-            expected_generation=generation,
-            snapshots=snapshots,
-            read_budget=view.read_budget,
-        )
-        user = snapshots['user']
-        require(user and user.get('uid', uid) == uid and user.get('private_cloud_sync_enabled', True) is True)
+        generation = check_authority(store, uid, ref.id, view.transaction, get, view.read_budget)
         ledger = get(sync_content_document(store.client, uid, cursor or original))
         require(
             ledger.get('engine') == 'go'

@@ -144,9 +144,9 @@ class FrameCustodyReport {
 /// upload may delete the file.
 class PendantFrameLedger {
   PendantFrameLedger(this.world, this.pendant) {
-    world.uploads.onUploadFiles = (files) {
+    world.uploads.onUploadFiles = (files) async {
       for (final file in files) {
-        if (file.existsSync()) _uploaded.addAll(_decodeWalFile(file.readAsBytesSync()));
+        _uploaded.addAll(_decodeWalFile(await file.readAsBytes()));
       }
     };
   }
