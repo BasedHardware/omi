@@ -60,6 +60,12 @@ class RingProtocol {
   /// the protocol of their base version; refusing them leaves their recordings on the pendant.
   static final _firmwarePattern = RegExp(r'^([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+][0-9A-Za-z.+-]+)?$');
 
+  /// `3.0.20` for `3.0.20-name.22`; null for a malformed revision. Compare firmware quirks with this.
+  static String? baseFirmwareVersion(String? version) {
+    final match = _firmwarePattern.firstMatch(version ?? '');
+    return match == null ? null : '${match[1]}.${match[2]}.${match[3]}';
+  }
+
   /// Choose a storage protocol only after the device reports a valid revision.
   static DeviceStorageProtocol? storageProtocolForFirmware(String? version) {
     final match = _firmwarePattern.firstMatch(version ?? '');
