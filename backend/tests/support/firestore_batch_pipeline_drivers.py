@@ -427,7 +427,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_quarantine_recovery.held_candidates',
-            domains={'namespace': namespaces, 'after_id': [None, 'held-09']},
+            domains={'namespace': namespaces, 'after_id': [None, 'held-09'], 'parked': [False, True]},
             neutrals={'limit': (32, 'bounded page size')},
         ),
         DriverEntry(

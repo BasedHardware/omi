@@ -216,7 +216,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         64,
         'held maintenance or operator recovery pass',
         'Select indexed per-row recovery deadline',
-        'b306b2cb803f1a5d41c2c641a16238ca0332f25e17e1edf6642b612767dd8093',
+        '72a2b94aa1680cf41d4c63c66129aed8b0ec35062f9a0bcd3de3c483c6348165',
     ),
     'database.batch_pipeline_quarantine_recovery.input_expiring_candidates': _legacy(
         'Legacy missing-stage fallback uses enqueue age as an expiry hint',
