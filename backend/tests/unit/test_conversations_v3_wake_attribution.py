@@ -696,13 +696,54 @@ def test_first_locks_match_sources_once_and_use_actual_delivery_class(monkeypatc
         service._observe_first_locks(rows, {'a': {'status': 'in_progress'}, 'old': locked}, NOW + timedelta(seconds=42))
         service._observe_first_locks(rows, {r['id']: r for r in rows}, NOW + timedelta(seconds=100))
     assert [v.get() - start for v, start in zip(counts + delays, before)] == [1, 1, 42, 42]
-    assert wake_attribution._delivery_class.get() is None
+    assert wake_attribution._finish_wake.get() is None
+
+
+@pytest.mark.parametrize('kind', ['settle', 'backoff'])
+@pytest.mark.parametrize('delay', [0, 17.25, -1])
+def test_finish_delay_uses_scheduled_second_even_for_old_speech(tasks, monkeypatch, kind, delay):
+    monkeypatch.setattr(triggers, 'settle_older_enabled', lambda uid: True)
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE', 'passes')
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT', '10')
+    options = {'settlement': True} if kind == 'settle' else {'continuation': 'backoff'}
+    triggers.enqueue('u', source=f'self_{kind}', at=NOW - timedelta(milliseconds=250), **options)
+    name = tasks.created[0]
+    assert name.endswith(f'-{kind}-{int(NOW.timestamp())}')
+    if kind == 'backoff':
+        name = f'projects/p/locations/l/queues/q/tasks/{name}'
+
+    def snapshot_finish(cohort):
+        events = wake_attribution.C1_FINISH_EVENTS
+        return [
+            events.labels(cohort, kind, 'eligible')._value.get(),
+            events.labels(cohort, kind, 'delayed')._value.get(),
+            events.labels(cohort, kind, 'unmeasured')._value.get(),
+            wake_attribution.C1_FINISH_DELAY.labels(cohort, kind)._value.get(),
+        ]
+
+    row = dict(id='window', status='completed', finished_at=NOW - timedelta(days=4), v3_recording_ids=['r'])
+    before, control = snapshot_finish('on'), snapshot_finish('passes')
+    with wake_attribution.delivery(name, None, None):
+        service._observe_first_locks([row], {}, NOW + timedelta(seconds=delay))
+        service._observe_first_locks([row], {'window': row}, NOW + timedelta(minutes=1))
+    assert snapshot_finish('passes') == control
+    assert [v - start for v, start in zip(snapshot_finish('on'), before)] == [
+        1,
+        int(delay > 0),
+        int(delay < 0),
+        max(0, delay),
+    ]
 
 
 def test_backend_sync_scrapes_guard_inputs():
     docs = yaml.safe_load_all((BACKEND / 'deploy/cloud_run_gmp_backend_sync.yaml').read_text())
     rules = [rule for doc in docs for rule in _keep_rules(doc)]
-    for metric in (wake_attribution.C1_CONVERSATIONS, wake_attribution.C1_WAKE, wake_attribution.C1_FINISH):
-        suffixes = ('_total',) if metric is wake_attribution.C1_CONVERSATIONS else ('_bucket', '_count', '_sum')
-        for suffix in suffixes:
+    for counter in (
+        wake_attribution.C1_CONVERSATIONS,
+        wake_attribution.C1_FINISH_EVENTS,
+        wake_attribution.C1_FINISH_DELAY,
+    ):
+        assert any(re.fullmatch(rule, counter._name + '_total') for rule in rules), counter._name
+    for metric in (wake_attribution.C1_WAKE, wake_attribution.C1_FINISH):
+        for suffix in ('_bucket', '_count', '_sum'):
             assert any(re.fullmatch(rule, metric._name + suffix) for rule in rules), metric._name + suffix
