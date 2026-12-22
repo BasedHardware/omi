@@ -133,3 +133,21 @@ def test_bad_or_insufficient_rewrite_keeps_original_refusal(monkeypatch, fault):
     monkeypatch.setattr(conversations, '_protect_json_value', protect)
     assert size_check.check(UID, [row], {'card': prior}) == (set(), {'card'})
     assert CHECKED_ENCODING not in row
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+@pytest.mark.parametrize('change', ['speaker', 'translation'])
+def test_editing_rescued_card_does_not_reinflate_transcript(level, change):
+    row, prior = card(level)
+    size_check.check(UID, [row], {'card': prior})
+    saved = row[CHECKED_ENCODING]
+    segments = decode(saved)
+    if change == 'speaker':
+        segments[1]['is_user'] = False
+    else:
+        segments[1]['translations'].append({'lang': 'es', 'text': 'Una prueba.'})
+    patch = conversations.encode_conversation_for_write(
+        UID, {'transcript_segments': segments}, level, conversation_state=saved
+    )
+    assert staged_sizes({**saved, **patch}, '/'.join(path('card')))[1] <= HARD_DOCUMENT_LIMIT
+    assert json.dumps(decode(patch)) == json.dumps(segments)

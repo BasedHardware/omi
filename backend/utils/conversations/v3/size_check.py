@@ -9,7 +9,6 @@ locked one can publish as multipart when admitted. If that first conversion cann
 document-size refusal still identifies the row for quarantine.
 """
 
-import json
 import logging
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -140,12 +139,8 @@ def prepare(uid, row, prior):
 
 def _compact_inline(uid, row, prior, encoded):
     """Retry only an otherwise refused inline card. Keep the original protected speaker sidecars."""
-    blob = encoded.get('transcript_segments')
-    level = encoded.get('data_protection_level', 'standard')
     if (
         encoded.get('transcript_segments_compressed') is not True
-        or level not in ('standard', 'enhanced')
-        or not isinstance(blob, str if level == 'enhanced' else bytes)
         or row.get('transcript_parts_present')
         or prior.get('transcript_parts_present')
         or transcript_multipart.PRIOR_FIELD in prior
@@ -153,25 +148,17 @@ def _compact_inline(uid, row, prior, encoded):
         or transcript_multipart.has_recurring_links(row)
     ):
         return None
-    try:
-        segments = conversations.decode_transcript_segments_blob(uid, blob, True, require_decryption=True)
-        packed = conversations._protect_json_value(  # pyright: ignore[reportPrivateUsage]
-            segments, uid, level, compact=True
-        )
-        if type(packed) is not type(blob) or len(packed) >= len(blob):
-            return None
-        candidate = {**encoded, 'transcript_segments': packed}
-        _, field, document = _measure(uid, row, prior, candidate)
-        if not storable(field, document):
-            return None
-        decoded = conversations.decode_transcript_segments_blob(uid, packed, True, require_decryption=True)
-        if json.dumps(decoded) != json.dumps(segments):
-            return None
-        logger.info('event=v3_transcript_size_check outcome=compact_inline doc_bytes=%d', document)
-        return candidate, field, document
-    except Exception:
-        # Preserve the ordinary hard refusal on an encoding, verification or readback fault.
+    packed = conversations.compact_inline_transcript(
+        uid, encoded.get('transcript_segments'), encoded.get('data_protection_level', 'standard')
+    )
+    if packed is None:
         return None
+    candidate = {**encoded, 'transcript_segments': packed}
+    _, field, document = _measure(uid, row, prior, candidate)
+    if not storable(field, document):
+        return None
+    logger.info('event=v3_transcript_size_check outcome=compact_inline doc_bytes=%d', document)
+    return candidate, field, document
 
 
 def check(uid, rows, existing, *, multipart=False):

@@ -19,3 +19,8 @@ again. The compact_inline log counts successful sizing attempts. Confirm commits
 separately. Larger cards can still need multipart storage.
 
 [Inline commit and refusal tests](../../../tests/unit/test_v3_locked_inline_size.py)
+
+A speaker or translation edit can expand the inline transcript again. When an edit has an existing
+derived card snapshot, its inline field grows and the estimated document needs space, the same
+checked encoding can keep the edit within the limit. No extra database lookup. The edit still needs
+space for its own new data. Other writers without the snapshot and older writers can hit the same limit.
