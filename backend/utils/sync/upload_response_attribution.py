@@ -278,6 +278,23 @@ _LOG_BRANCHES = (REASONS - BODY_CODES) | frozenset("""
     """.split())
 
 
+_S1_PROOF_REASONS = frozenset(
+    {
+        'ineligible_jobs',
+        'missing_raw_slices',
+        'chunks_only',
+        'attestation_mismatch',
+        'missing_placements',
+        'not_covered',
+        'source_mismatch',
+        'nonunique_source',
+        'packet_mismatch',
+        'timing_gap',
+        'ambiguous_session',
+    }
+)
+
+
 def _record_refusal(
     route: str,
     answer: Any,
@@ -299,6 +316,10 @@ def _record_refusal(
         'reason': bounded_reason(reason),
         'branch': branch if branch in _LOG_BRANCHES else UNKNOWN,
     }
+    if rollover == 's1_not_attested':
+        proof = getattr(answer, 's1_proof', None)
+        if type(proof) is str and proof in _S1_PROOF_REASONS:
+            event['s1_proof'] = proof
     if legacy:
         # Preserve SCA-7276's route, reason and memo dimensions, including unmarked exits.
         event.update(message=receipt.EVENT, memo=memo if memo in ('hit', 'miss', 'off', '-') else UNKNOWN)

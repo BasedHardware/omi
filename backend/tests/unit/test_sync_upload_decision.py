@@ -1,18 +1,29 @@
 """Synthetic HTTP regressions for joining final sync refusals to Cloud Run traces."""
 
 import json
+from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from database.batch_pipeline_privacy import BatchPrivacyReason
-from tests.unit.test_record_wal_handoff import world  # noqa: F401
-from tests.unit.test_record_wal_rollover import FIRST, conflict, observed_post, rollover  # noqa: F401
-from tests.unit.test_record_wal_rollover_s1 import archived, claim, evidence  # noqa: F401
+from tests.unit.test_record_wal_handoff import CID, UID, world  # noqa: F401
+from tests.unit.test_record_wal_packet_diff import _make_opus_pack_bytes
+from tests.unit.test_record_wal_rollover import (
+    FIRST,
+    INTAKE,
+    SEGMENT,
+    UNIT,
+    conflict,
+    observed_post,
+    rollover,  # noqa: F401
+)
+from tests.unit.test_record_wal_rollover_s1 import archived, claim, evidence, manifest, store  # noqa: F401
 from tests.unit.test_sync_capture_time_skew import client  # noqa: F401
 from tests.unit.test_sync_upload_response_attribution import SYNC, _client
-from utils.batch_pipeline import live_upload as live
+from utils.batch_pipeline import live_upload as live, record_wal_packet_diff as packets
 from utils.sync import (
     admission_responses,
     record_token_lease,
@@ -65,6 +76,70 @@ def test_actual_rollover_refusal_and_replay(archived, route, s1, capsys):
             'logging.googleapis.com/trace': f'projects/test-project/traces/{TRACE}',
         }
     ]
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+@pytest.mark.parametrize('reason', sorted(attribution._S1_PROOF_REASONS))
+def test_signed_rollover_reports_first_failed_proof(archived, route, reason, capsys, monkeypatch):
+    case = archived
+    job = case.rows[UNIT]
+    data = None
+    if reason == 'ineligible_jobs':
+        job['audio_uri'] = 'private'
+    elif reason in ('chunks_only', 'missing_raw_slices'):
+        refs = [dict(path=f'chunks/{UID}/{CID}/private', start_frame=0, frames=3200)]
+        if reason == 'missing_raw_slices':
+            refs.append(dict(path=case.pack.name, bucket='other'))
+        case.artifacts = SimpleNamespace(load_record_source_table=lambda *a, **kw: (job['capture_at'], refs))
+    elif reason == 'attestation_mismatch':
+        case.rows[INTAKE]['wal_duplicate_source_v1'] = dict(
+            bucket=case.pack.bucket.name, revision=7, units=[SEGMENT], slices=[dict(unit=SEGMENT, first=0)]
+        )
+    elif reason == 'not_covered':
+        data = _make_opus_pack_bytes(case.payloads[:10])
+    elif reason == 'ambiguous_session':
+        del case.pack.metadata['capture_session_id']
+    elif reason in ('missing_placements', 'packet_mismatch', 'timing_gap'):
+        # A real byte change normally loses its anchor. Force positions to exercise
+        # the independent packet and time checks after alignment.
+        if reason != 'missing_placements':
+            monkeypatch.setattr(packets, '_extend', lambda wal, *a, **kw: {i: (0, i + 1) for i in range(len(wal))})
+        if reason == 'timing_gap':
+            table = json.loads(manifest(case).data)
+            table['frames'][5]['gap_before'] = True
+            for frame in table['frames'][5:]:
+                frame['start'] += 0.01
+            store(case, table)
+        else:
+            data = _make_opus_pack_bytes(case.payloads[1:-2] + [bytes((0xF8, 99))])
+    elif reason in ('source_mismatch', 'nonunique_source'):
+        table = json.loads(manifest(case).data)
+        frames = table['frames']
+        if reason == 'source_mismatch':
+            frames[5]['source']['clock_epoch'] += 1
+        else:
+            frames[0]['source'] = frames[5]['source']
+        store(case, table)
+    before = deepcopy(case.rows)
+    headers = HEADERS | evidence(claim(case.name))
+    conflict(observed_post(case, 's1_not_attested', route, headers=headers, data=data))
+    assert case.rows == before
+    [event] = events(capsys)
+    assert event['rollover'] == 's1_not_attested' and event['s1_proof'] == reason
+    assert event['route'] == route and event['branch'] == 'session_mismatch'
+    assert 'private' not in json.dumps(event) and case.name not in json.dumps(event)
+
+
+@pytest.mark.parametrize(
+    's1,unsigned,proof', [(False, False, 'timing_gap'), (True, True, 'timing_gap'), (True, False, 'private')]
+)
+def test_proof_detail_is_signed_only_and_closed(s1, unsigned, proof, capsys):
+    answer = live._custody_conflict(live._ConflictBranch.SESSION_MISMATCH)
+    attribution.mark_rollover(answer, 'not_attested', s1=s1, unsigned=unsigned)
+    answer.s1_proof = proof
+    attribution.begin(SYNC).finish(answer)
+    [event] = events(capsys)
+    assert 's1_proof' not in event and 'private' not in json.dumps(event)
 
 
 @pytest.mark.parametrize('path', [SYNC, receipt.ROUTE])

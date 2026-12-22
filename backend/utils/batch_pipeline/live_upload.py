@@ -1024,6 +1024,7 @@ async def _registered_record_response(
         if not binding or binding['conversation_id'] != conversation_id:
             # A rollover never authorizes an append. Either replay the already completed
             # native job for byte-proven input or keep the original mismatch response.
+            proof = None
             if not binding:
                 outcome = 'skip_missing_binding'
             elif not rollover_target or rollover_target != conversation_id:
@@ -1051,6 +1052,8 @@ async def _registered_record_response(
             ):
                 outcome = 'skip_not_selected'
             else:
+                if rollover_s1 and rollover_unsigned is None:
+                    proof = record_wal_rollover.ProofDiagnostics()
                 status, outcome = await record_wal_rollover.completed(
                     *proof_args,
                     binding['conversation_id'],
@@ -1058,6 +1061,7 @@ async def _registered_record_response(
                     lambda: artifacts_for(store),
                     claims=claims or None,
                     unsigned=rollover_unsigned,
+                    proof=proof,
                 )
                 if status:
                     response = start_response(status)
@@ -1067,6 +1071,8 @@ async def _registered_record_response(
                     )
                     return response
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
+            if proof is not None and outcome == 'not_attested':
+                setattr(response, 's1_proof', proof.reason)
             upload_response_attribution.mark_rollover(
                 response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
             )
