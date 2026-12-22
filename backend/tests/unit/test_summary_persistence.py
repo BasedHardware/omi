@@ -442,6 +442,33 @@ def test_first_notes_correction_survives_stability_and_home_projection(writer, o
     assert (notes.get('title_change_reason') == 'first_notes_correction') is changes
 
 
+@pytest.mark.parametrize(
+    'title,override,changes',
+    [
+        ('Brief Japanese exchange', {'v3_rewrites': 1, 'v3_notes_written': True}, True),
+        ('Brief Japanese exchange', {'v3_rewrites': 1, 'v3_notes_written': True, 'language': 'ja'}, False),
+        ('Garden visit', {'v3_title_repeats': True}, True),
+        ('Garden visit', {}, False),
+    ],
+)
+def test_language_and_repeat_corrections_survive_stability(writer, title, override, changes):
+    existing = {
+        **writer.document,
+        'structured': {'title': title},
+        'v3_derived': True,
+        'title_locked': True,
+        'tile_state': 'writing',
+        'language': 'en',
+        'started_at': datetime(2026, 10, 1, tzinfo=timezone.utc),
+        **override,
+    }
+    notes = payload('The garden needs watering.')
+    notes.update(content_word_units=180)
+    notes['structured']['title'] = 'Garden watering'
+    db._quality_processing_notes('u', notes, existing)
+    assert notes['structured']['title'] == ('Garden watering' if changes else title)
+
+
 def test_manual_title_wins_even_after_material_growth(writer):
     writer.document.update(user_title='My title', structured={'title': 'My title'}, title_content_units=100)
     notes = payload('The launch was approved.')
