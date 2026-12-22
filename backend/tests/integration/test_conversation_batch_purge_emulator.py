@@ -957,6 +957,42 @@ def test_delayed_pass_erases_a_day_of_late_writes_in_one_owner_traversal(plane, 
     assert completed._value.get() == before + 1
 
 
+def test_delayed_pass_notifies_every_member_and_keeps_all_jobs_if_the_last_notice_fails(plane, route, monkeypatch):
+    from database import batch_go_privacy
+    from database import conversation_batch_purge_jobs as jobs
+
+    cids = ['notice-a', 'notice-b', 'notice-c']
+    for cid in cids:
+        _delete(plane, route, cid)
+    for immediate, generation in _reconcile(monkeypatch):
+        assert _quick(immediate, generation) == 'purged'
+    sent, fail = [], [True]
+
+    def send(_target, payload):
+        sent.append(payload['conversation_id'])
+        if fail[0] and len(sent) == len(cids):
+            raise RuntimeError('synthetic notice failure')
+
+    monkeypatch.setattr(batch_go_privacy, 'in_privacy_scope', lambda _uid: True)
+    monkeypatch.setattr(batch_go_privacy, '_target', lambda: ('https://go.invalid', 'audience'))
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    now = datetime.now(timezone.utc) + timedelta(days=2)
+    monkeypatch.setattr(jobs, '_now', lambda: now)
+    [(leader, generation)] = _reconcile(monkeypatch)
+    with pytest.raises(RuntimeError, match='notice unavailable'):
+        _quick(leader, generation)
+    assert sorted(sent) == cids
+    assert len(list(plane.client.collection(jobs.COLLECTION).stream())) == 3
+
+    fail[0] = False
+    sent.clear()
+    now += timedelta(seconds=jobs.MAX_REDRIVE_SECONDS)
+    for job, generation in _reconcile(monkeypatch):
+        assert _quick(job, generation) == 'purged'
+    assert sorted(sent) == cids
+    assert list(plane.client.collection(jobs.COLLECTION).stream()) == []
+
+
 def test_delayed_pass_keeps_every_member_under_a_legal_hold(plane, route, monkeypatch):
     from database import conversation_batch_purge_jobs as jobs
     from database import legal_holds
@@ -2934,6 +2970,7 @@ def copied_plane(monkeypatch, tmp_path):
     create and update time, as a managed import does. The policy Commit and the
     receipt reservation both close before the copy.
     """
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')  # the re-drive's --apply preflight
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
     if not host.startswith(('127.0.0.1:', 'localhost:')):
         pytest.skip('loopback emulator required; no cloud fallback')

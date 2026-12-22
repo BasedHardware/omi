@@ -701,8 +701,8 @@ def run_job(
                 return 'no_tombstone' if finish('completed') else 'superseded'
             # Cheap preflight so a held obligation does not rescan; every unit re-checks under the gate.
             assert_account_deletion_permitted(uid)
+            members: dict[str, Any] = {conversation_id: progress}
             if post_window:
-                members = {conversation_id: progress}
                 for member in owner_batch(job, token, row, firestore_client=client).values():
                     cid = member['conversation_id']
                     if client.collection('users').document(uid).collection(TOMBSTONES).document(cid).get().exists:
@@ -712,8 +712,10 @@ def run_job(
                 purge_conversation(uid, conversation_id, progress, clock=clock)
             if _owes_segments(client, job):
                 raise RuntimeError('batch purge finished with segment erasure still recorded')
-            if not push_conversation_deletion(uid, conversation_id):
-                raise RuntimeError('Go session purge notice unavailable')
+            # Every covered conversation owes its own notice; one failure keeps all the jobs.
+            for cid in members:
+                if not push_conversation_deletion(uid, cid):
+                    raise RuntimeError('Go session purge notice unavailable')
         except RunSuperseded:
             finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched
             return 'superseded'

@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import sys
 import threading
@@ -762,6 +763,8 @@ def main(argv: list[str] | None = None) -> int:
         '--custody-manifest', type=Path, help='optional custody manifest to reconcile verified dispositions'
     )
     args = parser.parse_args(argv)
+    if args.apply and (os.getenv('GCP_AGENT_TIER') != 'prod-operator' or sweeps.migration_epoch() != args.epoch):
+        parser.error('apply requires the operator tier and exact runtime epoch')
     if args.claim_only and not args.apply:
         parser.error('--claim-only needs --apply')
     if not 1 <= args.workers <= 128:

@@ -223,8 +223,24 @@ def _redrive(monkeypatch, store, driven):
 
     monkeypatch.setattr(redrive, 'pre_epoch_intents', lambda client, epoch, report: rows())
     monkeypatch.setattr(redrive, 'drive', drive)
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, EPOCH.isoformat())
     args = ['--project', 'p', '--target-database', 'omi-uc1', '--epoch', EPOCH.isoformat(), '--apply']
     return lambda: redrive.main(args)
+
+
+@pytest.mark.parametrize('tier,epoch', [('ro-prod', EPOCH.isoformat()), ('prod-operator', '')])
+def test_apply_refuses_without_the_operator_tier_and_runtime_epoch(monkeypatch, tier, epoch):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    client = MagicMock(side_effect=AssertionError('no client before the preflight'))
+    monkeypatch.setattr(redrive.firestore, 'Client', client)
+    monkeypatch.setenv('GCP_AGENT_TIER', tier)
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, epoch)
+    args = ['--project', 'p', '--target-database', 'omi-uc1', '--epoch', EPOCH.isoformat(), '--apply']
+    with pytest.raises(SystemExit) as refused:
+        redrive.main(args)
+    assert refused.value.code == 2
 
 
 def _report(capsys):
@@ -368,6 +384,8 @@ def _redrive_with_ledger(monkeypatch, store, ledger_store, extra_args=()):
         ]
 
     monkeypatch.setattr(redrive, 'pre_epoch_intents', lambda c, epoch, report: rows())
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, EPOCH.isoformat())
     args = ['--project', 'p', '--target-database', 'omi-uc1', '--epoch', EPOCH.isoformat(), '--apply', *extra_args]
     return redrive, lambda: redrive.main(args)
 
@@ -492,6 +510,7 @@ def test_a4_verifies_custody_dispositions_and_reconciles_manifest(monkeypatch, c
         ledger_store,
         extra_args=['--custody-manifest', str(manifest_path), '--epoch', custody.EPOCH.isoformat()],
     )
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, custody.EPOCH.isoformat())
     assert run() == 0
     out = _report(capsys)
     assert out['unresolved'] == 0
