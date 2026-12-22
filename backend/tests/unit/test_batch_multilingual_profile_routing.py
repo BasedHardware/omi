@@ -113,18 +113,15 @@ def test_kill_switch(monkeypatch, value, enabled):
     'switch, inherit, expected',
     [(None, True, None), ('false', True, 'en'), (None, False, None), ('false', False, None)],
 )
-def test_profile_inherited_language_is_the_one_rule_for_serving_and_shadow_intake(
-    monkeypatch, switch, inherit, expected
-):
+def test_profile_inherited_language_is_the_one_rule_for_serving_intake(monkeypatch, switch, inherit, expected):
     from config.batch_pipeline_language import profile_inherited_language
-    from utils.batch_pipeline import intake, shadow_intake
+    from utils.batch_pipeline import intake
 
     if switch is not None:
         monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', switch)
     assert profile_inherited_language({'language': 'en'}, multi_user(MULTILINGUAL), inherit) == expected
-    # Both stages call this helper rather than their own copy.
+    # Intake calls this helper rather than their own copy.
     assert intake.profile_inherited_language is profile_inherited_language
-    assert shadow_intake.profile_inherited_language is profile_inherited_language
 
 
 # --- Experiment declared_unsupported_language_route: an unsupported declaration is kept -----------------------
@@ -391,14 +388,13 @@ def test_a_kept_declaration_is_the_declared_language_whatever_the_conversation_h
     assert declared_language(target, user) == 'multi'
 
 
-def test_serving_and_shadow_intake_share_the_helpers():
+def test_serving_intake_shares_the_helpers():
     from config import batch_pipeline_language
-    from utils.batch_pipeline import intake, shadow_intake
+    from utils.batch_pipeline import intake
 
     assert intake.unsupported_declaration_kept is batch_pipeline_language.unsupported_declaration_kept
-    assert shadow_intake.unsupported_declaration_kept is batch_pipeline_language.unsupported_declaration_kept
     assert intake.declared_language is batch_pipeline_language.declared_language
-    assert intake.profile_inherited_language is shadow_intake.profile_inherited_language
+    assert intake.profile_inherited_language is batch_pipeline_language.profile_inherited_language
 
 
 def test_the_experiment_is_registered_and_off_by_default(monkeypatch):

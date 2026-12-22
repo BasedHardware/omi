@@ -190,12 +190,6 @@ env:
     value: "true"
   - name: CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED
     value: "off"
-  - name: LIVE_PRIVACY_LEASE
-    value: "shadow"
-  - name: LIVE_PRIVACY_LEASE_SERVE_PERCENT
-    value: "0"
-  - name: LIVE_PRIVACY_LEASE_TOMBSTONES
-    value: "false"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
@@ -906,7 +900,6 @@ podMonitoring:
     - omi_conversation_finalization_budget_requeues
     - omi_conversation_segments
     - omi_conversation_speech_seconds
-    - omi_conversations_v3_finish_landing_to_release_by_arm_seconds
     - omi_conversations_v3_finish_no_pointer
     - omi_conversations_v3_finish_to_visible_seconds
     - omi_conversations_v3_projection_rows

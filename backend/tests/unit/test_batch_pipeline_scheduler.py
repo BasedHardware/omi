@@ -8,8 +8,6 @@ from unittest.mock import Mock
 import pytest
 
 from config.batch_pipeline import admit_or_legacy, enabled_for, priority_for, scheduler_control_key
-from database.batch_pipeline_shadow import pool_busy
-from tests.unit.fixtures.batch_shadow_metadata_query import metadata_client
 from testing.pipeline_sim.store import protected_page
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult
@@ -521,18 +519,11 @@ def test_allowance_repark_is_idle_until_scheduler_takes_a_live_lease(monkeypatch
         admission_refused=True,
     )
 
-    def busy_at(now):
-        rows = [row for (table, key), row in store.rows.items() if table == 'jobs']
-        return pool_busy(metadata_client(rows), 'batch_pipeline_dev', now=now)
-
     due = store.rows['jobs', 'held-shadow-probe']['available_at']
-    assert not busy_at(due)
     assert queue.recover(due) == 1
     assert store.rows['jobs', 'held-shadow-probe']['state'] == 'ready'
-    assert not busy_at(due)
     next_lease = queue.pull(due)[0]
     assert next_lease.token != lease.token
-    assert busy_at(due)  # Live leases retain priority during re-evaluation/dispatch.
 
 
 def test_failures_stop_at_default_ceiling_without_fabricating_result():

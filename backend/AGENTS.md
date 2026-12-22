@@ -28,7 +28,6 @@ Directory layout, the inter-service call map and per-service detail: [service ma
 
 - **Deepgram** is retired: do not route to it or add `DEEPGRAM_*` keys.
 - In production, account deletion requires `ACCOUNT_DELETION_DISPATCH_MODE=cloud_tasks`; the OIDC handler is the sole wipe executor ([runbook](docs/runbooks/account-deletion-grace-period.md)).
-- Prod batch-worker `BATCH_PIPELINE_SHADOW_PERCENT` changes run only through Release's guarded writer: [runbook](../.github/agent-docs/worker-shadow-percent.md).
 - Remote flags move off PostHog per key to the Omi flag store: [runbook](docs/runbooks/omi-flags.md). `docs/feature-flag-registry.md` catalogs declarations; editing it enables nothing.
 - Meeting context and calendar capture must degrade to no context, never fail the conversation: `utils/conversations/meeting_context.py`, `.github/agent-docs/calendar-capture.md`.
 - Subscription plan contract: edit `config/plan_catalog.json`, then run `python scripts/generate_plan_catalog.py`; runtime code imports `config.plan_catalog`, never JSON or a copied plan set. Before review run `python scripts/generate_plan_catalog.py --check --base-ref origin/main`. Current Stripe amounts are import-blocked; follow `.github/agent-docs/plan-source-of-truth.md` and never publish or rebind a Price from an ordinary code-change workflow.

@@ -22,9 +22,6 @@ environment_shared:
       - memory.canonical.mutate
       env:
         OMI_FALLBACK_STT_ZERO_BASELINE: {value: '1', category: ops_kill}
-        LIVE_PRIVACY_LEASE: {value: 'shadow', category: ops_kill}
-        LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
-        LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
         CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
         DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
         BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
@@ -551,9 +548,6 @@ environment_shared:
       env:
         BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT: {value: 'g1', category: config}
         PUSHER_STORAGE_PCM_BUDGET_MB: {value: '0', category: ops_kill}
-        LIVE_PRIVACY_LEASE: {value: 'shadow', category: ops_kill}
-        LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
-        LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
         CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
         BPP_FENCE_PRECONDITION_EXEMPT: {value: 'true', category: ops_kill}
         LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
@@ -1004,8 +998,6 @@ environment_shared:
           OMI_EXTERNAL_LIST_POLLING_CACHE_ENABLED: {value: 'true', category: rollout}
           OMI_EXTERNAL_LIST_POLLING_CACHE_PERCENT: {value: '100', category: rollout}
           VAD_CACHE_TTL_SECONDS: {value: '86400', category: rollout}
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
-          BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR: {value: '200', category: ops_kill}
           BATCH_CONTROL_CANDIDATE_FANOUT: {value: '16', category: rollout}
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
@@ -1425,8 +1417,6 @@ environment_shared:
           SYNC_RECORD_WAIT_MEMO_FIRST: {value: 'true', category: ops_kill}
           SYNC_RECORD_DECODE_FAILURE_MEMO: {value: 'true', category: ops_kill}
           VAD_CACHE_TTL_SECONDS: {value: '86400', category: rollout}
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
-          BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR: {value: '200', category: ops_kill}
           BATCH_CONTROL_CANDIDATE_FANOUT: {value: '16', category: rollout}
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
@@ -1816,8 +1806,6 @@ environment_shared:
           SYNC_RECORD_WAIT_MEMO_FIRST: {value: 'true', category: ops_kill}
           SYNC_RECORD_DECODE_FAILURE_MEMO: {value: 'true', category: ops_kill}
           VAD_CACHE_TTL_SECONDS: {value: '86400', category: rollout}
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
-          BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR: {value: '200', category: ops_kill}
           BATCH_CONTROL_CANDIDATE_FANOUT: {value: '16', category: rollout}
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
@@ -2182,8 +2170,6 @@ environment_shared:
           SYNC_RECORD_COVERAGE_WAIT_MEMO: {value: 'true', category: ops_kill}
           SYNC_RECORD_WAIT_MEMO_FIRST: {value: 'true', category: ops_kill}
           SYNC_RECORD_DECODE_FAILURE_MEMO: {value: 'true', category: ops_kill}
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
-          BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR: {value: '200', category: ops_kill}
           BATCH_CONTROL_CANDIDATE_FANOUT: {value: '16', category: rollout}
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}

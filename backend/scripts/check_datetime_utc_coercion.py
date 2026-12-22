@@ -15,11 +15,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 # Existing sites on origin/main, 2026-12-18. Remove entries as callers normalize.
 BASELINE = {
-    (
-        'backend/utils/conversations/v3/finish_landing.py',
-        'observe_builder_run',
-        'datetime.now(timezone.utc) - landed_at',
-    ),
     ('backend/utils/locked_content_recovery.py', 'recover_locked_content', 'next_month - now'),
     ('backend/utils/mcp_daily_rollup.py', 'flush_due', '_day(now - timedelta(days=offset))'),
 }

@@ -27,7 +27,6 @@ from database.account_deletion_marker import account_deletion_firestore_client
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.fsr_read_cache import cache_writer
 from database import privacy_check_metrics as metrics
-from database import live_privacy_lease
 from database.privacy_negative_cache import decide
 
 logger = logging.getLogger(__name__)
@@ -1316,30 +1315,15 @@ def external_write_fence(
             raise
         metrics.decision('external', uid=uid)
     else:
-
-        def checked() -> bool:
-            decide(
-                'external',
-                uid,
-                client,
-                'external',
-                live,
-                'legal_hold_fence_cache',
-                blocked=(DestructiveOperationInProgress,),
-                reuse_allowed=lambda: reusable,
-            )
-            return True
-
-        # Inside a live listen/pusher operation the socket lease may answer (SCA-3508 L1);
-        # anywhere else this is exactly checked().
-        live_privacy_lease.consult(
-            'external_write_fence',
+        decide(
+            'external',
             uid,
             client,
             'external',
-            checked,
-            reusable=lambda: reusable,
-            deny_errors=(DestructiveOperationInProgress,),
+            live,
+            'legal_hold_fence_cache',
+            blocked=(DestructiveOperationInProgress,),
+            reuse_allowed=lambda: reusable,
         )
     # Transactional reads hold the authorities through provider upload and
     # manifest commit. Nested storage gates reuse this exact synchronous scope;

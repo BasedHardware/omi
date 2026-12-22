@@ -281,48 +281,11 @@ void main() {
     }
   });
 
-  test('end_checkpoint: a lost End request retries its original ID and lane', () async {
-    Env.overrideApiBaseUrl('https://finish.test/');
-    addTearDown(Env.clearApiBaseUrlOverride);
-    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
-    final requests = <ApiRequest>[];
-    final provider = _provider(
-      actions: _RecordingActions(),
-      finalizeGate: Completer<void>()..complete(),
-      processRequestSender: (request) async {
-        requests.add(request);
-        return requests.length == 2 ? null : http.Response('', 404);
-      },
-    );
-    addTearDown(provider.dispose);
-
-    ReliabilityExperiments.overrideForTesting(const {});
-    await provider.forceProcessingCurrentConversation(manualFinish: true);
-    await _flushEventQueue();
-    expect(requests.single.headers.containsKey(endIdHeader), isFalse, reason: 'off: no checkpoint');
-
-    ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
-    await provider.forceProcessingCurrentConversation(manualFinish: true);
-    await _flushEventQueue();
-    final checkpointed = requests.last.headers;
-    expect(checkpointed[endIdHeader], isNotEmpty);
-    expect(checkpointed[endLaneHeader], 'none', reason: 'no socket and no batch lane carried audio');
-    expect(checkpointed.containsKey(endedAtHeader), isTrue, reason: 'the checkpoint stamps the End time too');
-    await provider.forceProcessingCurrentConversation(manualFinish: true);
-    await _flushEventQueue();
-    expect(requests.last.headers[endIdHeader], checkpointed[endIdHeader]);
-    expect(requests.last.headers[endedAtHeader], checkpointed[endedAtHeader]);
-    await provider.forceProcessingCurrentConversation(manualFinish: true);
-    await _flushEventQueue();
-    expect(requests.last.headers[endIdHeader], isNot(checkpointed[endIdHeader]));
-  });
-
   // The tap instant (X-Omi-End-Tapped-At) is measurement only: every End sends it, whatever the experiments,
   // and the End time header (X-Omi-Ended-At) is sent exactly as without it.
   for (final arm in const <Set<String>>[
     {},
     {'end_open_conversation'},
-    {'end_checkpoint'},
   ]) {
     final name = arm.isEmpty ? 'every experiment off' : '${arm.single} on';
     test('every End carries the instant it was asked for: $name', () async {
@@ -354,16 +317,13 @@ void main() {
         final tapped = double.parse(request.headers[endTappedAtHeader]!);
         expect(tapped, greaterThanOrEqualTo(before.millisecondsSinceEpoch / 1000 - 0.001));
         expect(tapped, lessThanOrEqualTo(after.millisecondsSinceEpoch / 1000 + 0.001));
-        // The End time is sent by the two experiments only, and the checkpoint by its own, as before.
+        // The End time is sent by its experiment only.
         expect(request.headers.containsKey(endedAtHeader), arm.isNotEmpty);
-        expect(request.headers.containsKey(endIdHeader), arm.contains('end_checkpoint'));
-        expect(request.headers.containsKey(endLaneHeader), arm.contains('end_checkpoint'));
         if (arm.isNotEmpty) {
           // The tap is taken first, so it is never after the End time the same call stamps.
           expect(tapped, lessThanOrEqualTo(double.parse(request.headers[endedAtHeader]!)));
         }
-        expect(request.headers.keys.toSet().difference({endTappedAtHeader, endedAtHeader, endIdHeader, endLaneHeader}),
-            arm.contains('end_checkpoint') ? {endBarrierHeader} : isEmpty);
+        expect(request.headers.keys.toSet().difference({endTappedAtHeader, endedAtHeader}), isEmpty);
       }
       expect(requests.map((request) => request.body), [
         '{"live_conversation_id":"window-1"}',
@@ -414,64 +374,6 @@ void main() {
       expect(requests.single.headers.containsKey(endedAtHeader), arm.isNotEmpty);
     });
   }
-
-  test('an End sent again keeps its End time and carries the instant of its own tap', () async {
-    Env.overrideApiBaseUrl('https://finish.test/');
-    addTearDown(Env.clearApiBaseUrlOverride);
-    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
-    ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
-    final requests = <ApiRequest>[];
-    final provider = _provider(
-      actions: _RecordingActions(),
-      finalizeGate: Completer<void>()..complete(),
-      // The first request is lost, so the second tap is the same End sent again.
-      processRequestSender: (request) async {
-        requests.add(request);
-        return requests.length == 1 ? null : http.Response('', 404);
-      },
-    );
-    addTearDown(provider.dispose);
-
-    await provider.forceProcessingCurrentConversation(manualFinish: true);
-    await _flushEventQueue();
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    final again = DateTime.now();
-    await provider.forceProcessingCurrentConversation(manualFinish: true);
-    await _flushEventQueue();
-
-    expect(requests, hasLength(2));
-    final first = requests.first.headers;
-    final second = requests.last.headers;
-    expect(second[endIdHeader], first[endIdHeader]);
-    expect(second[endedAtHeader], first[endedAtHeader], reason: 'the End time is still the first tap\'s');
-    expect(double.parse(second[endTappedAtHeader]!), greaterThanOrEqualTo(again.millisecondsSinceEpoch / 1000 - 0.001));
-    expect(double.parse(second[endTappedAtHeader]!), greaterThan(double.parse(first[endTappedAtHeader]!)));
-  });
-
-  test('a different conversation window gets a fresh checkpoint after a lost End', () async {
-    Env.overrideApiBaseUrl('https://finish.test/');
-    addTearDown(Env.clearApiBaseUrlOverride);
-    ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
-    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
-    final requests = <ApiRequest>[];
-    final provider = _provider(
-      actions: _RecordingActions(),
-      finalizeGate: Completer<void>()..complete(),
-      processRequestSender: (request) async {
-        requests.add(request);
-        return null;
-      },
-    );
-    addTearDown(provider.dispose);
-
-    for (final window in ['ending', 'successor']) {
-      await provider.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: window);
-      await _flushEventQueue();
-    }
-    expect(requests, hasLength(2));
-    expect(requests.first.headers[endIdHeader], isNotEmpty);
-    expect(requests.last.headers[endIdHeader], isNot(requests.first.headers[endIdHeader]));
-  });
 
   // Nik, 2026-11-30 (TestFlight 1.0.603 build 1658, pendant, v3, an 84 minute conversation): End spun and
   // nothing else happened. No End request reached the server; the phone's file queue had not finished.

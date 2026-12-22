@@ -48,7 +48,6 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
-from utils.conversations import end_checkpoint
 from utils.conversations import speaker_budget
 from config import historical_tier
 from config.firestore_read_levers import lever_enabled
@@ -753,31 +752,16 @@ class ConversationTestPromptResponse(BaseModel):
     },
     tags=['conversations'],
 )
-async def end_conversation_with_checkpoint(
+async def end_conversation(
     request: ProcessConversationRequest = None,
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "conversations:create")),
     ended_at: Optional[str] = Header(None, alias=v3_manual_cuts.ENDED_AT_HEADER, include_in_schema=False),
-    end_id: Optional[str] = Header(None, alias='X-Omi-End-Id', include_in_schema=False),
-    lane: Optional[str] = Header(None, alias='X-Omi-End-Lane', include_in_schema=False),
-    barrier: Optional[str] = Header(None, alias='X-Omi-End-Barrier', include_in_schema=False),
     response: Response = None,  # type: ignore[assignment]
     tapped_at: Optional[str] = Header(None, alias=v3_end_requests.TAPPED_AT_HEADER, include_in_schema=False),
 ):
-    arrived_at = datetime.now(timezone.utc)  # before any wait below: the End request series start here
-    checkpoint = None
-    checkpoint_id = end_checkpoint.identifier(end_id)
-    if checkpoint_id:
-        logger.info(
-            'event=end_checkpoint_request lane=%s barrier=%s',
-            lane if lane in ('live', 'batch', 'pending', 'none') else 'unknown',
-            barrier if barrier in ('pendant_marker', 'estimate', 'immediate') else 'unknown',
-        )
-    if checkpoint_id and lane in ('live', 'batch'):
-        checkpoint = await end_checkpoint.wait(uid, checkpoint_id, lane)
-    elif checkpoint_id and lane == 'pending':
-        checkpoint = end_checkpoint.receipt('missing', None, None, 0)
+    arrived_at = datetime.now(timezone.utc)  # the End request series start here
     return await run_in_threadpool(
-        process_in_progress_conversation, request, uid, ended_at, response, checkpoint, arrived_at, tapped_at
+        process_in_progress_conversation, request, uid, ended_at, response, arrived_at, tapped_at
     )
 
 
@@ -786,7 +770,6 @@ def process_in_progress_conversation(
     uid: str = '',
     ended_at: Optional[str] = None,
     response: Response = None,  # type: ignore[assignment]
-    checkpoint: Optional[dict] = None,
     arrived_at: Optional[datetime] = None,
     tapped_at: Optional[str] = None,
 ):
@@ -802,18 +785,11 @@ def process_in_progress_conversation(
     # nowhere else. A request without them stores its End exactly as before.
     live_tail = getattr(request, 'live_tail', None)
     end_time = v3_manual_cuts.parse_ended_at(ended_at)
-    if checkpoint:
-        end_time = v3_manual_cuts.cut_instant(end_time, datetime.now(timezone.utc))
     if live_tail is None:
         cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time)
     else:
         cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time, live_tail=live_tail)
-    owner = (checkpoint or {}).get('conversation_id')
-    conversation = (
-        _get_valid_conversation_by_id(uid, owner, allow_recording=True)
-        if owner
-        else retrieve_in_progress_conversation(uid)
-    )
+    conversation = retrieve_in_progress_conversation(uid)
     # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
     # built with, so the builder can write the ended conversation before any stored text lands
     # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
@@ -833,8 +809,6 @@ def process_in_progress_conversation(
         # wakes its builder itself (finish._acknowledge enqueues the pending recording).
         finished = finish_live_window(uid, named, named_only=True)
         if finished is not None:
-            if checkpoint:
-                end_checkpoint.record_finalize(uid, conversation['id'], checkpoint, end_time)
             return finished
     if not conversation:
         response = finish_live_window(
@@ -847,12 +821,8 @@ def process_in_progress_conversation(
         if response is None or getattr(response.conversation, 'tile_state', None) != 'writing':
             v3_manual_cuts.wake(uid, cut_id)
         if response is not None:
-            if checkpoint:
-                end_checkpoint.record_finalize(uid, response.conversation.id, checkpoint, end_time)
             return v3_end_title.answer(uid, cut_id, response, live_tail, end_time)
         raise HTTPException(status_code=404, detail="Conversation in progress not found")
-    if checkpoint:
-        end_checkpoint.record_finalize(uid, conversation['id'], checkpoint, end_time)
     v3_manual_cuts.wake(uid, cut_id)
 
     if is_listen_finalization_dispatch_enabled() and not byok.has_byok_keys():

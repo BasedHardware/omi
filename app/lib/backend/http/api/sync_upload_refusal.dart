@@ -141,7 +141,6 @@ const syncUploadServerCodes = {
   'capture_clock_identity_required',
   'capture_manifest_mismatch',
   'dispatch_hold',
-  'end_checkpoint_owner_mismatch',
   'fair_use_restricted',
   'invalid_capture_time',
   'invalid_file',

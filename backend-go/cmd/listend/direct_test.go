@@ -48,8 +48,8 @@ func TestDirectMobileNegotiationAndFlag(t *testing.T) {
 func TestDirectSettingsFailClosed(t *testing.T) {
 	for name, value := range map[string]string{
 		"FIRESTORE_EMULATOR_HOST": "", "OMI_ENV_STAGE": "prod", "OMI_DEPLOYMENT": "", "LISTEN_FINALIZATION_DISPATCH_MODE": "cloud_tasks", "AUDIO_DURABLE_OUTBOX_ENABLED": "true",
-		"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": "true", "LIVE_PRIVACY_LEASE": "off", "LIVE_PRIVACY_LEASE_SERVE_UID_SHA256S": "", "LIVE_PRIVACY_LEASE_SERVE_PERCENT": "0",
-		"FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
+		"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": "true",
+		"FIRESTORE_PROJECT":                         "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
 		"OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags", "REDIS_DB_HOST": "localhost", "REDIS_DB_PORT": "6379",
 		"ENCRYPTION_SECRET": strings.Repeat("a", 32), "BUCKET_PRIVATE_CLOUD_SYNC": "private", "BUCKET_AUDIO_CANONICAL_REGIONAL": "regional",
 		"AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "20", "HOSTED_PUSHER_API_URL": "https://pusher", "PUSHER_SHARED_SECRET": "test-only",
@@ -61,7 +61,7 @@ func TestDirectSettingsFailClosed(t *testing.T) {
 	if !ok || cfg.service.Pusher.String() != "wss://pusher/v1/trigger/listen" {
 		t.Fatal("missing valid adapter configuration")
 	}
-	for name, value := range map[string]string{"FIRESTORE_DATABASE_ID": "(default)", "LIVE_PRIVACY_LEASE": "serve", "BUCKET_AUDIO_CANONICAL_REGIONAL": "private", "PUSHER_SHARED_SECRET": "", "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "NaN", "OMI_DEPLOYMENT": "dev", "HOSTED_PUSHER_API_URL": "http://user@host"} {
+	for name, value := range map[string]string{"FIRESTORE_DATABASE_ID": "(default)", "BUCKET_AUDIO_CANONICAL_REGIONAL": "private", "PUSHER_SHARED_SECRET": "", "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "NaN", "OMI_DEPLOYMENT": "dev", "HOSTED_PUSHER_API_URL": "http://user@host"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, value)
 			if _, ok := directSettings("based-hardware", file, policyNow()); ok {

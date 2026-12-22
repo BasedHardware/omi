@@ -647,12 +647,6 @@ class ProjectionSession:
             'state': 'ready' if superseded or silence else 'persisted',
             'conversation_id': assigned.get('id'),
             'created': created,
-            **(
-                {'end_tail': True}
-                if assigned.get('end_tail_revision')
-                and assigned['end_tail_revision'] == assigned.get('sync_content_revision')
-                else {}
-            ),
             'language': assigned.get('language') or self.binding.language or 'en',
             'persisted_at': self.now,
             # Both follow-up workers use this receipt to suppress bridge retractions on replay.

@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 145,
+  "budget": 141,
   "names": {
     "GOOGLE_CLOUD_PROJECT": {
       "owner": "Mobile",
@@ -559,16 +559,6 @@
       "owner": "omi-pipeline / lead2",
       "review_by": "2026-12-06"
     },
-    "BATCH_PIPELINE_SHADOW_LANGUAGE_PROBES_PER_HOUR": {
-      "owner": "two-lane lead",
-      "review_by": "2026-12-14"
-    },
-    "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR": {
-      "seeded": "2026-10-25"
-    },
-    "BATCH_PIPELINE_SHADOW_PERCENT": {
-      "seeded": "2026-10-25"
-    },
     "BATCH_PIPELINE_SHADOW_RECOVERY_API_URL": {
       "seeded": "2026-10-25"
     },
@@ -891,9 +881,6 @@
     "HOSTED_VAD_API_URL": {
       "seeded": "2026-10-25"
     },
-    "HOSTNAME": {
-      "seeded": "2026-10-25"
-    },
     "HUGGINGFACE_TOKEN": {
       "seeded": "2026-10-25"
     },
@@ -1014,9 +1001,6 @@
       "seeded": "2026-10-25"
     },
     "PARAKEET_WS_CONNECT_TIMEOUT": {
-      "seeded": "2026-10-25"
-    },
-    "POD_NAME": {
       "seeded": "2026-10-25"
     },
     "POD_NAMESPACE": {

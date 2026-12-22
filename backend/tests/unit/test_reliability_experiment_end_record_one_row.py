@@ -543,27 +543,6 @@ async def test_the_piece_that_reaches_the_last_live_word_owes_the_notes_one_more
 
 
 @pytest.mark.asyncio
-async def test_checkpoint_and_live_tail_complete_the_same_row_once(on, monkeypatch):
-    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
-    account = Account(monkeypatch, ends=[stored_end()])
-    await account.builds(1)
-    account.summarised()
-    account.lands(phone_file(A, end_checkpoint_at=END))
-    await account.builds(7)
-    account.summarised()
-    account.lands(phone_file(A, B, C, end_checkpoint_at=END))
-    await account.builds(24)
-    (completed,) = account.home()
-    assert completed['end_checkpoint_at'] == END
-    assert completed['v3_process_pending'] and completed[policy.END_WORDS_UNTIL] is None
-    assert offsets(completed) == WHOLE
-    account.summarised()
-    await account.builds(25)
-    (settled,) = account.home()
-    assert settled['id'] == completed['id'] and not settled['v3_process_pending']
-
-
-@pytest.mark.asyncio
 async def test_text_that_lands_whole_owes_one_pass_not_two(on, monkeypatch):
     account = Account(monkeypatch, ends=[stored_end()])
     record_id = end_record.identifier('u', END)

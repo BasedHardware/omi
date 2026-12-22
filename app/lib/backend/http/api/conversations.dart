@@ -21,7 +21,6 @@ import 'package:omi/backend/http/api/conversation_detail_intent.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
-import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/schema/gen/action_items_folders_wire.g.dart' as action_items_wire;
@@ -111,21 +110,6 @@ Map<String, String> endTappedAtHeaders(DateTime? tappedAt) => tappedAt == null
     ? const {}
     : {endTappedAtHeader: (tappedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3)};
 
-/// Reliability experiment `end_checkpoint`: the End's id and the lane that carried its last audio.
-/// The server waits (bounded) until that audio is transcribed before finalizing.
-const endIdHeader = 'X-Omi-End-Id';
-const endLaneHeader = 'X-Omi-End-Lane';
-const endBarrierHeader = 'X-Omi-End-Barrier';
-
-Map<String, String> endCheckpointHeaders(
-        {DateTime? endedAt, String? endId, EndLane? endLane, EndBarrier? endBarrier}) =>
-    {
-      ...endedAtHeaders(endedAt),
-      if (endId != null) endIdHeader: endId,
-      if (endId != null) endLaneHeader: (endLane ?? EndLane.none).wire,
-      if (endId != null && endBarrier != null) endBarrierHeader: endBarrier.wire,
-    };
-
 Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   String? liveConversationId,
   DateTime? endedAt,
@@ -135,9 +119,6 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   // conversation being ended (LiveTail.payload). The server keeps them with the stored End for that
   // conversation's first summary only. Null (the experiment is off, or no words): the field is not sent.
   Map<String, Object?>? liveTail,
-  String? endId,
-  EndLane? endLane,
-  EndBarrier? endBarrier,
   InProgressConversationRequestSender? sendRequest,
   @visibleForTesting Future<void> Function(Duration)? waitBeforeRetry,
   @visibleForTesting void Function(http.Response)? reportUnexpectedResponse,
@@ -145,7 +126,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   final request = ApiRequest(
     url: '${Env.apiBaseUrl}v1/conversations',
     headers: {
-      ...endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
+      ...endedAtHeaders(endedAt),
       ...endTappedAtHeaders(endTappedAt),
     },
     method: 'POST',
@@ -1534,11 +1515,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   try {
     assertWalSyncFilesAreFramedBins(files.map((file) => file.path));
     var url = _syncFilesEndpoint;
-    // A batch file sealed at an End names it, so the server finalizes that conversation once the
-    // file is transcribed (end checkpoint).
-    final endId = files.length == 1 ? EndCheckpointUploads.endIdFor([files.single.path]) : null;
     final query = <String, String>{
-      if (endId != null) 'end_id': endId,
       if (conversationId != null && conversationId.isNotEmpty) 'conversation_id': conversationId,
       if (recordingSessionId != null && recordingSessionId.isNotEmpty) 'recording_session_id': recordingSessionId,
       if (audioStartSeconds != null) 'audio_start_seconds': audioStartSeconds.toString(),
@@ -1550,7 +1527,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     final owner = SharedPreferencesUtil().uid;
     final device = PlatformManager.instance.deviceIdHash;
     final target = query['conversation_id'] ?? '-';
-    final attempt = owner.isNotEmpty && endId == null ? _WalUploadAttempt(owner, url, files) : null;
+    final attempt = owner.isNotEmpty ? _WalUploadAttempt(owner, url, files) : null;
     if (await attempt?.recover(target) case _RecoveredJob(:final job)) return job;
     List<Map<String, String>>? coverageClaims;
     String? coverageKey, recoveryGrant;

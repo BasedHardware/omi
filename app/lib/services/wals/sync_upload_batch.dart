@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
-import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -488,26 +487,6 @@ const maxValidBatchesBeforeClockRecovery = 36;
 /// days ago stops deferring a backlog that is now alone.
 const drainRecordingShareWindowSeconds = 24 * 3600;
 
-/// An End-tagged upload can certify only a committed capture prefix. Leave incomplete
-/// prefixes to the existing bounded End wait and late-tail repair while uploading the audio normally.
-void clearEndTagForUncommittedPrefix(Wal closing, Iterable<Wal> indexed) {
-  final path = closing.filePath;
-  if (path == null || EndCheckpointUploads.endIdForPath(path) == null) return;
-  if (!hasCommittedEndPrefix(closing, indexed)) EndCheckpointUploads.forget(path);
-}
-
-bool hasCommittedEndPrefix(Wal closing, Iterable<Wal> indexed) {
-  final session = closing.recordingSessionId;
-  return session != null &&
-      !indexed.any((wal) =>
-          !identical(wal, closing) &&
-          wal.filePath != closing.filePath &&
-          wal.recordingSessionId == session &&
-          isMobileStandardBatchWal(wal) &&
-          wal.timerStart <= closing.timerStart &&
-          wal.status != WalStatus.synced);
-}
-
 /// Upload priority for a pending set: live capture first (newest first), then
 /// the historical backlog oldest first, then unknown/future clocks. Untrusted
 /// clocks remain eligible for recovery, without spending valid audio's turn or
@@ -863,13 +842,10 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
 // Keep the wire compatibility, evidence and size rules in one place. The
 // indexed iterator stops as soon as the batch fills, even on a long recording.
 List<Wal> _takeBatch(Wal first, Iterable<Wal> siblings, String Function(Wal)? holdLabel, int nowSeconds) {
-  final hasEndFiles = EndCheckpointUploads.hasTaggedFiles;
-  bool isEndFile(Wal wal) => hasEndFiles && EndCheckpointUploads.endIdForPath(wal.filePath) != null;
   // The backend admission key covers the entire bundle. Keep each positioned
   // safety WAL's identity stable if more audio seals during an ambiguous POST.
   final shared = ReliabilityExperiments.enabled('shared_capture_receipts');
-  bool singleJob(Wal wal) =>
-      isEndFile(wal) || (shared && wal.conversationId?.isNotEmpty == true && captureEvidenceWalClaimable(wal));
+  bool singleJob(Wal wal) => shared && wal.conversationId?.isNotEmpty == true && captureEvidenceWalClaimable(wal);
   if (singleJob(first)) return [first];
   final firstClass = walCaptureTimeClass(first, nowSeconds);
   final phone = _isPhoneMicrophoneUpload(first);

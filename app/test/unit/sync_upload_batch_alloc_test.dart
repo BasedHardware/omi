@@ -11,7 +11,6 @@ import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/models/sync_state.dart' show SyncPhase;
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/capture_stall_detector.dart';
-import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -184,25 +183,6 @@ void main() {
         sourceClockEpoch: 1,
       );
       expect(captureEvidenceWalClaimable(nonClaimableBadBase), isFalse);
-    });
-  });
-
-  group('EndCheckpointUploads.endIdForPath fast path and exact suffix matching', () {
-    tearDown(EndCheckpointUploads.clearForTesting);
-
-    test('matches exact and slash-delimited suffix without false substring matches', () {
-      expect(EndCheckpointUploads.hasTaggedFiles, isFalse);
-      expect(EndCheckpointUploads.endIdForPath(null), isNull);
-      expect(EndCheckpointUploads.endIdForPath(''), isNull);
-      expect(EndCheckpointUploads.endIdForPath('audio_1.bin'), isNull);
-
-      EndCheckpointUploads.tag('audio_1.bin', 'end-1');
-      expect(EndCheckpointUploads.hasTaggedFiles, isTrue);
-      expect(EndCheckpointUploads.endIdForPath('audio_1.bin'), 'end-1');
-      expect(EndCheckpointUploads.endIdForPath('/docs/audio_1.bin'), 'end-1');
-      expect(EndCheckpointUploads.endIdForPath('/docs/xaudio_1.bin'), isNull);
-      expect(EndCheckpointUploads.endIdForPath('xaudio_1.bin'), isNull);
-      expect(EndCheckpointUploads.endIdFor(['/docs/other.bin', '/docs/audio_1.bin']), 'end-1');
     });
   });
 

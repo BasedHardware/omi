@@ -85,7 +85,7 @@ def test_closed_switch(monkeypatch, value):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'kind', ['ordinary', 'sync', 'enroll', 'timeout', 'repair', 'repin', 'byok', 'checkpoint', 'deleted', 'merged']
+    'kind', ['ordinary', 'sync', 'enroll', 'timeout', 'repair', 'repin', 'byok', 'deleted', 'merged']
 )
 async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind, reads):
     from utils.capture import batch_coverage
@@ -157,10 +157,10 @@ async def test_journal_keeps_target_content_and_epoch(monkeypatch, enabled, kind
         policy=POLICY,
         routing_pin=pins.EnginePin() if kind == 'enroll' else PIN,
         repair_job_id='bp_original' if kind == 'repair' else None,
-        intake_context={'end_id': 'checkpoint'} if kind == 'checkpoint' else {},
+        intake_context={},
     )
     assert response is not None
-    if kind in ('repair', 'byok', 'checkpoint', 'repin', 'deleted', 'merged'):
+    if kind in ('repair', 'byok', 'repin', 'deleted', 'merged'):
         assert response.status_code == (409 if kind == 'repair' else 503)
         assert not calls
         return

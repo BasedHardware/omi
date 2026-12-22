@@ -533,11 +533,6 @@ class MobileBatchBuffer {
 
   Iterable<Wal> get pendingSeals => _pendingSeals;
 
-  Wal? closingWal(String? recordingId) {
-    final candidate = _wal ?? (_pendingSeals.isEmpty ? null : _pendingSeals.last);
-    return candidate?.recordingSessionId == recordingId ? candidate : null;
-  }
-
   void seal() {
     final writer = _writer, wal = _wal, journal = _journal;
     if (writer == null || wal == null || journal == null) return;

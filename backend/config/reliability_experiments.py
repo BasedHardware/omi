@@ -43,11 +43,9 @@ END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
 BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
-MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
-STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
 OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
@@ -233,12 +231,6 @@ EXPERIMENTS = {
         'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
         'the window unset, a refused unit waits until the document-order sweep reaches its id.'
     ),
-    MANUAL_END_LANDING_WAKE_FLAG_KEY: (
-        'When the v3 builder holds a manual End for batch transcripts, it remembers the awaited recordings '
-        'in an expiring Redis hint. Their first batch projections can dispatch one immediate builder wake per '
-        'cut when the last awaited recording lands. Ordinary timed wakes still cover missed signals. Both arms '
-        'measure the wait after landing. Off, the projector does not dispatch a cut-named wake.'
-    ),
     VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY: (
         'WebSocket /v4/live-words exists (routers/listen/live_words.py): while the phone app is in front and '
         'capturing, it sends a copy of the audio there, the audio goes to Soniox and the words come back as '
@@ -274,20 +266,6 @@ EXPERIMENTS = {
         'exception to "client-authored text is display only": phone-authored words reach the summary prompt, '
         'and only there, so the notes (title, summary, proposed action items) can reflect them. Off, the message is ignored, live_tail is dropped unread, nothing is stored and the '
         'summary and the rewrite rule are the baseline.'
-    ),
-    STAGE_QUEUES_FLAG_KEY: (
-        'A rollout switch, not a behaviour change: it only chooses where the next stage of an account\'s '
-        'conversation work runs (utils/conversations/v3/handoff.py is its one reader). On, the grouping task '
-        '(grouping, outline and title, queue conversations-v3) enqueues one task per owed summary to '
-        'conversations-v3-summary instead of writing the summaries itself (the rewrite of an automatic '
-        'conversation\'s summary goes to conversations-v3-memory, the lowest priority, and a user-ended '
-        'conversation\'s summary to conversations-v3-user); a summary leaves memory extraction '
-        'owed on the conversation (v3_memory_pending) and a task on conversations-v3-memory does it; and a wake '
-        'that carries a user End goes to conversations-v3-user, where one task groups the account and writes the '
-        'summary of the user-ended conversation back to back. An enqueue that fails (a queue that does not exist '
-        'yet included) runs the stage in the current task, counted as a fallback. Handlers never read the switch: '
-        'they do whatever is owed, so switching an account either way strands nothing. Off, every stage runs '
-        'inside the grouping task on the shared queue, as before.'
     ),
     FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY: (
         'A phone upload that the sync lanes file as backfill (no server capture proof) and whose audio is at '

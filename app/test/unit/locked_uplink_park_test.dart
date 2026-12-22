@@ -43,7 +43,6 @@ const _clear = LockedUplinkParkInputs(
   callActive: false,
   batchMode: false,
   keepAudioLocal: false,
-  endPending: false,
   autoSyncOn: true,
 );
 
@@ -64,7 +63,6 @@ LockedUplinkParkInputs _with({
   bool? callActive,
   bool? batchMode,
   bool? keepAudioLocal,
-  bool? endPending,
   bool? autoSyncOn,
 }) =>
     LockedUplinkParkInputs(
@@ -84,7 +82,6 @@ LockedUplinkParkInputs _with({
       callActive: callActive ?? _clear.callActive,
       batchMode: batchMode ?? _clear.batchMode,
       keepAudioLocal: keepAudioLocal ?? _clear.keepAudioLocal,
-      endPending: endPending ?? _clear.endPending,
       autoSyncOn: autoSyncOn ?? _clear.autoSyncOn,
     );
 
@@ -179,7 +176,6 @@ void main() {
       'call': (_with(callActive: true), LockedUplinkParkBlocker.call),
       'batch mode': (_with(batchMode: true), LockedUplinkParkBlocker.batchMode),
       'keep audio local': (_with(keepAudioLocal: true), LockedUplinkParkBlocker.keepAudioLocal),
-      'End pending': (_with(endPending: true), LockedUplinkParkBlocker.endPending),
       'auto-sync off': (_with(autoSyncOn: false), LockedUplinkParkBlocker.autoSyncOff),
     };
     for (final entry in cases.entries) {
@@ -1463,26 +1459,6 @@ void main() {
       expect(capturedEndedAt!.difference(beforeEnd).inMilliseconds, lessThan(100));
     });
 
-    test('EndCheckpoint captures pre-End packet boundary before awaiting parkedTail', () async {
-      ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment, 'end_checkpoint'});
-      await lockAndPark();
-      final upload = Completer<void>();
-      world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
-      world.onProcessInProgress = () {};
-      final preEndPacket = nextSeq - 1;
-
-      final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
-      // Emit post-End audio while parkedTail is still awaiting upload.
-      emitSequentialAudio(5);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      upload.complete();
-      await end;
-      await world.settle();
-      expect(world.processCalls, 1);
-      // The checkpoint target packet must stay at or before the End tap, never a post-End packet.
-      expect(preEndPacket, greaterThanOrEqualTo(0));
-    });
-
     test('a user with auto-sync off keeps the live socket while locked', () async {
       SharedPreferencesUtil().autoSyncOfflineRecordings = false;
       addTearDown(() => SharedPreferencesUtil().autoSyncOfflineRecordings = true);
@@ -1508,28 +1484,23 @@ void main() {
       expect(world.processCalls, 1);
     });
 
-    for (final checkpoint in [false, true]) {
-      test(
-          'an End survives recovery reopening the same capture\'s socket while the parked tail uploads'
-          '${checkpoint ? ' (end_checkpoint)' : ''}', () async {
-        if (checkpoint) ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment, 'end_checkpoint'});
-        await lockAndPark();
-        final upload = Completer<void>();
-        world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
-        world.onProcessInProgress = () => events.add('end_forwarded');
-        final socketsBefore = world.sockets.length;
-        final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
-        // Same owner, device and recording: recovery publishes a fresh socket before the tail is up.
-        await world.elapse(const Duration(seconds: 25));
-        expect(world.sockets.length, greaterThan(socketsBefore), reason: 'recovery reopened the socket');
-        expect(world.controller.transcriptServiceReady, isTrue);
-        upload.complete();
-        await end;
-        await world.settle();
-        expect(events, ['end_forwarded']);
-        expect(world.processCalls, 1);
-      });
-    }
+    test('an End survives recovery reopening the same capture\'s socket while the parked tail uploads', () async {
+      await lockAndPark();
+      final upload = Completer<void>();
+      world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
+      world.onProcessInProgress = () => events.add('end_forwarded');
+      final socketsBefore = world.sockets.length;
+      final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
+      // Same owner, device and recording: recovery publishes a fresh socket before the tail is up.
+      await world.elapse(const Duration(seconds: 25));
+      expect(world.sockets.length, greaterThan(socketsBefore), reason: 'recovery reopened the socket');
+      expect(world.controller.transcriptServiceReady, isTrue);
+      upload.complete();
+      await end;
+      await world.settle();
+      expect(events, ['end_forwarded']);
+      expect(world.processCalls, 1);
+    });
 
     Future<void> engageCountCap() async {
       final pending = List.generate(

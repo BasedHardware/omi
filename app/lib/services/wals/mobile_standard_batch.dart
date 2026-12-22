@@ -2,15 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
-import 'package:omi/services/wals/sync_upload_batch.dart';
-import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
@@ -26,14 +23,12 @@ class MobileStandardBatch {
     required this.now,
     this.onSpeech,
     this.onSilenceChanged,
-    this.hasCommittedIndexedEndPrefix,
     PendantRingCustody? custody,
     bool Function()? sealOnOpen,
   })  : custody = custody ?? PendantRingCustody.shared,
         _sealOnOpen = sealOnOpen ?? (() => ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app'));
 
   final MobileBatchBuffer buffer;
-  final bool Function(Wal)? hasCommittedIndexedEndPrefix;
   final PendantRingCustody custody;
   final Future<MobileBatchVad> Function() loadVad;
   final Future<int?> Function() freeDiskBytes;
@@ -115,21 +110,9 @@ class MobileStandardBatch {
   /// file being written, so the audio up to the End is published and uploads in the normal order
   /// instead of waiting for two seconds without speech or the 60 s cap. Frames after this open the
   /// next file. Nothing to seal is a no-op.
-  ///
-  /// With [endId] (experiment `end_checkpoint`), the sealed file is tagged so its upload names the End
-  /// it closes and the server can finalize that conversation once the file is transcribed.
-  bool sealForEnd({String? endId, String? recordingId}) {
-    if (_closed || !_bufferReady || buffer.failed) return false;
-    final closing = buffer.closingWal(recordingId);
-    final file = closing?.filePath;
-    final tagged = endId != null &&
-        closing != null &&
-        file != null &&
-        hasCommittedEndPrefix(closing, buffer.pendingSeals) &&
-        (hasCommittedIndexedEndPrefix?.call(closing) ?? true) &&
-        EndCheckpointUploads.tag(file, endId);
+  void sealForEnd() {
+    if (_closed || !_bufferReady || buffer.failed) return;
     buffer.seal();
-    return tagged && !buffer.failed;
   }
 
   /// The local-preview authorization is connection-scoped and expires.

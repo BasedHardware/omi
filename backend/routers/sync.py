@@ -67,7 +67,6 @@ from models.sync_job_status import (
 )
 from routers.enrichment import enrichment_response
 from database import conversations as conversations_db
-from utils.conversations import end_checkpoint
 from utils.conversations import speaker_label_rerun as label_rerun
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
@@ -299,16 +298,6 @@ _V1_DEPRECATION_HEADERS = {'Deprecation': 'true', 'Link': '</v2/sync-local-files
 # Decode has not run at the staging seam, so the last file's duration is the
 # one admitted-audio fact this slack stands in for.
 SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
-
-
-async def _offer_shadow_upload(**kwargs) -> None:
-    # The shadow is best effort: its import or handoff must never fail a legacy upload.
-    try:
-        from utils.batch_pipeline.shadow_intake import offer_upload
-
-        await offer_upload(**kwargs)
-    except Exception as error:
-        logger.info('event=batch_shadow_intake outcome=error exception_type=%s', type(error).__name__)
 
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
@@ -824,7 +813,7 @@ async def sync_local_files_v2(
     x_omi_upload_post_release_wait_ms: Optional[str] = Header(
         None, alias='X-Omi-Upload-Post-Release-Wait-Ms', include_in_schema=False
     ),
-    end_id: Optional[str] = Query(None),
+    end_id: Optional[str] = Query(None),  # released contract: accepted and ignored since end checkpoints were removed
     x_app_build: Optional[str] = Header(None, alias='X-App-Build', include_in_schema=False),
     x_omi_upload_wal_seal_age_ms: Optional[List[str]] = Header(
         None, alias='X-Omi-Upload-Wal-Seal-Age-Ms', include_in_schema=False
@@ -996,25 +985,6 @@ async def sync_local_files_v2(
                 lane_decision = replace(lane_decision, lane=SyncLane.BACKFILL, reason=refusal_reason)
             else:
                 fresh_refused = True
-
-    checkpoint_id = (
-        end_checkpoint.identifier(end_id)
-        if not recovery_hint and not fresh_refused and lane_decision.lane is SyncLane.FRESH
-        else None
-    )
-    if checkpoint_id:
-        candidate = conversation_id if isinstance(conversation_id, str) else None
-        try:
-            owner = await end_checkpoint.bind_batch_owner(uid, checkpoint_id, candidate)
-        except Exception as error:
-            logger.warning(
-                'event=end_checkpoint_owner_bind outcome=unavailable exception_type=%s', type(error).__name__
-            )
-            checkpoint_id = None
-        else:
-            if candidate and owner != candidate:
-                return JSONResponse(status_code=409, content={'code': 'end_checkpoint_owner_mismatch'})
-            conversation_id = owner
 
     try:
         OMI_SYNC_LANE_ADMISSIONS_TOTAL.labels(
@@ -1537,7 +1507,7 @@ async def sync_local_files_v2(
             rollover_skip = None
             if not supplied_conversation_id or supplied_conversation_id != conversation_id or not recording_session_id:
                 rollover_skip = 'skip_target'
-            elif session_pin or end_id:
+            elif session_pin:
                 rollover_skip = 'skip_pin_or_checkpoint'
             elif recovery_hint or recovery_source_id:
                 rollover_skip = 'skip_recovery'
@@ -1604,14 +1574,6 @@ async def sync_local_files_v2(
                     uid, client_device_context.client_device_id, conversation_id, manifest_claims
                 )
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-            if checkpoint_id and record_response.status_code < 300:
-                await end_checkpoint.observe_existing_upload(
-                    uid,
-                    checkpoint_id,
-                    content_id,
-                    conversation_id,
-                    audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
-                )
             return record_response
 
         if session_pin is None:
@@ -1673,7 +1635,6 @@ async def sync_local_files_v2(
                 byok_enabled=byok_enabled,
                 intake_context={
                     **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
-                    **({'end_id': checkpoint_id} if checkpoint_id else {}),
                     **context_fields(
                         {
                             'upload_arrived_at': upload_arrived_at,
@@ -1754,14 +1715,6 @@ async def sync_local_files_v2(
                         received_at=capture_received_at,
                         hold_duration_ms=x_omi_upload_hold_duration_ms,
                         post_release_wait_ms=x_omi_upload_post_release_wait_ms,
-                    )
-                if checkpoint_id and batch_response.status_code < 300 and not intake_evidence.batch_accepted:
-                    await end_checkpoint.observe_existing_upload(
-                        uid,
-                        checkpoint_id,
-                        content_id,
-                        conversation_id,
-                        audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
                 return batch_response
             if session_pin is not None:

@@ -1,8 +1,5 @@
 """Every recovery route preserves positive held speech, including lost-result replay."""
 
-from unittest.mock import Mock
-from types import SimpleNamespace
-
 import pytest
 
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
@@ -13,12 +10,9 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import setup, legacy_dep
 from tests.unit.test_batch_pipeline_empty_disposition import enable, spent, wav, SERVING_ENV
 from tests.unit.test_batch_pipeline_speech_redrive import enabled
 from tests.unit.test_batch_pipeline_terminal_empty import terminal_setup, historical
-from tests.unit.test_batch_pipeline_shadow import repository, running, row as shadow_row
-from utils.batch_pipeline.contracts import ValidationFailureWork
 from utils.batch_pipeline.recovery_recognizers import transcribe
 from utils.batch_pipeline.recovery_disposition import silence_payload
 from utils.batch_pipeline.speech_redrive import redrive_one
-from utils.batch_pipeline.shadow_recovery import recover as shadow_recover
 from tests.unit.test_batch_language_recovery import guarded
 
 
@@ -169,38 +163,6 @@ def test_terminal_exhaustion_keeps_maximum_measurement(setup, monkeypatch, legac
     assert row(client)['measured_held_vad_speech_seconds'] == expected
 
 
-@pytest.mark.parametrize('outcome,vad', [('error', 'unknown'), ('empty', 'strict')])
-def test_shadow_settlement_never_erases_speech(repository, outcome, vad):
-    item = running(repository, duration=20)
-    repository.store.run(
-        lambda tx: tx.put(
-            'shadow_jobs',
-            item.segment_id,
-            {**tx.get('shadow_jobs', item.segment_id), 'measured_held_vad_speech_seconds': 2},
-        )
-    )
-    repository.finish(item.segment_id, outcome, speech=0, vad=vad)
-    final = shadow_row(repository, item.segment_id)
-    assert final['speech_seconds'] == final['speech_loss_seconds'] == 2
-    if outcome == 'empty':
-        assert final['outcome'] == 'failed_held'
-
-
-def test_shadow_handoff_preserves_an_existing_higher_measurement(repository):
-    item = running(repository, duration=20)
-    repository.store.run(
-        lambda tx: tx.put(
-            'shadow_jobs',
-            item.segment_id,
-            {**tx.get('shadow_jobs', item.segment_id), 'state': 'running', 'measured_held_vad_speech_seconds': 2},
-        )
-    )
-    assert repository.handoff(
-        item.segment_id, ValidationFailureWork(item.segment_id, 'vad_windows', 'unsupported_language', 0)
-    )
-    assert shadow_row(repository, item.segment_id)['measured_held_vad_speech_seconds'] == 2
-
-
 @pytest.mark.parametrize('prior,expected', [(None, 'reconciled'), (2, 'failed_held')])
 def test_paid_saved_zero_never_erases_speech(setup, monkeypatch, legacy_dependencies, prior, expected):
     client, store, binding, artifacts, legacy, alternate, old = enabled(setup, monkeypatch, legacy_dependencies)
@@ -278,28 +240,3 @@ def test_lost_disposition_owner_cannot_write_vad(setup, monkeypatch, legacy_depe
     row(client)['measured_held_vad_speech_seconds'] = 2
     assert not operation()
     assert row(client)['measured_held_vad_speech_seconds'] == 2
-
-
-def test_ordinary_shadow_cpu_zero_stays_held(repository):
-    item = running(repository, duration=20)
-    repository.store.run(
-        lambda tx: tx.put(
-            'shadow_jobs',
-            item.segment_id,
-            {**tx.get('shadow_jobs', item.segment_id), 'measured_held_vad_speech_seconds': 2},
-        )
-    )
-    provider = Mock()
-    assert (
-        shadow_recover(
-            repository,
-            SimpleNamespace(fetch_audio=lambda _: b'synthetic'),
-            item.segment_id,
-            stt=provider,
-            second_stt=provider,
-            inspect=lambda *a: (b'', 20, []),
-        )
-        == 'failed_held'
-    )
-    assert shadow_row(repository, item.segment_id)['speech_loss_seconds'] == 2
-    provider.assert_not_called()

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Removes the end_checkpoint experiment, which production kept off; ending a recording behaves as it did."
+}

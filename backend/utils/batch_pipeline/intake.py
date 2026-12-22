@@ -663,17 +663,6 @@ async def _completed_legacy_upload_response(store, uid, content_id, job_id, *, c
     return None
 
 
-def _end_checkpoint_metadata(intake_context: dict | None) -> dict:
-    if not intake_context or not intake_context.get('end_id'):
-        return {}
-    return {
-        'end_checkpoint': {
-            'end_id': intake_context['end_id'],
-            'end_through_s': intake_context.get('audio_end_seconds'),
-        }
-    }
-
-
 async def _upload_languages(
     target: dict,
     user: dict,
@@ -1629,7 +1618,6 @@ async def accept_upload(
                     'total_audio_seconds': sum(item.duration_seconds for item in items),
                     'lane': lane,
                     'raw_capture_paths': list((intake_context or {}).get('raw_capture_paths') or ()),
-                    **_end_checkpoint_metadata(intake_context),
                     'repair_lineage': lineage_record(intake_context),
                     'repair_languages': repair_languages,
                     **({'wal_overlap_repair': wal_overlap_repair} if wal_overlap_repair is not None else {}),

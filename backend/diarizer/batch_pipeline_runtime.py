@@ -82,9 +82,6 @@ from utils.batch_pipeline.pump import Pump
 from utils.batch_pipeline.result_protocol import REFUSED as RESULT_PROTOCOL_REFUSED
 from utils.batch_pipeline.scheduler import Scheduler
 from utils.batch_pipeline.stage_timings import StageTimings
-from database.batch_pipeline_shadow import ShadowStore
-from utils.batch_pipeline.shadow_worker import ShadowRunner
-from utils.batch_pipeline.shadow_metrics import COLLECTORS as SHADOW_COLLECTORS
 from utils.executors import shutdown_executors
 from utils.other.local_storage import create_storage_client
 from utils.rollout_cohorts import configure_rollout_runtime
@@ -204,8 +201,6 @@ def health_server(
     registry.register(RESULT_PROTOCOL_REFUSED)
     registry.register(OMI_FALLBACK_TOTAL)
     for collector in WORKER_IO_COLLECTORS:
-        registry.register(collector)
-    for collector in SHADOW_COLLECTORS:
         registry.register(collector)
     for collector in MERGE_WAIT_COLLECTORS:
         registry.register(collector)
@@ -391,12 +386,6 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         # quiescence and the pump; samples land on the worker's own registry.
         timings = StageTimings(registry)
         worker.timings = timings
-        from utils.batch_pipeline.compute_client import shadow_from_env
-
-        # Lazy client creation keeps a dark rollout independent of API config.
-        def shadow_recover(segment):
-            return shadow_from_env().shadow_recover(segment)
-
         pump_leader = worker_sampler_lease = metrics = None
         if local:
             pump_leader = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30)
@@ -438,7 +427,6 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             # GPU batch hands over after the TTL. Fails open on store errors.
             leader=pump_leader,
             inline_metrics=False,  # supervise() samples on its own task.
-            shadow=ShadowRunner(ShadowStore(store), shadow_recover, process_index=process_index()) if local else None,
             # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.
             on_committed=commit_wake_sender_from_env(count=commit_wake_count) if local else None,
         )
@@ -464,12 +452,6 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
 # runtime with its own models, leases and fences, exactly like another replica;
 # it serves probes and metrics on loopback only. The parent owns the pod's port.
 PROCESS_INDEX_ENV = 'BATCH_PIPELINE_WORKER_PROCESS_INDEX'
-
-
-def process_index() -> int | None:
-    """This child's index under the per-pod supervisor; None in a single-process pod."""
-    raw = os.getenv(PROCESS_INDEX_ENV)
-    return int(raw) if raw is not None and raw.isdigit() else None
 
 
 CHILD_PORT_BASE = 8081
