@@ -14,6 +14,7 @@ from config.go_batch import (
     external_bucket_contains,
     external_intake_open,
     external_session_cohort_contains,
+    go_decision,
     production_session_cohort,
     record_wal_route_enabled,
     session_cohort_contains,
@@ -21,6 +22,7 @@ from config.go_batch import (
     session_receipt_lookup_enabled,
     step0_session_cohort_contains,
 )
+from config.go_routing import Decision
 from config.policy import BatchUnitPolicy, kill_switch
 from config.record_audio import record_identity
 from config.rollout_cohorts import valid_uid
@@ -198,11 +200,41 @@ async def admission_pin(uid, store=None):
             raise
         logger.warning('event=go_pin_read outcome=error served=python_fence')
         return PYTHON_PIN
-    if pin.engine != 'to_python':
+    if go_decision(uid, pin.engine) is not Decision.FINISH_HANDBACK:
         return pin
     if store is None:
         store = await run_blocking(db_executor, _default_pin_store)
     return await resume_external_handback(uid, store, pin)
+
+
+class GoIntakePaused(GoAdmissionUnavailable):
+    """Go custody while intake is paused: a retryable 503, never a Python pin."""
+
+
+async def record_upload_pin(uid, store=None):
+    """The routing pin for an upload that targets a Record conversation, whatever the intake state.
+
+    Ordinary uploads while paused meet the Python owner fence, which reads the same pin inside its
+    transaction and answers go_intake_paused. A Record upload skips that fence, so it reads the pin here
+    and gets the same decision: an owner in Go custody waits (503) while paused and continues in Go when
+    open, at any percent; a parked owner finishes its handback.
+    """
+    if not production_session_cohort() or not valid_uid(uid) or step0_session_cohort_contains(uid):
+        return PYTHON_PIN
+    await warm_go_intake()
+    try:
+        pin = await run_blocking(db_executor, owner_pin, uid, store)
+    except GoAdmissionUnavailable:
+        raise
+    except Exception:
+        # Unreadable: a Go owner must not be sent to Python on a guess.
+        raise GoIntakePaused('Go Batch owner pin unreadable') from None
+    decision = go_decision(uid, pin.engine)
+    if decision is Decision.WAIT_AND_RETRY:
+        raise GoIntakePaused('Go Batch intake is paused')
+    if decision is Decision.FINISH_HANDBACK:
+        return await resume_external_handback(uid, store or await run_blocking(db_executor, _default_pin_store), pin)
+    return pin if decision is Decision.CONTINUE_IN_GO else PYTHON_PIN
 
 
 class GoReceiptPagePending(GoAdmissionUnavailable):
@@ -210,6 +242,8 @@ class GoReceiptPagePending(GoAdmissionUnavailable):
 
 
 def pin_unavailable_response(error, *, handback=False):
+    if isinstance(error, GoIntakePaused):
+        return sync_unavailable_response('go_intake_paused')
     if isinstance(error, go_session.GoEpochDraining):
         return sync_unavailable_response('go_epoch_draining')
     if isinstance(error, GoReceiptPagePending):

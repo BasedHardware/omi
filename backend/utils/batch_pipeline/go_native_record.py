@@ -583,7 +583,7 @@ def _claim(
     """
 
     # Resolve the runtime bucket outside the Firestore transaction.
-    external = external_native_record_enabled(uid, established=not enroll)
+    external = external_native_record_enabled(uid, go_owns=not enroll)
     protected = protected_native_record_enabled(uid)
 
     def body(tx):
@@ -1082,7 +1082,7 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
     if not go_owned(fence):
         return None
     if fence.get('submit_state') == 'retry' or fence.get('upload_revision') != current.get('record_upload_revision'):
-        can_route = native_record_cohort_contains(uid, established=True) and not current.get('record_audio_partial')
+        can_route = native_record_cohort_contains(uid, go_owns=True) and not current.get('record_audio_partial')
         declared = fence.get('server_batch_only') is True
         if declared and not declared_server_batch_native_record_enabled():
             can_route = False
@@ -1147,7 +1147,7 @@ async def route(
     """
     uid = pending['owner_id']
     reseal = verified_terminal_handle is not None  # Go already owns this recording
-    if not native_record_cohort_contains(uid, established=reseal):
+    if not native_record_cohort_contains(uid, go_owns=reseal):
         _count(_RECHECK_SKIP)
         return None
     now = time.time() if now is None else now
@@ -1182,7 +1182,7 @@ async def route(
     external_evidence = None
     admission_time = _admission_time(fence, current.get('record_upload_revision'), now, current.get('finished_at'))
     if (
-        external_native_record_enabled(uid, established=reseal)
+        external_native_record_enabled(uid, go_owns=reseal)
         and not provider_finish
         and record_intake_priority(current.get('finished_at'), admission_time, gpu=True) == Priority.FRESH
     ):

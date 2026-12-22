@@ -12,8 +12,8 @@ CONFIRMED = ','.join(f'{name}=0123456789ab' for name in script.UPLOAD_SERVICES)
 
 
 class Ref:
-    def __init__(self, data):
-        self.data, self.writes, self.fail = data, [], None
+    def __init__(self, data, kind='intake'):
+        self.data, self.writes, self.fail, self.kind = data, [], None, kind
 
     def get(self, **_):
         return SimpleNamespace(exists=self.data is not None, to_dict=lambda: self.data, update_time='t1')
@@ -27,6 +27,8 @@ class Ref:
     def create(self, doc, **_):
         if self.fail:
             raise self.fail
+        if self.data is not None and self.kind == 'opening':
+            raise gax.AlreadyExists('used')
         self.writes.append(('create', doc, None))
         self.data = doc
 
@@ -34,9 +36,17 @@ class Ref:
 SEEN = []
 
 
+OPENINGS = {}
+
+
 def factory(ref):
+    def document(doc):
+        if doc == 'go-batch-intake':
+            return ref
+        return OPENINGS.setdefault(doc, Ref(None, 'opening'))
+
     client = SimpleNamespace(
-        collection=lambda name: SimpleNamespace(document=lambda doc: ref if doc == 'go-batch-intake' else None),
+        collection=lambda name: SimpleNamespace(document=document),
         write_option=lambda **kw: kw,
     )
 
@@ -194,11 +204,12 @@ def test_the_incident_check_fails_closed(tmp_path, monkeypatch):
 
 
 def test_one_entry_opens_intake_once(tmp_path, monkeypatch, capsys):
-    """After a pause the same line cannot reopen: the document remembers the entry that opened it."""
+    """After a pause, or after the control document is deleted, the same line cannot reopen intake."""
     path = tmp_path / 'incident.txt'
     path.write_text('# note\n' + entry())
     monkeypatch.setattr(script, 'GO_BATCH_INCIDENT', path)
     ref = Ref(None)
+    OPENINGS.clear()
 
     def open_it():
         return script.main(
@@ -213,7 +224,7 @@ def test_one_entry_opens_intake_once(tmp_path, monkeypatch, capsys):
     assert open_it() == 0 and ref.data['open'] is True and ref.data['ramp_revision'] == 9
     assert script.main(['--state', 'paused', *ARGS, '--apply'], client_factory=factory(ref), now=NOW) == 0
     assert ref.data['open'] is False
-    ref.data = {**ref.data, 'opened_by': ref.writes[0][1]['opened_by']}  # a real update keeps unnamed fields
+    ref.data = None  # deleting the intake control must not make the entry reusable
     assert open_it() == 2 and 'already opened' in capsys.readouterr().err
 
 

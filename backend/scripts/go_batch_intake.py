@@ -94,6 +94,9 @@ def serving_has(sha: str, service: str) -> bool:
         return False
 
 
+USED = 'Refused: this OPEN entry already opened intake once. Replace the line with a new review.'
+
+
 def _show(doc) -> str:
     return json.dumps(doc, sort_keys=True, default=str)
 
@@ -183,17 +186,27 @@ def main(
                 )
                 return 2
             entry_id = hashlib.sha256(str(entry).encode()).hexdigest()
-            if (before or {}).get('opened_by') == entry_id:
-                print(
-                    'Refused: this OPEN entry already opened intake once. Replace the line with a new review.',
-                    file=sys.stderr,
-                )
+            # The used-entry record lives in its own document: pausing, editing or deleting the intake control
+            # never makes an entry reusable.
+            opening = client.collection(COLLECTION).document(f'go-batch-intake-opening-{entry_id[:40]}')
+            if opening.get(timeout=5.0, retry=None).exists:
+                print(USED, file=sys.stderr)
                 return 2
-            after['opened_by'], after['ramp_revision'] = entry_id, revision
+            after['ramp_revision'] = revision
         print('after :', _show(after))
         if not args.apply:
             print('Dry run: nothing written. Re-run with --apply.')
             return 0
+        if args.state == 'open':
+            try:
+                opening.create(
+                    {'entry_sha256': entry_id, 'actor': args.actor, 'ramp_revision': revision, 'opened_at': stamp},
+                    timeout=5.0,
+                    retry=None,
+                )
+            except gax.AlreadyExists:
+                print(USED, file=sys.stderr)
+                return 2
         option = (
             client.write_option(last_update_time=snapshot.update_time)
             if snapshot.exists

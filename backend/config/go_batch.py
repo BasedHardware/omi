@@ -6,6 +6,7 @@ import os
 from urllib.parse import urlsplit
 
 from config.policy.batch import cohort_bucket
+from config.go_routing import Decision, Intake, admits, decide
 from config.rollout_cohorts import go_intake_open, runtime_percent, valid_uid
 
 GO_BATCH_BUCKET_PERCENT = 'go-batch-bucket-percent'
@@ -53,15 +54,22 @@ def external_intake_open() -> bool:
     return production_session_cohort() and go_intake_open()
 
 
-def external_session_cohort_contains(uid: str, *, established: bool = False) -> bool:
-    """May this owner admit external work to Go now?
+def intake_state() -> Intake:
+    return Intake.OPEN if external_intake_open() else Intake.PAUSED
 
-    ``established`` is an owner already pinned ``to_go`` or ``go``: the percent never applies to
-    them, only the pause does. A new owner needs both the bucket and an open intake.
-    """
-    if not production_session_cohort() or not valid_uid(uid) or not external_intake_open():
-        return False
-    return established or external_bucket_contains(uid)
+
+def go_decision(uid: str, engine: str | None, *, go_owns_recording: bool = False) -> Decision:
+    """The one routing answer (config/go_routing.py) for this owner, pin and recording. Step 0 ignores the pause."""
+    if step0_session_cohort_contains(uid):
+        return decide(engine, Intake.OPEN, True, go_owns_recording)
+    if not production_session_cohort() or not valid_uid(uid):
+        return decide(engine, Intake.PAUSED, False, go_owns_recording)
+    return decide(engine, intake_state(), external_bucket_contains(uid), go_owns_recording)
+
+
+def external_session_cohort_contains(uid: str, *, established: bool = False) -> bool:
+    """May Go take this external work now? ``established`` means the owner is already in Go custody."""
+    return not step0_session_cohort_contains(uid) and admits(go_decision(uid, 'go' if established else None))
 
 
 def external_batch_rollback_active() -> bool:
@@ -70,7 +78,7 @@ def external_batch_rollback_active() -> bool:
 
 
 def session_cohort_contains(uid: str, *, established: bool = False) -> bool:
-    return step0_session_cohort_contains(uid) or external_session_cohort_contains(uid, established=established)
+    return admits(go_decision(uid, 'go' if established else None))
 
 
 def session_bucket_contains(uid: str) -> bool:
@@ -147,14 +155,14 @@ def external_native_record_candidate(uid: str) -> bool:
     )
 
 
-def external_native_record_enabled(uid: str, *, established: bool = False) -> bool:
-    # A new native Record claim keeps the percent gate. A recording Go already owns (``established``) is
-    # stopped by the pause alone, so late audio is never held for the percent.
-    return external_native_record_candidate(uid) and external_session_cohort_contains(uid, established=established)
+def external_native_record_enabled(uid: str, *, go_owns: bool = False) -> bool:
+    # A new native Record claim needs the bucket. A recording Go already owns continues whatever the percent
+    # says, so late audio is never held for it; only the pause stops it.
+    return external_native_record_candidate(uid) and admits(go_decision(uid, 'go' if go_owns else None))
 
 
-def native_record_cohort_contains(uid: str, *, established: bool = False) -> bool:
-    return protected_native_record_enabled(uid) or external_native_record_enabled(uid, established=established)
+def native_record_cohort_contains(uid: str, *, go_owns: bool = False) -> bool:
+    return protected_native_record_enabled(uid) or external_native_record_enabled(uid, go_owns=go_owns)
 
 
 def session_log_configured() -> bool:

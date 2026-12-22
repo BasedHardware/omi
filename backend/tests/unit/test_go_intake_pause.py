@@ -189,8 +189,73 @@ def test_late_audio_on_a_go_owned_recording_is_stopped_by_the_pause_alone(monkey
     monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
     serving(monkeypatch, clock, percent=0.0, intake=OPEN)
     assert go_batch.external_native_record_enabled(OWNER) is False
-    assert go_batch.external_native_record_enabled(OWNER, established=True) is True
-    assert go_batch.native_record_cohort_contains(OWNER, established=True) is True
+    assert go_batch.external_native_record_enabled(OWNER, go_owns=True) is True
+    assert go_batch.native_record_cohort_contains(OWNER, go_owns=True) is True
     serving(monkeypatch, clock, percent=0.0, intake=None)  # paused
-    assert go_batch.external_native_record_enabled(OWNER, established=True) is False
-    assert go_batch.native_record_cohort_contains(OWNER, established=True) is False
+    assert go_batch.external_native_record_enabled(OWNER, go_owns=True) is False
+    assert go_batch.native_record_cohort_contains(OWNER, go_owns=True) is False
+
+
+@pytest.mark.parametrize('percent', [0.0, 100.0])
+@pytest.mark.parametrize(
+    'engine,intake,result',
+    [
+        ('go', OPEN, 'pin'),
+        ('to_go', OPEN, 'pin'),
+        ('go', None, 'paused'),
+        ('to_go', {'schema_version': 1, 'environment': 'prod', 'open': False}, 'paused'),
+        ('python', OPEN, 'python'),
+        ('python', None, 'python'),
+    ],
+)
+def test_a_record_upload_obeys_the_routing_decision(monkeypatch, clock, percent, engine, intake, result):
+    """Record uploads skip the Python owner fence, so they read the pin: paused is a 503, never a Python pin."""
+    serving(monkeypatch, clock, percent=percent, intake=intake)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
+    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin(engine, 4))
+    run = lambda: asyncio.run(go_session_intake.record_upload_pin(OWNER, store=object()))  # noqa: E731
+    if result == 'paused':
+        with pytest.raises(go_session_intake.GoIntakePaused):
+            run()
+    elif result == 'pin':
+        assert run() == EnginePin(engine, 4)
+    else:
+        assert run() == go_session_intake.PYTHON_PIN
+
+
+def test_a_record_upload_whose_pin_cannot_be_read_waits_instead_of_going_to_python(monkeypatch, clock):
+    serving(monkeypatch, clock, percent=0.0, intake=OPEN)
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
+
+    def unreadable(uid, store=None):
+        raise RuntimeError('deadline')
+
+    monkeypatch.setattr(go_session_intake, 'owner_pin', unreadable)
+    with pytest.raises(go_session_intake.GoIntakePaused):
+        asyncio.run(go_session_intake.record_upload_pin(OWNER, store=object()))
+
+
+def test_a_parked_record_owner_finishes_its_handback_at_any_intake_state(monkeypatch, clock):
+    serving(monkeypatch, clock, percent=0.0, intake=None)  # paused
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda _: False)
+    monkeypatch.setattr(go_session_intake, 'owner_pin', lambda uid, store=None: EnginePin('to_python', 4))
+    finish = MagicMock(return_value=EnginePin('python', 5))
+    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+    assert asyncio.run(go_session_intake.record_upload_pin(OWNER, store=object())) == EnginePin('python', 5)
+    finish.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    'go_owns,percent,intake,expected', [(True, 0.0, OPEN, True), (False, 0.0, OPEN, False), (True, 0.0, None, False)]
+)
+def test_the_live_admission_gate_obeys_the_decision(monkeypatch, clock, go_owns, percent, intake, expected):
+    from utils.batch_pipeline import live
+
+    monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'on')
+    serving(monkeypatch, clock, percent=percent, intake=intake)
+
+    async def no_warm():
+        return None
+
+    monkeypatch.setattr(live, 'warm_ramp', no_warm)
+    assert asyncio.run(live._native_record_cohort_contains(OWNER, go_owns=go_owns)) is expected

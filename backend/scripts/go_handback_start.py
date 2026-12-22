@@ -81,6 +81,7 @@ def run(store, request, *, apply=False, terminal_screen=None):
             return doc.get(transaction=tx, timeout=2, retry=None).to_dict() or {}
 
         require(read_control(store, revision, transaction=tx) == control)
+        require_not_admitting(store, uid, control)
         require(fence.read_pin(owner) == pin)
         if pin == final:
             require(fence.EXTERNAL_PIN not in owner)

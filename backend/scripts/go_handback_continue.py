@@ -11,6 +11,7 @@ import sys
 import time
 
 from config import go_batch
+from config.go_routing import Intake, admits, decide
 from config.rollout_cohorts import valid_uid
 from database import batch_engine_pin as fence, rollout_cohorts
 from database.batch_go_privacy import GO_BATCH_CUSTODY
@@ -96,14 +97,17 @@ def read_control(store, revision, *, transaction=None):
 
 
 def require_not_admitting(store, uid, control):
-    """A handback runs only while Go intake is paused or this owner is outside the percent bucket.
+    """A handback starts or continues only while the one routing decision says Go would not take this owner's
+    upload: Go custody needs intake paused (the percent never applies to it); a parked owner always finishes.
 
-    Otherwise a retry can be admitted to Go while the epoch is sealed and drained.
+    Otherwise a retry is admitted to Go while the epoch is sealed and drained.
     """
     intake = rollout_cohorts.read_go_batch_intake(firestore_client=store.client)
-    if rollout_cohorts.go_batch_intake_open(intake):
-        percent = control['percents'].get(go_batch.GO_BATCH_BUCKET_PERCENT, 0)
-        require(not percent > 0 or go_batch.cohort_bucket(uid, go_batch.GO_BATCH_BUCKET_PERCENT) >= percent)
+    state = Intake.OPEN if rollout_cohorts.go_batch_intake_open(intake) else Intake.PAUSED
+    percent = control['percents'].get(go_batch.GO_BATCH_BUCKET_PERCENT, 0)
+    in_bucket = percent > 0 and go_batch.cohort_bucket(uid, go_batch.GO_BATCH_BUCKET_PERCENT) < percent
+    owner = fence.owner_reference(store, uid).get(timeout=2, retry=None).to_dict() or {}
+    require(not admits(decide(fence.read_pin(owner).engine, state, in_bucket)))
 
 
 def check_authority(store, uid, owner_key, transaction, get, read_budget):
@@ -182,6 +186,7 @@ def run(store, request, mode='dry'):
         for _ in range(MAX_CALLS):
             time.sleep(2)
             require(observe(store, row) == state and read_control(store, revision) == control)
+            require_not_admitting(store, uid, control)
             try:
                 result = fence.finish_external_go_handback(store, uid, epoch)
             finally:
