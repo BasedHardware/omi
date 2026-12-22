@@ -70,8 +70,8 @@ _LIVE_TERMINAL_PHASES = frozenset({'connection', 'initialization', 'send', 'tear
 _LISTEN_AUDIO_OUTCOMES = frozenset({'first_audio', 'no_audio_teardown'})
 _SYNC_INTAKE_OUTCOMES = frozenset({'created', 'merged'})
 # Headline SLI outcomes (routers/listen/runtime.py session-end seam).
-LIVE_SESSION_TRANSCRIPT_OUTCOMES = frozenset({'transcribed', 'no_transcript', 'too_short'})
-LiveSessionTranscriptOutcome = Literal['transcribed', 'no_transcript', 'too_short']
+LIVE_SESSION_TRANSCRIPT_OUTCOMES = frozenset({'transcribed', 'no_transcript', 'too_short', 'storage_full'})
+LiveSessionTranscriptOutcome = Literal['transcribed', 'no_transcript', 'too_short', 'storage_full']
 LiveSTTTerminalOutcome = Literal['success', 'failure', 'cancelled']
 LiveSTTTerminalPhase = Literal['connection', 'initialization', 'send', 'teardown', 'transcript_delivery']
 
@@ -564,7 +564,7 @@ def record_live_session_transcript_outcome(
 
 
 def initialize_live_session_transcript_outcome_children() -> None:
-    """Pre-create the three headline-SLI children at process start. Never raises.
+    """Pre-create the headline-SLI children at process start. Never raises.
 
     A counter child only exists after its first increment. Touching ``labels``
     instantiates it at 0 without counting a phantom session (the same trick

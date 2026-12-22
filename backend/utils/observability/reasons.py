@@ -360,6 +360,7 @@ class ListenSessionTranscriptOutcome(StrEnum):
     TRANSCRIBED = 'transcribed'
     NO_TRANSCRIPT = 'no_transcript'
     TOO_SHORT = 'too_short'
+    STORAGE_FULL = 'storage_full'
 
 
 class PersonVoiceQualityReason(StrEnum):

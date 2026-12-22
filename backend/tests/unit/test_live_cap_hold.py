@@ -451,3 +451,91 @@ async def test_straddle_never_accepts_more_than_sixty_seconds(host, persistence,
     assert max(observed) <= 60
     assert [len(data) for data, _, _ in persistence] == [60 * 32000, 16000]
     assert b''.join(data for data, _, _ in persistence) == b'\1\0' * (59 * 16000 + 8000) + b'\2\0' * 16000
+
+
+@pytest.mark.parametrize(
+    'source,archive_error,close_code',
+    [('desktop', None, 1000), ('phone', None, 1011), ('desktop', RuntimeError('archive'), 1011)],
+)
+async def test_full_storage_quota_keeps_only_desktop_open(persistence, monkeypatch, source, archive_error, close_code):
+    """SCA-7923: a 1011 loops desktop into the same refusal; mobile must still see it."""
+    import asyncio
+    from contextlib import nullcontext
+
+    from routers.listen.receiver import ListenReceiver
+    from routers.listen.runtime import ListenSessionRuntime
+
+    capacity = live.live_cap_capacity
+    client = StrictFirestore()
+    monkeypatch.setattr(capacity, 'acquire', real_capacity_acquire)
+    monkeypatch.setattr(capacity, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(capacity, 'external_write_fence', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(capacity, 'MAX_MONTHLY_GROUPS', capacity.BLOCK_GROUPS - 1)
+
+    acquire = Mock(side_effect=real_capacity_acquire)
+    monkeypatch.setattr(capacity, 'acquire', acquire)
+
+    for connection in (1, 2):  # Refusal is per session: the next one asks again.
+        frames = iter([{'bytes': b'\x01\x02' * 16000}] * 4)
+
+        async def receive():
+            return next(frames, {'type': 'websocket.disconnect', 'code': 1000})
+
+        host = SimpleNamespace(
+            request=SimpleNamespace(
+                websocket=SimpleNamespace(receive=receive, send_json=AsyncMock()),
+                uid='synthetic',
+                codec='pcm16',
+                source=source,
+                sample_rate=16000,
+            ),
+            state=SimpleNamespace(
+                active=True,
+                close_code=1001,
+                current_conversation_id='conversation',
+                conversation_sample_ranges=[],
+                first_audio_byte_timestamp=None,
+                last_usage_record_timestamp=None,
+                audio_ring_buffer=None,
+                live_transcript_delivered=False,
+            ),
+            limits=SimpleNamespace(ws_receive_timeout=1.0),
+            client_device_context=SimpleNamespace(client_device_id='device', platform='unknown'),
+            session_id='socket',
+            stt_service='modulate',
+            is_multi_channel=False,
+            use_custom_stt=False,
+            audio_bytes_send=None,
+            start_live_transcription=lambda: None,
+            spawn=lambda coro, name: asyncio.create_task(coro, name=name),
+        )
+        receiver = ListenReceiver(host, [], {})
+        receiver.capture_timeline = None
+        receiver.cap_admission = SimpleNamespace(
+            packet_allowed=lambda *args: False,
+            allowed=lambda *args: False,
+            note_held=lambda *args: None,
+            record_suppressed=lambda *args: None,
+            funded_paused=False,
+        )
+        receiver.live_hold = live.LiveHeldAudio(host)
+        receiver.live_hold.bound = 1
+        monkeypatch.setattr(receiver, '_teardown_body', AsyncMock())
+        append = AsyncMock(side_effect=archive_error)
+        monkeypatch.setattr(receiver.raw_archive, 'append', append)
+        monkeypatch.setattr(receiver.raw_archive, 'close', AsyncMock())
+
+        await receiver.receive_data()
+
+        assert host.state.close_code == close_code
+        assert client.rows == {}  # A refused session reserves nothing.
+        assert not persistence
+        if close_code == 1011:
+            continue
+        assert acquire.call_count == connection  # No per-frame retry.
+        assert append.await_count == 4  # Cloud-sync storage still gets every frame.
+        assert receiver.live_hold.refused
+        assert receiver.live_hold.buffered_seconds() == 0
+        host.receiver = receiver
+        host._session_ended_in_terminal_stt_failure = lambda: False
+        assert ListenSessionRuntime._session_transcript_outcome(host) == 'storage_full'

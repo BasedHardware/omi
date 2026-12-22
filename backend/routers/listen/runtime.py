@@ -426,6 +426,9 @@ class ListenSessionRuntime:
             # it died before its first audio byte: initialize_stt failures are
             # exactly the incident shape (chain exhausted at session start).
             return 'no_transcript'
+        hold = getattr(getattr(self, 'receiver', None), 'live_hold', None)
+        if getattr(hold, 'refused', False) is True:
+            return 'storage_full'  # Neither STT's miss nor silence.
         first = self.state.first_audio_byte_timestamp
         last = self.state.last_audio_received_time
         audio_span = max(0.0, last - first) if first is not None and last is not None else 0.0
@@ -479,7 +482,7 @@ class ListenSessionRuntime:
             if rollout is not None:
                 if rollout.terminal == 'other' and self.state.stt_terminal_failure:
                     rollout.terminal = 'explicit_stt_terminal'
-                rollout.session_outcome(outcome)
+                rollout.session_outcome('excluded' if outcome == 'storage_full' else outcome)
             record_live_session_transcript_outcome(
                 outcome=outcome,
                 demand_cohort=host_cohort(self),
