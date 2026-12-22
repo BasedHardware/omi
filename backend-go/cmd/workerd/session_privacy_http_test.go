@@ -186,7 +186,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 			WHERE uid=$1 AND chunk_key=$2`, a.Tenant(), expired.Chunk.Key); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.ExpireAuthorized(ctx); err != nil {
+		if err := s.ExpireAuthorized(ctx, 1); err != nil {
 			t.Fatal(err)
 		}
 		notice(a.Tenant(), refused, "refused", false)

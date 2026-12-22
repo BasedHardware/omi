@@ -90,7 +90,8 @@ func TestExpireAuthorizedSettlesPaidFailureOnce(t *testing.T) {
 			return err
 		}
 		for range 2 {
-			if err := s.ExpireAuthorized(ctx); err != nil {
+			// The claim above was the last attempt.
+			if err := s.ExpireAuthorized(ctx, 1); err != nil {
 				return err
 			}
 		}

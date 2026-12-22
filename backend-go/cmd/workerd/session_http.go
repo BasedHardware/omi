@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -482,6 +483,14 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	})
 }
 
+// tenantHash stands for an owner in logs, in the form apix writes on its request
+// lines: a salted hash that correlates one owner's lines and hides the uid.
+func (s sessionHTTP) tenantHash(uid string) string {
+	mac := hmac.New(sha256.New, s.secret)
+	mac.Write([]byte("tenant-log:" + uid))
+	return hex.EncodeToString(mac.Sum(nil))[:16]
+}
+
 // paidRelease unparks the proved owner's held chunks once Python has saved a
 // paid plan. workerd reads the plan itself; the key makes a retry return the
 // first call's state without releasing anything again. A dry run answers the
@@ -506,13 +515,13 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, uid str
 	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrOwnerDeleting):
 		batchComputeError(w, http.StatusGone)
 	case err != nil:
-		slog.WarnContext(ctx, "go_session_paid_release", "uid", uid, "outcome", "error")
+		slog.WarnContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "outcome", "error")
 		batchComputeError(w, http.StatusServiceUnavailable)
 	default:
 		if s.observeRelease != nil && !request.DryRun {
 			s.observeRelease(release.State)
 		}
-		slog.InfoContext(ctx, "go_session_paid_release", "uid", uid, "state", release.State,
+		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
 			"chunks", release.Chunks, "seconds", release.Seconds, "dry_run", request.DryRun)
 		writeBatchCompute(w, http.StatusOK, map[string]any{
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,

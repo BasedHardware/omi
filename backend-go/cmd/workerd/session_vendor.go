@@ -67,6 +67,11 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 		return false, ctx.Err()
 	case slots <- struct{}{}:
 	}
+	// A slot can free up at the moment shutdown starts. Claim nothing then.
+	if ctx.Err() != nil {
+		<-slots
+		return false, ctx.Err()
+	}
 	var acquired time.Time
 	if s.vendorSlots != nil {
 		acquired = time.Now()
@@ -74,7 +79,9 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 	}
 	// Start both budgets before claiming. Only a claimed lease transfers
 	// ownership of the contexts and slot to an in-flight worker.
-	pass, cancel := context.WithTimeout(ctx, vendorLease)
+	// Shutdown stops claims, never a call that may already be billed: serve waits
+	// for it, and lease expiry recovers one that outlasts the pod.
+	pass, cancel := context.WithTimeout(context.WithoutCancel(ctx), vendorLease)
 	call, stop := context.WithTimeout(pass, vendorTimeout)
 	release := func() {
 		stop()
@@ -92,7 +99,7 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 	}
 	group.Go(func() {
 		defer release()
-		if err := s.executeVendor(pass, call, leases[0], vendor); err != nil && ctx.Err() == nil {
+		if err := s.executeVendor(pass, call, leases[0], vendor); err != nil {
 			s.logger.Warn("session log pass failed", "operation", "vendor")
 		}
 	})
@@ -130,7 +137,7 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		}
 		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint})
 		if err != nil {
-			return s.failSend(ctx, a, held, m.GPUHandover != nil, err)
+			return s.failSend(ctx, a, held, err)
 		}
 		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
@@ -149,18 +156,13 @@ func vendorSpeech(m session.Metadata, duration float64) ([]session.SpeechSpan, f
 	return spans, seconds, nil
 }
 
-func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessionstore.Lease, handedOver bool, sendErr error) error {
-	c, token := held.Chunk, held.Reservation()
-	paid := speech.ReservedSendMayBePaid(sendErr)
-	if handedOver && c.Route == session.Modulate && !paid {
-		// Modulate did no work, so the chunk still gets its Soniox send.
-		if moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token, false); moved || err != nil {
-			return errors.Join(sendErr, err)
-		}
+func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessionstore.Lease, sendErr error) error {
+	cause := sessionstore.VendorRefused
+	if speech.ReservedSendMayBePaid(sendErr) {
+		cause = sessionstore.VendorUnresolved
 	}
-	// A lost vendor response offers no evidence that another call is
-	// safe. Record the attempt and never send this chunk again.
-	_, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: paid, Failed: true})
+	// The send may have used up the call's own deadline, not the pass's.
+	_, err := s.store.FailVendor(ctx, a, held, cause)
 	return errors.Join(sendErr, err)
 }
 
@@ -174,7 +176,7 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 		}
 	}
 	if err != nil {
-		_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
+		_, settleErr := s.store.FailVendor(ctx, a, held, sessionstore.VendorNoWords)
 		if transcript.Release != nil {
 			transcript.Release()
 		}
@@ -217,7 +219,7 @@ func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held s
 		defer transcript.Release()
 	}
 	if c.Route == session.Modulate {
-		moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token, true)
+		moved, err := s.store.HandoverSoniox(ctx, a, c.Key, token)
 		if err == nil && !moved {
 			err = session.ErrLease
 		}

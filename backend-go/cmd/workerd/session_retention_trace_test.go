@@ -421,7 +421,7 @@ func TestRetentionFinishTrace(t *testing.T) {
 				t.Fatal(err)
 			}
 			restart := sessionstore.New(p.pool, p.queue)
-			if err := restart.ExpireAuthorized(ctx); err != nil {
+			if err := restart.ExpireAuthorized(ctx, sessionstore.DefaultMaxAttempts); err != nil {
 				t.Fatal(err)
 			}
 			snap, err := p.db.Raw.Doc("users/" + p.uid + "/conversations/recording").Get(ctx)
