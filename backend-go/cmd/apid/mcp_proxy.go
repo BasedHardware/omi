@@ -54,7 +54,7 @@ func configureMCPProxy(cfg *apix.Config, opt options, registry prometheus.Regist
 	return nil
 }
 
-func mcpTransport() *http.Transport {
+func singleUseTransport() *http.Transport {
 	// Each fallback can perform a write. Use one fresh HTTP/1 connection and
 	// a non-replayable body, even if the caller supplied an idempotency key.
 	protocols := new(http.Protocols)
@@ -63,13 +63,24 @@ func mcpTransport() *http.Transport {
 }
 
 func integrationProxy(transport http.RoundTripper) http.Handler {
+	upstream := pinnedProxy(transport, integrationHost)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || (r.URL.Path != "/v1/mcp" && r.URL.Path != "/v1/mcp/sse") || unsafeMCPHeaders(r.Header) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		upstream.ServeHTTP(w, r)
+	})
+}
+
+func pinnedProxy(transport http.RoundTripper, host string) http.Handler {
 	proxy := &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(p *httputil.ProxyRequest) {
 			// ReverseProxy has stripped hop-by-hop, Connection-nominated and
 			// forwarded headers. Keep the original query, including empty values.
-			p.Out.URL = &url.URL{Scheme: "https", Host: integrationHost, Path: p.In.URL.Path, RawQuery: p.In.URL.RawQuery, ForceQuery: p.In.URL.ForceQuery}
-			p.Out.Host = integrationHost
+			p.Out.URL = &url.URL{Scheme: "https", Host: host, Path: p.In.URL.Path, RawQuery: p.In.URL.RawQuery, ForceQuery: p.In.URL.ForceQuery}
+			p.Out.Host = host
 			p.Out.GetBody = nil
 			p.Out.Trailer = nil
 			p.Out.Header.Del("X-Serverless-Authorization")
@@ -85,16 +96,12 @@ func integrationProxy(transport http.RoundTripper) http.Handler {
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || (r.URL.Path != "/v1/mcp" && r.URL.Path != "/v1/mcp/sse") || unsafeMCPHeaders(r.Header) {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
 		// Keep apix CORS on local errors. Only replace it once an upstream
 		// response is accepted. The callback closes over this request's writer.
 		forward := *proxy
 		forward.ModifyResponse = func(resp *http.Response) error {
 			if resp.StatusCode == http.StatusSwitchingProtocols || resp.StatusCode >= 300 && resp.StatusCode < 400 {
-				return errors.New("unexpected MCP upstream redirect or upgrade")
+				return errors.New("unexpected upstream redirect or upgrade")
 			}
 			for key := range w.Header() {
 				if strings.HasPrefix(key, "Access-Control-") {

@@ -577,7 +577,10 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
   though, makes their install carry everything before them, including `synchttp-receipts-wait`
   and its Cloud SQL env. Their install therefore follows receipts-wait's own approved install. Their env pins apid's conversation settings to the serving backend's, read at `ro-prod` 2026-12-15T12:32-12:43Z (`test_wave_plan.py` `PROD_BACKEND`), and the `conversation-reads` precondition re-reads them at every stage. The chart now accepts those names.
 
-**D1, plain detail (#28744).** Verify the serving image includes #28744 before applying D1.
+**D1, plain detail (SCA-9171).** Start at zero. Before applying D1, verify every
+serving apid runs the enrichment handoff in routes mode on the production Firestore
+plane with read-only activity recording off. Use the matching planner and check
+that priority 195 sends `X-Omi-Apid-Fallback: 1` to the Python backend.
 The first guard keeps translations (either parameter present), `/live`, `/count` and
 `/hidden-noise-counts` on Python. P2 then gets its exact `status_poll=1` at its existing
 weight. D1's second guard sends every remaining `status_poll` and explicit open
@@ -588,8 +591,20 @@ guards. D1 uses that sample to require 248 canary requests over at least 15 minu
 at 10% before advancing to 100% (ruling: R-20261215-01). P2 samples are separate.
 D1 uses P2's 10,000 ms transfer cap and the same relative p99 limit. David's A4 decision
 (`event:ev-4c0b5dbe22b316fea262`) calls for cutover on zero enrichment debt, observed in
-`event:ev-10fd5e2efe7efbf02c17`. The paid-lock repair still runs only in Python. Require
-a sampled zero for `detail paid_lock_heal` at the gate. Missing or positive counts hold D1.
+`event:ev-10fd5e2efe7efbf02c17`. Python owns both
+paid-lock repair and the deferred enrichment lease. Require sampled zero refusals for
+both `detail paid_lock_heal` and `detail enrichment_owed`. Missing or positive
+counts hold D1.
+
+For a bare GET only, once a gated, read-only snapshot finds enrichment due, apid
+forwards once to the pinned HTTPS API host with the fallback header. Python checks
+the original credential and deletion state again, reads the current row and owns
+all writes. This costs a second read path on those requests. The header grants
+no authority and never marks an explicit open. A marked request reaching Go
+fails closed. The handoff shares a 25 s budget from request start under the 30 s
+load balancer timeout. Watch `omi_apid_conversation_detail_fallback_total`
+alongside HTTP outcomes and refused reads. A handoff is an attempt and Python
+can still return an error. Roll D1 to zero before reverting the image or guard.
 
 ### Prerequisites per wave
 
