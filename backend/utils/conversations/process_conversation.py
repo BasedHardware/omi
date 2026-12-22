@@ -2495,6 +2495,10 @@ def _save_action_items(
     finalization_job_id: str | None = None,
 ):
     """Persist admitted tasks directly except on desktop, which only proposes Candidates."""
+    # A reprocess can win the race with finalization replay. Both must use
+    # the same conditional transaction, even if this snapshot is now stale.
+    if finalization_job_id is None:
+        finalization_job_id = getattr(conversation, '_pending_task_capture', None)
     if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
         if not _proposes_task_candidates(conversation):
             _write_action_items(uid, conversation, trigger, finalization_job_id=finalization_job_id)
@@ -3419,7 +3423,10 @@ def _process_conversation_steps(
     if recovery_minimum_fallback or historical or empty_structure_minimum_applied:
         payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
     lazy_effects = (
-        not discarded and not is_server_minimum(conversation) and demand_processing.lazy_enrichment_enabled(uid)
+        not discarded
+        and not is_server_minimum(conversation)
+        and not getattr(conversation, '_pending_task_capture', None)
+        and demand_processing.lazy_enrichment_enabled(uid)
     )
     # Persist the obligation with the notes. An unmarked completed row may be
     # an older capture whose tasks the user already deleted.
@@ -3433,6 +3440,8 @@ def _process_conversation_steps(
         and conversation.structured.action_items
     ):
         payload[finalization_tasks.PENDING_JOB] = finalization_fence[0]
+        payload[finalization_tasks.CAPTURE_OWNER] = finalization_fence[0]
+        conversation._pending_task_capture = finalization_fence[0]
     if conversation.processing_state is not None:
         # The payload merge-clears the stale state (an upgraded-then-reprocessed
         # minimum's local_pending); the object the caller returns must agree,

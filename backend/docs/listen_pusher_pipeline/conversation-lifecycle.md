@@ -56,12 +56,15 @@ side effect. Completed fanout replays do not repeat the write.
 ## First task capture
 
 The Python finalizer persists `task_capture_pending_job_id` with eligible first-time notes
-that contain action items. Only the matching job runs capture after winning the fanout
+that contain action items. The matching job runs capture after winning the fanout
 claim, before integrations. An exception leaves capture retryable from the saved notes.
+The companion `task_capture_owner_job_id` keeps that job on the eager path even if
+lazy enrichment turns on before a retry, including after the task commit.
 Direct task creation clears the marker in the same transaction, so even deleting every
 task before a later retry cannot cause recreation. Desktop capture reuses each proposal's
 idempotency key and clears the marker after the proposals succeed. Unmarked notes have
-no capture obligation. Lazy enrichment and reprocessing retain their own task paths.
+no capture obligation. Reprocessing a marked conversation consumes the same pending
+capture transaction. A stale writer cannot replace the winner's tasks.
 
 ## Duplicate captures across devices
 

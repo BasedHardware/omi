@@ -664,8 +664,16 @@ async def _finalize_admitted_conversation(
         stage = 'derived_effects'
         from utils.conversations.demand_processing import lazy_enrichment_enabled
 
+        # Keep this job on the eager path even after capture commits and a
+        # downstream failure forces another replay under a different rollout.
+        owns_capture = (
+            conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id
+            or conversation_data.get(finalization_tasks.CAPTURE_OWNER) == finalization_job_id
+            or getattr(conversation, '_pending_task_capture', None) == finalization_job_id
+        )
         lazy_effects = (
-            lazy_enrichment_enabled(uid)
+            not owns_capture
+            and lazy_enrichment_enabled(uid)
             and not skip_derived_effects
             and not conversation.discarded
             and not is_server_minimum(conversation)

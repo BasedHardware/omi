@@ -7,4 +7,4 @@ left the next delivery with no task work to run.
 [The finalization contract](../conversation-lifecycle.md#first-task-capture) now covers
 first delivery and replay. This rolls out with the Python worker without a new flag or
 backfill. The regression cases in `TestFinalizationTaskCapture` cover capture
-failure, worker loss, downstream failure, and deletion before replay.
+failure, worker loss, downstream failure, lazy rollout changes, reprocessing, and deletion before replay.

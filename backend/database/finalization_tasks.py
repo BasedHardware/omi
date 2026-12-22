@@ -8,6 +8,7 @@ from database.ports.base import SpaceTx
 from database.space_store import FirestoreSpaceStore, FirestoreSpaceTx
 
 PENDING_JOB = 'task_capture_pending_job_id'
+CAPTURE_OWNER = 'task_capture_owner_job_id'
 
 
 def commit_capture(

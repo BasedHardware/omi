@@ -2528,6 +2528,44 @@ class TestFinalizationTaskCapture:
         pc.upsert_action_item_vectors_batch.assert_called_once()
         persisted_finalizer.lifecycle_service.complete_finalization_fanout.assert_called_once()
 
+    async def test_lazy_rollout_cannot_take_over_eager_capture(self, capture, monkeypatch):
+        persisted_finalizer.lifecycle_service.claim_finalization_fanout.side_effect = [
+            RuntimeError('worker exit'),
+            DEFAULT,
+            DEFAULT,
+        ]
+        with pytest.raises(persisted_finalizer.ConversationFinalizationError):
+            await _deliver_capture(1)
+        monkeypatch.setattr(demand_processing, 'lazy_enrichment_enabled', lambda _: True)
+        enqueue = MagicMock()
+        monkeypatch.setattr('utils.sync.reprocess.mark_effects', enqueue)
+        persisted_finalizer.trigger_external_integrations.side_effect = [RuntimeError('delivery failed'), []]
+        with pytest.raises(persisted_finalizer.ConversationFinalizationError):
+            await _deliver_capture(2)
+        (task,) = [path for path in capture.rows if path[:3] == _TASK_ROWS]
+        del capture.rows[task]
+        assert (await _deliver_capture(3)).value == 'completed'
+        enqueue.assert_not_called()
+        assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
+
+    async def test_reprocess_consumes_pending_capture_before_retry(self, capture):
+        persisted_finalizer.lifecycle_service.claim_finalization_fanout.side_effect = [
+            RuntimeError('worker exit'),
+            DEFAULT,
+        ]
+        with pytest.raises(persisted_finalizer.ConversationFinalizationError):
+            await _deliver_capture(1)
+        row = capture.rows[_CAPTURE_ROW]
+        conversation = persisted_finalizer.deserialize_conversation(deepcopy(row))
+        assert finalization_tasks.PENDING_JOB not in conversation.model_dump()
+        pc._save_action_items('uid', conversation, trigger=ProcessingTrigger.USER_REPROCESS)
+        assert row[finalization_tasks.PENDING_JOB] is None
+        (task,) = [path for path in capture.rows if path[:3] == _TASK_ROWS]
+        del capture.rows[task]
+        pc._save_action_items('uid', conversation, trigger=ProcessingTrigger.USER_REPROCESS)
+        assert (await _deliver_capture(2)).value == 'completed'
+        assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
+
     async def test_desktop_capture_retries_without_falling_through_to_tasks(self, capture, monkeypatch):
         capture.rows[_CAPTURE_ROW]['source'] = ConversationSource.desktop
         propose = MagicMock(side_effect=[RuntimeError('unavailable'), True])
