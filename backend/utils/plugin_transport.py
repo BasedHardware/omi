@@ -140,18 +140,25 @@ class PluginTransport:
         path, query = _request_parts(url)
         return {'path': path, 'query_sha256': launch_digest(query_pairs(query))}
 
+    def grant_matches(self, claims: dict, urls) -> bool:
+        """Whether a grant was issued for one of the app's stored links. External links never carry one."""
+        bindings = [self.launch_binding(url) for url in urls if url and not self.is_external_link(url)]
+        return any(all(claims.get(key) == value for key, value in binding.items()) for binding in bindings)
+
     def setup_url(self, url: str, uid: str, scope: str = 'setup') -> str:
         token = self.token(uid, scope, **self.launch_binding(url))
         result = replace_query_params(url, uid=uid, omi_token=token)
         checked_query(urlsplit(result).query)
         return result
 
-    def launch_url(self, url: str, uid: str) -> str:
-        """Sign a user-facing link on this service. A link to another HTTPS host is returned as stored, with no grant."""
+    def is_external_link(self, url: str) -> bool:
+        """An HTTPS link to a host other than this service. It never carries a grant."""
         parts = urlsplit(url)
-        if parts.scheme == 'https' and parts.hostname and parts.hostname != urlsplit(self.base_url).hostname:
-            return url
-        return self.setup_url(url, uid)
+        return parts.scheme == 'https' and bool(parts.hostname) and parts.hostname != urlsplit(self.base_url).hostname
+
+    def launch_url(self, url: str, uid: str) -> str:
+        """Sign a user-facing link on this service. An external link is returned as stored, with no grant."""
+        return url if self.is_external_link(url) else self.setup_url(url, uid)
 
     def delivery_headers(
         self, uid: str, url: str, payload, method: str = 'POST', *, idempotency_key: str | None = None
