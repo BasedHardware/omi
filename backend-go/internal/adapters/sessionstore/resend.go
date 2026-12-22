@@ -78,20 +78,26 @@ func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, c
 	return false, err
 }
 
+// neverSent is a chunk that failed only because its allowance hold ran out. It
+// starts fresh: its own route, every attempt and both vendor sends.
+const neverSent = "(c.authorized_at IS NULL AND COALESCE(c.settled_at>=c.allowance_deadline,false))"
+
 // nextRoute is where a chunk whose compute was lost goes next, or NULL when it has
 // no try left. $1 is the GPU attempt cap and $2 whether vendors take a chunk that
 // used it, as they do after a reported failure.
-const nextRoute = `CASE WHEN c.route='gpu' AND c.attempts < $1 THEN 'gpu'
+const nextRoute = `CASE WHEN ` + neverSent + ` THEN c.route
+				WHEN c.authorized_at IS NULL THEN NULL
+				WHEN c.route='gpu' AND c.attempts < $1 THEN 'gpu'
 				WHEN c.route='gpu' AND $2 THEN 'modulate'
 				WHEN ` + mayResend + ` THEN ` + otherVendor + ` END`
 
 // sendAgain returns a chunk to pending on d.next, and retryMetadata counts a vendor
 // chunk's send with its cause, $3.
 const sendAgain = `state='pending',route=d.next,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
-			attempts=CASE WHEN d.next='gpu' THEN c.attempts ELSE 0 END,
-			ready_at=statement_timestamp()+CASE WHEN d.next='gpu' THEN ` + gpuBackoff + ` ELSE interval '0' END`
+			attempts=CASE WHEN d.next='gpu' AND NOT ` + neverSent + ` THEN c.attempts ELSE 0 END,
+			ready_at=statement_timestamp()+CASE WHEN d.next='gpu' AND NOT ` + neverSent + ` THEN ` + gpuBackoff + ` ELSE interval '0' END`
 
-const retryMetadata = `CASE WHEN d.next='gpu' THEN COALESCE(c.metadata,'{}'::jsonb)
+const retryMetadata = `CASE WHEN d.next='gpu' OR ` + neverSent + ` THEN COALESCE(c.metadata,'{}'::jsonb)
 				WHEN d.route='gpu' THEN (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
 					jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
 				ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('vendor_resend',$3::text) END`

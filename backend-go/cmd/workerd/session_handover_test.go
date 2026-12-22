@@ -292,10 +292,7 @@ func TestHandoverStopsAtAQueuedDeletion(t *testing.T) {
 		if _, err := f.gpu.Settle(t.Context(), report); err != nil {
 			t.Fatal(err)
 		}
-		f.want(session.Failed, session.GPU)
-		if f.deletes.Load() != 1 {
-			t.Fatalf("staged audio kept: %d deletes", f.deletes.Load())
-		}
+		f.want(session.Failed, session.GPU) // the queued purge removes its audio
 	})
 	t.Run("before the vendor send", func(t *testing.T) {
 		f := newHandoverFixture(t)
@@ -334,7 +331,7 @@ func TestHandoverEmptyRepliesGetOneSonioxThenComplete(t *testing.T) {
 	}
 	f.vendor(session.Soniox, vendor)
 	row := f.want(session.Complete, session.Soniox)
-	if vendor.sends != 2 || row.Result != nil || f.deletes.Load() != 1 || !strings.Contains(string(row.Metadata), "speech_detected_no_text") {
+	if vendor.sends != 2 || row.Result != nil || f.deletes.Load() != 0 || !strings.Contains(string(row.Metadata), "speech_detected_no_text") {
 		t.Fatalf("both empty: sends %d deletes %d %s", vendor.sends, f.deletes.Load(), row.Metadata)
 	}
 	if f.vendor(session.Modulate, vendor) || f.vendor(session.Soniox, vendor) {
@@ -437,7 +434,8 @@ func TestHandoverKillSwitchRestoresFailure(t *testing.T) {
 	f.admit()
 	f.failGPU(new(6.0))
 	f.want(session.Failed, session.GPU)
-	if f.deletes.Load() != 1 || f.vendor(session.Modulate, &countingVendor{}) || f.reupload(&restagedObjects{}).Inserted {
+	// The audio stays: only the bucket's lifecycle rule removes a failed chunk's.
+	if f.deletes.Load() != 0 || f.vendor(session.Modulate, &countingVendor{}) || f.reupload(&restagedObjects{}).Inserted {
 		t.Fatalf("kill switch: %d deletes", f.deletes.Load())
 	}
 	f.want(session.Failed, session.GPU)
