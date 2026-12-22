@@ -1,6 +1,6 @@
 # Shared Gateway batch cohort ramp
 
-Lead owns merges, deployments and ramp decisions. The checked-in production binding is stage F. It disables the legacy sync final pass on pusher, backend, backend-sync and backend-sync-backfill. The transcription shadow stays disabled. The 5% cohort, authority setting and budgets remain configured.
+Lead owns merges, deployments and ramp decisions. The checked-in production binding is stage F. It disables the legacy sync final pass on pusher, backend, backend-sync and backend-sync-backfill. The transcription shadow was deleted (ruling: R-20261128-01); `SHADOW_*` columns and values in this runbook are historical and have no reader. The 5% cohort, authority setting and budgets remain configured.
 
 The separate batch pipeline has its own `BATCH_FINAL_PASS_ENABLED` gate. Before retiring capacity, verify both gates on every serving revision, drain old instances and confirm zero inference requests, queued work and in-flight work with telemetry present. To restore legacy sync, first verify capacity and routing, then revert the sync change on all four hosts while keeping the shadow disabled.
 
@@ -28,8 +28,6 @@ HOSTED_DIARIZATION_API_URL=http://172.16.160.20/diarizer-batch
 TRANSCRIPTION_FINAL_PASS_DIARIZER=pyannote_shadow
 TRANSCRIPTION_FINAL_PASS_BACKEND=pyannote
 ```
-
-Stages A–E set `TRANSCRIPTION_SHADOW_ENABLED=true` and `TRANSCRIPTION_SHADOW_KILL_SWITCH=false`. Stage F reverses both and clears the shadow allowlist.
 
 Combine those constants with the following exact values (all strings):
 
@@ -85,36 +83,21 @@ allowlist change is needed. A renderer/clone regression test covers every bindin
 
 - Failure rate: `omi_transcription_final_pass_total` outcomes `failed:service`,
   `failed:timeout`, `failed:sync_audio`; compare failures / all attempts with the
-  preceding stage. Also inspect `omi_transcription_shadow_total` outcomes `failed`,
-  `timeout`, `partial_audio`, `no_audio`, `skipped_budget` and
-  `event=transcription_shadow` logs. Require no unexplained regression or cap loss.
-- Latency: p95 of `omi_transcription_final_pass_latency_seconds` and
-  `omi_transcription_shadow_latency_seconds`; inspect Gateway 5xx/429, batch queue
+  preceding stage. Require no unexplained regression or cap loss.
+- Latency: p95 of `omi_transcription_final_pass_latency_seconds`; inspect Gateway 5xx/429, batch queue
   depth `omi_diarization_v2_queue_depth`, GPU saturation and end-to-record latency.
   Hold on growing queues or timeout pressure; mean occupancy is not a burst SLO.
-- Agreement: `omi_transcription_final_pass_agreement` and
-  `omi_transcription_shadow_word_distance{outcome="ok"}`; inspect scalar v2 results
-  and hold on unexplained drift. Agreement with legacy is not ground truth.
-- Owner parity: `omi_transcription_shadow_owner_delta_ratio{outcome="ok"}`
-  (zero is parity), plus `live_owner_seconds` / `pass_owner_seconds` in comparisons.
-  Require reviewed parity before B and no regression at C/D/E.
-- Remap: `omi_transcription_shadow_remap_success_rate{outcome="ok"}` and
-  `omi_transcription_shadow_remap_safe_total{outcome="ok",safe="false"}`.
-  Promotion requires full mapping, safe annotations and current revision;
-  inspect rejected promotions, manual speaker assignments, translations and source
-  references. Unsafe candidates must retain the original record.
+- Agreement: `omi_transcription_final_pass_agreement`; hold on unexplained drift.
+  Agreement with legacy is not ground truth.
 - Language: out-of-profile / determined segments from
   `omi_stt_output_language_segments_total{conformance="out_of_profile"}` divided by
   the sum of `in_profile` and `out_of_profile` (exclude `undetermined`), with
   `live_stt_language_summary` logs. Match provider/profile/arm and baseline window.
   This is existing live telemetry, not a new batch-language accuracy measure.
 
-Histograms expose `_bucket`, `_sum`, `_count`. See
-[shadow PromQL and scalar-result semantics](transcription-shadow.md).
-Metrics have no UID labels. For offline David, require `event=sync_final_pass`
+Histograms expose `_bucket`, `_sum`, `_count`. Metrics have no UID labels. For offline David, require `event=sync_final_pass`
 outcomes and scoped review of persisted speaker assignments against the hand
-labels. Shadow-only owner/remap metrics and v2 receipts do not cover this sync
-path; missing samples are not acceptance evidence. Check manual owner/person
+labels. Missing samples are not acceptance evidence. Check manual owner/person
 assignments, clocks, translations and source references on the actual sync output.
 
 ## Capacity and limits
@@ -131,16 +114,6 @@ A 25% stage projects 25 replicas; raise both the diarizer-batch HPA max and T4
 pool max, with scale-up headroom, before considering that stage. These are steady
 capacity projections, not a burst-capacity or p95 latency bound.
 
-The daily cap is already configurable through `TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS`
-and reserved atomically in shared Redis across shadow workers before provider work. It
-charges **all** selected stored audio, even single-speaker triage skips. At the
-planning load of 6,300 audio-h/day, C selects ~63 h and both D and E select ~315 h;
-the prior 15% scenario selected ~945 h; 80/400/1,200 h provide headroom. At that prior
-scenario, ~426 multi-speaker audio-h/day × measured T4 RTF 0.042 is about **17.9 GPU-h/day**;
-the historical 5% hold is about **6 GPU-h/day**. At the same ~45% multi-speaker share,
-spending the entire 1,200 h cap is about **22.7 GPU-h/day**. These are planning
-assumptions, not a T4 load-test receipt.
-Bursts, extra ASR work and retries still require queue/latency gates.
 **Sync has an independent admission cap.** Each process admits one final pass without
 waiting. Shared Redis atomically reserves at most 150 WAV audio-hours and 15,000 attempts
 per UTC hour across backend, sync and backfill at E. Stage D used 50 audio-hours and
@@ -162,8 +135,7 @@ Backfill has its own global speech allowance
 (`SYNC_BACKFILL_GLOBAL_DAILY_HOURS`, code fallback 555; deployment declaration 1665).
 It binds only when `SYNC_BACKFILL_ADMISSION_LIMITS=true` (default false); Cloud
 Tasks queue concurrency paces uploads. This is not a diarization-specific cap.
-The shadow GPU-h estimate above covers the shadow planning load, not combined
-shadow plus fresh/backfill sync work. Stage E retains David's allowlist. The D
+Stage E retains David's allowlist. The D
 hold recorded above met the three-hour clean-window gate; continue to assess
 combined GPU demand, queueing, sync volume and latency during E.
 
@@ -175,14 +147,8 @@ report the excluded duration share rather than claiming coverage of longer audio
 At RTF .042 a two-hour call needs ~302s inference, inside the worker's default
 600s deadline and Gateway's 900s timeout, but decoding, ASR and queuing consume
 that same worker budget. Hold the ramp if long-call timeouts rise; do not silently
-raise limits. Stored-audio opt-in remains required for the shadow worker; sync
+raise limits. Sync
 reuses its uploaded matching WAV, including when private-cloud storage is disabled.
-
-Cloud Run's process-local shadow task is not durable after request completion;
-shipping equal env does not establish Cloud Run shadow completion. Check receipts
-per host; a reliable Cloud Run shadow ramp still needs durable dispatch as described
-in the shadow runbook. Sync/backfill executes in its existing Cloud Task pipeline;
-it does not depend on that process-local shadow task.
 
 ## Historical A–E deploy order and rollback
 
@@ -197,8 +163,7 @@ it does not depend on that process-local shadow task.
 
 ### Rollback
 
-An immediate incident stop sets `TRANSCRIPTION_SHADOW_KILL_SWITCH=true` and
-`TRANSCRIPTION_FINAL_PASS_DIARIZER=legacy` on all hosts; restore reviewed data
+An immediate incident stop sets `TRANSCRIPTION_FINAL_PASS_DIARIZER=legacy` on all hosts; restore reviewed data
 after recovery. Disable callers before removing batch capacity.
 
 For an E regression, the first operational rollback move needs no merge: send each

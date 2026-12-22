@@ -499,16 +499,6 @@ env:
   - name: TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED
     value: "false"
   # Stage F keeps the shadow disabled alongside the legacy sync final pass.
-  - name: TRANSCRIPTION_SHADOW_ENABLED
-    value: "false"
-  - name: TRANSCRIPTION_SHADOW_KILL_SWITCH
-    value: "true"
-  - name: TRANSCRIPTION_SHADOW_UID_ALLOWLIST
-    value: ""
-  - name: TRANSCRIPTION_SHADOW_PERCENT
-    value: "0"
-  - name: TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS
-    value: "1200"
   - name: CONVERSATION_RELEVANCE_JEV_PERCENT
     value: "100"
   - name: NOTES_TIER_ESCALATION_ENABLED
