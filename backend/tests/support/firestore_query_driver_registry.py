@@ -1208,7 +1208,6 @@ _add(
                 'candidate-list',
                 {'status': [None] + list(CandidateStatus), 'account_generation': [0, 1]},
             ),
-            CallerProfile('candidate-suggested', {'status': [None], 'account_generation': [0, 1]}),
         ),
     )
 )
