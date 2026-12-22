@@ -19,6 +19,12 @@ GAP = 8
 # A flush can exceed its target by one maximum-size raw frame, claim and PCM
 # frame. Bound the receiver independently of the ASGI server's message limit.
 MAX_BATCH_BYTES = 512 * 1024
+EDGE_SESSIONS = Counter('omi_listen_edge_sessions_total', 'LEP1 session outcomes at teardown', ['outcome'])
+# A genuine zero must be distinguishable from missing instrumentation, including
+# on the first scrape of a pod before a rare failure has occurred.
+for _outcome in ('transcribed', 'no_transcript', 'batch_closed', 'batch_failed'):
+    EDGE_SESSIONS.labels(_outcome)
+
 BATCHES = Counter('omi_listen_edge_batches_total', 'LEP1 batches received', ['kind'])
 VAD_ROTATIONS = Counter('omi_listen_edge_vad_rotations_total', 'Sealed VAD cohort rotations', ['cohort'])
 VAD_SESSION_SECONDS = Counter('omi_listen_edge_vad_session_seconds_total', 'VAD cohort session seconds', ['cohort'])

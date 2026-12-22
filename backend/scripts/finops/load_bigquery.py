@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from contextlib import ExitStack, contextmanager
 import csv
 import datetime as dt
 from decimal import Decimal, InvalidOperation
@@ -260,16 +261,22 @@ SPEND_SOURCES = {
 }
 
 
-# The one settled margin definition (SCA-5490, basis 2026-11-28.1). Every surface (TV
+# The one settled ledger (SCA-5490, line membership basis 2026-11-28.1). Every surface (TV
 # chart and tile, KB daily series, hourly meter carry) reads this view or the ledger
 # rows under it; none re-derives membership. Variable = in_margin_basis, all-in =
-# in_all_in, memo = neither. Revenue = reported cash MRR / 30.44 (ruling h).
+# in_all_in, memo = neither. Cash revenue = reported cash MRR / 30.44 (ruling h).
+# Margin 50 (David Zhang 2026-12-19, ANX goal-margin) is one number: the trial-adjusted gross margin
+# on profit basis 2026-12-18.1 = (cash MRR + organic trial credit + recognized prepaid terms - Real Prod
+# COGS) / that revenue, Real Prod COGS = in_all_in + saas_product_runtime + saas_posthog, trailing 7
+# settled days, target >= 50%. Variable and all-in margins are labelled diagnostics.
 MARGIN_BASIS_VERSION = "2026-11-28.1"
 MARGIN_DAYS_PER_MONTH = 30.44
-# Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid terms and organic trial conversion, shown
-# beside basis 2026-11-28.1 and the headline from PROFIT_BASIS_SWITCH (omi-workspace prepaid_basis.py).
+# Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid terms and organic trial conversion, the
+# headline from PROFIT_BASIS_SWITCH (omi-workspace prepaid_basis.HEADLINE_SWITCH). David Zhang 2026-12-19 moved
+# the switch from 2026-12-25. A row without the new-basis 7-day figures has no headline basis (NULL): the old
+# profit basis is never a headline (David Zhang 2026-12-20); its columns stay in the view as data.
 PROFIT_BASIS_VERSION = "2026-12-18.1"
-PROFIT_BASIS_SWITCH = "2026-12-25"
+PROFIT_BASIS_SWITCH = "2026-12-19"
 # Option A (David 2026-12-06) makes every saas_* line memo without changing the basis
 # version string, except Redis (`saas_product_runtime`) and PostHog (`saas_posthog`),
 # which David 2026-12-16 moved into real prod COGS (in_all_in, not variable). A remaining
@@ -291,7 +298,7 @@ MARGIN_CURRENT_BASIS = (
 _REAL_PROD_COGS = "SUM(IF(in_all_in OR line IN ('saas_product_runtime', 'saas_posthog'), usd, 0))"
 MARGIN_DAILY_VIEW = """
 CREATE OR REPLACE VIEW `{p}.{ds}.margin_daily`
-OPTIONS (description = "Settled daily margin from spend_daily (basis {v}, Option A 2026-12-06; monthly software profit David 2026-12-16): variable = in_margin_basis, fixed_cloud = in_all_in non-variable non-SaaS, all-in = in_all_in, real_prod_cogs = in_all_in plus saas_product_runtime and saas_posthog, memo = basis_class memo (cross-checks excluded); revenue = plan_revenue_daily MRR / {dpm}; trial-adjusted adds plan_revenue_daily.trial_credit_usd_day (from 2026-11-08). Written by backend/scripts/finops/load_bigquery.py (SCA-5490).")
+OPTIONS (description = "Settled daily margin from spend_daily (basis {v}, Option A 2026-12-06; monthly software profit David 2026-12-16): variable = in_margin_basis, fixed_cloud = in_all_in non-variable non-SaaS, all-in = in_all_in, real_prod_cogs = in_all_in plus saas_product_runtime and saas_posthog, memo = basis_class memo (cross-checks excluded); revenue = plan_revenue_daily MRR / {dpm}; trial-adjusted adds plan_revenue_daily.trial_credit_usd_day (from 2026-11-08); headline profit basis {new_basis} from {switch} (prepaid_basis_* columns: + organic trial credit + recognized prepaid terms; Margin 50 = its 7-day gross margin, target 50%), variable and all-in margins are diagnostics. Written by backend/scripts/finops/load_bigquery.py (SCA-5490).")
 AS
 WITH spend AS (
   SELECT * FROM `{p}.{ds}.spend_daily`
@@ -416,8 +423,8 @@ SELECT date, basis_version, current_basis, complete, variable_usd, all_in_usd, m
            )
          )
        ) AS trial_adjusted_gross_margin_median_pct_7d,
-       -- Profit basis 2026-12-18.1 (David Zhang 2026-12-18), beside 2026-11-28.1 until it becomes the
-       -- headline on {switch}; profit_headline_basis_version names the headline for readers.
+       -- Profit basis 2026-12-18.1 (David Zhang 2026-12-18), the headline from {switch} (David Zhang
+       -- 2026-12-19); profit_headline_basis_version names the headline for readers.
        prepaid_revenue_usd_day, trial_credit_organic_delta_usd_day, trial_conversion_rate_organic,
        IF(prepaid_basis_usable, prepaid_basis_revenue_day_usd, NULL) AS prepaid_basis_revenue_day_usd,
        IF(prepaid_basis_usable_7d = 7, prepaid_revenue_sum_7d / 7, NULL) AS prepaid_revenue_usd_day_7d,
@@ -427,8 +434,9 @@ SELECT date, basis_version, current_basis, complete, variable_usd, all_in_usd, m
          AS prepaid_basis_monthly_software_profit_usd_7d,
        IF(prepaid_basis_usable_7d = 7, 100 * (1 - SAFE_DIVIDE(prepaid_basis_cogs_sum_7d, prepaid_basis_revenue_sum_7d)), NULL)
          AS prepaid_basis_gross_margin_pct_7d,
-       -- Switch only a row whose new-basis 7-day figures exist; otherwise the previous basis stays.
-       IF(CURRENT_DATE() >= DATE '{switch}' AND prepaid_basis_usable_7d = 7, '{new_basis}', '{v}')
+       -- Only a row whose new-basis 7-day figures exist has a headline; otherwise NULL (unavailable),
+       -- never the old profit basis (David Zhang 2026-12-20).
+       IF(CURRENT_DATE() >= DATE '{switch}' AND prepaid_basis_usable_7d = 7, '{new_basis}', NULL)
          AS profit_headline_basis_version
 FROM windowed AS w
 """.replace("{cur}", MARGIN_CURRENT_BASIS).replace("{real_prod}", _REAL_PROD_COGS)
@@ -865,6 +873,45 @@ def ensure_columns(name: str, show=None, run=None) -> list[str]:
     return missing
 
 
+def remove_stage(stage_ref: str) -> None:
+    """Report cleanup failures without masking a failed load or retrying a committed transaction."""
+    try:
+        subprocess.run(
+            _bq_cmd() + ["--project_id=" + PROJECT, "rm", "-f", "-t", stage_ref],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        sys.stderr.write(f"WARNING: FinOps stage cleanup failed for {stage_ref} ({error})\n")
+
+
+@contextmanager
+def loaded_stage(name: str, rows: list[dict], schema: list[tuple[str, str]], bq_fn):
+    """Create with a TTL so even a kill during the load leaves only an expiring table."""
+    stage = "_stage_%s_%s" % (name, uuid.uuid4().hex[:12])
+    stage_ref = "%s:%s.%s" % (PROJECT, DATASET, stage)
+    columns = ", ".join(f"`{column}` {kind}" for column, kind in schema)
+    bq_fn(
+        ["query", "--use_legacy_sql=false", "--format=none"],
+        stdin=(
+            f"CREATE TABLE `{PROJECT}.{DATASET}.{stage}` ({columns}) "
+            "OPTIONS (expiration_timestamp = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR));"
+        ),
+    )
+    try:
+        # Append to the empty table using its schema. Never replace the table or its expiration.
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as fh:
+            for row in rows:
+                fh.write(json.dumps({c: row.get(c) for c, _ in schema}) + "\n")
+            fh.flush()
+            bq_fn(["load", "--source_format=NEWLINE_DELIMITED_JSON", "--noautodetect", stage_ref, fh.name])
+        yield stage
+    finally:
+        remove_stage(stage_ref)
+
+
 def load_replace(
     name: str,
     rows: list[dict],
@@ -886,8 +933,8 @@ def load_replace(
     if related is not None:
         table, detail_rows, detail_dates = related
         batches.append((table, detail_rows, detail_dates, ""))
-    stages, statements = [], []
-    try:
+    statements = []
+    with ExitStack() as stages:
         for table, batch, window, extra in batches:
             in_list = ", ".join("DATE('%s')" % dt.date.fromisoformat(d).isoformat() for d in window)
             statements.append(
@@ -895,33 +942,14 @@ def load_replace(
             )
             if not batch:
                 continue  # a known empty window deletes stale rows without fake zeros
-            cols = [c for c, _ in SCHEMAS[table]]
-            stage = "_stage_%s_%s" % (table, uuid.uuid4().hex[:12])
-            stage_ref = "%s:%s.%s" % (PROJECT, DATASET, stage)
-            stages.append(stage_ref)
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
-                for row in batch:
-                    fh.write(json.dumps({c: row.get(c) for c in cols}) + "\n")
-                path = pathlib.Path(fh.name)
-            schema = ",".join(
-                "%s:%s" % (c, t.replace("FLOAT64", "FLOAT").replace("BOOL", "BOOLEAN")) for c, t in SCHEMAS[table]
-            )
-            try:
-                bq(["load", "--source_format=NEWLINE_DELIMITED_JSON", "--replace", stage_ref, str(path), schema])
-            finally:
-                path.unlink(missing_ok=True)
-            columns = ", ".join(cols)
+            stage = stages.enter_context(loaded_stage(table, batch, SCHEMAS[table], bq))
+            columns = ", ".join(c for c, _ in SCHEMAS[table])
             statements.append(
                 "INSERT INTO `%s.%s.%s` (%s) SELECT %s FROM `%s.%s.%s`;"
                 % (PROJECT, DATASET, table, columns, columns, PROJECT, DATASET, stage)
             )
         sql = "BEGIN TRANSACTION;\n" + "\n".join(statements) + "\n" + after_insert + "\nCOMMIT TRANSACTION;"
         bq(["query", "--use_legacy_sql=false", "--format=none"], stdin=sql)
-    finally:
-        for stage_ref in stages:
-            subprocess.run(
-                _bq_cmd() + ["--project_id=" + PROJECT, "rm", "-f", "-t", stage_ref], capture_output=True, text=True
-            )
     sys.stderr.write("  %s: replaced %d dates, inserted %d rows\n" % (name, len(dates), len(rows)))
     return len(rows)
 
@@ -997,6 +1025,12 @@ def build_rows(
         for r in userday
     ]
 
+    out["plan_revenue_daily"] = plan_revenue_rows(raw, dates, run_id, computed_at, snapshot_date)
+    return out, dates
+
+
+def plan_revenue_rows(raw: pathlib.Path, dates: list[str], run_id: str, computed_at: str, snapshot_date: str):
+    """The Stripe book (`stripe_plan_mrr.json`) as plan_revenue_daily rows for each date."""
     trial_by_date: dict[str, dict] = {}
     tp = raw / "trial_conversion_daily.json"
     if tp.exists():
@@ -1037,8 +1071,7 @@ def build_rows(
                         "computed_at": computed_at,
                     }
                 )
-    out["plan_revenue_daily"] = plan_rows
-    return out, dates
+    return plan_rows
 
 
 TRIAL_COLUMNS = (
@@ -1102,6 +1135,45 @@ def preserve_existing_plan_trials(plan_rows: list[dict], dates: list[str], bq_fn
     return out
 
 
+def dates_with_earlier_snapshot(dates: list[str], snapshot_date: str, bq_fn) -> set[str]:
+    """Dates whose plan_revenue_daily rows come from a snapshot taken before `snapshot_date`."""
+    if not dates:
+        return set()
+    in_list = ", ".join("DATE('%s')" % dt.date.fromisoformat(d).isoformat() for d in dates)
+    sql = (
+        "SELECT DISTINCT FORMAT_DATE('%F', date) AS date FROM `{p}.{ds}.plan_revenue_daily` "
+        "WHERE date IN ({in_list}) AND snapshot_date < DATE('{snap}')"
+    ).format(p=PROJECT, ds=DATASET, in_list=in_list, snap=dt.date.fromisoformat(snapshot_date).isoformat())
+    raw_json = bq_fn(["query", "--use_legacy_sql=false", "--format=json"], stdin=sql)
+    return {row["date"] for row in json.loads(raw_json or "[]") if row.get("date")}
+
+
+def load_plan_revenue(
+    rows: list[dict], dates: list[str], snapshot_date: str, bq_fn, load_replace_fn, fill_trials=None
+) -> int:
+    """First snapshot wins: a date's book is the first run that reached it (its snapshot day).
+
+    Stripe is not replayable, so a later run (a gap-fill after a failed day, an explicit rerun)
+    holds a later book, not that date's. Replacing the earlier rows moved them to the later
+    snapshot_date and left the failed day with no book on Omi TV (2026-12-16/17). Same-day
+    reruns still replace. Fails closed: an unreadable table fails the load. A kept date still
+    takes this run's trial/prepaid columns where its own are NULL (`fill_trials`, the NULL-only
+    update), so a skipped trial pull on the first run does not leave them NULL for good.
+    """
+    if not rows:
+        return load_replace_fn("plan_revenue_daily", rows, dates)  # no book pulled: nothing changes
+    kept = dates_with_earlier_snapshot(dates, snapshot_date, bq_fn)
+    fresh = [d for d in dates if d not in kept]
+    if kept:
+        sys.stderr.write("  plan_revenue_daily: kept the earlier snapshot for %s\n" % ", ".join(sorted(kept)))
+        if fill_trials is not None:
+            fill_trials()
+    if not fresh:
+        return 0
+    rows = preserve_existing_plan_trials([r for r in rows if r["date"] in fresh], fresh, bq_fn)
+    return load_replace_fn("plan_revenue_daily", rows, fresh)
+
+
 def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dict[str, int]:
     """Backfill/refresh only the 4 nullable trial columns on existing plan_revenue_daily rows.
 
@@ -1120,8 +1192,6 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
     if not rows:
         return {}
     ensure_table_fn("plan_revenue_daily")
-    stage = "_stage_trial_conv_%s" % uuid.uuid4().hex[:12]
-    stage_ref = "%s:%s.%s" % (PROJECT, DATASET, stage)
     cols = [
         ("date", "DATE"),
         ("standard_trialing_subs", "INT64"),
@@ -1130,16 +1200,7 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
         ("trial_credit_usd_day", "FLOAT64"),
         *((c, "FLOAT64") for c in PREPAID_BASIS_COLUMNS),
     ]
-    schema = ",".join("%s:%s" % (c, t.replace("FLOAT64", "FLOAT")) for c, t in cols)
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
-        for r in rows:
-            fh.write(json.dumps({c: r.get(c) for c, _ in cols}) + "\n")
-        path = pathlib.Path(fh.name)
-    try:
-        try:
-            bq_fn(["load", "--source_format=NEWLINE_DELIMITED_JSON", "--replace", stage_ref, str(path), schema])
-        finally:
-            path.unlink(missing_ok=True)
+    with loaded_stage("trial_conv", rows, cols, bq_fn) as stage:
         sql = (
             "UPDATE `{p}.{ds}.plan_revenue_daily` AS t "
             "SET standard_trialing_subs = s.standard_trialing_subs, "
@@ -1164,12 +1225,6 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
         bq_fn(["query", "--use_legacy_sql=false", "--format=none"], stdin=sql)
         sys.stderr.write("  plan_revenue_daily: updated trial columns for %d days\n" % len(rows))
         return {"plan_revenue_daily_trials": len(rows)}
-    finally:
-        subprocess.run(
-            _bq_cmd() + ["--project_id=" + PROJECT, "rm", "-f", "-t", stage_ref],
-            capture_output=True,
-            text=True,
-        )
 
 
 def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -> dict[str, int]:
@@ -1247,7 +1302,7 @@ def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--derived", required=True)
+    ap.add_argument("--derived", default=None, help="required except with --book-only")
     ap.add_argument("--raw", required=True)
     ap.add_argument("--run-id", required=True)
     ap.add_argument("--settled-through", default=None)
@@ -1259,10 +1314,37 @@ def main() -> None:
         "refresh only the 4 nullable trial columns on existing plan_revenue_daily rows, and re-pin existing "
         "unit_cost_daily ledger_*_total plan allocations (never restating historical MRR or base unit-cost rows)",
     )
+    ap.add_argument(
+        "--book-only",
+        metavar="DATE",
+        default=None,
+        help="load only that date's plan_revenue_daily rows from the raw Stripe book (the daily job's "
+        "first step, so a later failure keeps the day's snapshot); first snapshot wins",
+    )
     a = ap.parse_args()
     acct = assert_writer_identity()
     computed_at = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     snapshot_date = dt.datetime.now(dt.timezone.utc).date().isoformat()
+    if a.book_only:
+        if a.spend_only:
+            raise SystemExit("--book-only and --spend-only are exclusive")
+        raw = pathlib.Path(a.raw)
+        if not (raw / "stripe_plan_mrr.json").exists():
+            raise SystemExit("--book-only: no Stripe book in %s" % raw)
+        dates = [dt.date.fromisoformat(a.book_only).isoformat()]
+        rows = plan_revenue_rows(raw, dates, a.run_id, computed_at, snapshot_date)
+        sys.stderr.write("writer identity: %s | book-only %s: %d rows\n" % (acct, dates[0], len(rows)))
+        if a.dry_run:
+            sys.stderr.write("dry run: nothing written\n")
+            return
+        ensure_dataset()
+        ensure_table("plan_revenue_daily")
+        fill = lambda: update_plan_revenue_trials(raw, ensure_table, bq)  # noqa: E731
+        loaded = {"plan_revenue_daily": load_plan_revenue(rows, dates, snapshot_date, bq, load_replace, fill)}
+        print(json.dumps({"run_id": a.run_id, "dates": dates, "rows_loaded": loaded}, indent=1))
+        return
+    if not a.derived:
+        ap.error("--derived is required")
     if a.spend_only:
         spend = json.loads((pathlib.Path(a.derived) / "spend_daily.json").read_text())
         tables, dates = {}, list(spend["modelled_window"])
@@ -1317,7 +1399,15 @@ def main() -> None:
         ensure_table(name)
         rows = tables[name]
         if name == "plan_revenue_daily":
-            rows = preserve_existing_plan_trials(rows, dates, bq)
+            loaded[name] = load_plan_revenue(
+                rows,
+                dates,
+                snapshot_date,
+                bq,
+                load_replace,
+                lambda: update_plan_revenue_trials(pathlib.Path(a.raw), ensure_table, bq),
+            )
+            continue
         if name == "unit_cost_daily":
             rows = rows + load_allocations(bq, PROJECT, DATASET, rows, a.run_id, computed_at)
         loaded[name] = load_replace(name, rows, dates)

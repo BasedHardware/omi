@@ -821,10 +821,10 @@ class ImageOnlyTest(unittest.TestCase):
         one, two = sorted(SERVING_PODS)
 
         def target(pod, span):
-            return {"metric": {"pod": pod}, "values": [[5 + i * 15, "1"] for i in span]}
+            return {"metric": {"pod": pod}, "values": [[5 + i * 60, "1"] for i in span]}
 
-        departed = target(one, range(30))
-        replacement = target(two, range(30, 60))
+        departed = target(one, range(7))
+        replacement = target(two, range(7, 15))
         def cohort(rows, survivors):
             counters = {row["metric"]["pod"]: [t for t, _ in row["values"]] for row in rows}
             return guard.candidate_scrapes(rows, 0, {one}, survivors, counters)
@@ -832,11 +832,11 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertEqual(cohort([departed, replacement], {two}), {one, two})
         for rows, survivors in (
             ([departed, replacement], {one, two}),
-            ([target(two, range(60))], {one, two}),
-            ([target(two, range(60)), target(one, range(59, 60))], {one, two}),
+            ([target(two, range(15))], {one, two}),
+            ([target(two, range(15)), target(one, range(14, 15))], {one, two}),
             ([replacement], {two}),
-            ([departed, target(two, range(35, 60))], {two}),
-            ([departed, target(two, range(30, 55))], {two}),
+            ([departed, target(two, range(9, 15))], {two}),
+            ([departed, target(two, range(7, 13))], {two}),
         ):
             with self.assertRaises(guard.IncompletePodTelemetry):
                 cohort(rows, survivors)

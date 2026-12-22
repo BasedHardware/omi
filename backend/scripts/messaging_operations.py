@@ -70,6 +70,24 @@ def desired_job(image):
     return job
 
 
+def validate_image_change(current, before, after, validate):
+    """Validate the exact live and projected v2 documents, including the no-op inverse.
+
+    The ordinary reconciler short-circuits a matching image and owns the full
+    declared template. The image-only writer must preserve even provider defaults.
+    """
+    if not contains(current, desired_job(before)):
+        raise ValueError('Live job differs from the admitted messaging maintenance contract')
+    target = copy.deepcopy(current)
+    target['template']['template']['containers'][0]['image'] = after
+    if not contains(target, desired_job(after)):
+        raise ValueError('Target job differs from the admitted messaging maintenance contract')
+    for document in (current, target):
+        if validate(document) != document:
+            raise ValueError('Cloud Run changed the messaging maintenance projection')
+    return target
+
+
 def reconcile_job(session, image, mode):
     body = desired_job(image)
     url = 'https://run.googleapis.com/v2/' + body['name']

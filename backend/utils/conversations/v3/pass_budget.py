@@ -15,6 +15,7 @@ PASS_SECONDS = 120
 class _Budget:
     deadline: float
     started_expensive_work: bool = False
+    summary_extended: bool = False
     # A conversation's owed summary settled in this delivery (``settled``).
     progressed: bool = False
     # Yielded while draining background (non-manual) work after any user-ended rows settled.
@@ -60,6 +61,18 @@ def deadline() -> float | None:
     """The pass's absolute monotonic deadline, or ``None`` outside a pass."""
     budget = _budget.get()
     return None if budget is None else budget.deadline
+
+
+def extend_for_summary():
+    """One extra 42s per delivery, only for a still-admissible background summary.
+
+    Keep the original deadline anchored to pass start. Never renew it on a
+    retry or another row, or rescue a pass too short for 12s Flex + 42s Standard.
+    """
+    budget = _budget.get()
+    if budget is not None and not budget.summary_extended:
+        budget.deadline += 42
+        budget.summary_extended = True
 
 
 def checkpoint():

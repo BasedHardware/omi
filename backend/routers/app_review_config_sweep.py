@@ -16,7 +16,6 @@ from services.app_review_config_lifecycle import (
     StoreCredentialsUnavailable,
     is_recent_submission_timestamp,
     load_submission_token,
-    report_lifecycle_alert,
     run_app_review_config_sweep,
     submit_review_version,
 )
@@ -67,24 +66,14 @@ def record_review_submission(
     body: ReviewSubmission,
     submission_token: str | None = Header(default=None, alias='X-Review-Config-Token'),
 ):
+    if not submission_token:
+        raise HTTPException(status_code=401, detail='invalid submission token')
     try:
         expected = load_submission_token()
     except StoreCredentialsUnavailable:
-        report_lifecycle_alert(
-            body.platform,
-            'submission_token_unavailable',
-            'Codemagic submission receipt cannot be authenticated',
-        )
-        # Use the same response for a missing secret and a bad token so this
-        # endpoint does not disclose whether the Secret Manager value exists.
-        raise HTTPException(status_code=401, detail="invalid submission token") from None
-    supplied = submission_token.encode("utf-8") if submission_token is not None else b""
-    if not supplied or not hmac.compare_digest(supplied, expected.encode("utf-8")):
-        report_lifecycle_alert(
-            body.platform,
-            'submission_token_rejected',
-            'Codemagic submission receipt token was rejected',
-        )
+        # Keep unavailable credentials indistinguishable from rejected credentials on this public route.
+        raise HTTPException(status_code=401, detail='invalid submission token') from None
+    if not hmac.compare_digest(submission_token.encode('utf-8'), expected.encode('utf-8')):
         raise HTTPException(status_code=401, detail='invalid submission token')
     if not is_recent_submission_timestamp(body.submitted_at):
         raise HTTPException(status_code=409, detail="submission receipt is stale")

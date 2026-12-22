@@ -2,7 +2,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ .Release.Name }}
+  name: {{ .Release.Name }}{{ if eq .Values.mode "serve" }}-serve{{ end }}
 spec:
   type: ClusterIP
   {{- with .Values.service.trafficDistribution }}
@@ -10,6 +10,11 @@ spec:
   {{- end }}
   selector:
     {{- include "pushd.labels" . | nindent 4 }}
+    {{- if eq .Values.mode "mirror" }}
+    pushd-mirror: "true"
+    {{- else if eq .Values.mode "serve" }}
+    pushd-serve: "true"
+    {{- end }}
   ports:
     - name: http
       port: 8080

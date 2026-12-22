@@ -20,11 +20,12 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, PrivateAttr, ValidationError
 
 from config.llm_spend import background_outline_flex_enabled
-from utils.llm import background_flex, margin_attribution
+from utils.llm import background_flex, margin_attribution, structure_flex
 from utils.http_client import get_llm_gateway_client, get_llm_gateway_semaphore
 from utils.llm.gateway_observability import record_direct_exception_surface, record_gateway_request_result
 from utils.llm.gateway_resilience import gateway_circuit, gateway_transport_timeout, observe_gateway_first_byte
 from utils.llm.usage_tracker import get_current_context
+from utils.selfheal_pilot_accounting import gateway_pilot_headers
 
 logger = logging.getLogger(__name__)
 
@@ -131,8 +132,16 @@ class GatewayContextChatOpenAI(ChatOpenAI):
         if attribution is not None:
             headers[margin_attribution.HEADER] = attribution
         if self._omi_gateway_feature is not None:
-            budget = background_flex.budget_ms(self._omi_gateway_feature)
+            budget = (
+                structure_flex.request_budget_ms(tools=bool(payload.get('tools')))
+                if self._omi_gateway_feature == structure_flex.FEATURE
+                else background_flex.budget_ms(self._omi_gateway_feature)
+            )
             if budget > 0:
+                if self._omi_gateway_feature == structure_flex.FEATURE:
+                    # SDK transport option, never a provider parameter. Leave
+                    # later Standard turns on the client's original timeout.
+                    payload['timeout'] = budget / 1000 + structure_flex.TRANSPORT_SECONDS
                 header = background_flex.BUDGET_HEADER
                 if self._omi_gateway_feature == 'conversation_v3_summary' and background_outline_flex_enabled():
                     header = background_flex.SUMMARY_BUDGET_HEADER
@@ -1060,6 +1069,7 @@ def _gateway_usage_headers(*, feature: str | None, platform: str | None = None) 
     normalized_platform = platform.strip().lower() if isinstance(platform, str) else None
     if normalized_platform in LLM_GATEWAY_APP_PLATFORMS:
         headers[LLM_GATEWAY_APP_PLATFORM_HEADER] = normalized_platform
+    headers.update(gateway_pilot_headers())
     return headers
 
 

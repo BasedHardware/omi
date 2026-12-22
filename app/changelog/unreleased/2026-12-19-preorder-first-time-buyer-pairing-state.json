@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Fixes pre-pairing unset-RTC ring audio skipping for pre-order first-time buyers older than 24 hours and avoids deferring mark_paired when server pairing state is known."
+}

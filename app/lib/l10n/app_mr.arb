@@ -12181,6 +12181,10 @@
     "playManageSubscription": "सदस्यता व्यवस्थापित करा",
     "playBilledByGoogle": "Google Play द्वारे बिल केले जाते",
     "playPurchasePending": "तुमचे पेमेंट प्रलंबित आहे. Google Play ने पुष्टी करताच Omi Pro सुरू होईल.",
+    "playRestoreOtherSignIn": "तुमचे Omi Pro दुसऱ्या खात्यावर आहे. खरेदीसाठी वापरलेल्या खात्याने साइन इन करा किंवा सहाय्याशी संपर्क साधा.",
+    "playRestoreUnavailable": "खरेदीची पडताळणी करता आली नाही. पुन्हा प्रयत्न करा किंवा सहाय्याशी संपर्क साधा.",
+    "playRestoreSwitch": "खाते बदला",
+    "playRestoreSupport": "सपोर्टशी संपर्क साधा",
     "playPurchaseOtherAccount": "ही Google Play खरेदी दुसऱ्या Omi खात्याची आहे.",
     "playPurchaseNotConfirmed": "खरेदीची अद्याप पुष्टी करता आली नाही. आम्ही आपोआप पुन्हा प्रयत्न करू.",
     "playRenewalTerms": "रद्द करेपर्यंत दाखवलेल्या किमतीत आपोआप नूतनीकरण होते. Google Play मध्ये कधीही व्यवस्थापित किंवा रद्द करा.",
@@ -12713,5 +12717,7 @@
     "shopifyClaimRevoked": "ही ऑफर आता उपलब्ध नाही.",
     "shopifyClaimInvalid": "हा लिंक अवैध आहे. मूळ लिंकसाठी तुमचा ऑर्डर ईमेल तपासा.",
     "shopifyClaimFailed": "Omi Pro मिळवता आले नाही. कृपया पुन्हा प्रयत्न करा.",
-    "shopifyClaimSuccess": "Omi Pro {date} पर्यंत सक्रिय आहे."
+    "shopifyClaimSuccess": "Omi Pro {date} पर्यंत सक्रिय आहे.",
+    "playRestoreOtherSignInTitle": "आपला Omi Pro सापडला आहे",
+    "playRestoreUnavailableTitle": "पुनर्संचय पूर्ण झाले नाही"
 }

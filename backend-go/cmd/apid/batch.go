@@ -33,6 +33,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -61,6 +62,8 @@ type batch struct {
 	primary           docstore.Config            // the plane docs reads, for the marker cache's key
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis             *redisx.Client
+	voiceRedis        *redisx.Client
+	mcpIndex          *httpx.Client
 	redisRequired     bool
 	metrics           *prometheus.Registry
 	flags             *edgestore.Flags
@@ -86,6 +89,9 @@ func (b *batch) close() error {
 	if b.jobs != nil {
 		b.jobs.Close()
 	}
+	if b.mcpIndex != nil {
+		b.mcpIndex.Close()
+	}
 	if b.github != nil {
 		b.github.Close()
 	}
@@ -96,10 +102,7 @@ func (b *batch) close() error {
 	if b.docs != nil {
 		err = errors.Join(err, b.docs.Close())
 	}
-	if b.redis != nil {
-		err = errors.Join(err, b.redis.Close())
-	}
-	return err
+	return errors.Join(err, b.closeRedis())
 }
 
 func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func(api, ops net.Addr) error) (err error) {
@@ -168,12 +171,14 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 			return nil, err
 		}
 	}
-	salt := make([]byte, 32)
-	if _, err = rand.Read(salt); err != nil {
+	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
+	// crypto/rand.Read always fills its buffer or terminates the process.
+	_, _ = rand.Read(cfg.LogSalt)
+	if err = b.configureProxies(&cfg, opt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
-		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
+	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -191,21 +196,18 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	return server, nil
 }
 
-// writeEffects lists what each listed route writes, primary effect first. Every route
-// records activity, which may create users/{uid} and so rotate its batch privacy token.
-func writeEffects(routes map[RouteKey]bool) map[string][]writeacct.Effect {
-	own := map[string][]writeacct.Effect{
-		"POST /v1/users/desktop-usage/daily": {writeacct.UsageRow, writeacct.TZSeed, writeacct.TZHint},
-		"PATCH /v1/users/geolocation":        {writeacct.Geolocation},
-		"PATCH /v1/users/onboarding":         {writeacct.Onboarding},
+func (b *batch) configureProxies(cfg *apix.Config, opt options) error {
+	transport := singleUseTransport()
+	if err := configureMCPProxy(cfg, opt, b.metrics, transport); err != nil {
+		return err
 	}
-	effects := make(map[string][]writeacct.Effect, len(routes))
-	for key := range routes {
-		route := key.Method + " " + key.Pattern
-		effects[route] = append(slices.Clone(own[route]),
-			writeacct.ActivityUser, writeacct.ActivityDevice, writeacct.PrivacyToken, writeacct.PrivacyWindow)
-	}
-	return effects
+	return configureDetailProxy(cfg, opt, b.primary, b.metrics, transport)
+}
+
+// quietSuccess drops successful request lines (SCA-3664). Counts and latency
+// remain in metrics. Errors and undeclared reasons still log.
+func quietSuccess(getenv func(string) string) bool {
+	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
 }
 
 // admitted is an admitted request's liveness for the activity hook, which runs before
@@ -356,7 +358,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || receipts {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
 		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
 		// receipt_long_poll is decided per account by the flag store; without one every account
@@ -376,6 +378,16 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
+	return b.configureRegistryAuth(auth, names, project)
+}
+
+func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, project string) error {
+	if slices.Contains(names, "developer-cards") {
+		if err := b.configureDeveloperAuth(auth); err != nil {
+			return err
+		}
+	}
+	b.configureMCPAuth(auth, names)
 	return b.configureAuth(auth, project)
 }
 
@@ -443,6 +455,9 @@ func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in
 }
 
 func (b *batch) Status(ctx context.Context, tenant string) (apix.Marker, error) {
+	if state, ok := ctx.Value(mcpScopeKey{}).(*mcpAdmission); ok {
+		return b.mcpGate(ctx, tenant, state)
+	}
 	if b.markers == nil {
 		return apix.Marker{}, errors.New("deletion gate unavailable")
 	}

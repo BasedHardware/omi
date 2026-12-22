@@ -22,6 +22,7 @@ from config.refactor_modes import serving_for
 from utils.llm.notes_packet import select_notes_packet
 from utils.llm.output_language import normalize_language
 from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
+from utils.llm import structure_flex
 from utils.llm.notes_agent_policy import NotesAgentDecision, bounded_budget, plan_notes_agent
 from utils.llm.notes_lengths import length_guide
 from utils.llm.notes_agent_prompt import (
@@ -204,23 +205,25 @@ def agentic_notes_steps(
                     cache_options=EXPLICIT_CACHE_OPTIONS if explicit_cache else None,
                     cache_key=cache_key,
                 )
-                return await run_notes_agent(
-                    owner=owner,
-                    seed=seed,
-                    complete=complete,
-                    toolbox=toolbox,
-                    budget=bounded_budget(budget),
-                    transcript_words=words,
-                    task_intelligence_capture=bool(kwargs.get('task_intelligence_capture')),
-                    prefetched_evidence=packet.get('prefetched_evidence', 0),
-                    prefetched_lookups=prefetched_results(packet),
-                    open_tasks=open_tasks,
-                    owner_names=owner_names,
-                    naming_leads=() if serving_for('NOTES_PACKET_V2_MODE', uid) else naming_leads(packet),
-                    contract_v2=serving_for('NOTES_PACKET_V2_MODE', uid),
-                    transcript_segment_ids=prefix.transcript_segment_ids,
-                    identity=identity,
-                )
+                run_budget = bounded_budget(budget)
+                with structure_flex.agent_window(run_budget.force_submit_after_seconds):
+                    return await run_notes_agent(
+                        owner=owner,
+                        seed=seed,
+                        complete=complete,
+                        toolbox=toolbox,
+                        budget=run_budget,
+                        transcript_words=words,
+                        task_intelligence_capture=bool(kwargs.get('task_intelligence_capture')),
+                        prefetched_evidence=packet.get('prefetched_evidence', 0),
+                        prefetched_lookups=prefetched_results(packet),
+                        open_tasks=open_tasks,
+                        owner_names=owner_names,
+                        naming_leads=() if serving_for('NOTES_PACKET_V2_MODE', uid) else naming_leads(packet),
+                        contract_v2=serving_for('NOTES_PACKET_V2_MODE', uid),
+                        transcript_segment_ids=prefix.transcript_segment_ids,
+                        identity=identity,
+                    )
 
         result = yield AsyncStep(invoke)
     except Exception as error:  # noqa: BLE001 - the one-shot path still writes the notes

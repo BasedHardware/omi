@@ -17,6 +17,7 @@ from config.sync_telemetry import bounded_exception_class
 from config.batch_pipeline import allowance_hold_retry_seconds, batched_recheck_enabled
 from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
@@ -116,7 +117,7 @@ def _read_batch(tx, leases, current):
     prefetch = getattr(tx, '_prefetch', None)
     if prefetch:
         prefetch('jobs', [lease['segment_id'] for lease in leases])
-    checked, ready, blocked = {}, [], []
+    checked, ready, blocked = {}, [], {}
     for lease in leases:
         job = tx.get('jobs', lease['segment_id'])
         if not owns_lease(job, lease['token'], current):
@@ -130,7 +131,12 @@ def _read_batch(tx, leases, current):
             else:
                 checked[identity] = True
         if not checked[identity]:
-            blocked.append(lease['segment_id'])
+            blocked[lease['segment_id']] = 'privacy_blocked'
+            continue
+        try:
+            check_record_retention(tx, job)
+        except RetainedCapture:
+            blocked[lease['segment_id']] = 'retained_without_transcription'
             continue
         binding = job.get('projection_binding') or {}
         ready.append((lease, job, binding, legacy_period(job), stamped_period(job)))
@@ -341,6 +347,7 @@ async def authorize(
                 latest = tx.get('jobs', segment)
                 if not owns_lease(latest, token, time.time() if now is None else current):
                     return False
+                check_record_retention(tx, latest)
                 latest['compute_admission_token'] = token
                 latest['compute_decision'] = {'reason': allow_reason, 'outcome': 'allowed', 'at': current}
                 if not idle and legacy is not None and stamped_period(latest) is None:
@@ -374,6 +381,7 @@ async def authorize(
                     return False
                 if not already_sealed(latest) or _privacy_identity(latest) != _privacy_identity(job):
                     return False
+                check_record_retention(tx, latest)
                 identity = _privacy_identity(latest)
                 if checked is None:
                     tx.check_privacy(*identity)
@@ -403,6 +411,8 @@ async def authorize(
                 return
             approved = await snapshot_stage(recheck) if already_sealed(job) else await stage('seal', store.run, seal)
             settle(segment, approved, idle, observed)
+        except RetainedCapture:
+            held_reason[segment] = 'retained_without_transcription'
         except BatchPrivacyBlocked:
             retries[segment] = 30
             held_reason[segment] = 'privacy_blocked'
@@ -438,8 +448,7 @@ async def authorize(
                 bounded_exception_class(error),
             )
             return
-        for segment in blocked:
-            held_reason[segment] = 'privacy_blocked'
+        held_reason.update(blocked)
         if vocabularies is not None:
             for owner_id, rows in groups.items():
                 for row in rows:
@@ -457,9 +466,11 @@ async def authorize(
             outcome = {}
             for segment, recheck, _, _ in entries:
                 try:
-                    outcome[segment] = recheck(tx, checked)
+                    outcome[segment] = recheck(tx, checked), None
+                except RetainedCapture:
+                    outcome[segment] = False, 'retained_without_transcription'
                 except BatchPrivacyBlocked:
-                    outcome[segment] = None
+                    outcome[segment] = False, 'privacy_blocked'
             return outcome
 
         try:
@@ -474,11 +485,10 @@ async def authorize(
             )
             return
         for segment, _, idle, observed in entries:
-            if outcome.get(segment, False) is None:
-                retries[segment] = 30
-                held_reason[segment] = 'privacy_blocked'
-            else:
-                settle(segment, outcome.get(segment, False), idle, observed)
+            approved, reason = outcome[segment]
+            if reason:
+                held_reason[segment] = reason
+            settle(segment, approved, idle, observed)
 
     # Workers send four. Bound older callers too, and leave stores without
     # snapshot support on their original read -> policy -> seal sequence.

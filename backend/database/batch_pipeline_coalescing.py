@@ -9,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from config import batch_pipeline_coalescing as config
+from config.go_batch import record_wal_route_enabled
+from database.batch_engine_pin import read_pin
 from database.batch_coalescing_capabilities import extended_ready
 from database.batch_pipeline_coalescing_identity import digest
 from database import batch_pipeline_upload_metrics as upload_metrics
@@ -38,6 +40,9 @@ def enqueue(store, member, key, now):
         group = tx.get('coalesce_groups', head.get('group_id', 'missing'))
         quota = tx.get('coalesce_quota', 'global')
         owner = member['owner_key']
+        if record_wal_route_enabled() and read_pin(tx.get('owners', owner)).engine != 'python':
+            # Enrollment won. Do not mint a held receipt behind the Go epoch.
+            return 'wait'
         join = bool(group and group['state'] == 'holding' and group['release_by'] > now)
         if group and not join and group['state'] != 'done':
             return 'wait'  # Do not overtake a sealed/draining predecessor.

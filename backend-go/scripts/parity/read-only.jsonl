@@ -112,7 +112,13 @@
 {"method":"GET","path":"/v1/users/deletion-status"}
 {"method":"GET","path":"/v2/desktop/prompts"}
 {"method":"GET","path":"/v2/sync-local-files/bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+{"method":"GET","path":"/v2/sync-local-files/held-audio"}
 {"method":"GET","path":"/v3/speech-profile/stt-availability"}
 {"method":"GET","path":"/v1/task-integrations"}
 {"method":"GET","path":"/v1/task-integrations/default"}
 {"method":"GET","path":"/v1/users/me/usage-quota"}
+{"method":"GET","path":"/v1/mcp"}
+{"method":"GET","path":"/v1/mcp/sse"}
+{"method":"GET","path":"/v1/mcp/chat/wait"}
+{"method":"HEAD","path":"/v1/mcp"}
+{"method":"HEAD","path":"/v1/mcp/sse"}

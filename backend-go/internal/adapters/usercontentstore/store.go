@@ -304,6 +304,7 @@ func (s *Store) PatchProfile(ctx context.Context, c apix.Call, patch record) (us
 			profile = record{}
 		}
 		if value, ok := patch["profile_text"]; ok {
+			delete(profile, "source_memory_ids")
 			profile["profile_text"] = value
 			source, explicit := patch["source"]
 			if !explicit {

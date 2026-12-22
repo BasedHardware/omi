@@ -33,6 +33,7 @@ const byokClearAll = vi.fn(async () => {})
 const byokClearCodex = vi.fn(async () => {})
 const mcpClearKey = vi.fn(async () => {})
 const gmailSessionDisconnect = vi.fn(async () => ({ connected: false }))
+const codingAgentSignOut = vi.fn(async () => ({ connected: false }))
 
 beforeEach(() => {
   wipeUserData.mockClear()
@@ -40,6 +41,7 @@ beforeEach(() => {
   byokClearCodex.mockClear()
   mcpClearKey.mockClear()
   gmailSessionDisconnect.mockClear()
+  codingAgentSignOut.mockClear()
   h.invalidateConversationsCache.mockClear()
   h.clearPendingConversations.mockClear()
   h.clearUserScopedPreferences.mockClear()
@@ -51,6 +53,7 @@ beforeEach(() => {
     byokClearCodex,
     mcpClearKey,
     gmailSessionDisconnect,
+    codingAgentSignOut,
     byokGetAll: vi.fn(async () => ({}))
   }
   localStorage.setItem('omi-chat-infinite-id', 'chat-123')
@@ -72,6 +75,8 @@ describe('teardownUserData', () => {
     // Gmail session partition cleared so a second account can't fetch the prior
     // user's mail through the install-wide persist:omi-gmail cookie jar (leak fix).
     expect(gmailSessionDisconnect).toHaveBeenCalledTimes(1)
+    // Claude coding-agent login lives in an install-wide config dir (WIN-AUTH-001).
+    expect(codingAgentSignOut).toHaveBeenCalledTimes(1)
     expect(h.invalidateConversationsCache).toHaveBeenCalledTimes(1)
     expect(h.clearPendingConversations).toHaveBeenCalledTimes(1)
     expect(h.clearMemoryCache).toHaveBeenCalledTimes(1)
@@ -90,6 +95,14 @@ describe('teardownUserData', () => {
     await teardownUserData()
 
     expect(h.invalidateConversationsCache).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('omi-chat-infinite-id')).toBeNull()
+  })
+
+  it('still clears localStorage when the Claude sign-out fails', async () => {
+    codingAgentSignOut.mockRejectedValueOnce(new Error('ipc down'))
+
+    await expect(teardownUserData()).resolves.toBeUndefined()
+
     expect(localStorage.getItem('omi-chat-infinite-id')).toBeNull()
   })
 
@@ -138,6 +151,7 @@ describe('reconcileAccountForSignIn — account-switch guard', () => {
     expect(byokClearAll).toHaveBeenCalledTimes(1)
     expect(byokClearCodex).toHaveBeenCalledTimes(1)
     expect(gmailSessionDisconnect).toHaveBeenCalledTimes(1)
+    expect(codingAgentSignOut).toHaveBeenCalledTimes(1)
     // Onboarding is reset so the incoming account sees the wizard (new user on this device).
     expect(h.resetOnboarding).toHaveBeenCalledTimes(1)
     expect(localStorage.getItem(LAST_UID_KEY)).toBe('userB')
@@ -151,6 +165,7 @@ describe('reconcileAccountForSignIn — account-switch guard', () => {
     await reconcileAccountForSignIn('userA')
 
     expect(wipeUserData).not.toHaveBeenCalled()
+    expect(codingAgentSignOut).not.toHaveBeenCalled()
     expect(h.resetOnboarding).not.toHaveBeenCalled()
     expect(localStorage.getItem(LAST_UID_KEY)).toBe('userA')
   })

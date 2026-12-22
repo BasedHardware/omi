@@ -5,6 +5,7 @@
 // renders a retry surface rather than exiting -- and background entry points
 // (Firebase messaging, on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
+import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/app_update/patch_updates.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
@@ -29,6 +30,7 @@ import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/remote_copy/remote_copy_store.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -118,6 +120,7 @@ import 'package:omi/services/notifications/important_conversation_notification_h
 import 'package:omi/services/notifications/merge_notification_handler.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/analytics/app_session_telemetry.dart';
 import 'package:omi/utils/analytics/phone_battery_sample_telemetry.dart';
@@ -333,6 +336,8 @@ Future _init() async {
   SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
   ExperimentalDesign.start();
+  // The saved copy overrides now; the account's payload once the flag snapshot answers.
+  if (!PhysicalQualification.enabled) RemoteCopyStore.start();
   // Persisted override must be live before auth resolution and product traffic.
   BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
   FirstRunLaunch.captureAtLaunch(onboardingCompleted: SharedPreferencesUtil().onboardingCompleted);
@@ -444,6 +449,7 @@ Future _init() async {
   if (PhysicalQualification.enabled) {
     await PhysicalQualification.startupStage('crash_reporter', CrashlyticsManager.init);
   }
+  ServerExperiments.instance.refreshIfDue();
   if (isAuth) {
     PlatformManager.instance.crashReporter.identifyUser(
       FirebaseAuth.instance.currentUser?.email ?? '',
@@ -646,6 +652,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     NotificationUtil.initializeNotificationsEventListeners();
     NotificationUtil.initializeIsolateReceivePort();
     WidgetsBinding.instance.addObserver(this);
+    // From launch on, before any listen socket opens: Home may never mount on a background launch.
+    ListenClientState.instance.onLifecycle(WidgetsBinding.instance.lifecycleState);
     if (!PhysicalQualification.enabled) {
       _appSessionTelemetry.recordColdStart();
       if (_patchesEnabled) {
@@ -727,8 +735,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+    ListenClientState.instance.onLifecycle(state);
 
     if (state == AppLifecycleState.resumed) {
+      ServerExperiments.instance.refreshIfDue();
       _patchUpdates?.resume();
       if (!PhysicalQualification.enabled) _startDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(true);
@@ -889,7 +899,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
             locale: context.watch<LocaleProvider>().locale,
             localizationsDelegates: const [
-              AppLocalizations.delegate,
+              RemoteCopyLocalizationsDelegate(),
               GlobalMaterialLocalizations.delegate,
               GlobalWidgetsLocalizations.delegate,
               GlobalCupertinoLocalizations.delegate,

@@ -190,6 +190,8 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   @override
   String? get liveCaptureSource => 'omi';
   @override
+  bool get isPaused => false;
+  @override
   String? get activeRecordingId => null;
   @override
   bool get pendantCaptureVerified => true;

@@ -268,7 +268,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               title: l10n.people,
             ),
             // The Activity page left Home (David, 2026-12-05): its log is one row here. Its orange dot is
-            // what lights Home's gear for a failed summary or a recording kept only on this phone.
+            // what lights Home's gear for a failed summary or recording, or one kept only on this phone.
             SettingsAttentionBuilder(
               builder: (context, _, activity) => _row(
                 SettingsDestination.activityLog,

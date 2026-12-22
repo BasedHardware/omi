@@ -449,10 +449,8 @@ def search_result_to_memorydb(uid: str, item: Dict[str, Any], *, owner_summary: 
 
 
 def memory_item_to_memorydb(item: MemoryItem) -> MemoryDB:
-    """Map the released chat view; owner-summary search preserves attribution separately.
-
-    Owner ruling 2026-11-15 permits all account-owned background, without changing
-    this compatibility view or canonical self-profile slot admission.
+    """Map the released chat view. Owner-summary search preserves attribution separately.
+    Owner ruling 2026-11-15 permits account-owned background without changing self-profile slot admission.
     """
     conversation_id = None
     evidence_payload: List[Payload] = []
@@ -460,6 +458,7 @@ def memory_item_to_memorydb(item: MemoryItem) -> MemoryDB:
     raw_receipt = promotion.get("processing_receipt")
     receipt: Payload = cast(Payload, raw_receipt) if isinstance(raw_receipt, dict) else {}
     for evidence in item.evidence:
+        source_usable = _usable_evidence(evidence)
         artifact_ref = evidence.artifact_refs[0].model_dump(mode="json") if evidence.artifact_refs else {}
         evidence_payload.append(
             {
@@ -474,7 +473,8 @@ def memory_item_to_memorydb(item: MemoryItem) -> MemoryDB:
                 "independence_group": evidence.independence_group or evidence.lineage_id or "unknown",
                 "redaction_status": evidence.redaction_status.value,
                 "created_at": evidence.captured_at or item.captured_at,
-                "captured_at": evidence.captured_at if _usable_evidence(evidence) else None,
+                "source_usable": source_usable,
+                "captured_at": evidence.captured_at if source_usable else None,
                 "client_device_id": evidence.client_device_id,
                 "source_version": evidence.source_version,
                 "lineage_id": evidence.lineage_id,

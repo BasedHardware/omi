@@ -22,6 +22,7 @@ import database.notifications as notification_db
 import database.redis_db as redis_db
 from database.redis_db import release_daily_summary_lock, try_acquire_daily_summary_lock
 from models.notification_message import NotificationMessage
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.summary_selection import select_primary_summary
 from utils.daily_summary_validation import require_daily_summary
@@ -40,7 +41,7 @@ from utils.other import daily_summary_paged
 from utils.other.first_week_silence_push import run_first_week_silence_pass
 from utils.other.silent_device_push import MODE_OFF as SILENT_DEVICE_MODE_OFF
 from utils.other.silent_device_push import PASS_TIMEOUT_SECONDS as SILENT_DEVICE_PASS_TIMEOUT_SECONDS
-from utils.other.silent_device_push import mode as silent_device_push_mode
+from utils.other.silent_device_push import env_mode as silent_device_push_mode
 from utils.other.silent_device_push import run_silent_device_push
 from utils.other.skip_day_silence_push import run_skip_day_silence_pass
 from utils.other.summary_ready_push import run_summary_ready_pass
@@ -262,6 +263,9 @@ def _legacy_generate_and_store_daily_summary(
             conversations_data = conversations_db.get_conversations(
                 uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
             )
+        conversations_data = [
+            convo_data for convo_data in (conversations_data or []) if not is_pre_pairing_quarantined(convo_data)
+        ]
         fingerprint = None
         if serving_for('NOTES_PACKET_V2_MODE', uid):
             fingerprint = input_fingerprint(conversations_data or [])

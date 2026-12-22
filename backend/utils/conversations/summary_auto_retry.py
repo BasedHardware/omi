@@ -189,7 +189,7 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
         label='summary_auto_retry',
         max_concurrency=CONCURRENCY,
     )
-    for result in results:
+    for (uid, _, _), result in zip(claimed, results, strict=True):
         if not result.ok or result.value is None:
             tally['failed'] += 1
             continue
@@ -197,7 +197,10 @@ async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, 
         tally[outcome] += 1
         _record_tokens(meter)
         try:
-            await tasks()  # Speaker learning and other post-retry effects, inside this request.
+            for task in tasks.tasks:
+                if await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True):
+                    break
+                await task()
         except Exception as error:
             logger.warning('event=summary_auto_retry_effects outcome=error exception_type=%s', type(error).__name__)
     recovery.record('summary_auto_retry', tally['succeeded'], tally['failed'] + tally['error'])

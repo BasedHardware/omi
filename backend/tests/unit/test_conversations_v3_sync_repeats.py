@@ -454,6 +454,7 @@ def test_new_words_that_run_across_a_sync_line_break_are_kept():
 def test_a_two_hour_copy_beside_two_hours_of_live_stays_fast():
     """Codex review: one long sync stream must not make every phrase scan the whole day (it runs on the builder's
     event loop). Each lookup reads only its own window."""
+    import gc
     import time
 
     vocabulary = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike'.split()
@@ -471,10 +472,19 @@ def test_a_two_hour_copy_beside_two_hours_of_live_stays_fast():
         for a, b, text in copies
     ]  # fmt: skip
     covering = [sync_repeats.Cover(T0 + timedelta(seconds=a), T0 + timedelta(seconds=b), text) for a, b, text in lines]
-    began = time.process_time()
-    kept = sync_repeats.hide(projected, covering)
+    # The collector is paused while the work is timed: one full collection in here walks every object the other
+    # test files in this process left behind (0.2 s of a 0.26 s reading with 1.2 M of them, 0.9 s on CI).
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        began = time.process_time()
+        kept = sync_repeats.hide(projected, covering)
+        spent = time.process_time() - began
+    finally:
+        if collecting:
+            gc.enable()
     # Measured 0.03 s CPU here; scanning every nearby covering line per phrase took about 7.5 s on a two-hour stream.
-    assert time.process_time() - began < 0.8
+    assert spent < 0.8
     # Eight repeated words, then two new ones (under MIN_KEPT_WORDS): every copy line is hidden.
     assert all(line.get(sync_repeats.HIDDEN) for line in kept)
 

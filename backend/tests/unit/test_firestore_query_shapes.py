@@ -26,6 +26,7 @@ import ast
 from dataclasses import replace
 import inspect
 import json
+import os
 import re
 import socket
 import sys
@@ -41,6 +42,7 @@ import pytest
 import database.conversations
 from scripts import firestore_query_shapes as export_mod
 from config.batch_census_selectors import EXCEPTIONS
+from database.batch_pipeline_indexes import BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS, BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS
 from database.firestore_index_registry import FIELD_INDEXING_EXEMPTIONS
 from tests.support.batch_census_selector_guard import requires_exception, violation as selector_violation
 from tests.support.firestore_index_rules import is_served, required_index
@@ -519,13 +521,54 @@ def test_swallowed_socket_attempt_still_fails(monkeypatch):
 _CONVERSATION_PAYLOAD_EXEMPTIONS = frozenset(
     (group, path) for group, path in FIELD_INDEXING_EXEMPTIONS if group == 'conversations'
 )
+_JOB_EXEMPTIONS = frozenset(BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS)
+# Subfields kept indexed under an exempted map by their own additive override.
+_KEPT_JOB_SUBFIELDS = frozenset((r.collection_group, r.field_path) for r in BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS)
 _REPO_ROOT = Path(__file__).resolve().parents[3]
+_QUERY_NAMES = (
+    'where',
+    'order_by',
+    'FieldFilter',
+    'FirestoreQueryFilter',
+    'Where',
+    'OrderBy',
+    '_asc',
+    '_desc',
+    '_contains',
+)
+_QUERY_PREFIXES = tuple(name + '(' for name in _QUERY_NAMES)
 _QUERY_CALL = re.compile(
-    r"""(?:where|order_by|FieldFilter|FirestoreQueryFilter|Where|OrderBy|_asc|_desc|_contains)"""
+    rf"""(?:{'|'.join(_QUERY_NAMES)})"""
     r"""\(\s*(?:filter\s*=\s*)?(?:firestore\.)?(?:FieldFilter\(\s*)?(?:field_path\s*=\s*)?['"]([A-Za-z_][\w.]*)['"]"""
 )
 # Go docstore queries name fields in struct literals: docstore.Filter{Field: ...}, docstore.ScanOrder{Field: ...}.
 _GO_FIELD_LITERAL = re.compile(r'\bField:\s*"([A-Za-z_][\w.]*)"')
+
+
+def _query_sources():
+    # Skip test fixtures and installed dependencies before walking their subdirectories.
+    for root, suffix in (('backend', '.py'), ('backend-go', '.go')):
+        for directory, children, files in os.walk(_REPO_ROOT / root):
+            children[:] = [name for name in children if name not in ('tests', '.venv', '.openapi-venv')]
+            for name in files:
+                if name.endswith(suffix) and not name.endswith('_test.go'):
+                    yield Path(directory) / name
+
+
+def _source_query_offenders(paths, kept=()):
+    offenders = []
+    for source in _query_sources():
+        text = source.read_text(encoding='utf-8', errors='ignore')
+        matches = list(_QUERY_CALL.finditer(text)) if any(prefix in text for prefix in _QUERY_PREFIXES) else []
+        if source.suffix == '.go' and 'Field:' in text:
+            matches.extend(_GO_FIELD_LITERAL.finditer(text))
+        for match in matches:
+            field = match.group(1)
+            if any(field == path or field.startswith(path + '.') for path in kept):
+                continue
+            if any(field == path or field.startswith(path + '.') or path.startswith(field + '.') for path in paths):
+                offenders.append(f'{source.relative_to(_REPO_ROOT)}: {match.group(0)}')
+    return offenders
 
 
 @pytest.mark.slow
@@ -533,35 +576,39 @@ def test_no_source_queries_an_exempted_conversation_payload_field():
     # Drivers cover serving code; this also catches scripts, migrations and Go that no driver runs.
     paths = [path for _, path in _CONVERSATION_PAYLOAD_EXEMPTIONS]
     assert 'transcript_segments' in paths and 'structured.overview' in paths
-    offenders = []
-    sources = [*(_REPO_ROOT / 'backend').rglob('*.py'), *(_REPO_ROOT / 'backend-go').rglob('*.go')]
-    for source in sources:
-        if 'tests' in source.parts or '.venv' in source.parts or source.name.endswith('_test.go'):
-            continue
-        text = source.read_text(encoding='utf-8', errors='ignore')
-        matches = [*_QUERY_CALL.finditer(text)]
-        if source.suffix == '.go':
-            matches.extend(_GO_FIELD_LITERAL.finditer(text))
-        for match in matches:
-            field = match.group(1)
-            if any(field == path or field.startswith(path + '.') or path.startswith(field + '.') for path in paths):
-                offenders.append(f'{source.relative_to(_REPO_ROOT)}: {match.group(0)}')
+    offenders = _source_query_offenders(paths)
     assert not offenders, 'query on an exempted conversations field (SCA-6847):\n' + '\n'.join(offenders)
+
+
+@pytest.mark.slow
+def test_no_source_queries_an_exempted_job_field():
+    # Same static scan for batch_pipeline_*_jobs; only the declared kept subfields may be queried.
+    paths = {path for _, path in _JOB_EXEMPTIONS}
+    kept = {path for _, path in _KEPT_JOB_SUBFIELDS}
+    assert {'projection_binding', 'result', 'client_result'} <= paths
+    assert kept == {'projection_binding.target_conversation_id'}
+    offenders = _source_query_offenders(paths, kept)
+    assert not offenders, 'query on an exempted batch_pipeline jobs field (SCA-6847):\n' + '\n'.join(offenders)
 
 
 def test_payload_exemptions_leave_all_recorded_queries_and_composites_untouched(driver_results):
     # Include operator-only queries. In particular, enrichment redrive needs a job binding subfield.
     manifest = export_mod.load_manifest(MANIFEST_PATH)
     exempt = {
-        ('batch_pipeline_prod_jobs', 'policy'),
-        ('batch_pipeline_prod_jobs', 'policy_parts'),
         ('batch_pipeline_prod_results', 'projection'),
         ('transcript_parts', 'blob'),
+        ('raw_live_routes', 'bucket'),
+        ('raw_live_routes', 'path'),
+        ('raw_live_routes', 'receipt'),
+        *_JOB_EXEMPTIONS,
         *_CONVERSATION_PAYLOAD_EXEMPTIONS,
     }
 
     def is_exempt(group: str, field: str) -> bool:
         # An exemption covers the path and its subfields; querying a parent map compares the exempted subfield too.
+        # A kept subfield's own override wins (longest prefix), so it and its children stay indexed.
+        if any(group == g and (field == path or field.startswith(path + '.')) for g, path in _KEPT_JOB_SUBFIELDS):
+            return False
         return any(
             group == exempt_group and (field == path or field.startswith(path + '.') or path.startswith(field + '.'))
             for exempt_group, path in exempt

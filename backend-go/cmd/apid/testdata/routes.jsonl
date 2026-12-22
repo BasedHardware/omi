@@ -63,6 +63,7 @@
 {"unit":"desktop","method":"POST","path":"/v2/agent/provision","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"desktop","method":"POST","path":"/v2/agent/vm/stop-self","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"desktop-prompts","method":"GET","path":"/v2/desktop/prompts","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"developer-cards","method":"GET","path":"/v1/dev/user/conversations","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
 {"unit":"edge","method":"GET","path":"/metrics","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"edge","method":"GET","path":"/v1/flags","effect":"read_with_cache","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"edge","method":"GET","path":"/v1/frame-requests/temporary/{request_id}/image","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
@@ -130,6 +131,15 @@
 {"unit":"integrations","method":"GET","path":"/v1/messaging/links","effect":"read_with_cache","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"integrations","method":"GET","path":"/v1/x/connection-status","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"integrations","method":"GET","path":"/v1/x/posts","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"mcp-hosted","method":"DELETE","path":"/v1/mcp","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"mcp-hosted","method":"DELETE","path":"/v1/mcp/sse","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"mcp-hosted","method":"GET","path":"/v1/mcp","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"mcp-hosted","method":"GET","path":"/v1/mcp/chat/wait","effect":"read_with_cache","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"mcp-hosted","method":"GET","path":"/v1/mcp/sse","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"mcp-hosted","method":"HEAD","path":"/v1/mcp","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"mcp-hosted","method":"HEAD","path":"/v1/mcp/sse","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"mcp-hosted","method":"POST","path":"/v1/mcp","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"mcp-hosted","method":"POST","path":"/v1/mcp/sse","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"mcp-metadata","method":"GET","path":"/.well-known/oauth-authorization-server","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"mcp-metadata","method":"GET","path":"/.well-known/oauth-protected-resource","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"mcp-metadata","method":"GET","path":"/.well-known/oauth-protected-resource/v1/mcp","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
@@ -179,6 +189,7 @@
 {"unit":"staged-tasks","method":"POST","path":"/v1/candidates/{candidate_id}/reject","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"staged-tasks","method":"POST","path":"/v1/staged-tasks/migrate","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"staged-tasks","method":"POST","path":"/v1/staged-tasks/migrate-conversation-items","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"synchttp-held-manifest","method":"GET","path":"/v2/sync-local-files/held-audio","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"synchttp-receipts-wait","method":"POST","path":"/v2/sync-local-files/receipts/wait","effect":"read_with_cache","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"synchttp-status-poll","method":"GET","path":"/v2/sync-local-files/{job_id}","effect":"read_with_cache","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"synchttp-upload","method":"POST","path":"/v1/sync-local-files","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}

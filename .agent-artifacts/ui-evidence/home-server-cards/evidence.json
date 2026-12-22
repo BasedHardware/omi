@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-server-card.png",
+      "platform": "mobile-ios",
+      "description": "A card defined only by the mobile-home-cards payload (title, second line, link action) in Home's prompt slot",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

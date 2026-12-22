@@ -25,6 +25,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/stagedtaskstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
@@ -167,6 +168,9 @@ func (b *batch) conversations() (apix.Unit, error) {
 		b.conversationReads = m
 	}
 	list := b.conversationList
+	if b.flags != nil {
+		list.ExperimentEnabled = syncreceipts.Gate{Snapshot: b.flags.Snapshot}.Enabled
+	}
 	list.Redis = homemode.RedisExists(b.redis)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
 		WithList(list, clock.System{}, b.conversationReads)
@@ -185,7 +189,8 @@ func (b *batch) taskPresence() (apix.Unit, error) {
 
 func (b *batch) folders() (apix.Unit, error) {
 	s := folderstore.New(b.docs, newID)
-	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: conversationviews.New(b.docs, crypt.New(b.secret)), Clock: clock.System{}}), nil
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.conversationList, clock.System{}, nil)
+	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: clock.System{}}), nil
 }
 
 func (b *batch) itemStore() *actionitemstore.Store {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -65,7 +66,7 @@ func TestSummaryRetryAfterFailedCommit(t *testing.T) {
 	now := time.Now().Add(time.Hour)
 	run := func() error {
 		return q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
-			return s.Summarize(ctx, sc.Admitting(), "sid", now, out)
+			return s.Summarize(ctx, sc.Admitting(), sessionstore.SummaryTarget{UID: sc.Admitting().Tenant(), ID: "sid", Revision: 1}, now, out)
 		})
 	}
 	if err := run(); err == nil || !strings.Contains(err.Error(), "summary commit failed") {
@@ -111,7 +112,7 @@ func TestParkedSummaryDrainsEpochOnRetry(t *testing.T) {
 			check := func(want bool) {
 				t.Helper()
 				if err := q.Tenant(ctx, name, func(sc *queue.Scope) error {
-					return s.Summarize(ctx, sc.Admitting(), "sid", now, out)
+					return s.Summarize(ctx, sc.Admitting(), sessionstore.SummaryTarget{UID: sc.Admitting().Tenant(), ID: "sid", Revision: 1}, now, out)
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -180,7 +181,7 @@ func TestSummaryShortQueueRetry(t *testing.T) {
 	now := time.Now().Add(time.Hour)
 	for attempt := range 2 {
 		dispatchErr := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
-			return s.Summarize(ctx, sc.Admitting(), "sid", now, out)
+			return s.Summarize(ctx, sc.Admitting(), sessionstore.SummaryTarget{UID: sc.Admitting().Tenant(), ID: "sid", Revision: 1}, now, out)
 		})
 		if (dispatchErr != nil) != (attempt == 0) || int(calls.Load()) != attempt+1 {
 			t.Fatalf("attempt=%d calls=%d err=%v", attempt, calls.Load(), dispatchErr)

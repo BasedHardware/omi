@@ -124,7 +124,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		if err := finish(leases[1], "late"); err != nil {
 			return err
 		}
-		if err := s.Summarize(ctx, a, sid, now.Add(20*time.Minute), outbox); err != nil {
+		if err := s.Summarize(ctx, a, sessionstore.SummaryTarget{UID: uid, ID: sid, Revision: 1}, now.Add(20*time.Minute), outbox); err != nil {
 			return err
 		}
 		if ops["summary/write"] != 0 {
@@ -177,14 +177,14 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		t.Fatalf("capture order or offsets: %+v", transcript)
 	}
 	scope(func(a queue.Admitting) error {
-		if err := s.Summarize(ctx, a, sid, now.Add(9*time.Minute), outbox); err != nil {
+		if err := s.Summarize(ctx, a, sessionstore.SummaryTarget{UID: uid, ID: sid, Revision: 2}, now.Add(9*time.Minute), outbox); err != nil {
 			return err
 		}
 		if ops["summary/write"] != 0 {
 			t.Fatal("summary ran before ten minutes")
 		}
 		for range 2 {
-			if err := s.Summarize(ctx, a, sid, now.Add(11*time.Minute), outbox); err != nil {
+			if err := s.Summarize(ctx, a, sessionstore.SummaryTarget{UID: uid, ID: sid, Revision: 2}, now.Add(11*time.Minute), outbox); err != nil {
 				return err
 			}
 		}

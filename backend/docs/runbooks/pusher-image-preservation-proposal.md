@@ -3,7 +3,9 @@
 SCA-2070 covers the design and offline fixture. SCA-3161 closed the isolated
 rehearsal route (GKE Warden's webhooks run in the managed control plane), so the
 protected workflow uses live production server dry-runs instead; see
-[Protected workflow operation](#protected-workflow-operation). The automatic path qualifies and promotes ordinary changes. Release owns incidents and exceptional changes. The serving target is Deployment
+[Protected workflow operation](#protected-workflow-operation). Development qualifies ordinary
+changes on push. The deployer dispatches production rolls. Release owns
+incidents and exceptional changes. The serving target is Deployment
 `prod-omi-pusher` in `prod-omi-backend`. The shared dependency is
 `prod-omi-backend-config` in that namespace.
 
@@ -300,7 +302,7 @@ the serving receipt. See [Protected workflow operation](#protected-workflow-oper
 The automatic entry point is retired. Its guard and receipt
 formats remain relevant when reconciling historical attempts.
 
-### Production request guard
+### Historical automatic promotion request guard
 
 The automatic job resolves the backend target from the live Pusher Ingress.
 It compares two five-minute windows from the production internal Application Load
@@ -328,7 +330,7 @@ A recent successful automatic receipt already proves when its candidate
 began serving. After a manual deployment or rollback, allow seven to eight
 minutes after the receipt upload for a new incumbent window to settle.
 
-### Incumbent and rollback receipts
+### Historical automatic promotion receipts
 
 The image-only producer uploads `pusher-image-only-receipt` after the job,
 including a marker created before every live patch. The promotion and manual
@@ -351,7 +353,7 @@ fails, it makes one guarded attempt to restore the exact incumbent when
 the live Deployment still matches the rollback preconditions. A verified
 reverse emits `REVERSED`, the restored serving digest and its Deployment
 identity. Release receives the receipt and the failed forward run remains
-visible. A later automatic run can consume that reverse receipt. An unsafe
+visible. Preserve that reverse receipt for reconciliation. An unsafe
 or unconfirmed reverse emits `HOLD` and pages Release.
 
 For acceptance, record two consecutive ordinary main SHAs with their
@@ -359,7 +361,8 @@ successful development and production run IDs, serving digests and
 `incumbent_receipt` artifact IDs. Record a verified rollback receipt naming
 the first of those digests as the restored image. Use the approved manual
 rollback entry point below when Release runs a rollback drill. For a missing
-receipt or a `HOLD` that cannot pass the readback below, pause automatic promotion and reconcile the serving
+receipt or a `HOLD` that cannot pass the readback below, pause Pusher dispatches
+and reconcile the serving
 workload under Release custody. An approved, successful full Helm deployment
 with a live production receipt re-establishes the chain when Release has
 verified the intended chart and config.
@@ -407,7 +410,7 @@ produces isolated canary evidence. Replay the read-only preview and canary
 verification before approving the manual promote.
 
 A manual rollback uses the latest successful image-only promotion, including
-an automatic promotion. Reuse its four binding fields (`source_sha`,
+a historical automatic promotion. Reuse its four binding fields (`source_sha`,
 `prior_image`, `candidate_image`, `qualification_run_id`) and include
 `"promotion": {"run_id": <successful image-only promote run>}`. The production
 approval applies to this manual dispatch. The rollback verifies the live
