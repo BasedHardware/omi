@@ -52,6 +52,14 @@ const (
 // chunk, a duplicate settle, a replayed receipt, a repeated expiry sweep) counts nothing.
 func TestAudioCountersCountEachChunkOncePerRealEvent(t *testing.T) {
 	s, q := testStore(t)
+	// Replay stamps the staged object for purge, a column the privacy schema adds.
+	raw, err := os.ReadFile("../sessionprivacy/migrations/005_refused_staging.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(t.Context(), string(raw)); err != nil {
+		t.Fatal(err)
+	}
 	reg := prometheus.NewRegistry()
 	if err := s.RegisterAudioEvents(reg); err != nil {
 		t.Fatal(err)

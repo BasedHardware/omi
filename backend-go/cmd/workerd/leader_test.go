@@ -41,7 +41,7 @@ func TestCustodyPassReportsItsOwnSuccessAndFailure(t *testing.T) {
 	body := scrape(t, metricsHandler(reg))
 	for _, want := range []string{
 		`omi_go_batch_custody_passes_total{outcome="ok"} 1`,
-		"omi_go_batch_custody_last_success_timestamp_seconds " + "1.7664",
+		"omi_go_batch_custody_last_success_timestamp_seconds 1.7979768e+09",
 		"omi_go_batch_paid_unprocessed_owners_over_24h 0",
 		"omi_go_batch_retained_without_conversation_owners_over_2h 0",
 	} {

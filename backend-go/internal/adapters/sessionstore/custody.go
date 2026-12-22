@@ -28,13 +28,17 @@ var ErrCustodyScanBound = errors.New("session custody scan exceeded its bound")
 // received_at order (session_unprocessed_age) and returns the owners among them
 // that hold a paid plan, plus the page's size and last timestamp.
 const activeCustodyPage = `WITH page AS MATERIALIZED (
- SELECT c.uid,c.session_id,c.received_at,c.metadata->>'paid_until' AS paid_until
+ SELECT c.uid,c.chunk_key,c.session_id,c.received_at,c.metadata->>'paid_until' AS paid_until
  FROM session_chunks c
  WHERE c.state IN ('pending','reserved') AND c.object_uri IS NOT NULL
- AND c.received_at>=$2 AND c.received_at<$1::timestamptz-interval '24 hours'
- ORDER BY c.received_at LIMIT $3
+ AND c.received_at>=$2 AND (c.received_at>$2 OR (c.uid,c.chunk_key)>($3,$4))
+ AND c.received_at<$1::timestamptz-interval '24 hours'
+ ORDER BY c.received_at,c.uid,c.chunk_key LIMIT $5
  )
- SELECT (SELECT count(*) FROM page), (SELECT max(received_at) FROM page),
+ SELECT (SELECT count(*) FROM page),
+ (SELECT received_at FROM page ORDER BY received_at DESC,uid DESC,chunk_key DESC LIMIT 1),
+ COALESCE((SELECT uid FROM page ORDER BY received_at DESC,uid DESC,chunk_key DESC LIMIT 1),''),
+ COALESCE((SELECT chunk_key FROM page ORDER BY received_at DESC,uid DESC,chunk_key DESC LIMIT 1),''),
  ARRAY(SELECT DISTINCT c.uid FROM page c JOIN sessions s USING(uid,session_id)
  WHERE c.paid_until::bigint>extract(epoch FROM $1::timestamptz) AND ` + visibleSession + `)`
 
@@ -62,15 +66,16 @@ const unlinkedCustodyPage = `WITH page AS MATERIALIZED (
 func (s *Store) CustodyCounts(ctx context.Context, now time.Time) (Custody, error) {
 	paid := map[string]struct{}{}
 	missing := map[string]struct{}{}
-	from := time.Time{}
+	from, fromUID, fromKey := time.Time{}, "", ""
 	for pages := 0; ; pages++ {
 		if pages >= custodyMaxPages {
 			return Custody{}, ErrCustodyScanBound
 		}
 		var n int64
 		var last *time.Time
+		var lastUID, lastKey string
 		var owners []string
-		if err := s.pool.QueryRow(ctx, activeCustodyPage, now, from, custodyPage).Scan(&n, &last, &owners); err != nil {
+		if err := s.pool.QueryRow(ctx, activeCustodyPage, now, from, fromUID, fromKey, custodyPage).Scan(&n, &last, &lastUID, &lastKey, &owners); err != nil {
 			return Custody{}, err
 		}
 		for _, uid := range owners {
@@ -79,13 +84,7 @@ func (s *Store) CustodyCounts(ctx context.Context, now time.Time) (Custody, erro
 		if n < custodyPage || last == nil {
 			break
 		}
-		// Re-reading ties at the boundary only re-adds owners to a set. A whole page
-		// at one instant cannot advance, so step past it by one microsecond.
-		next := *last
-		if !next.After(from) {
-			next = from.Add(time.Microsecond)
-		}
-		from = next
+		from, fromUID, fromKey = *last, lastUID, lastKey
 	}
 	uid, sid := "", ""
 	for pages := 0; ; pages++ {

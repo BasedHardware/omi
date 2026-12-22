@@ -91,7 +91,7 @@ func TestCustodyPagesUseTheirIndexes(t *testing.T) {
 		sql, index string
 		args       []any
 	}{
-		"active":   {activeCustodyPage, "session_unprocessed_age", []any{now, time.Time{}, int64(50)}},
+		"active":   {activeCustodyPage, "session_unprocessed_age", []any{now, time.Time{}, "", "", int64(50)}},
 		"unlinked": {unlinkedCustodyPage, "session_unlinked", []any{now, "", "", int64(50)}},
 	} {
 		plan := explain(t, s, c.sql, c.args...)
