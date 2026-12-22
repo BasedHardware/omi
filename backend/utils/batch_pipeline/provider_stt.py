@@ -53,6 +53,7 @@ from database.batch_pipeline_staging import (
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.firestore_transaction_retry import is_transaction_retry_failure
 from database.outbox import Claim, OutboxKind, Outcome
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
@@ -1020,6 +1021,8 @@ class ProviderSttStage:
             except Exception:
                 return UnitOutcome('retry', 'dependency_warming')
             return UnitOutcome('discarded', 'privacy_blocked')
+        except RetainedCapture:
+            return UnitOutcome('deferred', 'not_due', self.clock() + FUNDING_RETRY_SECONDS)
         except ProjectionBlocked:
             # Closing the row alone would leave merge_pending set and stall the owner's later units.
             try:
@@ -1251,6 +1254,9 @@ class ProviderSttStage:
             vendor_metrics.failover(route.provider_service, service)
 
         def read_intake(tx):
+            # Recheck after the intent CAS on the final read before handing
+            # the plan to either vendor driver. Tag writes also require drain.
+            check_record_retention(tx, started)
             binding = started.get('projection_binding') or {}
             return tx.get('intakes', binding.get('job_id', 'missing')) or {}
 

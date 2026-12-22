@@ -192,10 +192,12 @@ void main() {
     HomeProvider? home,
     Future<HomeDiscoveryFlags?> Function()? readFlags,
     void Function(String key, String arm)? recordExposure,
+    Future<void> Function(Uri link)? openLink,
   }) async {
     final slot = HomeDiscoveryPrompts(
       fallback: fallback,
       recordExposure: recordExposure,
+      openLink: openLink,
       readFlags: readFlags ?? () async => const HomeDiscoveryFlags(agent: true, mac: true, tasks: true),
     );
     await withClock(
@@ -451,14 +453,147 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  HomeDiscoveryFlags tuned({Object? agent, Object? mac, Object? tasks}) => HomeDiscoveryFlags(
-        agent: true,
-        mac: true,
-        tasks: true,
+  HomeDiscoveryFlags tuned({Object? agent, Object? mac, Object? tasks, Object? cards, bool builtIn = true}) =>
+      HomeDiscoveryFlags(
+        agent: builtIn,
+        mac: builtIn,
+        tasks: builtIn,
         agentTuning: HomeCardTuning.parse(agent),
         macTuning: HomeCardTuning.parse(mac),
         tasksTuning: HomeCardTuning.parse(tasks),
+        remote: HomeDiscoveryPromptGate.remoteCards(cards, onMalformed: () {}),
       );
+
+  test('the card list keeps its good entries and reports each bad one once', () {
+    var reported = 0;
+    List<HomeRemoteCard> read(Object? payload) =>
+        HomeDiscoveryPromptGate.remoteCards(payload, onMalformed: () => reported++);
+    expect(read(null), isEmpty);
+    expect(reported, 0);
+    expect(read('not json'), isEmpty);
+    expect(read({'cards': 'none'}), isEmpty);
+    expect(reported, 2);
+    Map<String, Object> card(int id, [Map<String, Object> more = const {}]) => {
+          'id': id,
+          'text': {'title': 'Card $id'},
+          'action': 'tasks',
+          ...more,
+        };
+    final cards = read({
+      'cards': [
+        card(1, {'action': 'https://www.omi.me/pages/black-friday', 'start': '2026-12-10', 'end': '2026-12-12'}),
+        card(2, {'action': 'connect_agent', 'percent': 25, 'max_shows': 2}),
+        card(2),
+        card(3, {'action': 'https://omi.me.evil.example/x'}),
+        card(4, {'action': 'http://omi.me/plain'}),
+        card(5, {'action': 'settings'}),
+        card(6, {'start': 'tomorrow'}),
+        card(7, {'percent': 500}),
+        {'id': 8, 'action': 'tasks'},
+        {
+          'id': 'nine',
+          'text': {'title': 'Card nine'},
+          'action': 'tasks'
+        },
+      ],
+    });
+    expect(cards.map((c) => (c.id, c.action)), [
+      (1, HomeRemoteCardAction.url),
+      (2, HomeRemoteCardAction.connectAgent),
+    ]);
+    expect(reported, 10);
+    expect(cards.first.link, Uri.parse('https://www.omi.me/pages/black-friday'));
+    expect(cards.first.liveOn(DateTime(2026, 12, 9, 23, 59)), isFalse);
+    expect(cards.first.liveOn(DateTime(2026, 12, 10)), isTrue);
+    expect(cards.first.liveOn(DateTime(2026, 12, 12, 23, 59)), isTrue);
+    expect(cards.first.liveOn(DateTime(2026, 12, 13)), isFalse);
+    expect((cards.last.tuning.percent, cards.last.tuning.maxShows), (25, 2));
+    expect(cards.last.exposureKey, 'mobile-home-cards.2');
+  });
+
+  _testHome('a server-defined card takes a day no built-in card uses and opens its link once', (tester) async {
+    await seed(elapsed: 0);
+    final opened = <Uri>[];
+    final flags = tuned(
+      cards: {
+        'cards': [
+          {
+            'id': 4,
+            'text': {
+              'title': {'en': 'See what is new in Omi'},
+              'subtitle': 'Two minutes',
+            },
+            'action': 'https://www.omi.me/pages/new',
+          },
+        ],
+      },
+    );
+    await mount(tester, readFlags: () async => flags, openLink: (link) async => opened.add(link));
+    expect(find.text('See what is new in Omi'), findsOneWidget);
+    expect(find.text('Two minutes'), findsOneWidget);
+    expect(SharedPreferencesUtil().getInt('homeDiscovery/remote/4/shows/$_uid'), 1);
+    await tester.tap(find.text('See what is new in Omi'));
+    await tester.pumpAndSettle();
+    expect(opened, [Uri.parse('https://www.omi.me/pages/new')]);
+    expect(find.text('See what is new in Omi'), findsNothing);
+    expect(find.text('fallback'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // On the Mac card's day the built-in card comes first.
+    await seed(elapsed: 2);
+    await mount(tester, readFlags: () async => flags);
+    expect(find.text('Get Omi for Mac'), findsOneWidget);
+    expect(find.text('See what is new in Omi'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('server-defined cards keep their dates, order, quiet days and share, with the three rules off', (
+    tester,
+  ) async {
+    await seed(elapsed: 0);
+    final prefs = SharedPreferencesUtil();
+    final exposures = <(String, String)>[];
+    Map<String, Object> card(int id, [Map<String, Object> more = const {}]) => {
+          'id': id,
+          'text': {'title': 'Card $id'},
+          'action': 'tasks',
+          ...more,
+        };
+    final flags = tuned(
+      builtIn: false,
+      cards: {
+        'cards': [
+          card(1, {'end': '2026-12-11'}),
+          card(2, {'start': '2026-12-13'}),
+          card(3, {'quiet_days_after_dismiss': 5}),
+          card(4, {'percent': 0}),
+          card(5),
+        ],
+      },
+    );
+    Future<void> open() => mount(
+          tester,
+          readFlags: () async => flags,
+          recordExposure: (key, arm) => exposures.add((key, arm)),
+        );
+    await open();
+    expect(find.text('Card 3'), findsOneWidget);
+    await tester.tap(find.byKey(_dismiss));
+    await tester.pumpAndSettle();
+    expect(find.text('Card 3'), findsNothing);
+    // Card 4 holds everyone out, so today's slot is spent on its control side.
+    expect(find.text('fallback'), findsOneWidget);
+    expect(exposures, [('mobile-home-cards.4', 'control')]);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await prefs.saveInt(
+      'homeDiscovery/remote/3/answeredAt/$_uid',
+      _today.subtract(const Duration(days: 5)).millisecondsSinceEpoch,
+    );
+    await open();
+    expect(find.text('Card 3'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   _testHome('a rule payload sets the Mac card text, and a dismissal ends after its quiet days', (tester) async {
     await seed(elapsed: 2);

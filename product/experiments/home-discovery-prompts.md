@@ -88,3 +88,32 @@ that 14-day window completed for any account.
 Earlier builds could record a Mac assignment outside the viewport, and builds before the AI
 disconnect fix did not remember an AI control assignment. Report those builds separately in any
 later analysis of the recorded exposures.
+
+## Server-defined cards
+
+One more rule, `mobile-home-cards`, lists cards the server defines itself, for builds that read it
+(first store build after 2026-12-21; not an experiment). It is off by default and shows nothing
+until its payload lists a card:
+
+```
+cd backend
+python scripts/omi_flags.py set mobile-home-cards --active --rollout 100 --reason "new-features note" \
+  --payload '{"cards":[{"id":7,"text":{"title":"See what is new in Omi"},"action":"https://www.omi.me/pages/new","end":"2027-01-05","max_shows":3}]}'
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | A whole number that never changes for a card. It names the card in its events and in what the phone remembers about it |
+| `text.title`, `text.subtitle` | Required title and optional second line: one string, or a map by locale. A phone whose language the map lacks uses `en`, and skips the card when there is none |
+| `action` | `tasks`, `connect_agent`, or an https page on omi.me. Anything else drops the card |
+| `start`, `end` | Local dates, both included |
+| `first_day`, `every_days`, `show_days`, `max_shows`, `quiet_days_after_dismiss`, `percent` | As for the three cards above. Built in: every day, no limit, a tap or a dismissal is final, 100 percent |
+
+A card uses the existing one-line row in the same slot, for accounts with a remembered pendant. It
+shows only on a day none of the three cards above takes, in list order, at most 20 cards. An entry
+with a wrong field or a repeated id is left out and reported once (`fallback_triggered`); the others
+stay. `Home Remote Card Shown`, `Tapped` and `Dismissed` carry `card_id`. A card below 100 percent
+sends `$feature_flag_called` for `mobile-home-cards.<id>`, and its held-out accounts see no other
+server-defined card that day.
+
+A new place to open, another layout and a card outside this slot still need an app change.

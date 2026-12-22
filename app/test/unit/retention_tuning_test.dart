@@ -1,5 +1,5 @@
-// The mobile-retention-tuning payload: parsing, ranges, defaults, per-account caching, the
-// fallback report, and every call site that reads a tunable number.
+// The mobile-retention-tuning payload: parsing, ranges, defaults, the two id lists, per-account
+// caching, the fallback report, and every call site that reads a tunable number.
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +10,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
+import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/teach_voice_view.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
@@ -138,6 +139,135 @@ void main() {
       final parsed = RetentionTuning.parse({'quiet_row_days': 3, 'pendant_absence_days': 5, 'sync_stall_hours': 'x'});
       expect(parsed.values, {RetentionKnob.pendantAbsenceDays: 5});
       expect(parsed.faults, {RetentionTuningFault.outOfRange, RetentionTuningFault.malformed});
+    });
+  });
+
+  group('lists', () {
+    const order = RetentionList.homePromptOrder;
+    const skip = RetentionList.onboardingSkip;
+
+    test('no payload, or no list in it, is the shipped behaviour', () {
+      expect(order.value, isEmpty);
+      expect(skip.value, isEmpty);
+      expect(RetentionTuning.parse({'quiet_row_days': 7}).lists, isEmpty);
+      expect(RetentionTuning.parse({'onboarding_skip': <String>[]}).lists, isEmpty);
+      expect(RetentionTuning.parse({'onboarding_skip': <String>[]}).faults, isEmpty);
+    });
+
+    test('only these ids can ever be listed', () {
+      expect(
+          order.allowed, ['voice_profile', 'device_guide', 'new_owner_offer', 'free_minutes', 'locked_row', 'review']);
+      expect(skip.allowed, ['first_memory', 'device_tutorial', 'found_omi', 'ai_tools']);
+    });
+
+    test('a valid list is kept in payload order, next to the numbers', () {
+      final parsed = RetentionTuning.parse({
+        'home_prompt_order': ['review', 'voice_profile'],
+        'onboarding_skip': ['ai_tools', 'found_omi'],
+        'quiet_row_days': 7,
+      });
+      expect(parsed.lists, {
+        order: ['review', 'voice_profile'],
+        skip: ['ai_tools', 'found_omi'],
+      });
+      expect(parsed.values, {RetentionKnob.quietRowDays: 7});
+      expect(parsed.faults, isEmpty);
+    });
+
+    test('a step or prompt that must stay is refused and the rest of the list still applies', () {
+      for (final fixed in [
+        'sign_in',
+        'consent',
+        'name',
+        'notifications',
+        'location',
+        'background',
+        'language',
+        'pairing'
+      ]) {
+        final parsed = RetentionTuning.parse({
+          'onboarding_skip': [fixed, 'found_omi']
+        });
+        expect(
+            parsed.lists,
+            {
+              skip: ['found_omi']
+            },
+            reason: fixed);
+        expect(parsed.faults, {RetentionTuningFault.outOfRange}, reason: fixed);
+      }
+      for (final fixed in ['payment', 'monthly_move', 'phone_only', 'plan_choice', 'yearly_switch']) {
+        final parsed = RetentionTuning.parse({
+          'home_prompt_order': [fixed]
+        });
+        expect(parsed.lists, isEmpty, reason: fixed);
+        expect(parsed.faults, {RetentionTuningFault.outOfRange}, reason: fixed);
+      }
+    });
+
+    test('a list of the wrong shape is malformed: not a list, not ids, or an id twice', () {
+      for (final bad in <Object?>[
+        'found_omi',
+        4,
+        {'found_omi': true},
+        null
+      ]) {
+        final parsed = RetentionTuning.parse({'onboarding_skip': bad});
+        expect(parsed.lists, isEmpty, reason: '$bad');
+        expect(parsed.faults, {RetentionTuningFault.malformed}, reason: '$bad');
+      }
+      final parsed = RetentionTuning.parse({
+        'home_prompt_order': ['review', 7, 'review', 'device_guide']
+      });
+      expect(parsed.lists, {
+        order: ['review', 'device_guide']
+      });
+      expect(parsed.faults, {RetentionTuningFault.malformed});
+    });
+
+    test('a list follows the account like the numbers: applied, saved, dropped with the rule', () async {
+      RetentionTuning.apply({
+        'onboarding_skip': ['found_omi', 'pairing'],
+        'home_prompt_order': ['review'],
+      }, report: report);
+      expect(skip.value, ['found_omi']);
+      expect(order.value, ['review']);
+      expect(reported.single['reason'], 'out_of_range');
+
+      final saved = SharedPreferencesUtil().getString(RetentionTuning.cacheKey);
+      await signIn('owner', saved: {RetentionTuning.cacheKey: saved});
+      expect(skip.value, ['found_omi']);
+      await signIn('someone-else', saved: {RetentionTuning.cacheKey: saved});
+      expect(skip.value, isEmpty);
+
+      await signIn('owner', saved: {RetentionTuning.cacheKey: saved});
+      RetentionTuning.apply(null, report: report);
+      expect(skip.value, isEmpty);
+      expect(order.value, isEmpty);
+    });
+
+    test('without tracking consent no list applies', () async {
+      RetentionTuning.apply({
+        'onboarding_skip': ['found_omi']
+      }, report: report);
+      await AnalyticsManager().optOutTracking();
+      expect(skip.value, isEmpty);
+    });
+
+    test('onboarding: a left-out step gives way to the next, the last one to the end of the flow', () {
+      const firstMemory = 5, foundOmi = 6, name = 7, agents = 8, done = -1;
+      expect(pocketOnboardingAfterSkips(foundOmi, const []), foundOmi);
+      expect(pocketOnboardingAfterSkips(agents, const []), agents);
+      expect(pocketOnboardingAfterSkips(foundOmi, const ['found_omi']), agents);
+      expect(pocketOnboardingAfterSkips(foundOmi, const ['ai_tools']), foundOmi);
+      expect(pocketOnboardingAfterSkips(agents, const ['ai_tools']), done);
+      expect(pocketOnboardingAfterSkips(foundOmi, const ['found_omi', 'ai_tools']), done);
+      // Nothing before "how did you find us" moves, whatever the list holds.
+      for (var page = 0; page <= 4; page++) {
+        expect(pocketOnboardingAfterSkips(page, skip.allowed), page);
+      }
+      expect(pocketOnboardingAfterSkips(name, skip.allowed), name);
+      expect(pocketOnboardingAfterSkips(firstMemory, const ['found_omi', 'ai_tools']), firstMemory);
     });
   });
 

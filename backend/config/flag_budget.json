@@ -1350,6 +1350,11 @@
       "owner": "Goal: Margin (SCA-6052)",
       "review_by": "2027-01-15"
     },
+    "SYNC_RECORD_COVERAGE_RECOVERY_OWNER_KEYS": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "Limit the expired coverage wait extension to at most 20 selected owners inside the recovery cohort"
+    },
     "SYNC_RECORD_COVERAGE_RECOVERY_PERCENT": {
       "owner": "Goal: Margin (SCA-6052)",
       "review_by": "2027-01-15"
