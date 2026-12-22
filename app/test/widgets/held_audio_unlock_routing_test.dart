@@ -40,9 +40,18 @@ Map<String, dynamic> _price(String interval, int amount) => {
       'is_active': false,
     };
 
-UsageProvider _atCap(
-        {required bool trialEligible, TranscriptionAllowanceSnapshot? allowance, PaymentIssue? paymentIssue}) =>
-    UsageProvider()
+class _Usage extends UsageProvider {
+  int portalCalls = 0;
+
+  @override
+  Future<Map<String, String>?> openCustomerPortal() async {
+    portalCalls++;
+    return null;
+  }
+}
+
+_Usage _atCap({required bool trialEligible, TranscriptionAllowanceSnapshot? allowance, PaymentIssue? paymentIssue}) =>
+    _Usage()
       ..debugSetSubscription(UserSubscriptionResponse(
         trialEligible: trialEligible,
         paymentIssue: paymentIssue,
@@ -149,8 +158,13 @@ void main() {
 
   testWidgets('Android Unlock keeps card recovery for a declined first charge', (tester) async {
     const issue = PaymentIssue(status: 'past_due', plan: PlanType.unlimited, kind: PaymentIssue.trialChargeDeclined);
-    final adapter = await _tapUnlock(tester, _atCap(trialEligible: false, allowance: cap, paymentIssue: issue));
+    final usage = _atCap(trialEligible: false, allowance: cap, paymentIssue: issue);
+    final adapter = await _tapUnlock(tester, usage);
     expect(find.byType(FreeCapSheet), findsOneWidget);
+    await tester.tap(find.byKey(const Key('free_cap_upgrade')));
+    await tester.pumpAndSettle();
+    expect(usage.portalCalls, 1);
+    expect(find.byType(TrialPaywallPage), findsNothing);
     expect(find.byType(PlansSheet), findsNothing);
     expect(await _sources(adapter, 'Paywall Variant Shown'), isEmpty);
   });
@@ -192,7 +206,7 @@ void main() {
     expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
   });
 
-  testWidgets('concurrent held upgrade, plan choice and direct paywall calls open only one sheet', (tester) async {
+  testWidgets('Android Unlock blocks simultaneous held upgrade and plan choice prompts', (tester) async {
     await tester.binding.setSurfaceSize(const Size(430, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final usage = _atCap(trialEligible: true, allowance: cap);
@@ -231,15 +245,16 @@ void main() {
     ));
     await tester.pump();
 
-    // Fire held upgrade, adjacent PlanChoice, and direct paywall in the same turn before awaits resolve.
+    // Neither adjacent entry can stack another screen while Unlock is opening.
+    await tester.tap(find.text('Unlock'));
     unawaited(FreemiumSwitchHandler.openHeldRecordingUpgrade(homeContext, source: 'held_audio'));
     unawaited(PlanChoiceRow.open(homeContext));
     unawaited(openHeldAudioPlansAsync(homeContext));
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(find.byType(FreeCapSheet), findsOneWidget);
-    expect(find.byType(TrialPaywallPage), findsNothing);
+    expect(find.byType(FreeCapSheet), findsNothing);
+    expect(find.byType(TrialPaywallPage), findsOneWidget);
     expect(await _sources(adapter, 'Paywall Opened'), ['held_audio']);
   });
 }
