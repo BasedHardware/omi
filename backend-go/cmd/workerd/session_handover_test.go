@@ -221,7 +221,12 @@ func TestHandoverPublishesVendorWords(t *testing.T) {
 func TestHandoverBelowSpeechFloorCompletesWithoutWords(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.admit()
-	report := f.failGPU(new(0.9))
+	report := f.claimGPU(new(0.9))
+	receipt, err := f.gpu.Settle(t.Context(), report)
+	// The GPU worker accepts only retry, quarantine or dead_letter for a failure report.
+	if err != nil || !receipt.Changed || receipt.Disposition != rules.ComputeDeadLetter {
+		t.Fatalf("receipt: %+v %v", receipt, err)
+	}
 	row := f.want(session.Complete, session.GPU)
 	if row.Result != nil || row.SpeechSeconds != 0 || f.deletes.Load() != 1 || f.vendor(session.Modulate, &countingVendor{}) {
 		t.Fatalf("floor completion: %+v, %d deletes", row, f.deletes.Load())
@@ -281,6 +286,47 @@ func TestHandoverRefusedForDeletedOrPrivacyRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A deletion that is queued but not yet applied already keeps the audio from every vendor.
+func TestHandoverStopsAtAQueuedDeletion(t *testing.T) {
+	const purge = "INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions"
+	t.Run("before the GPU report", func(t *testing.T) {
+		f := newHandoverFixture(t)
+		f.admit()
+		report := f.claimGPU(new(6.0))
+		f.exec(purge)
+		if _, err := f.gpu.Settle(t.Context(), report); err != nil {
+			t.Fatal(err)
+		}
+		f.want(session.Failed, session.GPU)
+		if f.deletes.Load() != 1 {
+			t.Fatalf("staged audio kept: %d deletes", f.deletes.Load())
+		}
+	})
+	t.Run("before the vendor send", func(t *testing.T) {
+		f := newHandoverFixture(t)
+		f.admit()
+		f.failGPU(new(6.0))
+		f.exec(purge)
+		vendor := &countingVendor{words: heardWords()}
+		f.vendor(session.Modulate, vendor)
+		if vendor.sends != 0 {
+			t.Fatal("deleted audio reached a vendor")
+		}
+	})
+	t.Run("before Soniox", func(t *testing.T) {
+		f := newHandoverFixture(t)
+		f.admit()
+		f.failGPU(new(6.0))
+		vendor := &countingVendor{}
+		f.vendor(session.Modulate, vendor)
+		f.exec(purge)
+		f.vendor(session.Soniox, vendor)
+		if vendor.sends != 1 {
+			t.Fatalf("sends = %d after the deletion", vendor.sends)
+		}
+	})
 }
 
 func TestHandoverEmptyRepliesGetOneSonioxThenComplete(t *testing.T) {
@@ -406,6 +452,18 @@ func TestHandoverKillSwitchRestoresFailure(t *testing.T) {
 		t.Fatalf("kill switch: %d deletes", f.deletes.Load())
 	}
 	f.want(session.Failed, session.GPU)
+}
+
+// Turning the switch off stops new handovers; one already made still gets both vendors.
+func TestHandoverKillSwitchFinishesMovedChunks(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admit()
+	f.failGPU(new(6.0))
+	f.gpu.store.SecondTranscriber = false
+	f.vendor(session.Modulate, &countingVendor{})
+	f.want(session.Pending, session.Soniox)
+	f.vendor(session.Soniox, &countingVendor{words: heardWords()})
+	f.want(session.Complete, session.Soniox)
 }
 
 // reupload sends the same audio again through intake, on the GPU route as the phone's retry is routed.

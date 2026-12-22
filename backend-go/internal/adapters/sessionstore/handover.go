@@ -45,7 +45,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		metadata=CASE WHEN $6::jsonb IS NULL THEN c.metadata
 			ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('gpu_handover',true,'vendor_spans',$6::jsonb) END
 		FROM sessions s
-		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+`
+		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
 		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END`,
 		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -82,7 +82,7 @@ func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key sessi
 		UPDATE session_chunks c SET state='pending',route='soniox',attempts=0,reservation=NULL,reserved_at=NULL,
 			lease_until=NULL,authorized_at=NULL,ready_at=statement_timestamp()
 		FROM sessions s
-		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+handedOver+` AND `+liveComputeReservation+`
+		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+handedOver+` AND `+liveComputeReservation+` AND `+visibleSession+`
 		RETURNING c.uid,`+byokChunk+` AS byok
 	), metered AS (
 		INSERT INTO owner_usage(uid,paid_calls) SELECT uid,1 FROM moved WHERE $4 AND NOT byok

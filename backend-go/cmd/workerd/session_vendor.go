@@ -131,7 +131,7 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		}
 		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint})
 		if err != nil {
-			if m.GPUHandover && c.Route == session.Modulate && s.store.SecondTranscriber && !speech.ReservedSendMayBePaid(err) {
+			if m.GPUHandover && c.Route == session.Modulate && !speech.ReservedSendMayBePaid(err) {
 				// Modulate did no work, so the chunk still gets its Soniox send.
 				if moved, moveErr := s.store.HandoverSoniox(ctx, a, c.Key, token, false); moved || moveErr != nil {
 					return errors.Join(err, moveErr)
@@ -149,7 +149,7 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, spans []session.SpeechSpan) error {
 	c, token := held.Chunk, held.Reservation()
 	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
-	if err != nil && len(transcript.Utterances) == 0 && s.store.SecondTranscriber {
+	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
 		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover {
 			return s.emptyHandover(ctx, a, held, transcript, speechSeconds)

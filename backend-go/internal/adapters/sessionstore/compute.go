@@ -213,10 +213,13 @@ const liveComputeReservation = `c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3
 		  AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
 		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)`
 
-// Admission and dispatch must check the same lease and current policy.
+// Admission and dispatch must check the same lease and current policy. A chunk
+// that failed on the GPU also waits out a deletion that is queued but not yet
+// applied, so its audio never leaves for a vendor after the owner deleted it.
 const activeComputeReservation = liveComputeReservation + `
           AND (s.kind<>'native_record' OR c.retention_generation=(` + openRecording + ` FOR SHARE))
-          AND ((c.route<>'gpu' AND NOT ` + handedOver + `) OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))`
+          AND ((c.route<>'gpu' AND NOT ` + handedOver + `) OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1 AND t.entitlement_check_at IS NULL))
+          AND (NOT ` + handedOver + ` OR (` + visibleSession + `))`
 
 const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
 		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation

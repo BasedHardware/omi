@@ -257,7 +257,8 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 	}
 	receipt.Changed, receipt.Disposition = true, rules.ComputeRetry
 	if silent {
-		receipt.Disposition = rules.ComputeReady
+		// The GPU worker rejects result_ready as the answer to a failure report.
+		receipt.Disposition = rules.ComputeDeadLetter
 		s.reportCleanup(s.objects.Delete(ctx, a, key, chunk.Object))
 	}
 	return true, nil
