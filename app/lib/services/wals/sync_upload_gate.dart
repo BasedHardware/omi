@@ -13,6 +13,7 @@ import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
+import 'package:omi/services/wals/checked_wal_file.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
@@ -311,21 +312,26 @@ class SyncUploadGate {
       final resuming = fileKeys.any(_recordingWaits.isParked);
       final revision = _recordingWaits.accountRevision;
       bool current() => sameSession() && (!resuming || _recordingWaits.canResume(owner, revision));
+      var outgoing = files;
+      Map<String, String>? checked;
       if (resuming) {
         final fingerprints = await _fingerprints(files, owner, conversationId, recordingSessionId);
         if (fingerprints.isEmpty || !current()) throw const SyncRecordingWaitException();
-        fingerprints.removeWhere((key, _) => !_recordingWaits.isParked(key));
-        if (!await _recordingWaits.reserveAccountCheck(fingerprints) ||
+        final parked = Map.of(fingerprints)..removeWhere((key, _) => !_recordingWaits.isParked(key));
+        if (!await _recordingWaits.reserveAccountCheck(parked) ||
             !current() ||
             !await _privacyCheck(conversationId!, recordingSessionId!, current) ||
             !current()) {
           throw const SyncRecordingWaitException();
         }
-        // The file can change while awaiting permission. Never send replacement bytes.
-        final after = await _fingerprints(files, owner, conversationId, recordingSessionId);
+        final snapshot = await CheckedWalFile.capture(files);
+        if (snapshot == null) throw const SyncRecordingWaitException();
+        final after = await _fingerprints(snapshot, owner, conversationId, recordingSessionId);
         if (!current() || fingerprints.entries.any((entry) => after[entry.key] != entry.value)) {
           throw const SyncRecordingWaitException();
         }
+        outgoing = snapshot;
+        checked = fingerprints;
       }
       final attemptId = _attemptIdFactory();
       final startedAt = _clock();
@@ -357,7 +363,7 @@ class SyncUploadGate {
         final abortableUploader = _abortableUploader;
         final result = abortableUploader == null
             ? await _uploader(
-                files,
+                outgoing,
                 onUploadProgress: onUploadProgress,
                 conversationId: conversationId,
                 captureEvidence: captureEvidence,
@@ -368,7 +374,7 @@ class SyncUploadGate {
                 geolocation: geolocation,
               )
             : await abortableUploader(
-                files,
+                outgoing,
                 onUploadProgress: onUploadProgress,
                 conversationId: conversationId,
                 captureEvidence: captureEvidence,
@@ -380,6 +386,13 @@ class SyncUploadGate {
                 abortTrigger: abortTrigger ?? Completer<void>().future,
                 canResume: current,
               );
+        // Never retire a replacement file on the strength of the original's receipt.
+        if (checked != null) {
+          final saved = await _fingerprints(files, owner, conversationId, recordingSessionId);
+          if (!current() || checked.entries.any((entry) => saved[entry.key] != entry.value)) {
+            throw const SyncRecordingWaitException();
+          }
+        }
         SyncJobPoller.instance.validateOwner(result);
         if (sameSession() && !(resuming && result.keptOnDevice)) await _recordingWaits.clear(attemptWaitKeys);
         if (ReliabilityExperiments.enabled('keep_cooldown_after_upload')) {

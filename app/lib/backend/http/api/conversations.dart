@@ -1617,11 +1617,18 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (sparse.wireBytes.isNotEmpty &&
         (response.statusCode == 404 ||
             response.statusCode == 405 ||
-            (response.statusCode == 409 && response.headers['x-omi-shared-receipt'] == 'miss'))) {
+            (response.statusCode == 409 &&
+                response.headers['x-omi-shared-receipt'] == 'miss' &&
+                SyncUploadHttpException.refused(response).reasonCode != 'retain_local_audio'))) {
       response = await send(null);
     }
 
     if (SharedPreferencesUtil().uid != owner) {
+      // A late refusal still belongs to the owner who dispatched the files.
+      if (response.statusCode == 409) {
+        final refusal = SyncUploadHttpException.refused(response);
+        if (refusal.reasonCode == 'retain_local_audio' && !refusal.allowDailyRetry) throw refusal;
+      }
       throw const SyncUploadHttpException(401, 'Upload account changed');
     }
     if (_definitelyNotAdmitted(response)) await attempt?.forget();
