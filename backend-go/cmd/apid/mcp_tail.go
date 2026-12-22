@@ -61,7 +61,11 @@ func (p *mcpReads) profile(ctx context.Context, c apix.Call) (mcpRow, error) {
 	if !visibleMCPRow(r) || mcpString(r, "profile_text") == "" {
 		return mcpRow{"profile": nil, "message": "No profile has been generated for this user yet."}, nil
 	}
-	return mcpRow{"profile_text": r["profile_text"], "generated_at": r["generated_at"], "data_sources_used": r["data_sources_used"]}, nil
+	ids := []any{}
+	if raw, ok := r["source_memory_ids"].([]any); ok && raw != nil {
+		ids = raw
+	}
+	return mcpRow{"profile_text": r["profile_text"], "generated_at": r["generated_at"], "data_sources_used": r["data_sources_used"], "source_memory_ids": ids}, nil
 }
 
 const mcpVisibility = " hidden suppressed is_locked deleted pre_pairing_quarantined home_hidden_reason"

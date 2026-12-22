@@ -51,6 +51,13 @@
            ],
            "format": "date-time"
           },
+          "source_memory_ids": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Memory inputs to the last synthesis, without per-fact attribution."
+          },
           "data_sources_used": {
            "anyOf": [
             {

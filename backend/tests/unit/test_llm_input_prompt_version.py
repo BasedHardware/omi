@@ -134,7 +134,9 @@ PINNED: dict[str, dict[str, str]] = {
     'l1': {
         'l1-1': '84d962a4d0ab218e59050764774a595d4b4b930125f8a608800e6c2d005c5164',
         # l1-2 adds the joke, self-introduction, insurance and name rules (SCA-10325).
-        'l1-2': '282cc9fc380b1e32254f9b9c5d134dcf249d347d4caafe043a40c4e514a659c3',
+        # SCA-10324 adds internal `Evidence.source_usable` (`exclude=True`) in models/memories.py for AI user-profile
+        # read gating; L1 prompt inputs and output schema are unchanged, so existing l1-2 checkpoints remain reusable.
+        'l1-2': '19633fc8713c7a0ff2e24d1fc6926219668b738c19c9f0f59fe4df31a053f339',
     },
 }
 

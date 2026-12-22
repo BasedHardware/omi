@@ -252,6 +252,11 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                         ["profile_text"],
                         profile_text={"type": "string"},
                         generated_at=DATETIME_OR_NULL,
+                        source_memory_ids={
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Memory inputs to the last synthesis, without per-fact attribution.",
+                        },
                         data_sources_used={
                             "anyOf": [
                                 {"type": "integer", "minimum": 0},
