@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from config import listen_reconnect, server_batch
 from config.capture_retention import RETAINED_AT
+from config.record_wal_packet_diff import selected_unsigned_owner
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
 from database import record_wal_duplicate as ledger, record_wal_handoff as receipts
@@ -17,6 +18,7 @@ from database.batch_pipeline_record_lease_recovery import recovery_segment
 from utils.batch_pipeline import record_wal_packet_diff as packets
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.record_wal_sample import read_staged_packets
+from utils.batch_pipeline.record_wal_unsigned import RetainedProof, unambiguous
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.conversations.v3.policy import NATIVE_MANUAL_INPUT_REVISION, NATIVE_MANUAL_READY
 from utils.sync import capture_end
@@ -148,7 +150,7 @@ def _closed(row, cid, source, device, origin, session):
     )
 
 
-def _snapshot(view, uid, cid, source, device, content_id, origin, first, files):
+def _snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned=None):
     # Use a live privacy walk exporting both complete rows, never the HTTP projection or owner memo.
     authority = {}
     generation = read_batch_owner_snapshot(
@@ -184,6 +186,7 @@ def _snapshot(view, uid, cid, source, device, content_id, origin, first, files):
         or latest == origin
         or not _closed(previous, first, source, device, origin, initial)
         or not _closed(row, cid, source, device, origin, current)
+        or (unsigned and not unsigned.permits(row, read_pin(owner).epoch, files))
     ):
         return None
     record, _ = record_identity(uid, cid)
@@ -336,20 +339,17 @@ def _unclaimed(view, uid, cid, generation, files):
     return True
 
 
-def _unambiguous(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError('duplicate field')
-    return result
-
-
 def strict_s1(request, claims, manifest):
     """The legacy parser normalizes away extensions. Only accept its complete, exact wire schema."""
     evidence = request.headers.getlist('X-Omi-Capture-Evidence')
-    if not claims or len(evidence) != 1 or len(request.headers.getlist('X-Omi-Sync-Capture-Manifest')) != 1:
+    if (
+        not claims
+        or len(evidence) != 1
+        or len(request.headers.getlist('X-Omi-Sync-Capture-Manifest')) != int(manifest is not None)
+    ):
         return False
     try:
-        envelope = json.loads(evidence[0], object_pairs_hook=_unambiguous)
+        envelope = json.loads(evidence[0], object_pairs_hook=unambiguous)
         if envelope != {'version': 1, 'files': [dict(name=name, **claim) for name, claim in claims.items()]}:
             return False
         receipts = request.headers.getlist('X-Omi-Shared-Receipt')
@@ -358,7 +358,10 @@ def strict_s1(request, claims, manifest):
         # Sparse expansion must have borrowed from the same source span.
         if len(receipts) != 1 or len(claims) != 1:
             return False
-        receipt = json.loads(receipts[0], object_pairs_hook=_unambiguous)
+        receipt = json.loads(receipts[0], object_pairs_hook=unambiguous)
+        if manifest is None:
+            # The unsigned candidate compares the receipt to the exact archived coordinates.
+            return True
         claim = claims[manifest[0]['name']]
         return all(type(receipt[k]) is int for k in ('hour', 'epoch', 'first', 'count')) and receipt == dict(
             **manifest[0],
@@ -373,7 +376,9 @@ def strict_s1(request, claims, manifest):
         return False
 
 
-async def completed(store, uid, cid, source, device, content_id, origin, first, paths, artifacts, *, claims=None):
+async def completed(
+    store, uid, cid, source, device, content_id, origin, first, paths, artifacts, *, claims=None, unsigned=None
+):
     if not all(
         isinstance(key, str) and key.strip() and key != '-' and '/' not in key for key in (first, cid, origin, device)
     ):
@@ -409,7 +414,7 @@ async def completed(store, uid, cid, source, device, content_id, origin, first, 
                     return packets.PacketDiff('unsupported'), None
 
         def snapshot(view):
-            return _snapshot(view, uid, cid, source, device, content_id, origin, first, files)
+            return _snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned)
 
         before = store.run_read_only(snapshot, deadline=budget.deadline)
         if not before:
@@ -426,6 +431,9 @@ async def completed(store, uid, cid, source, device, content_id, origin, first, 
             jobs=before.jobs,
             files=staged,
             source_claims=claims,
+            retained=(
+                RetainedProof(uid, unsigned, descriptors, before.authority['conversations'][cid]) if unsigned else None
+            ),
             artifacts=artifacts,
             allow_chunk_windows=False,
             attestation=before.intake.get(SOURCE_FIELD),
@@ -442,6 +450,8 @@ async def completed(store, uid, cid, source, device, content_id, origin, first, 
         if store.run_read_only(snapshot, deadline=budget.deadline) != before or before.canonical[
             'expires_at'
         ] <= datetime.now(timezone.utc):
+            return packets.PacketDiff('authority_refused'), None
+        if unsigned and not selected_unsigned_owner(uid):
             return packets.PacketDiff('authority_refused'), None
         budget.timeout(1)
         return result, before.status

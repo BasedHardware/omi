@@ -204,6 +204,7 @@ from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
 from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.batch_pipeline.record_wal_rollover import strict_s1
+from utils.batch_pipeline import record_wal_unsigned
 from utils.sync.files import (
     decode_files_to_wav,
     detect_source_from_filenames,
@@ -1522,10 +1523,20 @@ async def sync_local_files_v2(
         else:
             # Only the first lookup knows the original target and complete multipart.
             # Carry the first exclusion to the mismatch branch, without re-running any gate.
-            # Classify the signed envelope even when an earlier gate excludes this request.
+            # Classify the evidence envelope even when an earlier gate excludes this request.
+            unsigned = None
+            if (
+                not has_server_capture_proof
+                and x_omi_sync_capture_manifest is None
+                and x_omi_capture_evidence is not None
+                and supplied_conversation_id
+                and recording_session_id
+                and batch_policy.live_admission_enabled
+            ):
+                unsigned = record_wal_unsigned.candidate(uid, request, routing_pin, record_end)
             rollover_s1 = bool(
                 x_omi_capture_evidence is not None
-                and has_server_capture_proof
+                and (has_server_capture_proof or unsigned is not None)
                 and request is not None
                 and strict_s1(request, capture_claims, manifest_claims)
             )
@@ -1563,6 +1574,7 @@ async def sync_local_files_v2(
                 rollover_target=supplied_conversation_id if rollover_skip is None else None,
                 rollover_skip=rollover_skip,
                 rollover_s1=rollover_s1,
+                rollover_unsigned=unsigned if rollover_s1 else None,
                 evidence=intake_evidence,
                 **({'replay_pin': session_pin} if session_pin else {}),
             )
