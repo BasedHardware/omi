@@ -2,11 +2,6 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
-## Batch Parakeet canary
-
-Optional `BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT` limits vocabulary requests
-and cached bias to 4h from that Unix second. Invalid values disable both.
-
 ## Dev GPU feed replay
 
 The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).

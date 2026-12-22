@@ -78,8 +78,11 @@ existing rule. Skip David-only. Verify this authorization endpoint is the
 one with vocabulary support. Never widen from this command.
 
 The watchdog polls at 15-second intervals plus probe time. Integration GMP
-scrapes every 120 seconds. The 15-minute evaluation and hard four-hour stop
-include startup. Extend only below 300 hit + miss + failed lookups. Exclude
+scrapes every 120 seconds. The read query and projection start at the
+admitting rule's `updated_at`. Waiting at READY contributes no time to
+that rate. The 15-minute evaluation and hard four-hour stop include startup.
+Stop if admission is still closed at 15 minutes. Once admitted, extend
+only below 300 hit + miss + failed lookups. Exclude
 unboosted. Stop on any reallocation, owner mismatch, control request, read
 projection over 3M/day or failed loads over 5% of loaded + failed. For
 independently confirmed leakage, interrupt the watchdog immediately.
@@ -87,6 +90,9 @@ The mismatch counter detects cache identity errors and cannot detect all
 semantic leakage. Keep the paired synthetic isolation check.
 
 At sample require positive hits and same-interval primary dispatch deltas.
+Each control contributes increments between consecutive observations of
+its pod UID. Departed controls keep their accrued totals. The first scrape
+of a new or returning control sets its baseline.
 Divide CUDA seconds by timed input seconds (actual model samples / 16000)
 for each arm, with canary at most 1.06 times controls. Reject missing CUDA
 coverage. Compare unknown-result windows and empty_asr_attempt events per

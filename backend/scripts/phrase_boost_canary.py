@@ -7,6 +7,7 @@ for the reserved slot, distinct full-pool decision and independent backstop.
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import json
 import signal
 import subprocess
@@ -141,11 +142,23 @@ def snapshot(start):
     return {p['metadata']['uid']: (p in trial, result) for p, result in zip(live, results)}
 
 
+def admission_time(ready_at):
+    state = active_rule()
+    if not state['active'] or not (state.get('rollout_percentage', 0) > 0 or state.get('allow_uids')):
+        return None
+    # The flag writer records the UTC update in the same transaction as the rule.
+    opened = datetime.fromisoformat(state['updated_at'])
+    require(opened.tzinfo is not None and ready_at <= opened.timestamp() <= time.time(), 'invalid_admission_time')
+    return opened.timestamp()
+
+
 def observe(start):
     initial = True
-    baseline = None
+    previous = {}
+    canary, control = Counter(), Counter()
     trial_id = None
-    measured_from = start
+    measured_from = None
+    ready_at = None
     while True:
         elapsed = int(time.time()) - start
         if elapsed >= CAP:
@@ -153,12 +166,11 @@ def observe(start):
         require(elapsed >= 0, 'future_clock')
         rows = snapshot(start)
         ids = [uid for uid, (trial, _) in rows.items() if trial]
-        if baseline is None:
+        if ready_at is None:
             require(not active_rule()['active'], 'premature_admission')
             if ids:
                 (trial_id,) = ids
-                baseline = rows
-                measured_from = int(time.time())
+                ready_at = time.time()
                 print('READY one canary and verified controls. Release owns admission.', flush=True)
             elif elapsed >= 900:
                 return 'missing_canary'
@@ -167,15 +179,21 @@ def observe(start):
                 initial = False
         else:
             require(ids == [trial_id], 'canary_replaced')
-            canary, control = Counter(), Counter()
+            if measured_from is None:
+                measured_from = admission_time(ready_at)
+                if measured_from is None and elapsed >= 900:
+                    return 'missing_admission'
+        if measured_from is not None:
+            # Keep completed intervals even after scale-in. A new or returning
+            # UID establishes its own baseline without importing earlier work.
             for uid, (trial, counters) in rows.items():
-                if uid not in baseline:
-                    baseline[uid] = rows[uid]
+                if uid not in previous:
+                    continue
                 delta = counters.copy()
-                delta.subtract(baseline[uid][1])
+                delta.subtract(previous[uid][1])
                 require(all(v >= 0 for v in delta.values()), 'counter_reset')
                 (canary if trial else control).update(delta)
-            duration = max(1, int(time.time()) - measured_from)
+            duration = max(1, int(time.time() - measured_from))
             loads = server(duration)
             elapsed = int(time.time()) - start
             status = decision(elapsed, canary, control, loads, duration=duration)
@@ -194,6 +212,7 @@ def observe(start):
             )
             if status != 'sampling':
                 return status
+        previous = rows
         time.sleep(max(0, min(15, start + CAP - time.time())))
 
 

@@ -2,6 +2,7 @@
 
 from collections import Counter
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 from math import ceil
 import os
@@ -257,6 +258,63 @@ def test_absolute_stops_do_not_wait_for_a_sample():
         gate.worker(page(1), 2, True)
 
 
+def owner_rule(opened):
+    return {
+        'active': True,
+        'rollout_percentage': 100,
+        'updated_at': datetime.fromtimestamp(START + opened, timezone.utc).isoformat(),
+    }
+
+
+def run_observer(monkeypatch, frames, opened, reads=100):
+    frames = iter(frames)
+    durations = []
+    now, rows = next(frames)
+
+    def advance(_):
+        nonlocal now, rows
+        now, rows = next(frames)
+
+    def server(duration):
+        durations.append(duration)
+        return {'loaded': 19, 'failed': 1, 'reads': reads}
+
+    monkeypatch.setattr(ops, 'time', SimpleNamespace(time=lambda: START + now, sleep=advance))
+    monkeypatch.setattr(ops, 'snapshot', lambda _: rows)
+    monkeypatch.setattr(ops, 'active_rule', lambda: owner_rule(opened) if now >= opened else {'active': False})
+    monkeypatch.setattr(ops, 'server', server)
+    return ops.observe(START), durations
+
+
+def test_control_scale_in_retains_observed_work_and_replacement_starts_at_zero(monkeypatch, capsys):
+    canary, control, _ = evidence()
+    old = Counter(windows=800, failures=4, empty=2, audio_seconds=1000, gpu_seconds=5)
+    new = Counter(windows=9000, audio_seconds=9000, gpu_seconds=900)
+    frames = [
+        (5, {'pb': (True, Counter()), 'a': (False, Counter()), 'b': (False, Counter())}),
+        (120, {'pb': (True, Counter(hit=1)), 'a': (False, old), 'b': (False, control)}),
+        (240, {'pb': (True, Counter(hit=1, miss=1)), 'c': (False, new), 'b': (False, control)}),
+        (360, {'pb': (True, canary), 'c': (False, new + control), 'b': (False, control)}),
+    ]
+    # Dropping a's cheap windows or importing c's prior work would pass the GPU gate.
+    assert run_observer(monkeypatch, frames, opened=10)[0] == 'gpu'
+    report = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert report['control'] == old + control + control
+
+
+def test_read_projection_excludes_idle_ready_time(monkeypatch):
+    canary, control, _ = evidence()
+    idle = {'pb': (True, Counter()), 'a': (False, Counter())}
+    frames = [(5, idle), (600, idle), (725, {'pb': (True, canary), 'a': (False, control)})]
+    # 4,200 reads in 120 admitted seconds project to 3,024,000 per day.
+    assert run_observer(monkeypatch, frames, opened=605, reads=4200) == ('read_budget', [120])
+
+
+def test_waiting_for_admission_does_not_reset_the_evaluation_deadline(monkeypatch):
+    idle = {'pb': (True, Counter()), 'a': (False, Counter())}
+    assert run_observer(monkeypatch, [(5, idle), (900, idle)], opened=901) == ('missing_admission', [])
+
+
 @pytest.mark.parametrize('stop', ['breach', 'cutoff', 'clean'])
 def test_autonomous_stop_orders_real_rollback_commands_without_surge(monkeypatch, stop):
     on = render(True)
@@ -304,7 +362,7 @@ def test_autonomous_stop_orders_real_rollback_commands_without_surge(monkeypatch
             assert args[2] == '--inactive'
             events.append('deactivate')
             active = False
-        return json.dumps({'active': active})
+        return json.dumps(owner_rule(10) if active else {'active': False})
 
     def live(_):
         nonlocal active
