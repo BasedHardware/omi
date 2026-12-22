@@ -116,6 +116,12 @@ SUBMIT_HANDOFF_MARGIN_SECONDS = 300
 SAMPLE_RATE = 16000
 # resume() found the fence terminal; route() may replace exactly that fence.
 REROUTE = 'go_reroute'
+# Absolute limit on new declared Record claims per UTC day, across replicas. The share is
+# hashed, so it sets only an expected fraction; this bounds the count. About 1.7% of the
+# ~60,000 eligible recordings a day: above 1% needs a new approval and a reviewed raise.
+DECLARED_DAILY_CLAIM_CAP = 1000
+# One counter row per UTC day, written in the claim transaction.
+QUOTA_TABLE = 'declared_record_quota'
 
 OUTCOMES = (
     'accepted',
@@ -166,6 +172,7 @@ _DECLINES = {
         'server_batch_only_declared',
         'server_batch_only_auto',
         'declared_unselected',
+        'declared_cap',
         'language',
         'units',
         'too_long',
@@ -207,6 +214,7 @@ DECLARED_REFUSALS = (
     'claim_changed',
     'live_fence',
     'retained',
+    'declared_cap',
     'python_owned',
     'workerd_refused',
     'workerd_unavailable',
@@ -637,6 +645,7 @@ def _claim(
     ``claimed``; ``python`` when Python owns the row; ``live`` when a Go fence is
     present that is not the exact one ``resume()`` proved terminal. ``stale``
     when the current pin or reservation no longer permits this submission.
+    ``capped`` when a new declared recording finds today's absolute cap spent.
     ``retained`` prevents fallback to either engine.
     """
 
@@ -644,6 +653,8 @@ def _claim(
     external = external_native_record_enabled(uid)
     protected = protected_native_record_enabled(uid)
     selected = declared_server_batch and declared_record_selected(uid, content)
+    cap = DECLARED_DAILY_CLAIM_CAP
+    day = datetime.fromtimestamp(now, timezone.utc).strftime('%Y%m%d')
 
     def body(tx):
         latest = tx.get('jobs', segment)
@@ -656,9 +667,16 @@ def _claim(
         continuing = (
             continuation and declared_server_batch and go_owned(fence) and fence.get('server_batch_only') is True
         )
-        if declared_server_batch and not fence and not selected:
-            # A first claim rechecks the per-recording share; any existing fence ignores it.
-            return 'stale'
+        quota = None
+        if declared_server_batch and not fence:
+            # A first claim rechecks the per-recording share and takes one slot of the
+            # absolute daily cap in this transaction; any existing fence ignores both.
+            if not selected:
+                return 'stale'
+            quota = tx.get(QUOTA_TABLE, day)
+            used = quota.get('claims', 0)
+            if type(used) is not int or not 0 <= used < cap:
+                return 'capped'
         if fence.get('submit_state') == 'retry' and fence.get('upload_revision') == marker['upload_revision']:
             if marker['handle'] != fence.get('job_id'):
                 return 'stale'
@@ -768,6 +786,8 @@ def _claim(
                         'handoff_started_at': datetime.fromtimestamp(now, timezone.utc),
                     },
                 )
+        if quota is not None:
+            tx.put(QUOTA_TABLE, day, {'claims': quota.get('claims', 0) + 1, 'cap': cap, 'day': day})
         preserved_usage = (
             {key: fence[key] for key in _PRESERVED_USAGE_FIELDS if key in fence}
             if fence.get('usage_committed_at') is not None
@@ -1391,6 +1411,8 @@ async def route(
             return {'outcome': 'go_held'}
         if claimed == 'stale':
             return await decline('ineligible', 'claim_changed')
+        if claimed == 'capped':
+            return await decline('ineligible', 'declared_cap')
         if claimed == 'live':
             if declared_new:
                 _declared('refused', 'live_fence')

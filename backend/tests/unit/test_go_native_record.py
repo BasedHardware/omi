@@ -2118,6 +2118,8 @@ def declared_run(external_record, monkeypatch):
     import database.batch_pipeline_backfill_usage as usage
 
     store = external_record
+    # Python admission names the store's namespace before its intake transaction.
+    store.namespace = 'batch_pipeline_test_live'
     monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
     store.rows[TARGET]['server_batch_only'] = True
@@ -2867,3 +2869,43 @@ def test_declared_counters_by_case(declared_run, monkeypatch, case):
     assert delta['continued'] == int(case == 'continued')
     assert delta['returned'] == int(case == 'returned')
     assert _declared_stage('refused', 'claim_changed') - refused == int(case == 'claim_changed')
+
+
+QUOTA_DAY = ('declared_record_quota', SEALED.strftime('%Y%m%d'))
+
+
+@pytest.mark.parametrize(
+    ('cap', 'used', 'claims'), [('0', None, False), ('1', None, True), ('1', 1, False), ('2', 1, True)]
+)
+def test_declared_daily_cap_bounds_new_claims(external_record, monkeypatch, cap, used, claims):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    monkeypatch.setattr(go_native_record, 'DECLARED_DAILY_CLAIM_CAP', int(cap))
+    store = external_record
+    store.rows[JOB]['record_snapshot'] = {'language': 'en', 'server_batch_only': True}
+    if used is not None:
+        store.rows[QUOTA_DAY] = {'claims': used, 'cap': int(cap), 'day': QUOTA_DAY[1]}
+    posts = []
+    result = _route_declared(store, monkeypatch, posts)
+    assert bool(posts) is claims
+    if claims:
+        assert store.rows[FENCE]['engine'] == 'go'
+        assert store.rows[QUOTA_DAY]['claims'] == (used or 0) + 1
+    else:
+        assert result is None and not store.rows.get(FENCE)
+        assert store.rows.get(QUOTA_DAY, {}).get('claims') == used
+
+
+def test_declared_daily_cap_never_blocks_recordings_already_on_go(declared_drains, monkeypatch):
+    run = declared_drains
+    store = run.store
+    assert store.rows[QUOTA_DAY]['claims'] == 1
+    monkeypatch.setattr(go_native_record, 'DECLARED_DAILY_CLAIM_CAP', 0)
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed'
+    store.rows[TARGET]['record_upload_revision'] = 4
+    store.rows[JOB]['state'] = 'record_pending'
+    run.drain()
+    run.drain()
+    assert store.rows[JOB]['state'] == 'committed' and store.rows[FENCE]['upload_revision'] == 4
+    assert store.rows[QUOTA_DAY]['claims'] == 1
+    assert len(run.posts) == 2 and len(run.hourly) == 1

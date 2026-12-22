@@ -123,10 +123,10 @@ def measure(mode):
                 m.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'false')
                 _fake.rows[t.TARGET]['record_upload_revision'] = 4
                 ref(*t.TARGET).update({'record_upload_revision': 4})
-                ref(*t.JOB).update({'state': 'record_pending', 'available_at': 0})
+                ref(*t.JOB).update({'state': 'record_pending'})
                 for index in (3, 4):
                     job = ref(*t.JOB).get().to_dict()
-                    live.time.time = lambda: max(job['available_at'], 1) + 1
+                    live.time.time = lambda: job['available_at'] + 1
                     await run_drain(f'drain{index}')
 
         original = live.drain_recordings
@@ -155,6 +155,7 @@ def measure(mode):
             'total': total,
             'job_state': job.get('state'),
             'fence_engine': fence.get('engine'),
+            'fence_revision': fence.get('upload_revision'),
             'paid_seconds': fence.get('usage_committed_seconds'),
             'python_intake': bool(job.get('record_admitted_at') or job.get('state') not in (None, 'record_pending')),
         }
