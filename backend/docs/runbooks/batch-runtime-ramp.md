@@ -148,25 +148,31 @@ at most 120 seconds, then pauses. A pause or an open takes effect within about
 keeps its audio; custody never moves. Owners already `to_python` keep today's
 operator-driven path. The protected Step 0 owner is outside this control.
 
-Hard precondition for opening intake or raising the percent. No older Python or
-apid revision may serve uploads: an older Python parks enrolled owners at percent
-0, and an older apid starts a handback. Every service that serves uploads must run
-this change: Cloud Run `backend`, `backend-sync`, `backend-sync-backfill` and
-`backend-integration`, GKE `backend-listen` (the same Python image), and the Go
-`apid` workload. Prove it for each at the `ro-prod` tier with
-`backend/scripts/serving_has.py <merge SHA> <service>` (add `--gke` for the GKE
-workloads); it must print `SERVING_HAS yes` from the serving revisions' image
-digests, never from a build or the spec. Merging changes no serving state:
-production has percent 0 and no pause document, so Go intake stays closed.
+Merge this change LAST, then open at once. Today, at percent 0, a waiting owner's
+retry is handed back to Python and the upload lands. After this change that retry
+gets a 503 until an operator opens intake, so the gap between deploy and open is a
+service gap for every enrolled owner (about 1,798 `to_go` or `go` owners were
+enrolled at 2026-12-22 20:28Z). Sequence: ship every other condition for opening first;
+merge; deploy the Python services with `backend-sync` last, then `apid`; prove all five
+upload services below; open. Target 30 minutes from merge to open, hard limit 6 hours.
+
+No older Python or apid revision may serve uploads: an older Python parks enrolled
+owners at percent 0, and an older apid starts a handback. The upload services are Cloud
+Run `backend`, `backend-integration` and `backend-sync`, GKE `backend-listen` (the same
+Python image) and the Go `apid` workload. `backend-sync-backfill` is not listed: it
+served 0 requests on 2026-12-22 and is being retired (SCA-9923). The script proves
+each service itself with `backend/scripts/serving_has.py <sha> <service>` (add `--gke`
+for `apid` and `backend-listen`) at the `ro-prod` tier; it must print `SERVING_HAS yes`
+from the serving revisions' image digests, never from a build or the spec.
 
 To open or pause use `backend/scripts/go_batch_intake.py` (prod-operator tier,
 dry run by default, compare-and-set on the current document, prints before and
 after). Opening requires `--confirmed-revisions` with a proven source SHA for each
-of the six services above; it is recorded in the document. Pausing never needs it.
+of the five services above, and the script re-reads what is serving and refuses if any differs. It also refuses while `backend/config/incident-29267.txt` still ends in HOLD. The confirmed revisions are recorded in the document. The script targets Firestore database `omi-uc1` and prints it. Pausing never needs it.
 
 ```text
 go_batch_intake.py --state open --actor <actor> --reason "<ticket> <why>" \
-  --confirmed-revisions apid=<sha>,backend=<sha>,backend-integration=<sha>,backend-listen=<sha>,backend-sync=<sha>,backend-sync-backfill=<sha> [--apply]
+  --confirmed-revisions apid=<sha>,backend=<sha>,backend-integration=<sha>,backend-listen=<sha>,backend-sync=<sha> [--apply]
 go_batch_intake.py --state paused --actor <actor> --reason "<ticket> <why>" [--apply]
 ```
 

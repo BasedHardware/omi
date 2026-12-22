@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 from google.api_core import exceptions as gax
@@ -19,21 +20,46 @@ from google.cloud import firestore
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config.rollout_cohorts import COLLECTION
-from database.rollout_cohorts import GO_BATCH_INTAKE_DOCUMENT, go_batch_intake_open
+from database.firestore_target import resolve_database_id
+from database.rollout_cohorts import GO_BATCH_INCIDENT, GO_BATCH_INTAKE_DOCUMENT, go_batch_intake_open
 
 PROJECT = 'based-hardware'
 # Every service that serves uploads. An older revision on any of them parks enrolled owners at percent 0.
-UPLOAD_SERVICES = ('apid', 'backend', 'backend-integration', 'backend-listen', 'backend-sync', 'backend-sync-backfill')
+# backend-sync-backfill is not listed: it served 0 requests on 2026-12-22 and is being retired (SCA-9923).
+CLOUD_RUN_SERVICES = ('backend', 'backend-integration', 'backend-sync')
+GKE_SERVICES = ('apid', 'backend-listen')
+UPLOAD_SERVICES = tuple(sorted(CLOUD_RUN_SERVICES + GKE_SERVICES))
+HOLD_LINE = '#29267 prod go-batch-bucket-percent HOLD'
 _SHA_RE = re.compile(r'[0-9a-f]{12,40}')
 _ACTOR_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:@|-]{0,63}')
 _REASON_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 _.:,#/@|()-]{4,119}')
+
+
+def incident_holds_ramp() -> bool:
+    """The reviewed incident file still ends in HOLD, the same file that guards the percent."""
+    try:
+        lines = GO_BATCH_INCIDENT.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return True
+    return not lines or lines[-1].strip() == HOLD_LINE
+
+
+def serving_has(sha: str, service: str) -> bool:
+    """True only when serving_has.py proves every serving revision of SERVICE contains SHA (ro-prod)."""
+    command = [sys.executable, str(Path(__file__).with_name('serving_has.py')), sha, service]
+    if service in GKE_SERVICES:
+        command.append('--gke')
+    try:
+        return subprocess.run(command, capture_output=True, timeout=300, check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def _show(doc) -> str:
     return json.dumps(doc, sort_keys=True, default=str)
 
 
-def main(argv=None, *, client_factory=None, now=None) -> int:
+def main(argv=None, *, client_factory=None, now=None, hold=incident_holds_ramp, verify=serving_has) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state', choices=('open', 'paused'), required=True)
     parser.add_argument('--actor', required=True)
@@ -55,6 +81,19 @@ def main(argv=None, *, client_factory=None, now=None) -> int:
         if sorted(confirmed) != sorted(UPLOAD_SERVICES) or not all(_SHA_RE.fullmatch(v) for v in confirmed.values()):
             print('Opening needs --confirmed-revisions SERVICE=SHA for every upload service.', file=sys.stderr)
             return 2
+        if hold():
+            print(
+                'Refused: backend/config/incident-29267.txt still holds the ramp (last line is HOLD).', file=sys.stderr
+            )
+            return 2
+        stale = [name for name, sha in sorted(confirmed.items()) if not verify(sha, name)]
+        if stale:
+            print(
+                'Refused: serving_has does not prove these services serve the given SHA:',
+                ', '.join(stale),
+                file=sys.stderr,
+            )
+            return 2
     if not _ACTOR_RE.fullmatch(args.actor) or not _REASON_RE.fullmatch(args.reason):
         print('Invalid --actor or --reason.', file=sys.stderr)
         return 2
@@ -69,15 +108,13 @@ def main(argv=None, *, client_factory=None, now=None) -> int:
         **({'confirmed_revisions': confirmed} if confirmed else {}),
     }
     have_tier = os.getenv('GCP_AGENT_TIER') == 'prod-operator' and bool(os.getenv('GOOGLE_APPLICATION_CREDENTIALS'))
-    if not have_tier and client_factory is None:
-        if args.apply:
-            print('Select the prod-operator GCP tier before applying.', file=sys.stderr)
-            return 2
-        print('Dry run: no credentials, so the current document was not read.')
-        print('after :', _show(after))
-        return 0
+    if args.apply and not have_tier and client_factory is None:
+        print('Select the prod-operator GCP tier before applying.', file=sys.stderr)
+        return 2
     try:
-        client = (client_factory or firestore.Client)(project=PROJECT)
+        database = resolve_database_id(PROJECT)
+        print('target:', PROJECT, database)
+        client = (client_factory or firestore.Client)(project=PROJECT, database=database)
         ref = client.collection(COLLECTION).document(GO_BATCH_INTAKE_DOCUMENT)
         snapshot = ref.get(timeout=5.0, retry=None)
         before = (snapshot.to_dict() or {}) if snapshot.exists else None

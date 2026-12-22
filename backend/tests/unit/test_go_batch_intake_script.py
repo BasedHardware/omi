@@ -31,17 +31,29 @@ class Ref:
         self.data = doc
 
 
+SEEN = []
+
+
 def factory(ref):
     client = SimpleNamespace(
         collection=lambda name: SimpleNamespace(document=lambda doc: ref if doc == 'go-batch-intake' else None),
         write_option=lambda **kw: kw,
     )
-    return lambda project: client
+
+    def make(project, database):
+        SEEN.append((project, database))
+        return client
+
+    return make
 
 
 def run(ref, *extra):
     return script.main(
-        ['--state', 'open', *ARGS, '--confirmed-revisions', CONFIRMED, *extra], client_factory=factory(ref), now=NOW
+        ['--state', 'open', *ARGS, '--confirmed-revisions', CONFIRMED, *extra],
+        client_factory=factory(ref),
+        now=NOW,
+        hold=lambda: False,
+        verify=lambda sha, name: True,
     )
 
 
@@ -79,6 +91,7 @@ def test_bad_actor_or_reason_and_missing_tier_are_refused(monkeypatch):
     )
     assert script.main(['--state', 'open', '--actor', 'ops', '--reason', 'no'], client_factory=factory(Ref(None))) == 2
     monkeypatch.delenv('GCP_AGENT_TIER', raising=False)
+    monkeypatch.setattr(script, 'incident_holds_ramp', lambda: False)
     assert script.main(['--state', 'open', *ARGS, '--apply']) == 2
 
 
@@ -89,7 +102,49 @@ def test_opening_needs_a_revision_for_every_upload_service(capsys):
         ['--confirmed-revisions', 'apid=0123456789ab'],
         ['--confirmed-revisions', CONFIRMED.replace('0123456789ab', 'main', 1)],
     ):
-        assert script.main(['--state', 'open', *ARGS, '--apply', *flags], client_factory=factory(ref), now=NOW) == 2
+        assert (
+            script.main(
+                ['--state', 'open', *ARGS, '--apply', *flags],
+                client_factory=factory(ref),
+                now=NOW,
+                hold=lambda: False,
+                verify=lambda s, n: True,
+            )
+            == 2
+        )
     assert ref.writes == []
     # Pausing never needs it.
     assert script.main(['--state', 'paused', *ARGS, '--apply'], client_factory=factory(ref), now=NOW) == 0
+
+
+def test_the_client_targets_the_named_production_database(capsys):
+    """Production has only omi-uc1 and omi-flags: a client without a database would fail on (default)."""
+    SEEN.clear()
+    assert run(Ref(None)) == 0
+    assert SEEN == [('based-hardware', 'omi-uc1')]
+    assert 'target: based-hardware omi-uc1' in capsys.readouterr().out
+
+
+def test_opening_is_refused_while_the_incident_holds_the_ramp_or_a_service_serves_another_revision(capsys):
+    ref = Ref(None)
+    common = ['--state', 'open', *ARGS, '--confirmed-revisions', CONFIRMED, '--apply']
+    assert script.main(common, client_factory=factory(ref), now=NOW, hold=lambda: True, verify=lambda s, n: True) == 2
+    assert 'incident-29267' in capsys.readouterr().err
+    assert (
+        script.main(common, client_factory=factory(ref), now=NOW, hold=lambda: False, verify=lambda s, n: n != 'apid')
+        == 2
+    )
+    assert 'apid' in capsys.readouterr().err
+    assert ref.writes == []
+
+
+def test_the_hold_check_reads_the_incident_file(tmp_path, monkeypatch):
+    path = tmp_path / 'incident.txt'
+    monkeypatch.setattr(script, 'GO_BATCH_INCIDENT', path)
+    path.write_text('# note\n#29267 prod go-batch-bucket-percent HOLD\n')
+    assert script.incident_holds_ramp() is True
+    path.write_text('# note\n#29267 prod go-batch-bucket-percent revision=92 percent=1.0 actor=a reason=r\n')
+    assert script.incident_holds_ramp() is False
+    assert script.incident_holds_ramp.__module__  # unreadable file also holds
+    monkeypatch.setattr(script, 'GO_BATCH_INCIDENT', tmp_path / 'missing.txt')
+    assert script.incident_holds_ramp() is True
