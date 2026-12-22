@@ -30,6 +30,7 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from utils.sync.processing_hold import ProcessingDeferred
 from database.firestore_workload import Workload, firestore_workload
 from database import conversations as conversations_db
+from database import finalization_tasks
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.redis_db import get_cached_user_geolocation
@@ -61,6 +62,7 @@ from utils.conversations.process_conversation import (
     TERMINAL_NO_DERIVED_EFFECTS_FIELD,
     extract_memories,
     process_conversation,
+    replay_finalization_tasks,
     save_structured_vector,
 )
 from utils.conversations import lifecycle as lifecycle_service
@@ -649,8 +651,8 @@ async def _finalize_admitted_conversation(
         if fanout['status'] != 'claimed':
             raise ConversationFinalizationError('fanout_lease_conflict')
 
-        # Emit the processing bundle, or replay memory extraction, only behind
-        # the winning claim. Summary indexing is independent of intelligence.
+        # Run the processing bundle or replay memory and pending task capture
+        # only behind the winning claim. Summary indexing is independent of intelligence.
         # TERMINAL_NO_DERIVED_EFFECTS suppresses only that intelligence bundle,
         # the empty-bundle memory fallback, and third-party app webhooks. Capture
         # receipt, keyframes, and arrival intent are not derived intelligence
@@ -729,6 +731,11 @@ async def _finalize_admitted_conversation(
                 after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
+            if conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id:
+                stage = 'task_capture'
+                await run_blocking(
+                    lifecycle_executor(uid), replay_finalization_tasks, uid, conversation, trigger, finalization_job_id
+                )
         stage = 'integrations'
         if not skip_derived_effects:
             await trigger_external_integrations(
