@@ -221,7 +221,9 @@ export function AboutTab(): React.JSX.Element {
         title="Receive beta updates"
         note={
           channelError && (
-            <p className="text-xs text-white/60">Couldn't change the update channel. Try again.</p>
+            <p className="text-xs text-white/60">
+              Couldn&apos;t change the update channel. Try again.
+            </p>
           )
         }
         subtitle="Get pre-release versions early. Beta builds get new features first but may be less stable. Turn off to stay on stable releases."
