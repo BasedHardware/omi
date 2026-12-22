@@ -627,3 +627,25 @@ def test_pause_rollback_still_requires_the_operator_gate(monkeypatch):
     opened(store)
     assert merge(store)['segment_id'] == 'old' and tokens(store) == 1
     count.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'fresh,enqueued,marked', [(False, NOW - 10, True), (True, NOW - 10, False), (False, NOW + 1, False)]
+)
+def test_unmetered_piece_queued_behind_a_released_one_is_marked_released(fresh, enqueued, marked):
+    """The closed gate held it too, whatever its capture clock says: it must get no model work."""
+    store = MemoryStore()
+    ready(store, 'head')
+    ready(store, 'behind', fresh=fresh, capture=1100)
+    put(store, 'jobs', 'behind', {**store.rows['jobs', 'behind'], 'stt_route': None, 'enqueued_at': enqueued})
+    opened(store)
+    committed = [merge(store)['segment_id'], merge(store, NOW + 2)['segment_id']]
+    assert sorted(committed) == ['behind', 'head'] and tokens(store) == 1
+    assert store.rows['results', 'behind'].get('backlog_release', False) is marked
+
+
+def test_unmetered_piece_is_not_marked_without_a_release():
+    store = MemoryStore()
+    ready(store, 'a')
+    put(store, 'jobs', 'a', {**store.rows['jobs', 'a'], 'stt_route': None, 'enqueued_at': NOW - 10})
+    assert 'backlog_release' not in merge(store)

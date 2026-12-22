@@ -1168,6 +1168,12 @@ class OrderedMerge:
                 if backlog['refusal']:
                     return None
                 entry['backlog_release'] = True
+                owner['backlog_released_at'] = now
+            elif job.get('fresh_capture') is not True and job.get('enqueued_at', 0) < owner.get(
+                'backlog_released_at', 0
+            ):
+                # Queued behind a released piece: the closed gate held it too, so it is released speech.
+                entry['backlog_release'] = True
             if aged_gpu_release:
                 entry['aged_gpu_release'] = True
             tx.put('results', job['segment_id'], entry)
@@ -1578,7 +1584,7 @@ class OrderedMerge:
             record_queue_rows(head['visited_ready'], 'noop')
         if backlog.get('refusal'):
             backlog_release.REFUSED.labels(backlog['refusal']).inc()
-        if entry and entry.get('backlog_release'):
+        if entry and backlog.get('gate') is not None:
             backlog_release.COMMITTED.inc()
             backlog_release.TOKENS_GRANTED.inc()
             if key in backlog['gate'].owner_keys:
