@@ -244,28 +244,86 @@ func TestReplayedReceiptKeepsStagedAudio(t *testing.T) {
 	for _, keep := range []bool{true, false} {
 		t.Run(fmt.Sprintf("keep %t", keep), func(t *testing.T) {
 			k := newKeptAudio(t, keep)
-			k.failGPU(new(6.0))
-			leases, err := k.gpu.claimVendor(t.Context(), session.Modulate)
-			if err != nil || len(leases) != 1 {
-				t.Fatalf("claim: %v %v", leases, err)
-			}
-			k.tenant(func(a queue.Admitting) error {
-				token := leases[0].Reservation()
-				if granted, authErr := k.gpu.store.Authorize(t.Context(), a, handoverKey(), token); authErr != nil || !granted {
-					t.Fatalf("authorize: %t %v", granted, authErr)
-				}
-				return k.gpu.store.RecordVendorReceipt(t.Context(), a, handoverKey(), token,
-					session.Result{Paid: true, SpeechSeconds: 6, Payload: []byte(`{"words":[]}`)})
-			})
-			if replayed, err := k.gpu.store.ReplayVendorReceipt(t.Context(), session.Modulate); err != nil || !replayed {
-				t.Fatalf("replay: %t %v", replayed, err)
-			}
-			k.purge()
+			k.replayReceipt()
 			row := k.want(session.Complete, session.Modulate)
 			if kept := k.bucket.names() != ""; kept != keep || (row.Object.URI != "") != keep {
 				t.Fatalf("kept %t with reference %q", kept, row.Object.URI)
 			}
 		})
+	}
+}
+
+func (k keptAudio) replayReceipt() {
+	k.t.Helper()
+	k.failGPU(new(6.0))
+	leases, err := k.gpu.claimVendor(k.t.Context(), session.Modulate)
+	if err != nil || len(leases) != 1 {
+		k.t.Fatalf("claim: %v %v", leases, err)
+	}
+	k.tenant(func(a queue.Admitting) error {
+		token := leases[0].Reservation()
+		if granted, authErr := k.gpu.store.Authorize(k.t.Context(), a, handoverKey(), token); authErr != nil || !granted {
+			k.t.Fatalf("authorize: %t %v", granted, authErr)
+		}
+		return k.gpu.store.RecordVendorReceipt(k.t.Context(), a, handoverKey(), token,
+			session.Result{Paid: true, SpeechSeconds: 6, Payload: []byte(`{"words":[]}`)})
+	})
+	if replayed, err := k.gpu.store.ReplayVendorReceipt(k.t.Context(), session.Modulate); err != nil || !replayed {
+		k.t.Fatalf("replay: %t %v", replayed, err)
+	}
+	k.purge()
+}
+
+// A receipt can be recovered after its journal was revoked.
+func TestReplayedReceiptOfRevokedJournalLosesStagedAudio(t *testing.T) {
+	db := docstoretest.Open(t)
+	root := db.Raw.Doc("pendant_journal_prod/" + session.OwnerKey("owner"))
+	for state, kept := range map[string]bool{"open": true, "erasing": false} {
+		t.Run(state, func(t *testing.T) {
+			k := newKeptAudio(t, true)
+			k.gpu.store.Plans = &sessionstore.PlanReader{Docs: db.Store, Clock: clock.System{}}
+			if _, err := root.Set(t.Context(), map[string]any{"generation": 0, "state": "open"}); err != nil {
+				t.Fatal(err)
+			}
+			k.exec(`UPDATE session_chunks SET metadata=metadata||'{"journal_generation":0}'`)
+			if _, err := root.Set(t.Context(), map[string]any{"generation": 0, "state": state}); err != nil {
+				t.Fatal(err)
+			}
+			k.replayReceipt()
+			row := k.want(session.Complete, session.Modulate)
+			if (k.bucket.names() != "") != kept || (row.Object.URI != "") != kept {
+				t.Fatalf("objects %q with reference %q, want kept %t", k.bucket.names(), row.Object.URI, kept)
+			}
+		})
+	}
+}
+
+// The purge keeps the receipt, so an upload repeated after the owner restores
+// sync is answered from it and is not transcribed again.
+func TestPurgedCompletedChunkReplaysAsReceipt(t *testing.T) {
+	k := newKeptAudio(t, true)
+	k.completeGPU()
+	for i, refused := range []bool{true, false} {
+		if err := k.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234+int64(i), 0),
+			Refused: refused, PurgeStaging: refused}); err != nil {
+			t.Fatal(err)
+		}
+		k.purge()
+	}
+	prior := k.want(session.Complete, session.GPU)
+	if prior.Object != (session.ObjectRef{}) || k.bucket.names() != "" {
+		t.Fatalf("purge left %+v", prior.Object)
+	}
+	k.tenant(func(a queue.Admitting) error {
+		row, inserted, err := k.gpu.store.Admit(t.Context(), a, prior)
+		if err != nil || inserted || row.State != session.Complete {
+			t.Fatalf("replay = %+v %t %v", row, inserted, err)
+		}
+		return nil
+	})
+	k.want(session.Complete, session.GPU)
+	if k.bucket.names() != "" {
+		t.Fatal("a replay staged audio again")
 	}
 }
 

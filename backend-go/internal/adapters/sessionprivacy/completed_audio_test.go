@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// A transcribed or silent chunk can keep its source audio. Every kind of erase must reach it.
+// A transcribed chunk keeps its source audio. Every kind of erase must reach it.
 func TestEveryPurgeErasesACompletedChunksAudio(t *testing.T) {
 	for name, erase := range map[string]func(Store) error{
 		"conversation deletion": func(s Store) error { return s.EnqueueConversation(t.Context(), "owner", "conv") },
@@ -24,14 +24,13 @@ func TestEveryPurgeErasesACompletedChunksAudio(t *testing.T) {
 				INSERT INTO queue_tenants(uid) VALUES ('owner');
 				INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','conv',1,3);
 				INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,metadata)
-				VALUES ('owner','spoken','s',1,2,'complete',now(),'gs://fixture/spoken',7,'{}'),
-				       ('owner','quiet',NULL,2,3,'silent',now(),'gs://fixture/quiet',7,'{"conversation_id":"conv"}')`); err != nil {
+				VALUES ('owner','spoken','s',1,2,'complete',now(),'gs://fixture/spoken',7,'{}')`); err != nil {
 				t.Fatal(err)
 			}
 			if err := erase(s); err != nil {
 				t.Fatal(err)
 			}
-			staged := map[string]bool{"spoken": true, "quiet": true}
+			staged := map[string]bool{"spoken": true}
 			remove := func(_ context.Context, _, key string) error {
 				if key == "" {
 					clear(staged)
