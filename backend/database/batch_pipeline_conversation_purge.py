@@ -43,6 +43,7 @@ from database._client import get_data_plane_firestore_client
 from database import batch_pipeline_privacy_queries as queries
 from database import record_wal_capacity
 from utils.batch_pipeline.record_wal_erasure import conversation_objects
+from utils.batch_pipeline.provider_attempt_evidence import conversation_key as attempt_evidence_conversation_key
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_purge import NAMESPACES
 from database.batch_pipeline_purge import delete_job as _delete_job
@@ -67,8 +68,9 @@ DEPENDENT_TABLES = (
     'coalesce_groups',
     'coalesce_sources',
     'coalesce_heads',
-    # Appended last: a resumed checkpoint names tables by index, so earlier positions never move.
+    # Append new tables only; durable checkpoint indexes in existing positions must not move.
     'language_decisions',
+    'provider_attempt_evidence',
 )
 # A unit stops starting rows at either bound; each row is a few bounded RPCs.
 UNIT_MAX_ROWS = 10
@@ -311,6 +313,9 @@ def purge_conversations(
                     in_transaction=lambda body: _in_transaction(client, body),
                 )
                 return
+            if table == 'provider_attempt_evidence':
+                _fenced_delete(client, snapshot.reference, authority.fence)
+                return
             if table == 'artifacts':
                 pending = _erase_artifact(
                     uid, namespace, snapshot, data, remote_delete(authority), fence=authority.fence, client=client
@@ -409,6 +414,14 @@ def purge_conversations(
                         matches = []
                         for snapshot in rows:
                             data = snapshot.to_dict() or {}
+                            if table == 'provider_attempt_evidence':
+                                conversation_keys = data.get('conversation_keys') or []
+                                if any(
+                                    attempt_evidence_conversation_key(key, conversation_id) in conversation_keys
+                                    for conversation_id in members
+                                ):
+                                    matches.append((snapshot, data))
+                                continue
                             if (
                                 belongs(data)
                                 or (table in {'artifacts', 'projections'} and data.get('segment_id') in segments)

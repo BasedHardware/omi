@@ -14,6 +14,15 @@ def _desc(field):
 BATCH_PIPELINE_INDEX_REQUIREMENTS = (
     *(
         FirestoreIndexRequirement(
+            f'{stage}_provider_attempt_evidence',
+            f'batch_pipeline_{stage}_provider_attempt_evidence',
+            'COLLECTION',
+            (_asc('stage'), _asc('started_at'), _asc('__name__')),
+        )
+        for stage in ('prod', 'dev')
+    ),
+    *(
+        FirestoreIndexRequirement(
             f'batch_pipeline_{stage}_ready_age',
             f'batch_pipeline_{stage}_jobs',
             'COLLECTION',

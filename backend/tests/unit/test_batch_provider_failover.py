@@ -402,6 +402,15 @@ def test_a_credit_refusal_moves_to_the_other_vendor_without_charging_the_first(s
     stage(store, artifacts, vendors, now=201.0).run('p1')
     assert attempts(store) == [('modulate', 'credit_refusal', 0.0), ('soniox', 'ok', 5.0)]
     assert [attempt['eligible_at'] for attempt in job(store)['provider_attempts']] == [100.0, 100.0]
+    evidence = sorted(
+        (row['started_at'], row.get('eligible_at'), row.get('eligibility_source'))
+        for (table, _), row in store.rows.items()
+        if table == 'provider_attempt_evidence'
+    )
+    assert evidence == [
+        (200.0, 100.0, 'provider_admission'),
+        (201.0, 100.0, 'provider_admission'),
+    ]
 
 
 # --- vendor_held ----------------------------------------------------------------------------------
@@ -527,11 +536,18 @@ def test_a_late_result_after_failover_never_overwrites_or_double_merges(store):
     artifacts.fail_persist = True
     assert stage(store, artifacts, vendors).run('p1').outcome == 'retry'  # Modulate answered; persist failed
     first_token = job(store)['provider_intent']['token']
+
+    def evidence_count():
+        return sum(1 for (table, _) in store.rows if table == 'provider_attempt_evidence')
+
+    assert evidence_count() == 1
     artifacts.fail_persist = False
     # Abandoned past the bound: settles as a billable abandoned attempt and fails over.
     abandoned = stage(store, artifacts, vendors, now=200.0 + ABANDON_SECONDS + 1).run('p1')
     assert abandoned.outcome == 'deferred'
+    assert evidence_count() == 1
     assert stage(store, artifacts, vendors, now=1200.0).run('p1').reason == 'processed'
+    assert evidence_count() == 2
     winner = job(store)['result']
     assert attempts(store) == [('modulate', 'abandoned', 5.0), ('soniox', 'ok', 5.0)]
 
@@ -542,6 +558,7 @@ def test_a_late_result_after_failover_never_overwrites_or_double_merges(store):
     assert protocol.settle('p1', first_token, 1300.0, late_uri) is False
     assert job(store)['result'] == winner and job(store)['state'] == 'result_ready'
     assert attempts(store) == [('modulate', 'abandoned', 5.0), ('soniox', 'ok', 5.0)]
+    assert evidence_count() == 2
 
 
 def _item():
