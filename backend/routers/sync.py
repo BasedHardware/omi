@@ -10,7 +10,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import backfill_hours_cap
-from utils.sync import future_capture_request, minimal_redrive, playback_build
+from utils.sync import future_capture_request, minimal_redrive, playback_build, upload_response_attribution
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
@@ -1578,6 +1578,14 @@ async def sync_local_files_v2(
                 evidence=intake_evidence,
                 **({'replay_pin': session_pin} if session_pin else {}),
             )
+            if rollover_skip == 'skip_capture_evidence' and isinstance(record_response, JSONResponse):
+                upload_response_attribution.mark_capture_skip(
+                    record_response,
+                    supplied=x_omi_sync_capture_manifest is not None,
+                    verified=manifest_claims is not None,
+                    bound=has_server_capture_proof,
+                    parsed=bool(capture_claims),
+                )
             if session_pin and not isinstance(record_response, JSONResponse):
                 return go_session_intake.record_refusal(owner, 'go_record_snapshot')
         if isinstance(record_response, JSONResponse):
