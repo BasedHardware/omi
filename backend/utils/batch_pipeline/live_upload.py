@@ -74,7 +74,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import record_wal_packet_diff
+from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -760,6 +760,7 @@ async def _registered_record_response(
     coverage_recovery_handle: str | None = None,
     recovery_file_ids: list[str] | None = None,
     replay_pin=None,
+    rollover_target=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -1017,6 +1018,30 @@ async def _registered_record_response(
         except Exception:
             return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
         if not binding or binding['conversation_id'] != conversation_id:
+            # A rollover never authorizes an append. Either replay the already completed
+            # native job for byte-proven input or keep the original mismatch response.
+            if (
+                binding
+                and rollover_target
+                and rollover_target == conversation_id
+                and replay_pin is None
+                and not prior
+                and jobs
+                and not coalesced
+                and not claims
+                and coverage_recovery_handle is None
+                and not recovery_file_ids
+                and client_device_id
+                and source in ('omi', 'phone')
+                and packet_diff_mode(uid) == 'enforce'
+            ):
+                status = await record_wal_rollover.completed(
+                    *proof_args, binding['conversation_id'], paths, lambda: artifacts_for(store)
+                )
+                if status:
+                    response = start_response(status)
+                    receipt_replayed()
+                    return response
             return _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
     if expired and coverage_recovery_handle is not None and not coverage_recovery:
         return _custody_conflict(_ConflictBranch.RECOVERY_INVALID)

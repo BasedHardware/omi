@@ -1528,6 +1528,24 @@ async def sync_local_files_v2(
                 byok_enabled=byok_enabled,
                 policy=batch_policy,
                 loaded_conversation=record_snapshot if owner else None,
+                # Only this first lookup still knows the original target and complete multipart.
+                # An invalid recovery or position header must not silently become an ordinary replay.
+                rollover_target=(
+                    supplied_conversation_id
+                    if supplied_conversation_id
+                    and supplied_conversation_id == conversation_id
+                    and recording_session_id
+                    and not (session_pin or end_id or recovery_hint or recovery_source_id or ledger or should_lock)
+                    and routing_pin.engine == 'python'
+                    and not custody_lease.upload_session(uid, conversation_id)
+                    and x_omi_wal_coverage_recovery is None
+                    and x_omi_upload_recovered in (None, '0')
+                    and x_omi_upload_journal_recovery in (None, 'fresh')
+                    and x_omi_capture_evidence is None
+                    and filenames == upload_filenames
+                    and len(paths) == len(set(filenames)) == len(filenames)
+                    else None
+                ),
                 evidence=intake_evidence,
                 **({'replay_pin': session_pin} if session_pin else {}),
             )

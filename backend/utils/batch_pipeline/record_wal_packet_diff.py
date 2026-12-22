@@ -381,6 +381,7 @@ def verdict(
     artifacts: Any = None,
     coalesced=False,
     files=None,
+    allow_chunk_windows=True,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
 
@@ -398,7 +399,10 @@ def verdict(
     """
     slices = (attestation or {}).get('slices')
     has_attested = isinstance(slices, list) and bool(slices)
-    if not has_attested:
+    # Rollover must prove exact raw offsets from the committed jobs even if the intake
+    # carries an attestation. A stale or contradictory table cannot broaden coverage.
+    derive = not has_attested or not allow_chunk_windows
+    if derive:
         if coalesced:
             return PacketDiff('not_attested')
         try:
@@ -409,7 +413,7 @@ def verdict(
     try:
         reads = SampleReads(budget)
         generation, row = authority_reads.authority(store, uid, cid, source, device, budget, reads)
-        if not has_attested:
+        if derive:
             slices = _derive_slices(
                 uid,
                 cid,
@@ -419,9 +423,9 @@ def verdict(
                 artifacts,
                 private_archive_bucket(),
                 budget,
-                allow_chunk_windows=True,
+                allow_chunk_windows=allow_chunk_windows,
             )
-            if not slices:
+            if not slices or (has_attested and slices != attestation['slices']):
                 return PacketDiff('not_attested')
         if files is None:
             files = read_staged_packets(paths, budget, normalize_opus_names=True)
@@ -437,7 +441,7 @@ def verdict(
             files,
             runs,
             budget.timeout,
-            admitted_positions(slices, ordered, budget, allow_chunk_windows=True),
+            admitted_positions(slices, ordered, budget, allow_chunk_windows=allow_chunk_windows),
         )
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
@@ -615,33 +619,9 @@ async def evaluate(
     coalesced=False,
 ) -> str:
     """Count one verdict for ``mode`` (shadow or enforce) and return its state. Never raises."""
-    if not _slot.acquire(blocking=False):
-        metrics.packet_diff.labels(mode, 'skipped_busy').inc()
-        return 'skipped_busy'
-    started = time.monotonic()
-    budget = ArtifactReadBudget(started + DEADLINE_SECONDS, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
 
-    def finished(_task):
-        # Only when the blocking read has really ended, so a cancelled request cannot
-        # free the slot while its thread still runs.
-        _slot.release()
-        elapsed = time.monotonic() - started
-        metrics.packet_diff_seconds.inc(elapsed)
-        metrics.packet_diff_fetch_bytes.inc(budget.received_bytes)
-        metrics.packet_diff_duration_seconds.observe(elapsed)
-        metrics.packet_diff_fetch_bytes_hist.observe(budget.received_bytes)
-
-    has_attested = isinstance((attestation or {}).get('slices'), list) and bool((attestation or {}).get('slices'))
-    if has_attested:
-        coro = run_blocking(
-            sync_executor, verdict, paths, uid, cid, source, device, store, budget, mode == 'enforce', attestation
-        )
-    else:
-        # Both shadow and enforce may derive slices from committed jobs; both include 48 kHz
-        # chunk_window slices derived from AAD-authenticated OMIRECORD1 manifests.
-        coro = run_blocking(
-            sync_executor,
-            verdict,
+    def check(budget):
+        result = verdict(
             paths,
             uid,
             cid,
@@ -655,12 +635,36 @@ async def evaluate(
             artifacts=artifacts_factory,
             coalesced=coalesced,
         )
-    task = asyncio.ensure_future(coro)
+        return result, None
+
+    result, _ = await bounded_check(mode, check)
+    return result.state
+
+
+async def bounded_check(mode, check):
+    """Share one slot and deadline across packet proof and any enclosing replay checks."""
+    if not _slot.acquire(blocking=False):
+        metrics.packet_diff.labels(mode, 'skipped_busy').inc()
+        return PacketDiff('skipped_busy'), None
+    started = time.monotonic()
+    budget = ArtifactReadBudget(started + DEADLINE_SECONDS, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
+
+    def finished(_task):
+        # Only when the blocking read has really ended, so a cancelled request cannot
+        # free the slot while its thread still runs.
+        _slot.release()
+        elapsed = time.monotonic() - started
+        metrics.packet_diff_seconds.inc(elapsed)
+        metrics.packet_diff_fetch_bytes.inc(budget.received_bytes)
+        metrics.packet_diff_duration_seconds.observe(elapsed)
+        metrics.packet_diff_fetch_bytes_hist.observe(budget.received_bytes)
+
+    task = asyncio.ensure_future(run_blocking(sync_executor, check, budget))
     task.add_done_callback(finished)
     try:
-        result = await asyncio.shield(task)
+        result, reply = await asyncio.shield(task)
     except Exception:
-        result = PacketDiff('check_failed')
+        result, reply = PacketDiff('check_failed'), None
     metrics.packet_diff.labels(mode, result.state).inc()
     metrics.packet_diff_audio_seconds.labels(mode, 'matched').inc(result.matched_seconds)
     metrics.packet_diff_audio_seconds.labels(mode, 'unmatched').inc(result.unmatched_seconds)
@@ -674,4 +678,4 @@ async def evaluate(
         budget.received_bytes,
         budget.objects,
     )
-    return result.state
+    return result, reply
