@@ -10,14 +10,23 @@ import 'package:provider/provider.dart';
 import 'package:omi/pages/home/firmware_mixin.dart';
 import 'package:omi/providers/device_provider.dart';
 
+import '../helpers/firmware_zip_fixture.dart';
+
 void main() {
-  for (final (name, status, length) in [
-    ('HTTP error', 503, 3),
-    ('partial response', 206, 3),
-    ('truncated response', 200, 4),
-    ('oversized response', 200, 2),
-    ('empty response', 200, 0),
-    ('stream failure', 200, null),
+  final valid = firmwareZipFixture();
+  final corrupt = firmwareZipFixture();
+  corrupt[14] ^= 1; // Checksum in the local file header.
+  for (final (name, status, data, length) in [
+    ('HTTP error', 503, valid, valid.length),
+    ('partial response', 206, valid, valid.length),
+    ('truncated response', 200, valid, valid.length + 1),
+    ('oversized response', 200, valid, valid.length - 1),
+    ('empty response', 200, <int>[], 0),
+    ('stream failure', 200, valid, null),
+    ('HTML instead of ZIP', 200, '<html>'.codeUnits, null),
+    ('missing ZIP trailer', 200, valid.sublist(0, valid.length - 1), null),
+    ('corrupt ZIP checksum', 200, corrupt, corrupt.length),
+    ('missing image', 200, firmwareZipFixture(omitImage: true), null),
   ]) {
     testWidgets('rejects a firmware download with $name before DFU and allows retry', (tester) async {
       final dir = Directory.systemTemp.createTempSync('firmware-response-');
@@ -34,8 +43,8 @@ void main() {
         child: _FirmwareHarness(key: key),
       ));
       Stream<List<int>> body() async* {
-        if (length != 0) yield [1, 2, 3];
-        if (length == null) throw const HttpException('interrupted');
+        yield data;
+        if (name == 'stream failure') throw const HttpException('interrupted');
       }
 
       final state = key.currentState!
@@ -48,21 +57,20 @@ void main() {
       expect(provider.resets, 1);
       expect(oldFile.readAsBytesSync(), [9]);
 
-      // Retry with an ordinary, decoded or lengthless response.
+      // Exercise both updater formats, including decoded and lengthless responses.
       final decoded = name == 'truncated response';
+      state.isLegacySecureDFU = !decoded;
+      final retry = firmwareZipFixture(legacy: state.isLegacySecureDFU);
       state.response = http.StreamedResponse(
-        Stream.fromIterable([
-          [4],
-          [5, 6]
-        ]),
+        Stream.fromIterable([retry.sublist(0, 4), retry.sublist(4)]),
         200,
-        contentLength: length == null ? null : (decoded ? 30 : 3),
+        contentLength: length == null ? null : (decoded ? 30 : retry.length),
         headers: decoded ? {'content-encoding': 'gzip'} : {},
       );
       expect(await tester.runAsync(state.downloadFirmware), isTrue);
       expect(state.updateFailure, isNull);
       expect(state.isDownloaded, isTrue);
-      expect(oldFile.readAsBytesSync(), [4, 5, 6]);
+      expect(oldFile.readAsBytesSync(), retry);
     });
   }
 

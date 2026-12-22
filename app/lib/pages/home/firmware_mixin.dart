@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 
@@ -21,6 +22,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/analytics/firmware_update_telemetry.dart';
+import 'package:omi/utils/firmware_archive.dart';
 import 'package:omi/utils/firmware_update_build_policy.dart';
 import 'package:omi/utils/firmware_install_verification.dart';
 import 'package:omi/utils/firmware_update_hold.dart';
@@ -657,6 +659,8 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
         bytes.setRange(offset, offset + chunk.length, chunk);
         offset += chunk.length;
       }
+      await compute(validateFirmwareArchive, (bytes, isLegacySecureDFU));
+      if (!mounted || abort.isCompleted) return false;
       await File('${dir.path}/firmware.zip').writeAsBytes(bytes);
       if (!mounted) return false;
       setState(() {
