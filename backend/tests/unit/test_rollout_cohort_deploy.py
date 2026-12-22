@@ -91,8 +91,9 @@ def test_existing_runtime_identity_scopes_every_serving_host(stage):
         assert [entry['value'] for entry in env if entry['name'] == 'OMI_ENV_STAGE'] == [stage]
 
 
-def test_prod_messaging_policy_is_omitted_so_cloud_run_keeps_live_value():
+def test_prod_messaging_policy_is_source_owned_by_backend_only():
     manifest = yaml.load((ROOT / 'backend/deploy/runtime_env.yaml').read_text(), Loader=yaml.CSafeLoader)
-    for service in manifest['environments']['prod']['cloud_run']['services'].values():
-        assert 'OMI_MESSAGING_CHANNEL_POLICY' not in service.get('env', {})
+    services = manifest['environments']['prod']['cloud_run']['services']
+    assert [name for name, s in services.items() if 'OMI_MESSAGING_CHANNEL_POLICY' in s.get('env', {})] == ['backend']
+    for service in services.values():
         assert 'OMI_MESSAGING_CHANNEL_POLICY' not in service.get('forbidden_env', [])

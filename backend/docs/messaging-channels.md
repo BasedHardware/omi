@@ -360,7 +360,8 @@ and [rich link previews](https://docs.linqapp.com/channel/imessage/guides/messag
 `OMI_MESSAGING_CHANNEL_POLICY` overrides legacy uid admission per channel. Telegram's
 `cohort:"*"` admits all valid paid plans; iMessage defaults to Operator/Architect and
 180 distinct linked users. Cohorts, plans and seat caps are configurable. Explicit `seat_cap:"off"` retains
-legacy all-paid admission without capacity IO; prod uses it for David-only iMessage. Atomic link
+legacy all-paid admission without capacity IO; prod uses it for
+iMessage with an explicit Operator/Architect `plans` list. Atomic link
 redemption and per-user member records own seat accounting; unlink/deletion release the
 last member link. Legacy env-only deployments behave as before. Optional cached remote
 channel switches, shared Redis Telegram pacing, typed waitlist errors, retention jobs

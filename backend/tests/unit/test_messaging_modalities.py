@@ -309,49 +309,35 @@ def test_album_has_one_durable_job_and_no_early_claim(adapter):
     assert store.enqueue(second) is None
 
 
-def test_exact_prod_policy_all_paid_telegram_legacy_imessage_without_seat_io(monkeypatch):
+def test_exact_prod_policy_all_paid_telegram_operator_architect_imessage_without_seat_io(monkeypatch):
     manifest = yaml.safe_load((Path(__file__).parents[2] / 'deploy/runtime_env/prod.overlay.yaml').read_text())
-
-    def find(value):
-        if isinstance(value, dict):
-            if 'OMI_MESSAGING_CHANNEL_POLICY' in value:
-                return value['OMI_MESSAGING_CHANNEL_POLICY']['value']
-            for nested in value.values():
-                found = find(nested)
-                if found:
-                    return found
-        return None
-
-    assert find(manifest) is None  # Cloud Run must retain its live policy on merge.
-    policy = json.dumps(
-        {
-            'telegram': {'enabled': True, 'cohort': '*'},
-            'imessage': {'enabled': True, 'cohort': ['synthetic-rollout-member'], 'seat_cap': 'off'},
-        }
-    )
-    monkeypatch.setenv('OMI_MESSAGING_CHANNEL_POLICY', policy)
+    backend = manifest['overlay']['cloud_run']['services']['backend']
+    monkeypatch.setenv('OMI_MESSAGING_CHANNEL_POLICY', backend['env']['OMI_MESSAGING_CHANNEL_POLICY']['value'])
     monkeypatch.delenv('OMI_MESSAGING_KILL_SWITCH_DOC', raising=False)
     monkeypatch.setattr(access, 'get_user_deletion_wipe_status', lambda uid: None)
-    monkeypatch.setattr(access, 'get_user_valid_subscription', lambda uid, **kw: SimpleNamespace(plan='plus'))
     store = messaging.MessagingStore(firestore_client=MagicMock())
 
     def capacity(*args):
         raise AssertionError('No capacity IO allowed')
 
     monkeypatch.setattr(store, 'capacity', capacity)
-    david = 'synthetic-rollout-member'
-    monkeypatch.setattr('config.messaging.in_rollout_cohort', lambda owner, name, **kwargs: owner == david)
-    access.require_access('paid-outsider', 'telegram')
+
+    def on_plan(plan):
+        monkeypatch.setattr(access, 'get_user_valid_subscription', lambda uid, **kw: SimpleNamespace(plan=plan))
+
+    for plan in ('operator', 'architect'):
+        on_plan(plan)
+        for channel in ('telegram', 'imessage'):
+            access.require_access('paid-user', channel)
+            store.check_capacity('paid-user', channel)
+            store.assert_link_capacity(SimpleNamespace(channel=channel), {'uid': 'paid-user'})
+    on_plan('plus')
+    access.require_access('paid-user', 'telegram')
     with pytest.raises(access.AccessDenied):
-        access.require_access('paid-outsider', 'imessage')
-    for channel in ('telegram', 'imessage'):
-        access.require_access(david, channel)
-        store.check_capacity(david, channel)
-        store.assert_link_capacity(SimpleNamespace(channel=channel), {'uid': david})
-    assert channel_policy('imessage')['seat_cap'] is None and channel_policy('imessage')['plans'] is None
-    monkeypatch.setattr(access, 'get_user_valid_subscription', lambda uid, **kw: SimpleNamespace(plan='basic'))
+        access.require_access('paid-user', 'imessage')
+    on_plan('basic')
     with pytest.raises(access.AccessDenied):
-        access.require_access(david, 'telegram')
+        access.require_access('paid-user', 'telegram')
 
 
 @pytest.mark.parametrize('cap', ['none', 'OFF', True, -1, {}, None])

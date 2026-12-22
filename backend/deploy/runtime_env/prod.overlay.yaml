@@ -1084,6 +1084,11 @@ overlay:
           OMI_WHATSAPP_PROVIDER:
             value: keiki
             category: rollout
+          # SCA-10462 (David 2026-12-22): iMessage open to all Operator/Architect users, no seat cap.
+          # Rollback: set the previous value here. Deleting the key keeps the serving value (Cloud Run merges env).
+          OMI_MESSAGING_CHANNEL_POLICY:
+            value: '{"telegram":{"enabled":true,"cohort":"*","seat_cap":"off"},"imessage":{"enabled":true,"cohort":"*","plans":["operator","architect"],"seat_cap":"off"}}'
+            category: rollout
           OMI_MESSAGING_LINK_TARGETS:
             value: '{"telegram":{"provider":"telegram","address":"omi_chat_bot","deep_link_template":"https://t.me/{address}?start={proof}"},"imessage":{"provider":"keiki","address":"+14155252967","lines":[{"address":"+14155252967","started":"2026-10-30"}]}}'
             category: rollout

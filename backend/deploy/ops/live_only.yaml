@@ -70,7 +70,6 @@ prod:
     MCP_RESOURCE_URL: [backend, backend-integration, backend-sync, backend-sync-backfill]
     METRICS_SECRET: [backend-integration, backend-sync, backend-sync-backfill]
     NEW_PLANS_MIN_DESKTOP_VERSION: [backend]
-    OMI_MESSAGING_CHANNEL_POLICY: [backend]
     OMI_VERTEX_RESERVATION_PROJECT: [backend-sync-backfill]
     OPENAI_API_KEY: [backend, backend-integration, backend-sync, backend-sync-backfill]
     OPENROUTER_API_KEY: [backend, backend-integration, backend-sync, backend-sync-backfill]

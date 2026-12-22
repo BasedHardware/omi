@@ -1,6 +1,6 @@
 # Messaging channels rollout
 
-Telegram paid-user launch and David-only iMessage without a seat cap. New channel policies override
+Telegram paid-user launch and Operator/Architect iMessage without a seat cap. New channel policies override
 the legacy global switch/cohort below; both modes keep the valid paid-plan gate. This runbook
 does not deploy, merge, or read secret payloads.
 
@@ -322,7 +322,7 @@ The catalog's Operator plan is the $49 tier. Telegram has no seat cap.
 
 An exact uid array can replace either `cohort`. Adapter enable flags and provider
 secret bindings are still required. The following seat preparation applies only when
-enabling a numeric iMessage cap. The approved Telegram launch below uses `seat_cap:"off"`
+enabling a numeric iMessage cap. The approved prod policy below uses `seat_cap:"off"`
 and does not require `--prepare-launch` or an initialized counter:
 
 1. Apply the generated Firestore indexes and wait until READY. New collection-group
@@ -448,7 +448,7 @@ Deployment order:
 3. Only before enabling a numeric iMessage cap: with admissions disabled, run the
    documented `--prepare-launch` reconciliation for inbox metadata and linked-user
    capacity. An initialized counter is required for numeric-cap admission. The
-   approved no-cap David cohort continues without this step.
+   approved no-cap prod policy continues without this step.
 4. Before enabling the maintenance Cloud Run job, wait for `messaging_done_retention`
    (inbox group), `messaging_unknown_retention` (identities collection) and the
    `messaging_waitlist_expiry` expires_at field index. The messaging recovery indexes
@@ -487,14 +487,16 @@ reduces preview traffic while preserving final replies.
 
 ## Approved all-paid Telegram configuration (Brief S)
 
+Since 2026-12-22 (SCA-10462) iMessage admits every Operator and Architect user with no seat cap.
+
 The prod overlay and composed manifest contain this exact policy:
 
 ```json
-{"telegram":{"enabled":true,"cohort":"*"},"imessage":{"enabled":true,"cohort":["vi7SA9ckQCe4ccobWNxlbdcNdC23"],"seat_cap":"off"}}
+{"telegram":{"enabled":true,"cohort":"*","seat_cap":"off"},"imessage":{"enabled":true,"cohort":"*","plans":["operator","architect"],"seat_cap":"off"}}
 ```
 
 `seat_cap:"off"` is the only accepted explicit disable spelling. With this setting,
-omitted `plans` means every valid paid plan, preserving legacy admission. Other
+omitted `plans` means every valid paid plan (Telegram), preserving legacy admission. Other
 spellings, null caps, invalid types and malformed policy deny admission. Numeric
 caps still default to Operator/Architect and require initialized capacity. Mint,
 redemption and turn guards perform no capacity reads in no-cap mode. If a previously
@@ -515,7 +517,7 @@ Manual operator steps (not executed by this change):
    this is an operational prerequisite, not a request to run seat preparation.
 2. Expand the existing PostHog `mobile-chat-apps` entry to the intended paid Telegram
    audience so users can discover/link the bot. The backend remains authoritative:
-   non-cohort iMessage mint is denied. No client binary change is needed.
+   iMessage mint on other plans is denied. No client binary change is needed.
 3. Confirm shared Redis connectivity and provider webhook registration with the
    admitted revision. Source bindings establish configuration, not runtime health.
 4. Install cleanup and alerts using the production operations sequence below, after
