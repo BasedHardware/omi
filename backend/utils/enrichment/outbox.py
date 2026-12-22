@@ -1123,13 +1123,16 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                 return old, None
             if process_context['defer_reason'] == FINALIZATION_OWNER_REFUSAL:
                 return park_for_ownership(old, current), None
-            if process_context['defer_reason'] == age_gate.UNCLOSABLE:
-                return age_gate.park_row(old, now=current), None
+            reason = process_context['defer_reason']
+            if reason == age_gate.UNCLOSABLE:
+                if old.get('version') == row.get('version'):
+                    return age_gate.park_row(old, now=current), None
+                reason = 'open_live_target'  # Speech landed during the callback; keep it armed.
             pending = dict(old)
-            since = custody_deferred_since(old, process_context['defer_reason'], current)
+            since = custody_deferred_since(old, reason, current)
             due = custody_defer_until(process_context, since, current)
             pending.update(
-                deferred_reason=process_context['defer_reason'],
+                deferred_reason=reason,
                 deferred_since=since,
                 due_at=due,
                 task_due_at=due,

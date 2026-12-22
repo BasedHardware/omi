@@ -56,15 +56,15 @@ def expired(row, created_at=None, *, now: float) -> bool:
     if seconds == 0:
         return False
     cutoff = now - seconds
-    reopened = timestamp(row.get('age_gate_reopened_at'))
-    if reopened is not None and reopened >= cutoff:
-        return False  # New content reopened it; the stamp ages out into normal expiry.
     # The live owner may keep deferring even if a projection refreshed the
     # conversation's age. Bound the custody episode independently.
     if row.get('deferred_reason') in LIVE_CUSTODY_DEFERRALS:
         since = timestamp(row.get('deferred_since'))
         if since is not None and since < now - min(seconds, LIVE_CUSTODY_MAX_SECONDS):
             return True
+    reopened = timestamp(row.get('age_gate_reopened_at'))
+    if reopened is not None and reopened >= cutoff:
+        return False  # New content reopened it; the stamp ages out into normal expiry.
     return any(
         value is not None and value < cutoff
         for value in (timestamp(row.get('first_pending_at')), timestamp(created_at))

@@ -138,3 +138,23 @@ def test_finishing_the_target_wakes_it_and_its_donors_once(monkeypatch):
 def test_a_failed_wake_never_fails_the_completion(monkeypatch):
     monkeypatch.setattr(bridge_wake.sync_bridges_db, 'pending_bridge_waiter_ids', Mock(side_effect=RuntimeError()))
     bridge_wake.wake_waiters('u', 'live')  # The waiter's own deadline still runs.
+
+
+def test_speech_that_lands_during_an_unclosable_callback_keeps_the_row_armed(state, pipeline, monkeypatch):
+    rows, tasks = state
+    monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', 'true')
+    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+
+    def unclosable(*_):
+        rows[key]['version'] += 1  # An append landed after recovery refused.
+        PROCESS_CONTEXT.get().update(defer_reason=age_gate.UNCLOSABLE, defer_until=720)
+
+    assert reprocess.run(key, tasks[-1]['task_token'], unclosable, now=120) == 'deferred'
+    assert not rows[key]['dormant'] and rows[key]['deferred_reason'] == 'open_live_target'
+
+
+def test_reopening_does_not_extend_the_live_wait_bound():
+    row = {'deferred_reason': 'open_live_target', 'deferred_since': NOW, 'age_gate_reopened_at': NOW}
+    assert age_gate.expired(row, now=NOW + 49 * 3600)
