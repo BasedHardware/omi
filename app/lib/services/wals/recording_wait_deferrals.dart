@@ -15,7 +15,7 @@ class RecordingWaitDeferrals {
   static const _maxBaseSeconds = 24 * 60 * 60;
   static const _parkAfter = Duration(hours: 72);
   static const _parked = -1;
-  static const _prefKey = 'recordingCustodyWaitsV2';
+  static const _prefKey = SharedPreferencesUtil.recordingWaitsKey;
 
   final DateTime Function() _now;
   final SharedPreferencesUtil? _prefs;
@@ -68,6 +68,7 @@ class RecordingWaitDeferrals {
   int _maxDeadlineMs = 0;
   bool _hasParked = false;
   String? _owner;
+  int? _ownerSession;
 
   static final _storageKeys = <String, String>{};
 
@@ -134,12 +135,20 @@ class RecordingWaitDeferrals {
       if (dailyProbe && key.startsWith('group:')) continue;
       final id = _storageKey(key);
       final previous = _waits[id];
-      if (previous?.deadlineMs == _parked) {
-        // A later unconditional privacy/BYOK refusal revokes the exception.
-        if (!park || accountHolds.containsKey(key)) continue;
-        if (_accountHolds.remove(id) == null || !allowDailyRetry) continue;
-        // After a positive recheck, an ordinary recording conflict gets its
-        // existing daily delay. An older unmarked park can never get here.
+      if (previous != null && previous.deadlineMs == _parked) {
+        final hold = _accountHolds[id];
+        if (hold == null || accountHolds.containsKey(key)) continue;
+        if (park && !allowDailyRetry) {
+          // A permanent refusal revokes the exception, never the park.
+          _accountHolds.remove(id);
+        } else {
+          // A generic 409 adds daily pacing to the permission check. A 503
+          // cannot convert that check into an unconditional upload either.
+          final delay = park || previous.baseSeconds == _maxBaseSeconds ? _maxBaseSeconds : hint;
+          _waits[id] = (deadlineMs: _parked, baseSeconds: delay, firstMs: previous.firstMs);
+          _accountHolds[id] = (fingerprint: hold.fingerprint, nextMs: max(hold.nextMs, now + delay * 1000));
+        }
+        continue;
       }
       if (park && accountHolds[key] != null) {
         _accountHolds[id] = (fingerprint: accountHolds[key]!, nextMs: 0);
@@ -198,7 +207,8 @@ class RecordingWaitDeferrals {
     final prefs = _prefs;
     if (prefs == null) return;
     final owner = prefs.uid;
-    if (_owner == owner) return;
+    if (_owner == owner && _ownerSession == prefs.accountSession) return;
+    _ownerSession = prefs.accountSession;
     _owner = owner;
     _revision++;
     _enabledOwner = null;
@@ -213,7 +223,8 @@ class RecordingWaitDeferrals {
     if (raw.isEmpty) return;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map || decoded['owner'] != owner) return;
+      if (decoded is! Map) return;
+      if (decoded.containsKey('owner') ? decoded['owner'] != owner : decoded['ownerHash'] != _storageKey(owner)) return;
       final waits = decoded['waits'];
       if (waits is! Map<String, dynamic>) return;
       final now = _now().millisecondsSinceEpoch;
@@ -225,9 +236,8 @@ class RecordingWaitDeferrals {
           final first = value.length == 3 ? value[2] as int : now;
           if (base > 0 &&
               base <= _maxBaseSeconds &&
-              first > 0 &&
-              first <= now &&
-              (deadline == _parked || deadline > 0 && deadline - now <= _maxBaseSeconds * 1000)) {
+              (deadline == _parked ||
+                  first > 0 && first <= now && deadline > 0 && deadline - now <= _maxBaseSeconds * 1000)) {
             _waits[entry.key] = (deadlineMs: deadline, baseSeconds: base, firstMs: first);
             if (deadline == _parked) _hasParked = true;
             if (deadline > _maxDeadlineMs) _maxDeadlineMs = deadline;

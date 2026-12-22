@@ -1,3 +1,5 @@
+// Recheck access to a recording after its owner opts back into cloud sync.
+// Send only its metadata and keep the local copy held on any ambiguous reply.
 import 'dart:convert';
 
 import 'package:omi/backend/http/api_result.dart';

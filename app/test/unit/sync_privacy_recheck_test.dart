@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +8,7 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_privacy_check.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
@@ -38,6 +40,7 @@ void main() {
   late int checks, posts;
   SyncUploadHttpException? answer;
   Future<bool> Function()? check;
+  Future<UploadFilesResult> Function()? respond;
 
   void restart() {
     waits = RecordingWaitDeferrals(() => now, persist: true);
@@ -61,6 +64,7 @@ void main() {
           claimLiveCapture = false,
           geolocation}) async {
         posts++;
+        if (respond != null) return respond!();
         if (answer != null) throw answer!;
         return UploadFilesResult.queued('accepted');
       },
@@ -77,6 +81,7 @@ void main() {
     file = await File('${dir.path}/original.bin').writeAsString('original');
     now = DateTime.now();
     checks = posts = 0;
+    respond = null;
     check = null;
     answer = refused(privacy);
     restart();
@@ -273,5 +278,195 @@ void main() {
     waits.confirmAccountSync(owner, true);
     await expectLater(upload(), held);
     expect([checks, posts], [1, 2]);
+  });
+
+  test('Sign Out keeps only opaque parks through another account and a cold start', () async {
+    await expectLater(upload(), rejected);
+    final byok = await file.copy('${file.path}-other');
+    answer = refused('record_capture_byok_conflict');
+    await expectLater(upload(files: [byok]), rejected);
+    waits.confirmAccountSync(owner, true);
+    await clearPreferencesForSignOut();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final records = prefs.getKeys().where((key) => key.startsWith('recordingCustodyWaits')).toList();
+    expect(records, hasLength(1));
+    for (final secret in [owner, 'original.bin', 'target', 'session']) {
+      expect('${records.single} ${prefs.getString(records.single)}', isNot(contains(secret)));
+    }
+    final settings = SharedPreferencesUtil();
+    await settings.saveString('uid', 'second');
+    expect(gate.blocksFileRecovery(file.path), isFalse);
+    await settings.clear();
+    await settings.saveString('uid', owner);
+    restart();
+    answer = null;
+    await expectLater(upload(), held);
+    waits.confirmAccountSync(owner, true);
+    await expectLater(upload(files: [byok]), held);
+    expect((await upload()).jobId, 'accepted');
+    expect([posts, checks], [3, 1]);
+  });
+
+  test('old unmarked parks survive sign out even when the legacy value included a raw uid', () async {
+    answer = refused(privacy, disabled: null);
+    await expectLater(upload(), rejected);
+    final prefs = await SharedPreferences.getInstance();
+    final key = prefs.getKeys().singleWhere((key) => key.startsWith('recordingCustodyWaitsV2.'));
+    final legacy = jsonDecode(prefs.getString(key)!) as Map;
+    await prefs.setString(key, jsonEncode({'owner': owner, 'waits': legacy['waits']}));
+    await clearPreferencesForSignOut();
+    await prefs.reload();
+    expect(prefs.getString(key), isNot(contains(owner)));
+    await SharedPreferencesUtil().saveString('uid', owner);
+    restart();
+    waits.confirmAccountSync(owner, true);
+    await expectLater(upload(), held);
+    expect([posts, checks], [1, 0]);
+  });
+
+  for (final back in [false, true]) {
+    test('queued upload cannot adopt the replacement login, return to first owner = $back', () async {
+      await expectLater(upload(), rejected);
+      final sibling = await file.copy('${file.path}-other');
+      final started = Completer<void>();
+      final blocked = Completer<UploadFilesResult>();
+      respond = () {
+        if (!started.isCompleted) started.complete();
+        return blocked.future;
+      };
+      final busy = upload(files: [sibling]);
+      await started.future;
+      final queued = expectLater(upload(), held);
+      await SharedPreferencesUtil().saveString('uid', 'second');
+      if (back) {
+        await SharedPreferencesUtil().saveString('uid', owner);
+        waits.confirmAccountSync(owner, true);
+      }
+      blocked.complete(UploadFilesResult.queued('other-job'));
+      await busy;
+      await queued;
+      expect([posts, checks], [2, 0]);
+    });
+  }
+
+  test('a generic conflict after opt-in requires a fresh check after the daily wait', () async {
+    await expectLater(upload(), rejected);
+    waits.confirmAccountSync(owner, true);
+    answer = refused('record_capture_conflict', disabled: null);
+    await expectLater(upload(), rejected);
+    answer = null;
+    restart();
+    waits.confirmAccountSync(owner, true);
+    now = now.add(const Duration(hours: 23));
+    await expectLater(upload(), held);
+    waits.confirmAccountSync(owner, false);
+    now = now.add(const Duration(hours: 2));
+    await expectLater(upload(), held);
+    expect([posts, checks], [2, 1]);
+    waits.confirmAccountSync(owner, true);
+    await expectLater(upload(session: 'different'), held);
+    now = now.add(const Duration(minutes: 15));
+    expect((await upload()).jobId, 'accepted');
+    expect([posts, checks], [3, 2]);
+  });
+
+  test('a kept-on-device response is not acceptance and cannot release an account hold', () async {
+    await expectLater(upload(), rejected);
+    waits.confirmAccountSync(owner, true);
+    respond = () async => UploadFilesResult.kept();
+    expect((await upload()).keptOnDevice, isTrue);
+    restart();
+    now = now.add(const Duration(days: 2));
+    await expectLater(upload(), held);
+    expect([posts, checks], [2, 1]);
+  });
+
+  test('a backwards clock step cannot release permanent or account holds after restart', () async {
+    await expectLater(upload(), rejected);
+    final byok = await file.copy('${file.path}-other');
+    answer = refused('record_capture_byok_conflict');
+    await expectLater(upload(files: [byok]), rejected);
+    now = now.subtract(const Duration(seconds: 1));
+    restart();
+    answer = null;
+    await expectLater(upload(), held);
+    waits.confirmAccountSync(owner, true);
+    await expectLater(upload(files: [byok]), held);
+    expect((await upload()).jobId, 'accepted');
+    expect([posts, checks], [3, 1]);
+  });
+
+  test('a temporary server failure after a daily conflict keeps both daily pacing and the permission check', () async {
+    await expectLater(upload(), rejected);
+    waits.confirmAccountSync(owner, true);
+    answer = refused('record_capture_conflict', disabled: null);
+    await expectLater(upload(), rejected);
+    await clearPreferencesForSignOut();
+    await SharedPreferencesUtil().saveString('uid', owner);
+    now = now.add(const Duration(hours: 24));
+    waits.confirmAccountSync(owner, true);
+    answer = const SyncUploadHttpException(503, 'temporary');
+    await expectLater(
+        upload(), throwsA(isA<SyncUploadHttpException>().having((e) => e.message, 'message', 'temporary')));
+    restart();
+    waits.confirmAccountSync(owner, true);
+    answer = null;
+    now = now.add(const Duration(hours: 23));
+    await expectLater(upload(), held);
+    now = now.add(const Duration(hours: 1));
+    expect((await upload()).jobId, 'accepted');
+    expect([checks, posts], [3, 4]);
+  });
+
+  test('a stale sync setting cannot re-enable after A to B to A', () async {
+    await expectLater(upload(), rejected);
+    final fetched = Completer<bool>();
+    final provider = UserProvider(pendantJournal: _NoJournal(), privateCloudSyncFetcher: () => fetched.future);
+    addTearDown(provider.dispose);
+    final loading = provider.loadPrivateCloudSyncStatus();
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveString('uid', 'other');
+    await prefs.saveString('uid', owner);
+    fetched.complete(true);
+    await loading;
+    expect(SyncUploadGate.instance.blocksFileRecovery(file.path), isTrue);
+  });
+
+  test('a manual upload rechecks identity at each actual send, including a replay', () async {
+    final prefs = SharedPreferencesUtil();
+    final guarded = SyncUploadGate(
+      limiter: SyncRateLimiter.instance,
+      fairUseStatusLoader: () async => null,
+      uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async =>
+          fail('manual send missing its owner guard'),
+      abortableUploader: (files,
+          {onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation,
+          canResume,
+          required abortTrigger}) async {
+        expect(canResume!(), isTrue);
+        await prefs.saveString('uid', 'other');
+        expect(canResume(), isFalse);
+        await prefs.saveString('uid', owner);
+        expect(canResume(), isFalse);
+        throw const SyncRecordingWaitException();
+      },
+    );
+    await expectLater(guarded.upload([file], heldForUser: true), held);
   });
 }

@@ -195,6 +195,27 @@ void main() {
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   });
 
+  for (final manual in [true, false]) {
+    test('an account switch during the queued flush cancels a ${manual ? 'manual' : 'background'} upload', () async {
+      final prefs = SharedPreferencesUtil();
+      await prefs.saveString('uid', 'first');
+      final wal = _makeWal(timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 60)..ownerUid = 'first';
+      await File('${tempDir.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 42]);
+      sync.testWals = [wal];
+      final blocked = Completer<void>();
+      final queued = sync.testQueueWalIo(blocked.future);
+      final pass = manual ? sync.syncWal(wal: wal) : sync.syncAll();
+      await prefs.saveString('uid', 'second');
+      await prefs.saveString('uid', 'first');
+      blocked.complete();
+      await queued;
+      await pass;
+      expect(uploadAttempts, isEmpty);
+      expect(wal.status, WalStatus.miss);
+      expect(wal.retryCount, 0);
+    });
+  }
+
   test('a timed-out file batch retains its WAL and the next recording uploads in the same drain', () async {
     final started = Completer<void>();
     final blocked = Completer<UploadFilesResult>();

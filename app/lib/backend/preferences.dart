@@ -1434,6 +1434,9 @@ class SharedPreferencesUtil {
 
   int get conversationCacheSession => _conversationCacheReadSession;
 
+  /// Invalidates queued work even on a rapid sign-out and sign-in to the same uid.
+  int get accountSession => _conversationCacheReadSession;
+
   /// Equal (`==`) between two reads only if [cachedConversations] would return the same rows: every
   /// write stores a new list object, the counters cover clear and init, and the owner's persisted
   /// evictions are the deletion filter's input.
@@ -2028,12 +2031,58 @@ class SharedPreferencesUtil {
 
   Future<bool> remove(String key) async {
     if (key == 'appsList' || key == 'uid') _appsListRevision++;
+    if (key == 'uid') _conversationCacheReadSession++;
     final removal = _preferences?.remove(key);
     _noteAccountBtDevice(key);
     return await removal ?? false;
   }
 
   static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+
+  static const recordingWaitsKey = 'recordingCustodyWaitsV2';
+
+  // Local audio survives sign-out. Retain its permanent refusals, including old
+  // V2 rows with a raw owner, but only as digests and integer pacing tuples.
+  Future<Set<String>> _keepRecordingParks(SharedPreferences prefs) async {
+    final retained = <String>{};
+    final digest = RegExp(r'^[0-9a-f]{64}$');
+    for (final key in prefs.getKeys()) {
+      if (key != recordingWaitsKey && !key.startsWith('$recordingWaitsKey.')) continue;
+      final raw = prefs.get(key);
+      if (raw is! String) continue;
+      try {
+        final data = jsonDecode(raw);
+        if (data is! Map || data['waits'] is! Map) continue;
+        final owner = data['owner'];
+        final hash =
+            owner is String && owner.isNotEmpty ? sha256.convert(utf8.encode(owner)).toString() : data['ownerHash'];
+        if (hash is! String || !digest.hasMatch(hash)) continue;
+        final scoped = '$recordingWaitsKey.$hash';
+        if (key == recordingWaitsKey ? prefs.containsKey(scoped) : key != scoped) continue;
+        final waits = <String, List<int>>{};
+        final holds = <String, List<Object>>{};
+        final disabled = data['accountDisabled'];
+        for (final entry in (data['waits'] as Map).entries) {
+          final id = entry.key;
+          final tuple = entry.value;
+          if (id is! String || !digest.hasMatch(id) || tuple is! List || tuple.firstOrNull != -1) continue;
+          if ((tuple.length != 2 && tuple.length != 3) || !tuple.every((value) => value is int)) continue;
+          waits[id] = tuple.cast<int>();
+          if (disabled is! Map) continue;
+          if (disabled[id] case [String fingerprint, int nextMs] when digest.hasMatch(fingerprint)) {
+            holds[id] = [fingerprint, nextMs];
+          }
+        }
+        if (waits.isEmpty) continue;
+        final clean = jsonEncode({'ownerHash': hash, 'waits': waits, if (holds.isNotEmpty) 'accountDisabled': holds});
+        if (raw != clean || key != scoped) await prefs.setString(scoped, clean);
+        retained.add(scoped);
+      } on FormatException {
+        // Unreadable preferences do not survive sign-out.
+      }
+    }
+    return retained;
+  }
 
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
@@ -2050,15 +2099,16 @@ class SharedPreferencesUtil {
     if (prefs == null) return false;
     // "Use a Different Account" resets even device settings. The pending owner
     // belongs to the recording index and must survive until its stamp commits.
+    final parks = await _keepRecordingParks(prefs);
     if (keep.isEmpty) {
-      if (!prefs.containsKey(ownerStampPendingKey)) {
+      if (parks.isEmpty && !prefs.containsKey(ownerStampPendingKey)) {
         final cleared = prefs.clear();
         _noteAccountBtDevice('uid');
         return cleared;
       }
       keep = const {ownerStampPendingKey};
     }
-    for (final key in prefs.getKeys().difference(keep)) {
+    for (final key in prefs.getKeys().difference({...keep, ...parks})) {
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;

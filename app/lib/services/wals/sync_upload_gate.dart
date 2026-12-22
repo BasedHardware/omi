@@ -261,9 +261,17 @@ class SyncUploadGate {
     bool heldForUser = false,
     Future<void>? abortTrigger,
     void Function()? onDispatch,
+    bool Function()? sessionCurrent,
   }) async {
+    // Pin identity before joining the queue. Looking it up after the mutex
+    // would let a replacement login adopt the previous account's files.
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.uid;
+    final session = prefs.accountSession;
+    bool sameSession() => session == prefs.accountSession && owner == prefs.uid && (sessionCurrent?.call() ?? true);
     await _uploadMutex.acquire();
     try {
+      if (!sameSession()) throw const SyncRecordingWaitException();
       if (_dispatchHeld?.call() == true) throw SyncParkedUplinkHeldException();
       if (!AccountCutoverRuntime.instance.allowsOfflineQueueUpload) {
         throw const SyncOfflineQueueQuarantinedException();
@@ -288,6 +296,7 @@ class SyncUploadGate {
         );
       }
 
+      if (!sameSession()) throw const SyncRecordingWaitException();
       final recordingKey = RecordingWaitDeferrals.key(recordingGroup: recordingGroup);
       final fileKeys = {
         for (final file in files)
@@ -299,10 +308,9 @@ class SyncUploadGate {
         throw const SyncRecordingWaitException();
       }
 
-      final owner = SharedPreferencesUtil().uid;
-      final revision = _recordingWaits.accountRevision;
       final resuming = fileKeys.any(_recordingWaits.isParked);
-      bool current() => SharedPreferencesUtil().uid == owner && _recordingWaits.canResume(owner, revision);
+      final revision = _recordingWaits.accountRevision;
+      bool current() => sameSession() && (!resuming || _recordingWaits.canResume(owner, revision));
       if (resuming) {
         final fingerprints = await _fingerprints(files, owner, conversationId, recordingSessionId);
         if (fingerprints.isEmpty || !current()) throw const SyncRecordingWaitException();
@@ -324,7 +332,7 @@ class SyncUploadGate {
       final totalBytes = await RecordingUploadTelemetry.totalBytes(files);
       // A park can begin during the awaits above (fair-use check, sizing): nothing is sent yet.
       if (_dispatchHeld?.call() == true) throw SyncParkedUplinkHeldException();
-      if (resuming && !current()) throw const SyncRecordingWaitException();
+      if (!current()) throw const SyncRecordingWaitException();
       _emitTelemetry(
         RecordingUploadTelemetry.startedEvent,
         RecordingUploadTelemetry.startedPayload(
@@ -345,7 +353,8 @@ class SyncUploadGate {
 
       try {
         onDispatch?.call();
-        final abortableUploader = abortTrigger == null && !resuming ? null : _abortableUploader;
+        if (!current()) throw const SyncRecordingWaitException();
+        final abortableUploader = _abortableUploader;
         final result = abortableUploader == null
             ? await _uploader(
                 files,
@@ -369,10 +378,10 @@ class SyncUploadGate {
                 claimLiveCapture: claimLiveCapture,
                 geolocation: geolocation,
                 abortTrigger: abortTrigger ?? Completer<void>().future,
-                canResume: resuming ? current : null,
+                canResume: current,
               );
         SyncJobPoller.instance.validateOwner(result);
-        if (owner == SharedPreferencesUtil().uid) await _recordingWaits.clear(attemptWaitKeys);
+        if (sameSession() && !(resuming && result.keptOnDevice)) await _recordingWaits.clear(attemptWaitKeys);
         if (ReliabilityExperiments.enabled('keep_cooldown_after_upload')) {
           // A status GET can establish a new account cooldown during this POST.
           if (!_limiter.isLimited) _limiter.clear();

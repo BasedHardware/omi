@@ -467,8 +467,14 @@ After the server confirms cloud sync is on, the normal transfer gate can check
 `POST /v2/sync-local-files/privacy-check` with just `conversation_id` and
 `recording_session_id`. Only a 200 with `{"allowed":true}` for the same account,
 target and files permits the ordinary upload. The check never acknowledges audio.
-Failed probes defer another metadata check for at least 15 minutes. Older clients
-ignore the extra fingerprint and retain the park.
+Failed probes defer another metadata check for at least 15 minutes. A later
+recording conflict sets a daily deadline for the check. It never grants permission
+to send a file. A kept-on-device answer also leaves the park intact.
+Sign-out saves only hashed keys, fingerprints and integer wait values for parked
+files. A new login must reconfirm the cloud setting. Returning to the same account
+does not revalidate work queued by the old login. A clock correction cannot erase
+a park. Older clients can read the original signed-in V2 rows but cannot restore
+the anonymized rows retained at sign-out.
 
 Daily coverage recovery can bypass ordinary transient waits. A compatible server can include an exact-bundle
 coverage ticket. The phone checkpoints the first wait and next due time per

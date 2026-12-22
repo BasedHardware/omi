@@ -4344,6 +4344,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     bool withinAge(Wal wal, int nowSeconds) =>
         maxCaptureAge == null || nowSeconds - wal.timerStart <= maxCaptureAge.inSeconds;
     final generation = _sessionGeneration;
+    final session = SharedPreferencesUtil().accountSession;
+    bool current() => _isCurrent(generation) && session == SharedPreferencesUtil().accountSession;
     final cancellationEpoch = _syncCancellationEpoch;
     bool passCancelled() => cancellationEpoch != _syncCancellationEpoch;
     // Start the pass before yielding to queued IO. A cancel during the flush
@@ -4368,7 +4370,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       );
       notePreamble('flush_finished');
     });
-    if (!_isCurrent(generation) || passCancelled()) return null;
+    if (!current() || passCancelled()) return null;
     notePreamble('discard_started');
     await _dropDiscardedWals(generation);
     notePreamble('discard_finished');
@@ -4768,7 +4770,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             )) {
           return resp;
         }
-        if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) {
+        if (!current() || passCancelled() || burstBudgetReached()) {
           for (final wal in batchWals) {
             wal.isSyncing = false;
           }
@@ -4815,6 +4817,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         try {
           result = await _uploadGate.upload(
             files,
+            sessionCurrent: () => current() && batchWals.every(_walAdmittedAtLoad),
             onDispatch: () => _observePendantWals(batchWals),
             conversationId: batchWals.first.conversationId,
             captureEvidence: captureEvidenceUploadHeader(batchWals, files),
@@ -5095,6 +5098,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (wal.isSyncing || wal.status == WalStatus.uploaded || wal.status == WalStatus.synced) return null;
     final held = wal.holdForUser;
     final generation = _sessionGeneration;
+    final session = SharedPreferencesUtil().accountSession;
     if (held) {
       wal.isSyncing = true;
       heldRevision.value++;
@@ -5102,13 +5106,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     var reserved = held;
     try {
       await _enqueueBuffer(() => _flush(generation));
-      if (!_isCurrent(generation) || wal.status == WalStatus.synced || wal.status == WalStatus.uploaded) return null;
+      if (!_isCurrent(generation) ||
+          session != SharedPreferencesUtil().accountSession ||
+          wal.status == WalStatus.synced ||
+          wal.status == WalStatus.uploaded) {
+        return null;
+      }
       if (!held) {
         if (wal.isSyncing) return null;
         wal.isSyncing = true;
         reserved = true;
       }
-      return await _syncWal(wal: wal, progress: progress);
+      return await _syncWal(wal: wal, progress: progress, session: session);
     } finally {
       if (reserved) wal.isSyncing = false;
       if (held && _isCurrent(generation)) heldRevision.value++;
@@ -5117,6 +5126,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   Future<SyncLocalFilesResponse?> _syncWal({
     required Wal wal,
+    required int session,
     IWalSyncProgressListener? progress,
   }) async {
     if (wal.onDeviceOnly) return null;
@@ -5246,6 +5256,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       clearEndTagForUncommittedPrefix(walToSync, _wals);
       final result = await _uploadGate.upload(
         [walFile],
+        sessionCurrent: () =>
+            _isCurrent(generation) &&
+            session == SharedPreferencesUtil().accountSession &&
+            _walAdmittedAtLoad(walToSync),
         onDispatch: () => _observePendantWals([walToSync]),
         conversationId: walToSync.conversationId,
         captureEvidence: captureEvidenceUploadHeader([walToSync], [walFile]),

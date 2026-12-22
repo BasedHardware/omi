@@ -277,10 +277,15 @@ class UserProvider with ChangeNotifier {
 
   Future<void> _loadPrivateCloudSyncStatus(int generation) async {
     final owner = SharedPreferencesUtil().uid;
+    final session = SharedPreferencesUtil().accountSession;
     final revision = ++_privateCloudSyncRevision;
     try {
       final enabled = await _privateCloudSyncFetcher();
-      if (generation != _sessionGeneration || revision != _privateCloudSyncRevision) return;
+      if (generation != _sessionGeneration ||
+          revision != _privateCloudSyncRevision ||
+          session != SharedPreferencesUtil().accountSession) {
+        return;
+      }
       // A failed fetch returns null — keep the last known state instead of
       // flipping the toggle off, which would misreport cloud sync as disabled
       // (and lose recordings the user meant to keep) on a transient error.
@@ -496,7 +501,9 @@ class UserProvider with ChangeNotifier {
   Future<bool> setPrivateCloudSync(bool value, {bool Function()? ownerIsCurrent}) async {
     final generation = _sessionGeneration;
     final owner = SharedPreferencesUtil().uid;
-    final current = ownerIsCurrent ?? capturePrivateCloudSyncOwner();
+    final session = SharedPreferencesUtil().accountSession;
+    final ownerCurrent = ownerIsCurrent ?? capturePrivateCloudSyncOwner();
+    bool current() => session == SharedPreferencesUtil().accountSession && ownerCurrent();
     if (_privateCloudSyncSaving || !current()) return false;
     _privateCloudSyncSaving = true;
     notifyListeners();
