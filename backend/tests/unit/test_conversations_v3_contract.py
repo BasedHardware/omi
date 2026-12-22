@@ -915,6 +915,9 @@ def _serve_windows(monkeypatch, rows, calls=None):
         served = rows() if callable(rows) else rows
         return served, len(served)
 
+    # Live reads mark the caller in process-wide caches shared with other cohorts.
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: None)
+    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: None)
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
     monkeypatch.setattr(routes.conversations_v3_live, 'recent_windows', recent)
 
