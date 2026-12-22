@@ -94,14 +94,42 @@ def test_dispatch_rechecks_accept_merged_ancestors():
         assert rejected.returncode == 1
         assert "not an ancestor of origin/main" in rejected.stderr
 
+        serving_tag = f"gcr.io/based-hardware/day3-reengagement-email-job:{tip[:7]}"
+        # (admitted SHA, serving image, expected GITHUB_OUTPUT); "refused" fails the step.
+        cases = (
+            (admitted, "", ""),
+            (tip, "", ""),
+            (admitted, serving_tag, "refused"),
+            (tip, serving_tag, ""),
+            (admitted, f"gcr.io/based-hardware/day3-reengagement-email-job:{admitted[:7]}", ""),
+            (admitted, "gcr.io/based-hardware/day3-reengagement-email-job@sha256:" + "0" * 64, ""),
+            (admitted, "gcr.io/based-hardware/day3-reengagement-email-job:latest", ""),
+            (admitted, "gcr.io/based-hardware/day3-reengagement-email-job:0000000", ""),
+            (unmerged, "", "superseded=true"),
+        )
         output = Path(directory) / "output"
         for phase in ("image publication", "Cloud Run deployment"):
             step = steps[f"Recheck admitted main before {phase}"]
-            for sha, expected in ((admitted, ""), (tip, ""), (unmerged, "superseded=true")):
+            assert step["env"]["SERVING_IMAGE"] == "${{ steps.serving_image.outputs.image }}"
+            for sha, serving_image, expected in cases:
                 output.write_text("")
-                step_env = dict(env, ADMITTED_SHA=sha, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=os.devnull)
-                subprocess.run(["bash", "-c", step["run"]], cwd=directory, env=step_env, check=True)
-                assert output.read_text().strip() == expected, (phase, sha)
+                step_env = dict(env, ADMITTED_SHA=sha, SERVING_IMAGE=serving_image,
+                                GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=os.devnull)
+                result = subprocess.run(["bash", "-c", step["run"]], cwd=directory, env=step_env,
+                                        capture_output=True, text=True)
+                if expected == "refused":
+                    assert result.returncode == 1, (phase, sha, serving_image)
+                    assert "Rollback refused" in result.stderr, (phase, sha)
+                    assert output.read_text().strip() == "", (phase, sha)
+                    continue
+                assert result.returncode == 0, (phase, sha, serving_image, result.stderr)
+                assert output.read_text().strip() == expected, (phase, sha, serving_image)
+
+        serving = steps["Read serving job image"]
+        assert serving["id"] == "serving_image"
+        assert serving["continue-on-error"] == "true"
+        assert "gcloud run jobs describe" in serving["run"]
+        assert " apply" not in serving["run"] and " update" not in serving["run"]
 
 
 if __name__ == "__main__":

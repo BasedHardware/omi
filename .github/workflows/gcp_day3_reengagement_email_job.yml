@@ -199,10 +199,23 @@ jobs:
             --dockerfile backend/modal/Dockerfile.day3_reengagement_email_job \
             --image "$image"
 
+      # The commit the job serves now, for the lineage gate in both rechecks. This is a
+      # read only. A failed or unreadable serving image leaves the output empty and the
+      # rechecks admit lineage they cannot prove.
+      - name: Read serving job image
+        id: serving_image
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          image="$(gcloud run jobs describe "$SERVICE" --region "$REGION" --project "${{ vars.GCP_PROJECT_ID }}" \
+            --format='value(spec.template.spec.template.spec.containers[0].image)')"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
       - name: Recheck admitted main before image publication
         id: superseded_before_image_publication
         env:
           ADMITTED_SHA: ${{ steps.admitted_source.outputs.admitted_sha }}
+          SERVING_IMAGE: ${{ steps.serving_image.outputs.image }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
@@ -215,6 +228,20 @@ jobs:
             echo "Superseded: ${ADMITTED_SHA} is no longer an ancestor of main (${current_main_sha})" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
+          # Main may advance, but the admitted source must descend from what the job
+          # serves. Only a tag naming a commit proves lineage; a digest or other tag,
+          # or an unreadable serving image, admits.
+          serving_image="${SERVING_IMAGE:-}"
+          serving_tag="${serving_image##*:}"
+          serving_sha=""
+          if [[ "$serving_image" != *"@"* && "$serving_tag" =~ ^[0-9a-f]{7,40}$ ]]; then
+            serving_sha="$(git rev-parse --verify "${serving_tag}^{commit}" 2>/dev/null || true)"
+          fi
+          if [[ -n "$serving_sha" && "$serving_sha" != "$ADMITTED_SHA" ]] \
+            && ! git merge-base --is-ancestor "$serving_sha" "$ADMITTED_SHA"; then
+            echo "::error title=Rollback refused::${ADMITTED_SHA} does not descend from the serving commit ${serving_sha}; the job does not roll backward" >&2
+            exit 1
+          fi
 
       - name: Push verified runtime image
         if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' }}
@@ -227,6 +254,7 @@ jobs:
         id: superseded_before_deployment
         env:
           ADMITTED_SHA: ${{ steps.admitted_source.outputs.admitted_sha }}
+          SERVING_IMAGE: ${{ steps.serving_image.outputs.image }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
@@ -239,6 +267,20 @@ jobs:
             echo "Superseded: ${ADMITTED_SHA} is no longer an ancestor of main (${current_main_sha})" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
+          # Main may advance, but the admitted source must descend from what the job
+          # serves. Only a tag naming a commit proves lineage; a digest or other tag,
+          # or an unreadable serving image, admits.
+          serving_image="${SERVING_IMAGE:-}"
+          serving_tag="${serving_image##*:}"
+          serving_sha=""
+          if [[ "$serving_image" != *"@"* && "$serving_tag" =~ ^[0-9a-f]{7,40}$ ]]; then
+            serving_sha="$(git rev-parse --verify "${serving_tag}^{commit}" 2>/dev/null || true)"
+          fi
+          if [[ -n "$serving_sha" && "$serving_sha" != "$ADMITTED_SHA" ]] \
+            && ! git merge-base --is-ancestor "$serving_sha" "$ADMITTED_SHA"; then
+            echo "::error title=Rollback refused::${ADMITTED_SHA} does not descend from the serving commit ${serving_sha}; the job does not roll backward" >&2
+            exit 1
+          fi
 
       - name: Render runtime env
         if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' && steps.superseded_before_deployment.outputs.superseded != 'true' }}
