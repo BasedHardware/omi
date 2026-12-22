@@ -24,13 +24,29 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 	}
 	handovers := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_go_batch_gpu_handover_total",
-		Help: "Chunks the GPU could not transcribe, by next step: modulate, soniox after an empty Modulate reply, " +
+		Help: "Chunks the GPU could not transcribe, by next step: modulate, soniox after Modulate gave no transcript, " +
 			"no_speech (completed without a vendor call) or reopened by a new upload.",
 	}, []string{"outcome"})
 	for _, to := range []string{"modulate", "soniox", "no_speech", "reopened"} {
 		handovers.WithLabelValues(to)
 	}
-	reg.MustRegister(events, handovers)
+	interrupted := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_interrupted_chunks_total",
+		Help: "Granted chunks that ended without a transcript, by the route that lost them, cause and outcome: " +
+			"retried (GPU retry, or the one resend to the other vendor) or failed for good. Excludes failures the GPU reports.",
+	}, []string{"route", "cause", "outcome"})
+	for _, outcome := range []string{"retried", "failed"} {
+		interrupted.WithLabelValues(string(session.GPU), string(leaseExpired), outcome)
+		for _, route := range []session.Route{session.Modulate, session.Soniox} {
+			for _, cause := range []VendorFailure{VendorRefused, VendorUnresolved, VendorNoWords, leaseExpired} {
+				interrupted.WithLabelValues(string(route), string(cause), outcome)
+			}
+		}
+	}
+	reg.MustRegister(events, handovers, interrupted)
+	s.observeInterrupted = func(route session.Route, cause VendorFailure, outcome string, count int) {
+		interrupted.WithLabelValues(string(route), string(cause), outcome).Add(float64(count))
+	}
 	s.observeHandover = func(to string) { handovers.WithLabelValues(to).Inc() }
 	s.observeRoute = func(route session.Route, outcome string) {
 		if route == session.GPU || route == session.Modulate || route == session.Soniox {

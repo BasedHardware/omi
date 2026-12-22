@@ -156,6 +156,8 @@ type Result struct {
 	SpeechSeconds        float64
 	Paid                 bool
 	Failed               bool
+	// FailureReason is a closed cause kept on a failed chunk.
+	FailureReason string
 }
 
 // InitializationDeletionError identifies a witnessed deletion before SQL saved the binding.
