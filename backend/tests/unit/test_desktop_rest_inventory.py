@@ -190,7 +190,7 @@ KNOWN_MISSING_ROUTES: Set[str] = {
     # `unmodeled_success_response_count == 0` gate. They are tracked for a
     # follow-up that adds Pydantic response_models first, then exports them.
     '/v1/personas',
-    '/v1/scores',
+    '/v1/scores',  # apid serves it; never published in the app-client spec
     '/v1/staged-tasks',
     '/v1/staged-tasks/{param}',
     '/v1/staged-tasks/batch-scores',
