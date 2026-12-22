@@ -1002,7 +1002,7 @@ class ProjectionStore:
                 and binding.client_platform in ('ios', 'android')
                 and binding.private_cloud_sync_enabled
                 and not binding.is_locked
-                and type(sealed_at) in (int, float)
+                and (type(sealed_at) is int or type(sealed_at) is float)
                 and 0 < sealed_at <= now
             )
             silent_count = 0

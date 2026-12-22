@@ -154,10 +154,9 @@ def prepare_recovery(client, transaction, binding, row, sealed_at, input_revisio
     revision = row.get('finalization_revision')
     upload = row.get('record_upload_revision')
     if (
-        not all(
-            isinstance(key, str) and key.strip() and '/' not in key and len(key.encode()) <= 256
-            for key in (sid, job_id)
-        )
+        not isinstance(sid, str)
+        or not isinstance(job_id, str)
+        or not all(key.strip() and '/' not in key and len(key.encode()) <= 256 for key in (sid, job_id))
         or binding.content_id != content
         or binding.job_id != 'bp_' + content
         or binding.segment_ids[0] != first
