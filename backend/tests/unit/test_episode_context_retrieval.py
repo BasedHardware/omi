@@ -14,6 +14,14 @@ from utils.memory.product_memory_read_service import fetch_authoritative_product
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 
+@pytest.fixture(autouse=True)
+def fresh_read_allowance(monkeypatch):
+    # Other searches in the same CI process can spend the burst before this case starts.
+    from utils.memory import read_resilience
+
+    monkeypatch.setattr(read_resilience, '_retry_allowance', read_resilience.RetryAllowance())
+
+
 def budget(documents=160):
     return ListReadBudget(deadline_monotonic=1000, max_documents=documents, clock=lambda: 990)
 
