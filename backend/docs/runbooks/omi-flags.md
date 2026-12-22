@@ -78,7 +78,7 @@ python scripts/omi_flags.py --project <flag-project> preview mobile-batch-upload
 python scripts/omi_flags.py --project <flag-project> --database <flag-database> set mobile-batch-upload-hold --rollout 0 --reason "rollback" --dry-run
 python scripts/omi_flags.py --project <flag-project> import-posthog            # dry run
 python scripts/omi_flags.py --project <flag-project> import-posthog --apply --keys screen_task_jev_gate
-python scripts/omi_flags.py --project <flag-project> set screen_activity_lossless_sync --rollout 25 --reason "ramp" --mirror-posthog
+python scripts/omi_flags.py --project <flag-project> set superwall-paywalls --rollout 25 --reason "ramp" --mirror-posthog
 python scripts/omi_flags.py --project <flag-project> set screen_task_jev_gate --inactive --reason "stop" --mirror-posthog
 python scripts/omi_flags.py --project <flag-project> history screen_task_jev_gate
 python scripts/omi_flags.py --project <flag-project> delete screen_task_jev_gate --reason "back to PostHog"

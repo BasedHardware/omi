@@ -172,7 +172,6 @@ async def test_builder_task_returns_200_blocked_across_reconcile_branches(strict
     for request in (
         v3_tasks.ReconcileRequest(uid=UID, lane='user'),
         v3_tasks.ReconcileRequest(uid=UID, stage='outline_open', cid='conv-1'),
-        v3_tasks.ReconcileRequest(uid=UID, finish_landed_at=AT.isoformat()),
         v3_tasks.ReconcileRequest(uid=UID, trigger='settlement_deadline'),
     ):
         response = await v3_tasks._builder_task(request)
@@ -204,11 +203,6 @@ async def test_drain_processing_stops_immediately_on_blocked_summary_lease(stric
     monkeypatch.setattr(service, 'python_owns_finalization', lambda _row: True)
     after = AsyncMock()
     monkeypatch.setattr(service, '_after_summaries', after)
-
-    async def run_inline(_uid, _lane, _stage, *, enqueue, run):
-        return await run()
-
-    monkeypatch.setattr(service.handoff, 'hand_off', run_inline)
 
     await service.drain_processing(UID)
     assert ('users', UID, leases.LEASE_COLLECTION, 'summary-conv-1') not in strict.rows

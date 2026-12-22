@@ -13,7 +13,7 @@ A pass that was not partial also dropped the stored outline of every stretch it 
 | --- | --- |
 | `key` (default; unknown values too) | `service._outlines_by_lines`: an outline is stored and found by `context.lines_key` only, the stretch's messages (including its pinned language rule) and the preceding conversation's title and line. The account background is out of the key and is read only for a model call. Stored outlines of stretches a pass did not visit are kept (`outline.with_unvisited`). |
 | `key_np` | `key`, with the preceding conversation also left out of the key. It stays in the prompt. Opt-in: in the lab this arm carried stale subjects into later titles, so it waits for a title-staleness check. |
-| `off` | The kill switch: the earlier path, unchanged, including experiments `outline_keep_stored` and `outline_context_on_demand` and the unpinned-language rekey. It is deleted under SCA-6906 once `key` has served cleanly for one release. |
+| `off` | The kill switch: the earlier path, including the unpinned-language rekey. It is deleted under SCA-6906 once `key` has served cleanly for one release. |
 
 What does not change under `key`: when a stretch is asked about (`outline_ready` or an open), the prompt of a
 call, the timing-preview reuse for an unlocked stretch, the retry of failed outlines, and planning. A model

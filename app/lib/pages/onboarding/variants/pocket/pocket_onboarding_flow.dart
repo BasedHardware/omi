@@ -48,7 +48,7 @@ int pocketOnboardingAfterSkips(int index, List<String> skip) {
 class PocketOnboardingFlow extends StatefulWidget {
   const PocketOnboardingFlow({super.key, required this.onComplete, this.afterPairing});
 
-  final Future<bool> Function({required bool paywallShown}) onComplete;
+  final Future<bool> Function() onComplete;
 
   /// Runs when the reader leaves the pairing step, connected or not; the next step waits for it.
   final Future<void> Function()? afterPairing;
@@ -232,7 +232,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     if (usage.subscription?.subscription.plan.isPaid != true) {
       SharedPreferencesUtil().homeTrialSheetPending = true;
     }
-    final saved = await widget.onComplete(paywallShown: false);
+    final saved = await widget.onComplete();
     if (saved) {
       SharedPreferencesUtil().remove(resumeKey(uid));
       SharedPreferencesUtil().remove(voiceStepBypassedKey(uid));

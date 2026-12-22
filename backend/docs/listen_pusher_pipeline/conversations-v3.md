@@ -20,7 +20,7 @@ With `conversation_reconcile_snapshot_reuse` enabled, the first live reconcile l
 
 ## Manual End and builder lock contention
 
-The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the `stage_queues` user lane. On its first pass, an admitted delivery that finds the builder lease held may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting End. Before an outline model call, a background pass may yield the lease and schedule a next-minute wake. It retains previously completed outlines. The first yield opens a 60-second window per account. Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run. A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the existing route contract.
+The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the user lane (`conversations-v3-user`). On its first pass, an admitted delivery that finds the builder lease held may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting End. Before an outline model call, a background pass may yield the lease and schedule a next-minute wake. It retains previously completed outlines. The first yield opens a 60-second window per account. Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run. A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the existing route contract.
 
 ## Recording-derived conversations v3
 
@@ -109,12 +109,6 @@ even once it is discarded. A rotation seal (`v3_rotation_cap_seconds`) is never 
 wait under either setting, and a processing successor holds until 15 minutes after `finished_at`.
 Set it to `off` on the v3 builder
 to restore the previous cut and silence rules; rows already written keep their boundaries.
-
-Server-only reliability flag `manual_end_landing_wake` defaults off. An admitted owner's earliest
-held cut can get one immediate wake when its last awaited batch transcript projects. The
-authenticated reconcile task carries optional `finish_landed_at` (UTC timestamp of the triggering
-speech commit); it uses `conversations-v3-user` (falling back to `conversations-v3` on enqueue failure).
-Timed wakes and the sweep still cover missing signals. Deactivate the flag to stop new landing-wake dispatches. See [the change note](./changes/2026-11-30-v3-manual-end-landing-wake.md).
 
 `CONVERSATIONS_V3_FINISH_NO_POINTER` defaults to `on`. When the existing in-progress
 recording lookup misses, an authenticated v3 owner's Finish can acknowledge the

@@ -8,10 +8,9 @@ import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/superwall_paywall_page.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
-import 'package:omi/services/experiments/paywall_experiment.dart';
 
-// The router exposes every eligible reader, control included (the experiment's denominator), and
-// never a reader who is not in the experiment.
+// The router shows the trial page only to a reader who can still get a trial; everyone else keeps the
+// opener's plans sheet.
 
 Future<BuildContext> _context(WidgetTester tester, UsageProvider usage) async {
   late BuildContext captured;
@@ -46,23 +45,6 @@ UserSubscriptionResponse _response(
     );
 
 void main() {
-  testWidgets('a free reader in control is exposed as control and the opener keeps the sheet', (tester) async {
-    final context = await _context(tester, UsageProvider());
-    final exposures = <String>[];
-    final shown = await PaywallRouter.openVariant(
-      context,
-      source: 'usage_page',
-      config: PaywallExperimentConfig.control,
-      record: (key, variant) {
-        exposures.add('$key=$variant');
-        return true;
-      },
-    );
-    expect(shown, isFalse, reason: 'control means the opener shows the PlansSheet');
-    expect(find.byKey(const Key('trial_paywall_proof')), findsNothing, reason: 'the quotes are the trial page only');
-    expect(exposures, ['paywall-variant=control']);
-  });
-
   testWidgets('a reader whose subscription UI is hidden is never exposed', (tester) async {
     final usage = UsageProvider();
     usage.debugSetSubscription(_response(plan: PlanType.basic, showSubscriptionUi: false));
@@ -71,7 +53,6 @@ void main() {
     final shown = await PaywallRouter.openVariant(
       context,
       source: 'usage_page',
-      config: const PaywallExperimentConfig(variant: PaywallVariant.outline),
       record: (key, variant) {
         exposures.add('$key=$variant');
         return true;
@@ -89,7 +70,6 @@ void main() {
     final shown = await PaywallRouter.openVariant(
       context,
       source: 'usage_page',
-      config: const PaywallExperimentConfig(variant: PaywallVariant.outline),
       record: (key, variant) {
         exposures.add('$key=$variant');
         return true;
@@ -99,35 +79,29 @@ void main() {
     expect(exposures, isEmpty);
   });
 
-  testWidgets('trial arm: a former subscriber on the free plan is exposed as trial but keeps the sheet',
-      (tester) async {
+  testWidgets('a former subscriber on the free plan keeps the sheet', (tester) async {
     final usage = UsageProvider();
     usage.debugSetSubscription(_response(plan: PlanType.basic, trialEligible: false));
     final context = await _context(tester, usage);
-    final exposures = <String>[];
-    final shown = await PaywallRouter.openVariant(
-      context,
-      source: 'usage_page',
-      config: const PaywallExperimentConfig(variant: PaywallVariant.trial, onboardingPaywall: true),
-      record: (key, variant) {
-        exposures.add('$key=$variant');
-        return true;
-      },
-    );
-    expect(shown, isFalse, reason: 'no trial page for a reader the backend will not give a trial');
+    expect(await PaywallRouter.openVariant(context, source: 'usage_page'), isFalse,
+        reason: 'no trial page for a reader the backend will not give a trial');
     expect(find.byType(TrialPaywallPage), findsNothing);
     expect(find.byKey(const Key('trial_paywall_proof')), findsNothing);
-    expect(exposures, ['paywall-variant=trial']);
   });
 
-  testWidgets('trial arm: a first-time subscriber sees the trial page', (tester) async {
+  testWidgets('a reader whose subscription has not loaded keeps the sheet', (tester) async {
+    final context = await _context(tester, UsageProvider());
+    expect(await PaywallRouter.openVariant(context, source: 'usage_page'), isFalse);
+    expect(find.byType(TrialPaywallPage), findsNothing);
+  });
+
+  testWidgets('a first-time subscriber sees the trial page', (tester) async {
     final usage = UsageProvider();
     usage.debugSetSubscription(_response(plan: PlanType.basic, trialEligible: true));
     final context = await _context(tester, usage);
     final pending = PaywallRouter.openVariant(
       context,
       source: 'usage_page',
-      config: const PaywallExperimentConfig(variant: PaywallVariant.trial, onboardingPaywall: true),
       record: (key, variant) => true,
     );
     await tester.pumpAndSettle();
@@ -170,7 +144,6 @@ void main() {
       final pending = PaywallRouter.openVariant(
         context,
         source: 'chat_quota',
-        config: const PaywallExperimentConfig(variant: PaywallVariant.trial, onboardingPaywall: true),
         record: (key, variant) {
           exposures.add('$key=$variant');
           return true;
@@ -181,24 +154,11 @@ void main() {
       expect(asked, ['chat_quota']);
       expect(find.text('superwall paywall for chat_quota'), findsOneWidget);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(exposures, ['paywall-variant=trial', 'superwall-paywalls=superwall']);
+      expect(exposures, ['superwall-paywalls=superwall']);
       Navigator.of(tester.element(find.text('superwall paywall for chat_quota'))).pop(true);
       await tester.pumpAndSettle();
       expect(await pending, isTrue);
       expect(result, isTrue);
-    });
-
-    testWidgets('a control-arm reader the flag enrolls also gets Superwall instead of the sheet', (tester) async {
-      PaywallRouter.superwallForTesting = (context, source) async => true;
-      superwallPage(presents: true);
-      final context = await _context(tester, freeReader());
-      final pending = PaywallRouter.openVariant(context,
-          source: 'usage_page', config: PaywallExperimentConfig.control, record: (key, variant) => true);
-      await tester.pumpAndSettle();
-      expect(find.text('superwall paywall for usage_page'), findsOneWidget);
-      Navigator.of(tester.element(find.text('superwall paywall for usage_page'))).pop(false);
-      await tester.pumpAndSettle();
-      expect(await pending, isTrue, reason: 'a paywall was shown; the opener must not add its sheet');
     });
 
     testWidgets('when Superwall shows nothing the reader gets exactly today\'s paywall for that opener',
@@ -210,7 +170,6 @@ void main() {
       final pending = PaywallRouter.openVariant(
         context,
         source: 'usage_page',
-        config: const PaywallExperimentConfig(variant: PaywallVariant.trial, onboardingPaywall: true),
         record: (key, variant) => true,
         onResult: (value) => result = value,
       );
@@ -225,18 +184,6 @@ void main() {
       expect(result, isFalse);
     });
 
-    testWidgets('when Superwall shows nothing a control-arm reader gets the opener\'s sheet', (tester) async {
-      PaywallRouter.superwallForTesting = (context, source) async => true;
-      superwallPage(presents: false);
-      final context = await _context(tester, freeReader());
-      final pending = PaywallRouter.openVariant(context,
-          source: 'usage_page', config: PaywallExperimentConfig.control, record: (key, variant) => true);
-      await tester.pumpAndSettle();
-      Navigator.of(tester.element(find.text('superwall paywall for usage_page'))).pop(SuperwallPaywallPage.notShown);
-      await tester.pumpAndSettle();
-      expect(await pending, isFalse);
-    });
-
     testWidgets('a reader the flag leaves out keeps today\'s paywall and is not exposed under the flag',
         (tester) async {
       PaywallRouter.superwallForTesting = (context, source) async => false;
@@ -247,7 +194,6 @@ void main() {
       final pending = PaywallRouter.openVariant(
         context,
         source: 'usage_page',
-        config: const PaywallExperimentConfig(variant: PaywallVariant.trial, onboardingPaywall: true),
         record: (key, variant) {
           exposures.add('$key=$variant');
           return true;
@@ -255,7 +201,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(TrialPaywallPage), findsOneWidget);
-      expect(exposures, ['paywall-variant=trial']);
+      expect(exposures, isEmpty);
       Navigator.of(tester.element(find.byType(TrialPaywallPage))).pop(false);
       await tester.pumpAndSettle();
       await pending;
@@ -283,7 +229,6 @@ void main() {
       final pending = PaywallRouter.openVariant(
         context,
         source: 'usage_page',
-        config: const PaywallExperimentConfig(variant: PaywallVariant.trial, onboardingPaywall: true),
         record: (key, variant) => true,
       );
       await tester.pumpAndSettle();

@@ -8,7 +8,6 @@ from datetime import timedelta
 
 import pytest
 
-from config import reliability_experiments
 from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401 (fixture)
 from utils.conversations.v3 import context, metrics, outline_calls, service
@@ -172,17 +171,11 @@ def grown():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'policy, experiment, again',
-    [
-        ('off', '', 'other'),
-        ('off', 'outline_context_on_demand', 'lines'),
-        ('key', '', 'lines'),
-        ('key_np', '', 'lines'),
-    ],
+    'policy, again',
+    [('off', 'other'), ('key', 'lines'), ('key_np', 'lines')],
 )
-async def test_a_builder_pass_counts_each_outline_call_once(passes, monkeypatch, policy, experiment, again):
+async def test_a_builder_pass_counts_each_outline_call_once(passes, monkeypatch, policy, again):
     monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', policy)
-    monkeypatch.setenv(reliability_experiments.ENV, experiment)
     run, calls = passes
 
     before = counts()

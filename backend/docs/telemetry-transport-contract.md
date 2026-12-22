@@ -236,9 +236,9 @@ truth. Backend widens; clients never rename.** Concretely:
 - `SCREEN_ERROR_CLASSES` gains `timeout`, `offline` (already absent from Swift's set —
   Swift adds them; backend adds them to its frozenset too).
 - `SCREEN_FALLBACK_REASONS` gains `gate_invalid_response`, `offline` (Swift emits both).
-- `VOICE_REASONS` gains the floating failure/cancel reasons Swift emits
-  (`ClientTelemetryShadow.swift:346-348`), and Swift's `floatingFailureReasons`/
-  `floatingCancelReasons` sets are aligned 1:1 with the widened backend set.
+- `VOICE_REASONS` gains the floating failure/cancel reasons Swift emitted.
+  The macOS sender behind them was deleted on 2026-12-22 (SCA-3682); released builds
+  can still carry it, so the backend set stays.
 - `_bucket()` already normalizes unknowns to `unknown`; no open-string dimensions may
   be introduced anywhere (sol blocker: allowlists must actually bound values).
 All cross-lane schema/enum/histogram changes go through this ruling; lanes do not

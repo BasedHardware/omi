@@ -1,5 +1,5 @@
-"""The live builder pass with fewer database requests: experiments lean_builder_pass,
-outline_context_on_demand and tombstone_check_written_rows.
+"""The live builder pass with fewer database requests: experiments lean_builder_pass
+and tombstone_check_written_rows.
 
 Each experiment changes how the pass fetches documents or keeps its lease. These tests pin, piece by piece,
 that the new path asks for the same documents and reaches the same answers, and that the old path is what
@@ -27,9 +27,8 @@ from tests.unit.test_conversations_v3_transactions import (
     strict,
 )
 
-LEAN, ON_DEMAND, WRITTEN_ONLY = (
+LEAN, WRITTEN_ONLY = (
     experiments.LEAN_BUILDER_PASS_FLAG_KEY,
-    experiments.OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY,
     experiments.TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY,
 )
 NOW = datetime.now(timezone.utc)
@@ -292,7 +291,7 @@ async def test_the_lean_pass_answers_a_parked_and_a_busy_account_as_before(lean_
     assert not calls['load']
 
 
-# --- the outline background on demand ------------------------------------------------------------------
+# --- the outline background ------------------------------------------------------------------
 
 
 def test_the_lines_key_follows_what_was_said_and_ignores_nothing_it_is_given():
@@ -325,120 +324,11 @@ def outlined(builder, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_stored_outline_is_found_by_its_lines_without_the_background_read(outlined, monkeypatch):
+async def test_under_the_kill_switch_the_background_is_read_on_every_pass(outlined):
     pass_, cache = outlined
-    switch(monkeypatch, ON_DEMAND)
-    assert await pass_() == (1, 1)  # nothing stored yet: the background is read and the model asked
-    stored = [dict(row) for row in cache]
-    assert all(row['lines_key'] and row['fingerprint'] for row in stored)
-    assert await pass_() == (1, 1)  # same lines: no read, no model call
-    assert cache == stored  # and the stored outline, fingerprint included, is what it was
-
-
-@pytest.mark.asyncio
-async def test_with_the_experiment_off_the_background_is_read_on_every_pass(outlined, monkeypatch):
-    pass_, cache = outlined
-    switch(monkeypatch)
     assert await pass_() == (1, 1)
     assert not any('lines_key' in row for row in cache)
     assert await pass_() == (2, 1)  # read again; the fingerprint still spares the model call
-
-
-@pytest.mark.asyncio
-async def test_outlines_stored_by_the_old_path_are_matched_by_fingerprint_then_keyed(outlined, monkeypatch):
-    pass_, cache = outlined
-    switch(monkeypatch)
-    await pass_()
-    fingerprints = [row['fingerprint'] for row in cache]
-    switch(monkeypatch, ON_DEMAND)
-    assert await pass_() == (2, 1)  # a stored row has no lines key yet: read the background, match as before
-    assert [row['fingerprint'] for row in cache] == fingerprints and all(row['lines_key'] for row in cache)
-    assert await pass_() == (2, 1)  # from now on it is found by its lines
-    switch(monkeypatch)
-    assert await pass_() == (3, 1)  # switched back: the extra key is ignored and the fingerprint still matches
-    assert [row['fingerprint'] for row in cache] == fingerprints
-
-
-@pytest.mark.asyncio
-async def test_with_nothing_stored_the_prompt_and_fingerprint_are_the_same_either_way(builder, monkeypatch):
-    committed, prompts = builder
-    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
-    switch(monkeypatch)
-    await service.reconcile('u')
-    switch(monkeypatch, ON_DEMAND)
-    await service.reconcile('u')
-    assert prompts[0] == prompts[1]
-    old, new = (attempt[5] for attempt in committed)
-    assert [row['fingerprint'] for row in old] == [row['fingerprint'] for row in new]
-
-
-@pytest.mark.asyncio
-async def test_changed_lines_miss_the_stored_outline_and_are_asked_about_as_the_baseline_asks(builder, monkeypatch):
-    committed, prompts = builder
-    reads, said, cache = [], ['speech for a synthetic plan'], []
-    monkeypatch.setattr(service.context, 'outline_sources', lambda *a: reads.append(1) or ({}, [], []))
-
-    def load(*a, **kw):
-        return {'r': source(transcript_segments=[{'text': said[0], 'start': 0, 'end': 10}])}, {}, list(cache)
-
-    monkeypatch.setattr(store, 'load', load)
-
-    async def pass_():
-        assert await service.reconcile('u') == 'committed'
-        return [dict(row) for row in committed[-1][5]]
-
-    switch(monkeypatch, ON_DEMAND)
-    cache[:] = first = await pass_()
-    assert (len(reads), len(prompts)) == (1, 1)
-    said[0] = 'speech for a synthetic plan and then for another one'
-    changed = await pass_()
-    # The stored outline is of other lines: it is not reused, the background is read and the model asked again.
-    assert (len(reads), len(prompts)) == (2, 2) and prompts[1] != prompts[0]
-    assert {row['lines_key'] for row in changed}.isdisjoint(row['lines_key'] for row in first)
-    assert {row['fingerprint'] for row in changed}.isdisjoint(row['fingerprint'] for row in first)
-    # The baseline, from the same stored outline and the same changed lines: the same prompt and fingerprint.
-    switch(monkeypatch)
-    cache[:] = [{k: v for k, v in row.items() if k != 'lines_key'} for row in first]
-    baseline = await pass_()
-    assert len(prompts) == 3 and prompts[2] == prompts[1]
-    assert [row['fingerprint'] for row in baseline] == [row['fingerprint'] for row in changed]
-
-
-@pytest.mark.asyncio
-async def test_a_stretch_not_ready_for_an_outline_reads_no_background_unless_an_old_row_could_match(
-    builder, monkeypatch
-):
-    reads, seen = [], []
-    monkeypatch.setattr(service.context, 'outline_sources', lambda *a: reads.append(1) or ({}, [], []))
-    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
-    real = service._reconcile_outlines
-
-    async def record(uid, key, token, groups, cached, report, **kwargs):
-        seen.append((groups, kwargs))
-        return await real(uid, key, token, groups, cached, report, **kwargs)
-
-    monkeypatch.setattr(service, '_reconcile_outlines', record)
-    switch(monkeypatch)
-    await service.reconcile('u')
-    (groups, kwargs), old_rows = seen[0], builder[0][0][5]
-    assert old_rows and 'lines_key' not in old_rows[0]
-    waiting = [{**group, 'outline_ready': False} for group in groups]
-
-    async def outline_of(cached):
-        del reads[:]
-        outlines, _ = await real('u', 'builder', 'token', waiting, cached, {}, **kwargs)
-        return outlines[0][0]['title'], len(reads)
-
-    switch(monkeypatch, ON_DEMAND)
-    # A row the old path stored can only be matched by its fingerprint: read the background and match it.
-    assert await outline_of(old_rows) == ('A plan', 1)
-    # Once every stored row carries a lines key, a stretch no row matches is shown without an outline, unread.
-    keyed = [{**row, 'lines_key': 'the key of other lines'} for row in old_rows]
-    assert await outline_of(keyed) == ('', 0)
-    assert await outline_of([]) == ('', 0)
-    switch(monkeypatch)
-    assert await outline_of(old_rows) == ('A plan', 1)  # the baseline reads it every time
-    assert len(builder[1]) == 1  # and none of this asked the model again
 
 
 # --- the tombstone lookup ------------------------------------------------------------------------------

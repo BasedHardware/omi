@@ -165,10 +165,9 @@ cloud_tasks:
     max_backoff: 300s
     log_sampling_ratio: 0.1
   conversations-v3-summary:
-    # Stage queues for the builder (utils/conversations/v3/handoff.py, rollout switch stage_queues).
-    # Created 2026-12-01T17:57Z by Release (SCA-6050, David GO 17:52Z); `enabled: true` keeps the config-train
-    # in step. If they are missing every hand-off to them fails and the stage runs in the task that tried.
-    # One first summary and its effects per task. Allow for peak arrivals and slower provider responses.
+    # Task queues beside the builder's (utils/conversations/v3/handoff.py). Created 2026-12-01T17:57Z by Release
+    # (SCA-6050, David GO 17:52Z); `enabled: true` keeps the config-train in step.
+    # One summary and its effects per task.
     enabled: true
     max_concurrent_dispatches: 96
     max_dispatches_per_second: 20

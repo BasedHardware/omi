@@ -39,6 +39,8 @@ where the baseline makes a single read. Parked passes are about one in twenty.
 
 ## `outline_context_on_demand`
 
+Deleted 2026-12-22 ([note](2026-12-22-delete-dead-v3-builder-flags.md)); the `key` outline policy does this for every owner.
+
 The outline step read the account background (profile, bound people, the day's earlier titles: up to 53
 documents) before it could look anything up, because the background is part of the outline cache key. A stored
 outline now also carries `lines_key` (`context.lines_key`): a key of what was said alone, the stretch's lines

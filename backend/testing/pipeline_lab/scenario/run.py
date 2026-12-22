@@ -188,8 +188,7 @@ def run_profile_refresh_at_trigger(stack: ExitStack) -> None:
     detached here it races the rest of its event, and the race reaches the results the lab compares:
 
     - how many titled conversations it reads and validates (``users/<uid>/conversations`` and
-      ``deleted_conversations`` reads differ between repeats: ``home_background_inside_long_stretch``,
-      ``stage_queues_user_end_during_backlog``);
+      ``deleted_conversations`` reads differ between repeats: ``home_background_inside_long_stretch``);
     - whether its fenced profile write lands. The outline context includes the profile text, so a landed
       write makes the next pass ask for the outline again (``outline_kept_across_passes``: 46 model calls with
       the write, 45 without).

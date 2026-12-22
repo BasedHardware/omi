@@ -1,13 +1,60 @@
 """``OMI_V3_OUTLINE_POLICY``: a stretch's outline is stored and found by what was said alone."""
 
+from datetime import timedelta
+from pathlib import Path
+import re
+
 import pytest
+import yaml
 
 from config import conversations_v3 as config
+from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401 (fixture)
-from tests.unit.test_reliability_experiment_outline_keep_stored import afternoon, morning, passes, titles  # noqa: F401
-from utils.conversations.v3 import context, service
+from utils.conversations.v3 import context, outline, service
 
 POLICY = 'OMI_V3_OUTLINE_POLICY'
+LATER = AT + timedelta(hours=1)
+
+
+def row(fingerprint, **extra):
+    return {'fingerprint': fingerprint, 'entries': [{'first_line': 1, 'title': fingerprint}], **extra}
+
+
+def morning():
+    return {'morning': source('morning')}
+
+
+def afternoon():
+    segments = [{'text': 'other speech about a synthetic trip', 'start': 0, 'end': 10}]
+    return {
+        'afternoon': source(
+            'afternoon', started_at=LATER, finished_at=LATER + timedelta(seconds=10), transcript_segments=segments
+        )
+    }
+
+
+@pytest.fixture
+def passes(builder, monkeypatch):
+    """Run builder passes over chosen recordings; the stored list is whatever the last pass committed."""
+    committed, calls = builder
+    stored = []
+
+    async def run(recordings, *, existing=None, **kwargs):
+        def load(*args, **options):
+            run.loads.append(options)
+            return recordings, dict(existing or {}), list(stored)
+
+        monkeypatch.setattr(store, 'load', load)
+        await service.reconcile('u', **kwargs)
+        stored[:] = committed[-1][5]
+        return committed[-1]
+
+    run.loads = []
+    return run, calls, stored
+
+
+def titles(commit):
+    return sorted((row['started_at'], row['structured']['title']) for row in commit[4])
 
 
 @pytest.fixture(autouse=True)
@@ -149,3 +196,47 @@ async def test_key_np_sends_the_same_prompts_as_key_and_only_skips_the_preceding
 
     assert len(prompts['key']) == 4 and len(prompts['key_np']) == 3
     assert prompts['key_np'] == prompts['key'][:3]
+
+
+def test_a_partial_pass_keeps_every_unvisited_row_unmarked_as_before():
+    cached = [row('a', preview_key='300:a'), row('b'), row('c', preview_key='300:c')]
+    kept = outline.with_unvisited(cached, [row('b2')], {'300:c'}, every=True)
+    assert kept == [cached[0], cached[1], row('b2')]
+
+
+def test_only_reusable_model_outlines_are_kept_and_marked():
+    failed = {'fingerprint': 'failed', 'entries': [{'first_line': 1, 'title': 'first words', '_outline_failed': True}]}
+    cached = [row('old'), failed, row('preview', preview_key='300:x'), row('visited'), row('new')]
+    visited = {'fingerprint': 'visited', 'entries': [{'first_line': 1, 'title': 'fresh answer'}]}
+    kept = outline.with_unvisited(cached, [visited], set(), every=False)
+    assert kept == [{**row('old'), 'kept': True}, {**row('new'), 'kept': True}, visited]
+
+
+def test_kept_rows_stay_inside_the_row_and_byte_bounds_newest_first(monkeypatch):
+    cached = [row(f'old-{index}') for index in range(200)]
+    current = [row('current-1'), row('current-2')]
+    kept = outline.with_unvisited(cached, current, set(), every=False)
+    assert len(kept) == outline.STORED_OUTLINES and kept[-2:] == current
+    assert [entry['fingerprint'] for entry in kept[:-2]] == [f'old-{index}' for index in range(74, 200)]
+
+    monkeypatch.setattr(outline, 'STORED_OUTLINE_BYTES', 400)
+    small = outline.with_unvisited(cached, current, set(), every=False)
+    assert small[-2:] == current and 0 < len(small) < 8
+    assert [entry['fingerprint'] for entry in small[:-2]] == [f'old-{index}' for index in range(202 - len(small), 200)]
+
+    # The pass's own rows are never dropped, however many there are.
+    many = [row(f'current-{index}') for index in range(150)]
+    assert outline.with_unvisited(cached, many, set(), every=False) == many
+
+
+@pytest.mark.parametrize('target', ['sync', 'backend_sync', 'backend_integration'])
+def test_outline_counters_survive_gmp_relabeling(target):
+    config = yaml.safe_load((Path(__file__).resolve().parents[2] / f'deploy/cloud_run_gmp_{target}.yaml').read_text())
+    keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
+    for counter in (
+        service.metrics.OUTLINE_REUSE,
+        service.metrics.OUTLINE_REPLAY,
+        service.metrics.OUTLINE_REPLAY_INPUT,
+    ):
+        assert re.fullmatch(keep['regex'], f'{counter._name}_total')
+    assert service.metrics.OUTLINE_REUSE._name == 'omi_conversations_v3_outline_reuse'

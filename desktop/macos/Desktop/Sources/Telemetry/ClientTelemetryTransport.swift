@@ -41,10 +41,6 @@ actor ClientTelemetryTransport {
     }
   }
 
-  func recordDrop(_ reason: ClientTelemetryDropReason) async {
-    store.note(reason)
-  }
-
   func purgeOwner(_ ownerID: String) async {
     store.purgeOwner(ownerID)
   }

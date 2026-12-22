@@ -102,8 +102,8 @@ def store(monkeypatch):
 
 def test_rollout_hash_matches_posthog_so_imported_cohorts_do_not_move():
     for uid in ('uid-a', 'uid-b', 'Zx81'):
-        assert omi_flags.rollout_hash('screen_activity_lossless_sync', uid) == posthog_hash(
-            'screen_activity_lossless_sync', uid
+        assert omi_flags.rollout_hash('screen_activity_lossless_sync_kill', uid) == posthog_hash(
+            'screen_activity_lossless_sync_kill', uid
         )
 
 
@@ -725,7 +725,7 @@ def test_registry_refuses_unknown_keys_and_experiments(registry_rows):
     registry = registry_rows
     assert registry['proactivity_v2']['surfaces'] == ['backend', 'llm-gateway']
     with pytest.raises(cli.FlagCliError):
-        cli.registry_entry(registry, 'paywall-variant')
+        cli.registry_entry(registry, 'mobile-home-ai-card')
     with pytest.raises(cli.FlagCliError):
         cli.registry_entry(registry, 'not-a-flag')
 

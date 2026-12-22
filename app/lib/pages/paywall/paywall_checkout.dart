@@ -22,8 +22,8 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// Play, so no Stripe Checkout starts; the paywall closes with nothing bought.
 enum PaywallCheckoutOutcome { purchased, cancelled, failed, pending, alreadyPaid }
 
-/// The purchase path shared by every paywall variant: the same Stripe Checkout session and in-app
-/// webview the `PlansSheet` uses for a free user, with the same analytics. Variants only change
+/// The purchase path shared by every paywall: the same Stripe Checkout session and in-app
+/// webview the `PlansSheet` uses for a free user, with the same analytics. Pages only change
 /// what the reader sees before tapping; nothing about how money moves.
 abstract final class PaywallCheckout {
   /// Sources that make one offer and no more. A checkout the reader left, or one that failed, closes
@@ -244,27 +244,21 @@ class PaywallOffer {
     required this.tierId,
     required this.monthly,
     required this.yearly,
-    this.resubscribe = false,
   });
 
   final String tierId;
   final PaywallPrice? monthly;
   final PaywallPrice? yearly;
 
-  /// True when this offer is the price already on a cancellation-pending subscription.
-  final bool resubscribe;
-
   /// Only Omi Pro is offered; a retired tier is never a fallback.
-  /// While a cancellation is pending, the offer is that subscription's current price instead,
-  /// or null when the catalog does not contain it.
   /// Play's prices for a Play-billed reader (null until Play answers); the server catalog otherwise.
-  static PaywallOffer? forUsage(UsageProvider usage, {bool cancelAtPeriodEnd = false, String? currentPriceId}) {
+  static PaywallOffer? forUsage(UsageProvider usage) {
     if (usage.billingProviderUnknown) return null;
     if (usage.playBilledPurchaser) {
       final offers = usage.playOffers;
       return offers == null ? null : fromPlay(offers);
     }
-    return fromCatalog(usage.availablePlans, cancelAtPeriodEnd: cancelAtPeriodEnd, currentPriceId: currentPriceId);
+    return fromCatalog(usage.availablePlans);
   }
 
   static PaywallOffer? fromPlay(PlayOffers offers) {
@@ -283,16 +277,11 @@ class PaywallOffer {
     return offer.monthly == null && offer.yearly == null ? null : offer;
   }
 
-  static PaywallOffer? fromCatalog(
-    Map<String, dynamic>? catalog, {
-    bool cancelAtPeriodEnd = false,
-    String? currentPriceId,
-  }) {
+  static PaywallOffer? fromCatalog(Map<String, dynamic>? catalog) {
     final raw = catalog?['plans'];
     if (raw is! List) return null;
     final plans = raw.whereType<Map>().map((plan) => Map<String, dynamic>.from(plan)).toList();
     if (plans.isEmpty) return null;
-    if (cancelAtPeriodEnd) return _currentPriceOffer(plans, currentPriceId);
     const tierId = 'unlimited_v2';
     final tierPlans = plans.where((plan) => plan['plan_id'] == tierId).toList();
     if (tierPlans.isEmpty) return null;
@@ -315,33 +304,6 @@ class PaywallOffer {
 
     final offer = PaywallOffer(tierId: tierId, monthly: price('month'), yearly: price('year'));
     return offer.monthly == null && offer.yearly == null ? null : offer;
-  }
-
-  static PaywallOffer? _currentPriceOffer(List<Map<String, dynamic>> plans, String? currentPriceId) {
-    if (currentPriceId == null || currentPriceId.isEmpty) return null;
-    for (final plan in plans) {
-      if (plan['id'] != currentPriceId) continue;
-      final interval = plan['interval'];
-      if (interval != 'month' && interval != 'year') return null;
-      final amount = plan['unit_amount'];
-      if (amount is! num) return null;
-      final tier = plan['plan_id'];
-      if (tier is! String || tier.isEmpty) return null;
-      final currency = plan['currency'];
-      final price = PaywallPrice(
-        priceId: currentPriceId,
-        interval: interval,
-        amountMinor: amount.toInt(),
-        currency: currency is String && currency.isNotEmpty ? currency.toLowerCase() : 'usd',
-      );
-      return PaywallOffer(
-        tierId: tier,
-        monthly: interval == 'month' ? price : null,
-        yearly: interval == 'year' ? price : null,
-        resubscribe: true,
-      );
-    }
-    return null;
   }
 
   /// Whole-percent saving of the yearly price against twelve monthly payments, or null.

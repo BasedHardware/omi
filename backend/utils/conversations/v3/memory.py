@@ -1,11 +1,9 @@
 """Memory extraction for v3-derived conversations, as its own stage.
 
-A summary pass normally extracts the conversation's memories itself, inside ``process_conversation``.
-For an account whose stages are split (utils/conversations/v3/handoff.py) the pass leaves that step out
-and its settle arms ``v3_memory_pending`` on the row, with the hash of the content it read. This module
-serves that marker the way ``created.py`` serves the created delivery: ``deliver`` looks at what the
-owner owes after summaries settle and either enqueues a task to drain the owner's work on the memory queue or,
-when the hand-off says so, extracts now. ``extract`` is the stage itself.
+A summary pass extracts the conversation's memories itself, inside ``process_conversation``. A speaker
+relabel that changes who said what (utils/conversations/speaker_label_rerun.py) arms ``v3_memory_pending`` on
+the row, with the hash of the content it read, and enqueues a task to drain the owner's work on the memory
+queue. This module serves that marker; ``extract`` is the stage itself.
 
 What keeps it correct without holding the conversation's summary lease (a summary rewrite never waits
 for an extraction):
@@ -23,7 +21,7 @@ compare-and-set on the owner's memory state and repeat their model calls
 """
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from functools import partial
 from time import monotonic
 from uuid import uuid4
@@ -39,7 +37,7 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import funded_processing
 from utils.conversations.process_conversation import extract_memories
-from utils.conversations.v3 import handoff, metrics, pass_budget, triggers
+from utils.conversations.v3 import metrics, pass_budget, triggers
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.llm.background_flex import MAX_WORKER_SECONDS, MEMORY_FEATURES, background_flex
 
@@ -127,45 +125,6 @@ async def extract(uid, cid):
         return 'done'
     finally:
         await run_blocking(db_executor, writers.release_memory_lock, uid, lock)
-
-
-async def _deliver_inline(uid, owed):
-    started = 0
-    retry_scheduled = False
-    for cid, _, _ in owed:
-        pass_budget.checkpoint()
-        try:
-            outcome = await extract(uid, cid)
-        except pass_budget.PassBudgetSpent:
-            raise
-        except Exception:
-            # The claim was released and the marker stays owed.
-            outcome = 'failed'
-        if outcome in ('lock', 'claim', 'failed'):
-            # A failure to arm the builder retry propagates to the current Cloud Task.
-            if not retry_scheduled:
-                retry_at = datetime.now(timezone.utc) + RETRY
-                await run_blocking(db_executor, partial(triggers.enqueue_memory, uid, retry_at=retry_at))
-                retry_scheduled = True
-        else:
-            started += 1
-    return started
-
-
-async def deliver(uid, lane=handoff.BACKGROUND):
-    """Start the owner's owed work through the stage handoff or its inline fallback."""
-    pass_budget.checkpoint()
-    owed = await run_blocking(db_executor, writers.pending_memory, uid)
-    if not owed:
-        return 0
-    outcome = await handoff.hand_off(
-        uid,
-        lane,
-        handoff.MEMORY,
-        enqueue=partial(triggers.enqueue_memory, uid),
-        run=partial(_deliver_inline, uid, owed),
-    )
-    return len(owed) if outcome == handoff.ENQUEUE else outcome
 
 
 async def run_task(uid, cid=None):

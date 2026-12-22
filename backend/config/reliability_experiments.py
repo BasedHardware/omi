@@ -43,16 +43,12 @@ END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
 BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
-MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
-STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
-OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
-OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
@@ -233,12 +229,6 @@ EXPERIMENTS = {
         'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
         'the window unset, a refused unit waits until the document-order sweep reaches its id.'
     ),
-    MANUAL_END_LANDING_WAKE_FLAG_KEY: (
-        'When the v3 builder holds a manual End for batch transcripts, it remembers the awaited recordings '
-        'in an expiring Redis hint. Their first batch projections can dispatch one immediate builder wake per '
-        'cut when the last awaited recording lands. Ordinary timed wakes still cover missed signals. Both arms '
-        'measure the wait after landing. Off, the projector does not dispatch a cut-named wake.'
-    ),
     VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY: (
         'WebSocket /v4/live-words exists (routers/listen/live_words.py): while the phone app is in front and '
         'capturing, it sends a copy of the audio there, the audio goes to Soniox and the words come back as '
@@ -274,20 +264,6 @@ EXPERIMENTS = {
         'exception to "client-authored text is display only": phone-authored words reach the summary prompt, '
         'and only there, so the notes (title, summary, proposed action items) can reflect them. Off, the message is ignored, live_tail is dropped unread, nothing is stored and the '
         'summary and the rewrite rule are the baseline.'
-    ),
-    STAGE_QUEUES_FLAG_KEY: (
-        'A rollout switch, not a behaviour change: it only chooses where the next stage of an account\'s '
-        'conversation work runs (utils/conversations/v3/handoff.py is its one reader). On, the grouping task '
-        '(grouping, outline and title, queue conversations-v3) enqueues one task per owed summary to '
-        'conversations-v3-summary instead of writing the summaries itself (the rewrite of an automatic '
-        'conversation\'s summary goes to conversations-v3-memory, the lowest priority, and a user-ended '
-        'conversation\'s summary to conversations-v3-user); a summary leaves memory extraction '
-        'owed on the conversation (v3_memory_pending) and a task on conversations-v3-memory does it; and a wake '
-        'that carries a user End goes to conversations-v3-user, where one task groups the account and writes the '
-        'summary of the user-ended conversation back to back. An enqueue that fails (a queue that does not exist '
-        'yet included) runs the stage in the current task, counted as a fallback. Handlers never read the switch: '
-        'they do whatever is owed, so switching an account either way strands nothing. Off, every stage runs '
-        'inside the grouping task on the shared queue, as before.'
     ),
     FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY: (
         'A phone upload that the sync lanes file as backfill (no server capture proof) and whose audio is at '
@@ -336,16 +312,6 @@ EXPERIMENTS = {
         'is dropped: the upload is admitted as multi on the GPU route, each unit is probed, and a unit the probe '
         'names unsupported is refused by the worker and waits for the recovery sweep.'
     ),
-    OUTLINE_KEEP_STORED_FLAG_KEY: (
-        'A live builder or on-open pass keeps the stored outlines of stretches it did not visit, instead of '
-        'replacing the stored list with only the stretches it loaded. A later pass that loads such a stretch '
-        'again with the same lines and the same prompt reuses the stored outline instead of paying for the same '
-        'model call (and, on a third visit, instead of taking the fallback outline, since a cache key gets two '
-        'model attempts). Kept: successful model outlines only (no failed outline, no '
-        'timing preview), newest first, within 128 rows and 256 KiB. The cache key is unchanged, so a stretch '
-        'whose lines, prompt or context changed is outlined again as before. Off, a pass that is not partial '
-        'writes only the outlines of the stretches it visited, as on main.'
-    ),
     LEAN_BUILDER_PASS_FLAG_KEY: (
         'The live builder pass (utils/conversations/v3/service.py reconcile, not on-open, not backfill) reads and '
         'writes its own bookkeeping less often. It stores the same conversations: every change is to how the pass '
@@ -358,17 +324,6 @@ EXPERIMENTS = {
         'transaction (a read of the lease and of the deletion marker) is not run. (4) Source recording rows of a '
         'closure round and planned ids outside the closure are fetched in batched reads instead of one read each. '
         'Off, the pass is unchanged.'
-    ),
-    OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY: (
-        'The outline step reads the account background for its prompt (profile, bound people, the day\'s earlier '
-        'titles: up to 53 documents) only when a stretch needs a model call. A stored outline also carries a key '
-        'of what was said alone (the stretch\'s lines and the conversation before it), and a stretch is first '
-        'looked up by that key; a stretch found that way keeps its outline and its stored fingerprint, and one '
-        'that is not ready for an outline is shown without one, both without the background read. Prompts, '
-        'fingerprints and the attempt budget of a stretch that does get a model call are unchanged. One '
-        'difference in outcome: an outline whose lines are unchanged is kept when only the background changed '
-        '(an earlier conversation renamed, the profile edited); off, that stretch is asked about again. Off, '
-        'the background is read on every pass that has a stretch and outlines match by fingerprint only.'
     ),
     TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY: (
         'The live builder\'s commit looks up a deletion tombstone only for conversations it is about to write '
@@ -420,7 +375,6 @@ _resolver: Callable[[str, str], bool] | None = None
 _warmer: Callable[[str], Awaitable[Any]] | None = None
 _rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None
 _everyone: Callable[[str], bool] | None = None
-_rule_active: Callable[[str], bool] | None = None
 _everyone_payload: Callable[[str], str | None] | None = None
 
 
@@ -429,14 +383,12 @@ def configure_resolver(
     warmer: Callable[[str], Awaitable[Any]] | None = None,
     rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None,
     everyone: Callable[[str], bool] | None = None,
-    rule_active: Callable[[str], bool] | None = None,
     everyone_payload: Callable[[str], str | None] | None = None,
 ) -> None:
     """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account,
-    ``everyone(key)`` whether it admits every account, ``rule_active(key)`` whether it is active at all,
-    ``everyone_payload(key)`` the rule's payload while it admits every account."""
-    global _resolver, _warmer, _rule_warmer, _everyone, _rule_active, _everyone_payload
-    _resolver, _warmer, _rule_warmer, _everyone, _rule_active = resolver, warmer, rule_warmer, everyone, rule_active
+    ``everyone(key)`` whether it admits every account, ``everyone_payload(key)`` the rule's payload while it does."""
+    global _resolver, _warmer, _rule_warmer, _everyone, _everyone_payload
+    _resolver, _warmer, _rule_warmer, _everyone = resolver, warmer, rule_warmer, everyone
     _everyone_payload = everyone_payload
 
 
@@ -494,21 +446,6 @@ def payload_for_everyone(name: str) -> str | None:
     except Exception:
         return None  # A switch never fails the path it guards.
     return payload if isinstance(payload, str) and payload else None
-
-
-def running(name: str) -> bool:
-    """True while ``name`` is being run for anyone: an active flag store rule at any percentage, or the local
-    override. Lets an experiment measure its control arm only while it runs."""
-    _check(name)
-    names = selected()
-    if name in names or 'all' in names:
-        return True
-    if _rule_active is None:
-        return False
-    try:
-        return _rule_active(name) is True
-    except Exception:
-        return False  # A switch never fails the path it guards.
 
 
 def any_enabled(uid: str | None, *names: str) -> bool:

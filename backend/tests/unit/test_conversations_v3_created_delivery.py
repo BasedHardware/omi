@@ -682,7 +682,7 @@ def test_recording_finish_counts_first_settlement_of_its_derived_window(strict, 
 
 
 @pytest.mark.parametrize('enabled', [False, True])
-def test_finish_to_visible_companion_carries_both_experiment_arms(strict, monkeypatch, enabled):
+def test_finish_to_visible_companion_carries_the_experiment_arm(strict, monkeypatch, enabled):
     from config import reliability_experiments
 
     monkeypatch.setenv(reliability_experiments.ENV, 'fast_end_feedback' if enabled else '')
@@ -694,11 +694,8 @@ def test_finish_to_visible_companion_carries_both_experiment_arms(strict, monkey
     by_arm = Mock()
     monkeypatch.setattr(writers.metrics, 'FINISH_TO_VISIBLE_BY_ARM', by_arm)
     settle(strict, notes=False)
-    assert [args for args, _ in by_arm.labels.call_args_list] == [
-        ('tail', 'fast_end_feedback', 'on' if enabled else 'off'),
-        ('tail', 'manual_end_landing_wake', 'off'),
-    ]
-    assert by_arm.labels.return_value.observe.call_args_list == [legacy.labels.return_value.observe.call_args] * 2
+    by_arm.labels.assert_called_once_with('tail', 'fast_end_feedback', 'on' if enabled else 'off')
+    assert by_arm.labels.return_value.observe.call_args_list == [legacy.labels.return_value.observe.call_args]
 
 
 def test_first_on_open_notes_observe_both_clocks_once_after_commit(strict, monkeypatch):

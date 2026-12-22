@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/paywall/outline_paywall_page.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -34,7 +33,7 @@ class _Usage extends UsageProvider {
   }
 }
 
-_Usage _plusPending({String currentPriceId = 'price_plus_m', bool includeCurrent = true}) {
+_Usage _plusPending() {
   final usage = _Usage();
   usage.debugSetSubscription(
     UserSubscriptionResponse(
@@ -42,7 +41,7 @@ _Usage _plusPending({String currentPriceId = 'price_plus_m', bool includeCurrent
         plan: PlanType.plus,
         status: SubscriptionStatus.active,
         stripeSubscriptionId: 'sub_1',
-        currentPriceId: currentPriceId,
+        currentPriceId: 'price_plus_m',
         currentPeriodEnd: DateTime.utc(2026, 11, 3).millisecondsSinceEpoch ~/ 1000,
         cancelAtPeriodEnd: true,
       ),
@@ -54,8 +53,7 @@ _Usage _plusPending({String currentPriceId = 'price_plus_m', bool includeCurrent
   );
   usage.debugSetAvailablePlans({
     'plans': <dynamic>[
-      if (includeCurrent)
-        {'id': 'price_plus_m', 'plan_id': 'plus', 'interval': 'month', 'unit_amount': 1999, 'currency': 'usd'},
+      {'id': 'price_plus_m', 'plan_id': 'plus', 'interval': 'month', 'unit_amount': 1999, 'currency': 'usd'},
       {'id': 'price_u_m', 'plan_id': 'unlimited_v2', 'interval': 'month', 'unit_amount': 2999, 'currency': 'usd'},
       {'id': 'price_u_y', 'plan_id': 'unlimited_v2', 'interval': 'year', 'unit_amount': 26991, 'currency': 'usd'},
     ],
@@ -63,72 +61,8 @@ _Usage _plusPending({String currentPriceId = 'price_plus_m', bool includeCurrent
   return usage;
 }
 
-Future<void> _openPage(
-  WidgetTester tester,
-  _Usage usage, {
-  Future<PaywallCheckoutOutcome> Function(BuildContext, PaywallPrice, String)? checkout,
-  VoidCallback? onOpenPlans,
-}) async {
-  tester.view.physicalSize = const Size(430, 1200);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.resetPhysicalSize);
-  addTearDown(tester.view.resetDevicePixelRatio);
-  addTearDown(usage.dispose);
-  await tester.pumpWidget(
-    ChangeNotifierProvider<UsageProvider>.value(
-      value: usage,
-      child: MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: const [Locale('en')],
-        home: OutlinePaywallPage(source: 'usage_page', checkout: checkout, onOpenPlans: onOpenPlans),
-      ),
-    ),
-  );
-  await tester.pump();
-}
-
 void main() {
   setUp(PlatformManager.initializeForLocalHarness);
-
-  testWidgets('a cancel-pending Plus user is offered Resubscribe on the current price', (tester) async {
-    final sent = <String>[];
-    await _openPage(
-      tester,
-      _plusPending(),
-      checkout: (_, price, tier) async {
-        sent.add('$tier:${price.priceId}');
-        return PaywallCheckoutOutcome.cancelled;
-      },
-    );
-    final l10n = AppLocalizations.of(tester.element(find.byType(OutlinePaywallPage)));
-    expect(find.text(l10n.resubscribe), findsOneWidget);
-    expect(find.text(l10n.upgradeToUnlimited), findsNothing);
-    await tester.tap(find.byKey(const Key('outline_paywall_cta')));
-    await tester.pump();
-    expect(sent, ['plus:price_plus_m']);
-  });
-
-  testWidgets('a missing current price shows the blocked line and opens the plans sheet', (tester) async {
-    var opened = 0;
-    var checkouts = 0;
-    await _openPage(
-      tester,
-      _plusPending(includeCurrent: false),
-      checkout: (_, __, ___) async {
-        checkouts++;
-        return PaywallCheckoutOutcome.purchased;
-      },
-      onOpenPlans: () => opened++,
-    );
-    final l10n = AppLocalizations.of(tester.element(find.byType(OutlinePaywallPage)));
-    expect(find.text(l10n.resubscribeFirstToChangePlans), findsOneWidget);
-    expect(find.text(l10n.upgradeToUnlimited), findsNothing);
-    expect(find.byKey(const Key('outline_paywall_open_plans')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('outline_paywall_open_plans')));
-    await tester.pump();
-    expect(opened, 1);
-    expect(checkouts, 0);
-  });
 
   testWidgets('checkout reports the blocked line, the renew confirmation, and a thrown error inline', (tester) async {
     final usage = _plusPending();
@@ -159,7 +93,7 @@ void main() {
       priceId: 'price_u_m',
       plan: 'unlimited_v2',
       interval: 'month',
-      source: 'outline_paywall',
+      source: 'trial_paywall',
       surface: messages.add,
     );
     expect(blocked, PaywallCheckoutOutcome.failed);
@@ -177,7 +111,7 @@ void main() {
       priceId: 'price_plus_m',
       plan: 'plus',
       interval: 'month',
-      source: 'outline_paywall',
+      source: 'trial_paywall',
       surface: messages.add,
     );
     expect(renewed, PaywallCheckoutOutcome.purchased);
@@ -191,7 +125,7 @@ void main() {
       priceId: 'price_plus_m',
       plan: 'plus',
       interval: 'month',
-      source: 'outline_paywall',
+      source: 'trial_paywall',
       surface: messages.add,
     );
     expect(failed, PaywallCheckoutOutcome.failed);
@@ -227,7 +161,7 @@ void main() {
         priceId: 'price_plus_m',
         plan: 'plus',
         interval: 'month',
-        source: 'outline_paywall',
+        source: 'trial_paywall',
         surface: messages.add,
       );
 

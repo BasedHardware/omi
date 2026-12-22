@@ -1,15 +1,13 @@
 version: 2
 name: client-telemetry-shadow
 tier: 2
-description: FINOPS-1 — client telemetry shadow transport stays flag-off, persists owner-scoped
+description: FINOPS-1 — client telemetry retirement stays flag-off, and the transport store persists owner-scoped
   observations durably, honors the parking window across restart, and never sends owner ids on the wire
 app: non-prod
 covers:
   - desktop/macos/Desktop/Sources/Telemetry/ClientTelemetryFlags.swift
   - desktop/macos/Desktop/Sources/Telemetry/ClientTelemetryHTTP.swift
   - desktop/macos/Desktop/Sources/Telemetry/ClientTelemetryModels.swift
-  - desktop/macos/Desktop/Sources/Telemetry/ClientTelemetryParity.swift
-  - desktop/macos/Desktop/Sources/Telemetry/ClientTelemetryShadow.swift
   - desktop/macos/Desktop/Sources/Telemetry/ClientTelemetryStore.swift
   - desktop/macos/Desktop/Sources/Telemetry/ClientTelemetryTransport.swift
   - desktop/macos/Desktop/Sources/AnalyticsManager.swift
@@ -19,11 +17,10 @@ preconditions:
 
 steps:
   - id: S1
-    name: Migration and retirement flags default off in a release bundle
+    name: The retirement flag defaults off in a release bundle
     bridge.action:
       name: client_telemetry_flag_snapshot
     expect:
-      result.detail.transport_shadow_enabled: "false"
       result.detail.posthog_retirement_enabled: "false"
       result.detail.retires_infrastructure_posthog: "false"
 

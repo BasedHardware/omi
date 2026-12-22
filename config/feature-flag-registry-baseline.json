@@ -86,7 +86,6 @@
   {"key": "SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST", "owner": "backlog-refactor", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "SYNC_SAFETY_WAL_DEDUPE_ENABLED", "owner": "lead2", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "X-Omi-Memory-Canonical-Lifecycle-Exposed", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
-  {"key": "client_telemetry_transport_shadow", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "desktop-contextual-upsells", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "desktop-plan-storefront", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "mobile-chat-apps", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
@@ -94,9 +93,7 @@
   {"key": "mobile-on-device-overflow", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "mobile-plan-storefront", "owner": "subscription lead", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "onboarding-setup-rating-prompt", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
-  {"key": "paywall-variant", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "proactivity_v2", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
-  {"key": "screen_activity_lossless_sync", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "summary-generation-v2", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "web-contextual-upsells", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "web-plan-storefront", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"}

@@ -819,7 +819,6 @@ tests/unit/test_conversations_v3_engine.py	8.0
 tests/unit/test_conversations_v3_fast_finish.py	5.0
 tests/unit/test_conversations_v3_fast_finish_chunked.py	23.0
 tests/unit/test_conversations_v3_fewer_requests.py	14.0
-tests/unit/test_conversations_v3_finish_landing_wake.py	11.0
 tests/unit/test_conversations_v3_finish_late_predecessor.py	13.0
 tests/unit/test_conversations_v3_first_open.py	2.0
 tests/unit/test_conversations_v3_fragmentation.py	5.0
@@ -2313,7 +2312,6 @@ tests/unit/test_reliability_experiment_instant_live_text.py	16.0
 tests/unit/test_reliability_experiment_live_words.py	11.0
 tests/unit/test_reliability_experiment_live_words_cascade.py	13.0
 tests/unit/test_reliability_experiment_merge_wait.py	6.0
-tests/unit/test_reliability_experiment_outline_keep_stored.py	12.0
 tests/unit/test_reliability_experiment_pending_audio_card.py	12.0
 tests/unit/test_reliability_experiment_receipt_finished_note.py	21.0
 tests/unit/test_reliability_experiment_receipt_long_poll.py	12.0

@@ -9,7 +9,7 @@ from config import historical_tier
 from tests.unit.test_batch_pipeline_projection_donor_dedupe import batch_projection  # noqa: F401
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401
 from tests.unit.test_historical_summary_open import Gates
-from tests.unit.test_reliability_experiment_outline_keep_stored import passes  # noqa: F401
+from tests.unit.test_conversations_v3_outline_policy import passes  # noqa: F401
 from utils.batch_pipeline import projection
 from utils.conversations import (
     historical_projection,

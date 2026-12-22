@@ -100,10 +100,8 @@ cloud_tasks:
     max_backoff: 300s
     log_sampling_ratio: 0.1
   staging-conversations-v3-summary:
-    # Stage queues for the builder (utils/conversations/v3/handoff.py, rollout switch stage_queues).
-    # Enabled with prod (SCA-6050, 2026-12-01). If they are missing every hand-off to them fails and the
-    # stage runs in the task that tried, as before the split.
-    # One conversation's summary and its derived effects per task; sized like the builder queue it relieves.
+    # Task queues beside the builder's (utils/conversations/v3/handoff.py), enabled with prod (SCA-6050, 2026-12-01).
+    # One conversation's summary and its derived effects per task.
     enabled: true
     max_concurrent_dispatches: 64
     max_dispatches_per_second: 20

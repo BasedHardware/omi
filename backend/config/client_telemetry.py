@@ -296,8 +296,8 @@ VOICE_REASONS = frozenset(
         "journal_failed",
         "explicit_interrupt",
         "cleanup",
-        # contract §7: floating-voice failure/cancel reasons the macOS client
-        # emits (ClientTelemetryShadow.floatingFailureReasons / floatingCancelReasons)
+        # contract §7: floating-voice failure/cancel reasons released macOS builds
+        # can emit
         "agent_error",
         "agent_runtime",
         "attachment_upload",

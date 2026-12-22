@@ -44,7 +44,6 @@ WAKE_SOURCES = frozenset(
         'audio_rearm',  # database/conversations.py audio_files landed on a reconciled recording
         'sync_assign',  # utils/conversations/lifecycle.py sync intake assignment
         'batch_commit',  # triggers.committed_sync_assignment after a batch projection commit
-        'finish_landed',  # triggers._wake_held_finish (a held End's post-commit wake)
         'native_ready',  # triggers.wake_native_manual_ready (native record ready or re-armed)
         'manual_end',  # a user's End: live cut, manual cut, Finish acknowledgement, consumed record
         'manual_end_retry',  # manual_cuts.wake retry ladder (experiment)
@@ -66,8 +65,7 @@ WAKE_SOURCES = frozenset(
         # Summary and processing stages
         'processing_retry',  # a summary settled or was busy outside the builder's drain
         'created_retry',  # conversation-created fanout delivery retry
-        'summary_handoff',  # drain_processing hands an owed summary to its own task
-        'sweep',  # the */5 sweep re-wakes an owner or re-creates a summary task
+        'sweep',  # the */5 sweep re-wakes an owner
         # The instant_live_text '-late-' follow-up of a refused write-driven wake
         'late_follow_up',
         # triggers.enqueue_continuation: a delivery that settled a summary, then spent its pass budget
@@ -125,7 +123,6 @@ NAME_CLASSES = (
     ('late', re.compile(rf'{_OWNER}-\d+-late-\d+')),
     ('owed_late', re.compile(rf'{_OWNER}-owed-\d+-\d+-late-\d+')),  # SCA-6050 C1: an owed write's follow-up
     ('wake', re.compile(rf'{_OWNER}-.+-wake-{_HEX}')),
-    ('finish', re.compile(rf'{_OWNER}-finish-landed-{_HEX}')),
     ('native', re.compile(rf'{_OWNER}-native-(ready|rearm)-{_HEX}-\d+')),
     ('end', re.compile(rf'{_OWNER}-\d+-end-{_HEX}')),
     ('settle', re.compile(rf'{_OWNER}-settle-\d+')),
@@ -161,7 +158,6 @@ DELIVERY_OUTCOMES = frozenset(
         'blocked',
         'raced',
         'done',
-        'memory_owed',
         'busy',
         'deferred',
         'budget_yield',

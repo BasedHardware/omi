@@ -1,11 +1,11 @@
 """The live builder pass with fewer database requests, against the baseline pass, on a real database.
 
-Experiments lean_builder_pass, outline_context_on_demand and tombstone_check_written_rows change how the
+Experiments lean_builder_pass and tombstone_check_written_rows change how the
 live builder reads documents and keeps its lease. Here two synthetic accounts get the same recordings, the
-same late speech and the same model. One runs the baseline pass, the other the pass with the three
+same late speech and the same model. One runs the baseline pass, the other the pass with both
 experiments on. After every step the two accounts must hold the same documents, the model must have been
 asked the same questions, and the new pass must have used no more reads, writes or round trips than the
-baseline. The two differences in outcome the experiments declare each have their own test.
+baseline. The one difference in outcome the experiments declare has its own test.
 
 Only the model, Cloud Tasks and the summary stage are stubbed. Every Firestore read, transaction and write
 is real. Set V3_FEWER_REQUESTS_REPORT to a file path to save the per-step numbers as JSON lines.
@@ -33,7 +33,7 @@ from utils.conversations.v3 import service
 from utils.encryption import decrypt, encrypt
 from utils.home_feed.projection import DISPLAY, VERSION, reveal_display
 
-NEW = 'lean_builder_pass,outline_context_on_demand,tombstone_check_written_rows'
+NEW = 'lean_builder_pass,tombstone_check_written_rows'
 RPCS = ('begin_transaction', 'commit', 'rollback', 'batch_get_documents', 'run_query', 'run_aggregation_query')
 STARTED = datetime.now(timezone.utc).replace(microsecond=0)
 # Finished speech sits on one UTC day two days back, so "earlier titles of the day" is the same set in every run.
@@ -190,8 +190,7 @@ class Arm:
                 out[f'{name}/{doc.id}'] = doc.to_dict() or {}
         lease = self.user.collection('conversation_v3_leases').document('builder').get().to_dict() or {}
         cache = json.loads(decrypt(lease.pop('outline_cache'), uid)) if lease.get('outline_cache') else []
-        # The key by lines is the new pass's own addition to a stored outline; everything else must match.
-        out['outline_cache'] = [{k: v for k, v in row.items() if k != 'lines_key'} for row in cache]
+        out['outline_cache'] = cache
         out['lease'] = {k: v for k, v in lease.items() if k not in ('token', 'until')}
         # A conversation's id is derived from the account, so name each by its place in the day instead.
         derived = sorted(
@@ -343,8 +342,6 @@ async def test_a_day_of_recordings_ends_in_the_same_documents_for_fewer_requests
     assert new['model_calls'] == old['model_calls']
     for key in ('reads', 'writes', 'round_trips', 'lease_writes'):
         assert new[key] < old[key], (key, old[key], new[key])
-    # The background for the outline prompt is read only on passes that ask the model.
-    assert new['context_reads'] < old['context_reads']
     _report('TOTAL', {'result': 'total', **old}, {'result': 'total', **new})
 
 
@@ -386,27 +383,6 @@ async def test_a_parked_or_busy_account_is_answered_the_same_without_a_lease_wri
     old, new = await pair.step('another task holds the lease')
     assert old['result'] == new['result'] == 'busy'
     assert new['lease_writes'] == 0
-
-
-@pytest.mark.asyncio
-async def test_an_outline_is_kept_when_only_the_background_changed(pair):
-    """The one difference outline_context_on_demand declares."""
-    pair.put(recording('noon', DAY + timedelta(hours=3), 24))
-    await pair.step('one finished recording')
-    before = {arm: (conversations(arm), arm.state()['outline_cache']) for arm in pair.arms}
-    for arm in pair.arms:
-        arm.user.update({'ai_user_profile': {'profile_text': 'Synthetic owner who now plans conferences.'}})
-    # The recording owes a pass again although no line changed (a speaker field write does this).
-    pair.patch('noon', lambda doc: {'v3_pending': True, 'v3_pending_since': datetime.now(timezone.utc)})
-    old, new = await pair.step('same lines, new profile', same=False)
-    assert old['result'] == new['result'] == 'committed'
-    # Baseline: the prompt changed with the profile, so the stretch is asked about again and stored anew.
-    assert old['model_calls'] == 1 and old['context_reads'] > 0
-    assert pair.old.state()['outline_cache'] != before[pair.old][1]
-    # New: the stretch is found by its lines. No model call, no background read, and the conversation, its
-    # title and the stored outline with its fingerprint are what they were.
-    assert new['model_calls'] == 0 and new['context_reads'] == 0
-    assert (conversations(pair.new), pair.new.state()['outline_cache']) == before[pair.new]
 
 
 def tombstone(arm, cid):
@@ -481,9 +457,7 @@ async def test_a_tombstoned_conversation_is_never_written(pair):
         assert arm.coll.document(deleted[arm]).get().update_time == revisions[arm]
 
 
-@pytest.mark.parametrize(
-    'experiments', ['', 'lean_builder_pass', 'outline_context_on_demand', 'lean_builder_pass,outline_context_on_demand']
-)
+@pytest.mark.parametrize('experiments', ['', 'lean_builder_pass'])
 @pytest.mark.asyncio
 async def test_near_limit_outline_cache_allows_the_owner_to_make_progress(pair, experiments):
     arm = pair.new

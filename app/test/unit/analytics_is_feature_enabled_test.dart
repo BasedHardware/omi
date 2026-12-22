@@ -241,16 +241,16 @@ void main() {
     final adapter = _FlagAdapter();
     AnalyticsManager.configure(adapter);
     await AnalyticsManager.init();
-    expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'control'), isFalse,
+    expect(AnalyticsManager().recordFeatureFlagExposure('superwall-paywalls', 'control'), isFalse,
         reason: 'nothing to attribute to before an identity settles');
 
     await settleIdentity(adapter, 'user-a');
-    expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'control'), isTrue);
-    expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'control'), isFalse);
-    expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'outline'), isTrue);
+    expect(AnalyticsManager().recordFeatureFlagExposure('superwall-paywalls', 'control'), isTrue);
+    expect(AnalyticsManager().recordFeatureFlagExposure('superwall-paywalls', 'control'), isFalse);
+    expect(AnalyticsManager().recordFeatureFlagExposure('superwall-paywalls', 'superwall'), isTrue);
 
     await settleIdentity(adapter, 'user-b');
-    expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'control'), isTrue,
+    expect(AnalyticsManager().recordFeatureFlagExposure('superwall-paywalls', 'control'), isTrue,
         reason: 'a different account is exposed in its own right');
   });
 
