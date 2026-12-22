@@ -359,6 +359,15 @@ def test_profile_rebuild_rejects_weak_inputs_and_drops_generated_history(wired, 
     assert len(prompts) == 3 and '- prior' in prompts[-1]
 
 
+@pytest.mark.parametrize('status', ['redacted', 'purged', 'tombstoned'])
+def test_withdrawn_evidence_cannot_corroborate_or_preserve_stale_confidence(status):
+    active = Evidence(evidence_id='one', independence_group='capture')
+    removed = Evidence(evidence_id='two', independence_group='other', redaction_status=status)
+    for score in (None, 0.67):
+        row = _memory('withdrawn', memory_tier='short_term', evidence=[active, removed], veracity=score)
+        assert not refresh._profile_memory_eligible(row)
+
+
 def test_profile_text_edit_clears_stale_memory_ids(monkeypatch):
     from unittest.mock import Mock
 

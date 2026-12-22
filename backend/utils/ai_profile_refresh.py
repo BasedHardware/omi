@@ -122,7 +122,7 @@ def _profile_memory_eligible(memory: MemoryDB) -> bool:
         return True
 
     # The API's source_at is the earliest evidence capture, not the evidence insertion time.
-    evidence = [item for item in memory.evidence if item.redaction_status != 'tombstoned']
+    evidence = [item for item in memory.evidence if item.redaction_status == 'active' and item.source_usable]
     source_at = min((item.captured_at for item in evidence if item.captured_at), default=None)
     if _historical_backfill(memory.created_at, source_at):
         return False
@@ -132,7 +132,8 @@ def _profile_memory_eligible(memory: MemoryDB) -> bool:
         return True
     if not memory.evidence and memory.veracity is None:
         return True  # Legacy rows predate confidence tracking.
-    if memory.veracity is not None and memory.veracity >= 0.5:
+    # A stored score may still reflect evidence that has since been withdrawn.
+    if len(evidence) == len(memory.evidence) and memory.veracity is not None and memory.veracity >= 0.5:
         return True
     groups = {item.independence_group or item.source_id for item in evidence}
     return len(groups - {None, '', 'unknown'}) >= 2
