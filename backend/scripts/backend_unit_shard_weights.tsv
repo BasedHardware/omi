@@ -1835,7 +1835,6 @@ tests/unit/test_neg_coverage_exporter.py	2.0
 tests/unit/test_neo_desktop_grandfather.py	4.0
 tests/unit/test_new_owner_offer.py	5.0
 tests/unit/test_new_usage_tracking_gaps.py	2.0
-tests/unit/test_nllb_service_metrics.py	4.0
 tests/unit/test_no_speech_operator.py	8.0
 tests/unit/test_no_speech_terminal.py	3.0
 tests/unit/test_non_active_route_admin_endpoint.py	2.0

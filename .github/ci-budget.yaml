@@ -2648,24 +2648,6 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "gcp_nllb_translation.yml/deploy": {
-      "budget_p50_minutes": 5,
-      "display_name": "deploy",
-      "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 1,
-      "if": null,
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "Manual logging rollout and one recorded-image recovery per day; no automatic triggers or new runners; retains the 5-minute placeholder",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "gcp_notifications_job.yml/deploy": {
       "budget_p50_minutes": 6,
       "display_name": "deploy",
@@ -7199,41 +7181,6 @@
             "release_version": {
               "default": "",
               "description": "Release version (optional)",
-              "required": "false"
-            }
-          }
-        }
-      }
-    },
-    "gcp_nllb_translation.yml": {
-      "name": "Deploy NLLB Translation to GKE",
-      "owner": "CI maintainers",
-      "rationale": "Manual NLLB rollout adds receipt-bound existing-image rollback for historical sources; no automatic trigger. Prod NLLB retired 2026-11-02 (translation on Luna): development only",
-      "triggers": {
-        "workflow_dispatch": {
-          "inputs": {
-            "branch": {
-              "default": "main",
-              "description": "Branch to deploy from",
-              "required": "true"
-            },
-            "environment": {
-              "default": "development",
-              "description": "Select the environment to deploy to",
-              "options": [
-                "development"
-              ],
-              "required": "true",
-              "type": "choice"
-            },
-            "release_version": {
-              "default": "",
-              "description": "Release version (optional)",
-              "required": "false"
-            },
-            "rollback_digest": {
-              "default": "",
-              "description": "Replay the recorded prior serving sha256 digest without rebuilding historical source",
               "required": "false"
             }
           }
