@@ -87,6 +87,15 @@ def claim_gap_fill_marker(record_key: str, wal_key: str, ttl: int) -> bool:
         return True
 
 
+def claim_refused_speech_marker(content_id: str) -> bool:
+    """First measurement of one refused upload (SCA-9435). Without Redis it cannot count once, so it does not count."""
+    key = hashlib.sha256(content_id.encode()).hexdigest()
+    try:
+        return bool(_marker_client().set(f'sync:refused_speech:v1:{key}', '1', ex=14 * 86400, nx=True))
+    except Exception:
+        return False
+
+
 def cached_coverage_wait(key: str) -> bool:
     """A negative coverage result only; Redis expiry is the validity boundary."""
     try:
