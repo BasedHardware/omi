@@ -86,7 +86,7 @@ class World:
         self.calls = []  # (uid, lane of the pass that asked, prompt)
         self.wakes = []  # (uid, kwargs) of every wake a pass asked the queue for
         self.commits = []  # (uid, seconds, ids of the rows committed as ended by their user)
-        self.summaries = []  # (uid, lane) of every summary stage start
+        self.summaries = []  # (uid, lane of the pass that started it) of every summary stage start
         self.second_call = {}  # uid -> set once the background pass began its second model call
         self.awaiting_marker = {}
         self.lock = threading.Lock()
@@ -157,8 +157,8 @@ def world(monkeypatch):
         world.commits.append((uid, time.monotonic(), [row['id'] for row in rows if row.get('manual_end')]))
         return result
 
-    async def summaries(uid, **kwargs):
-        world.summaries.append((uid, kwargs.get('lane', handoff.BACKGROUND)))
+    async def summaries(uid):
+        world.summaries.append((uid, PASS_LANE.get()))
 
     # Both accounts are v3 accounts whose new captures are not held out (two membership reads, not under test).
     monkeypatch.setattr(manual_cuts, 'conversations_v3_enabled', lambda uid: True)
@@ -346,7 +346,7 @@ async def test_an_end_gets_the_lock_from_a_background_pass_and_both_accounts_end
     for seen in (off, first, on):
         assert seen['firestore']['reads'] > 0 and seen['firestore']['writes'] > 0
         assert seen['end_deliveries'][-1][1] == 'committed' and seen['ended_rows'] == 1
-        # The End's pass went on to the summary stage on the user lane.
+        # The End's pass, on the user lane, went on to the summary stage.
         assert handoff.USER in seen['summary_lanes']
         assert seen['mark_left'] == 0
         # No stretch was put to the model twice, by any pass, and the next wake asked for nothing.
