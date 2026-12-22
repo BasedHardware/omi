@@ -55,7 +55,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 		}
 		var handles []string
 		changed, err = settle(ctx, tx, uid, key, token, result, &handles, &actual)
-		if err != nil || !changed {
+		if err != nil || !changed || s.KeepStagedAudio {
 			return err
 		}
 		// The original worker may never reach its staging delete. Commit
