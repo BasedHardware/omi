@@ -44,7 +44,11 @@ def trial(world, monkeypatch, subscription_locks):
     world.stripe.existing = [world.live]
 
     def retrieve(sid):
-        return next(sub for sub in world.stripe.existing + world.stripe.created if sub['id'] == sid)
+        for sub in world.stripe.existing + world.stripe.created:
+            if sub['id'] == sid:
+                return sub
+        # The retry runs on an executor. StopIteration cannot cross an asyncio Future.
+        raise stripe.InvalidRequestError('No such subscription', 'id')
 
     def stop(sid, **params):
         assert sid == 'sub_trial'
@@ -200,6 +204,7 @@ def test_prepaid_trial_auto_claim_retries_only_original_trial(trial, shopify, ca
     assert 'prepaid_trial_recovery' in caplog.text
     trial.stripe.existing = [dict(trial.live, id='sub_new')]
     assert not asyncio.run(grants.auto_claim_for_user(BUYER))
+    trial.stripe.Subscription.retrieve.assert_called_with('sub_trial')
     trial.stop.assert_called_once()
 
 
