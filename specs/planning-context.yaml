@@ -1,0 +1,43 @@
+feature_name: "e02-persona-coach-screen-context"
+problem_statement: >
+  The private Omi Coach extracts commitments but does not know who the user is,
+  cannot see who is speaking, and cannot use relevant on-screen data during
+  meetings. A DevOps engineer wants persona-aware, screen-context-aware coaching:
+  speaker hints from the meeting window, relevant text from chosen work windows,
+  and live bullet suggestions in a floating dialog during meetings.
+constraints:
+  - "All inference local: on-device model or user-managed loopback server; fail closed, no cloud fallback"
+  - "Window text extraction only; no stored screenshots"
+  - "Screen watching scoped to windows explicitly picked per meeting; no cross-meeting watchlist"
+  - "Speaker attribution is a hint layer; per-turn confirm in session view; no auto-labeling"
+  - "Task ownership only from explicit commitments; otherwise Unassigned with source quote"
+  - "Dialog is non-modal floating and never steals focus"
+  - "Accepted commitment bullets feed the existing Review pipeline (dedupe, citations, task_source)"
+  - "Deletion/removed semantics from e01s04 apply to window-derived evidence"
+out_of_scope:
+  - "Whole-screen capture or screenshot retention"
+  - "Remote inference"
+  - "Cross-meeting watchlists"
+  - "Automatic speaker labeling"
+key_decisions:
+  - decision: "Screen scope is selected meeting window plus explicitly picked work windows"
+    rationale: "user choice; balances context vs privacy"
+  - decision: "Persona is manual profile plus reviewed learning"
+    rationale: "user choice; agent proposes, user approves before save"
+  - decision: "Suggestions render in a dedicated non-modal floating dialog with rolling live bullets"
+    rationale: "user requirement: dialog box during meetings, all suggestions as bullets"
+  - decision: "Dialog content is DevOps guidance plus tasks/commitments, each citing evidence"
+    rationale: "user choice; guidance stays dialog-only, commitments enter Review"
+  - decision: "Screen speaker names are evidence hints, not direct labels"
+    rationale: "screen names are unreliable speakers (gallery view, stale frames); evidence-backed ownership"
+  - decision: "Relevant data is extracted window text classified into evidence kinds"
+    rationale: "user choice; keeps captures citable and storage light"
+success_criteria:
+  - "During a meeting, picking the meeting window plus a terminal window yields citable evidence entries for observed speaker names and terminal text"
+  - "A transcript turn shows an inferred speaker chip; confirming stamps the name, dismissing drops it"
+  - "While a meeting runs, the floating dialog accumulates guidance and commitment bullets citing transcript/window evidence; accepting a commitment creates a deduped Review candidate with citations"
+  - "Deleting a meeting removes its window-derived evidence; citations read Source removed"
+next_skills:
+  - "scope-work → slice-tasks → plan-work for epic e02"
+  - "deepen-architecture for window-capture/polling pipeline design"
+  - "spike-prototype for CGWindowList-based text extraction feasibility on the meeting app"

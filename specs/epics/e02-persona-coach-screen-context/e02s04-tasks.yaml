@@ -1,0 +1,46 @@
+story_id: e02s04
+title: "Live suggestion dialog"
+spec: e02s04-suggestion-dialog.md
+status: failing
+bcps: 8
+tasks:
+  - id: e02s04-t01
+    description: "Tracer slice: during an active meeting, a non-modal floating dialog renders rolling suggestion bullets; it never steals focus and closes when the meeting ends."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachSuggestionTests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "ui"]
+  - id: e02s04-t02
+    description: "Rolling generation: new bullets append at a throttled cadence as transcript turns arrive; guidance bullets (DevOps hints) cite transcript/window evidence; commitment bullets feed the existing Review pipeline."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachSuggestionTests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "inference"]
+  - id: e02s04-t03
+    description: "Commitment bullets expose Accept/Edit/Dismiss; Accept sends the edited commitment into the Review candidate queue (dedupe + task_source), never writes tasks silently; Dismiss drops only that bullet. Guidance never creates tasks. Uncertain owners remain Unassigned with source quote."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachSuggestionTests|PrivateCoachValidationTests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "review"]
+  - id: e02s04-t04
+    description: "Suggestion generation uses the selected on-device model or user-managed loopback server only; model unavailable produces a visible dialog error without cloud fallback (e01s02 contract)."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachSuggestionTests|LocalServerInferenceAdapterTests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "privacy", "failure-mode"]
+  - id: e02s04-t05
+    description: "In the omi-coach bundle, run a synthetic meeting; bullets appear live in the floating dialog while focus stays in another app; accept one and confirm it lands in Review."
+    verify-script: "Follow e02s04-suggestion-dialog.md#dialog-flow in the running omi-coach bundle. Record observed AX results; procedure text alone is not passing evidence."
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["manual", "e2e"]

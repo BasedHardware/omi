@@ -1148,8 +1148,11 @@ final class ScreenCaptureService: Sendable {
   @available(macOS 14.0, *)
   /// Capture a specific window by ID (avoids re-resolving the active window).
   /// Returns a detailed result so the caller can distinguish transient window
-  /// disappearance from real capture failures.
-  func captureWindowCGImage(windowID: CGWindowID, maxSize: CGFloat = ScreenCaptureService.maxSize) async
+  /// disappearance from real capture failures. `expectedOwnerPID` rejects a window ID
+  /// the system reused for another process as `.windowGone`.
+  func captureWindowCGImage(
+    windowID: CGWindowID, maxSize: CGFloat = ScreenCaptureService.maxSize, expectedOwnerPID: pid_t? = nil
+  ) async
     -> WindowCaptureResult
   {
     do {
@@ -1159,6 +1162,7 @@ final class ScreenCaptureService: Sendable {
       }
 
       guard let window = content.windows.first(where: { $0.windowID == windowID }),
+        expectedOwnerPID.map({ $0 == window.owningApplication?.processID }) ?? true,
         Self.captureDimensions(
           width: window.frame.width, height: window.frame.height, maxSize: maxSize) != nil
       else {
