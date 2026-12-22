@@ -203,7 +203,7 @@ def run_canonical_memory_outbox_worker_tick(
             if not candidate.event_id.strip() or "/" in candidate.event_id or "/" in uid:
                 raise ValueError("invalid candidate")
             path = f"{MemoryCollections(uid=uid).memory_outbox}/{candidate.event_id}"
-            lease = _run_transaction(
+            lease = run_memory_outbox_transaction(
                 db_client,
                 _claim_event_transaction,
                 db_client,
@@ -391,7 +391,7 @@ def lease_canonical_memory_outbox_events(
     for path, _ in ordered:
         if len(claimed) >= limit:
             break
-        lease = _run_transaction(
+        lease = run_memory_outbox_transaction(
             db_client,
             _claim_event_transaction,
             db_client,
@@ -925,7 +925,7 @@ def _ack_leased_event(
     patch: Dict[str, Any],
 ) -> bool:
     try:
-        applied, created_at = _run_transaction(
+        applied, created_at = run_memory_outbox_transaction(
             db_client,
             _ack_event_transaction,
             db_client,
@@ -986,7 +986,7 @@ def _ack_event_transaction(
     return True, getattr(snapshot, "create_time", None)
 
 
-def _run_transaction(db_client: Any, callback: Callable[..., Any], *args: Any) -> Any:
+def run_memory_outbox_transaction(db_client: Any, callback: Callable[..., Any], *args: Any) -> Any:
     transaction = db_client.transaction()
     if transaction.__class__.__module__.startswith("google.cloud.firestore"):
         wrapped = cast(Callable[..., Any], _firestore_transactional(callback))

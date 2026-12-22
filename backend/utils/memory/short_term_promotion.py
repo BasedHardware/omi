@@ -187,6 +187,20 @@ def _canonical_outbox_worker_config(*, run_id: str, event_limit: int = 100) -> C
     )
 
 
+def drain_canonical_outbox_candidate(
+    uid: str, *, db_client: Any, run_id: str, candidate: ExactCandidate
+) -> Dict[str, Any]:
+    """Deliver a single authorized event using its reservation guard and clock."""
+    return _drain_canonical_outbox(
+        uid,
+        db_client=db_client,
+        run_id=run_id,
+        now=candidate.clock(),
+        candidate=candidate,
+        job_budget_guard=candidate.guard,
+    )
+
+
 def _drain_canonical_outbox(
     uid: str,
     *,

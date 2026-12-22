@@ -2486,6 +2486,20 @@ FIELD_SITES = {
             ('lease_epoch', 'lease_expires_at', 'lease_owner', 'leased_at', 'status', 'updated_at'),
         ),
         (
+            '_claim_event_transaction',
+            'status',
+            'MemoryOutboxStatus.retryable_failure.value',
+            (
+                'available_at',
+                'lease_epoch',
+                'lease_expires_at',
+                'lease_owner',
+                'repair_required',
+                'status',
+                'updated_at',
+            ),
+        ),
+        (
             '_settle_failure',
             'status',
             'status',

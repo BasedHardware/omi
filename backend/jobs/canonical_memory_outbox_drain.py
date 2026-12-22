@@ -15,8 +15,8 @@ from uuid import uuid4
 
 from config.memory_outbox_drain import canonical_memory_outbox_drain_enabled
 from database._client import get_firestore_client
-from database.memory_outbox_worker import ExactCandidate, _run_transaction
-from utils.memory.short_term_promotion import _drain_canonical_outbox
+from database.memory_outbox_worker import ExactCandidate, run_memory_outbox_transaction
+from utils.memory.short_term_promotion import drain_canonical_outbox_candidate
 
 CONTROL = "memory_outbox_drain/canary"
 WINDOW_READS = 20_000
@@ -82,7 +82,7 @@ def run_canary_slot(
         raise DrainPaused("no authorized test accounts")
     run_id = uuid4().hex
     ref = db_client.document(CONTROL)
-    batch, deadline = _run_transaction(db_client, _reserve, ref, clock(), run_id, authorized_test_uids)
+    batch, deadline = run_memory_outbox_transaction(db_client, _reserve, ref, clock(), run_id, authorized_test_uids)
 
     def guard():
         _owned(ref.get().to_dict() or {}, run_id)
@@ -92,13 +92,11 @@ def run_canary_slot(
     count = 0
     try:
         for row in batch:
-            result = _drain_canonical_outbox(
+            result = drain_canonical_outbox_candidate(
                 row["uid"],
                 db_client=db_client,
                 run_id=run_id,
-                now=clock(),
                 candidate=ExactCandidate(row["event_id"], row["expired"], clock, guard),
-                job_budget_guard=guard,
             )
             if (
                 result["errors"]
@@ -110,9 +108,9 @@ def run_canary_slot(
                 raise DrainPaused("candidate did not converge")
             count += 1
             phase = "awaiting_verification" if count == len(batch) else "running"
-            _run_transaction(db_client, _checkpoint, ref, run_id, count, phase)
+            run_memory_outbox_transaction(db_client, _checkpoint, ref, run_id, count, phase)
     except Exception:
-        _run_transaction(db_client, _checkpoint, ref, run_id, count, "paused")
+        run_memory_outbox_transaction(db_client, _checkpoint, ref, run_id, count, "paused")
         raise
     return count
 
