@@ -8,7 +8,7 @@ The drain stamps `record_inventory_limited_at` on a row each time it hits the li
 selects English recordings whose capture began more than 96 hours ago, newest first. It stamps `record_inventory_release`
 and `available_at = 1`, so bulk stock sorts behind fresh audio. A stamped row lists up to 16384 objects, its units run at
 backlog priority, and one drain pass holds at most two such inventories. The kill switch `RECORD_INVENTORY_RELEASE=off`
-ignores every stamp; a released row that was not yet admitted then lists at 4096 and keeps the daily retry.
+ignores every stamp; a released row that was not yet admitted then lists at 4096 and keeps its normal retry.
 
 Limits: the first batch is 10 recordings, and more needs `--mark-reviewed`. Total audio is capped at 5000 hours: GPU
 time at about $0.0062 per audio hour plus the high model estimate stays under $100. Vendor speech is not used: the
