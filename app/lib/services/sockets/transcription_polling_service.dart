@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/stt_response_schema.dart';
 import 'package:omi/models/stt_result.dart';
 import 'package:omi/services/custom_stt_log_service.dart';
@@ -117,16 +118,21 @@ class SchemaBasedSttProvider implements ISttProvider {
   })  : requestBodyType = requestBodyType ?? SttRequestBodyType.fromString(requestType),
         _client = client ?? http.Client();
 
-  factory SchemaBasedSttProvider.openAI({required String apiKey, String model = 'whisper-1', String language = 'en'}) {
+  /// gpt-transcribe answers `{text, languages, usage}` with no segments, so the text arrives as one segment.
+  factory SchemaBasedSttProvider.openAI({
+    required String apiKey,
+    String model = OpenAiTranscribe.model,
+    String language = 'en',
+  }) {
+    final languageCode = OpenAiTranscribe.languageCode(language);
     return SchemaBasedSttProvider(
       apiUrl: 'https://api.openai.com/v1/audio/transcriptions',
       schema: SttResponseSchema.openAI,
       defaultHeaders: {'Authorization': 'Bearer $apiKey'},
       defaultFields: {
-        'model': model,
-        'language': language,
-        'response_format': 'verbose_json',
-        'timestamp_granularities[]': 'segment',
+        'model': OpenAiTranscribe.isRetiredModel(model) ? OpenAiTranscribe.model : model,
+        'response_format': 'json',
+        if (languageCode != null) OpenAiTranscribe.languagesParam: languageCode,
       },
       audioFieldName: 'file',
     );
@@ -319,6 +325,17 @@ class SchemaBasedSttProvider implements ISttProvider {
     throw StateError('unreachable');
   }
 
+  /// Length of a 44-byte-header PCM WAV (what the polling transcoders produce), or null when
+  /// [bytes] is not one.
+  static double? _wavSeconds(Uint8List bytes) {
+    if (bytes.length <= 44) return null;
+    String tag(int at) => String.fromCharCodes(bytes.sublist(at, at + 4));
+    if (tag(0) != 'RIFF' || tag(8) != 'WAVE' || tag(36) != 'data') return null;
+    final byteRate = ByteData.sublistView(bytes).getUint32(28, Endian.little);
+    if (byteRate == 0) return null;
+    return (bytes.length - 44) / byteRate;
+  }
+
   @override
   Future<SttTranscriptionResult?> transcribe(dynamic audioData, {double audioOffsetSeconds = 0}) async {
     final Uint8List audioBytes = audioData is Uint8List ? audioData : Uint8List.fromList(audioData);
@@ -375,6 +392,7 @@ class SchemaBasedSttProvider implements ISttProvider {
             jsonDecode(response.body),
             schema,
             audioOffsetSeconds: audioOffsetSeconds,
+            audioDurationSeconds: _wavSeconds(audioBytes),
           );
         } catch (_) {
           // The provider answered and may have billed this request. Sending the same audio again

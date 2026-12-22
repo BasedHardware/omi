@@ -1,0 +1,3 @@
+{
+  "change": "Your own OpenAI speech-to-text key keeps working: it now uses OpenAI's current transcription model before the old one shuts down"
+}

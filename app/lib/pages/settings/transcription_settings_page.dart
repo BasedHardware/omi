@@ -1601,7 +1601,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
             if (parsed['url'] != null) _urlController.text = parsed['url'].toString();
             if (parsed['params'] is Map) {
               final params = parsed['params'] as Map;
-              if (params['language'] != null) newLanguage = params['language'].toString();
+              newLanguage = (params['languages[]'] ?? params['language'])?.toString() ?? newLanguage;
               if (params['model'] != null) newModel = params['model'].toString();
             }
           } catch (_) {}

@@ -229,7 +229,7 @@ final class RealtimeOmniService: NSObject, @unchecked Sendable {
               "format": ["type": "audio/pcm", "rate": 24000],
               // Manual turn control: PTT decides start/stop.
               "turn_detection": NSNull(),
-              "transcription": ["model": "whisper-1"],
+              "transcription": RealtimeHubSession.openAIInputTranscription(language: nil),
             ],
             "output": ["format": ["type": "audio/pcm", "rate": 24000], "voice": "marin"],
           ],

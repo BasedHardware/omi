@@ -22,6 +22,63 @@ enum SttProvider {
   }
 }
 
+/// OpenAI's transcription models for the file endpoint (`/v1/audio/transcriptions`).
+///
+/// `whisper-1`, `gpt-4o-transcribe` and `gpt-4o-mini-transcribe` shut down on 2027-02-26;
+/// `gpt-transcribe` replaces them. It differs from whisper-1 in the request and the answer:
+/// - `response_format` must be `json` (no `verbose_json`, so no segments or timestamps),
+///   and `timestamp_granularities[]` does not apply;
+/// - the language hint is `languages` (a list of ISO-639-1 codes), never `language`; sending
+///   both is rejected. Multipart lists use bracketed names, so the field is `languages[]`.
+/// ref: https://developers.openai.com/api/docs/deprecations
+class OpenAiTranscribe {
+  static const String model = 'gpt-transcribe';
+  static const String diarizeModel = 'gpt-4o-transcribe-diarize';
+  static const String endpointHost = 'api.openai.com';
+  static const String languagesParam = 'languages[]';
+
+  /// Whether [name] is a retired OpenAI transcription model that [model] replaces. The diarize
+  /// model is deliberately excluded: nothing replaces its speaker labels.
+  static bool isRetiredModel(String? name) {
+    final m = (name ?? '').trim().toLowerCase();
+    if (m == 'whisper-1') return true;
+    return m.startsWith('gpt-4o-') && m.contains('transcribe') && !m.contains('diarize');
+  }
+
+  /// Whether [url] is OpenAI's own transcription endpoint (self-hosted servers are not).
+  static bool isOpenAiTranscriptionUrl(String? url) {
+    if (url == null || url.trim().isEmpty) return false;
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || uri.host.toLowerCase() != endpointHost) return false;
+    return uri.path.endsWith('/audio/transcriptions');
+  }
+
+  /// The ISO-639-1 code for [language], or null when it is not one (empty, `multi`, `auto`,
+  /// anything that is not two letters), which means "detect the language". `en-US` becomes `en`.
+  static String? languageCode(String? language) {
+    final base = (language ?? '').trim().split(RegExp('[-_]')).first.toLowerCase();
+    return RegExp(r'^[a-z]{2}$').hasMatch(base) ? base : null;
+  }
+
+  /// [params] of a request to OpenAI's endpoint, moved off the retired models and fitted to
+  /// gpt-transcribe. Only call it for requests to api.openai.com; other servers keep their params.
+  /// Params that already name another model (for example the diarize model) are left alone.
+  static Map<String, String> migrateParams(Map<String, String> params) {
+    final out = Map<String, String>.from(params);
+    if (isRetiredModel(out['model'])) out['model'] = model;
+    if (out['model'] != model) return out;
+    out['response_format'] = 'json';
+    out.remove('timestamp_granularities[]');
+    out.remove('timestamp_granularities');
+    final language = out.remove('language');
+    if (!out.containsKey(languagesParam)) {
+      final code = languageCode(language);
+      if (code != null) out[languagesParam] = code;
+    }
+    return out;
+  }
+}
+
 /// Request types determine how audio is sent and whether it's streaming
 class SttRequestType {
   static const String multipartForm = 'multipart_form';
@@ -223,15 +280,15 @@ class SttProviderConfig {
     ),
     SttProvider.openai: const SttProviderConfig(
       provider: SttProvider.openai,
-      displayName: 'OpenAI Whisper',
-      description: 'OpenAI Whisper API - High accuracy',
+      displayName: 'OpenAI Transcribe',
+      description: 'OpenAI speech-to-text API - High accuracy',
       icon: FontAwesomeIcons.brain,
       requiresApiKey: true,
       requestType: SttRequestType.multipartForm,
       supportedLanguages: SttLanguages.whisperSupported,
-      supportedModels: ['whisper-1'],
+      supportedModels: [OpenAiTranscribe.model],
       defaultLanguage: 'en',
-      defaultModel: 'whisper-1',
+      defaultModel: OpenAiTranscribe.model,
       responseSchema: SttResponseSchema.openAI,
       apiKeyUrl: 'https://platform.openai.com/api-keys',
       docsUrl: 'https://platform.openai.com/docs/guides/speech-to-text',
@@ -401,8 +458,8 @@ class SttProviderConfig {
 
   /// Available request config templates for custom STT configuration
   static Map<String, Map<String, dynamic>> get requestTemplates => {
-        'OpenAI':
-            get(SttProvider.openai).buildRequestConfig(apiKey: 'YOUR_API_KEY', language: 'en', model: 'whisper-1'),
+        'OpenAI': get(SttProvider.openai)
+            .buildRequestConfig(apiKey: 'YOUR_API_KEY', language: 'en', model: OpenAiTranscribe.model),
         'Deepgram': get(
           SttProvider.deepgramLive,
         ).buildRequestConfig(apiKey: 'YOUR_API_KEY', language: 'multi', model: 'nova-3'),
@@ -432,11 +489,13 @@ class SttProviderConfig {
         config['url'] = 'https://api.openai.com/v1/audio/transcriptions';
         config['audio_field_name'] = 'file';
         config['headers'] = {'Authorization': 'Bearer ${apiKey ?? ''}'};
+        // A model saved before whisper-1 was retired is moved to gpt-transcribe. No language code
+        // (auto-detect) means no `languages[]` at all: an empty or "multi" value is rejected.
+        final languageCode = OpenAiTranscribe.languageCode(lang);
         config['params'] = {
-          'model': mdl.isNotEmpty ? mdl : 'whisper-1',
-          'language': lang,
-          'response_format': 'verbose_json',
-          'timestamp_granularities[]': 'segment',
+          'model': mdl.isEmpty || OpenAiTranscribe.isRetiredModel(mdl) ? OpenAiTranscribe.model : mdl,
+          'response_format': 'json',
+          if (languageCode != null) OpenAiTranscribe.languagesParam: languageCode,
         };
         break;
 
