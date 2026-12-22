@@ -41,6 +41,8 @@ intake:
   nativeRecord: ""
   # GO_BATCH_ROUTE_METRICS_ENABLED: "true" emits omi_go_batch_route_* (queue depth, oldest runnable age; ~27 series/pod).
   routeMetrics: ""
+  # GO_BATCH_GPU_SECOND_TRANSCRIBER: audio the GPU cannot transcribe goes to Modulate (then Soniox). "" or "on" is on; "off" fails it as before.
+  gpuSecondTranscriber: ""
   # Intake only. Set false to stop measuring first-summary cohorts.
   # Release verifies manual migration 015 and the Python receiver before enabling.
   summaryCohort: true

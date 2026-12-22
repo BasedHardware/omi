@@ -143,6 +143,12 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, spans []session.SpeechSpan) error {
 	c, token := held.Chunk, held.Reservation()
 	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
+	if err != nil && len(transcript.Utterances) == 0 && s.store.SecondTranscriber {
+		var m session.Metadata
+		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover {
+			return s.emptyHandover(ctx, a, held, transcript, speechSeconds)
+		}
+	}
 	if err != nil {
 		_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
 		if transcript.Release != nil {
@@ -173,6 +179,28 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 		return err
 	}
 	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
+		return err
+	}
+	return s.objects.Delete(ctx, a, c.Key, c.Object)
+}
+
+// emptyHandover settles an empty reply for audio the GPU failed as Python
+// does: Modulate's gets one Soniox try, and Soniox's closes the chunk complete
+// with no words.
+func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64) error {
+	c, token := held.Chunk, held.Reservation()
+	if transcript.Release != nil {
+		defer transcript.Release()
+	}
+	if c.Route == session.Modulate {
+		moved, err := s.store.HandoverEmpty(ctx, a, c.Key, token)
+		if err == nil && !moved {
+			err = session.ErrLease
+		}
+		return err
+	}
+	// Match the phone retention threshold in batch_pipeline_projection.
+	if _, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: speechSeconds >= 2}); err != nil {
 		return err
 	}
 	return s.objects.Delete(ctx, a, c.Key, c.Object)
