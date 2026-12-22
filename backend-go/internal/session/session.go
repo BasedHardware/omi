@@ -161,6 +161,9 @@ var (
 	ErrAbsent = errors.New("session: row absent")
 	// ErrLease indicates a missing or superseded compute reservation.
 	ErrLease = errors.New("session: reservation absent or superseded")
+	// ErrRebind requests recovery of an unpublished external binding. No
+	// revision has been written to the original conversation.
+	ErrRebind = errors.New("session: provisional binding outside native capture")
 	// ErrDeleted indicates that the target conversation was deleted.
 	ErrDeleted = errors.New("session: conversation deleted")
 )

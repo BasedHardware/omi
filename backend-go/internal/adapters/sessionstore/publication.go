@@ -235,6 +235,9 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	}
 	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
+	if errors.Is(err, session.ErrRebind) {
+		return retryBinding(ctx, tx, row)
+	}
 	if errors.Is(err, session.ErrDeleted) {
 		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {
 			return err
@@ -253,6 +256,24 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		s.ReceiptCandidates(ctx, a.Tenant(), handles)
 	}
 	return err
+}
+
+// Leave the revision dirty. Preserve the old target for purge and
+// initialize_started_at so the next pass must recover a witnessed binding.
+func retryBinding(ctx context.Context, tx pgx.Tx, row session.Session) error {
+	if row.Kind != session.ExternalUpload || !row.Live || row.Flushed != 0 {
+		return session.ErrInvalid
+	}
+	tag, err := tx.Exec(ctx, `UPDATE sessions SET target_conversation_id=conversation_id,
+		conversation_id=NULL,live=false,conversation_version=NULL,protection_level=NULL
+		WHERE uid=$1 AND session_id=$2 AND initialize_started_at IS NOT NULL`, row.UID, row.ID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return session.ErrInvalid
+	}
+	return tx.Commit(ctx)
 }
 
 type emptyDiscarder interface {

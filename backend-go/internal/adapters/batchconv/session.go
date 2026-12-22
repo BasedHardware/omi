@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
@@ -102,7 +101,7 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		if lookupErr != nil {
 			return lookupErr
 		}
-		if live != "" {
+		if live != "" && !outsideNative(fields, row) {
 			ref, refErr := docstore.Doc("users", row.UID, "conversations", live)
 			if refErr != nil {
 				return refErr
@@ -111,13 +110,13 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 			s.count(path, "write", 1)
 			return tx.Update(ref, map[string]any{sessionBinding: row.ID})
 		}
-		return s.createSessionPlaceholder(tx, path, user, row, &target)
+		return s.createSessionPlaceholder(tx, path, user, row, fields, &target)
 	})
 	target.Version = version
 	return target, err
 }
 
-func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, user docstore.Ref, row session.Session, target *session.Conversation) error {
+func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, user docstore.Ref, row session.Session, original map[string]any, target *session.Conversation) error {
 	var policy map[string]any
 	found, lookupErr := s.read(tx, path, user, &policy)
 	if lookupErr != nil {
@@ -131,7 +130,7 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 		level = "enhanced"
 	}
 	cloudSync, configured := policy["private_cloud_sync_enabled"]
-	if (level != "standard" && level != "enhanced") || policy["migration_status"] != nil ||
+	if (original["data_protection_level"] == "enhanced" && level != "enhanced") || (level != "standard" && level != "enhanced") || policy["migration_status"] != nil ||
 		(configured && cloudSync != true) {
 		return ErrPrivacy
 	}
@@ -148,7 +147,7 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 		"finished_at": partTime(row.CaptureEnd), "sync_recorded_end_at": partTime(row.CaptureEnd), "data_protection_level": level,
 		"recording": false, "deleted": false, "discarded": false, "has_content": false,
 		"home_list_visible": true, "home_sort_at": partTime(row.CaptureStart),
-		"transcript_segments": []any{}, "is_locked": row.Metadata.Locked,
+		"transcript_segments": []any{}, "is_locked": row.Metadata.Locked || truthy(original["is_locked"]),
 		"client_device_id": row.Metadata.ClientDeviceID, "language": row.Metadata.Language,
 	}
 	if row.Metadata.UntrustedCapture {
@@ -203,7 +202,7 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 		},
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
 		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
-			"record_lane_owner", "record_audio_closed", "data_protection_level", sessionBinding}}
+			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding}}
 	matches, err := s.scan(tx, path, user, overlap)
 	if err != nil || len(matches) != 1 || !liveOverlap(matches[0].Fields, row) {
 		return "", nil, err
@@ -216,51 +215,8 @@ func liveOverlap(doc map[string]any, row session.Session) bool {
 		return false
 	}
 	from, to := partTime(row.CaptureStart), partTime(row.CaptureEnd)
-	if kind, _ := row.Kind.Normalize(); kind == session.ExternalUpload &&
-		!rules.BatchTargetContains(doc, rules.AssignmentRow{"started_at": from, "finished_at": to}) {
-		return false
-	}
 	start, finish := value[time.Time](doc, "started_at"), value[time.Time](doc, "finished_at")
 	return !start.IsZero() && !start.After(to) && (finish.IsZero() || !finish.Before(from))
-}
-
-func relativeConversation(path string) string {
-	_, id, _ := strings.Cut(path, "/conversations/")
-	return id
-}
-
-// Recover only rebinds a witnessed row after an ambiguous initialization. An
-// absent row may have been deleted after a successful create, so it is final.
-func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row session.Session) (session.Conversation, error) {
-	if err := a.Err(); err != nil {
-		return session.Conversation{}, err
-	}
-	if a.Tenant() != row.UID {
-		return session.Conversation{}, docstore.ErrOwnerMismatch
-	}
-	user, err := docstore.Doc("users", row.UID)
-	if err != nil {
-		return session.Conversation{}, err
-	}
-	var target session.Conversation
-	err = s.tx(ctx, a, "initialize_recover", func(tx *docstore.Tx) error {
-		if fenceErr := s.journal(tx, row, "initialize_recover"); fenceErr != nil {
-			return fenceErr
-		}
-		query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", "data_protection_level"},
-			Filters: []docstore.Filter{{Field: sessionBinding, Operator: "==", Value: row.ID}}}
-		rows, queryErr := s.scan(tx, "initialize_recover", user, query)
-		if queryErr != nil {
-			return queryErr
-		}
-		if len(rows) != 1 || truthy(rows[0].Fields["deleted"]) {
-			return session.ErrDeleted
-		}
-		id := relativeConversation(rows[0].Path)
-		target = session.Conversation{ID: id, Live: id != row.ID, Protection: value[string](rows[0].Fields, "data_protection_level")}
-		return nil
-	})
-	return target, err
 }
 
 // Flush publishes a session revision while the selected conversation still exists.
@@ -298,11 +254,11 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 		if readErr != nil {
 			return readErr
 		}
-		if !found || truthy(stored["deleted"]) || value[string](stored, sessionBinding) != row.ID {
+		if !found {
 			return session.ErrDeleted
 		}
-		if value[int64](stored, "sync_batch_session_revision") >= row.Revision {
-			return nil
+		if skip, checkErr := checkSessionWrite(row, stored); skip {
+			return checkErr
 		}
 		fields, readErr := s.sessionFields(row, spans, stored, added)
 		if readErr != nil {

@@ -16,8 +16,15 @@ lookup must pass `rules.BatchTargetContains`. A native batch recording has a
 fixed start and a fixed end once closed. An out-of-bounds session gets its
 own processing placeholder with the full range. `TestSessionNativeBounds`
 and `TestSessionNativeAssignment` cover selection, publication and replay.
-This check runs at initialization. A later chunk joining an already bound
-SQL session bypasses selection.
+Before the first publication, `Flush` rechecks the full interval in its
+transaction. If the recording closed or more chunks arrived, an overflow
+leaves SQL dirty and switches back to witnessed recovery. Firestore moves
+the unpublished binding and creates its locked or unlocked placeholder in
+one transaction. A retry finds that same row. Missing or deleted bindings
+stay deleted. See `TestSessionClosesDuringRecognition` in workerd.
+
+External intake must stay off until growth **after** a published revision
+can be routed without repeating words, metering, or a summary.
 
 ## Provisional-record replacement
 

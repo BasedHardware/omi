@@ -34,7 +34,7 @@ func TestSessionNativeBounds(t *testing.T) {
 				doc["finished_at"] = partTime(tc.finish)
 			}
 			row := session.Session{Kind: tc.kind, CaptureStart: tc.start, CaptureEnd: tc.end}
-			if got := liveOverlap(doc, row); got != tc.want {
+			if got := liveOverlap(doc, row) && !outsideNative(doc, row); got != tc.want {
 				t.Fatalf("live overlap = %v, want %v", got, tc.want)
 			}
 		})
@@ -70,7 +70,7 @@ func TestSessionNativeAssignment(t *testing.T) {
 			before, err := native.Set(ctx, map[string]any{
 				"id": "native", "started_at": partTime(100), "finished_at": partTime(102), "recorded_end": partTime(101.5),
 				"record_lane_owner": "batch_live_v1", "record_audio_closed": true, "server_batch_audio_end": 102.0,
-				"recording": true, "client_device_id": row.Metadata.ClientDeviceID, "data_protection_level": "standard",
+				"recording": true, "is_locked": true, "client_device_id": row.Metadata.ClientDeviceID, "data_protection_level": "standard",
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -112,7 +112,7 @@ func TestSessionNativeAssignment(t *testing.T) {
 				t.Fatal(err)
 			}
 			segments := asSegments(logical[transcriptField])
-			if !value[time.Time](logical, "started_at").Equal(partTime(101)) || !value[time.Time](logical, "finished_at").Equal(partTime(601)) ||
+			if !truthy(logical["is_locked"]) || !value[time.Time](logical, "started_at").Equal(partTime(101)) || !value[time.Time](logical, "finished_at").Equal(partTime(601)) ||
 				len(segments) != 3 {
 				t.Fatalf("incomplete standalone session: %v", logical)
 			}
