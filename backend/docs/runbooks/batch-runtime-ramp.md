@@ -109,8 +109,9 @@ Keep [the incident file](../../config/incident-29267.txt) on HOLD. Both the
 operator and controller must use a checkout containing the guard. Older writers
 and direct Firestore access bypass it. The guard changes no serving defaults.
 
-After release approval, replace the file in a reviewed change with exactly one
-line ending in LF. Use the current document revision, the target as a Python
+Record the evidence required in the incident file before asking for release
+approval. Keep the notes prefixed with `# ` and replace only the last line
+in a reviewed change. The final line must end in LF. Use the current document revision, the target as a Python
 float (for example `1.0`), the writer's actor and the full audit reason including
 any preflight override. The template is
 

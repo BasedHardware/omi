@@ -297,7 +297,8 @@ def require_go_batch_entry(env: str, before: dict, after: dict, revision: int, a
         entry = GO_BATCH_INCIDENT.read_bytes()
     except OSError:
         raise RampDocumentError('cannot read config/incident-29267.txt') from None
-    if entry != expected.encode():
+    lines = entry.splitlines(keepends=True)
+    if not lines or lines[-1] != expected.encode() or any(not line.startswith(b'# ') for line in lines[:-1]):
         raise RampDocumentError('Go Batch increase needs a matching entry in config/incident-29267.txt')
 
 

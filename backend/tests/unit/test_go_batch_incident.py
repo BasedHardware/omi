@@ -121,3 +121,14 @@ def test_operator_previews_and_applies_same_guard(db, incident, monkeypatch):
     for flags in ([], ['--apply']):
         assert ramp_set.main(args + flags, client_factory=lambda **kw: db) == 0
     assert db.rows[RAMP]['revision'] == 93
+
+
+def test_review_notes_survive_approval_without_allowing_a_second_directive(db, incident):
+    notes = '# Keep the replay and handback evidence.\n# No draining 409s.\n'
+    for body in [notes, notes + ENTRY + ENTRY, '#29267 prod go-batch-bucket-percent HOLD\n' + ENTRY, ENTRY + notes]:
+        incident.write_text(body)
+        with pytest.raises(store.RampDocumentError, match='29267'):
+            write(db)
+        assert db.rows[RAMP]['revision'] == 92
+    incident.write_text(notes + ENTRY)
+    assert write(db) == 93
