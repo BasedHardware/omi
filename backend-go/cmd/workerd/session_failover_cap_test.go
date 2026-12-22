@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -31,7 +33,7 @@ func TestFailoverCapHoldsSecondSends(t *testing.T) {
 		"handed over": func(f *handoverFixture) {
 			f.admit()
 			f.failGPU(new(6.0))
-			f.vendor(session.Modulate, &countingVendor{})
+			f.fail(session.Modulate, refusingVendor{})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -60,6 +62,36 @@ func TestFailoverCapHoldsSecondSends(t *testing.T) {
 			f.want(session.Complete, session.Soniox)
 			f.wantSpend(failoverSend)
 		})
+	}
+}
+
+// Python already paid for these sends, so the cap never holds them.
+func TestSecondTranscriberIsCountedNotCapped(t *testing.T) {
+	f := newHandoverFixture(t)
+	registry := prometheus.NewRegistry()
+	f.gpu.store.RegisterRouteEvents(registry)
+	f.gpu.failoverUSD = 0
+	f.admit()
+	f.failGPU(new(6.0))
+	f.vendor(session.Modulate, &countingVendor{})
+	f.vendor(session.Soniox, &countingVendor{words: heardWords()})
+	f.want(session.Complete, session.Soniox)
+	f.wantSpend(0)
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent := 0.0
+	for _, family := range families {
+		if family.GetName() == "omi_go_batch_second_transcriber_usd_total" {
+			for _, metric := range family.GetMetric() {
+				spent += metric.GetCounter().GetValue()
+			}
+		}
+	}
+	// Ten seconds on Modulate cost half as much as on Soniox.
+	if math.Abs(spent-1.5*failoverSend) > 1e-9 {
+		t.Fatalf("counted $%v, want $%v", spent, 1.5*failoverSend)
 	}
 }
 
