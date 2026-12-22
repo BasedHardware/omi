@@ -11,7 +11,7 @@ from typing import Any, Optional, List, Dict, Literal, Tuple
 from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import APIRouter, HTTPException, Header, Query
-from fastapi.responses import Response, HTMLResponse
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from desktop_download_page import download_landing_html
@@ -33,7 +33,6 @@ from utils.executors import db_executor, run_blocking
 from utils.github_releases import get_omi_github_releases, extract_key_value_pairs
 from utils.beta_candidate_evidence import BetaCandidateAdmissionError
 from utils.beta_breakglass_evidence import build_emergency_beta_manifest, build_signed_beta_manifest
-from utils.log_sanitizer import sanitize
 from utils.metrics import (
     DESKTOP_UPDATE_FEED_VALID,
     DESKTOP_UPDATE_POINTER_MISMATCH_TOTAL,
@@ -62,15 +61,6 @@ def _sanitize_update_error(exc: ValueError) -> str:
     if "missing" in msg or "does not exist" in msg or "unavailable" in msg or "disabled" in msg:
         return "invalid_update_precondition"
     return "invalid_update_state"
-
-
-class DesktopWindowsUpdateFeedResponse(BaseModel):
-    """Platform-scoped electron-updater feed selected by the backend."""
-
-    requested_channel: Literal["beta", "stable"]
-    served_channel: Literal["beta", "stable"]
-    version: str
-    feed_url: str
 
 
 class ClearCacheResponse(BaseModel):
@@ -802,129 +792,23 @@ def _generate_appcast_xml(items: List[Dict], platform: str) -> str:
     return '\n'.join(lines)
 
 
-@router.get("/v2/desktop/appcast.xml")
-async def get_desktop_appcast_xml(
+@router.get("/v2/desktop/download/beta")
+async def download_beta_desktop_release(
     platform: str = Query(default="macos", pattern="^(macos|windows|linux)$"),
-    identity: str = Query(default="stable", pattern="^(stable|beta)$"),
 ):
     """
-    Sparkle appcast XML endpoint for desktop auto-updates.
-
-    identity=beta is requested only by the separately-installable "Omi Beta" app
-    (its SUFeedURL carries the parameter): it gets beta-channel items only, with
-    beta-identity enclosures, so Sparkle can never replace it with a
-    stable-identity bundle.
-
-    The default (stable-identity) feed serves only the stable channel. Stable.app
-    must not Sparkle-install beta-channel Omi.zip builds; that leftover path left
-    the same bundle on production APIs with newer Swift. Old Stable clients that
-    still request Sparkle channel=beta therefore freeze until macos-stable
-    surpasses their build.
+    Serve the latest beta release as an auto-download landing page.
+    Legacy convenience route: macos.omi.me/beta now redirects straight to
+    /v2/desktop/download/latest?channel=beta (URL-map urlRedirect.pathRedirect
+    does carry query params); kept for old shared links. Serves the
+    side-by-side Omi Beta identity once a live beta release ships it.
     """
-    try:
-        desktop_releases = await _get_live_desktop_releases(platform)
-
-        if not desktop_releases:
-            raise HTTPException(status_code=404, detail=f"No desktop releases found for platform: {platform}")
-
-        # Deduplicate: latest release per channel
-        seen_channels = set()
-        items = []
-
-        for entry in desktop_releases:
-            channel = entry["channel"]
-            wanted_channel = "beta" if identity == "beta" else "stable"
-            if channel != wanted_channel:
-                continue
-            if channel in seen_channels:
-                continue
-            seen_channels.add(channel)
-
-            release = entry["release"]
-            version_info = entry["version_info"]
-            kv = entry["metadata"]
-
-            changelog = kv.get("changelog") or []
-            mandatory = str(kv.get("mandatory") or "false").lower() == "true"
-            ed_signature = kv.get("edSignature") or ""
-
-            changes = _parse_changelog_to_changes(changelog, release.get("body") or "")
-            if identity == "beta":
-                beta_enclosure = await _resolve_beta_identity_enclosure(entry)
-                if beta_enclosure is None:
-                    seen_channels.discard(channel)
-                    continue
-                download_url, ed_signature = beta_enclosure
-            else:
-                download_url = _get_sparkle_zip_download_url(release)
-
-            if not download_url:
-                seen_channels.discard(channel)
-                continue
-
-            items.append(
-                {
-                    "version": version_info["version"],
-                    "shortVersion": version_info["build"],
-                    "changes": changes,
-                    "date": release.get("published_at"),
-                    "mandatory": mandatory,
-                    "url": download_url,
-                    "platform": platform,
-                    "edSignature": ed_signature,
-                    "channel": channel,
-                }
-            )
-
-        xml_content = _generate_appcast_xml(items, platform)
-
-        return Response(
-            content=xml_content,
-            media_type="application/xml",
-            headers={"Cache-Control": "max-age=300"},
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        # CWE-209: never reflect internal exception text to desktop clients.
-        # Full diagnostic stays server-side, token/PII-scrubbed per logging policy.
-        logger.error("Error generating appcast: %s", sanitize(str(e)), exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to generate desktop appcast.")
-
-
-@router.get("/v2/desktop/download/latest")
-async def download_latest_desktop_release(
-    platform: str = Query(default="macos", pattern="^(macos|windows|linux)$"),
-    channel: str = Query(default="stable", pattern="^(beta|stable)$"),
-    identity: Optional[str] = Query(default=None, pattern="^(stable|beta)$"),
-):
-    """
-    Serve the latest desktop release installer as an auto-download landing page.
-    Both channels resolve only from their explicit channel pointer or the same
-    channel in the legacy release metadata; the requested channel is strict
-    (404 when empty — QA/tooling contract).
-    Defaults to stable channel (for macos.omi.me). Use channel=beta for QA.
-    identity selects which installer that channel serves: identity=beta is the
-    separately-installable "Omi Beta" DMG that runs side-by-side with stable.
-    When identity is absent it follows the channel (channel=beta alone serves
-    the beta-identity DMG — the macos.omi.me/beta redirect contract); pass
-    identity explicitly to request the cross product.
-    """
-    if identity is None:
-        # macos.omi.me/beta redirects here with only channel=beta — the URL-map redirect
-        # cannot add identity=beta, and defaulting identity to "stable" made the public
-        # beta link serve the stable-identity omi.dmg (production bundle id, production
-        # services) from the beta pointer. A user who asked for a channel implicitly
-        # asked for that channel's identity; explicit identity=stable&channel=beta stays
-        # available for tooling that genuinely wants the cross product.
-        identity = channel
-    if identity == "beta":
-        channel = "beta"
+    channel = "beta"
     desktop_releases = await _get_live_desktop_releases(platform)
     if not desktop_releases:
         raise HTTPException(status_code=404, detail=f"No live desktop releases found for platform: {platform}")
 
-    if identity == "beta" and platform == "macos":
+    if platform == "macos":
         # Serve only the side-by-side Omi Beta DMG. Falling back to omi.dmg would
         # install the stable-identity app from a "get Beta" link.
         for entry in desktop_releases:
@@ -946,67 +830,6 @@ async def download_latest_desktop_release(
     return HTMLResponse(
         content=download_landing_html(installer_url, channel=channel, version=version, platform=platform)
     )
-
-
-@router.get("/v2/desktop/download/beta")
-async def download_beta_desktop_release(
-    platform: str = Query(default="macos", pattern="^(macos|windows|linux)$"),
-):
-    """
-    Serve the latest beta release as an auto-download landing page.
-    Legacy convenience route: macos.omi.me/beta now redirects straight to
-    /v2/desktop/download/latest?channel=beta (URL-map urlRedirect.pathRedirect
-    does carry query params); kept for old shared links. Serves the
-    side-by-side Omi Beta identity once a live beta release ships it.
-    """
-    return await download_latest_desktop_release(platform=platform, channel="beta", identity="beta")
-
-
-@router.get(
-    "/v2/desktop/update-feed/windows",
-    response_model=DesktopWindowsUpdateFeedResponse,
-)
-async def get_windows_desktop_update_feed(
-    response: Response,
-    channel: str = Query(default="stable", pattern="^(beta|stable)$"),
-):
-    """Resolve one immutable, platform-scoped electron-updater feed.
-
-    The GitHub provider's repository-wide ``/releases/latest`` endpoint can
-    select a macOS release in this multi-platform repository. Windows clients
-    use this endpoint first, then point the generic provider at the selected
-    release directory. Stable never falls through to beta. Beta may fall back
-    to stable while the prerelease slot is empty after a promotion.
-    """
-    response.headers["Cache-Control"] = "no-store"
-    desktop_releases = await _get_live_desktop_releases("windows")
-    picked = _pick_windows_update_feed_entry(desktop_releases, channel)
-    served_channel = channel
-    if picked is None and channel == "beta":
-        picked = _pick_windows_update_feed_entry(desktop_releases, "stable")
-        if picked is not None:
-            served_channel = "stable"
-            record_fallback(
-                component="other",
-                from_mode="desktop_windows_update_feed_beta",
-                to_mode="desktop_windows_update_feed_stable",
-                reason="other",
-                outcome="recovered",
-                log=logger,
-            )
-    if picked is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No Windows update feed found for channel: {channel}",
-            headers={"Cache-Control": "no-store"},
-        )
-    entry, feed_url = picked
-    return {
-        "requested_channel": channel,
-        "served_channel": served_channel,
-        "version": entry["version_info"]["version"],
-        "feed_url": feed_url,
-    }
 
 
 @router.get("/v2/desktop/download/windows")

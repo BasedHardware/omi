@@ -107,7 +107,11 @@ def migrate_staged_candidates(
     )
 
 
-@router.get('/v1/candidates/control', response_model=TaskWorkflowControl, tags=['candidates'])
+# The desktop E2E harness runs without apid and simulates a transport outage.
+control_harness = APIRouter()
+
+
+@control_harness.get('/v1/candidates/control', response_model=TaskWorkflowControl, tags=['candidates'])
 def get_candidate_workflow_control(uid: str = Depends(auth.get_current_user_uid)) -> TaskWorkflowControl:
     # The named E2E bundle exercises the real desktop transport failure path,
     # rather than accepting a client-supplied capability override.  This is

@@ -1,151 +1,16 @@
-"""Tests for the static map proxy: GET /v1/static-map and utils/static_map.py.
-
-The route is the app's only map-preview seam: auth keeps it from becoming an
-open image proxy on the project's Maps key, malformed pins fail fast with 400,
-upstream failures surface 502 (the app renders its offline pin-dot canvas), and
-rendered bytes are cached in Redis keyed by the quantized pin set + size +
-theme so repeat renders of the same place never re-bill the provider.
-
-Direct-call pattern from tests/routers/test_imports.py; the utils-level cache
-paths are covered with a fake Redis against the real fetch_static_map.
-"""
+"""Static map parsing, rendering and cache tests."""
 
 import asyncio
 import io
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
-from fastapi.testclient import TestClient
 
 import utils.static_map as static_map_mod
-from routers import static_map as static_map_router
 
 # The real drawing, kept before any test swaps it for a passthrough.
 _REAL_DRAW_PINS = static_map_mod.draw_pins
 
-UID = 'user-1'
-
-
-# ---------------------------------------------------------------------------
-# Route-level contract
-# ---------------------------------------------------------------------------
-
-
-def _get(pins, width=300, height=150, uid=UID, **kwargs):
-    # The endpoint is async; direct-call tests run its coroutine to completion.
-    return asyncio.run(static_map_router.get_static_map(pins=pins, width=width, height=height, uid=uid, **kwargs))
-
-
-def test_malformed_pins_are_rejected_with_400():
-    for bad in [
-        'abc',
-        '1.0',
-        '1.0,2.0,3.0',
-        '91,0',
-        '0,181',
-        'a,b',
-        '',
-        '90.00004,0',
-        '-90.00004,0',
-        '0,180.00004',
-        '0,-180.00004',
-    ]:
-        with pytest.raises(HTTPException) as excinfo:
-            _get(bad)
-        assert excinfo.value.status_code == 400, bad
-
-
-def test_upstream_failure_is_502_not_an_error_image():
-    with patch.object(static_map_router, 'fetch_static_map', return_value=None) as fetch:
-        with pytest.raises(HTTPException) as excinfo:
-            _get('37.7749,-122.4194')
-    fetch.assert_awaited_once()
-    assert excinfo.value.status_code == 502
-
-
-def test_upstream_failure_records_the_client_canvas_fallback():
-    with patch.object(static_map_router, 'fetch_static_map', return_value=None):
-        with patch.object(static_map_router, 'record_fallback') as fallback:
-            with pytest.raises(HTTPException):
-                _get('37.7749,-122.4194')
-    fallback.assert_called_once_with(
-        component='static_map',
-        from_mode='provider_static_map',
-        to_mode='client_pin_canvas',
-        reason='other',
-        outcome='degraded',
-        log=static_map_router.logger,
-    )
-
-
-def test_success_returns_png_bytes_with_private_cache_headers():
-    png = b'\x89PNG fake-bytes'
-    with patch.object(static_map_router, 'fetch_static_map', return_value=png):
-        response = _get('37.7749,-122.4194|37.7849,-122.4094')
-    assert response.status_code == 200
-    assert response.body == png
-    assert response.media_type == 'image/png'
-    assert response.headers['cache-control'] == 'private, max-age=86400'
-
-
-def test_route_defaults_to_dark_and_passes_the_requested_theme_through():
-    with patch.object(static_map_router, 'fetch_static_map', return_value=b'png') as fetch:
-        _get('37.7749,-122.4194')
-        _get('37.7749,-122.4194', theme='light')
-    # App builds from before themed maps send no theme; they keep the dark render.
-    assert fetch.await_args_list[0].args[3] == 'dark'
-    assert fetch.await_args_list[1].args[3] == 'light'
-
-
-def test_route_requires_auth():
-    app = _bare_app()
-    with TestClient(app) as client:
-        response = client.get('/v1/static-map', params={'pins': '37.7749,-122.4194', 'width': 300, 'height': 150})
-    assert response.status_code == 401
-
-
-def test_dimension_bounds_are_rejected_with_422(monkeypatch):
-    """FastAPI's Query(ge/le) contract is part of the route; exercise it for real."""
-    from utils.other import endpoints as endpoints_mod
-
-    # The rate-limit check after auth needs Redis; stub it so the validation
-    # contract under test stays hermetic and fast.
-    monkeypatch.setattr(endpoints_mod, '_enforce_rate_limit', lambda *args, **kwargs: None)
-    app = _bare_app()
-    app.dependency_overrides[endpoints_mod.get_current_user_uid] = lambda: UID
-    with TestClient(app) as client:
-        too_small = client.get('/v1/static-map', params={'pins': '1,2', 'width': 10, 'height': 150})
-        too_large = client.get('/v1/static-map', params={'pins': '1,2', 'width': 300, 'height': 2000})
-    assert too_small.status_code == 422
-    assert too_large.status_code == 422
-
-
-def test_unknown_theme_is_rejected_with_422(monkeypatch):
-    from utils.other import endpoints as endpoints_mod
-
-    monkeypatch.setattr(endpoints_mod, '_enforce_rate_limit', lambda *args, **kwargs: None)
-    app = _bare_app()
-    app.dependency_overrides[endpoints_mod.get_current_user_uid] = lambda: UID
-    with patch.object(static_map_router, 'fetch_static_map', return_value=b'png') as fetch:
-        with TestClient(app) as client:
-            bad = client.get('/v1/static-map', params={'pins': '1,2', 'width': 300, 'height': 150, 'theme': 'sepia'})
-            light = client.get('/v1/static-map', params={'pins': '1,2', 'width': 300, 'height': 150, 'theme': 'light'})
-    assert bad.status_code == 422
-    assert light.status_code == 200
-    assert fetch.await_args.args[3] == 'light'
-
-
-def _bare_app():
-    from fastapi import FastAPI
-
-    app = FastAPI()
-    app.include_router(static_map_router.router)
-    return app
-
-
-# ---------------------------------------------------------------------------
 # utils/static_map.py: parsing, URL shape, cache
 # ---------------------------------------------------------------------------
 

@@ -394,7 +394,6 @@ edge:
   - backend/routers/other.py
   - backend/routers/proactivity.py
   - backend/routers/retired_app_client_contracts.py
-  - backend/routers/static_map.py
   - backend/routers/trends.py
   - backend/utils/omi_flags.py
   - backend/utils/rate_limit_config.py

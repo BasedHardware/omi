@@ -46,6 +46,7 @@ def candidate_router_openapi():
     """Build the expensive schema once as shared file setup, not per-test work."""
 
     app = FastAPI()
+    app.include_router(candidates_router.control_harness)
     app.include_router(candidates_router.router)
     return app.openapi()
 
@@ -90,6 +91,7 @@ def test_candidate_router_publishes_complete_lifecycle_openapi(candidate_router_
 
 def _workflow_control_client() -> TestClient:
     app = FastAPI()
+    app.include_router(candidates_router.control_harness)
     app.include_router(candidates_router.router)
     app.dependency_overrides[candidates_router.auth.get_current_user_uid] = lambda: 'user-1'
     return TestClient(app)

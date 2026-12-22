@@ -5,7 +5,7 @@ import hashlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 import routers.firmware as fw
@@ -20,9 +20,11 @@ def release(version, policy='', published='2026-11-03T00:00:00Z'):
     }
 
 
-def latest(releases, device_id=None):
-    with patch.object(fw, 'get_omi_github_releases', AsyncMock(return_value=releases)):
-        return asyncio.run(fw.get_latest_version('Omi CV 1', '3.0.10', '1', 'Omi', device_id))
+def latest(releases, device_id=None, current=(3, 0, 10), audience=None):
+    candidates = fw._find_candidate_releases(releases, 'Omi_CV1', current, device_id, audience=audience)
+    if not candidates:
+        return None
+    return fw._extract_firmware_response(fw.DeviceModel.OMI_CV1, max(candidates, key=fw._newest_release_key))
 
 
 def test_missing_policy_preserves_existing_releases_for_unidentified_app():
@@ -78,24 +80,19 @@ def test_selected_device_receives_partial_release():
     assert latest([release('3.0.21', 'rollout_percent:1')], device)['version'] == '3.0.21'
 
 
-def test_none_eligible_returns_existing_404_contract():
-    with pytest.raises(HTTPException) as exc:
-        latest([release('3.0.21', 'rollout_percent:1')])
-    assert exc.value.status_code == 404
+def test_none_eligible():
+    assert latest([release('3.0.21', 'rollout_percent:1')]) is None
 
 
 def test_fallback_retains_version_and_minimum_firmware_checks():
-    with pytest.raises(HTTPException):
-        latest(
-            [release('3.0.21', 'blocked:true'), release('3.0.20', 'minimum_firmware_required:3.0.19'), release('3.0.9')]
-        )
+    releases = [release('3.0.21', 'blocked:true'), release('3.0.20', 'minimum_firmware_required:3.0.19'), release('3.0.9')]
+    assert latest(releases) is None
 
 
 def test_blocked_release_is_also_unavailable_by_version_and_stable():
     releases = [release('3.0.21', 'blocked:true'), release('3.0.20')]
     assert fw._find_release_by_version(releases, 'Omi_CV1', (3, 0, 21)) is None
-    with patch.object(fw, 'get_omi_github_releases', AsyncMock(return_value=releases)):
-        assert asyncio.run(fw.get_stable_version('Omi CV 1'))['version'] == '3.0.20'
+    assert latest(releases, current=None)['version'] == '3.0.20'
 
 
 @pytest.mark.parametrize('blocked', ['true', 'True', ' TRUE ', 'invalid', ''])
@@ -118,10 +115,9 @@ def test_explicit_version_endpoint_ignores_rollout_percent_for_support_and_rever
     with patch.object(fw, 'get_omi_github_releases', AsyncMock(return_value=releases)):
         with TestClient(app) as client:
             response = client.get('/v2/firmware/version', params={'device_model': 'Omi CV 1', 'version': '3.0.21'})
-            stable = client.get('/v2/firmware/stable', params={'device_model': 'Omi CV 1'})
     assert response.status_code == 200
     assert response.json()['version'] == '3.0.21'
-    assert stable.status_code == 404
+    assert latest(releases, current=None) is None
 
 
 # Release audiences: an allowlist of hashed uids and app channels.
@@ -182,41 +178,31 @@ def test_blocked_beats_audience():
     assert not fw._release_is_eligible(kv, None, audience=audience(TESTER_UID, 'beta'))
 
 
-def _client_get(releases, headers, verified_uid=None):
-    app = FastAPI()
-    app.include_router(fw.router)
-    params = {
-        'device_model': 'Omi CV 1',
-        'firmware_revision': '3.0.21',
-        'hardware_revision': '1',
-        'manufacturer_name': 'Omi',
-    }
+def _select(releases, headers, verified_uid=None, device_id=None, firmware='3.0.21'):
+    request = Request({'type': 'http', 'headers': [(k.lower().encode(), v.encode()) for k, v in headers.items()]})
     verifier = MagicMock(return_value=verified_uid)
-    with patch.object(fw, 'get_omi_github_releases', AsyncMock(return_value=releases)), patch.object(
-        fw, '_verified_uid', verifier
-    ):
-        with TestClient(app) as client:
-            response = client.get('/v2/firmware/latest', params=params, headers=headers)
-    return response, verifier
+    with patch.object(fw, '_verified_uid', verifier):
+        audience = asyncio.run(fw._request_audience(request, releases, 'Omi_CV1', device_id))
+    return latest(releases, device_id, fw._parse_firmware_version(firmware), audience), verifier
 
 
-def test_latest_endpoint_reads_token_for_allowlisted_release():
+def test_selection_reads_token_for_allowlisted_release():
     releases = [release('3.0.23', f'rollout_percent:0\nallow_uid_sha256:{TESTER_HASH}')]
-    response, verifier = _client_get(releases, {'Authorization': 'Bearer t'}, verified_uid=TESTER_UID)
-    assert response.status_code == 200
-    assert response.json()['version'] == '3.0.23'
+    response, verifier = _select(releases, {'Authorization': 'Bearer t'}, verified_uid=TESTER_UID)
+    assert response is not None
+    assert response['version'] == '3.0.23'
     assert verifier.call_args.args[0] == 'Bearer t' and verifier.call_count == 1
 
-    response, _ = _client_get(releases, {'Authorization': 'Bearer t'}, verified_uid=None)
-    assert response.status_code == 404
+    response, _ = _select(releases, {'Authorization': 'Bearer t'}, verified_uid=None)
+    assert response is None
 
 
-def test_latest_endpoint_reads_app_channel_and_skips_token_without_allowlist():
+def test_selection_reads_app_channel_and_skips_token_without_allowlist():
     releases = [release('3.0.23', 'rollout_percent:0\nchannels:beta'), release('3.0.22')]
-    beta, verifier = _client_get(releases, {'X-Omi-App-Channel': 'beta', 'Authorization': 'Bearer t'})
-    store, _ = _client_get(releases, {'X-Omi-App-Channel': 'store'})
-    assert beta.json()['version'] == '3.0.23'
-    assert store.json()['version'] == '3.0.22'
+    beta, verifier = _select(releases, {'X-Omi-App-Channel': 'beta', 'Authorization': 'Bearer t'})
+    store, _ = _select(releases, {'X-Omi-App-Channel': 'store'})
+    assert beta['version'] == '3.0.23'
+    assert store['version'] == '3.0.22'
     verifier.assert_not_called()
 
 
@@ -270,26 +256,6 @@ def test_device_id_bucket_ignores_the_account():
         assert with_account == by_device
 
 
-def _latest_get(releases, headers, verified_uid=None, device_id=None, firmware='3.0.21'):
-    app = FastAPI()
-    app.include_router(fw.router)
-    params = {
-        'device_model': 'Omi CV 1',
-        'firmware_revision': firmware,
-        'hardware_revision': '1',
-        'manufacturer_name': 'Omi',
-    }
-    if device_id is not None:
-        params['device_id'] = device_id
-    verifier = MagicMock(return_value=verified_uid)
-    with patch.object(fw, 'get_omi_github_releases', AsyncMock(return_value=releases)), patch.object(
-        fw, '_verified_uid', verifier
-    ):
-        with TestClient(app) as client:
-            response = client.get('/v2/firmware/latest', params=params, headers=headers)
-    return response, verifier
-
-
 @pytest.mark.parametrize('version', ['3.0.25+1', 'v3.0.25+1', '3.0.25+engineering.001-a'])
 def test_parse_firmware_version_ignores_valid_build_metadata(version):
     assert fw._parse_firmware_version(version) == (3, 0, 25)
@@ -300,11 +266,11 @@ def test_parse_firmware_version_rejects_invalid_versions(version):
     assert fw._parse_firmware_version(version) is None
 
 
-def test_latest_endpoint_offers_newer_release_to_engineering_build():
+def test_selection_offers_newer_release_to_engineering_build():
     releases = [release('3.0.25'), release('3.0.26', 'minimum_firmware_required:3.0.25')]
-    response, _ = _latest_get(releases, {}, firmware='3.0.25+1')
-    assert response.status_code == 200
-    assert response.json()['version'] == '3.0.26'
+    response, _ = _select(releases, {}, firmware='3.0.25+1')
+    assert response is not None
+    assert response['version'] == '3.0.26'
 
 
 def _uid_in_cohort(percent, inside=True):
@@ -317,31 +283,31 @@ def _uid_in_cohort(percent, inside=True):
     raise AssertionError('no uid found')
 
 
-def test_latest_endpoint_buckets_serial_less_pendant_by_account():
+def test_selection_buckets_serial_less_pendant_by_account():
     releases = [release('3.0.25', 'rollout_percent:10'), release('3.0.22', published='2026-11-02T00:00:00Z')]
-    member, verifier = _latest_get(releases, {'Authorization': 'Bearer t'}, verified_uid=_uid_in_cohort(10))
-    assert member.json()['version'] == '3.0.25'
+    member, verifier = _select(releases, {'Authorization': 'Bearer t'}, verified_uid=_uid_in_cohort(10))
+    assert member['version'] == '3.0.25'
     assert verifier.call_args.args[0] == 'Bearer t' and verifier.call_count == 1
 
-    outsider, _ = _latest_get(releases, {'Authorization': 'Bearer t'}, verified_uid=_uid_in_cohort(10, inside=False))
-    assert outsider.json()['version'] == '3.0.22'
+    outsider, _ = _select(releases, {'Authorization': 'Bearer t'}, verified_uid=_uid_in_cohort(10, inside=False))
+    assert outsider['version'] == '3.0.22'
 
-    anonymous, _ = _latest_get(releases, {}, verified_uid=None)
-    assert anonymous.json()['version'] == '3.0.22'
+    anonymous, _ = _select(releases, {}, verified_uid=None)
+    assert anonymous['version'] == '3.0.22'
 
 
-def test_latest_endpoint_skips_token_when_not_needed():
+def test_selection_skips_token_when_not_needed():
     partial = [release('3.0.25', 'rollout_percent:10'), release('3.0.22', published='2026-11-02T00:00:00Z')]
     # A device_id buckets the pendant; the account is not read.
-    _, verifier = _latest_get(partial, {'Authorization': 'Bearer t'}, verified_uid='u', device_id='a' * 64)
+    _, verifier = _select(partial, {'Authorization': 'Bearer t'}, verified_uid='u', device_id='a' * 64)
     verifier.assert_not_called()
 
     # 0% and 100% releases need no bucket.
     for percent in ('0', '100'):
-        _, verifier = _latest_get([release('3.0.25', f'rollout_percent:{percent}')], {'Authorization': 'Bearer t'}, 'u')
+        _, verifier = _select([release('3.0.25', f'rollout_percent:{percent}')], {'Authorization': 'Bearer t'}, 'u')
         verifier.assert_not_called()
 
     # A partial rollout of another device's firmware needs no bucket for this one.
     dk2 = dict(release('3.0.25', 'rollout_percent:10'), tag_name='Omi_DK2_v3.0.25')
-    _, verifier = _latest_get([dk2, release('3.0.22')], {'Authorization': 'Bearer t'}, verified_uid='u')
+    _, verifier = _select([dk2, release('3.0.22')], {'Authorization': 'Bearer t'}, verified_uid='u')
     verifier.assert_not_called()

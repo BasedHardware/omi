@@ -60,6 +60,7 @@ def harness(monkeypatch):
     for name in ('_dispatch_task_integration', '_sync_task_reminder'):
         monkeypatch.setattr(candidate_service, name, Mock())
     app = FastAPI()
+    app.include_router(router.control_harness)
     app.include_router(router.router)
     app.include_router(tasks_router.router)
     app.include_router(integrations_router.router)

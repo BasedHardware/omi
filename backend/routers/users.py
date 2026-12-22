@@ -270,10 +270,6 @@ class UserDataExportResponse(BaseModel):
     export_complete: Optional[bool] = None
 
 
-class PrivateCloudSyncResponse(BaseModel):
-    private_cloud_sync_enabled: bool
-
-
 class OnboardingStateResponse(BaseModel):
     completed: bool = False
     acquisition_source: str = ''
@@ -696,11 +692,6 @@ def update_onboarding_state(data: OnboardingStateUpdate, uid: str = Depends(auth
 def set_private_cloud_sync(value: bool, uid: str = Depends(auth.get_current_user_uid)):
     set_user_private_cloud_sync_enabled(uid, value)
     return {'status': 'ok'}
-
-
-@router.get('/v1/users/private-cloud-sync', tags=['v1'], response_model=PrivateCloudSyncResponse)
-def get_private_cloud_sync(uid: str = Depends(auth.get_current_user_uid)):
-    return {'private_cloud_sync_enabled': get_user_private_cloud_sync_enabled(uid)}
 
 
 # ****************************************

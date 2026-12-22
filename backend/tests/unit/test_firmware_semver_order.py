@@ -4,9 +4,6 @@ A backport (``3.0.20`` published after ``3.1.0``) used to win because candidates
 sorted by ``published_at`` alone, offering an older firmware as the newest one.
 """
 
-import asyncio
-from unittest.mock import AsyncMock, patch
-
 import pytest
 
 import routers.firmware as fw
@@ -21,17 +18,15 @@ def release(version, published, url=None):
     }
 
 
-def _latest(releases):
-    with patch.object(fw, 'get_omi_github_releases', AsyncMock(return_value=releases)):
-        return asyncio.run(fw.get_latest_version('Omi CV 1', '3.0.10', '1', 'Omi', None))
+@pytest.fixture(params=[None, (3, 0, 10)])
+def pick(request):
+    def select(releases):
+        candidates = fw._find_candidate_releases(releases, 'Omi_CV1', request.param)
+        return fw._extract_firmware_response(fw.DeviceModel.OMI_CV1, max(candidates, key=fw._newest_release_key))
+
+    return select
 
 
-def _stable(releases):
-    with patch.object(fw, 'get_omi_github_releases', AsyncMock(return_value=releases)):
-        return asyncio.run(fw.get_stable_version('Omi CV 1'))
-
-
-@pytest.mark.parametrize('pick', [_latest, _stable])
 def test_higher_version_beats_later_published_backport(pick):
     releases = [
         release('3.0.20', '2026-11-10T00:00:00Z'),  # backport, published Tuesday
@@ -40,7 +35,6 @@ def test_higher_version_beats_later_published_backport(pick):
     assert pick(releases)['version'] == '3.1.0'
 
 
-@pytest.mark.parametrize('pick', [_latest, _stable])
 def test_equal_version_breaks_tie_by_published_at(pick):
     releases = [
         release('3.1.0', '2026-11-09T00:00:00Z', url='https://example.com/old.zip'),

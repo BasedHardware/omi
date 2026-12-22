@@ -59,7 +59,7 @@ const (
 	LockAcquired LockState = iota + 1
 	// LockHeld means another request is rendering the same map.
 	LockHeld
-	// LockUnavailable means the lock store could not be asked: render without it.
+	// LockUnavailable means the lock store could not be asked. Use the offline canvas.
 	LockUnavailable
 )
 

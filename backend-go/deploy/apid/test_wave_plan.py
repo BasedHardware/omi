@@ -1412,7 +1412,7 @@ def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):
 
 # --- Graduated routes: the Python handler is deleted -----------------------------------------
 
-@pytest.mark.parametrize("name", ["2B", "2C", "receipts-wait", "2E"])
+@pytest.mark.parametrize("name", ["2A", "2B", "2C", "receipts-wait", "2E"])
 def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
     w = wave_plan.wave(name)
     assert wave_plan.graduated(w)

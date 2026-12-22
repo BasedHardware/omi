@@ -162,6 +162,7 @@ def _build_app() -> FastAPI:
     app.include_router(omi_flags.router)
     app.include_router(retired_desktop_proactivity.router)
     app.include_router(retired_app_client_contracts.router)
+    app.include_router(retired_app_client_contracts.desktop_only)
     app.include_router(desktop_realtime.router)
     # This service accepts screen sync but has no frame claim, upload or promotion handlers.
     app.state.frame_request_delivery_enabled = False

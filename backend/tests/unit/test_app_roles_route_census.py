@@ -57,7 +57,7 @@ def test_all_role_is_exactly_todays_route_table():
 
 def test_harness_routers_stay_out_of_deployable_route_tables():
     harness = {m.key for m in app_roles.ROUTER_MOUNTS if m.harness_only}
-    assert harness == {'chat_first_e2e.router', 'daily_summary_e2e.router'}
+    assert harness == {'chat_first_e2e.router', 'daily_summary_e2e.router', 'candidates.control_harness'}
     for role in AppRole:
         assert not harness & {m.key for m in app_roles.mounts_for(role)}
     assert harness <= {m.key for m in app_roles.mounts_for(AppRole.ALL, include_harness=True)}
@@ -229,3 +229,28 @@ def test_conversation_action_items_delete_has_one_handler():
 
     assert handlers(action_items.router) == []
     assert handlers(conversations.router) == ['delete_action_item']
+
+
+def test_graduated_reads_are_absent_from_deployable_roles():
+    graduated = {
+        '/v1/users/private-cloud-sync',
+        '/v1/candidates/control',
+        '/v1/jit/rollout-decision',
+        '/v1/static-map',
+        '/v2/firmware/latest',
+        '/v2/firmware/stable',
+        '/v2/desktop/appcast.xml',
+        '/v2/desktop/download/latest',
+        '/v2/desktop/update-feed/windows',
+    }
+    operations = {
+        (method, route.path)
+        for mount in app_roles.mounts_for(AppRole.ALL)
+        for route in getattr(mount.router_module, mount.attr).routes
+        for method in getattr(route, 'methods', None) or ()
+    }
+    assert not graduated.intersection(path for method, path in operations if method == 'GET')
+    assert ('POST', '/v1/users/private-cloud-sync') in operations
+    assert ('GET', '/v2/firmware/version') in operations
+    assert ('GET', '/v2/desktop/download/beta') in operations
+    assert ('GET', '/v2/desktop/download/windows') in operations

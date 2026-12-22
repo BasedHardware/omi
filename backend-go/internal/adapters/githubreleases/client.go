@@ -78,8 +78,7 @@ func (c *Client) Close() { c.http.Close() }
 
 // List reads every page of the release list, newest first, and keeps the releases whose tag
 // keep accepts. A page that does not arrive makes the refresh rules.FetchFailed, carrying what
-// the earlier pages kept; a page that arrives as JSON other than a list ends the list, as in
-// Python (utils/github_releases.py reads it as an empty page).
+// the earlier pages kept. A non-array page (including null) is a failed refresh too.
 //
 // CLEANUP-NOTE: live is apix.Call's Err method. Replace the parameter type with apix.Call
 // when internal/platform/apix is published, so the client satisfies the unit's port directly.
@@ -134,8 +133,8 @@ func (c *Client) page(ctx context.Context, number int) ([]json.RawMessage, rules
 	})
 	if fault == nil {
 		var page []json.RawMessage
-		if json.Unmarshal(body, &page) != nil {
-			return nil, rules.CauseNone // JSON, but not a list: an empty page
+		if json.Unmarshal(body, &page) != nil || page == nil {
+			return nil, rules.CauseNotJSON
 		}
 		return page, rules.CauseNone
 	}

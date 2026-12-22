@@ -444,23 +444,8 @@ class TestFindCandidateReleasesGuardsAgainstBadMetadata:
         assert len(candidates) == 1
 
 
-class TestGetLatestVersionRejectsUnknownCurrent:
-    """`/v2/firmware/latest` must refuse to recommend an upgrade when it can't trust
-    the caller's reported current firmware. Without this, an empty / garbled
-    firmware_revision matched every legacy release and surfaced stale upgrade
-    prompts to up-to-date users."""
+@pytest.mark.parametrize("firmware_revision", ["", "unknown", "abc"])
+def test_invalid_current_firmware_is_not_a_version(firmware_revision):
+    from routers.firmware import _parse_firmware_version
 
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("firmware_revision", ["", "unknown", "abc"])
-    async def test_invalid_current_firmware_returns_400(self, firmware_revision):
-        from routers.firmware import get_latest_version
-        from fastapi import HTTPException
-
-        with pytest.raises(HTTPException) as exc:
-            await get_latest_version(
-                device_model="Omi CV 1",
-                firmware_revision=firmware_revision,
-                hardware_revision="1",
-                manufacturer_name="Omi",
-            )
-        assert exc.value.status_code == 400
+    assert _parse_firmware_version(firmware_revision) is None
