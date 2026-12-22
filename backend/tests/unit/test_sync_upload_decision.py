@@ -228,3 +228,52 @@ def test_longest_allowed_legacy_fields_fit_in_one_bounded_record(capsys, monkeyp
     attribution.begin(receipt.ROUTE).finish(answer, headers=[(b'x-cloud-trace-context', (TRACE + '/1').encode())])
     [event] = events(capsys)
     assert 'logging.googleapis.com/trace' in event and 'private' not in json.dumps(event)
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+@pytest.mark.parametrize(
+    'scenario,manifest,claims',
+    [
+        ('absent', 'absent', 'parsed'),
+        ('empty', 'unverified', 'parsed'),
+        ('bad_signature', 'unverified', 'parsed'),
+        ('unbound', 'unbound', 'parsed'),
+        ('malformed', 'bound', 'invalid'),
+        ('extended', 'bound', 'parsed'),
+    ],
+)
+def test_capture_skip_reports_only_completed_checks(
+    archived, route, scenario, manifest, claims, capsys, monkeypatch, client
+):
+    from config.policy import BatchUnitPolicy
+    from routers import sync as router
+
+    monkeypatch.setattr(router, 'ramp_admission_policy', lambda *a, **kw: BatchUnitPolicy(live_admission_enabled=True))
+    headers = HEADERS | evidence(claim(archived.name))
+    key = 'X-Omi-Sync-Capture-Manifest'
+    if scenario == 'absent':
+        send = client.post
+
+        def without_manifest(*args, **kwargs):
+            kwargs['headers'].pop(key)
+            return send(*args, **kwargs)
+
+        monkeypatch.setattr(client, 'post', without_manifest)
+    elif scenario in ('empty', 'bad_signature'):
+        headers[key] = '' if scenario == 'empty' else 'private'
+    elif scenario == 'unbound':
+        monkeypatch.setattr(router, '_capture_matches_server_conversation', lambda *a, **kw: False)
+    elif scenario == 'malformed':
+        headers['X-Omi-Capture-Evidence'] = 'private'
+    else:
+        headers.update(evidence(claim(archived.name, position={'kind': 'private'})))
+
+    response = observed_post(archived, 'skip_capture_evidence', route, headers=headers)
+    conflict(response)
+    archived.load.assert_not_called()
+    [event] = events(capsys)
+    assert event['capture_manifest'] == manifest
+    assert event['capture_claims'] == claims
+    assert event['rollover'] == 'skip_capture_evidence'
+    assert 'private' not in json.dumps(event) and archived.name not in json.dumps(event)
+    assert 'capture_manifest' not in response.text and 'capture_claims' not in response.text

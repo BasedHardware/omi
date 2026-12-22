@@ -182,6 +182,18 @@ def mark_rollover(answer: object, outcome: str, *, s1: bool = False, unsigned: b
     setattr(answer, '_closed_rollover', (outcome, s1, unsigned))
 
 
+def mark_capture_skip(answer: object, *, supplied: bool, verified: bool, bound: bool, parsed: bool) -> None:
+    # Keep only outcomes of checks already performed. Never retain claims or a manifest.
+    if bound:
+        manifest = 'bound'
+    elif verified:
+        manifest = 'unbound'
+    else:
+        manifest = 'unverified' if supplied else 'absent'
+    setattr(answer, '_capture_manifest_state', manifest)
+    setattr(answer, '_capture_claims_state', 'parsed' if parsed else 'invalid')
+
+
 def _observe_rollover(route: str, answer: Any, status: str, branch: str) -> str | None:
     marker = getattr(answer, '_closed_rollover', None)
     if marker is None:
@@ -296,6 +308,11 @@ def _record_refusal(
             event.update(reason=UNKNOWN, branch='-')
     if rollover is not None:
         event['rollover'] = rollover
+    if rollover == 'skip_capture_evidence':
+        manifest = getattr(answer, '_capture_manifest_state', None)
+        claims = getattr(answer, '_capture_claims_state', None)
+        if manifest in ('absent', 'unverified', 'unbound', 'bound') and claims in ('parsed', 'invalid'):
+            event.update(capture_manifest=manifest, capture_claims=claims)
     receipt.emit(event, headers)
 
 
