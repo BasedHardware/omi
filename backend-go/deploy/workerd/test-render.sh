@@ -151,6 +151,11 @@ claims_ok() {
 toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"},{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"6"}]'
 claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
 claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
+spend_cap='[{"name":"GO_BATCH_FAILOVER_DAILY_USD","value":"5"}]'
+claims_ok '[]' "$spend_cap" && claims_ok "$spend_cap" '[]' ||
+  { echo 'claims preflight refused the failover spend cap' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.failoverDailyUsd=0)" == *'{name: GO_BATCH_FAILOVER_DAILY_USD, value: "0"}'* ]] ||
+  { echo 'intake did not render the failover spend cap' >&2; exit 1; }
 off_switch='[{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the second transcriber kill switch' >&2; exit 1; }

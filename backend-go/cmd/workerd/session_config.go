@@ -21,6 +21,7 @@ type sessionConfig struct {
 	routeMetrics                      bool
 	secondTranscriber                 bool
 	vendorConcurrency                 int
+	failoverUSD                       float64
 	summary                           batchfollow.Dispatch
 	// The deployment has no native batch profile binding yet.
 	profile batchProfile
@@ -50,6 +51,13 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 		s.vendorConcurrency, err = strconv.Atoi(raw)
 		if err != nil || s.vendorConcurrency < 1 || s.vendorConcurrency > 32 {
 			return errors.New("GO_BATCH_VENDOR_CONCURRENCY must be an integer between 1 and 32")
+		}
+	}
+	s.failoverUSD = 20
+	if raw, _ := lookup("GO_BATCH_FAILOVER_DAILY_USD"); raw != "" {
+		s.failoverUSD, err = strconv.ParseFloat(raw, 64)
+		if err != nil || !(s.failoverUSD >= 0 && s.failoverUSD <= 1000) {
+			return errors.New("GO_BATCH_FAILOVER_DAILY_USD must be a number between 0 and 1000")
 		}
 	}
 	if err = s.receipts.read(lookup); err != nil {

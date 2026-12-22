@@ -14,6 +14,8 @@ type routeCollector struct {
 	store                          *sessionstore.Store
 	attempts                       int
 	pending, reserved, age, leases *prometheus.Desc
+	capUSD                         float64
+	spent, spendCap                *prometheus.Desc
 }
 
 func registerRoutes(reg *prometheus.Registry, s *sessionGPU) map[session.Route]func() {
@@ -21,7 +23,9 @@ func registerRoutes(reg *prometheus.Registry, s *sessionGPU) map[session.Route]f
 	desc := func(name, help string) *prometheus.Desc {
 		return prometheus.NewDesc("omi_go_batch_route_"+name, help, []string{"route"}, nil)
 	}
-	c := &routeCollector{store: s.store, attempts: s.attemptCap(),
+	c := &routeCollector{store: s.store, attempts: s.attemptCap(), capUSD: s.failoverUSD,
+		spent:    prometheus.NewDesc("omi_go_batch_failover_spend_usd", "Dollars reserved this UTC day for second vendor sends across the fleet.", nil, nil),
+		spendCap: prometheus.NewDesc("omi_go_batch_failover_cap_usd", "Daily cap on second vendor sends across the fleet.", nil, nil),
 		pending:  desc("pending", "Pending chunks including held work across the fleet."),
 		reserved: desc("reserved", "Reserved chunks across the fleet including expired leases."),
 		age:      desc("oldest_runnable_age_seconds", "Age since intake of the oldest claimable chunk across the fleet, zero if empty."),
@@ -51,11 +55,19 @@ func (c *routeCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.reserved
 	ch <- c.age
 	ch <- c.leases
+	ch <- c.spent
+	ch <- c.spendCap
 }
 
 func (c *routeCollector) Collect(ch chan<- prometheus.Metric) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	ch <- prometheus.MustNewConstMetric(c.spendCap, prometheus.GaugeValue, c.capUSD)
+	if spent, spendErr := c.store.FailoverSpend(ctx); spendErr != nil {
+		ch <- prometheus.NewInvalidMetric(c.spent, spendErr)
+	} else {
+		ch <- prometheus.MustNewConstMetric(c.spent, prometheus.GaugeValue, spent)
+	}
 	rows, err := c.store.RouteDepths(ctx, c.attempts)
 	if err != nil {
 		ch <- prometheus.NewInvalidMetric(c.pending, err)

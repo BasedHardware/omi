@@ -82,7 +82,7 @@ func newHandoverFixture(t *testing.T) *handoverFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.gpu = sessionGPU{store: store, queue: q, lease: time.Minute,
+	f.gpu = sessionGPU{store: store, queue: q, lease: time.Minute, failoverUSD: 20,
 		objects: batchobjects.SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "test", Codec: codec}}
 	return f
 }

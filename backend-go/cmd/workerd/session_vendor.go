@@ -121,6 +121,9 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		if err = s.store.JournalOpen(call, a, m.JournalGeneration); err != nil {
 			return err
 		}
+		if ok, capErr := s.store.ReserveFailover(call, a, held, s.failoverUSD); !ok || capErr != nil {
+			return capErr
+		}
 		audio, err := s.objects.Open(call, a, c.Key, c.Object)
 		if err != nil {
 			return err

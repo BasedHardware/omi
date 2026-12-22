@@ -96,7 +96,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	custody := newCustodyCollector(store, clock.System{})
 	custodyFailures := newCustodyFailures()
 	registry.MustRegister(custody, custodyFailures)
-	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
+	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, failoverUSD: s.failoverUSD, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
 	ambientText := prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",
 		Help:    "Unit admission to first committed speech assignment for fresh ambient audio",

@@ -28,6 +28,8 @@ type sessionGPU struct {
 	lease       time.Duration
 	maxAttempts int
 	language    languageGate
+	// failoverUSD caps a UTC day's second vendor sends across the fleet.
+	failoverUSD float64
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
 }

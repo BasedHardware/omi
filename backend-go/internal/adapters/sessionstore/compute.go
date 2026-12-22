@@ -274,10 +274,15 @@ func (s *Store) checkedGrant(ctx context.Context, a queue.Admitting, query strin
 
 // Release can only reopen a reservation that never crossed the paid boundary.
 func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	return s.release(ctx, a, key, token, after, 0)
+}
+
+// release gives back the lease and refunds the given number of attempts.
+func (s *Store) release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration, refund int) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET attempts=c.attempts-$5::int,
 		state=CASE WHEN s.deleted_at IS NOT NULL THEN 'failed' ELSE 'pending' END,
 		reservation=NULL,reserved_at=NULL,lease_until=NULL,
 		settled_at=CASE WHEN s.deleted_at IS NOT NULL THEN statement_timestamp() ELSE c.settled_at END,
@@ -285,7 +290,7 @@ func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.Idem
 		FROM sessions s
 		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND c.authorized_at IS NULL
 		  AND s.uid=c.uid AND s.session_id=c.session_id`,
-		a.Tenant(), key, token, after.Microseconds())
+		a.Tenant(), key, token, after.Microseconds(), refund)
 	return tag.RowsAffected() == 1, err
 }
 

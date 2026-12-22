@@ -356,6 +356,13 @@ compute reports. Expiry and privacy fences can also reduce depth.
 without a transcript and grants whose worker was lost. `outcome="failed"` is a
 chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
 
+`GO_BATCH_FAILOVER_DAILY_USD` (default 20) caps what second vendor sends may cost
+in one UTC day, across every pod. At the cap a chunk waits and asks again each
+hour; it doesn't fail or use an attempt. `0` stops second sends. Staged audio is
+deleted seven days after upload, so a cap that stays reached for days loses it.
+Compare `omi_go_batch_failover_spend_usd` with `omi_go_batch_failover_cap_usd`
+(**max** across pods); `omi_go_batch_failover_held_total` counts the waits.
+
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
 settlement rates. Pending includes parked work. `oldest_runnable_age_seconds`

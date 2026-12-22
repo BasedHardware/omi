@@ -46,7 +46,12 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 	for _, route := range []session.Route{session.Modulate, session.Soniox} {
 		interrupted.WithLabelValues(string(route), string(vendorRecovered), "retried")
 	}
-	reg.MustRegister(events, handovers, interrupted)
+	held := prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_go_batch_failover_held_total",
+		Help: "Second vendor sends put back to wait because the day's failover spend cap was reached. A chunk counts again each hour it waits.",
+	})
+	s.observeFailoverHeld = held.Inc
+	reg.MustRegister(events, handovers, interrupted, held)
 	s.observeInterrupted = func(route session.Route, cause VendorFailure, outcome string, count int) {
 		interrupted.WithLabelValues(string(route), string(cause), outcome).Add(float64(count))
 	}
