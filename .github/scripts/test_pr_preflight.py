@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import TextIO
 from unittest.mock import Mock, patch
 
+import yaml
+
 import preflight_runner
 from pr_metadata import (
     TransientPRMetadataError,
@@ -42,6 +44,77 @@ from pr_preflight import (
 SCRIPT_DIR = Path(__file__).resolve().parent
 RUNNER = SCRIPT_DIR / "preflight_runner.py"
 REPO_ROOT = SCRIPT_DIR.parents[1]
+PR_METADATA_RECOVERY_DEADLINE_SECONDS = 480
+
+
+def pr_metadata_checkout_recovery_gaps(text: str) -> list[str]:
+    """Reasons the PR Metadata full-history checkout can red a clean commit during an outage."""
+    gaps: list[str] = []
+    document = yaml.safe_load(text)
+    jobs = document.get("jobs", {}) if isinstance(document, dict) else {}
+    job = jobs.get("metadata-preflight")
+    if not isinstance(job, dict):
+        return ["pr-metadata has no metadata-preflight job"]
+    ceiling = job.get("timeout-minutes")
+    if not isinstance(ceiling, int) or ceiling < 30:
+        gaps.append("metadata-preflight job ceiling cannot admit checkout, recovery and work")
+    steps = job.get("steps", [])
+    checkouts = [
+        index
+        for index, step in enumerate(steps)
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+    if len(checkouts) != 1:
+        return gaps + ["metadata-preflight must have exactly one checkout"]
+    index = checkouts[0]
+    checkout = steps[index]
+    options = checkout.get("with", {})
+    if str(options.get("fetch-depth")) != "0":
+        gaps.append("checkout no longer fetches the full history the merge-base diff needs")
+    if checkout.get("id") != "checkout":
+        gaps.append("checkout has no id for the recovery to test")
+    if checkout.get("continue-on-error") is not True:
+        gaps.append("checkout aborts the job before the recovery can run")
+    if checkout.get("timeout-minutes") != 10:
+        gaps.append("checkout lacks the bounded 10-minute ceiling")
+    recovery = steps[index + 1] if index + 1 < len(steps) else {}
+    if not isinstance(recovery, dict) or recovery.get("name") != "Recover checkout after a truncated fetch":
+        return gaps + ["checkout is not followed by a recovery step"]
+    if recovery.get("if") != "steps.checkout.outcome == 'failure'":
+        gaps.append("recovery is not gated on the failed checkout")
+    if recovery.get("shell") != "bash":
+        gaps.append("recovery must run in bash")
+    if recovery.get("timeout-minutes") != 10:
+        gaps.append("recovery lacks its bounded 10-minute ceiling")
+    env = recovery.get("env", {})
+    expected_ref = options.get("ref", "${{ github.sha }}")
+    if env.get("TARGET_SHA") != expected_ref:
+        gaps.append("recovery fetches a different commit than the checkout")
+    script = str(recovery.get("run", ""))
+    for needed, reason in (
+        (
+            f"retry_deadline=$(( SECONDS + {PR_METADATA_RECOVERY_DEADLINE_SECONDS} ))",
+            "has no wall-clock retry deadline",
+        ),
+        ("while :; do", "does not loop until the deadline"),
+        ("remaining=$(( retry_deadline - SECONDS ))", "never enforces the retry deadline"),
+        ("sleep_for=$(( remaining / 2 ))", "can sleep its remaining budget away"),
+        (
+            "'+refs/heads/*:refs/remotes/origin/*'",
+            "does not restore the branch heads the merge-base diff needs",
+        ),
+        ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
+        ("git diff --quiet HEAD --", "drops the tree-completeness gate"),
+    ):
+        if needed not in script:
+            gaps.append(f"recovery {reason}")
+    if "--depth=1" in script:
+        gaps.append("full-history recovery re-fetches at depth 1")
+    if "--filter=blob:none" in script:
+        gaps.append("full-history recovery uses the blobless filter")
+    if not script.strip() or script.strip().splitlines()[-1].strip() != "exit 1":
+        gaps.append("recovery does not fail the job when exhausted")
+    return gaps
 
 
 class LocalSlotsTests(unittest.TestCase):
@@ -1007,6 +1080,40 @@ class SelectionTests(unittest.TestCase):
             hygiene_job.index("Set up Java for manifest-selected Firestore checks"),
             hygiene_job.index("Run shared PR contract preflight"),
         )
+
+    def test_pr_metadata_full_history_checkout_retries_through_a_github_outage(self) -> None:
+        """SCA-10312: PR Metadata run 50375820842 attempt 1 died in its full-history checkout.
+
+        The fetch failed with `RPC failed; curl 56 GnuTLS recv error (-110)`
+        and `fatal: protocol error: bad pack header`, then two connect
+        failures, while attempt 2 of the same commit passed. actions/checkout's
+        three built-in attempts span only ~40s, and the fetch-depth 0 checkout
+        had no recovery step, so a brief github.com outage redded a clean
+        commit. The recovery must restore full branch history for the
+        merge-base diff instead of retrying at a shallow depth.
+        """
+        text = (REPO_ROOT / ".github/workflows/pr-metadata.yml").read_text(encoding="utf-8")
+        self.assertEqual(pr_metadata_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("fetch-depth: 0", "fetch-depth: 1"),
+            ("TARGET_SHA: ${{ github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            (
+                "retry_deadline=$(( SECONDS + 480 ))",
+                "retry_deadline=$(( SECONDS + 60 ))",
+            ),
+            ("while :; do", "for attempt in 1 2 3; do"),
+            ("sleep_for=$(( remaining / 2 ))", "sleep_for=$remaining"),
+            ("git checkout --progress --force", "git checkout"),
+            ("git diff --quiet HEAD --", "true"),
+            ("exit 1", "exit 0"),
+        ):
+            self.assertIn(tamper, text)
+            self.assertTrue(
+                pr_metadata_checkout_recovery_gaps(text.replace(tamper, replacement)),
+                tamper,
+            )
 
     def test_issue_sync_action_is_pinned(self) -> None:
         workflow = (REPO_ROOT / ".github/workflows/main.yml").read_text(encoding="utf-8")
