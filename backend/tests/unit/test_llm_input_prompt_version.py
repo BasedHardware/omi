@@ -139,7 +139,7 @@ PINNED: dict[str, dict[str, str]] = {
         'l1-2': '19633fc8713c7a0ff2e24d1fc6926219668b738c19c9f0f59fe4df31a053f339',
         # l1-3 adds the opt-in judgement rules and fields (MEMORY_L1_JUDGEMENTS_ENABLED, default off); the
         # default prompt is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
-        'l1-3': '373279400762db94b1a4062734acc995a277d97cb45b4d4f3406cccd8f7a2870',
+        'l1-3': '734e1f705cdde74a5e356f0fa44e0aab82c19fa985e37c9fe93ae2483ae28a9e',
     },
 }
 
