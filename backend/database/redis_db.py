@@ -386,8 +386,7 @@ return 1
 # Suppress rebuilds during a wipe. The non-expiring erased set also protects late fills.
 APP_REVIEWS_ERASURE_FENCE_SECONDS = 10 * 60
 
-# Account erasure: drop one reviewer and fence rebuilds. A missing key stays missing; an
-# emptied map is deleted.
+# Record erasure even on a miss, then drop the reviewer and delete an emptied map.
 _REMOVE_APP_REVIEW_UID_LUA = r.register_script("""
 redis.call('SADD', KEYS[3], ARGV[1])
 redis.call('SET', KEYS[2], '1', 'EX', ARGV[3])
@@ -412,14 +411,10 @@ return 1
 
 # Reject the entire stale snapshot so the next miss reloads the complete, ordered set.
 _FILL_APP_REVIEWS_LUA = r.register_script("""
-if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then
-    return 0
-end
+if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then return 0 end
 if redis.call('EXISTS', KEYS[3]) == 1 then
     for uid in pairs(cjson.decode(ARGV[1])) do
-        if redis.call('SISMEMBER', KEYS[3], uid) == 1 then
-            return 0
-        end
+        if redis.call('SISMEMBER', KEYS[3], uid) == 1 then return 0 end
     end
 end
 redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])

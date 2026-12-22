@@ -92,14 +92,10 @@ func (s Store) fillReviews(id string) (all map[string]record, stored bool, err e
 // FillReviewsScript mirrors Python's _FILL_APP_REVIEWS_LUA. Reject snapshots containing
 // erased reviewers even after the short wipe fence expires.
 const FillReviewsScript = `
-if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then
-    return 0
-end
+if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then return 0 end
 if redis.call('EXISTS', KEYS[3]) == 1 then
     for uid in pairs(cjson.decode(ARGV[1])) do
-        if redis.call('SISMEMBER', KEYS[3], uid) == 1 then
-            return 0
-        end
+        if redis.call('SISMEMBER', KEYS[3], uid) == 1 then return 0 end
     end
 end
 redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
