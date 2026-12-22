@@ -30,6 +30,8 @@ type sessionGPU struct {
 	language    languageGate
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
+	// shutdownCall replaces defaultShutdownCall in tests.
+	shutdownCall time.Duration
 }
 
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {

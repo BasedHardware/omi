@@ -18,6 +18,9 @@ const (
 	VendorRefused VendorFailure = "refused"
 	// VendorUnresolved is any other failed send. It may have been billed.
 	VendorUnresolved VendorFailure = "unresolved"
+	// VendorJobPending is a Soniox job cut off by shutdown or its deadline. The
+	// chunk can resume it without another paid send.
+	VendorJobPending VendorFailure = "job_pending"
 	// VendorNoWords is a billed reply without usable words.
 	VendorNoWords VendorFailure = "no_words"
 	// leaseExpired is a granted reservation whose worker never reported.
@@ -26,6 +29,14 @@ const (
 
 // resent marks the second and last vendor send of a chunk routed to a vendor.
 const resent = "COALESCE(c.metadata ? 'vendor_resend',false)"
+
+// failedOnce is a chunk on its way to a vendor after a GPU or vendor failure. It
+// waits for the owner's allowance and deletion fences again.
+const failedOnce = "(" + handedOver + " OR " + resent + ")"
+
+// resumable is a chunk whose paid Soniox job is saved and may still finish. Each
+// resume uses an attempt.
+const resumable = "(c.route='soniox' AND COALESCE(c.metadata ? 'vendor_job',false) AND c.attempts < 3)"
 
 // mayResend limits a chunk to two vendor sends, counted on its row so that a
 // restart cannot forget one. A chunk the GPU handed over always starts on
@@ -41,22 +52,54 @@ const gpuBackoff = "LEAST(600, 5 * (1 << LEAST(GREATEST(c.attempts-1,0),7))) * i
 
 const resendSQL = `UPDATE session_chunks c SET state='pending',route=` + otherVendor + `,attempts=0,reservation=NULL,reserved_at=NULL,
 			lease_until=NULL,authorized_at=NULL,ready_at=statement_timestamp(),
-			metadata=COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('vendor_resend',$4::text)
+			metadata=(COALESCE(c.metadata,'{}'::jsonb)-'vendor_job')||jsonb_build_object('vendor_resend',$4::text)
 		FROM sessions s
 		WHERE c.authorized_at IS NOT NULL AND c.result IS NULL AND ` + mayResend + ` AND ` + liveComputeReservation + `
 		  AND ` + visibleSession + ` AND ` + recordEligible + `
 		RETURNING ` + handedOver
 
+const resumeSQL = `UPDATE session_chunks c SET state='pending',reservation=NULL,reserved_at=NULL,
+			lease_until=NULL,authorized_at=NULL,ready_at=statement_timestamp()
+		FROM sessions s
+		WHERE c.authorized_at IS NOT NULL AND c.result IS NULL AND ` + resumable + ` AND ` + liveComputeReservation + `
+		  AND ` + visibleSession + ` AND ` + recordEligible
+
+// RecordVendorJob saves the Soniox job a granted chunk has paid for.
+func (s *Store) RecordVendorJob(ctx context.Context, a queue.Admitting, key, token, job string) error {
+	if err := a.Err(); err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks SET metadata=COALESCE(metadata,'{}'::jsonb)||jsonb_build_object('vendor_job',$4::text)
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND route='soniox' AND authorized_at IS NOT NULL`,
+		a.Tenant(), key, token, job)
+	if err == nil && tag.RowsAffected() == 0 {
+		return session.ErrLease
+	}
+	return err
+}
+
 // FailVendor records a vendor send that produced no transcript. The first gives
 // the chunk one more send, to the other vendor, even when the first may have been
 // billed: a second bill costs less than lost audio. The second is terminal, as is
-// any failure of a deleted or refused owner's chunk.
+// any failure of a deleted or refused owner's chunk. A pending job is not a failed
+// send: its chunk resumes it first.
 func (s *Store) FailVendor(ctx context.Context, a queue.Admitting, held Lease, cause VendorFailure) (resent bool, err error) {
 	if err = a.Err(); err != nil {
 		return false, err
 	}
 	paid := cause != VendorRefused
 	key, token := held.Chunk.Key, held.Reservation()
+	if cause == VendorJobPending {
+		tag, resumeErr := s.pool.Exec(ctx, resumeSQL, a.Tenant(), key, token)
+		if resumeErr != nil {
+			return false, resumeErr
+		}
+		if tag.RowsAffected() == 1 {
+			s.observeInterruptedChunks(held.Chunk.Route, cause, true, 1)
+			return true, nil
+		}
+		cause = VendorUnresolved
+	}
 	var handed bool
 	err = s.pool.QueryRow(ctx, resendSQL, a.Tenant(), key, token, string(cause)).Scan(&handed)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -81,6 +124,7 @@ const expireAuthorizedSQL = `WITH due AS (
 		SELECT c.uid,c.chunk_key,c.route,CASE WHEN ` + visibleSession + ` AND ` + recordEligible + ` THEN
 			CASE WHEN c.route='gpu' AND c.attempts < $1 THEN 'gpu'
 				WHEN c.route='gpu' AND $2 THEN 'modulate'
+				WHEN ` + resumable + ` THEN 'soniox'
 				WHEN ` + mayResend + ` THEN ` + otherVendor + ` END END AS next
 		FROM session_chunks c JOIN sessions s USING(uid,session_id)
 		WHERE c.state='reserved' AND c.authorized_at IS NOT NULL AND c.lease_until<=statement_timestamp() AND c.result IS NULL
@@ -93,12 +137,12 @@ const expireAuthorizedSQL = `WITH due AS (
 		RETURNING d.route,d.next
 	), retried AS (
 		UPDATE session_chunks c SET state='pending',route=d.next,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
-			attempts=CASE WHEN d.next='gpu' THEN c.attempts ELSE 0 END,
-			ready_at=statement_timestamp()+CASE WHEN d.next='gpu' THEN ` + gpuBackoff + ` ELSE interval '0' END,
-			metadata=CASE WHEN d.next='gpu' THEN c.metadata
+			attempts=CASE WHEN d.next=d.route THEN c.attempts ELSE 0 END,
+			ready_at=statement_timestamp()+CASE WHEN d.next=d.route THEN ` + gpuBackoff + ` ELSE interval '0' END,
+			metadata=CASE WHEN d.next=d.route THEN c.metadata
 				WHEN d.route='gpu' THEN (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
 					jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
-				ELSE COALESCE(c.metadata,'{}'::jsonb)||'{"vendor_resend":"lease_expired"}'::jsonb END,
+				ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_job')||'{"vendor_resend":"lease_expired"}'::jsonb END,
 			retention_ambiguous=CASE WHEN c.kind='native_record' THEN true END
 		FROM due d WHERE d.next IS NOT NULL AND c.uid=d.uid AND c.chunk_key=d.chunk_key
 		RETURNING d.route,d.next
@@ -106,8 +150,8 @@ const expireAuthorizedSQL = `WITH due AS (
 
 // ExpireAuthorized recovers reservations whose worker was lost after its grant,
 // even if no compute workers are polling for their route. A GPU chunk retries
-// while it has attempts left, then goes to the vendors. A vendor chunk gets its
-// one resend. The rest settle as failed, once. None of this is metered.
+// while it has attempts left, then goes to the vendors. A vendor chunk resumes its
+// saved Soniox job, or else gets its one resend. The rest settle as failed, once. None of this is metered.
 func (s *Store) ExpireAuthorized(ctx context.Context, gpuAttempts int) error {
 	rows, err := s.pool.Query(ctx, expireAuthorizedSQL, gpuAttempts, s.SecondTranscriber)
 	if err != nil {
