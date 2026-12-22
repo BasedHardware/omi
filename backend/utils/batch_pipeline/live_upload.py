@@ -36,7 +36,7 @@ from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD, has_retained_custody
-from config.record_wal_packet_diff import packet_diff_mode
+from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner
 from config.batch_pipeline_coverage_wait import (
     coverage_recovery_canary,
     coverage_recovery_park_at,
@@ -1041,7 +1041,7 @@ async def _registered_record_response(
                 outcome = 'skip_recovery'
             elif not client_device_id or source not in ('omi', 'phone'):
                 outcome = 'skip_source_or_device'
-            elif packet_diff_mode(uid) != 'enforce':
+            elif packet_diff_mode(uid) != 'enforce' and not (rollover_s1 and selected_s1_owner(uid)):
                 outcome = 'skip_not_selected'
             else:
                 status, outcome = await record_wal_rollover.completed(

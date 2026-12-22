@@ -11,6 +11,7 @@ proven coverage. ``RECORD_WAL_PACKET_DIFF_PERCENT``: uid cohort 0-100, code defa
 from datetime import date, datetime, timezone
 import hashlib
 import os
+import re
 
 from config.shadow_expiry import SHADOW_EXPIRES
 
@@ -39,3 +40,15 @@ def packet_diff_mode(uid: str) -> str:
         return 'off'
     bucket = int.from_bytes(hashlib.sha256(f'record-wal-packet-diff:{uid}'.encode()).digest()[:8], 'big') % 100
     return mode if bucket < _percent() else 'off'
+
+
+def selected_s1_owner(uid: str) -> bool:
+    """Extend a running enforce cohort by one owner for signed S1 rollover proof only."""
+    key = os.getenv('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '')
+    return (
+        re.fullmatch('[0-9a-f]{64}', key) is not None
+        and key == hashlib.sha256(uid.encode()).hexdigest()
+        and os.getenv('K_SERVICE') == 'backend-sync'
+        and os.getenv(PACKET_DIFF_MODE_ENV, '').strip().lower() == 'enforce'
+        and _percent() > 0
+    )
