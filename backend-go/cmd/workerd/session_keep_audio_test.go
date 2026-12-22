@@ -17,10 +17,13 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -209,14 +212,18 @@ func TestSettledChunkKeepsStagedAudioUntilPurged(t *testing.T) {
 		"account": func(k keptAudio) error {
 			return k.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true, Deleting: true})
 		},
+		// Sync off, end-to-end encryption and revoked consent all arrive as this notice.
+		"refusal": func(k keptAudio) error {
+			return k.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true, PurgeStaging: true})
+		},
 	}
 	for name, remove := range purges {
-		t.Run(name+" deletion", func(t *testing.T) {
+		t.Run(name+" purge", func(t *testing.T) {
 			k := newKeptAudio(t, true)
 			other := strings.Replace(k.prefix, string(handoverKey()), strings.Repeat("0", 64), 1) + "audio"
 			stranger := fmt.Sprintf("batch-pipeline/batch_pipeline_dev/session-staging/owners/%064d/%s/audio", 0, handoverKey())
 			k.bucket.put(stranger, "x")
-			if name == "conversation" {
+			if name != "account" {
 				k.bucket.put(other, "x")
 			}
 			k.completeGPU()
@@ -225,7 +232,7 @@ func TestSettledChunkKeepsStagedAudioUntilPurged(t *testing.T) {
 			}
 			k.purge()
 			got := k.bucket.names()
-			if strings.Contains(got, k.prefix) || !strings.Contains(got, stranger) || strings.Contains(got, other) != (name == "conversation") {
+			if strings.Contains(got, k.prefix) || !strings.Contains(got, stranger) || strings.Contains(got, other) != (name != "account") {
 				t.Fatalf("objects after purge: %q", got)
 			}
 		})
@@ -257,6 +264,27 @@ func TestReplayedReceiptKeepsStagedAudio(t *testing.T) {
 			row := k.want(session.Complete, session.Modulate)
 			if kept := k.bucket.names() != ""; kept != keep || (row.Object.URI != "") != keep {
 				t.Fatalf("kept %t with reference %q", kept, row.Object.URI)
+			}
+		})
+	}
+}
+
+// A journal revoked while its chunk was out for transcription loses the audio at settlement.
+func TestRevokedJournalLosesStagedAudioAtSettlement(t *testing.T) {
+	db := docstoretest.Open(t)
+	root := db.Raw.Doc("pendant_journal_prod/" + session.OwnerKey("owner"))
+	for state, kept := range map[string]bool{"open": true, "erasing": false} {
+		t.Run(state, func(t *testing.T) {
+			k := newKeptAudio(t, true)
+			k.gpu.store.Plans = &sessionstore.PlanReader{Docs: db.Store, Clock: clock.System{}}
+			if _, err := root.Set(t.Context(), map[string]any{"generation": 0, "state": state}); err != nil {
+				t.Fatal(err)
+			}
+			row := k.want(session.Pending, session.GPU)
+			row.Metadata = json.RawMessage(`{"journal_generation":0}`)
+			k.tenant(func(a queue.Admitting) error { return k.gpu.releaseStaged(t.Context(), a, row) })
+			if (k.bucket.names() != "") != kept {
+				t.Fatalf("kept = %t, want %t", !kept, kept)
 			}
 		})
 	}
