@@ -190,6 +190,46 @@ for _mode in ('live', 'server_batch_declared'):
     for _comp_outcome in ('completed', 'completed_partial'):
         COMPLETIONS.labels(_mode, _comp_outcome)
 
+# New declared Record intake under the per-recording share, one series for Release:
+# eligible -> selected | unselected; selected -> routed | refused{reason}; routed -> completed.
+# continued: a reseal of a recording Go already published or billed. returned: an
+# unbilled, unpublished recording handed to Python after new declared intake was switched off.
+DECLARED = Counter(
+    'omi_batch_pipeline_go_declared_record_total',
+    'New declared Record recordings by selector stage; refusals carry a fixed reason',
+    ['stage', 'reason'],
+)
+DECLARED_REFUSALS = (
+    'recording_policy',
+    'transport_unconfigured',
+    'pin_not_go',
+    'audio_unavailable',
+    'claim_changed',
+    'live_fence',
+    'retained',
+    'python_owned',
+    'workerd_refused',
+    'workerd_unavailable',
+    'fence_lost',
+    'other',
+)
+for _stage in ('eligible', 'selected', 'unselected', 'routed', 'completed', 'continued', 'returned'):
+    DECLARED.labels(_stage, '-')
+for _reason in DECLARED_REFUSALS:
+    DECLARED.labels('refused', _reason)
+
+
+def _declared(stage, reason='-'):
+    if stage == 'refused' and reason not in DECLARED_REFUSALS:
+        reason = 'other'
+    _count(DECLARED.labels(stage, reason))
+
+
+def observe_declared_returned():
+    """Python committed an atomic handback of a declared Go recording."""
+    _declared('returned')
+
+
 ZERO_COMPLETION_ALARMS = Counter(
     'omi_batch_pipeline_go_native_record_zero_completion_alarms_total',
     'Warnings emitted when Go native Record sees attempts for 30 minutes with zero completions',
@@ -1022,6 +1062,8 @@ async def _settle(store, uid, content, segment, fence, now, current, *, prior_st
         )
         if result == 'handed_back':
             observe_handback(state, content)
+            if fence.get('server_batch_only') is True:
+                _declared('returned')
             return None
         if result == 'retained':
             _observe('held_reseal', content, state or 'absent')
@@ -1056,6 +1098,8 @@ async def _settle(store, uid, content, segment, fence, now, current, *, prior_st
                 'completed_partial' if (state == 'partial_failure' or status.get('failed_segments')) else 'completed'
             )
             mode = 'server_batch_declared' if declared_server_batch else 'live'
+            if declared_server_batch:
+                _declared('completed')
             _observe(outcome, content)
             _count(COMPLETIONS.labels(mode, outcome))
             observe_serving_effect(now, completed=True)
@@ -1139,6 +1183,7 @@ async def resume(store, pending, current, *, now=None, python_admission=False):
                     )
                     if result == 'handed_back':
                         observe_handback(observed, content)
+                        _declared('returned')
                         return None
                     if result == 'lost':
                         _observe('fence_lost', content)
@@ -1220,7 +1265,11 @@ async def route(
     ):
         return await held_live()
 
+    declared_new = False
+
     async def decline(outcome, reason='-'):
+        if declared_new:
+            _declared('refused', reason if outcome == 'ineligible' else outcome)
         if not go_owned(fence):
             _observe(outcome, content, reason)
             return None
@@ -1246,9 +1295,13 @@ async def route(
     if reason is not None:
         return await decline('ineligible', reason)
     if not fence and _server_batch_marked(pending, current):
+        _declared('eligible')
         if not declared_selected(pending):
             # Outside the per-recording share: stays on Python with no Firestore read.
+            _declared('unselected')
             return await decline('ineligible', 'declared_unselected')
+        _declared('selected')
+        declared_new = True
     if not session_log_configured():
         return await decline('transport_unconfigured')
     if not await run_blocking(
@@ -1332,14 +1385,20 @@ async def route(
             continuation=continuation,
         )
         if claimed == 'retained':
+            if declared_new:
+                _declared('refused', 'retained')
             _observe('held_retained', content)
             return {'outcome': 'go_held'}
         if claimed == 'stale':
             return await decline('ineligible', 'claim_changed')
         if claimed == 'live':
+            if declared_new:
+                _declared('refused', 'live_fence')
             _observe('held_live_fence', content)
             return {'outcome': 'go_held'}
         if claimed != 'claimed':
+            if declared_new:
+                _declared('refused', 'python_owned')
             _observe('python_owned', content)
             return None
         try:
@@ -1361,6 +1420,8 @@ async def route(
                 _observe('held_reseal', content, 'refused')
                 return {'outcome': 'go_held'}
             if result == 'handed_back':
+                if declared_new:
+                    _declared('refused', 'workerd_refused')
                 _observe('fallback_refused', content)
                 return None
             _observe('fence_lost', content)
@@ -1371,6 +1432,9 @@ async def route(
             if not await run_blocking(db_executor, _submitted, store, uid, content, handle, token, now, 'ambiguous'):
                 _observe('fence_lost', content)
                 return {'outcome': 'go_fence_lost'}
+            if declared_new:
+                # The claim stands and settles on workerd's own answer; count it as sent.
+                _declared('routed')
             _observe('fallback_unavailable', content)
             return {'outcome': 'go_pending', 'job_id': handle}
     finally:
@@ -1378,6 +1442,10 @@ async def route(
     if not await run_blocking(db_executor, _submitted, store, uid, content, handle, token, now):
         _observe('fence_lost', content)
         return {'outcome': 'go_fence_lost'}
+    if declared_new:
+        _declared('routed')
+    elif continuation:
+        _declared('continued')
     _observe('accepted', content)
     return {'outcome': 'go', 'job_id': handle}
 

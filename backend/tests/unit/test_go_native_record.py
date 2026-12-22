@@ -2815,3 +2815,55 @@ def test_declared_selector_one_to_zero_keeps_go_recordings_on_go(declared_drains
     run.drain()
     assert store.rows[JOB]['state'] == 'committed'
     assert len(run.posts) == 1 + int(reseal) and len(run.hourly) == 1 and not run.python
+
+
+def _declared_stage(stage, reason='-'):
+    return (
+        REGISTRY.get_sample_value('omi_batch_pipeline_go_declared_record_total', {'stage': stage, 'reason': reason})
+        or 0.0
+    )
+
+
+@pytest.mark.parametrize('case', ['routed', 'unselected', 'claim_changed', 'continued', 'returned'])
+def test_declared_counters_by_case(declared_run, monkeypatch, case):
+    run = declared_run
+    run.python_allowed = True
+    stages = ('eligible', 'selected', 'unselected', 'routed', 'completed', 'continued', 'returned')
+    before = {stage: _declared_stage(stage) for stage in stages}
+    refused = _declared_stage('refused', 'claim_changed')
+    if case == 'unselected':
+        _declared_percent(monkeypatch, 0)
+    elif case == 'claim_changed':
+        prepare = go_native_record.unit_wav
+
+        def closing(*args):
+            _declared_percent(monkeypatch, 0)
+            return prepare(*args)
+
+        monkeypatch.setattr(go_native_record, 'unit_wav', closing)
+    elif case == 'returned':
+
+        def lost():
+            run.on_post = None
+            raise GoAdmissionUnavailable('reply lost')
+
+        run.on_post = lost
+    run.drain()
+    if case == 'returned':
+        monkeypatch.setenv(DECLARED_SWITCH, 'false')
+        run.drain('failed')
+    elif case in ('routed', 'continued'):
+        run.drain()
+    if case == 'continued':
+        run.store.rows[TARGET]['record_upload_revision'] = 4
+        run.store.rows[JOB]['state'] = 'record_pending'
+        run.drain()
+    delta = {stage: _declared_stage(stage) - before[stage] for stage in stages}
+    assert delta['eligible'] == 1
+    assert delta['selected'] + delta['unselected'] == 1
+    assert delta['unselected'] == int(case == 'unselected')
+    assert delta['routed'] == int(case in ('routed', 'continued', 'returned'))
+    assert delta['completed'] == int(case in ('routed', 'continued'))
+    assert delta['continued'] == int(case == 'continued')
+    assert delta['returned'] == int(case == 'returned')
+    assert _declared_stage('refused', 'claim_changed') - refused == int(case == 'claim_changed')
