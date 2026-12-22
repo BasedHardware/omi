@@ -210,6 +210,13 @@ def unowned(segments: Sequence[Any]) -> bool:
 def _one_voice(segments: Sequence[Any]) -> bool:
     """The final diarization pass (``final:`` scope) gave every segment the same speaker. A missing number, a default
     ``SPEAKER_00`` or a provider without diarization proves nothing about how many people spoke."""
+    # Batch gaps inherit the final scope and parse as speaker zero despite having no diarization match.
+    if any(
+        segment_field(s, 'speaker_match_source') == 'batch_abstention'
+        or str(segment_field(s, 'speaker') or '').startswith('BATCH_UNASSIGNED_')
+        for s in segments
+    ):
+        return False
     voices = {(segment_field(s, 'speaker_id_scope'), segment_field(s, 'speaker_id')) for s in segments}
     scope, speaker = next(iter(voices), (None, None))
     return len(voices) == 1 and str(scope or '').startswith('final:') and isinstance(speaker, int) and speaker >= 0

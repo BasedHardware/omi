@@ -110,6 +110,15 @@ def test_undiarized_turns_never_count_as_one_voice(label):
     assert not pre_filter.hallucination_loop([said(LOOP, **label), said(LOOP, **label)], 'en')
 
 
+@pytest.mark.parametrize(
+    'marker', [{'speaker': 'BATCH_UNASSIGNED_rec_1'}, {'speaker_match_source': 'batch_abstention'}]
+)
+def test_batch_abstention_with_default_speaker_zero_keeps_the_card(marker):
+    segments = [said(LOOP, speaker_identity_status='ambiguous', **marker)]
+    assert not pre_filter._one_voice(segments)
+    assert build(segments)['home_hidden'] is False
+
+
 def test_transit_announcements_leave_home_but_riders_stay():
     assert build([said(SUBWAY)])['home_hidden_reason'] == 'transit_announcement'
     row = build([said(SUBWAY, 0, 30), *[{**s, 'start': s['start'] + 31, 'end': s['end'] + 31} for s in talk(200)]])
