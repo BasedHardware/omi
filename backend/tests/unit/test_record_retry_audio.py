@@ -287,3 +287,131 @@ def test_over_budget_and_bad_tail_are_local_refusals(tmp_path, bucket, monkeypat
         stream.write(b'\x01')
     assert not retry.validate_retry_audio(UID, paths, content_id=compute_sync_content_id(UID, paths))
     assert not bucket.objects
+
+
+@pytest.fixture
+def partial(tmp_path, bucket):
+    paths = [wal(tmp_path), wal(tmp_path, second='1770000000.135')]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    previous = retain(paths)
+    return {
+        **ROW,
+        'record_retry_current_start': AT,
+        'record_retry_current_end': ROW['finished_at'],
+        'privacy_generation': 2,
+        'record_upload_revision': 3,
+        'record_audio_partial': dict(
+            version=1,
+            reason='tail_lagging',
+            upload_revision=3,
+            finished_at=ROW['finished_at'],
+            retry_proof_sha256=previous.proof_sha256,
+        ),
+        'record_retry_partial': dict(
+            version=1,
+            audio_start=previous.audio_start,
+            audio_end=previous.audio_end,
+            content_id=compute_sync_content_id(UID, paths),
+            privacy_generation=2,
+            proof_sha256=previous.proof_sha256,
+        ),
+        'record_retry_coverage': [dict(start=previous.start_frame, end=previous.end_frame)],
+    }
+
+
+@pytest.mark.parametrize('aged', [False, True])
+def test_next_batch_replays_only_uncommitted_audio(tmp_path, bucket, partial, aged):
+    if aged:
+        del partial['record_audio_partial']['retry_proof_sha256']
+    paths = [wal(tmp_path, second='1770000000.145'), wal(tmp_path, second='1770000000.155')]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    with pytest.raises(ValueError, match='authority'):
+        retain(paths, row=partial, check_authority=lambda: len(bucket.chunks()) < 3)
+    assert len(bucket.chunks()) == 3
+    second = retain(paths, row=partial)
+    assert second.start_frame == partial['record_retry_coverage'][0]['end']
+    assert retain(paths[::-1], row=partial) == second
+    assert len(bucket.chunks()) == 4
+    with pytest.raises(ValueError, match='overlapping'):
+        retain([wal(tmp_path), wal(tmp_path, second='1770000000.135')], row=partial)
+    assert len(bucket.chunks()) == 4
+
+
+@pytest.mark.parametrize(
+    'key,value',
+    [
+        ('record_audio_partial', None),
+        ('record_audio_partial.reason', 'other'),
+        ('record_audio_partial.retry_proof_sha256', 'd' * 64),
+        ('record_upload_revision', 4),
+        ('record_retry_partial', None),
+        ('record_retry_partial.proof_sha256', 'invalid'),
+        ('record_retry_partial.content_id', 'invalid'),
+        ('record_retry_partial.privacy_generation', 3),
+        ('record_retry_partial.audio_start', START - 1),
+        ('record_retry_partial.audio_end', START + 0.15),
+        ('record_retry_partial.audio_end', float('nan')),
+        ('privacy_generation', 1),
+        ('record_retry_coverage', []),
+        ('record_retry_coverage', [{'start': START * 16000 + 2001, 'end': START * 16000 + 2320}]),
+        ('record_retry_coverage', [{'start': START * 16000 + 1999, 'end': START * 16000 + 2320}]),
+    ],
+)
+def test_invalid_previous_partial_refuses_before_writing(tmp_path, bucket, partial, key, value):
+    target, _, field = key.partition('.')
+    if field:
+        partial[target][field] = value
+    else:
+        partial[target] = value
+    paths = [wal(tmp_path, second='1770000000.25')]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    with pytest.raises(ValueError):
+        retain(paths, row=partial)
+    assert len(bucket.chunks()) == 2
+
+
+@pytest.mark.parametrize('second', ['1770000000.12499', '1770000000.14499'])
+def test_partial_overlaps_prior_batch(tmp_path, bucket, partial, second):
+    paths = [wal(tmp_path, second=second)]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    with pytest.raises(ValueError):
+        retain(paths, row=partial)
+    assert len(bucket.chunks()) == 2
+
+
+def test_committed_chunk_missing_blocks_next_batch(tmp_path, bucket, partial):
+    del bucket.objects[next(iter(bucket.chunks()))]
+    paths = [wal(tmp_path, second='1770000000.25')]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    with pytest.raises(ValueError):
+        retain(paths, row=partial)
+    assert len(bucket.chunks()) == 1
+
+
+def test_bound_tail_uses_current_barrier_and_never_moves_start(tmp_path, bucket, partial):
+    partial['record_retry_current_start'] = AT + timedelta(microseconds=125000)
+    current_end = AT + timedelta(microseconds=145000)
+    partial['record_retry_current_end'] = current_end
+    partial['record_audio_partial']['finished_at'] = current_end
+    for second in ('1770000000.01', '1770000000.990001'):
+        paths = [wal(tmp_path, second=second)]
+        storage.archive_mobile_batch_raw_files(UID, paths)
+        with pytest.raises(ValueError):
+            retain(paths, row=partial)
+    assert len(bucket.chunks()) == 2
+    paths = [wal(tmp_path, second='1770000000.99')]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+    assert retain(paths, row=partial).audio_end == START + 1
+
+
+def test_prior_generation_changes_while_retaining_later_batch(tmp_path, bucket, partial):
+    prior = next(iter(bucket.chunks().values()))
+    paths = [wal(tmp_path, second='1770000000.25')]
+    storage.archive_mobile_batch_raw_files(UID, paths)
+
+    def replace():
+        prior[2] += 1
+
+    bucket.after_list = replace
+    with pytest.raises(ValueError, match='incomplete retained proof'):
+        retain(paths, row=partial)

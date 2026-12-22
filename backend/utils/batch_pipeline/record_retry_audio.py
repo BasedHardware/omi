@@ -20,13 +20,13 @@ from fastapi import HTTPException
 import google_crc32c
 
 from config.record_gap_fill import PIECE_SECONDS
-from config.record_partial import MAX_SOURCES
+from config.record_partial import MAX_SOURCES, partial_barrier
 from config.record_wal_duplicate import has_retained_custody
 from database.audio_timeline import span_blob_metadata
 from utils import encryption
 from utils.batch_pipeline import record_gap_fill as gap
 from utils.batch_pipeline.live import OWNER
-from utils.batch_pipeline.record_partial_audio import digest
+from utils.batch_pipeline.record_partial_audio import digest, inventory_digest, union
 from utils.batch_pipeline.record_wal_handoff import MAX_FILES, MAX_FILE_BYTES, inspect_files
 from utils.other import storage
 from utils.other.owned_paths import is_sync_path_segment, owned_scratch_path
@@ -212,17 +212,67 @@ def _original(bucket, uid: str, cid: str, piece: _Piece, deadline: float) -> Ret
     )
 
 
-def _check_coverage(coverage, first, last):
-    if not isinstance(coverage, list) or len(coverage) > MAX_SOURCES:
+def _check_coverage(row, content_id, start, first, last):
+    if not {'record_audio_partial', 'record_retry_partial', 'record_retry_coverage'} & row.keys():
+        return []
+    coverage = row.get('record_retry_coverage')
+    if not isinstance(coverage, list) or not 0 < len(coverage) <= MAX_SOURCES:
         raise ValueError('invalid record retry coverage')
     for span in coverage:
         if not isinstance(span, dict) or type(span.get('start')) is not int or type(span.get('end')) is not int:
             raise ValueError('invalid record retry span')
-        if span['start'] >= span['end'] or span['start'] < last and first < span['end']:
+        if not 0 <= span['start'] < span['end'] or span['start'] < last and first < span['end']:
             raise ValueError('invalid or overlapping record retry span')
 
+    # The caller can widen the original retry window for a missing tail.
+    # The barrier belongs to the current row, whose start must never move.
+    current_start = row.get('record_retry_current_start')
+    current_end = row.get('record_retry_current_end')
+    previous = row.get('record_retry_partial')
+    barrier = row.get('record_audio_partial')
+    if (
+        not isinstance(current_start, datetime)
+        or not isinstance(current_end, datetime)
+        or current_start.utcoffset() is None
+        or current_end.utcoffset() is None
+        or not row['started_at'] <= current_start < current_end <= row['finished_at']
+        or start < current_start.timestamp()
+        or not isinstance(barrier, dict)
+        or not isinstance(barrier.get('reason'), str)
+        or type(barrier.get('upload_revision')) is not int
+        or type(row.get('record_upload_revision')) is not int
+        or row['record_upload_revision'] < 0
+        or not partial_barrier({**row, 'finished_at': current_end})
+        or not isinstance(previous, dict)
+        or type(previous.get('version')) is not int
+        or previous['version'] != 1
+        or type(previous.get('privacy_generation')) is not int
+        or type(row.get('privacy_generation')) is not int
+        or row['privacy_generation'] < 0
+        or previous['privacy_generation'] != row['privacy_generation']
+    ):
+        raise ValueError('invalid previous record retry')
+    for key in ('proof_sha256', 'content_id'):
+        if not isinstance(previous.get(key), str) or not re.fullmatch('[0-9a-f]{64}', previous[key]):
+            raise ValueError('invalid previous retry identity')
+    proof = previous['proof_sha256']
+    left, right = previous.get('audio_start'), previous.get('audio_end')
+    covered = union(coverage)
+    if (
+        previous['content_id'] == content_id
+        or barrier.get('retry_proof_sha256', proof) != proof
+        or not isinstance(left, (int, float))
+        or isinstance(left, bool)
+        or not isinstance(right, (int, float))
+        or isinstance(right, bool)
+        or not current_start.timestamp() <= left < right <= current_end.timestamp()
+        or not any(span['start'] <= round(left * gap.RATE) < round(right * gap.RATE) <= span['end'] for span in covered)
+    ):
+        raise ValueError('previous retry proof inconsistent with coverage')
+    return covered
 
-def _inventory(bucket, uid, cid, start, end, expected, deadline):
+
+def _inventory(bucket, uid, cid, start, end, expected, coverage, deadline):
     chunks = storage.list_audio_chunks(
         uid,
         cid,
@@ -236,6 +286,8 @@ def _inventory(bucket, uid, cid, start, end, expected, deadline):
         timeout=_timeout(deadline),
     )
     present = {}
+    prior = []
+    spans = []
     for chunk in chunks:
         path = chunk['path']
         span = chunk.get('span')
@@ -247,9 +299,16 @@ def _inventory(bucket, uid, cid, start, end, expected, deadline):
             present[path] = int(chunk['generation'])
         elif span['start'] < end and span['start'] + span['samples'] / span['sample_rate'] > start:
             raise ValueError('overlapping retained audio')
+        else:
+            prior.append(chunk)
+            if span['sample_rate'] == gap.RATE and int(chunk.get('generation') or 0) > 0:
+                left = round(span['start'] * gap.RATE)
+                spans.append((left, left + span['samples']))
+    if coverage and union(spans + coverage) != union(spans):
+        raise ValueError('committed retry no longer present')
     if len(chunks) + len(expected) - len(present) > MAX_SOURCES:
         raise ValueError('retry source budget exceeded')
-    return present
+    return present, inventory_digest(sorted(prior, key=lambda chunk: chunk['path']))
 
 
 @object_get_reader(Reader.SYNC_RECOVERY)
@@ -293,7 +352,6 @@ def retain_retry_audio(
                 'sync_merged_into',
                 'uses_custom_stt',
                 'record_audio_closed',
-                'record_audio_partial',
             )
         )
         or not isinstance(started, datetime)
@@ -310,7 +368,7 @@ def retain_retry_audio(
     samples = sum(len(p.pcm) // 2 for p in decoded)
     end = start + samples / gap.RATE
     first = round(start * gap.RATE)
-    _check_coverage(row.get('record_retry_coverage', []), first, first + samples)
+    coverage = _check_coverage(row, content_id, start, first, first + samples)
     if start < started.timestamp() or end > finished.timestamp():
         raise ValueError('record retry outside recording')
     bucket = storage.get_private_cloud_sync_bucket()
@@ -322,7 +380,7 @@ def retain_retry_audio(
     if len(pieces) != len(decoded):
         raise ValueError('duplicate retry chunk')
     del decoded
-    present = _inventory(bucket, uid, cid, start, end, pieces, deadline)
+    present, prior = _inventory(bucket, uid, cid, start, end, pieces, coverage, deadline)
     chunks: list[RetryReceipt] = []
     for path, (capture, pcm, original) in pieces.items():
         tags = {
@@ -347,7 +405,10 @@ def retain_retry_audio(
         if present.get(path, receipt.generation) != receipt.generation:
             raise ValueError('retained retry generation changed')
         chunks.append(receipt)
-    if _inventory(bucket, uid, cid, start, end, pieces, deadline) != {r.path: r.generation for r in chunks}:
+    if _inventory(bucket, uid, cid, start, end, pieces, coverage, deadline) != (
+        {r.path: r.generation for r in chunks},
+        prior,
+    ):
         raise ValueError('incomplete retained proof')
     for receipt in originals + chunks:
         bucket.blob(receipt.path).reload(
