@@ -647,7 +647,7 @@ def test_file_that_fails_in_a_chunk_is_decided_by_its_own_process(tmp_path, chun
         return
     assert leaked.returncode == 0, leaked.stdout
     assert leaked_runs == 3
-    assert "tests/unit/test_clean_a.py failed in chunk 1 and passed alone" in leaked.stdout
+    assert "tests/unit/test_clean_a.py failed in chunk 1 and passed alone: test_x" in leaked.stdout
     assert "Backend unit suite failed." not in leaked.stdout
     assert broken.returncode == 1, broken.stdout
     assert broken_runs == 3
