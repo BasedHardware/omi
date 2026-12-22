@@ -238,3 +238,19 @@ func TestRecoveredVendorChunkReachesItsConversation(t *testing.T) {
 		})
 	}
 }
+
+func TestChunkRecoveryIsOffUnlessTurnedOn(t *testing.T) {
+	settings := preflightFullEnv()
+	for raw, want := range map[string]bool{"": false, "off": false, "on": true} {
+		settings["GO_BATCH_CHUNK_RECOVERY"] = raw
+		var cfg sessionConfig
+		if err := cfg.read(envLookup(settings)); err != nil || cfg.chunkRecovery != want {
+			t.Fatalf("%q: %t %v", raw, cfg.chunkRecovery, err)
+		}
+	}
+	settings["GO_BATCH_CHUNK_RECOVERY"] = "true"
+	var cfg sessionConfig
+	if cfg.read(envLookup(settings)) == nil {
+		t.Fatal("accepted an unknown value")
+	}
+}

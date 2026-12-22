@@ -149,7 +149,7 @@ func (f *handoverFixture) vendor(route session.Route, vendor *countingVendor) bo
 	if len(leases) == 0 {
 		return false
 	}
-	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), leases[0], vendor); err != nil {
+	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), f.t.Context(), leases[0], vendor); err != nil {
 		f.t.Fatal(err)
 	}
 	return true
@@ -292,7 +292,10 @@ func TestHandoverStopsAtAQueuedDeletion(t *testing.T) {
 		if _, err := f.gpu.Settle(t.Context(), report); err != nil {
 			t.Fatal(err)
 		}
-		f.want(session.Failed, session.GPU) // the queued purge removes its audio
+		f.want(session.Failed, session.GPU)
+		if f.deletes.Load() != 1 {
+			t.Fatalf("staged audio kept: %d deletes", f.deletes.Load())
+		}
 	})
 	t.Run("before the vendor send", func(t *testing.T) {
 		f := newHandoverFixture(t)
@@ -331,7 +334,7 @@ func TestHandoverEmptyRepliesGetOneSonioxThenComplete(t *testing.T) {
 	}
 	f.vendor(session.Soniox, vendor)
 	row := f.want(session.Complete, session.Soniox)
-	if vendor.sends != 2 || row.Result != nil || f.deletes.Load() != 0 || !strings.Contains(string(row.Metadata), "speech_detected_no_text") {
+	if vendor.sends != 2 || row.Result != nil || f.deletes.Load() != 1 || !strings.Contains(string(row.Metadata), "speech_detected_no_text") {
 		t.Fatalf("both empty: sends %d deletes %d %s", vendor.sends, f.deletes.Load(), row.Metadata)
 	}
 	if f.vendor(session.Modulate, vendor) || f.vendor(session.Soniox, vendor) {
@@ -355,7 +358,7 @@ func TestHandoverModulateRefusal(t *testing.T) {
 				// A real client with an unusable input refuses before any send.
 				refusal = &speech.Modulate{}
 			}
-			if err := f.gpu.executeVendor(t.Context(), t.Context(), leases[0], refusal); err == nil {
+			if err := f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), leases[0], refusal); err == nil {
 				t.Fatal("refusal hidden")
 			}
 			f.want(session.Pending, session.Soniox)
@@ -434,8 +437,7 @@ func TestHandoverKillSwitchRestoresFailure(t *testing.T) {
 	f.admit()
 	f.failGPU(new(6.0))
 	f.want(session.Failed, session.GPU)
-	// The audio stays: only the bucket's lifecycle rule removes a failed chunk's.
-	if f.deletes.Load() != 0 || f.vendor(session.Modulate, &countingVendor{}) || f.reupload(&restagedObjects{}).Inserted {
+	if f.deletes.Load() != 1 || f.vendor(session.Modulate, &countingVendor{}) || f.reupload(&restagedObjects{}).Inserted {
 		t.Fatalf("kill switch: %d deletes", f.deletes.Load())
 	}
 	f.want(session.Failed, session.GPU)

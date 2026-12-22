@@ -46,6 +46,7 @@ func (s *Store) RegisterRouteEvents(reg *prometheus.Registry) {
 	for _, route := range []session.Route{session.GPU, session.Modulate, session.Soniox} {
 		interrupted.WithLabelValues(string(route), string(chunkRecovered), "retried")
 	}
+	interrupted.WithLabelValues(string(session.Soniox), string(VendorJobPending), "retried")
 	reg.MustRegister(events, handovers, interrupted)
 	s.observeInterrupted = func(route session.Route, cause VendorFailure, outcome string, count int) {
 		interrupted.WithLabelValues(string(route), string(cause), outcome).Add(float64(count))
@@ -93,7 +94,7 @@ const routeDepthSQL = `SELECT d.route,d.pending,d.reserved,d.live,
  AND c.attempts < CASE WHEN c.route='gpu' THEN $1::int ELSE $2::int END
  AND EXISTS (SELECT FROM sessions s WHERE s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL)
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
- AND ((c.route<>'gpu' AND NOT COALESCE(c.metadata ? 'gpu_handover',false)) OR c.metadata->>'funding'='byok' OR EXISTS (
+ AND ((c.route<>'gpu' AND NOT ` + failedOnce + `) OR c.metadata->>'funding'='byok' OR EXISTS (
    SELECT FROM queue_tenants t WHERE t.uid=c.uid COLLATE "default" AND t.entitlement_check_at IS NULL))
  ORDER BY c.received_at LIMIT 1),0)
  FROM (SELECT route,count(*) FILTER (WHERE state='pending') pending,

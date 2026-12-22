@@ -49,7 +49,7 @@ func (f *handoverFixture) fail(route session.Route, vendor sessionVendor) {
 	if err != nil || len(leases) != 1 {
 		f.t.Fatalf("claim on %s: %v %v", route, leases, err)
 	}
-	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), leases[0], vendor); err == nil {
+	if err := f.gpu.executeVendor(f.t.Context(), f.t.Context(), f.t.Context(), leases[0], vendor); err == nil {
 		f.t.Fatal("failed send hidden")
 	}
 }
@@ -290,4 +290,137 @@ func TestDeletedOrRefusedAudioIsNeverResent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// stuckVendor never answers, so only the shutdown bound ends its call.
+type stuckVendor struct {
+	started chan struct{}
+	store   *sessionstore.Store
+	job     string
+	resumed []string
+}
+
+func (v *stuckVendor) SendReserved(ctx context.Context, a queue.Admitting, in speech.Request) (speech.Transcript, error) {
+	v.resumed = append(v.resumed, in.Job)
+	if in.Job != "" {
+		return speech.Transcript{Utterances: heardWords()}, nil
+	}
+	if v.job != "" {
+		if err := v.store.RecordVendorJob(ctx, a, in.ChunkKey, in.Reservation, v.job); err != nil {
+			return speech.Transcript{}, err
+		}
+	}
+	v.started <- struct{}{}
+	<-ctx.Done()
+	if v.job != "" {
+		return speech.Transcript{}, errors.Join(speech.ErrJobPending, ctx.Err())
+	}
+	return speech.Transcript{}, ctx.Err()
+}
+
+func TestShutdownRecordsACallItCutsOff(t *testing.T) {
+	const job = "/transcriptions/6d644ac2-4406-4c0c-9216-f42c460f3138"
+	for name, tc := range map[string]struct {
+		route, next session.Route
+		job         string
+	}{
+		"no job to resume": {session.Modulate, session.Soniox, ""},
+		"saved Soniox job": {session.Soniox, session.Soniox, job},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHandoverFixture(t)
+			f.admitVendor(tc.route)
+			f.gpu.logger, f.gpu.shutdownCall = slog.Default(), 50*time.Millisecond
+			vendor := &stuckVendor{started: make(chan struct{}, 1), store: f.gpu.store, job: tc.job}
+			runtime := sessionRuntime{gpu: f.gpu, vendorConcurrency: 1, vendors: map[session.Route]sessionVendor{tc.route: vendor}}
+			signalled, sigterm := context.WithCancel(t.Context())
+			defer sigterm()
+			var group sync.WaitGroup
+			runtime.startVendors(signalled, &group)
+			<-vendor.started
+			sigterm()
+			group.Wait()
+			f.want(session.Pending, tc.next)
+			if tc.job == "" {
+				return
+			}
+			// The next worker reads the paid job instead of buying another.
+			leases, err := f.gpu.claimVendor(t.Context(), session.Soniox)
+			if err != nil || len(leases) != 1 {
+				t.Fatalf("claim: %v %v", leases, err)
+			}
+			if err := f.gpu.executeVendor(t.Context(), t.Context(), t.Context(), leases[0], vendor); err != nil {
+				t.Fatal(err)
+			}
+			f.want(session.Complete, session.Soniox)
+			if len(vendor.resumed) != 2 || vendor.resumed[1] != job {
+				t.Fatalf("sends = %q", vendor.resumed)
+			}
+			f.wantPaidCalls(1)
+		})
+	}
+}
+
+func TestLostWorkersSavedJobIsResumedThenResent(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admitVendor(session.Soniox)
+	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_job":"/transcriptions/x"}'`)
+	for range 2 {
+		f.loseVendor(session.Soniox)
+		f.expire()
+		f.want(session.Pending, session.Soniox)
+		f.exec("UPDATE session_chunks SET ready_at=now()")
+	}
+	f.loseVendor(session.Soniox)
+	f.expire()
+	if row := f.want(session.Pending, session.Modulate); strings.Contains(string(row.Metadata), "vendor_job") {
+		t.Fatalf("job kept for the other vendor: %s", row.Metadata)
+	}
+}
+
+// Shutdown can start after the claim commits. Nothing is sent, and the lease goes back.
+func TestShutdownBeforeDispatchReturnsTheLease(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admitVendor(session.Modulate)
+	leases, err := f.gpu.claimVendor(t.Context(), session.Modulate)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim: %v %v", leases, err)
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	vendor := &countingVendor{words: heardWords()}
+	if err := f.gpu.executeVendor(stopped, t.Context(), t.Context(), leases[0], vendor); !errors.Is(err, context.Canceled) || vendor.sends != 0 {
+		t.Fatalf("sends = %d, %v", vendor.sends, err)
+	}
+	f.want(session.Pending, session.Modulate)
+}
+
+// An allowance hold placed between the two sends stops the second until it lifts.
+func TestAllowanceHoldStopsTheSecondSend(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admitVendor(session.Modulate)
+	f.fail(session.Modulate, refusingVendor{})
+	const hold = "UPDATE queue_tenants SET entitlement_check_at=now()+interval '1 hour'"
+	f.exec(hold)
+	if f.vendor(session.Soniox, &countingVendor{words: heardWords()}) {
+		t.Fatal("held chunk claimed")
+	}
+	f.exec("UPDATE session_chunks SET received_at=now()-interval '1 hour'")
+	depths, err := f.gpu.store.RouteDepths(t.Context(), sessionstore.DefaultMaxAttempts)
+	if err != nil || len(depths) != 1 || depths[0].Pending != 1 || depths[0].OldestSeconds != 0 {
+		t.Fatalf("held chunk counted as runnable: %+v %v", depths, err)
+	}
+	f.exec("UPDATE queue_tenants SET entitlement_check_at=NULL")
+	leases, err := f.gpu.claimVendor(t.Context(), session.Soniox)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim: %v %v", leases, err)
+	}
+	f.exec(hold)
+	f.tenant(func(a queue.Admitting) error {
+		granted, err := f.gpu.store.Authorize(t.Context(), a, handoverKey(), leases[0].Reservation())
+		if granted {
+			t.Fatal("held chunk granted")
+		}
+		return err
+	})
 }

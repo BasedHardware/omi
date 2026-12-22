@@ -19,6 +19,9 @@ import (
 const (
 	vendorTimeout = 6 * time.Minute
 	vendorLease   = vendorTimeout + 30*time.Second
+	// serve waits at least 25 s for vendor calls after shutdown starts. A call still
+	// running after this long is cut off, which leaves time to record it.
+	defaultShutdownCall = 20 * time.Second
 )
 
 type sessionVendor interface {
@@ -79,11 +82,17 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 	}
 	// Start both budgets before claiming. Only a claimed lease transfers
 	// ownership of the contexts and slot to an in-flight worker.
-	// Shutdown stops claims, never a call that may already be billed: serve waits
-	// for it, and lease expiry recovers one that outlasts the pod.
+	// Shutdown stops claims at once. A call that has started may already be billed,
+	// so it gets shutdownCall to finish, and its result is always recorded.
 	pass, cancel := context.WithTimeout(context.WithoutCancel(ctx), vendorLease)
 	call, stop := context.WithTimeout(pass, vendorTimeout)
+	budget := s.shutdownCall
+	if budget == 0 {
+		budget = defaultShutdownCall
+	}
+	unbind := context.AfterFunc(ctx, func() { time.AfterFunc(budget, stop) })
 	release := func() {
+		unbind()
 		stop()
 		cancel()
 		if s.vendorSlots != nil {
@@ -92,21 +101,25 @@ func (s sessionGPU) startVendor(ctx context.Context, route session.Route, vendor
 		}
 		<-slots
 	}
-	leases, err := s.claimVendor(call, route)
+	claim, endClaim := context.WithTimeout(ctx, vendorTimeout)
+	leases, err := s.claimVendor(claim, route)
+	endClaim()
 	if err != nil || len(leases) == 0 {
 		release()
 		return false, err
 	}
 	group.Go(func() {
 		defer release()
-		if err := s.executeVendor(pass, call, leases[0], vendor); err != nil {
+		if err := s.executeVendor(ctx, pass, call, leases[0], vendor); err != nil {
 			s.logger.Warn("session log pass failed", "operation", "vendor")
 		}
 	})
 	return true, nil
 }
 
-func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.Lease, vendor sessionVendor) error {
+// executeVendor sends one claimed chunk. Nothing is sent once serving ends. ctx
+// records the outcome and call bounds the send.
+func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessionstore.Lease, vendor sessionVendor) error {
 	c, token := held.Chunk, held.Reservation()
 	return s.queue.Tenant(ctx, c.UID, func(sc *queue.Scope) error {
 		a := sc.Admitting()
@@ -131,11 +144,16 @@ func (s sessionGPU) executeVendor(ctx, call context.Context, held sessionstore.L
 		if err != nil {
 			return err
 		}
+		if serving.Err() != nil {
+			_, err = s.store.Release(ctx, a, c.Key, token, 0)
+			return errors.Join(serving.Err(), err)
+		}
 		granted, err := s.store.Authorize(call, a, c.Key, token)
 		if !granted || err != nil {
 			return err
 		}
-		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint})
+		transcript, err := vendor.SendReserved(call, a, speech.Request{Audio: audio, Language: m.Language, LanguageHint: hint,
+			Job: m.VendorJob, ChunkKey: string(c.Key), Reservation: token})
 		if err != nil {
 			return s.failSend(ctx, a, held, err)
 		}
@@ -158,7 +176,10 @@ func vendorSpeech(m session.Metadata, duration float64) ([]session.SpeechSpan, f
 
 func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessionstore.Lease, sendErr error) error {
 	cause := sessionstore.VendorRefused
-	if speech.ReservedSendMayBePaid(sendErr) {
+	switch {
+	case errors.Is(sendErr, speech.ErrJobPending):
+		cause = sessionstore.VendorJobPending
+	case speech.ReservedSendMayBePaid(sendErr):
 		cause = sessionstore.VendorUnresolved
 	}
 	// The send may have used up the call's own deadline, not the pass's.
@@ -225,10 +246,8 @@ func (s sessionGPU) emptyHandover(ctx context.Context, a queue.Admitting, held s
 		}
 		return err
 	}
-	// Match the phone retention threshold in batch_pipeline_projection. Speech
-	// nobody could transcribe keeps its audio.
-	noText := speechSeconds >= 2
-	if _, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: noText}); err != nil || noText {
+	// Match the phone retention threshold in batch_pipeline_projection.
+	if _, err := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: speechSeconds >= 2}); err != nil {
 		return err
 	}
 	return s.objects.Delete(ctx, a, c.Key, c.Object)
