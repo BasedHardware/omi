@@ -76,7 +76,7 @@ func ProjectActionItem(row map[string]any, sync bool) (ActionItem, bool) {
 		done = row["status"] == "completed"
 	}
 	item := ActionItem{ID: id, Description: description, Completed: done, Source: actionSource(row)}
-	if owner, ok := row["owner"].(string); ok {
+	if owner, ownerOK := row["owner"].(string); ownerOK {
 		item.Owner = &owner
 	}
 	created, cOK := rowDate(row["created_at"])

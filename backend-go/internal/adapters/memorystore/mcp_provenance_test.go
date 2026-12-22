@@ -1,9 +1,10 @@
 package memorystore
 
 import (
-	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 )
 
 func TestMCPHostedMemoryProvenance(t *testing.T) {

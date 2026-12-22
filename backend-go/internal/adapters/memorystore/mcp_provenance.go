@@ -35,7 +35,57 @@ func enrichMemory(row productRow, source sourceRow, q mcpoauth.ReadQuery) {
 			row["tags"] = tags
 		}
 	}
-	evidence, _ := raw["evidence"].([]any)
+	visible, conversation := collectEvidence(row, raw, conversation)
+	setMemorySource(row, visible, conversation)
+	captured, ok := date(row["source_at"])
+	row["is_backfill"] = ok && memoryTime(row, "created_at").Sub(captured) > 7*24*time.Hour
+	row["capture_confidence"], row["veracity"] = memoryConfidence(visible, subject)
+	if q.IncludeEvidence && (q.Fields == nil || slices.Contains(q.Fields, "evidence")) {
+		keys := strings.Fields("source_id source_type source_signal extractor_id extractor_version artifact_ref capture_confidence independence_group redaction_status created_at client_device_id source_version lineage_id attribution quote_refs captured_at extracted_at")
+		for i, e := range visible {
+			visible[i] = mcpoauth.Project(e, keys, "evidence_id")
+		}
+		row["evidence"] = visible
+	}
+}
+
+func setMemorySource(row productRow, visible []productRow, conversation string) {
+	var first fields
+	if len(visible) > 0 {
+		first = fields(visible[0])
+	}
+	if conversation == "" {
+		conversation = first.text("conversation_id")
+	}
+	kind, id := first.text("source_type"), first.text("source_id")
+	if id == "" {
+		id = conversation
+	}
+	integration := strings.HasPrefix(kind, "integration:") && len(kind) > len("integration:")
+	if kind != "conversation" && kind != "manual" && kind != "chat" && !integration {
+		switch {
+		case conversation != "":
+			kind = "conversation"
+		case row["manually_added"] == true:
+			kind = "manual"
+		default:
+			kind = "unknown"
+		}
+	}
+	row["conversation_id"], row["source_id"], row["source_type"] = nil, nil, kind
+	if conversation != "" {
+		row["conversation_id"] = conversation
+	}
+	if id != "" {
+		row["source_id"] = id
+	}
+}
+
+func collectEvidence(row productRow, raw fields, conversation string) ([]productRow, string) {
+	evidence, ok := raw["evidence"].([]any)
+	if !ok {
+		evidence = nil
+	}
 	visible := []productRow{}
 	for _, v := range evidence {
 		e, ok := v.(productRow)
@@ -54,44 +104,7 @@ func enrichMemory(row productRow, source sourceRow, q mcpoauth.ReadQuery) {
 			}
 		}
 	}
-	var first fields
-	if len(visible) > 0 {
-		first = fields(visible[0])
-	}
-	if conversation == "" {
-		conversation = first.text("conversation_id")
-	}
-	kind, id := first.text("source_type"), first.text("source_id")
-	if id == "" {
-		id = conversation
-	}
-	if kind != "conversation" && kind != "manual" && kind != "chat" && !(strings.HasPrefix(kind, "integration:") && len(kind) > len("integration:")) {
-		switch {
-		case conversation != "":
-			kind = "conversation"
-		case row["manually_added"] == true:
-			kind = "manual"
-		default:
-			kind = "unknown"
-		}
-	}
-	row["conversation_id"], row["source_id"], row["source_type"] = nil, nil, kind
-	if conversation != "" {
-		row["conversation_id"] = conversation
-	}
-	if id != "" {
-		row["source_id"] = id
-	}
-	captured, ok := date(row["source_at"])
-	row["is_backfill"] = ok && memoryTime(row, "created_at").Sub(captured) > 7*24*time.Hour
-	row["capture_confidence"], row["veracity"] = memoryConfidence(visible, subject)
-	if q.IncludeEvidence && (q.Fields == nil || slices.Contains(q.Fields, "evidence")) {
-		keys := strings.Fields("source_id source_type source_signal extractor_id extractor_version artifact_ref capture_confidence independence_group redaction_status created_at client_device_id source_version lineage_id attribution quote_refs captured_at extracted_at")
-		for i, e := range visible {
-			visible[i] = mcpoauth.Project(e, keys, "evidence_id")
-		}
-		row["evidence"] = visible
-	}
+	return visible, conversation
 }
 
 func visibleEvidence(e productRow) bool {

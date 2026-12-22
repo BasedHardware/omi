@@ -128,7 +128,10 @@ func alphanumeric(r rune) bool {
 }
 
 func mcpScopes(doc developer.Document) []string {
-	created, _ := doc["created_at"].(time.Time)
+	var created time.Time
+	if ts, ok := doc["created_at"].(time.Time); ok {
+		created = ts
+	}
 	return mcpscopes.EffectiveKeyScopes(doc["scopes"], doc["explicit_scopes"] == true, created)
 }
 

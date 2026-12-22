@@ -17,7 +17,10 @@ type Identity struct {
 }
 
 func keyScopes(doc Doc) []string {
-	created, _ := doc["created_at"].(time.Time)
+	var created time.Time
+	if ts, ok := doc["created_at"].(time.Time); ok {
+		created = ts
+	}
 	return rules.EffectiveKeyScopes(doc["scopes"], doc["explicit_scopes"] == true, created)
 }
 

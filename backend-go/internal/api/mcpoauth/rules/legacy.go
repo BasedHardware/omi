@@ -1,3 +1,4 @@
+// Package rules defines how legacy MCP keys inherit scopes.
 package rules
 
 import (
@@ -25,8 +26,11 @@ func EffectiveKeyScopes(raw any, explicit bool, created time.Time) []string {
 	switch values := raw.(type) {
 	case []any:
 		for _, item := range values {
-			scope, _ := item.(string)
-			add(scope)
+			if scope, ok := item.(string); ok {
+				add(scope)
+			} else {
+				eligible = false
+			}
 		}
 	case []string:
 		for _, scope := range values {

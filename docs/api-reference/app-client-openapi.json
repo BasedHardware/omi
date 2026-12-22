@@ -35602,6 +35602,17 @@
             "title": "Id",
             "type": "string"
           },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
           "source": {
             "anyOf": [
               {
