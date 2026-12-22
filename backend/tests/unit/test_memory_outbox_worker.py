@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from database.memory_collections import MemoryCollections
+from jobs import canonical_memory_outbox_drain as drain_job
 from jobs.canonical_memory_outbox_drain import CONTROL, DrainPaused, run_canary_slot
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.memory_outbox_worker import (
@@ -1721,3 +1722,37 @@ def test_canary_missing_exact_candidate_pauses_without_claiming_next_row():
         _slot(db)
     assert db.document(CONTROL).get().to_dict()["phase"] == "paused"
     assert db.document(_event_path("evt-2")).get().to_dict() == _event("evt-2")
+
+
+def test_canary_cli_runs_only_the_reserved_slot(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED", raising=False)
+    allowlist = tmp_path / "uids"
+    allowlist.write_text(UID + "\n")
+    db = _strict_canary(_event())
+    state = db.rows[tuple(CONTROL.split("/"))]
+    state["starts_at"] = datetime.now(timezone.utc)
+    monkeypatch.setattr(drain_job, "get_firestore_client", lambda: db)
+    calls = []
+    monkeypatch.setattr(
+        short_term_promotion, "_canonical_outbox_side_effects", lambda **_: _recording_side_effects(calls)
+    )
+    drain_job.main(["--test-uids-file", str(allowlist)])
+    assert state["phase"] == "awaiting_verification"
+    assert len(calls) == 1
+    assert UID not in capsys.readouterr().out
+    with pytest.raises(DrainPaused):
+        drain_job.main(["--test-uids-file", str(allowlist)])
+    assert len(calls) == 1
+
+
+def test_canary_cli_kill_switch_and_empty_allowlist_stop_before_client(tmp_path, monkeypatch):
+    allowlist = tmp_path / "uids"
+    monkeypatch.setattr(drain_job, "get_firestore_client", lambda: pytest.fail("unexpected client"))
+    monkeypatch.setenv("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED", "false")
+    with pytest.raises(SystemExit, match="disabled"):
+        drain_job.main(["--test-uids-file", str(allowlist)])
+    monkeypatch.delenv("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED")
+    allowlist.write_text("  ")
+    with pytest.raises(SystemExit) as exc:
+        drain_job.main(["--test-uids-file", str(allowlist)])
+    assert exc.value.code == 2

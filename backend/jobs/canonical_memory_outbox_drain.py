@@ -1,4 +1,4 @@
-"""Paused canonical-memory-outbox-drain. No scheduler or default production client.
+"""Paused canonical-memory-outbox-drain. One explicit invocation per approved slot.
 
 Only a pre-reserved test window can supply candidates. The activation layer
 must supply a metered client and enforce provider RPC deadlines. Never infer
@@ -7,10 +7,14 @@ authorization from the users or events found in the outbox.
 
 from __future__ import annotations
 
+import argparse
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 from uuid import uuid4
 
+from config.refactor_modes import default_on
+from database._client import get_firestore_client
 from database.memory_outbox_worker import ExactCandidate, _run_transaction
 from utils.memory.short_term_promotion import _drain_canonical_outbox
 
@@ -111,3 +115,23 @@ def run_canary_slot(
         _run_transaction(db_client, _checkpoint, ref, run_id, count, "paused")
         raise
     return count
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Run one reserved slot with an independently mounted test-account list."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--test-uids-file", required=True, type=Path, help="One authorized test UID per line")
+    args = parser.parse_args(argv)
+    if not default_on("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED"):
+        raise SystemExit("Canonical memory drain disabled")
+    uids = frozenset(
+        line.strip() for line in args.test_uids_file.read_text(encoding="utf-8").splitlines() if line.strip()
+    )
+    if not uids:
+        parser.error("Empty test account allowlist")
+    count = run_canary_slot(db_client=get_firestore_client(), authorized_test_uids=uids)
+    print(f"Delivered {count} events. Awaiting independent verification.")
+
+
+if __name__ == "__main__":
+    main()
