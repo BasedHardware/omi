@@ -11,6 +11,7 @@ from google.cloud import firestore
 import pytest
 
 from database import account_deletion_recheck as recheck_db
+from database import account_deletion_transitions as transitions
 from database.pinecone_partition_state import PartitionKey
 from services.users import account_deletion_recheck as recheck
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -601,3 +602,16 @@ def test_t7_leftovers_hand_the_wipe_back_unless_the_sign_in_exists_again(monkeyp
     monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: {**CLEAN, 'residual': True})
     recheck.run_due_t7_checks(now=NOW)
     assert reopened == ([] if signed_up_again else [UID])
+
+
+def test_a_wipe_is_handed_back_once_so_a_stuck_leftover_stays_residual(monkeypatch):
+    writes = []
+    monkeypatch.setattr(transitions, 'write_account_authority', lambda _txn, _ref, patch, **_kw: writes.append(patch))
+    row = {'wipe_status': 'completed'}
+    doc_ref = SimpleNamespace(get=lambda **_kw: SimpleNamespace(exists=True, to_dict=lambda: dict(row)))
+    reopen = lambda: transitions._reopen_wipe_txn.to_wrap(None, doc_ref, {'residual': True}, operation_id='op')
+
+    assert reopen() is True
+    row.update(writes[-1], wipe_status='completed')  # the second wipe finished; the leftover is still there
+    assert reopen() is False
+    assert len(writes) == 1

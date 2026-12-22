@@ -148,7 +148,9 @@ def adopt_legacy_late_agent_vm_cleanup(
 @transactional
 def _reopen_wipe_txn(transaction, doc_ref, check_result: dict[str, Any], *, operation_id: str) -> bool:
     snapshot = doc_ref.get(transaction=transaction)
-    if not snapshot.exists or (snapshot.to_dict() or {}).get('wipe_status') != 'completed':
+    data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    # One re-wipe only: a leftover the wipe cannot remove stays `residual_found` instead of looping.
+    if data.get('wipe_status') != 'completed' or data.get('post_delete_rewiped'):
         return False
     write_account_authority(
         transaction,
@@ -157,6 +159,7 @@ def _reopen_wipe_txn(transaction, doc_ref, check_result: dict[str, Any], *, oper
             'wipe_status': 'failed',
             'wipe_failed_at': datetime.now(timezone.utc),
             'wipe_attempts': firestore.Increment(1),
+            'post_delete_rewiped': True,
             'post_delete_t7_check': check_result,
             'post_delete_t7_status': RECHECK_STATUS_RESIDUAL,
             'post_delete_t7_due_at': firestore.DELETE_FIELD,
@@ -169,7 +172,7 @@ def _reopen_wipe_txn(transaction, doc_ref, check_result: dict[str, Any], *, oper
 
 @cache_writer('deletion_marker_cache')
 def reopen_user_deletion_wipe(uid: str, check_result: dict[str, Any]) -> bool:
-    """A completed wipe left data behind: hand it back to the reconciler, after its retry delay."""
+    """A completed wipe left data behind: hand it back to the reconciler once, after its retry delay."""
     client = account_deletion_firestore_client()
     reopened = _reopen_wipe_txn(
         client.transaction(),

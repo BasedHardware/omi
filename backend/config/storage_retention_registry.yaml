@@ -95,7 +95,7 @@ firestore_collections:
   legal_holds: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   lifecycle_alarm_scan: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   listen_measurements: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
-  llm_gateway_attempts: {"retention_class": "user_data", "owner": "code"}
+  llm_gateway_attempts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Wipe erases only keyed-notes claim rows; ordinary ledger rows carry user_uid and are not reviewed"}
   llm_gateway_user_days: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   maintenance: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   maintenance_state: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
