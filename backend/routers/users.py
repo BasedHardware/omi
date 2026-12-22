@@ -2170,6 +2170,7 @@ def test_daily_summary(
     except DailySummaryUnavailable:
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     # Store in database
+    summary_data['coverage_basis'] = recap_window.COVERAGE_BASIS
     summary_id = daily_summaries_db.create_daily_summary(uid, summary_data)
 
     # Send notification
