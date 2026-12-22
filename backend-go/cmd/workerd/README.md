@@ -301,7 +301,9 @@ and handback barrier still govern every attempt.
 
 A conversation's ID is its session ID. If the create fails with no reply, later
 passes look for the conversation. Finding none, five minutes after the attempt,
-they clear the attempt and the next pass creates it. The create reads the
+they renew the attempt and create it in the same pass. The attempt is never
+cleared, because an older worker creates only for a session without one and makes
+none of these deletion checks. The create reads the
 session's tombstone and purge notice in its own transaction, so a deletion
 cannot slip in between. A device upload saves the live recording it matched
 before its first write; if that recording is deleted, the upload ends with it.
@@ -323,7 +325,9 @@ a closed one reopens it. A minute pass reopens external uploads that older worke
 closed too early, 32 at a time, and the publish loop does the rest. A closed
 session that was bound to a recording by device no longer knows which one. It
 publishes only while the owner has deleted no conversation since its audio
-arrived, and only within 25 days, because tombstones are kept for 30.
+arrived, and only within 25 days, because tombstones are kept for 30. It keeps its
+old attempt when it reopens, so after a rollback an older worker leaves it waiting
+and a newer one can still publish it.
 
 `omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
 text has waited over an hour: `create` has no conversation yet, `update` has one

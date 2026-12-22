@@ -38,8 +38,10 @@ const saveMatchSQL = `UPDATE session_chunks SET metadata=COALESCE(metadata,'{}':
 		ORDER BY received_at,chunk_key LIMIT 1)
 	RETURNING (metadata->>'device_unsaved_since')::timestamptz`
 
-// markInitialization saves the attempt with the recording it matched.
-func (s *Store) markInitialization(ctx context.Context, a queue.Admitting, row *session.Session, writer session.ConversationWriter) (bool, error) {
+// markInitialization saves the attempt with the recording it matched. A retry
+// renews an attempt that can no longer land: Firestore ends a transaction after
+// 270 seconds. It uses the same document ID and rereads every deletion.
+func (s *Store) markInitialization(ctx context.Context, a queue.Admitting, row *session.Session, writer session.ConversationWriter, retry bool) (bool, error) {
 	// A session closed as empty keeps live but loses the recording it was bound to.
 	unsaved := row.Live && row.MatchesDevice() && row.DeviceTarget == nil
 	target, err := deviceTarget(ctx, a, *row, writer)
@@ -57,7 +59,9 @@ func (s *Store) markInitialization(ctx context.Context, a queue.Admitting, row *
 			row.DeviceUnsavedSince = stamp(since)
 		}
 		tag, markErr := tx.Exec(ctx, `UPDATE sessions SET initialize_started_at=clock_timestamp()
-            WHERE uid=$1 AND session_id=$2 AND initialize_started_at IS NULL AND deleted_at IS NULL`, row.UID, row.ID)
+            WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL AND conversation_id IS NULL
+              AND CASE WHEN $3 THEN initialize_started_at<=clock_timestamp()-interval '5 minutes' ELSE initialize_started_at IS NULL END`,
+			row.UID, row.ID, retry)
 		marked = tag.RowsAffected() == 1
 		return markErr
 	})
@@ -65,8 +69,10 @@ func (s *Store) markInitialization(ctx context.Context, a queue.Admitting, row *
 }
 
 // reopenEmptySQL reopens a session closed as empty. Closing removed any
-// conversation its attempt made, so the next one is a first attempt.
-const reopenEmptySQL = `empty_at=NULL,initialize_started_at=CASE WHEN sessions.empty_at IS NULL THEN sessions.initialize_started_at END`
+// conversation its attempt made, so the next one is a first attempt. A live
+// session was bound to a recording the owner may have deleted. It keeps its
+// attempt, so an older worker, which does not check that, never creates for it.
+const reopenEmptySQL = `empty_at=NULL,initialize_started_at=CASE WHEN sessions.empty_at IS NULL OR sessions.live THEN sessions.initialize_started_at END`
 
 // ReopenHidden reopens uploads that an older worker closed as empty before their
 // text landed. Nothing else would publish them.

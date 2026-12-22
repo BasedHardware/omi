@@ -155,10 +155,10 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	return s.flush(ctx, a, row, now, writer)
 }
 
-func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) (err error) {
+func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
 	var raw []byte
 	var unsaved *time.Time
-	err = s.pool.QueryRow(ctx, `SELECT metadata,(SELECT max(metadata->>'device_target') FROM session_chunks WHERE uid=$1 AND session_id=$2),
+	err := s.pool.QueryRow(ctx, `SELECT metadata,(SELECT max(metadata->>'device_target') FROM session_chunks WHERE uid=$1 AND session_id=$2),
 		(SELECT min((metadata->>'device_unsaved_since')::timestamptz) FROM session_chunks WHERE uid=$1 AND session_id=$2)
 		FROM session_chunks WHERE uid=$1 AND session_id=$2
         ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw, &row.DeviceTarget, &unsaved)
@@ -171,18 +171,42 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 	row.DeviceUnsavedSince = stamp(unsaved)
 	// Keep the attempt marker durable even when the Firestore commit reply is lost.
 	if !attempted {
-		marked, markErr := s.markInitialization(ctx, a, &row, writer)
+		marked, markErr := s.markInitialization(ctx, a, &row, writer, false)
 		if markErr != nil || !marked {
 			return markErr
 		}
+		// Without its match in the query, an older worker could create over a
+		// deleted recording. Keep the marker, which stops it from creating at all.
+		return s.attemptInitialization(ctx, a, row, false, row.DeviceTarget != nil && *row.DeviceTarget != "", writer)
 	}
+	err = s.attemptInitialization(ctx, a, row, true, true, writer)
+	// An attempt from before matches were saved might have had one that is now
+	// deleted, so it is never made again. Live means it was acknowledged once.
+	if !errors.Is(err, session.ErrInitializeAbsent) || (row.MatchesDevice() && row.DeviceTarget == nil && !row.Live) {
+		return err
+	}
+	if row.DrainedEmpty {
+		return s.discardEmpty(ctx, a, row.ID, writer)
+	}
+	// Renew the marker instead of clearing it. An older worker creates only when
+	// it is null, and knows none of the checks this create makes.
+	marked, markErr := s.markInitialization(ctx, a, &row, writer, true)
+	if markErr != nil || !marked {
+		return errors.Join(err, markErr)
+	}
+	return s.attemptInitialization(ctx, a, row, false, true, writer)
+}
+
+// attemptInitialization recovers an earlier attempt or makes one. keep leaves
+// the attempt marker set after a refusal.
+func (s *Store) attemptInitialization(ctx context.Context, a queue.Admitting, row session.Session, attempted, keep bool, writer session.ConversationWriter) (err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer rollbackSession(ctx, tx, &err)
 	if row.Kind == session.ExternalUpload {
-		allowed, lockErr := lockInitialization(ctx, tx, row, attempted)
+		allowed, lockErr := lockInitialization(ctx, tx, row, keep)
 		if lockErr != nil {
 			return lockErr
 		}
@@ -200,23 +224,9 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 	if err == nil {
 		return tx.Commit(ctx)
 	}
-	return finishRefusal(ctx, tx, row, attempted, err)
-}
-
-// finishRefusal clears an attempt that is known to have written nothing.
-func finishRefusal(ctx context.Context, tx pgx.Tx, row session.Session, attempted bool, err error) error {
-	// An attempt from before matches were saved might have had one that is now
-	// deleted, so it is never made again.
-	if attempted && errors.Is(err, session.ErrInitializeAbsent) && (!row.MatchesDevice() || row.DeviceTarget != nil) {
-		restarted, restartErr := restartInitialization(ctx, tx, row)
-		if restartErr != nil || !restarted {
-			return errors.Join(err, restartErr)
-		}
-		return tx.Commit(ctx)
-	}
 	// Only the first call can prove there was never a commit. Any other error
 	// during recovery says nothing about that earlier transaction.
-	if attempted || row.Kind != session.ExternalUpload || !errors.Is(err, session.ErrInitializeRefused) {
+	if keep || row.Kind != session.ExternalUpload || !errors.Is(err, session.ErrInitializeRefused) {
 		return err
 	}
 	if clearErr := clearInitialization(ctx, tx, row); clearErr != nil {
@@ -227,7 +237,7 @@ func finishRefusal(ctx context.Context, tx pgx.Tx, row session.Session, attempte
 
 // Serialize creation and acknowledgement with notice enqueue and purge.
 // A publisher can have passed its scope check before either one.
-func lockInitialization(ctx context.Context, tx pgx.Tx, row session.Session, attempted bool) (bool, error) {
+func lockInitialization(ctx context.Context, tx pgx.Tx, row session.Session, keep bool) (bool, error) {
 	var locked, blocked bool
 	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", row.UID).Scan(&locked); err != nil {
 		return false, err
@@ -241,7 +251,7 @@ func lockInitialization(ctx context.Context, tx pgx.Tx, row session.Session, att
 	if locked && !blocked {
 		return true, nil
 	}
-	if attempted {
+	if keep {
 		return false, nil
 	}
 	// No external call was made. Leave first initialization eligible on retry.
@@ -252,17 +262,6 @@ func clearInitialization(ctx context.Context, tx pgx.Tx, row session.Session) er
 	_, err := tx.Exec(ctx, `UPDATE sessions SET initialize_started_at=NULL
         WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL AND conversation_id IS NULL`, row.UID, row.ID)
 	return err
-}
-
-// restartInitialization lets the next pass create the conversation after a first
-// write that never landed. Firestore ends a transaction after 270 seconds, so
-// past five minutes the earlier attempt can no longer commit. The next create uses
-// the same document ID, refuses an existing document and rereads every deletion.
-func restartInitialization(ctx context.Context, tx pgx.Tx, row session.Session) (bool, error) {
-	tag, err := tx.Exec(ctx, `UPDATE sessions SET initialize_started_at=NULL
-        WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL AND conversation_id IS NULL
-          AND initialize_started_at <= clock_timestamp()-interval '5 minutes'`, row.UID, row.ID)
-	return tag.RowsAffected() == 1, err
 }
 
 func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {

@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -20,9 +23,10 @@ func (f *recordFixture) closeEmpty(live bool) {
 	}
 }
 
+// Only a session that was never bound to a recording is open to a first attempt.
 func (f *recordFixture) reopenHidden() {
 	f.t.Helper()
-	if err := f.store.ReopenHidden(f.t.Context()); err != nil || f.count("SELECT count(*) FROM sessions WHERE empty_at IS NULL AND initialize_started_at IS NULL") != 1 {
+	if err := f.store.ReopenHidden(f.t.Context()); err != nil || f.count("SELECT count(*) FROM sessions WHERE empty_at IS NULL AND (initialize_started_at IS NOT NULL)=live") != 1 {
 		f.t.Fatalf("reopen: %v", err)
 	}
 }
@@ -74,6 +78,7 @@ func TestHiddenLiveTextWaitsForAnyDeletion(t *testing.T) {
 				}
 			}
 			f.reopenHidden()
+			f.rollBack()
 			for range 3 {
 				err := f.publishExternal(f.runtime.writer)
 				if tc.want && err != nil || !tc.want && !errors.Is(err, session.ErrMissingBinding) {
@@ -100,6 +105,59 @@ func TestResultReopensAnEmptySession(t *testing.T) {
 	f.closeEmpty(false)
 	f.settle()
 	f.checkOneConversation()
+}
+
+func TestResultReopensALiveSessionOnlyForNewWorkers(t *testing.T) {
+	for _, deleted := range []bool{true, false} {
+		t.Run(map[bool]string{true: "recording deleted", false: "recording kept"}[deleted], func(t *testing.T) {
+			f, wire := closedUpload(t, false)
+			data := f.recording()
+			data["record_audio_closed"] = false
+			if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording").Set(t.Context(), data); err != nil {
+				t.Fatal(err)
+			}
+			if code := f.post(f.uid, wire); code != http.StatusOK {
+				t.Fatal(code)
+			}
+			f.runtime.writer.Clock = clock.System{}
+			f.closeEmpty(true)
+			f.settle()
+			f.rollBack()
+			if deleted {
+				f.leaveDeletion("recording", "tombstone")
+			}
+			for range 2 {
+				if err := f.publishExternal(f.runtime.writer); deleted != errors.Is(err, session.ErrMissingBinding) || !deleted && err != nil {
+					t.Fatalf("publish: %v", err)
+				}
+			}
+			if (f.count("SELECT count(*) FROM sessions WHERE conversation_id='recording' AND flushed=revision") == 1) == deleted ||
+				f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) {
+				t.Fatal("wrong outcome for the bound recording")
+			}
+		})
+	}
+}
+
+// A failed check is not a pass: the words wait and the next attempt reads again.
+func TestFailedDeletionCheckIsRetried(t *testing.T) {
+	f, _ := openDeviceUpload(t)
+	f.runtime.writer.Clock = clock.System{}
+	f.closeEmpty(true)
+	f.reopenHidden()
+	if err := f.publishExternal(unavailableInitialize{f.runtime.writer}); status.Code(err) != codes.Unavailable {
+		t.Fatalf("check: %v", err)
+	}
+	f.rollBack()
+	f.expireInitialize()
+	for range 2 {
+		if err := f.publishExternal(f.runtime.writer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.count("SELECT count(*) FROM sessions WHERE conversation_id='recording' AND flushed=revision") != 1 {
+		t.Fatal("the retry did not publish")
+	}
 }
 
 func TestHeldAudioReleasedDaysLaterGetsItsConversation(t *testing.T) {

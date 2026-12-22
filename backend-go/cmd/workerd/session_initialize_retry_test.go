@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,7 +11,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -63,11 +66,6 @@ func TestExternalInitializeUnavailable(t *testing.T) {
 				}
 				f.checkUnresolved(1)
 				f.expireInitialize()
-				if err := f.publishExternal(f.runtime.writer); err != nil ||
-					f.count("SELECT count(*) FROM sessions WHERE initialize_started_at IS NULL") != 1 ||
-					f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) {
-					t.Fatalf("expired attempt must only be cleared: %v", err)
-				}
 			}
 			f.checkOneConversation()
 		})
@@ -119,22 +117,75 @@ func (f *recordFixture) leaveDeletion(id, trace string) {
 	}
 }
 
-// A deletion in either window of a retried create, before the lost attempt is
-// cleared or before the next create, never leaves a conversation behind.
+// deletingWriter lets the owner delete between recovery and the retried create.
+type deletingWriter struct {
+	batchconv.SessionWriter
+	remove func()
+}
+
+func (w deletingWriter) Initialize(ctx context.Context, a queue.Admitting, row session.Session) (session.Conversation, error) {
+	w.remove()
+	return w.SessionWriter.Initialize(ctx, a, row)
+}
+
+// oldWorker publishes as a worker from before retries did: it creates only for a
+// session with no attempt, and otherwise only looks for a landed conversation.
+type oldWorker struct {
+	batchconv.SessionWriter
+	t *testing.T
+}
+
+func (w oldWorker) Initialize(context.Context, queue.Admitting, session.Session) (session.Conversation, error) {
+	w.t.Error("an older worker could create without the new checks")
+	return session.Conversation{}, session.ErrInitializeRefused
+}
+
+func (w oldWorker) Recover(ctx context.Context, a queue.Admitting, row session.Session) (session.Conversation, error) {
+	target, err := w.SessionWriter.Recover(ctx, a, row)
+	if errors.Is(err, session.ErrInitializeAbsent) {
+		err = session.ErrMissingBinding
+	}
+	return target, err
+}
+
+// rollBack runs the older worker for a while. It must leave the words waiting.
+func (f *recordFixture) rollBack() {
+	f.t.Helper()
+	for range 2 {
+		if err := f.publishExternal(oldWorker{f.runtime.writer, f.t}); !errors.Is(err, session.ErrMissingBinding) {
+			f.t.Fatalf("older worker: %v", err)
+		}
+	}
+	if f.count("SELECT count(*) FROM sessions WHERE deleted_at IS NULL AND empty_at IS NULL AND conversation_id IS NULL AND initialize_started_at IS NOT NULL") != 1 ||
+		f.count("SELECT count(*) FROM session_chunks WHERE result IS NOT NULL") != 1 {
+		f.t.Fatal("a rollback lost the session")
+	}
+}
+
+// A deletion in either window of a retried create, before recovery or between
+// recovery and the create, never leaves a conversation behind.
 func TestExpiredInitializeNeverRestoresADeletion(t *testing.T) {
 	for _, upload := range []string{"standalone", "named", "device match"} {
 		for _, window := range []string{"before recovery", "before create"} {
 			for _, trace := range []string{"tombstone", "undelivered notice", "delivered notice"} {
+				if window == "before create" && trace == "delivered notice" {
+					continue // Delivery waits for the lock this create holds.
+				}
 				t.Run(upload+"/"+window+"/"+trace, func(t *testing.T) {
 					f := lostFirstCreate(t, upload)
-					if window == "before create" {
-						f.clearAttempt()
-					}
 					id := "recording"
 					if upload == "standalone" {
 						id = f.sid
 					}
-					f.leaveDeletion(id, trace)
+					f.rollBack()
+					if window == "before create" {
+						err := f.publishExternal(deletingWriter{f.runtime.writer, func() { f.leaveDeletion(id, trace) }})
+						if (trace == "undelivered notice") != errors.Is(err, session.ErrInitializeRefused) {
+							t.Fatalf("create after a deletion: %v", err)
+						}
+					} else {
+						f.leaveDeletion(id, trace)
+					}
 					f.checkNeverRestored(trace == "undelivered notice")
 				})
 			}
@@ -162,25 +213,20 @@ func lostFirstCreate(t *testing.T, upload string) *recordFixture {
 	return f
 }
 
-func (f *recordFixture) clearAttempt() {
-	f.t.Helper()
-	if err := f.publishExternal(f.runtime.writer); err != nil ||
-		f.count("SELECT count(*) FROM sessions WHERE initialize_started_at IS NULL") != 1 {
-		f.t.Fatalf("clear the lost attempt: %v", err)
-	}
-}
-
 // checkNeverRestored publishes past the deletion. An undelivered notice keeps the
 // words until SQL has the purge; every other trace ends the session.
 func (f *recordFixture) checkNeverRestored(waiting bool) {
 	t := f.t
 	t.Helper()
 	for range 3 {
-		if err := f.publishExternal(f.runtime.writer); err != nil && (!waiting || !errors.Is(err, session.ErrInitializeRefused)) {
+		if err := f.publishExternal(f.runtime.writer); err != nil && (!waiting || !errors.Is(err, session.ErrInitializeRefused) && !errors.Is(err, session.ErrMissingBinding)) {
 			t.Fatalf("publish: %v", err)
 		}
 		if f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) || f.count("SELECT count(*) FROM sessions WHERE conversation_id IS NOT NULL") != 0 {
 			t.Fatal("a retry restored a deleted conversation")
+		}
+		if f.count("SELECT count(*) FROM sessions WHERE initialize_started_at IS NULL") != 0 {
+			t.Fatal("a retry left the session open to an older worker")
 		}
 	}
 	if waiting {
@@ -199,10 +245,11 @@ func (f *recordFixture) checkNeverRestored(waiting bool) {
 	}
 }
 
-// The retry of a device upload still joins its recording when nothing was deleted.
+// The retry of a device upload still joins its recording when nothing was deleted,
+// also after a rollback.
 func TestExpiredDeviceMatchJoinsItsRecording(t *testing.T) {
 	f := lostFirstCreate(t, "device match")
-	f.clearAttempt()
+	f.rollBack()
 	for range 2 {
 		if err := f.publishExternal(f.runtime.writer); err != nil {
 			t.Fatal(err)
