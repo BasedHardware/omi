@@ -983,6 +983,9 @@ async def accept_upload(
                 pin = await go_session_intake.admission_pin(uid, store)
             except go_session_intake.GoAdmissionUnavailable as error:
                 return go_session_intake.pin_unavailable_response(error)
+        if _expired_go_receipt(previous, repair_job_id) and pin.admits_go:
+            # An owner Go holds again keeps its receipt; only a handed-back owner re-admits.
+            return await go_session_intake.prior_go_response(uid, previous, conversation_id, store=store)
         byok_on_python = byok_held_on_python(uid, byok_enabled)  # SCA-4373 BYOK percent
         if backfill and pin.admits_go and admission_store is None:
             backfill = replace(backfill, pinned_hold=True)
@@ -1737,7 +1740,10 @@ async def _existing_upload_response(
 ) -> JSONResponse | None:
     if repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-        return await go_session_intake.prior_go_response(uid, previous, binding.get('conversation_id'), store=store)
+        # An upload Go expired unfunded is a new attempt (None), never the old failed handle.
+        return await go_session_intake.prior_go_response(
+            uid, previous, binding.get('conversation_id'), store=store, readmit_expired=True
+        )
     refused = await _repair_prior_upload(store, previous, uid, content_id, paths, repair_job_id, decode, binding)
     if refused is not None:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
@@ -2086,6 +2092,11 @@ async def _repair_prior_upload(
         repair_artifacts = await run_blocking(storage_executor, artifacts_for, store)
         await restore_upload(store, uid, content_id, paths, artifacts=repair_artifacts, decode=decode, **binding)
     return None
+
+
+def _expired_go_receipt(previous, repair_job_id) -> bool:
+    # Reaching here with a Go receipt means _existing_upload_response chose to re-admit it.
+    return repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') == 'go_session_receipt'
 
 
 def _refuses_python_intake(previous, decode, admission_store) -> bool:

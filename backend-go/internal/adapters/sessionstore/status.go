@@ -40,15 +40,27 @@ type UploadResult struct {
 // collation while session_chunks.uid has "C": compare it with the parameter
 // so queue_tenants_pkey stays usable.
 const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,result,metadata,
-			upload_details,ready_at,allowance_deadline,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+			upload_details,ready_at,allowance_deadline,settled_at,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT c.state,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
-		` + heldChunk + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `
+		` + heldChunk + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `,
+		` + expiredChunk + `
 		FROM c JOIN queue_tenants t ON t.uid=$1 LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1`
+
+// expiredChunk marks a chunk the allowance expiry failed: it keeps the
+// deadline it was parked under, and settlement is at or after that deadline.
+const expiredChunk = "COALESCE(c.state='failed' AND c.allowance_deadline<=c.settled_at,false)"
+
+func count(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
 
 // Status reads the state of all chunks associated with an admitted upload.
 func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (UploadStatus, error) {
@@ -62,22 +74,21 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	}
 	defer rows.Close()
 	result := &UploadResult{New: []string{}, Updated: []string{}, Errors: []string{}}
-	parked := 0
+	parked, expired := 0, 0
 	speechSeconds := 0.0
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, noText, creates, held, byok bool
+		var deleted, dirty, hasResult, noText, creates, held, byok, lapsed bool
 		var cid string
 		var chunkSpeech float64
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &chunkSpeech, &byok); err != nil {
+		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &chunkSpeech, &byok, &lapsed); err != nil {
 			return UploadStatus{}, err
 		}
 		if noText && !deleted && state == session.Complete {
 			result.SpeechDetectedNoText = true
 		}
-		if held && !deleted {
-			parked++
-		}
+		parked += count(held && !deleted)
+		expired += count(lapsed && !deleted)
 		if !deleted && !byok && state == session.Complete && (!hasResult || !dirty && cid != "") && chunkSpeech > 0 {
 			speechSeconds += chunkSpeech
 		}
@@ -90,6 +101,10 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		return UploadStatus{}, session.ErrAbsent
 	}
 	status.finalize(result, speechSeconds, parked)
+	// Only an upload whose every chunk lapsed unfunded may be sent again as new.
+	if status.Status == "failed" && expired == status.Total {
+		status.Reason = "allowance_expired"
+	}
 	return status, nil
 }
 

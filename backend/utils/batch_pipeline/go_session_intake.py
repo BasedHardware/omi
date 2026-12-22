@@ -227,8 +227,17 @@ def check_replay_target(store, uid, cid, receipt):
     (store or _default_pin_store()).run_read_only(read)
 
 
-async def prior_go_response(uid, previous, cid, *, store=None):
-    """Preserve the original Go handle after crossing the Python custody fence."""
+# Go's reason_code for an upload whose every chunk lapsed unfunded (6-day allowance deadline).
+ALLOWANCE_EXPIRED = 'allowance_expired'
+
+
+async def prior_go_response(uid, previous, cid, *, store=None, readmit_expired=False):
+    """Preserve the original Go handle after crossing the Python custody fence.
+
+    With ``readmit_expired`` an upload that has no conversation or Record target and whose
+    every chunk lapsed unfunded answers None: the phone still has the audio, so the caller
+    takes the re-upload as a new attempt. Any other status, or none, replays as before.
+    """
     if previous.get('status') != 'go_session_receipt':
         return sync_content_in_progress_response(previous.get('job_id'))
     if cid:
@@ -244,6 +253,13 @@ async def prior_go_response(uid, previous, cid, *, store=None):
     status = await run_blocking(sync_executor, go_session.status, uid, handle)
     if not status or status.get('job_id') != handle:
         return sync_unavailable_response('go_status_missing')
+    if (
+        readmit_expired
+        and not cid
+        and status.get('status') == 'failed'
+        and status.get('reason_code') == ALLOWANCE_EXPIRED
+    ):
+        return None
     response = start_response(status)
     receipt_replayed()
     return response
