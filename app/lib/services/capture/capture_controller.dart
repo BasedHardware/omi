@@ -714,7 +714,6 @@ class CaptureController extends ChangeNotifier
     lifetime.own(() => OnDeviceTranscriptionController.instance.removeListener(onOverflowChanged));
     if (mobileStandardBatch != null) installMobileStandardBatch(mobileStandardBatch);
     _isConnected = _connectivity.initiallyConnected;
-    _finishFromLastRun = _preferences.getString(_pendingFinishKey);
     // Local mute lives in capturePolicy (isPaused). On reconnect,
     // streamDeviceRecording() reads the pendant over BLE (device wins) and
     // falls back to this policy for firmware without the mute characteristic.
@@ -1419,7 +1418,7 @@ class CaptureController extends ChangeNotifier
   static const _pendingFinishKey = 'pendingFinishConversationId';
 
   /// The conversation a Finish was still waiting to close when the app last stopped.
-  String? _finishFromLastRun;
+  late String? _finishFromLastRun = _preferences.getString(_pendingFinishKey);
 
   /// An offline cut ends the recording a waiting Finish was for, now and after a restart.
   void _overtakeWaitingFinish() {
