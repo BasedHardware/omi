@@ -131,26 +131,6 @@ def _account_external_data_write(func: Callable[..., R]) -> Callable[..., R]:
     return wrapped
 
 
-def _post_commit_index_write(func: Callable[..., R]) -> Callable[..., R | None]:
-    """A fenced index write whose caller has already committed the record (SCA-6490).
-
-    Nothing may reach the caller, the fence's own refusal included: a 500 after the
-    commit makes the client create the record again. On failure the vector is missing
-    until the record is next indexed, and None is returned.
-    """
-    fenced = _account_external_data_write(func)
-
-    @wraps(func)
-    def wrapped(account: Any, *args: Any, **kwargs: Any) -> R | None:
-        try:
-            return fenced(account, *args, **kwargs)
-        except Exception:
-            logger.exception('%s failed uid=%s (record saved, vector missing)', func.__name__, account)
-            return None
-
-    return wrapped
-
-
 # ---------------------------------------------------------------------------
 # TypedDict contracts for Pinecone vector records.
 #
@@ -1132,37 +1112,48 @@ ACTION_ITEMS_NAMESPACE = "ns4"
 
 
 @_off_when_pinecone_disabled(_none)
-@_post_commit_index_write
 def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -> List[float] | None:
-    """Index one action item for semantic search."""
+    """Index one action item for semantic search.
+
+    Every caller runs this *after* the Firestore write has committed, so nothing may
+    propagate, the fence's refusal included: a 500 makes clients create the task again.
+    On failure the task is absent from semantic search until it is next indexed.
+    """
     if index is None:
         logger.warning('Pinecone index not initialized, skipping action item vector upsert')
         return None
 
-    vector = embeddings.embed_query(description)
-    data: VectorRecordDoc = {
-        "id": f'{uid}-ai-{action_item_id}',
-        "values": vector,
-        "metadata": {
-            "uid": uid,
-            "action_item_id": action_item_id,
-            "created_at": int(datetime.now(timezone.utc).timestamp()),
-        },
-    }
-    res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(
-        vectors=[data], namespace=ACTION_ITEMS_NAMESPACE
-    )
-    logger.info(f'upsert_action_item_vector {action_item_id} {res}')
-    return vector
+    try:
+        with external_write_fence(uid, firestore_client=default_db_client):
+            vector = embeddings.embed_query(description)
+            data: VectorRecordDoc = {
+                "id": f'{uid}-ai-{action_item_id}',
+                "values": vector,
+                "metadata": {
+                    "uid": uid,
+                    "action_item_id": action_item_id,
+                    "created_at": int(datetime.now(timezone.utc).timestamp()),
+                },
+            }
+            res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(
+                vectors=[data], namespace=ACTION_ITEMS_NAMESPACE
+            )
+        logger.info(f'upsert_action_item_vector {action_item_id} {res}')
+        return vector
+    except Exception as e:
+        logger.exception(
+            f'upsert_action_item_vector failed uid={uid} action_item_id={action_item_id} '
+            f'(task saved, vector missing): {e}'
+        )
+        return None
 
 
 @_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_action_item_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
-    """Index a batch of action items. An embedding or index failure returns 0.
-
-    The fence's refusal is raised: conversation processing must fail and retry, or the
-    vectors would be lost. A request whose tasks are saved catches it instead."""
+    """Index a batch of action items. An embedding or index failure returns 0, but the
+    fence's refusal is raised: conversation processing must fail and retry on it.
+    A request whose tasks are already saved catches it instead."""
     if index is None:
         logger.warning('Pinecone index not initialized, skipping action item vector batch upsert')
         return 0
