@@ -925,7 +925,8 @@ class AccountProviders extends SingleChildStatelessWidget {
 
   @override
   Widget buildWithChild(BuildContext context, Widget? child) {
-    final generation = context.select<AuthenticationProvider, int>((auth) => auth.accountGeneration);
+    final generation = context.select<AuthenticationProvider, int?>((auth) => auth.accountGeneration);
+    if (generation == null) return const SizedBox.shrink();
     return MultiProvider(
       key: ValueKey(generation),
       providers: [

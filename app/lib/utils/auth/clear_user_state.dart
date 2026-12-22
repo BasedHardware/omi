@@ -23,7 +23,8 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 /// Retire services that outlive an account (capture, playback, scheduled
 /// reminders and integrations). AccountProviders owns the remaining state.
-Future<void> clearAllUserState(BuildContext context, {Future<bool>? captureRetirement}) async {
+Future<void> clearAllUserState(BuildContext context,
+    {required String ownerUid, Future<bool>? captureRetirement}) async {
   final sync = context.read<SyncProvider>();
   context.read<ConversationProvider>().clearUserData();
   context.read<MessageProvider>().clearUserData();
@@ -41,9 +42,6 @@ Future<void> clearAllUserState(BuildContext context, {Future<bool>? captureRetir
   unawaited(context.read<VoiceRecorderProvider>().clearUserData());
   // No tasks or conversation titles stay on the Home Screen after signing out.
   unawaited(HomeWidgetsService.instance.clear());
-  // Keep the retiring generation alive until its accepted microphone tail is sealed.
-  final indexed = await retiringCapture;
-  // A failed seal parked its accepted WAL rows under the old owner for the next flush.
-  sync.clearUserData();
+  final indexed = await sync.clearUserDataAfterCapture(retiringCapture, ownerUid: ownerUid);
   if (!indexed && context.mounted) OmiFeedback.error(context, context.l10n.homeRowCouldNotFinishUntitled);
 }

@@ -1841,7 +1841,6 @@ class SharedPreferencesUtil {
   /// preserving device, onboarding, permissions, and offline recording state.
   void clearUserDisplayCache() {
     final ownerUid = uid;
-    if (ownerUid.isNotEmpty) _scopeLegacyUserData(ownerUid);
     authToken = '';
     tokenExpirationTime = 0;
     uid = '';
@@ -1854,6 +1853,7 @@ class SharedPreferencesUtil {
   /// A direct account switch may already have installed the new credentials.
   /// Drop the previous account's display data without touching those credentials.
   void clearAccountDisplayData(String ownerUid) {
+    _scopeLegacyUserData(ownerUid);
     _conversationCacheReadSession++;
     cachedConversations = <ServerConversation>[];
     cachedMessages = <ServerMessage>[];

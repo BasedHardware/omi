@@ -34,10 +34,14 @@ const _exemptions = {
 
 class _Auth extends AccountSignInFixture {
   int retirements = 0;
+  final seal = Completer<void>();
+  String? retiringOwner;
 
   @override
   Future<void> retireUserState(BuildContext context, {Future<bool>? captureRetirement}) async {
     retirements++;
+    retiringOwner = user?.uid;
+    await seal.future;
   }
 
   void signOut() {
@@ -61,7 +65,7 @@ void main() {
         RegExp(r'context\.read<(\w+)>\(\)\.clearUserData\(\)').allMatches(cleanup).map((m) => m[1]!).toSet();
     // Sync must be captured before the await and cleared after the seal.
     if (cleanup.contains('finalsync=context.read<SyncProvider>();') &&
-        cleanup.contains('awaitretiringCapture;sync.clearUserData();')) {
+        cleanup.contains('awaitsync.clearUserDataAfterCapture(retiringCapture,ownerUid:ownerUid);')) {
       cleared.add('SyncProvider');
     }
     for (final registration in registrations.take(registrations.length - 1)) {
@@ -120,13 +124,25 @@ void main() {
       expect(find.text('Private detail'), findsOneWidget);
 
       if (transition == 'switch') {
+        await prefs.saveString('goals_tracker_local_goals', '[{"title":"private"}]');
+        await prefs.saveStringList('pendingMemories', ['private-memory']);
         prefs.uid = 'second-owner';
         auth.updateUser('second-owner', ['apple.com']);
         expect(prefs.uid, 'second-owner');
+        prefs.scopeLegacyUserDataForCurrentUser();
+        expect(prefs.getString('goals_tracker_local_goals:second-owner'), isEmpty);
+        expect(prefs.getStringList('pendingMemories:second-owner'), isEmpty);
+        expect(prefs.getString('goals_tracker_local_goals:${AccountSignInFixture.uid}'), '[{"title":"private"}]');
+        expect(prefs.getStringList('pendingMemories:${AccountSignInFixture.uid}'), ['private-memory']);
       } else {
         auth.signOut();
         if (transition == 'same-account re-login') auth.updateUser(AccountSignInFixture.uid, ['apple.com']);
       }
+      await tester.pump();
+      expect(auth.retiringOwner, AccountSignInFixture.uid);
+      expect(find.text('Private detail'), findsNothing);
+      expect(globalNavigatorKey.currentContext, isNull, reason: 'sync is still sealing the outgoing account');
+      auth.seal.complete();
       await tester.pumpAndSettle();
 
       expect(auth.retirements, 1);

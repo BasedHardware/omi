@@ -57,28 +57,45 @@ class AuthenticationProvider extends BaseProvider {
 
   // A counter also handles sign-out and sign-in to the same UID in one frame.
   int _accountGeneration = 0;
-  int get accountGeneration => _accountGeneration;
+  bool _switching = false;
+  int? get accountGeneration => _switching ? null : _accountGeneration;
   Future<void>? _retirement;
 
   /// Explicit sign-out and deletion retire capture before Firebase exits.
   /// A direct UID change or a session expiry can arrive without that step.
   Future<void> retireUserState(BuildContext context, {Future<bool>? captureRetirement}) =>
-      _retirement ??= clearAllUserState(context, captureRetirement: captureRetirement);
+      _retirement ??= clearAllUserState(context,
+          ownerUid: _user?.uid ?? SharedPreferencesUtil().uid, captureRetirement: captureRetirement);
+
+  // The navigator can disappear and Firebase can sign back in while capture
+  // seals its tail. Keep the next tree out of the retiring sync session.
+  Future<void> _finishSwitch(Future<void> retirement) async {
+    _switching = true;
+    try {
+      await retirement;
+    } finally {
+      _retirement = null;
+      _switching = false;
+      if (hasListeners) notifyListeners();
+    }
+  }
 
   set user(User? next) {
     final previous = _user;
-    _user = next;
-    if (previous?.uid == next?.uid) return;
-    if (previous != null) {
-      if (_retirement == null) {
-        final root = globalNavigatorKey.currentContext;
-        if (root != null && root.mounted) unawaited(retireUserState(root));
-        SharedPreferencesUtil().clearAccountDisplayData(previous.uid);
+    if (previous?.uid != next?.uid) {
+      if (previous != null) {
+        var retirement = _retirement;
+        if (retirement == null) {
+          final root = globalNavigatorKey.currentContext;
+          if (root != null && root.mounted) retirement = retireUserState(root);
+          SharedPreferencesUtil().clearAccountDisplayData(previous.uid);
+        }
+        if (!_switching && retirement != null) unawaited(_finishSwitch(retirement));
+        resetAccountNavigator();
       }
-      resetAccountNavigator();
+      _accountGeneration++;
     }
-    _retirement = null;
-    _accountGeneration++;
+    _user = next;
   }
 
   String? authToken;
