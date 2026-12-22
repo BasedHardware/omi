@@ -274,6 +274,23 @@ if bash -c 'source "$1"; arc_process_start_stamp() { return 1; }; arc_acquire_lo
 fi
 [ ! -d "$held_lock" ] || fail "failed owner identification left a lock directory"
 
+# On Linux the start identity is the immutable kernel start ticks, so a
+# drifting ps lstart (wall-clock boot time) cannot evict a live owner.
+if [ "$(uname -s)" = "Linux" ]; then
+  ps_drift="$TMP_ROOT/ps-drift"
+  mkdir -p "$ps_drift"
+  cat >"$ps_drift/ps" <<'SH'
+#!/bin/sh
+printf 'Thu Jan  1 00:00:%s 1970\n' "$$"
+SH
+  chmod +x "$ps_drift/ps"
+  arc_acquire_lock "$held_lock" 5
+  if PATH="$ps_drift:$PATH" bash -c 'source "$1"; arc_lock_is_stale "$2"' _ "$SCRIPT_DIR/../agent-runtime-cache.sh" "$held_lock" 2>/dev/null; then
+    fail "drifting ps start stamp evicted a live owner"
+  fi
+  arc_release_lock "$held_lock"
+fi
+
 # Release must match the complete identity, while a genuinely different start
 # stamp on a live (reused) pid is recoverable.
 arc_acquire_lock "$held_lock" 5
