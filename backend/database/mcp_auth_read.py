@@ -17,6 +17,7 @@ connector discard a perfectly good token over a transient backend problem.
 from contextlib import contextmanager
 from contextvars import ContextVar
 import os
+import time
 from typing import Any, Iterator
 
 from database import rpc_deadline
@@ -34,7 +35,7 @@ def mcp_auth_budget() -> Iterator[None]:
         _remaining()  # A queued worker may start just as the caller times out.
         yield
         return
-    token = _deadline.set(rpc_deadline.now() + MCP_AUTH_DB_TIMEOUT_SECONDS)
+    token = _deadline.set(time.monotonic() + MCP_AUTH_DB_TIMEOUT_SECONDS)
     try:
         yield
     finally:
@@ -45,7 +46,7 @@ def _remaining() -> float:
     deadline = _deadline.get()
     if deadline is None:
         return MCP_AUTH_DB_TIMEOUT_SECONDS
-    left = deadline - rpc_deadline.now()
+    left = deadline - time.monotonic()
     if left <= 0:
         raise TimeoutError("MCP authentication deadline exhausted")
     return left
