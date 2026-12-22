@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
@@ -433,9 +435,25 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 			return
 		case <-ticker.C:
 			if err := pass(ctx); err != nil && ctx.Err() == nil {
-				logger.Warn("session log pass failed", "operation", operation)
+				logger.Warn("session log pass failed", "operation", operation, "error_class", errorClass(err))
 			}
 		}
+	}
+}
+
+// errorClass names the innermost error type (and a Postgres SQLSTATE) without the message, so the log
+// never carries an id or row data.
+func errorClass(err error) string {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		return fmt.Sprintf("%T/%s", pg, pg.Code)
+	}
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return fmt.Sprintf("%T", err)
+		}
+		err = next
 	}
 }
 
