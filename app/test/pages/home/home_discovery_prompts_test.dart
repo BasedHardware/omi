@@ -61,18 +61,113 @@ void main() {
   test('fixed day slots have no first-day prompt and repeat every three local days', () {
     final start = DateTime(2026, 12, 10);
     final first = homeDiscoveryLocalDay(start);
-    expect(List.generate(7, (index) => homeDiscoveryPrompt(DateTime(2026, 12, 10 + index, 23), first)), [
-      null,
-      HomeDiscoveryPrompt.agent,
-      HomeDiscoveryPrompt.mac,
-      HomeDiscoveryPrompt.tasks,
-      HomeDiscoveryPrompt.agent,
-      HomeDiscoveryPrompt.mac,
-      HomeDiscoveryPrompt.tasks,
+    expect(List.generate(7, (index) => homeDiscoveryPrompts(DateTime(2026, 12, 10 + index, 23), first)), [
+      <HomeDiscoveryPrompt>[],
+      [HomeDiscoveryPrompt.agent],
+      [HomeDiscoveryPrompt.mac],
+      [HomeDiscoveryPrompt.tasks],
+      [HomeDiscoveryPrompt.agent],
+      [HomeDiscoveryPrompt.mac],
+      [HomeDiscoveryPrompt.tasks],
     ]);
   });
 
+  test('a rule payload moves its card to other days and leaves the others where they were', () {
+    final first = homeDiscoveryLocalDay(DateTime(2026, 12, 10));
+    List<List<HomeDiscoveryPrompt>> week(HomeDiscoveryFlags flags) =>
+        List.generate(6, (index) => homeDiscoveryPrompts(DateTime(2026, 12, 10 + index), first, flags));
+    const a = HomeDiscoveryPrompt.agent, m = HomeDiscoveryPrompt.mac, t = HomeDiscoveryPrompt.tasks;
+    HomeDiscoveryFlags tasks(Object payload) =>
+        HomeDiscoveryFlags(agent: true, mac: true, tasks: true, tasksTuning: HomeCardTuning.parse(payload));
+    expect(week(tasks({'first_day': 1, 'every_days': 2})), [
+      [t],
+      [a],
+      [m, t],
+      <HomeDiscoveryPrompt>[],
+      [a, t],
+      [m],
+    ]);
+    // show_days wins over first_day and every_days.
+    expect(week(tasks('{"show_days": [2, 6], "first_day": 1, "every_days": 1}')), [
+      <HomeDiscoveryPrompt>[],
+      [a, t],
+      [m],
+      <HomeDiscoveryPrompt>[],
+      [a],
+      [m, t],
+    ]);
+  });
+
+  test('a payload with one bad field is refused whole and reported once', () {
+    for (final bad in <Object>[
+      'not json',
+      [1],
+      {'percent': 101},
+      {'percent': '50'},
+      {'first_day': 0},
+      {'every_days': 2.5},
+      {'show_days': <int>[]},
+      {
+        'show_days': [1, 'two']
+      },
+      {'max_shows': 0},
+      {'min_open_tasks': -1},
+      {'text': 'Get Omi for Mac'},
+      {
+        'text': {'title': ''}
+      },
+      {
+        'text': {
+          'title': {'en': 5}
+        }
+      },
+    ]) {
+      expect(() => HomeCardTuning.parse(bad), throwsFormatException, reason: '$bad');
+    }
+    var reported = 0;
+    final payload = {'percent': 30, 'first_day': 'tomorrow'};
+    for (var read = 0; read < 3; read++) {
+      final tuning = HomeDiscoveryPromptGate.tuning('test-bad-payload', payload, onMalformed: () => reported++);
+      expect((tuning.percent, tuning.firstDay), (100, null));
+    }
+    expect(reported, 1);
+    expect(HomeDiscoveryPromptGate.tuning('test-no-payload', null, onMalformed: () => reported++).percent, 100);
+    expect(reported, 1);
+    // Fields this build does not know are ignored, so a newer payload still applies here.
+    expect(HomeCardTuning.parse({'percent': 40, 'later_field': true}).percent, 40);
+  });
+
+  test('percent keeps the same accounts in as it grows, per rule', () {
+    final uids = List.generate(2000, (index) => 'sample-uid-$index');
+    Set<String> held(String key, int percent) => {
+          for (final uid in uids)
+            if (HomeCardTuning(percent: percent).includes(key, uid)) uid
+        };
+    expect(held('mobile-home-mac-card', 0), isEmpty);
+    expect(held('mobile-home-mac-card', 100), hasLength(2000));
+    final twenty = held('mobile-home-mac-card', 20);
+    final fifty = held('mobile-home-mac-card', 50);
+    expect(twenty.length, inInclusiveRange(340, 460));
+    expect(fifty.length, inInclusiveRange(920, 1080));
+    expect(fifty.containsAll(twenty), isTrue);
+    expect(held('mobile-home-tasks-card', 20), isNot(twenty));
+  });
+
+  test('text is one line for every language or a map by locale, else the app\'s own', () {
+    final tuning = HomeCardTuning.parse({
+      'text': {
+        'title': {'pt_BR': 'Baixe o Omi', 'es': 'Omi para Mac'},
+        'subtitle': 'Free',
+      },
+    });
+    expect(tuning.titleFor('pt_BR'), 'Baixe o Omi');
+    expect(tuning.titleFor('es_MX'), 'Omi para Mac');
+    expect(tuning.titleFor('en'), isNull);
+    expect(tuning.subtitleFor('ja'), 'Free');
+  });
+
   test('tasks need five open items and reappear after exactly 14 days', () {
+    expect(homeTasksPromptDue(3, _today, 0, minOpen: 3), isTrue);
     expect(homeTasksPromptDue(4, _today, 0), isFalse);
     expect(homeTasksPromptDue(5, _today, 0), isTrue);
     final threshold = _today.subtract(const Duration(days: 14)).millisecondsSinceEpoch;
@@ -96,10 +191,14 @@ void main() {
     ActionItemsProvider? tasks,
     HomeProvider? home,
     Future<HomeDiscoveryFlags?> Function()? readFlags,
+    void Function(String key, String arm)? recordExposure,
+    Future<void> Function(Uri link)? openLink,
   }) async {
     final slot = HomeDiscoveryPrompts(
       fallback: fallback,
-      readFlags: readFlags ?? () async => (agent: true, mac: true, tasks: true),
+      recordExposure: recordExposure,
+      openLink: openLink,
+      readFlags: readFlags ?? () async => const HomeDiscoveryFlags(agent: true, mac: true, tasks: true),
     );
     await withClock(
       Clock.fixed(_today),
@@ -158,7 +257,7 @@ void main() {
           ),
         );
         scroll.jumpTo(510);
-        flags.complete((agent: true, mac: true, tasks: true));
+        flags.complete(const HomeDiscoveryFlags(agent: true, mac: true, tasks: true));
         await tester.pumpAndSettle();
         expect(shownDay(), 0);
         expect(scroll.offset, 510);
@@ -184,7 +283,8 @@ void main() {
     addTearDown(AgentCardGate.resetInstance);
     for (final elapsed in [2, 3, 4, 5]) {
       await seed(elapsed: elapsed, agentEligible: true);
-      await mount(tester, tasks: tasks, readFlags: () async => (agent: true, mac: false, tasks: true));
+      await mount(tester,
+          tasks: tasks, readFlags: () async => const HomeDiscoveryFlags(agent: true, mac: false, tasks: true));
       expect(find.text('Get Omi for Mac'), findsNothing);
       expect(find.text('You have 6 unresolved tasks'), elapsed == 3 ? findsOneWidget : findsNothing);
       expect(find.byKey(const ValueKey('home_agent_card')), elapsed == 4 ? findsOneWidget : findsNothing);
@@ -258,7 +358,7 @@ void main() {
     final card = find.byKey(const ValueKey('home_agent_card'));
     Future<void> open() => mount(
           tester,
-          readFlags: () async => (agent: true, mac: false, tasks: true),
+          readFlags: () async => const HomeDiscoveryFlags(agent: true, mac: false, tasks: true),
           wrap: (slot) => ValueListenableBuilder<bool>(
             valueListenable: paired,
             builder: (_, connected, child) =>
@@ -312,8 +412,8 @@ void main() {
       tester,
       readFlags: () => switch (++reads) {
         1 => firstRead.future,
-        2 => Future.value((agent: false, mac: false, tasks: false)),
-        _ => Future.value((agent: true, mac: true, tasks: true)),
+        2 => Future.value(const HomeDiscoveryFlags(agent: false, mac: false, tasks: false)),
+        _ => Future.value(const HomeDiscoveryFlags(agent: true, mac: true, tasks: true)),
       },
     );
     final agent = find.byKey(const ValueKey('home_agent_card'));
@@ -350,6 +450,295 @@ void main() {
       await tester.pumpAndSettle();
     });
     expect(find.text('You have 6 unresolved tasks'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  HomeDiscoveryFlags tuned({Object? agent, Object? mac, Object? tasks, Object? cards, bool builtIn = true}) =>
+      HomeDiscoveryFlags(
+        agent: builtIn,
+        mac: builtIn,
+        tasks: builtIn,
+        agentTuning: HomeCardTuning.parse(agent),
+        macTuning: HomeCardTuning.parse(mac),
+        tasksTuning: HomeCardTuning.parse(tasks),
+        remote: HomeDiscoveryPromptGate.remoteCards(cards, onMalformed: () {}),
+      );
+
+  test('the card list keeps its good entries and reports each bad one once', () {
+    var reported = 0;
+    List<HomeRemoteCard> read(Object? payload) =>
+        HomeDiscoveryPromptGate.remoteCards(payload, onMalformed: () => reported++);
+    expect(read(null), isEmpty);
+    expect(reported, 0);
+    expect(read('not json'), isEmpty);
+    expect(read({'cards': 'none'}), isEmpty);
+    expect(reported, 2);
+    Map<String, Object> card(int id, [Map<String, Object> more = const {}]) => {
+          'id': id,
+          'text': {'title': 'Card $id'},
+          'action': 'tasks',
+          ...more,
+        };
+    final cards = read({
+      'cards': [
+        card(1, {'action': 'https://www.omi.me/pages/black-friday', 'start': '2026-12-10', 'end': '2026-12-12'}),
+        card(2, {'action': 'connect_agent', 'percent': 25, 'max_shows': 2}),
+        card(2),
+        card(3, {'action': 'https://omi.me.evil.example/x'}),
+        card(4, {'action': 'http://omi.me/plain'}),
+        card(5, {'action': 'settings'}),
+        card(6, {'start': 'tomorrow'}),
+        card(7, {'percent': 500}),
+        {'id': 8, 'action': 'tasks'},
+        {
+          'id': 'nine',
+          'text': {'title': 'Card nine'},
+          'action': 'tasks'
+        },
+      ],
+    });
+    expect(cards.map((c) => (c.id, c.action)), [
+      (1, HomeRemoteCardAction.url),
+      (2, HomeRemoteCardAction.connectAgent),
+    ]);
+    expect(reported, 10);
+    expect(cards.first.link, Uri.parse('https://www.omi.me/pages/black-friday'));
+    expect(cards.first.liveOn(DateTime(2026, 12, 9, 23, 59)), isFalse);
+    expect(cards.first.liveOn(DateTime(2026, 12, 10)), isTrue);
+    expect(cards.first.liveOn(DateTime(2026, 12, 12, 23, 59)), isTrue);
+    expect(cards.first.liveOn(DateTime(2026, 12, 13)), isFalse);
+    expect((cards.last.tuning.percent, cards.last.tuning.maxShows), (25, 2));
+    expect(cards.last.exposureKey, 'mobile-home-cards.2');
+  });
+
+  _testHome('a server-defined card takes a day no built-in card uses and opens its link once', (tester) async {
+    await seed(elapsed: 0);
+    final opened = <Uri>[];
+    final flags = tuned(
+      cards: {
+        'cards': [
+          {
+            'id': 4,
+            'text': {
+              'title': {'en': 'See what is new in Omi'},
+              'subtitle': 'Two minutes',
+            },
+            'action': 'https://www.omi.me/pages/new',
+          },
+        ],
+      },
+    );
+    await mount(tester, readFlags: () async => flags, openLink: (link) async => opened.add(link));
+    expect(find.text('See what is new in Omi'), findsOneWidget);
+    expect(find.text('Two minutes'), findsOneWidget);
+    expect(SharedPreferencesUtil().getInt('homeDiscovery/remote/4/shows/$_uid'), 1);
+    await tester.tap(find.text('See what is new in Omi'));
+    await tester.pumpAndSettle();
+    expect(opened, [Uri.parse('https://www.omi.me/pages/new')]);
+    expect(find.text('See what is new in Omi'), findsNothing);
+    expect(find.text('fallback'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // On the Mac card's day the built-in card comes first.
+    await seed(elapsed: 2);
+    await mount(tester, readFlags: () async => flags);
+    expect(find.text('Get Omi for Mac'), findsOneWidget);
+    expect(find.text('See what is new in Omi'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('server-defined cards keep their dates, order, quiet days and share, with the three rules off', (
+    tester,
+  ) async {
+    await seed(elapsed: 0);
+    final prefs = SharedPreferencesUtil();
+    final exposures = <(String, String)>[];
+    Map<String, Object> card(int id, [Map<String, Object> more = const {}]) => {
+          'id': id,
+          'text': {'title': 'Card $id'},
+          'action': 'tasks',
+          ...more,
+        };
+    final flags = tuned(
+      builtIn: false,
+      cards: {
+        'cards': [
+          card(1, {'end': '2026-12-11'}),
+          card(2, {'start': '2026-12-13'}),
+          card(3, {'quiet_days_after_dismiss': 5}),
+          card(4, {'percent': 0}),
+          card(5),
+        ],
+      },
+    );
+    Future<void> open() => mount(
+          tester,
+          readFlags: () async => flags,
+          recordExposure: (key, arm) => exposures.add((key, arm)),
+        );
+    await open();
+    expect(find.text('Card 3'), findsOneWidget);
+    await tester.tap(find.byKey(_dismiss));
+    await tester.pumpAndSettle();
+    expect(find.text('Card 3'), findsNothing);
+    // Card 4 holds everyone out, so today's slot is spent on its control side.
+    expect(find.text('fallback'), findsOneWidget);
+    expect(exposures, [('mobile-home-cards.4', 'control')]);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await prefs.saveInt(
+      'homeDiscovery/remote/3/answeredAt/$_uid',
+      _today.subtract(const Duration(days: 5)).millisecondsSinceEpoch,
+    );
+    await open();
+    expect(find.text('Card 3'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('a rule payload sets the Mac card text, and a dismissal ends after its quiet days', (tester) async {
+    await seed(elapsed: 2);
+    final prefs = SharedPreferencesUtil();
+    final flags = tuned(
+      mac: {
+        'text': {'title': 'Omi on your Mac', 'subtitle': 'Free download'},
+        'quiet_days_after_dismiss': 7,
+      },
+    );
+    await mount(tester, readFlags: () async => flags);
+    expect(find.text('Omi on your Mac'), findsOneWidget);
+    expect(find.text('Free download'), findsOneWidget);
+    await tester.tap(find.byKey(_dismiss));
+    await tester.pumpAndSettle();
+    expect(find.text('Omi on your Mac'), findsNothing);
+    expect(prefs.getInt('homeDiscovery/macDismissedAt/$_uid'), _today.millisecondsSinceEpoch);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    final sixDays = _today.subtract(const Duration(days: 6)).millisecondsSinceEpoch;
+    await prefs.saveInt('homeDiscovery/macDismissedAt/$_uid', sixDays);
+    await mount(tester, readFlags: () async => flags);
+    expect(find.text('Omi on your Mac'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await prefs.saveInt('homeDiscovery/macDismissedAt/$_uid', sixDays - Duration.millisecondsPerDay);
+    await mount(tester, readFlags: () async => flags);
+    expect(find.text('Omi on your Mac'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // Without quiet days in the payload a dismissal stays final, as before.
+    await mount(tester);
+    expect(find.text('Get Omi for Mac'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('max_shows stops a card after that many days on screen', (tester) async {
+    await seed(elapsed: 2);
+    final prefs = SharedPreferencesUtil();
+    final flags = tuned(mac: {'max_shows': 2});
+    await mount(tester, readFlags: () async => flags);
+    expect(find.text('Get Omi for Mac'), findsOneWidget);
+    expect(prefs.getInt('homeDiscovery/mac/shows/$_uid'), 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // Still today: the second look is the same show.
+    await mount(tester, readFlags: () async => flags);
+    expect(prefs.getInt('homeDiscovery/mac/shows/$_uid'), 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await prefs.saveInt('homeDiscovery/mac/shows/$_uid', 2);
+    await mount(tester, readFlags: () async => flags);
+    expect(find.text('Get Omi for Mac'), findsOneWidget, reason: 'the day it reached the limit stays');
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await prefs.saveInt('homeDiscovery/mac/shownDay/$_uid', homeDiscoveryLocalDay(_today) - 3);
+    await mount(tester, readFlags: () async => flags);
+    expect(find.text('Get Omi for Mac'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('the tasks payload sets the open-task floor, the text and its own day', (tester) async {
+    final tasks = _tasks();
+    addTearDown(tasks.dispose);
+    await tasks.ensureLoaded();
+    await seed(elapsed: 3);
+    await mount(tester, tasks: tasks, readFlags: () async => tuned(tasks: {'min_open_tasks': 7}));
+    expect(find.byKey(const ValueKey('home_tasks_card')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // Day 3 is the Mac card's; the tasks rule claims it too and takes it when Mac has nothing to show.
+    await seed(elapsed: 2);
+    await SharedPreferencesUtil().saveBool('homeDiscovery/macRetired/$_uid', true);
+    final flags = tuned(
+      tasks: {
+        'show_days': [3],
+        'min_open_tasks': 6,
+        'text': {
+          'title': {'en': 'Close {count} open tasks'}
+        },
+      },
+    );
+    await mount(tester, tasks: tasks, readFlags: () async => flags);
+    expect(find.text('Close 6 open tasks'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  _testHome('the agent payload sets its text, and a dismissal ends after its quiet days', (tester) async {
+    await seed(elapsed: 1);
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveInt(
+      AgentCardGate.dismissedAtKey(_uid),
+      _today.subtract(const Duration(days: 3)).millisecondsSinceEpoch,
+    );
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false, now: () => _today));
+    addTearDown(AgentCardGate.resetInstance);
+    final card = find.byKey(const ValueKey('home_agent_card'));
+    await mount(tester, readFlags: () async => tuned(agent: {'quiet_days_after_dismiss': 4}));
+    expect(card, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await mount(
+      tester,
+      readFlags: () async => tuned(
+        agent: {
+          'quiet_days_after_dismiss': 3,
+          'text': {'title': 'Ask Claude about your day'},
+        },
+      ),
+    );
+    expect(card, findsOneWidget);
+    expect(find.text('Ask Claude about your day'), findsOneWidget);
+    expect(prefs.getInt('homeDiscovery/agent/shows/$_uid'), 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // A dismissal made before this build has no time on record and stays final.
+    await prefs.remove(AgentCardGate.dismissedAtKey(_uid));
+    await mount(tester, readFlags: () async => tuned(agent: {'quiet_days_after_dismiss': 0}));
+    expect(card, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final percent in [0, 50, 99]) {
+    _testHome('a rule at $percent percent holds accounts out and counts both sides once on screen', (tester) async {
+      await seed(elapsed: 2);
+      final exposures = <(String, String)>[];
+      final inTest = HomeCardTuning(percent: percent).includes('mobile-home-mac-card', _uid);
+      await mount(
+        tester,
+        readFlags: () async => tuned(mac: {'percent': percent}),
+        recordExposure: (key, arm) => exposures.add((key, arm)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Get Omi for Mac'), inTest ? findsOneWidget : findsNothing);
+      expect(find.text('fallback'), inTest ? findsNothing : findsOneWidget);
+      expect(exposures, [('mobile-home-mac-card', inTest ? 'test' : 'control')]);
+      expect(SharedPreferencesUtil().getInt('homeDiscovery/mac/shows/$_uid'), inTest ? 1 : 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  _testHome('a rule at 100 percent counts no exposure', (tester) async {
+    await seed(elapsed: 2);
+    await mount(tester, recordExposure: (key, arm) => fail('No arm is drawn at 100 percent'));
+    expect(find.text('Get Omi for Mac'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

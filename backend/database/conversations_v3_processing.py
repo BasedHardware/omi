@@ -36,6 +36,7 @@ from utils.conversations import quality_levers, summary_delivery, terminal_settl
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.encryption import encrypt, decrypt
+from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 
 logger = logging.getLogger(__name__)
 
@@ -545,6 +546,7 @@ def settle_processing(
             metrics.safe_metric(lambda: summary_delivery.SETTLED_UNSUMMARIZED.labels(_lane(row), first).inc())
     if manual_visibility is not None:
         metrics.safe_metric(lambda: metrics.MANUAL_END_HOME.labels(*manual_visibility).inc())
+        record_custody_cohort_signal(uid, f'manual_end_home_{manual_visibility[0]}')
     if finish_settled:
         metrics.safe_metric(lambda: metrics.FINISH_NO_POINTER.labels('settled').inc())
     for row in done_rows:

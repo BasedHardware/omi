@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
@@ -317,6 +318,9 @@ func (s *Store) batchDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.Rea
 	item, err := s.mcpTranscript(uid, row, card, q)
 	if err != nil {
 		return nil, err
+	}
+	if selected, ok := item["conversation"].(mcpDoc); ok && (len(q.Fields) == 0 || slices.Contains(q.Fields, "transcript_truncated")) {
+		selected["transcript_truncated"] = item["truncated"]
 	}
 	item["id"], item["truncated_fields"] = q.ID, []string{}
 	return item, nil

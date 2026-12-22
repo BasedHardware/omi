@@ -146,7 +146,12 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("desktop-swift-ci.yml", "desktop-swift", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
     ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
-    ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
+    # SCA-10315 (FC-blobless-checkout-truncated-hydration): priority
+    # admission's sparse blobless checkout now keeps the job alive through a
+    # bounded recovery, and its candidate fetch retries inside the step
+    # ceiling, so 20 minutes admits checkout, recovery, fetch and diff instead
+    # of failing a clean commit during a brief github.com outage.
+    ("mobile-app-checks.yml", "admit", "timeout-minutes"): "20",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
     # SCA-9085 (FC-blobless-checkout-truncated-hydration): each detect/scope job
     # now carries a 10-minute checkout ceiling and a 10-minute hydration
@@ -517,6 +522,58 @@ class WorkflowTests(unittest.TestCase):
         # The sweep keys on actions/checkout@, not the step's display name.
         renamed = text.replace("name: Checkout code", "name: Fetch source")
         self.assertEqual(shallow_checkout_recovery_gaps(renamed), [])
+
+    def test_mobile_admit_checkout_and_candidate_fetch_retry_through_a_github_outage(self):
+        """SCA-10315: priority admission must ride out a brief github.com outage.
+
+        Mobile PR Checks run 50377052731 attempt 1 (job 155421790304, PR
+        29189) and run 50377325162 attempt 1 (job 155423616275) failed the
+        Priority / Verify priority runner admission checkout with
+        `Failed to connect to github.com port 443` and `could not fetch
+        a599ea2... from promisor remote`; both commits passed on attempt 2.
+        The sparse blobless checkout needs a bounded hydration recovery, and
+        the verify step's candidate fetch needs its own retry.
+        """
+        admit = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())["admit"]
+        admit_steps = steps(admit)
+        checkout = next(step for step in admit_steps if "uses: actions/checkout@" in step)
+        self.assertIn("id: checkout\n", checkout)
+        self.assertIn("continue-on-error: true", checkout)
+        self.assertIn("timeout-minutes: 5", checkout)
+        self.assertIn("ref: ${{ job.workflow_sha }}", checkout)
+        self.assertIn("filter: blob:none", checkout)
+        self.assertIn("sparse-checkout: .github/workflows", checkout)
+        recovery = admit_steps[admit_steps.index(checkout) + 1]
+        self.assertTrue(recovery.startswith("name: Recover checkout after a truncated fetch\n"))
+        self.assertIn("if: steps.checkout.outcome == 'failure'", recovery)
+        self.assertIn("timeout-minutes: 5", recovery)
+        self.assertIn("TARGET_SHA: ${{ job.workflow_sha }}", recovery)
+        self.assertIn("SPARSE_PATTERNS: .github/workflows", recovery)
+        for needed in (
+            "retry_deadline=$(( SECONDS + 240 ))",
+            "while :; do",
+            "remaining=$(( retry_deadline - SECONDS ))",
+            "sleep_for=$(( remaining / 2 ))",
+            "--filter=blob:none --depth=1",
+            "git sparse-checkout init --cone",
+            "git sparse-checkout set",
+            'git checkout --progress --force "$TARGET_SHA"',
+            "git diff --quiet HEAD --",
+        ):
+            self.assertIn(needed, recovery)
+        self.assertTrue(recovery.rstrip().endswith("exit 1"))
+
+        verify = next(step for step in admit_steps if "id: verify\n" in step)
+        self.assertIn("timeout-minutes: 5", verify)
+        for needed in (
+            "retry_deadline=$(( SECONDS + 240 ))",
+            "while :; do",
+            "remaining=$(( retry_deadline - SECONDS ))",
+            "sleep_for=$(( remaining / 2 ))",
+            'git fetch --no-tags --filter=blob:none --depth=1 origin "$CANDIDATE"',
+        ):
+            self.assertIn(needed, verify)
+        self.assertIn("exit 1", verify)
 
 
 if __name__ == "__main__":

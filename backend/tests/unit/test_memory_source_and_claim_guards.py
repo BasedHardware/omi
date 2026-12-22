@@ -5,7 +5,7 @@ an agent, "lives in the Netherlands" from one garbled 2-second segment, Instagra
 months tenure.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -13,9 +13,12 @@ import pytest
 
 from config.memory_l1_admission import MEMORY_CLAIM_DEDUPE_ENV, MEMORY_SOURCE_GUARD_ENV
 from models.conversation import Conversation
+from models.memory_apply import MemoryControlState, _materialize_memory_item
+from models.memory_contracts import DurableMemoryPatch
 from models.transcript_segment import TranscriptSegment
 from tests.support.memory_process_conversation import pc  # noqa: F401 - pytest fixture
 from utils.conversations import l1_admission, quality_levers, transcript_for_llm
+from utils.memory import canonical_memory_adapter
 
 GAME_SPECS = [
     "The game should allow gates to be built over walls and refund the wall's cost.",
@@ -59,8 +62,8 @@ def owner_said(content):
     return {'content': content, 'capture_context': {'attribution': 'user_spoken'}}
 
 
-def seg(sid, start, end, text='words'):
-    return SimpleNamespace(id=sid, start=start, end=end, text=text)
+def seg(sid, start, end, text='words', is_user=True):
+    return SimpleNamespace(id=sid, start=start, end=end, text=text, is_user=is_user)
 
 
 # --- voice work -----------------------------------------------------------------------------------------------
@@ -308,3 +311,38 @@ def test_imported_text_knows_the_owner_by_name(monkeypatch, pc):
     )
     result = pc._extract_memories_canonical('u', conversation, db_client=MagicMock())
     assert result.count == 1
+
+
+@pytest.mark.parametrize('days,backfill', [(190, True), (1, False)])
+def test_backfilled_conversation_memory_keeps_its_source_time_and_link(pc, days, backfill):
+    from models.memories import Memory, MemoryDB
+
+    said_at = datetime.now(timezone.utc) - timedelta(days=days)
+    memory = MemoryDB.from_memory(
+        Memory(content='The owner is building a memory system.'),
+        'u',
+        'old-card',
+        False,
+        source_id='old-card',
+        source_type='conversation',
+        source_captured_at=said_at,
+    )
+    payload = pc._canonical_conversation_write_payload(
+        memory, source_id='old-card', evidence_quotes=[], subject_kind='user', sensitivity_labels=[], segments=[]
+    )
+    write, _ = canonical_memory_adapter._canonical_extraction_apply_write(
+        'u',
+        payload,
+        control=MemoryControlState(uid='u', head_commit_id='c0', account_generation=1, source_generation=1),
+    )
+    patch = DurableMemoryPatch(**write.patch_payload)
+    assert patch.valid_from == (said_at if backfill else None)
+    item = _materialize_memory_item(
+        uid='u', patch=patch, evidence=write.evidence, commit_id='c1', sequence=1, account_generation=1
+    )
+    row = canonical_memory_adapter.memory_item_to_memorydb(item)
+    assert row.conversation_id == 'old-card'
+    assert row.valid_at == (said_at if backfill else item.captured_at)
+    # Storage time is unchanged: list order and the 48-hour short-term clock both read it.
+    assert datetime.now(timezone.utc) - row.created_at < timedelta(minutes=1)
+    assert item.expires_at > datetime.now(timezone.utc)

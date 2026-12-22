@@ -941,6 +941,7 @@ JOB_STATE_MODULES = (
     'utils/batch_pipeline/overflow_pump.py',
     'utils/batch_pipeline/record_seal_nojob.py',
     'utils/batch_pipeline/record_lease_append.py',
+    'utils/batch_pipeline/record_retry_next.py',
     'utils/batch_pipeline/merge.py',
     'database/record_partial.py',
     'database/batch_pipeline_artifact_missing.py',

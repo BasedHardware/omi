@@ -106,6 +106,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
+	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, logger, store)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
 		nativeRecord:   s.nativeRecord,
@@ -127,14 +128,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	registerSessionPrivacy(mux, privacyAuth, privacy)
 	registerRecordRetention(mux, privacyAuth, store)
-	purger := sessionPurger{store: privacy, queue: q, docs: docs,
-		objects: objects,
-		age: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "omi_session_privacy_oldest_pending_purge_age_seconds",
-			Help: "Age of the oldest pending Go session privacy purge, zero when none is pending.",
-		}),
-	}
-	registry.MustRegister(purger.age)
+	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, purgeMetrics: newPurgeMetrics(registry)}
 	outbox, err := openSessionOutbox(ctx, s.summary, writer)
 	if err != nil {
 		closeRuntime()

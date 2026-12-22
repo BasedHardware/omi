@@ -272,7 +272,14 @@ runs:
 
     - name: Delete huge unnecessary tools folder
       shell: bash
-      run: rm -rf /opt/hostedtoolcache
+      run: |
+        # Rename, then delete in the background: the foreground delete took 36 s p50.
+        if sudo mv /opt/hostedtoolcache /opt/hostedtoolcache.old; then
+          sudo install -d -m 777 /opt/hostedtoolcache
+          sudo sh -c 'nohup rm -rf /opt/hostedtoolcache.old >/dev/null 2>&1 &'
+        else
+          rm -rf /opt/hostedtoolcache
+        fi
 
     - name: Checkout workflow-owned deploy-control source
       uses: actions/checkout@v7

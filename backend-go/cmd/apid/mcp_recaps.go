@@ -26,6 +26,9 @@ func (p *mcpReads) recapPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQu
 	if q.LocalTime {
 		filters["timezone"] = q.Zone
 	}
+	if q.Fields != nil {
+		filters["fields"] = q.Fields
+	}
 	uid := c.Tenant()
 	offset, err := mcpoauth.Offset(q, uid, recapTool, filters)
 	if err != nil {
@@ -50,6 +53,15 @@ func (p *mcpReads) recapPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQu
 	})
 	if err != nil {
 		return nil, err
+	}
+	if q.Fields != nil {
+		keep := q.Fields
+		if len(keep) == 0 {
+			keep = []string{"id", "status"}
+		}
+		for i, row := range rows {
+			rows[i] = mcpoauth.Project(row, keep, "date")
+		}
 	}
 	n, err := admittedRows(rows, q.Limit)
 	if err != nil {

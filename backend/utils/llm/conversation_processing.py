@@ -45,7 +45,7 @@ from utils.conversations.meeting_participants import MeetingRoster
 from utils.conversations.reprocess_contract import EmptyAppResult
 
 from utils.llm.conversation_notes_prompts import (
-    ACTION_ITEM_EXTRACTION_RULES,
+    action_item_extraction_rules,
     conversation_notes_static_instructions as _conversation_notes_static_instructions,
 )
 from utils.conversations.wake_word import (
@@ -458,7 +458,7 @@ Calendar invitees are expected participants only. Screen-shown names are observe
 listing data only. Neither establishes attendance or binds an audio cluster to a
 person. Attribute speech only from the original speaker map or direct evidence.
 Do not infer attendance, absence, or a no-show from either listing.
-""" + '\n\n' + ACTION_ITEM_EXTRACTION_RULES,
+""" + '\n\n' + action_item_extraction_rules(),
         schema=StructuredExtraction,
         budget=Budget(turns=1, tool_calls=0, deadline_seconds=capped_deadline_seconds(NOTES_LOOP_DEADLINE_SECONDS)),
     )

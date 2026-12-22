@@ -382,7 +382,7 @@ env:
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "100"
+    value: "0"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
     value: "true"
   - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED
@@ -1297,4 +1297,7 @@ podMonitoring:
     - omi_stt_stream_close
     - omi_stt_window_first_text_seconds
     - omi_sync_bridge_absorbed
+    - omi_sync_bridge_kept_source
+    - omi_sync_custody_cohort_signals
+    - omi_sync_custody_telemetry_errors
     - omi_sync_published_rows

@@ -241,6 +241,7 @@ func mcpCard(r docstore.ScanRow, zone string) (mcpDoc, error) {
 	for _, k := range []string{"created_at", "started_at", "finished_at"} {
 		card[k] = f[k]
 	}
+	card["is_backfill"] = mcpBackfill(f)
 	card["updated_at"] = r.UpdateTime
 	card["revision"] = mcpRevision(card)
 	loc, err := time.LoadLocation(zone)
@@ -255,6 +256,15 @@ func mcpCard(r docstore.ScanRow, zone string) (mcpDoc, error) {
 		}
 	}
 	return card, nil
+}
+
+func mcpBackfill(f mcpDoc) bool {
+	arrival, arrived := f["arrival_at"].(time.Time)
+	recorded, ok := f["finished_at"].(time.Time)
+	if !ok {
+		recorded, ok = f["started_at"].(time.Time)
+	}
+	return arrived && ok && arrival.Sub(recorded) > 7*24*time.Hour
 }
 
 // Python's revision digest uses sorted keys and the default json separators.

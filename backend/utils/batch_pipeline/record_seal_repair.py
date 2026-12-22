@@ -11,6 +11,7 @@ from typing import Any
 
 from utils.observability.queue_flow import record_queue_rows
 from google.cloud import firestore
+from config.capture_retention import RETAINED_AT
 from config.record_seal_rules import overlap_trim_enabled, upload_failed_repair_enabled
 from config import record_seal_repair as repair_config
 
@@ -92,6 +93,8 @@ def seal_refusal(
 ):
     if job.get('state') != 'record_pending' or not job.get('record_content_id'):
         return 'not_pending'
+    if RETAINED_AT in row:
+        return 'state_changed'
     if row.get('record_lane_owner') not in {'batch_live_v1', 'batch_sync_v1'}:
         return 'not_batch_owned'
     if row.get('record_audio_partial'):

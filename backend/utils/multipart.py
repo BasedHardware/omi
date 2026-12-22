@@ -84,15 +84,23 @@ class MultipartMaxPartSizeRoute(APIRoute):
         async def attributed_route_handler(request: Request):
             # SCA-3376: every final POST answer on the sync upload routes is counted once,
             # with its reason and the Firestore reads it cost. The answer itself is unchanged.
-            if request.method != 'POST' or self.path not in attribution.ROUTES or not attribution.enabled():
+            if request.method != 'POST' or self.path not in attribution.ROUTES:
                 return await custom_route_handler(request)
-            observation = attribution.begin(self.path)
+            observation = attribution.begin(self.path) if attribution.enabled() else None
+
+            def finish(answer: Any) -> None:
+                if observation is not None:
+                    observation.finish(answer, headers=request.scope.get('headers', ()))
+                elif self.path == receipt_telemetry.ROUTE:
+                    # The original receipt record is independent of the attribution switch.
+                    attribution.record_legacy_receipt(answer)
+
             try:
                 response = await custom_route_handler(request)
             except BaseException as error:
-                observation.finish(error)
+                finish(error)
                 raise
-            observation.finish(response)
+            finish(response)
             return response
 
         async def custom_route_handler(request: Request):
@@ -128,22 +136,14 @@ class MultipartMaxPartSizeRoute(APIRoute):
             try:
                 response = await original_route_handler(request)
             except StarletteHTTPException as error:
-                # The capture-receipts route is the one path whose final 503s are
-                # reconciled against Cloud Run request logs. Wrapping here sees
-                # dependency exits (the coverage limiter, auth, the stage gate)
-                # as well as the handler's own answer. Other paths pass through.
                 if self.path in attribution.ROUTES and error.status_code == 503:
                     error.headers = dict(error.headers or {})
                     if not any(key.lower() == 'retry-after' for key in error.headers):
                         error.headers['Retry-After'] = '30'
-                if self.path == receipt_telemetry.ROUTE and error.status_code == 503:
-                    receipt_telemetry.record_final_503(error)
                 raise
             # Includes dependency and wrapper exits even with attribution off.
             if self.path in attribution.ROUTES and response.status_code == 503:
                 response.headers.setdefault('Retry-After', '30')
-            if self.path == receipt_telemetry.ROUTE and getattr(response, 'status_code', None) == 503:
-                receipt_telemetry.record_final_503(response)
             return response
 
         return attributed_route_handler

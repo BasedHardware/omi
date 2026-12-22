@@ -86,6 +86,11 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	})
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		s.count("read") // The deletion marker blocked the callback.
+		// Account deletion can be cancelled. ErrDeleted would permanently
+		// retire this upload session and refuse subsequent audio.
+		if kind, _ := row.Kind.Normalize(); kind == session.ExternalUpload {
+			return session.SummaryDeferred, err
+		}
 		return session.SummaryDeferred, session.ErrDeleted
 	}
 	if err != nil {

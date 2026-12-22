@@ -29,7 +29,42 @@ moving the other cards. A failed or late read shows the fallback until the next 
 Without a remembered pendant the rules are not read and the agent row keeps its ordinary schedule.
 That includes an account an earlier build held in the agent control arm.
 
-**Earlier builds.** A build without this change keeps the experiment while a rule is on: it
+## Changing a card from the server
+
+Each rule can carry a JSON payload, which the app reads together with the rule. No payload keeps
+the card exactly as described above. Every field is optional.
+
+| Field | Changes | Built in |
+|---|---|---|
+| `text.title`, `text.subtitle` | The card's line and a second line under it. One string for every language, or a map by locale (`pt_BR`, then `pt`); a language the map lacks keeps the app's own string. `{count}` in the tasks card's text is the number of open tasks | The app's strings, no second line |
+| `first_day`, `every_days` | The first local day the card owns and how often it returns | Agent 2, Mac 3, tasks 4; every 3 days |
+| `show_days` | The exact local days the card owns; replaces the two fields above | None |
+| `max_shows` | Local days on screen after which the card stops, counted from the first build that reads payloads | No limit |
+| `quiet_days_after_dismiss` | Days before a dismissed card may return; for tasks also after a tap | Agent and Mac never return; tasks 14 |
+| `min_open_tasks` | Open tasks the tasks card needs | 5 |
+| `percent` | Share of admitted accounts that get the card, by a hash of the rule key and the account, so the same accounts stay in as it grows. The others keep Home without the card. Below 100 both sides send `$feature_flag_called` (`test` or `control`) once the slot is on screen | 100, no exposure event |
+
+When two cards own the same day, the first eligible one in the order agent, Mac, tasks shows. A
+dismissal made before the first build that reads payloads has no time on record and stays final. A
+Mac card retired by opening the share sheet never returns.
+
+A payload with a wrong type or an out-of-range number in any known field is ignored whole: the
+built-in card shows to everyone the rule admits, and the app sends `fallback_triggered` once for
+that payload. Fields a build does not know are ignored. A change reaches a phone at its next rule
+read: Home, in the foreground, every two minutes.
+
+```
+cd backend
+python scripts/omi_flags.py set mobile-home-mac-card --reason "new Mac wording, weekly, four times" \
+  --payload '{"text":{"title":"Your Omi notes, on your Mac"},"every_days":7,"max_shows":4}'
+python scripts/omi_flags.py set mobile-home-mac-card --no-payload --reason "back to the built-in card"
+```
+
+A new card, a new action, another icon or layout and a new eligibility rule still need an app
+change: a Shorebird patch when it is Dart only, a store build otherwise.
+
+**Earlier builds.** A build before the payload change (#29493) ignores payloads and shows the built-in card to every admitted account. A build without the
+2026-12-21 change keeps the experiment while a rule is on: it
 splits accounts 50/50 by the first byte of SHA-256 over `<key>.arm.v1.<uid>` (below 128 is
 `control`), shows the card to the `test` half only and sends `$feature_flag_called` for both halves.
 An account in `control` gets the cards once its build carries this change, by a store update or a
@@ -53,3 +88,32 @@ that 14-day window completed for any account.
 Earlier builds could record a Mac assignment outside the viewport, and builds before the AI
 disconnect fix did not remember an AI control assignment. Report those builds separately in any
 later analysis of the recorded exposures.
+
+## Server-defined cards
+
+One more rule, `mobile-home-cards`, lists cards the server defines itself, for builds that read it
+(first store build after 2026-12-21; not an experiment). It is off by default and shows nothing
+until its payload lists a card:
+
+```
+cd backend
+python scripts/omi_flags.py set mobile-home-cards --active --rollout 100 --reason "new-features note" \
+  --payload '{"cards":[{"id":7,"text":{"title":"See what is new in Omi"},"action":"https://www.omi.me/pages/new","end":"2027-01-05","max_shows":3}]}'
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | A whole number that never changes for a card. It names the card in its events and in what the phone remembers about it |
+| `text.title`, `text.subtitle` | Required title and optional second line: one string, or a map by locale. A phone whose language the map lacks uses `en`, and skips the card when there is none |
+| `action` | `tasks`, `connect_agent`, or an https page on omi.me. Anything else drops the card |
+| `start`, `end` | Local dates, both included |
+| `first_day`, `every_days`, `show_days`, `max_shows`, `quiet_days_after_dismiss`, `percent` | As for the three cards above. Built in: every day, no limit, a tap or a dismissal is final, 100 percent |
+
+A card uses the existing one-line row in the same slot, for accounts with a remembered pendant. It
+shows only on a day none of the three cards above takes, in list order, at most 20 cards. An entry
+with a wrong field or a repeated id is left out and reported once (`fallback_triggered`); the others
+stay. `Home Remote Card Shown`, `Tapped` and `Dismissed` carry `card_id`. A card below 100 percent
+sends `$feature_flag_called` for `mobile-home-cards.<id>`, and its held-out accounts see no other
+server-defined card that day.
+
+A new place to open, another layout and a card outside this slot still need an app change.

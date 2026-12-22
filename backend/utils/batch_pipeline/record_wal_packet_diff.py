@@ -36,6 +36,7 @@ from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactRead
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.input_retention import artifact_missing
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet, index_live, overlap, tick
+from utils.batch_pipeline.record_wal_duplicate import rollover_qualifier
 from utils.batch_pipeline.record_wal_sample import (
     SampleReads,
     admitted_positions,
@@ -168,7 +169,7 @@ def _holes(count: int, placed) -> tuple[tuple[int, int], ...]:
     return tuple(holes)
 
 
-def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None) -> PacketDiff:
+def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, qualify=None) -> PacketDiff:
     """Compare staged ``(name, size, packets)`` files with live packet runs.
 
     With ``admitted`` (``(run, packet)`` indexes the record jobs admitted), a packet placed on a
@@ -185,7 +186,10 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None) -> Packe
         if not wal:
             unsupported = True
             continue
-        placed = _extend(wal, runs, overlap(wal, runs, live_index, check), check)
+        anchors = overlap(wal, runs, live_index, check)
+        if qualify is not None and not qualify(name, wal, anchors):
+            return PacketDiff('not_attested')
+        placed = _extend(wal, runs, anchors, check)
         if admitted is not None:
             placed = {index: where for index, where in placed.items() if where in admitted}
         if claimed.intersection(placed.values()):
@@ -381,6 +385,9 @@ def verdict(
     artifacts: Any = None,
     coalesced=False,
     files=None,
+    source_claims=None,
+    retained=None,
+    allow_chunk_windows=True,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
 
@@ -398,7 +405,10 @@ def verdict(
     """
     slices = (attestation or {}).get('slices')
     has_attested = isinstance(slices, list) and bool(slices)
-    if not has_attested:
+    # Rollover must prove exact raw offsets from the committed jobs even if the intake
+    # carries an attestation. A stale or contradictory table cannot broaden coverage.
+    derive = not has_attested or not allow_chunk_windows
+    if derive:
         if coalesced:
             return PacketDiff('not_attested')
         try:
@@ -409,8 +419,8 @@ def verdict(
     try:
         reads = SampleReads(budget)
         generation, row = authority_reads.authority(store, uid, cid, source, device, budget, reads)
-        if not has_attested:
-            slices = _derive_slices(
+        if derive:
+            derived = _derive_slices(
                 uid,
                 cid,
                 generation,
@@ -419,28 +429,40 @@ def verdict(
                 artifacts,
                 private_archive_bucket(),
                 budget,
-                allow_chunk_windows=True,
+                allow_chunk_windows=allow_chunk_windows,
             )
-            if not slices:
+            if not derived or (has_attested and derived != slices):
                 return PacketDiff('not_attested')
+            slices = derived
         if files is None:
             files = read_staged_packets(paths, budget, normalize_opus_names=True)
         versions: list = []
         read_opus_manifest_inventory(
-            uid, cid, budget, versions=versions, max_listed=MAX_LISTED_OBJECTS, max_packs=MAX_PACKS
+            uid,
+            cid,
+            budget,
+            versions=versions,
+            max_listed=MAX_LISTED_OBJECTS,
+            max_packs=MAX_PACKS,
+            strict_s1=source_claims is not None or retained is not None,
         )
         # Owner, consent and privacy must not have moved while the manifests were read.
         authority_reads.authority(store, uid, cid, source, device, budget, reads, expected_generation=generation)
         ordered = sorted(versions, key=lambda item: item[2][0].start)
         runs = [item[2] for item in ordered]
-        result = diff(
-            files,
-            runs,
-            budget.timeout,
-            admitted_positions(slices, ordered, budget, allow_chunk_windows=True),
-        )
+        admitted = admitted_positions(slices, ordered, budget, allow_chunk_windows=allow_chunk_windows)
+        qualify = None
+        if retained is not None:
+            if not retained.disjoint(slices, ordered):
+                return PacketDiff('not_attested')
+            qualify = retained.qualifier(source_claims, runs, admitted, ordered, budget)
+        elif source_claims is not None:
+            qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget)
+        result = diff(files, runs, budget.timeout, admitted, qualify=qualify)
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
+            if retained is not None and not retained.verify(ordered, budget):
+                return PacketDiff('not_attested')
             recheck_manifest_inventory(versions, budget)
         return result
     except (BatchPrivacyBlocked, HandoffConflict, PermissionError):
@@ -615,33 +637,9 @@ async def evaluate(
     coalesced=False,
 ) -> str:
     """Count one verdict for ``mode`` (shadow or enforce) and return its state. Never raises."""
-    if not _slot.acquire(blocking=False):
-        metrics.packet_diff.labels(mode, 'skipped_busy').inc()
-        return 'skipped_busy'
-    started = time.monotonic()
-    budget = ArtifactReadBudget(started + DEADLINE_SECONDS, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
 
-    def finished(_task):
-        # Only when the blocking read has really ended, so a cancelled request cannot
-        # free the slot while its thread still runs.
-        _slot.release()
-        elapsed = time.monotonic() - started
-        metrics.packet_diff_seconds.inc(elapsed)
-        metrics.packet_diff_fetch_bytes.inc(budget.received_bytes)
-        metrics.packet_diff_duration_seconds.observe(elapsed)
-        metrics.packet_diff_fetch_bytes_hist.observe(budget.received_bytes)
-
-    has_attested = isinstance((attestation or {}).get('slices'), list) and bool((attestation or {}).get('slices'))
-    if has_attested:
-        coro = run_blocking(
-            sync_executor, verdict, paths, uid, cid, source, device, store, budget, mode == 'enforce', attestation
-        )
-    else:
-        # Both shadow and enforce may derive slices from committed jobs; both include 48 kHz
-        # chunk_window slices derived from AAD-authenticated OMIRECORD1 manifests.
-        coro = run_blocking(
-            sync_executor,
-            verdict,
+    def check(budget):
+        result = verdict(
             paths,
             uid,
             cid,
@@ -655,12 +653,36 @@ async def evaluate(
             artifacts=artifacts_factory,
             coalesced=coalesced,
         )
-    task = asyncio.ensure_future(coro)
+        return result, None
+
+    result, _ = await bounded_check(mode, check)
+    return result.state
+
+
+async def bounded_check(mode, check):
+    """Share one slot and deadline across packet proof and any enclosing replay checks."""
+    if not _slot.acquire(blocking=False):
+        metrics.packet_diff.labels(mode, 'skipped_busy').inc()
+        return PacketDiff('skipped_busy'), None
+    started = time.monotonic()
+    budget = ArtifactReadBudget(started + DEADLINE_SECONDS, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
+
+    def finished(_task):
+        # Only when the blocking read has really ended, so a cancelled request cannot
+        # free the slot while its thread still runs.
+        _slot.release()
+        elapsed = time.monotonic() - started
+        metrics.packet_diff_seconds.inc(elapsed)
+        metrics.packet_diff_fetch_bytes.inc(budget.received_bytes)
+        metrics.packet_diff_duration_seconds.observe(elapsed)
+        metrics.packet_diff_fetch_bytes_hist.observe(budget.received_bytes)
+
+    task = asyncio.ensure_future(run_blocking(sync_executor, check, budget))
     task.add_done_callback(finished)
     try:
-        result = await asyncio.shield(task)
+        result, reply = await asyncio.shield(task)
     except Exception:
-        result = PacketDiff('check_failed')
+        result, reply = PacketDiff('check_failed'), None
     metrics.packet_diff.labels(mode, result.state).inc()
     metrics.packet_diff_audio_seconds.labels(mode, 'matched').inc(result.matched_seconds)
     metrics.packet_diff_audio_seconds.labels(mode, 'unmatched').inc(result.unmatched_seconds)
@@ -674,4 +696,4 @@ async def evaluate(
         budget.received_bytes,
         budget.objects,
     )
-    return result.state
+    return result, reply

@@ -203,6 +203,8 @@ from utils.sync.input_limits import BackfillInputLimitExceeded, validate_backfil
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
 from utils.batch_pipeline.record_wal_positions import observe_upload
+from utils.batch_pipeline.record_wal_rollover import strict_s1
+from utils.batch_pipeline import record_wal_unsigned
 from utils.sync.files import (
     decode_files_to_wav,
     detect_source_from_filenames,
@@ -833,6 +835,7 @@ async def sync_local_files_v2(
     x_omi_upload_wal_seal_age_ms: Optional[List[str]] = Header(
         None, alias='X-Omi-Upload-Wal-Seal-Age-Ms', include_in_schema=False
     ),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
     """
     Async version of sync-local-files. Saves raw files and returns 202
@@ -1411,7 +1414,7 @@ async def sync_local_files_v2(
             OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL.labels(protocol='coverage_v1' if compatible else 'legacy').inc()
             recovery_target = getattr(response, 'coverage_wait_conversation', None)
             recovery_wait_observed = bool(recovery_file_ids and recovery_target and recovery_target != '-')
-            if recovery_device and recovery_wait_observed:
+            if recovery_device and recovery_wait_observed and not getattr(response, 'awaiting_recovery', False):
                 await run_blocking(
                     db_executor,
                     remember_recovery_waits,
@@ -1488,6 +1491,16 @@ async def sync_local_files_v2(
             capture_claims=capture_claims,
             legacy_mode=legacy_mode,
             **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
+            # Only an exact, addressable upload can later prepare a grant. Never
+            # treat a rejected recovery header as a fresh wait.
+            recovery_file_ids=(
+                recovery_file_ids
+                if recovery_file_ids
+                and (x_omi_wal_coverage_recovery is None or coverage_recovery_handle is not None)
+                and routing_pin.engine == 'python'
+                and (supplied_conversation_id or recording_session_id)
+                else None
+            ),
         )
         owner = record_snapshot.get('record_lane_owner')
         # Repair was bound to an original Python job before archive. Recheck it in intake.
@@ -1508,6 +1521,46 @@ async def sync_local_files_v2(
             except go_session_intake.GoAdmissionUnavailable:
                 return sync_unavailable_response('go_status_missing')
         else:
+            # Only the first lookup knows the original target and complete multipart.
+            # Carry the first exclusion to the mismatch branch, without re-running any gate.
+            # Classify the evidence envelope even when an earlier gate excludes this request.
+            unsigned = None
+            if (
+                not has_server_capture_proof
+                and x_omi_sync_capture_manifest is None
+                and x_omi_capture_evidence is not None
+                and supplied_conversation_id
+                and recording_session_id
+                and batch_policy.live_admission_enabled
+            ):
+                unsigned = record_wal_unsigned.candidate(uid, request, routing_pin, record_end)
+            rollover_s1 = bool(
+                x_omi_capture_evidence is not None
+                and (has_server_capture_proof or unsigned is not None)
+                and request is not None
+                and strict_s1(request, capture_claims, manifest_claims)
+            )
+            rollover_skip = None
+            if not supplied_conversation_id or supplied_conversation_id != conversation_id or not recording_session_id:
+                rollover_skip = 'skip_target'
+            elif session_pin or end_id:
+                rollover_skip = 'skip_pin_or_checkpoint'
+            elif recovery_hint or recovery_source_id:
+                rollover_skip = 'skip_recovery'
+            elif ledger or should_lock or routing_pin.engine != 'python':
+                rollover_skip = 'skip_routing'
+            elif custody_lease.upload_session(uid, conversation_id):
+                rollover_skip = 'skip_lease'
+            elif (
+                x_omi_wal_coverage_recovery is not None
+                or x_omi_upload_recovered not in (None, '0')
+                or x_omi_upload_journal_recovery not in (None, 'fresh')
+            ):
+                rollover_skip = 'skip_recovery'
+            elif x_omi_capture_evidence is not None and not rollover_s1:
+                rollover_skip = 'skip_capture_evidence'
+            elif filenames != upload_filenames or not len(paths) == len(set(filenames)) == len(filenames):
+                rollover_skip = 'skip_multipart'
             record_response = await route_record(
                 uid=uid,
                 conversation_id=conversation_id if isinstance(conversation_id, str) else None,
@@ -1518,6 +1571,10 @@ async def sync_local_files_v2(
                 byok_enabled=byok_enabled,
                 policy=batch_policy,
                 loaded_conversation=record_snapshot if owner else None,
+                rollover_target=supplied_conversation_id if rollover_skip is None else None,
+                rollover_skip=rollover_skip,
+                rollover_s1=rollover_s1,
+                rollover_unsigned=unsigned if rollover_s1 else None,
                 evidence=intake_evidence,
                 **({'replay_pin': session_pin} if session_pin else {}),
             )

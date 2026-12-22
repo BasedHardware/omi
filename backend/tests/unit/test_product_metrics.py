@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
 
@@ -315,7 +318,15 @@ def test_observe_per_user_daily_does_not_replay_crossings_after_pod_rotation(cou
 def test_only_daily_thresholds_are_preinitialized():
     names = set(OMI_PRODUCT_EVENT_TOTAL._labelnames)
     assert names == {'event', 'client_kind', 'app_build', 'outcome', 'source', 'op'}
-    assert not any(family.samples for family in OMI_PRODUCT_EVENT_TOTAL.collect())
+    # A fresh interpreter: in a shared pytest process an earlier test file may have counted an event.
+    code = (
+        "from utils import product_metrics; from utils.metrics import OMI_PRODUCT_EVENT_TOTAL; "
+        "print(any(family.samples for family in OMI_PRODUCT_EVENT_TOTAL.collect()))"
+    )
+    backend = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    out = subprocess.run([sys.executable, "-c", code], cwd=backend, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip().splitlines()[-1] == "False"
     over_names = set(OMI_PRODUCT_EVENT_USER_DAILY_OVER_TOTAL._labelnames)
     assert over_names == {'event', 'threshold'}
     over_children = {

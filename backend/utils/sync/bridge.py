@@ -29,7 +29,7 @@ from config.sync_bridge_containment import (
     contained_donor_merge_enabled,
     contained_donor_merge_mode,
 )
-from config.sync_finalize import sync_bridge_custody_keeps_source, sync_finalize_target_recovery_enabled
+from config.sync_finalize import custody_keep_admission, sync_finalize_target_recovery_enabled
 from models.finalization_owner import python_owns_finalization
 from prometheus_client import Counter
 from utils.conversations.recorded_time import segment_span, segment_span_is_exact
@@ -46,6 +46,7 @@ from database.sync_bridges import mark_sync_bridge_cleaned
 from utils.conversations.action_item_refresh import transfer_donor
 from utils.conversations.merge_conversations import copy_sync_bridge_audio, retract_sync_bridge_source
 from utils.metrics import OMI_SYNC_BRIDGE_CONTAINED_DONOR_SHADOW_TOTAL, OMI_SYNC_BRIDGE_RETRACTION_TOTAL
+from utils.sync.custody_keep_metrics import record_custody_keep
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import (
     ContainedDonorShadowOutcome,
@@ -280,12 +281,15 @@ def _finish_pending_live_bridge(uid: str, conversation_id: str, *, require_pytho
         logger.debug('event=sync_bridge outcome=superseded reason=pending_live_anchor')
         return conversation_id
     except SyncAssignmentConflict as error:
-        if error.subtype == SyncAssignmentConflictReason.V3_CUSTODY and sync_bridge_custody_keeps_source(uid):
+        admission = custody_keep_admission(uid) if error.subtype == SyncAssignmentConflictReason.V3_CUSTODY else None
+        if admission is not None:
             # Custody refuses to fold this source into the target (any CustodyBlocked
             # reason; most repeat on every retry). Keep the source as its own record, as
             # assignment already does without an explicit target (#28140). The pending
             # marker stays, so a later bridge can still fold it while custody allows.
-            logger.info('event=sync_bridge outcome=kept_source reason=v3_custody')
+            # Counted before the sampled log line: one increment per keep, by admitting entry.
+            record_custody_keep(admission)
+            logger.info('event=sync_bridge outcome=kept_source reason=v3_custody admission=%s', admission)
             return conversation_id
         if error.subtype != SyncAssignmentConflictReason.CONTAINED_DONOR_NOT_CONTAINED:
             raise

@@ -285,12 +285,12 @@ void main() {
   });
 
   test('the legacy missing route and a successful empty response keep the original terms', () {
-    expect(onboardingPaywallTestsFromResponse(404, '{"detail":"Not Found"}'),
+    expect(onboardingPaywallTestsFromResponse(404, '{"detail":"Not Found"}')?.arms,
         isA<wire.GeneratedOnboardingPaywallTestsResponse>());
-    final empty = onboardingPaywallTestsFromResponse(200, '{}')!;
+    final empty = onboardingPaywallTestsFromResponse(200, '{}')!.arms;
     expect(empty.trialTerms, isNull);
     expect(empty.placement, isNull);
-    final assigned = onboardingPaywallTestsFromResponse(200, '{"trial_terms":"yearly_only","placement":"both"}')!;
+    final assigned = onboardingPaywallTestsFromResponse(200, '{"trial_terms":"yearly_only","placement":"both"}')!.arms;
     expect(assigned.trialTerms, TrialTerms.yearlyOnly);
     expect(assigned.placement, 'both');
     expect(onboardingPaywallTestsFromResponse(404, '{"detail":"missing reader"}'), isNull);
