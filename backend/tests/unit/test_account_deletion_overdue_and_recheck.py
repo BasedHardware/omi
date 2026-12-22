@@ -14,6 +14,7 @@ from database import account_deletion_recheck as recheck_db
 from database.pinecone_partition_state import PartitionKey
 from services.users import account_deletion_recheck as recheck
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from database import owner_data_registry
 
 MONITORING_DIR = Path(__file__).resolve().parents[2] / 'deploy' / 'monitoring'
 NOW = datetime(2026, 1, 31, 12, 0, tzinfo=timezone.utc)
@@ -29,6 +30,12 @@ CLEAN = {
     'vector_nonempty_namespaces': [],
     'probe_errors': [],
 }
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 class _Markers:
@@ -344,6 +351,8 @@ def test_a_finished_t7_check_is_recorded_and_leaves_the_due_query(monkeypatch, r
     db = StrictFirestore({('account_deletions', UID): _due_row()})
     monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: [_due_row(uid=UID)])
     monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN | result)
+    # A sign-in that exists again keeps leftovers as a recorded result; the re-run is tested below.
+    monkeypatch.setattr(recheck, '_sign_in_exists', lambda _uid: True)
 
     assert recheck.run_due_t7_checks(firestore_client=db, now=NOW)[status] == 1
     row = db.rows[('account_deletions', UID)]
@@ -574,3 +583,21 @@ def test_monitoring_manifests_match_the_logged_events():
     kind_extractor = overdue_metric['labelExtractors']['kind']
     pattern = re.search(r'"(kind=[^"]+)"', kind_extractor).group(1)
     assert re.search(pattern, 'event=account_deletion_overdue kind=billing_failed count=1').group(1) == 'billing_failed'
+
+
+@pytest.mark.parametrize('signed_up_again', [False, True])
+def test_t7_leftovers_hand_the_wipe_back_unless_the_sign_in_exists_again(monkeypatch, signed_up_again):
+    reopened = []
+
+    def get_user(uid):
+        if not signed_up_again:
+            raise recheck.firebase_auth.UserNotFoundError('absent')
+
+    monkeypatch.setattr(recheck.firebase_auth, 'get_user', get_user)
+    monkeypatch.setattr(recheck, 'reopen_user_deletion_wipe', lambda uid, _check: reopened.append(uid) or True)
+    monkeypatch.setattr(recheck.recheck_db, 'list_due_t7_rechecks', lambda **_kw: [{'uid': UID}])
+    monkeypatch.setattr(recheck.recheck_db, 'record_t7_recheck', lambda *_a, **_kw: 'residual_found')
+    monkeypatch.setattr(recheck, '_storage_targets', lambda *_a, **_kw: [])
+    monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: {**CLEAN, 'residual': True})
+    recheck.run_due_t7_checks(now=NOW)
+    assert reopened == ([] if signed_up_again else [UID])

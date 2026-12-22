@@ -12,6 +12,13 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from database.user_data_deletion import purge_user_subtree
 from scripts.batch_pipeline_ttl import ttl_resources
 from utils.batch_pipeline.retention import delete_batch_object, purge_batch_storage_owner
+from database import owner_data_registry
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 def test_pending_privacy_artifact_repairs_identity_only_after_object_erasure(monkeypatch):
