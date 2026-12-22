@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -16,6 +17,8 @@ from tests.unit.test_sync_poll_limit import poll_client, poll_lua, poll_redis  #
 from tests.unit.test_wal_retry_precheck import multipart_sync  # noqa: F401
 from tests.unit.test_record_wal_handoff import CID, ROW_PATH, UID, world  # noqa: F401
 from utils.batch_pipeline import live_upload as live
+
+from utils.sync import capture_manifest, fsr_metadata, provenance
 
 HEADER = 'X-Omi-Record-Retry'
 NOW = datetime.now(timezone.utc)
@@ -98,7 +101,20 @@ async def test_expired_request_requires_bound_session(stalled, session):
 
 
 @pytest.mark.parametrize('platform', ['ios', 'android'])
-def test_session_only_multipart_retries_keep_custody(poll_client, multipart_sync, monkeypatch, platform):
+@pytest.mark.parametrize('route', ['sync-local-files', 'capture-receipts/upload'])
+@pytest.mark.parametrize(
+    'veto',
+    [
+        None,
+        'manifest',
+        'deferred',
+        'is_locked',
+        'discarded',
+        'record_audio_closed',
+        'retained_without_transcription_at',
+    ],
+)
+def test_multipart_retries_keep_custody(poll_client, multipart_sync, monkeypatch, platform, route, veto):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'off')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
@@ -136,12 +152,40 @@ def test_session_only_multipart_retries_keep_custody(poll_client, multipart_sync
     monkeypatch.setattr(sync, 'resolve_batch_policy', lambda _: policy)
     headers = {'X-App-Platform': platform, 'X-Device-Id-Hash': 'abcdef01'}
     stamp = int(NOW.timestamp()) - 7200
-    endpoint = (
-        f'/v2/sync-local-files?recording_session_id={SESSION}&audio_start_seconds={stamp}&audio_end_seconds={stamp+1}'
-    )
+    if route == 'capture-receipts/upload':
+        monkeypatch.setitem(poll_client.app.dependency_overrides, sync.shared_receipt_http.expand_upload, lambda: None)
+    endpoint = f'/v2/{route}?recording_session_id={SESSION}&audio_start_seconds={stamp}&audio_end_seconds={stamp+1}'
     files = [('files', (f'audio_omi_{stamp}.bin', b'\0\0\0\x01x'))]
+    reads = []
+    if veto:
+        row.update(started_at=NOW - timedelta(hours=3), finished_at=NOW - timedelta(hours=1))
+        if veto != 'manifest':
+            row[veto] = True
+        db.rows[(*owner, 'conversations', CID)] = row
+
+        def project(uid, cid, *, field_paths):
+            assert (uid, cid) == ('owner', CID)
+            reads.append(field_paths)
+            return {k: row[k] for k in field_paths if k in row}
+
+        monkeypatch.setattr(
+            sync, '_capture_matches_server_conversation', provenance.capture_matches_server_conversation
+        )
+        monkeypatch.setattr(fsr_metadata, 'lever_enabled', lambda key, uid: key == 'backfill_task_reads')
+        monkeypatch.setattr(provenance.conversations_db, 'get_conversation_raw_snapshot', project)
+        endpoint += f'&conversation_id={CID}'
+        name, audio = files[0][1]
+        claims = [{'name': name, 'sha256': hashlib.sha256(audio).hexdigest()}]
+        headers['X-Omi-Sync-Capture-Manifest'] = capture_manifest.issue_capture_manifest(
+            'owner', row['client_device_id'], CID, claims
+        )
     for _ in range(2):
         reply = poll_client.post(endpoint, headers=headers, files=files)
+        if veto:
+            assert reads and reads[-1] == fsr_metadata.PROVENANCE_FIELDS
+        if veto not in (None, 'manifest'):
+            assert reply.status_code == 409 and HEADER not in reply.headers, reply.text
+            continue
         assert reply.status_code == 503, reply.text
         assert reply.json()['code'] == 'record_capture_pending'
         assert reply.headers[HEADER] == 'missing-jobs-v1'

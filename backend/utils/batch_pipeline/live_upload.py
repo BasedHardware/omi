@@ -927,7 +927,7 @@ async def _registered_record_response(
         generation = tx.check_privacy(uid, (conversation_id,))
         prior = tx.get('content', f'{uid}/{content_id}')
         if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
-            return prior, [], None, False, False
+            return prior, [], None, False, False, False
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
         coalesced = bool(intake.get('coalesce_group'))
@@ -949,10 +949,24 @@ async def _registered_record_response(
             and tx.get('content', f'{uid}/{content}').get('engine') != 'go'
             and duplicate_ledger.completed_alias_status(tx, uid, conversation_id, content, intake, generation)
         )
-        return prior, jobs, _current_attestation(intake, row), coalesced, bool(can_defer)
+        wait_for_jobs = bool(
+            expired
+            and recording_session_id
+            and not (jobs or prior or coalesced or replay_pin or coverage_recovery_handle)
+            and can_wait_for_jobs(
+                tx,
+                uid,
+                conversation_id,
+                recording_session_id,
+                source,
+                client_device_id,
+                now=datetime.fromtimestamp(time(), timezone.utc),
+            )
+        )
+        return prior, jobs, _current_attestation(intake, row), coalesced, bool(can_defer), wait_for_jobs
 
     try:
-        prior, jobs, attestation, coalesced, can_defer = await run_blocking(db_executor, store.run, read)
+        prior, jobs, attestation, coalesced, can_defer, wait_for_jobs = await run_blocking(db_executor, store.run, read)
     except BatchPrivacyBlocked:
         return _privacy_blocked()
     claims = capture_claims or {}
@@ -1090,7 +1104,7 @@ async def _registered_record_response(
             coalesced=coalesced,
             expired=expired,
             gap_fill=replay_pin is None,
-            job_retry_session=recording_session_id if expired and not coverage_recovery else None,
+            wait_for_jobs=wait_for_jobs,
             replay_receipt=replay_receipt if expired else None,
         )
         if isinstance(response, _WaitResponse) and response.coverage_wait:
@@ -1290,7 +1304,7 @@ async def _answer_registered_upload(
     coalesced=False,
     expired=False,
     gap_fill=True,
-    job_retry_session=None,
+    wait_for_jobs=False,
     replay_receipt=None,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
@@ -1443,11 +1457,7 @@ async def _answer_registered_upload(
             if acked:
                 return covered_response()
         if expired:
-            if (
-                gap_fill
-                and not coalesced
-                and can_wait_for_jobs(row, job_retry_session, now=datetime.fromtimestamp(time(), timezone.utc))
-            ):
+            if wait_for_jobs:
                 return _pending(
                     RecordUploadWait.RECORD_JOBS_MISSING,
                     content,
