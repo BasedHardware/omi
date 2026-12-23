@@ -1,6 +1,5 @@
 // Which pendant ring records that do not decode the phone may keep as raw bytes
 // and release (PENDANT_RING_CUSTODY.md §11). Owned by one ring reader.
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
