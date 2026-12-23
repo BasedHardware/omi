@@ -591,11 +591,12 @@ class LiveAudioArchive:
         if within is not None:
             self._leave_by = min(self._leave_by, time.monotonic() + within)
         # Audio that was never refused keeps its shorter wait.
-        ends = min(self._leave_by, time.monotonic() + hold.SETTLE_WAIT_SECONDS)
+        ends, hurried = min(self._leave_by, time.monotonic() + hold.SETTLE_WAIT_SECONDS), set[int]()
         while outstanding := self.uncommitted.keys() - self._refused:
-            waiting = any(key not in self.running for key in outstanding)
-            if waiting:
+            waiting = outstanding - self.running
+            if waiting - hurried:  # Skip each pack's pause once; its later retries back off as usual.
                 self._retry_now.set()
+                hurried |= waiting
             if waiting or self.failed:
                 ends = self._leave_by
             if time.monotonic() >= ends:

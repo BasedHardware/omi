@@ -329,6 +329,7 @@ async def test_audio_of_a_recording_merged_away_after_the_session_is_counted_as_
     await speak(archive, 0, 20)
     await speak(archive, 20, 10, conversation='next')
     await archive.leave()
+    await until(lambda: not archive.inflight)  # A write that already looked would be allowed to finish.
     world.merged.add('recording')
     gate_down(world, 'owner')
     await settled(archive)
@@ -789,7 +790,7 @@ async def test_one_failing_object_does_not_cost_the_pack_that_was_never_tried(wo
 @pytest.mark.asyncio
 async def test_no_write_starts_after_the_deadline(world, quick):
     """After the one retry at session end, the next pause is longer than the time that is left."""
-    quick(HOLD_SECONDS=0.1, RETRY_FIRST_SECONDS=1.0)
+    quick(HOLD_SECONDS=0.1, RETRY_FIRST_SECONDS=1.0, RETRY_MAX_SECONDS=1.0)
     account, archive, attempts = Account(), LiveAudioArchive(host()), []
 
     def fail_twice(name):
