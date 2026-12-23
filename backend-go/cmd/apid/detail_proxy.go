@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -46,7 +47,7 @@ func configureDetailProxy(cfg *apix.Config, opt options, primary docstore.Config
 func safeDetailRequest(r *http.Request) bool {
 	id, found := strings.CutPrefix(r.URL.Path, "/v1/conversations/")
 	if !found || id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\") ||
-		r.Method != http.MethodGet || r.URL.RawQuery != "" || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		r.Method != http.MethodGet || !safeDetailQuery(r.URL.RawQuery) || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
 		return false
 	}
 	h := r.Header
@@ -56,6 +57,24 @@ func safeDetailRequest(r *http.Request) bool {
 	}
 	for _, value := range h.Values("Connection") {
 		if !strings.EqualFold(value, "keep-alive") && !strings.EqualFold(value, "close") {
+			return false
+		}
+	}
+	return true
+}
+
+// safeDetailQuery admits the query strings the detail route hands off: none, or only the
+// forwardable parameters, each once. The query goes upstream unchanged.
+func safeDetailQuery(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return false
+	}
+	for name, v := range values {
+		if !conversations.ForwardableQuery(name) || len(v) != 1 {
 			return false
 		}
 	}

@@ -78,7 +78,9 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 			}
 		}
 	}
-	query := readmodel.DetailQuery{ID: q.ID, Source: q.Source, IncludeDiscarded: q.IncludeDiscarded, StatusPoll: q.StatusPoll, Opens: q.Opens}
+	query := readmodel.DetailQuery{ID: q.ID, Source: q.Source, IncludeDiscarded: q.IncludeDiscarded, StatusPoll: q.StatusPoll,
+		// Only a read that can be handed to Python opens the row; any other is served as before.
+		Opens: q.Opens && q.CanForwardDetail}
 	var row readmodel.Row
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error

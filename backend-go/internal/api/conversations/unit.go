@@ -193,6 +193,26 @@ func detailShape(in apix.Input) (poll, ok bool) {
 	return false, false
 }
 
+// ForwardableQuery names the detail query parameters a handoff to Python carries, once each and
+// unchanged: the Mac app sends include_discarded and source. Anything else stays refused.
+func ForwardableQuery(name string) bool { return name == "source" || name == "include_discarded" }
+
+func forwardableQuery(in apix.Input) bool {
+	if in.QueryNames == nil {
+		return false
+	}
+	names, err := in.QueryNames()
+	if err != nil {
+		return false
+	}
+	for _, name := range names {
+		if !ForwardableQuery(name) || len(in.Query(name)) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
 func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader)}
 	if value, ok := queryValue(in, "source"); ok {
@@ -207,7 +227,7 @@ func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 		return DetailRead{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	}
 	query.IncludeDiscarded, query.StatusPoll = discarded, poll
-	query.CanForwardDetail = in.CanForwardDetail && !poll
+	query.CanForwardDetail = in.CanForwardDetail && !poll && forwardableQuery(in)
 	// ShapeReason builds an Input with no HeaderValues; its answer does not depend on Opens.
 	if in.HeaderValues == nil {
 		query.Opens = true

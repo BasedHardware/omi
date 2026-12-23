@@ -180,7 +180,7 @@ func TestDetailFallbackFences(t *testing.T) {
 		{"note-0?status_poll=1", auth, nil, 200},
 		{"note-0?source=omi", auth, nil, 404},
 		{"note-0?include_translations=false", auth, nil, 503},
-		{"note-0?include_discarded=false", auth, nil, 503},
+		{"note-0?include_discarded=false&include_discarded=true", auth, nil, 503},
 		{"note-0", auth, http.Header{"X-Omi-Recording-Detail": {"1"}}, 503},
 		{"note-0", auth, http.Header{conversations.DetailFallbackHeader: {"1"}}, 503},
 		{"note-4", auth, http.Header{conversations.DetailFallbackHeader: {"1"}}, 503},
