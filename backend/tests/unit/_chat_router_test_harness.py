@@ -175,7 +175,6 @@ def wire_common_stubs(install) -> SimpleNamespace:
     product_metrics.extract_app_build = MagicMock(return_value='unknown')
     product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
-    product_metrics.sanitize_app_build = MagicMock(return_value='unknown')
     install('database.voice_chat_wake').publish_voice_message = AsyncMock()
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)
@@ -258,6 +257,10 @@ def wire_common_stubs(install) -> SimpleNamespace:
         BACKEND_DIR / 'utils' / 'sync' / 'upload_response_attribution.py',
         'RESPONSES',
     )
+    # utils.multipart also imports upload_retry_mark, which registers its own counter and binds the
+    # product_metrics stub, so a double replaces it. These suites never upload a sync file.
+    retry_mark = install('utils.sync.upload_retry_mark', ModuleType('utils.sync.upload_retry_mark'))
+    retry_mark.settle = lambda answer, headers, names: answer
 
     journey_observability = install('utils.observability.journeys', ModuleType('utils.observability.journeys'))
 
