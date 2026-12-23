@@ -41,6 +41,7 @@ func TestSplitNativeRecording(t *testing.T) {
 	}{
 		{"zero_backfill_idle", 0, 1, 0, order},
 		{"one_backfill_idle", 1, 1, 0, order},
+		{"one_backfill_steady_fresh", 1, 1, 16, order},
 		{"pl1169_one_backfill_steady_fresh", 1, 1, parity.FreshArrivals, parity.CaptureOrder},
 		{"two_late_one_slot", 1, 2, 16, order},
 	} {
