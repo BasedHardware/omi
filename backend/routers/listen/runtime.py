@@ -1175,7 +1175,6 @@ class ListenSessionRuntime:
         edge_token = current_listen_edge.set(getattr(self.request, 'listen_edge', False))
         demand_token = current_demand.set(None)
         policy_token = current_listen_policy.set(None)
-        self._receive_scheduled = False
         try:
             await self._run()
         finally:
@@ -1186,10 +1185,6 @@ class ListenSessionRuntime:
             current_listen_edge.reset(edge_token)
             current_routing_cohort.reset(cohort_token)
             current_recovery_enabled.reset(token)
-            if not self._receive_scheduled:
-                archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
-                if getattr(archive, 'durable', False) is True:
-                    archive.finish_idle_writers()
 
     async def _run(self) -> None:
         if not await self._admit() or not await self._bootstrap():
@@ -1241,7 +1236,6 @@ class ListenSessionRuntime:
                 self._no_audio_observation = ListenNoAudioObservation()
             await self._start_pusher()
             receive_task = self.task_supervisor.create_task(self.receiver.receive_data(), name='receive')
-            self._receive_scheduled = True
             background.extend(
                 [
                     self.task_supervisor.create_lifetime_task(self._heartbeat(), name='heartbeat'),

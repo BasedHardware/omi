@@ -228,11 +228,6 @@ def raw_live_receipt_recovery_enabled() -> bool:
     return default_on('RAW_LIVE_RECEIPT_RECOVERY_ENABLED')
 
 
-def listen_merge_legacy_guard_enabled() -> bool:
-    """Defer mixed-fleet merges while an unregistered writer may still be active."""
-    return default_on('LISTEN_MERGE_LEGACY_GUARD_ENABLED')
-
-
 def live_audio_hold_enabled() -> bool:
     """Keep live audio in memory and retry while a deletion gate or outage refuses storage.
 

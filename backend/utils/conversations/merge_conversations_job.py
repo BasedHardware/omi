@@ -1,26 +1,12 @@
 """Lifecycle-owned durable merge coordinator; reconciliation survives mode-off."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
-import logging
 from typing import Any
 
 from database import conversation_merge_jobs as store
 from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
 from utils.observability.fallback import record_fallback
-from utils.other import live_audio_hold
-from config.record_wal_storage import raw_live_regional_bucket
-from database import raw_live_routes
-from database.conversation_merge_policy import UploadPending
-
-logger = logging.getLogger(__name__)
-
-# Live audio that storage refused retries for HOLD_SECONDS after its session ends. Its last write can
-# start just before that and makes a few storage calls of at most 10 seconds each.
-LAST_WRITE_SECONDS = 60
-AUDIO_WAIT = timedelta(seconds=live_audio_hold.HOLD_SECONDS + LAST_WRITE_SECONDS)
-AUDIO_WAIT_STEP = timedelta(seconds=30)
 
 
 class MergeLeaseLost(RuntimeError):
@@ -34,44 +20,6 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
 def checkpoint(job_id: str, epoch: int, phase: str | None = None) -> None:
     if not store.renew(job_id, epoch, phase=phase):
         raise MergeLeaseLost('merge lease is no longer current')
-
-
-def regional_pack_paths(uid: str, cid: str, *, before_copy: bool) -> set[str]:
-    """Read pending reservations even during rollback of receipt recovery."""
-    routes = raw_live_routes.committed_and_pending_routes(uid, cid, limit=10001, timeout=10)
-    if len(routes) > 10000:
-        raise RuntimeError('source audio inventory exceeds merge budget')
-    if (routes and not raw_live_regional_bucket()) or any(not row.get('receipt') for row in routes):
-        if before_copy:
-            raise UploadPending('regional audio upload pending')
-        raise RuntimeError('source audio changed during merge')
-    return {row['path'] for row in routes}
-
-
-def _report_wait(job: dict, outcome: str) -> None:
-    """One line for each merge that waited for audio, when it ends."""
-    if started := job.get('audio_wait_started_at'):
-        seconds = (datetime.now(timezone.utc) - started).total_seconds()
-        logger.warning('event=conversation_merge_audio_wait outcome=%s seconds=%.0f', outcome, seconds)
-
-
-def _wait_for_audio(job: dict) -> str:
-    """Run this merge again shortly, or stop it. Its sources and their audio are kept either way."""
-    from utils.cloud_tasks import enqueue_listen_finalization_job
-
-    waiting = store.wait_for_audio(job['job_id'], job['lease_epoch'], delay=AUDIO_WAIT_STEP, limit=AUDIO_WAIT)
-    if waiting is None:
-        _report_wait(job, 'stopped')
-        return 'recovery_pending'
-    try:
-        enqueue_listen_finalization_job(
-            job['job_id'], waiting['dispatch_generation'], schedule_at=int(waiting['run_at'].timestamp())
-        )
-    except Exception as error:
-        logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(error).__name__)
-        _report_wait(waiting, 'not_queued')
-        return 'recovery_pending'
-    return 'waiting_for_audio'
 
 
 async def run(job_id: str, generation: int | None = None) -> str:
@@ -109,12 +57,9 @@ async def run(job_id: str, generation: int | None = None) -> str:
                 merge_lease_epoch=epoch,
                 merge_target_id=job['merge_target_id'],
             )
-        _report_wait(job, 'finished' if completed else 'merge_failed')
         if completed:
             return 'completed' if await run_blocking(db_executor, store.finish, job_id, epoch) else 'fenced'
         return 'recovery_pending'
-    except UploadPending:
-        return await run_blocking(db_executor, _wait_for_audio, job)
     finally:
         stop.set()
         await heartbeat
@@ -179,10 +124,6 @@ def resume_source_cleanup(job: dict) -> bool:
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')
-        if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:
-            # The prior delivery already replaced this Go-bound source with its redirect.
-            continue
-        claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
-        merge_conversations.delete_merged_source(owner, cid, target, merge_claim=claim)
+        merge_conversations.delete_merged_source(owner, cid, target)
     dispatch_merge_completed(owner, target, job['conversation_ids'])
     return True

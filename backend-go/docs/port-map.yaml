@@ -30,7 +30,6 @@ finalization:
   - backend/database/firestore_index_registry.py
   - backend/database/folders.py
   - backend/database/goals.py
-  - backend/database/listen_audio_writers.py
   - backend/database/no_speech_terminal.py
   - backend/database/oversized_conversation_terminal.py
   - backend/database/processing_attention.py
@@ -432,7 +431,6 @@ listen-edge:
   - backend/config/summary_guarantee.py
   - backend/database/conversation_epoch.py
   - backend/database/conversation_quiet_checks.py
-  - backend/database/listen_audio_writers.py
   - backend/database/listen_batch_reconnect.py
   - backend/database/listen_continuations.py
   - backend/database/raw_live_route_writes.py
