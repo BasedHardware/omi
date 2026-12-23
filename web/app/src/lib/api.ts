@@ -1,3 +1,5 @@
+import type { AudioUrlsResponse } from './omiApi.generated';
+import { playbackFiles, type PlaybackFile } from './conversationPlayback';
 import { getIdToken } from './firebase';
 import { version as webAppVersion } from '../../package.json';
 import { getWebDeviceIdHash } from './clientDevice';
@@ -29,7 +31,6 @@ import type {
   MessageChunk,
   MessageChunkType,
   MessageFile,
-  AudioFileUrlInfo,
 } from '@/types/conversation';
 // Generated REST response envelopes (backend OpenAPI authority).
 import type {
@@ -2810,14 +2811,14 @@ export async function getConversationAudioUrls(
   conversationId: string,
   signal?: AbortSignal,
   onOriginals?: (ids: string[]) => void,
-): Promise<AudioFileUrlInfo[]> {
+): Promise<PlaybackFile[]> {
   try {
-    const response = await fetchWithAuth<{
-      audio_files: AudioFileUrlInfo[];
-      original_file_ids?: string[];
-    }>(`/v1/sync/audio/${conversationId}/urls`, { signal });
+    const response = await fetchWithAuth<AudioUrlsResponse>(
+      `/v1/sync/audio/${conversationId}/urls`,
+      { signal },
+    );
     if (!signal?.aborted) onOriginals?.(response.original_file_ids ?? []);
-    return response.audio_files || [];
+    return playbackFiles(response);
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       return []; // Silently return empty for aborted requests
@@ -2835,14 +2836,14 @@ export async function getConversationAudioUrls(
 export async function getConversationAudioUrlsWithPoll(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<{ files: AudioFileUrlInfo[]; pollAfterMs: number | null }> {
+): Promise<{ files: PlaybackFile[]; pollAfterMs: number | null }> {
   try {
-    const response = await fetchWithAuth<{
-      audio_files: AudioFileUrlInfo[];
-      poll_after_ms?: number | null;
-    }>(`/v1/sync/audio/${conversationId}/urls`, { signal });
+    const response = await fetchWithAuth<AudioUrlsResponse>(
+      `/v1/sync/audio/${conversationId}/urls`,
+      { signal },
+    );
     return {
-      files: response.audio_files || [],
+      files: playbackFiles(response),
       pollAfterMs: response.poll_after_ms ?? null,
     };
   } catch (error) {

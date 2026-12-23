@@ -52,12 +52,12 @@ import {
   updateSegmentText,
   reprocessConversation,
 } from '@/lib/api';
+import type { PlaybackFile } from '@/lib/conversationPlayback';
 import { PostHogManager } from '@/lib/analytics/posthog';
 import type {
   Conversation,
   AppResponse,
   TranscriptSegment,
-  AudioFileUrlInfo,
   Geolocation,
   NoteInsight,
   StructuredActionItem,
@@ -552,38 +552,49 @@ export function ConversationDetailPanel({
 
   // Audio state
   const audioPlayerRef = useRef<AudioPlayerRef>(null);
-  const [originals, setOriginals] = useState<{ conversationId: string; ids: string[] }>();
+  const [originals, setOriginals] = useState<{ sourceKey: string; ids: string[] }>();
   const [audioAvailable, setAudioAvailable] = useState(false);
-  const [fetchedAudioFiles, setFetchedAudioFiles] = useState<AudioFileUrlInfo[]>([]);
+  const [playback, setPlayback] = useState<{ id: string; files: PlaybackFile[] }>();
+
   const [currentPlaybackTime, setCurrentPlaybackTime] = useState<number | undefined>(
     undefined,
   );
 
   // Check audio availability for the conversation
-  const audio_files = conversation?.audio_files || [];
-  const hasAudioFiles = audio_files.length > 0;
+  const hasAudioFiles = Boolean(conversation?.audio_files?.length);
+  // Do not restart a pending poll on every refresh of an unchanged conversation.
+  const sourceKey =
+    conversation?.id === conversationId && !conversation.is_locked
+      ? JSON.stringify([
+          conversationId,
+          conversation.status,
+          conversation.conversation_audio?.audio_files_fingerprint,
+          conversation.audio_files?.map((file) => [
+            file.id,
+            file.source_fingerprint,
+            file.duration,
+          ]),
+        ])
+      : null;
+  const fetchedAudioFiles = playback?.id === sourceKey ? playback.files : [];
 
   useEffect(() => {
-    if (!conversation) return;
+    setOriginals(undefined);
+    setPlayback(undefined);
+    setAudioAvailable(false);
+    setCurrentPlaybackTime(undefined);
+    if (!sourceKey) return;
+    const id = sourceKey;
     const abortController = new AbortController();
     const signal = abortController.signal;
 
     const loadUrls = () =>
       getConversationAudioUrls(conversationId, signal, (ids) => {
         if (!signal.aborted)
-          setOriginals(ids.length ? { conversationId, ids } : undefined);
+          setOriginals(ids.length ? { sourceKey: id, ids } : undefined);
       });
 
     async function checkAudioAvailability() {
-      // Helper to map audio URLs to AudioFile format
-      const mapAudioUrls = (urls: Awaited<ReturnType<typeof getConversationAudioUrls>>) =>
-        urls.map((af) => ({
-          id: af.id,
-          duration: af.duration || 0,
-          signed_url: af.signed_url,
-          status: af.status,
-        }));
-
       // If audio_files array has data, audio is available
       if (hasAudioFiles) {
         setAudioAvailable(true);
@@ -593,8 +604,8 @@ export function ConversationDetailPanel({
         if (signal.aborted) return;
 
         // Check if we got valid signed URLs
-        if (cachedUrls && cachedUrls.length > 0 && cachedUrls[0].signed_url) {
-          setFetchedAudioFiles(mapAudioUrls(cachedUrls));
+        if (cachedUrls?.[0]?.signed_url || cachedUrls?.[0]?.status === 'unavailable') {
+          setPlayback({ id, files: cachedUrls });
           return;
         }
 
@@ -606,8 +617,10 @@ export function ConversationDetailPanel({
         const audioUrls = await loadUrls();
         if (signal.aborted) return;
 
-        if (audioUrls && audioUrls.length > 0) {
-          setFetchedAudioFiles(mapAudioUrls(audioUrls));
+        if (audioUrls?.length) {
+          setPlayback({ id, files: audioUrls });
+        } else {
+          setAudioAvailable(false);
         }
         return;
       }
@@ -624,7 +637,7 @@ export function ConversationDetailPanel({
 
         if (audioUrls && audioUrls.length > 0) {
           setAudioAvailable(true);
-          setFetchedAudioFiles(mapAudioUrls(audioUrls));
+          setPlayback({ id, files: audioUrls });
           return;
         }
       }
@@ -633,15 +646,14 @@ export function ConversationDetailPanel({
 
     checkAudioAvailability();
     return () => abortController.abort();
-  }, [conversationId, conversation, hasAudioFiles]);
+  }, [conversationId, sourceKey, hasAudioFiles]);
 
-  const handleAudioTimeUpdate = useCallback((time: number) => {
+  const handleAudioTimeUpdate = useCallback((time: number | undefined) => {
     setCurrentPlaybackTime(time);
   }, []);
 
   const handleSeekTo = useCallback((time: number) => {
-    audioPlayerRef.current?.seekTo(time);
-    audioPlayerRef.current?.play();
+    audioPlayerRef.current?.playFromTranscript(time);
   }, []);
 
   // Handle speaker click from transcript
@@ -1004,7 +1016,7 @@ export function ConversationDetailPanel({
 
       {/* Tab content */}
       <div className="flex-1 overflow-y-auto p-4 lg:p-6">
-        {originals?.conversationId === conversationId && (
+        {originals?.sourceKey === sourceKey && (
           <OriginalAudio
             key={conversationId}
             conversationId={conversationId}
@@ -1063,8 +1075,7 @@ export function ConversationDetailPanel({
 
             {activeTab === 'transcript' && hasTranscript && (
               <div className="space-y-4">
-                {/* Audio Player - only show when we have signed URLs ready */}
-                {fetchedAudioFiles.length > 0 && fetchedAudioFiles[0].signed_url && (
+                {fetchedAudioFiles.length > 0 && (
                   <AudioPlayer
                     ref={audioPlayerRef}
                     conversationId={conversationId}
