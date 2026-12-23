@@ -119,7 +119,7 @@ func TestDeletionGraceStopsAdmissionAndComputeAndRevokesReservations(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if worked, err := privacy.Purge(ctx, nil, nil); worked || err != nil {
+	if worked, err := privacy.Purge(ctx, sessionprivacy.Eraser{}); worked || err != nil {
 		t.Fatalf("grace period scheduled destructive cleanup: %t, %v", worked, err)
 	}
 	var calls int
@@ -260,7 +260,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 		t.Fatal(clientErr)
 	}
 	objects := batchobjects.SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
-	purger := sessionPurger{store: privacy, objects: objects, purgeMetrics: newPurgeMetrics(prometheus.NewRegistry())}
+	purger := sessionPurger{store: privacy, objects: objects, gate: noHold, purgeMetrics: newPurgeMetrics(prometheus.NewRegistry())}
 	worker := sessionGPU{queue: q, store: s, objects: objects, lease: time.Minute}
 	vendor := &refusedVendor{}
 	checkDispatch := func() {

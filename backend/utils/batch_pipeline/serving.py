@@ -39,7 +39,7 @@ from database.batch_pipeline_store import FirestoreStore
 from database.batch_custody_lane import observe_stock_pass
 from database.batch_pipeline_scan_parking import count as count_parking, unpark
 from database.batch_pipeline_shadow_hook import shadow_from_env
-from database.batch_pipeline_staging import reap
+from utils.batch_pipeline.record_wal_cleanup import reap
 from utils.batch_pipeline import commit_wake, followup_push, projection_followup_recent
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.live import drain_recordings

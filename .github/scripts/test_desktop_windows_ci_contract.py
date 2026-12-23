@@ -22,12 +22,17 @@ class DesktopWindowsCIContractTests(unittest.TestCase):
         windows = workflow.split("  build-windows:", 1)[1].split("  build-linux:", 1)[0]
         launch = "./scripts/check-packaged-login.ps1"
         self.assertTrue((REPO_ROOT / "desktop/windows" / launch).is_file())
-        self.assertLess(windows.index("run: pnpm run build:win:unpack"), windows.index(launch))
-        self.assertLess(windows.index(launch), windows.index("uses: actions/upload-artifact@"))
-        step = next(step for step in windows.split("- name: ") if launch in step)
-        self.assertIn("shell: powershell", step)
-        self.assertIn("timeout-minutes:", step)
-        self.assertNotIn("continue-on-error", step)
+        build = windows.index("run: pnpm run build:win\n")
+        unpacked = windows.index(f"run: {launch}\n")
+        installed = windows.index(f"run: {launch} -Installed\n")
+        self.assertLess(build, unpacked)
+        self.assertLess(unpacked, installed)
+        self.assertLess(installed, windows.index("uses: actions/upload-artifact@"))
+        for step in windows.split("- name: "):
+            if launch in step:
+                self.assertIn("shell: powershell", step)
+                self.assertIn("timeout-minutes:", step)
+                self.assertNotIn("continue-on-error", step)
 
     def test_linux_full_install_retries_transient_postinstall_downloads(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")

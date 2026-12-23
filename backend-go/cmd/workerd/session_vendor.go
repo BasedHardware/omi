@@ -190,6 +190,9 @@ func (s sessionGPU) failSend(ctx context.Context, a queue.Admitting, held sessio
 func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, spans []session.SpeechSpan) error {
 	c, token := held.Chunk, held.Reservation()
 	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
+	if err == nil {
+		err = publishable(c, result)
+	}
 	if err != nil && len(transcript.Utterances) == 0 {
 		var m session.Metadata
 		if json.Unmarshal(c.Metadata, &m) == nil && m.GPUHandover != nil {
@@ -285,6 +288,8 @@ func vendorResult(transcript speech.Transcript, duration, speechSeconds float64,
 		}
 
 	}
+	// The measured speech may pass the audio's end by a sample of rounding.
+	speechSeconds = min(speechSeconds, duration)
 	out := session.Result{SpeechSeconds: speechSeconds, Paid: true}
 	if len(words) == 0 {
 		return session.Result{}, session.ErrInvalid
