@@ -49,6 +49,8 @@ def counted(action):
 
 @pytest.fixture
 def phone(rollover, monkeypatch):  # noqa: F811
+    # The save step has its own tests; the count itself must write nothing.
+    monkeypatch.setenv('RECORD_WAL_DEVICE_SAVE_PERCENT', '0')
     memo = {}
     redis = SimpleNamespace(
         get=memo.get,

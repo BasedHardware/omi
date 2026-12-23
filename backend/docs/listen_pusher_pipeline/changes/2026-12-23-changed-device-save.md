@@ -36,7 +36,8 @@ raising the percent.**
 
 ## Rollout
 
-`RECORD_WAL_DEVICE_SAVE_PERCENT` is the only switch: 0 by default, then 5, 50 and 100. Set 0 to stop new copies.
+`RECORD_WAL_DEVICE_SAVE_PERCENT` is the only switch. Code defaults to 100; every production sync host is bound to 0
+for the first deploy, then 5, 50 and 100. Set 0 to stop new copies.
 `omi_record_wal_device_save_total{result}`: `saved` and `already` mean every file has a verified copy. `held` was
 already in the recording, `repeat` was checked within 6 hours, and `skip_*` names the check that stopped it.
 `failed`, `timed_out`, `incomplete`, `busy`, `capacity` and `conversation_full` leave the audio on the phone.

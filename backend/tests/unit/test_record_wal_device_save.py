@@ -145,13 +145,10 @@ def test_several_files_count_as_saved_only_together(changed):
     assert result == ['saved'] and len(changed.rows[ROW_PATH][IDS]) == 2 and changed.bucket.attempts == 3
 
 
-@pytest.mark.parametrize('percent', ['0', 'nonsense', '101', 'nan', None])
+@pytest.mark.parametrize('percent', ['0', 'nonsense', '101', 'nan'])
 def test_off_is_the_plain_refusal(changed, monkeypatch, percent):
     before = deepcopy(changed.rows)
-    if percent is None:
-        monkeypatch.delenv(PERCENT)
-    else:
-        monkeypatch.setenv(PERCENT, percent)
+    monkeypatch.setenv(PERCENT, percent)
     response, result = outcome(changed.send)
     refused(response)
     assert not result

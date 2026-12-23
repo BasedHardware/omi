@@ -40,11 +40,11 @@ def device_shadow_enabled() -> bool:
 def device_save_selected(uid: str) -> bool:
     """Keep a verified copy of an upload refused only for a changed device id (SCA-9435).
 
-    ``RECORD_WAL_DEVICE_SAVE_PERCENT``: stable percent of accounts. Unset, zero or malformed saves nothing;
-    copies already saved stay erasable. The phone is still refused and keeps its own copy either way.
+    ``ops_kill``: ``RECORD_WAL_DEVICE_SAVE_PERCENT`` is a stable percent of accounts, 100 when unset. Zero or a
+    malformed value saves nothing new; saved copies stay erasable. The phone is refused and keeps its copy either way.
     """
     try:
-        percent = float(os.getenv('RECORD_WAL_DEVICE_SAVE_PERCENT', '0'))
+        percent = float(os.getenv('RECORD_WAL_DEVICE_SAVE_PERCENT', '100'))
     except ValueError:
         return False
     return 0 < percent <= 100 and cohort_bucket(uid, 'record-wal-device-save', bits=64) < percent
