@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from database import conversations as conversations_db
-from database import conversations_v3, review_overlay_merge
+from database import conversation_tombstones, conversations_v3, review_overlay_merge
 from database.audio_timeline import span_blob_metadata
 from utils import notification_dispatch
 from utils.conversations import merge_conversations as merge
@@ -176,9 +176,14 @@ def world(monkeypatch, tmp_path):
 
     monkeypatch.setattr(conversations_v3, 'transfer_claims', transfer_claims)
 
+    deleted = set()
+
     def delete_source(uid, cid, *, merged_into, **_kw):
         storage.delete_conversation_audio_files(uid, cid, merged_into=merged_into)
         del rows[cid]
+        deleted.add(cid)
+
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: cid in deleted)
 
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', delete_source)
     monkeypatch.setattr(

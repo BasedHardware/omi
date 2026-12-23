@@ -56,7 +56,7 @@ def _install(monkeypatch, *, chunks_by_conv, bucket, list_raises_for=()):
     def _list_audio_chunks(uid, conv_id, **kwargs):
         # Source deletion follows the copy: only a complete listing may drive it.
         assert kwargs.get('require_archive') is True
-        assert set(kwargs) <= {'require_archive', 'source_identity'}
+        assert set(kwargs) <= {'require_archive', 'source_identity', 'skipped'}
         if conv_id in list_raises_for:
             raise Exception(f"simulated transient GCS listing error for {conv_id}")
         return chunks_by_conv.get(conv_id, [])
