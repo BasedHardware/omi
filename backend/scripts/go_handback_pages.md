@@ -37,10 +37,29 @@ active workerd primary, never a pool or replica. Set autocommit and read_only
 to true. Use existing approved access, with no connection details in child
 arguments, files or environment. The parent consumes and closes the session.
 It takes the same session advisory lock for every invocation. This excludes
-other instances using this protocol. Normal uploads can still race. The
-existing pin, cursor, transaction and workerd epoch fences serialize their
-writes. An unexpected advance stops this command. A lost session or ambiguous
-reply requires investigation before any further operator action.
+other instances using this protocol. A lost session or ambiguous reply
+requires investigation before any further operator action.
+
+## One writer across Python and Go
+
+Before the first apply, confirm all Python and Go handback writers run this
+guard and older revisions have drained. Stop if that cannot be verified.
+During rollback, stop the operator first and retain the guard until the
+last leased owner has resumed or completed.
+
+Parking writes the owner's `go_batch_handback_lease` with the exact epoch,
+a random run token and `until` set to the Firestore read time plus 15 minutes.
+The private child has a 10-minute timeout. There is no renewal. Only this
+operator can advance that cursor or restore Python during the lease.
+Both implementations check the same server clock before sealing and inside
+every page and release transaction. Other uploads remain retryable.
+
+A successful release removes the lease atomically. After an interruption,
+the next ordinary handback at or after expiry can resume at the committed
+cursor under the existing seal, privacy and receipt checks. Its first page
+or terminal release removes the expired lease. Expiry alone never reopens
+Python. Stale tokens, malformed leases and wrong epochs fail closed.
+Do not remove a lease by hand or force a restart from the first page.
 
 ## One owner at a time
 

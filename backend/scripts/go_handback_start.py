@@ -12,6 +12,7 @@ import stat
 import sys
 import time
 from time import monotonic
+from uuid import uuid4
 
 from database import batch_engine_pin as fence
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -75,12 +76,18 @@ def run(store, request, *, apply=False, terminal_screen=None, paged=False, compl
     parked = fence.EnginePin('to_python', epoch)
     final = fence.EnginePin('python', epoch + 1)
 
+    token = uuid4().hex if paged and apply else None
+
     def verify(tx, owner, pin, cursor, rows, budget=None):
         def get(doc):
             return doc.get(transaction=tx, timeout=2, retry=None).to_dict() or {}
 
         require(read_control(store, REVISION, transaction=tx) == control)
         require(fence.read_pin(owner) == pin)
+        if pin == parked and token:
+            require(owner.get(fence.HANDBACK_LEASE, {}).get('token') == token)
+        else:
+            require(fence.HANDBACK_LEASE not in owner)
         if pin == final:
             require(fence.EXTERNAL_PIN not in owner)
         else:
@@ -148,10 +155,10 @@ def run(store, request, *, apply=False, terminal_screen=None, paged=False, compl
         require(0 <= (datetime.now(timezone.utc) - screened).total_seconds() <= 120)
         try:
             if expected is None:
-                result = fence.park_external_go_owner(store, uid, operator_check=guard)
+                result = fence.park_external_go_owner(store, uid, operator_check=guard, operator_token=token)
             else:
                 result = fence.finish_external_go_handback(
-                    store, uid, epoch, operator_check=guard, before_release=check_seal
+                    store, uid, epoch, operator_check=guard, before_release=check_seal, operator_token=token
                 )
         finally:
             # An uncertain reply may follow a committed write. Never retry it.

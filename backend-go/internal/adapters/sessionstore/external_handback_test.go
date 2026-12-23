@@ -314,3 +314,52 @@ func TestExternalHandbackConcurrentInsertIsAtomic(t *testing.T) {
 		f.advance(t, false, ErrReceiptConflict)
 	}
 }
+
+func TestExternalHandbackOperatorLease(t *testing.T) {
+	f := newExternalFixture(t)
+	f.start(t)
+	f.ramp(t, 0)
+	f.receipts(t, 101)
+	f.advance(t, false, nil)
+	hash := strings.TrimPrefix(f.owner, "batch_pipeline_prod_owners/")
+	owner := f.get(t, f.owner)
+	cursor := fmt.Sprintf("%064x", 100)
+	lease := externalRow{"token": "operator", "epoch": int64(1), "until": f.Clock.Now().Add(time.Hour)}
+	owner[handbackLease] = lease
+	f.put(t, f.owner, owner)
+	f.advance(t, false, queue.ErrState)
+	// Even a stale worker with a matching cursor cannot advance or finish.
+	page := externalPage{epoch: 1, after: cursor}
+	id := fmt.Sprintf("%064x", 101)
+	for _, receipts := range [][]ExternalReceipt{nil, {{ContentID: id, Handle: "bp_go_" + id}}} {
+		err := f.Docs.Fenced(t.Context(), externalUID, string(externalUID), func(tx *docstore.Tx) error {
+			return page.commit(tx, string(externalUID), hash, receipts, f.Clock.Now())
+		})
+		if !errors.Is(err, queue.ErrState) {
+			t.Fatalf("operator page advanced: %v", err)
+		}
+	}
+	if f.get(t, f.owner)[cursorField] != cursor || f.db.Exists(t, f.ledger+id) {
+		t.Fatal("lease did not fence receipts")
+	}
+	for _, bad := range []any{nil, externalRow{}, externalRow{"token": "x", "epoch": int64(2), "until": f.Clock.Now().Add(-time.Hour)}} {
+		owner[handbackLease] = bad
+		f.put(t, f.owner, owner)
+		f.advance(t, false, queue.ErrState)
+	}
+	lease["until"] = f.Clock.Now().Add(-time.Hour)
+	owner[handbackLease] = lease
+	f.put(t, f.owner, owner)
+	f.advance(t, false, nil)
+	if got := f.get(t, f.owner); got[cursorField] != id || got[handbackLease] != nil {
+		t.Fatal("expired lease not recovered at committed cursor")
+	}
+	owner = f.get(t, f.owner)
+	owner[handbackLease] = lease
+	f.put(t, f.owner, owner)
+	f.advance(t, true, nil)
+	if _, set := f.get(t, f.owner)[handbackLease]; set {
+		t.Fatal("expired lease survived release")
+	}
+	f.checkRestored(t)
+}

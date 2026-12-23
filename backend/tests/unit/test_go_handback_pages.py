@@ -1,5 +1,6 @@
 """Exercise actual custody transactions on the strict fake. Inputs are synthetic."""
 
+import asyncio
 import json
 import os
 from copy import deepcopy
@@ -12,6 +13,7 @@ from scripts import go_handback_pages as child
 from scripts import go_handback_screen as parent
 from scripts import go_handback_start as tool
 from tests.unit import test_go_handback_start as fixtures
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
 from tests.unit.test_go_handback_continue import (  # noqa: F401
     LEDGER,
     OWNER,
@@ -23,6 +25,21 @@ from tests.unit.test_go_handback_continue import (  # noqa: F401
 from tests.unit.test_go_handback_start import request, terminal
 
 start = fixtures.start
+
+
+@pytest.fixture(autouse=True)
+def owner_clock(monkeypatch):
+    clock = Mock(side_effect=lambda: datetime.now(UTC))
+    read = StrictFirestoreDocument.get
+
+    def get(ref, *args, **kwargs):
+        snap = read(ref, *args, **kwargs)
+        if ref.path == OWNER:
+            snap.read_time = clock()
+        return snap
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
+    return clock
 
 
 def groups():
@@ -358,3 +375,87 @@ def test_screen_uses_one_private_snapshot(case):
     assert 'REPEATABLE READ READ ONLY' in cursor.execute.call_args_list[0].args[0]
     assert cursor.execute.call_args_list[3].args[1] == tuple(ROW[:2])
     context.__exit__.assert_called_once()
+
+
+def test_normal_sync_cannot_advance_operator_pages(start):
+    from utils.batch_pipeline import go_session_intake
+
+    data = rows(110)
+    fence = tool.fence
+    checked = []
+
+    def seal(uid, epoch, cursor):
+        before = deepcopy(start.rows)
+        pin = fence.EnginePin('to_python', epoch)
+        lease = start.rows[OWNER][fence.HANDBACK_LEASE]
+        assert lease['epoch'] == epoch and lease['token']
+        assert fence.pin_fields(start.rows[OWNER])[fence.HANDBACK_LEASE] == lease
+        with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='cannot hand back'):
+            asyncio.run(go_session_intake.resume_external_handback(uid, start.store, pin))
+        with pytest.raises(fence.GoCohortRefused):
+            fence.park_external_go_owner(start.store, uid)
+        with pytest.raises(fence.GoCohortRefused):
+            fence.finish_external_go_handback(start.store, uid, epoch, operator_token='different')
+        with pytest.raises(fence.GoCohortRefused):
+            fence.finish_external_go_handback(start.store, uid, epoch, operator_check=Mock())
+        with pytest.raises(fence.GoCohortRefused):
+            fence._project_external_receipts(start.store, uid, pin, cursor, [tuple(data[-1])])
+        with pytest.raises(fence.GoCohortRefused):
+            fence._transition_handback(start.store, uid, sealed_epoch=epoch)
+        assert start.rows == before
+        checked.append(cursor)
+        return workerd(data)(uid, epoch, cursor)
+
+    start.seal.side_effect = seal
+    assert (
+        tool.run(start.store, request(data), paged=True, apply=True, terminal_screen=lambda: confirmed(data))
+        == 'complete'
+    )
+    assert checked == ['', data[99][0], data[-1][0]]
+    assert start.seal.call_count == 3 and fence.HANDBACK_LEASE not in start.rows[OWNER]
+
+
+@pytest.mark.parametrize('n', [0, 1, 100, 101])
+def test_expired_operator_stops_and_sync_resumes_from_last_committed_cursor(start, owner_clock, n):
+    data = rows(n)
+    fence = tool.fence
+    uid, epoch = ROW[:2]
+    owner_clock.side_effect = None
+    owner_clock.return_value = datetime.now(UTC)
+    owner = start.rows[OWNER]
+
+    def interrupt(uid, epoch, cursor):
+        # Expire the lease between the initial owner read and the page or release transaction.
+        if cursor or n < 100:
+            owner_clock.return_value = owner[fence.HANDBACK_LEASE]['until']
+        return workerd(data)(uid, epoch, cursor)
+
+    start.seal.side_effect = interrupt
+    with pytest.raises((fence.GoCohortRefused, ValueError)):
+        tool.run(start.store, request(data), paged=True, apply=True, terminal_screen=lambda: confirmed(data))
+    assert owner['batch_engine'] == 'to_python'
+    cursor = data[99][0] if n >= 100 else ''
+    assert owner.get(tool.CURSOR, '') == cursor
+    token = owner[fence.HANDBACK_LEASE]['token']
+    with pytest.raises(fence.GoCohortRefused):
+        fence.finish_external_go_handback(start.store, uid, epoch, operator_token=token)
+    with pytest.raises(fence.GoCohortRefused):
+        fence.park_external_go_owner(start.store, uid, operator_token='second', operator_check=Mock())
+    start.seal.reset_mock()
+    start.seal.side_effect = workerd(data)
+    pin = fence.finish_external_go_handback(start.store, uid, epoch)
+    assert start.seal.call_args.args[2] == cursor
+    assert fence.HANDBACK_LEASE not in start.rows[OWNER]
+    if pin.engine == 'to_python':
+        pin = fence.finish_external_go_handback(start.store, uid, epoch)
+    assert pin == fence.EnginePin('python', epoch + 1)
+    assert tool.run(start.store, confirmed(data), paged=True, completed=True) == 'complete'
+
+
+@pytest.mark.parametrize('bad', [None, {}, {'token': 'other', 'epoch': 8, 'until': datetime(2000, 1, 1, tzinfo=UTC)}])
+def test_malformed_or_foreign_lease_never_allows_normal_writer(start, bad):
+    fence = tool.fence
+    start.rows[OWNER].update(batch_engine='to_python', **{fence.HANDBACK_LEASE: bad})
+    with pytest.raises(fence.GoCohortRefused):
+        fence.finish_external_go_handback(start.store, ROW[0], ROW[1])
+    start.seal.assert_not_called()
