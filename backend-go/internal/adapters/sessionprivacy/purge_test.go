@@ -173,7 +173,7 @@ func TestPurgeReturnsReservedSecondsTheConversationDidNotUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if worked, err := s.Purge(ctx, func(context.Context, string, string) error { return nil }, nil); !worked || err != nil {
+		if worked, err := s.Purge(ctx, noHold(func(context.Context, string, string) error { return nil })); !worked || err != nil {
 			t.Fatalf("purge %t %v", worked, err)
 		}
 	}
