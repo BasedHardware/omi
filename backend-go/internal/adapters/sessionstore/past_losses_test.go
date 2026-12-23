@@ -32,10 +32,12 @@ func TestPastLossHeldSiblingKeepsPhoneCustody(t *testing.T) {
 			t.Fatalf("active sibling claim: %+v, %v", leases, err)
 		}
 		token := leases[0].Reservation()
-		if ok, err := s.Authorize(ctx, a, active.Key, token); err != nil || !ok {
+		ok, err := s.Authorize(ctx, a, active.Key, token)
+		if err != nil || !ok {
 			t.Fatalf("authorize: %t, %v", ok, err)
 		}
-		if ok, err := s.Settle(ctx, a, active.Key, token, session.Result{}); err != nil || !ok {
+		ok, err = s.Settle(ctx, a, active.Key, token, session.Result{})
+		if err != nil || !ok {
 			t.Fatalf("settle: %t, %v", ok, err)
 		}
 		got, err := s.Status(ctx, a, handle)
@@ -74,7 +76,7 @@ func TestPastLossFailedPackLeavesEveryChunkClaimable(t *testing.T) {
 	if !errors.As(err, &failure) || failure.ConstraintName != "reject_second" {
 		t.Fatalf("want injected pack failure, got %v", err)
 	}
-	if _, err := s.pool.Exec(ctx, "ALTER TABLE session_chunks DROP CONSTRAINT reject_second"); err != nil {
+	if _, err = s.pool.Exec(ctx, "ALTER TABLE session_chunks DROP CONSTRAINT reject_second"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Claim(ctx, session.GPU, 2, 10, time.Minute)
