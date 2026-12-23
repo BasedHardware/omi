@@ -24,6 +24,7 @@ from config.batch_pipeline_language import (
     admission_language_sample_enabled,
     batch_admission_language,
     declared_language,
+    go_session_language,
     guarded_unit_provider_enabled,
     profile_inherited_language,
     unsupported_declaration_kept,
@@ -1108,6 +1109,10 @@ async def accept_upload(
                     return await replay_record(pin, target)
                 go_session_intake.count_record_refusal(record_owner)
             phase = 'go_session_admit'
+            deterministic_key, memo_hit = await _cached_decode_refusal(uid, content_id, paths, decode)
+            if memo_hit:
+                future_capture_request.mark(FutureCaptureOutcome.DECODE_MEMO_HIT)
+                return _decode_failure_response(decode_failure_terminal_refusal_enabled())
             return await admit_session_upload(
                 uid,
                 paths,
@@ -1116,7 +1121,7 @@ async def accept_upload(
                 context,
                 seed,
                 policy,
-                target.get('language') or user.get('language') or 'multi',
+                go_session_language(target, user),
                 source,
                 client_device_id,
                 should_lock,
@@ -1819,8 +1824,13 @@ async def _upload_failure_response(
     # The sampled path advances the same decoder over the same bytes under
     # its own phase (`sample_decode`) before anything is staged; its probe
     # phase classifies already-decoded audio, so a decoder fault can only
-    # surface while the sample itself is being decoded.
-    deterministic = phase in ('decode', 'sample_decode') and uses_wal_decoder and is_deterministic_decode_failure(error)
+    # surface while the sample itself is being decoded. Go admission decodes
+    # inside its own phase; none of its other failures is in the closed set.
+    deterministic = (
+        phase in ('decode', 'sample_decode', 'go_session_admit')
+        and uses_wal_decoder
+        and is_deterministic_decode_failure(error)
+    )
     if deterministic and decode_failure_memo_enabled():
         # These bytes cannot decode however often they are retried. Remember
         # the proven failure so the next retry gets the same answer without
