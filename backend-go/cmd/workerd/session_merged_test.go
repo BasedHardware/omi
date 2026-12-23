@@ -121,7 +121,7 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 		f := inferredPurge(t, func(f *recordFixture) { f.mergeAway(f.sid, "recording") })
 		f.passes(1)
 		f.checkKept()
-		if err := f.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: f.uid, Revision: time.Now(), Refused: true, Deleting: true}); err != nil {
+		if err := f.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: f.uid, Revision: time.Now().Truncate(time.Microsecond), Refused: true, Deleting: true}); err != nil {
 			t.Fatal(err)
 		}
 		// One row a pass, and the waiting row takes its turn.

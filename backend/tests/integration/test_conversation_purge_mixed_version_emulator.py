@@ -434,7 +434,9 @@ def test_go_merge_redirect_owes_no_notice_until_its_survivor_is_deleted(world):
 
     go_conversation_purge.delete_document(world.client, source, world.uid, 'source', 'survivor')
     assert notices() == []
-    assert source.get().to_dict() == {
+    redirect = source.get().to_dict()
+    redirect.pop('home_source_version', None)  # the commit hook stamps every conversation write
+    assert redirect == {
         'id': 'source',
         'deleted': True,
         'discarded': True,
@@ -442,7 +444,9 @@ def test_go_merge_redirect_owes_no_notice_until_its_survivor_is_deleted(world):
         'sync_content_revision': 1,
         go_conversation_purge.GO_SESSION_BINDING: 'synthetic-session',
     }
-    assert survivor.get().to_dict() == {'status': 'completed', 'sync_merged_from': ['source']}
+    merged = survivor.get().to_dict()
+    merged.pop('home_source_version', None)
+    assert merged == {'status': 'completed', 'sync_merged_from': ['source']}
 
     conversation_tombstones.accept_deletion(uid=world.uid, conversation_id='survivor', firestore_client=world.client)
     for donor in survivor.get().get('sync_merged_from'):
