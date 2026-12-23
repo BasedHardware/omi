@@ -8,7 +8,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-const recoveryPath = "initialize_recover"
+const (
+	recoveryPath = "initialize_recover"
+	mergedInto   = "sync_merged_into"
+)
+
+// A merged row is marked deleted, but its words moved to the row it names. Deleting that row
+// tombstones this one, and callers check the tombstone first where they can name it.
+func merged(fields map[string]any) bool { return value[string](fields, mergedInto) != "" }
 
 func deviceMatch(row session.Session) bool {
 	kind, _ := row.Kind.Normalize()
@@ -96,7 +103,7 @@ func (s SessionWriter) recoverDevice(tx *docstore.Tx, row session.Session, targe
 	if err != nil {
 		return err
 	}
-	if fields["deleted"] == true {
+	if fields["deleted"] == true && !merged(fields) {
 		return session.InitializationDeletionError{ID: row.ID}
 	}
 	if !found || truthy(fields["deleted"]) || fields[sessionBinding] != row.ID {
@@ -159,7 +166,7 @@ func (s SessionWriter) recoverTarget(tx *docstore.Tx, user docstore.Ref, row ses
 
 func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row session.Session) (session.Conversation, error) {
 	var target session.Conversation
-	query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", "data_protection_level"},
+	query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", mergedInto, "data_protection_level"},
 		Filters: []docstore.Filter{{Field: sessionBinding, Operator: "==", Value: row.ID}}}
 	rows, queryErr := s.scan(tx, recoveryPath, user, query)
 	if queryErr != nil {
@@ -172,7 +179,7 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 		return target, session.ErrMissingBinding
 	}
 	id := relativeConversation(rows[0].Path)
-	if rows[0].Fields["deleted"] == true {
+	if rows[0].Fields["deleted"] == true && !merged(rows[0].Fields) {
 		// Older device matches have no separate witness. The binding
 		// query itself proves the deleted row belonged to this session.
 		if deviceMatch(row) {

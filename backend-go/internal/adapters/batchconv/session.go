@@ -250,6 +250,10 @@ func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id
 		return "", nil, session.ErrInitializeRefused
 	}
 	if current["deleted"] == true {
+		if merged(current) {
+			// The recording was merged away. These words start their own conversation.
+			return "", current, nil
+		}
 		return "", nil, session.InitializationDeletionError{ID: id}
 	}
 	if truthy(current["deleted"]) {

@@ -70,20 +70,14 @@ func (p sessionPurger) pass(ctx context.Context) error {
 	return nil
 }
 
+// verifyDeleted checks an inferred purge. When it reports false the purge row is dropped: the session
+// keeps its words, and a later deletion of the conversation or the account queues a new purge.
 func (p sessionPurger) verifyDeleted(ctx context.Context, uid, conversation string) (bool, error) {
-	ref, err := docstore.Doc("users", uid, "conversations", conversation)
-	if err != nil {
-		return false, err
-	}
 	var deleted bool
-	err = p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
-		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) error {
-			var data struct {
-				Deleted bool `firestore:"deleted"`
-			}
-			exists, readErr := tx.Get(ref, &data)
-			deleted = readErr == nil && (!exists || data.Deleted)
-			return readErr
+	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
+		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) (err error) {
+			deleted, err = conversationDeleted(tx, uid, conversation)
+			return err
 		})
 	})
 	return deleted, err
