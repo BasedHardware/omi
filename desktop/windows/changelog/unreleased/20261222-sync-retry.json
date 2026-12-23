@@ -1,0 +1,1 @@
+{ "changes": ["Retry sync now avoids sending a recording twice when automatic sync starts at the same time."] }
