@@ -793,14 +793,18 @@ class AuthService {
     }
   }
 
-  Future<UserCredential?> authenticateWithProvider(String provider) async {
+  /// Null when the flow failed, or when [authorization] was cancelled before Firebase was asked to
+  /// sign in. Once it is dispatched it can no longer be cancelled.
+  Future<UserCredential?> authenticateWithProvider(String provider, {ProviderLinkAuthorization? authorization}) async {
     try {
       final oauthCredentials = await _requestOAuthCredentials(
         provider,
         useCustomToken: Env.useAuthCustomToken,
         selectAccount: provider == 'google',
+        authorization: authorization,
       );
       if (oauthCredentials == null) return null;
+      if (authorization != null && !authorization._dispatch()) return null;
       final credential = await _signInWithOAuthCredentials(oauthCredentials);
       await _updateUserPreferences(credential, provider);
       Logger.debug('Firebase authentication successful');
@@ -857,6 +861,10 @@ class AuthService {
       final pendingCallback = authorization?._untilCancelled(callback.future) ?? callback.future;
       final uri = await pendingCallback.timeout(const Duration(minutes: 5));
       if (uri == null || authorization?._isCancelled == true) return null;
+      // iOS leaves the in-app browser on top of the app after the callback.
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        unawaited(closeInAppWebView().catchError((Object e) => Logger.debug('Closing sign-in page failed: $e')));
+      }
       final code = uri.queryParameters['code'];
       if (code == null) throw StateError('No authorization code received');
       final exchange = _exchangeCodeForOAuthCredentials(

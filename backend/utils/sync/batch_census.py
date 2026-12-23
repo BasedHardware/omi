@@ -55,6 +55,9 @@ CONCURRENCY = 4
 SNAPSHOT_CONCURRENCY = 6
 # Redis keeps the hour reservation and the stored count for two hours.
 EXACT_COUNT_MAX_AGE_SECONDS = 7200
+# A recovery may start only on a later ten-minute scheduler pass, leaving the
+# original bounded range scan a grace window to finish before another attempt.
+EXACT_COUNT_RECOVERY_DELAY_SECONDS = 600
 # A stored count is republished only within the UTC hour whose reservation
 # produced it. If that hour's count is missed or fails, every later pass in the
 # hour and the next hour until its own count succeeds fails these stocks closed
@@ -119,11 +122,44 @@ def _prepare(firestore_client: Any) -> tuple[Any, float]:
     return (firestore_client or _firestore_client()), budget
 
 
-def _claim_exact_count_hour(hour: int) -> bool:
+def _claim_exact_count_hour(hour: int, moment: float) -> bool:
     from database.redis_db import r
 
     # One fleet-wide exact count of the hourly stocks per UTC hour.
-    return bool(r.set(f'batch-census:exact-count:{hour}', '1', nx=True, ex=EXACT_COUNT_MAX_AGE_SECONDS))
+    return bool(r.set(f'batch-census:exact-count:{hour}', repr(moment), nx=True, ex=EXACT_COUNT_MAX_AGE_SECONDS))
+
+
+def _claim_exact_count_recovery(hour: int, key: str, moment: float) -> bool:
+    """Reserve one later full-count retry for a stock whose hourly cache is missing."""
+    from database.redis_db import r
+
+    claimed_at_raw = r.get(f'batch-census:exact-count:{hour}')
+    if claimed_at_raw in ('1', b'1'):
+        # Older workers stored only ``1``. Start a conservative grace period
+        # when this version first sees that reservation rather than guessing
+        # whether the old count is still running.
+        legacy_gate_key = f'batch-census:exact-count-recovery-ready:{hour}'
+        gate_started_raw = r.get(legacy_gate_key)
+        if gate_started_raw is None:
+            r.set(legacy_gate_key, repr(moment), nx=True, ex=EXACT_COUNT_MAX_AGE_SECONDS)
+            return False
+        try:
+            claimed_at = float(gate_started_raw)
+        except (TypeError, ValueError):
+            return False
+    else:
+        try:
+            claimed_at = float(claimed_at_raw)
+        except (TypeError, ValueError):
+            return False
+    if (
+        not math.isfinite(claimed_at)
+        or int(claimed_at // 3600) != hour
+        or moment - claimed_at < EXACT_COUNT_RECOVERY_DELAY_SECONDS
+    ):
+        return False
+    recovery_key = f'batch-census:exact-count-recovery:{hour}:{key}'
+    return bool(r.set(recovery_key, '1', nx=True, ex=EXACT_COUNT_MAX_AGE_SECONDS))
 
 
 def _exact_count_key(key: str) -> str:
@@ -161,9 +197,11 @@ def _cached_exact_count(key: str, moment: float) -> int | None:
     return units
 
 
-def _sample_hourly_stock(client: Any, entry: CensusEntry, moment: float, budget: float) -> Any:
+def _sample_hourly_stock(
+    client: Any, entry: CensusEntry, moment: float, budget: float, *, cached_units: int | None = None
+) -> Any:
     """Fresh oldest-row age with the stored hourly exact count, or ``None``."""
-    units = _cached_exact_count(entry.key, moment)
+    units = _cached_exact_count(entry.key, moment) if cached_units is None else cached_units
     if units is None:
         logger.warning('event=batch_census_sample outcome=error operation=exact_count_cache key=%s', entry.key)
         return None
@@ -175,7 +213,15 @@ def _sample(client: Any, entry: CensusEntry, moment: float, budget: float, exact
     try:
         if entry.key in batch_census_export.HOURLY_COUNT_STOCKS:
             if not exact_count:
-                return _sample_hourly_stock(client, entry, moment, budget)
+                cached_units = _cached_exact_count(entry.key, moment)
+                if cached_units is not None:
+                    return _sample_hourly_stock(client, entry, moment, budget, cached_units=cached_units)
+                if not _claim_exact_count_recovery(int(moment // 3600), entry.key, moment):
+                    logger.warning(
+                        'event=batch_census_sample outcome=error operation=exact_count_cache key=%s', entry.key
+                    )
+                    return None
+                logger.info('event=batch_census_exact_count outcome=recovery_claimed key=%s', entry.key)
             sample = batch_census_export.sample_entry(client, entry, now=moment, timeout=budget)
             try:
                 _store_exact_count(entry.key, sample.units, moment)
@@ -271,7 +317,7 @@ async def snapshot(
     exact_count = True
     if any(entry.key in batch_census_export.HOURLY_COUNT_STOCKS for entry in entries):
         try:
-            exact_count = await run_blocking(db_executor, _claim_exact_count_hour, int(moment // 3600))
+            exact_count = await run_blocking(db_executor, _claim_exact_count_hour, int(moment // 3600), moment)
         except Exception as error:
             # Without the reservation no pass may run the large count; the
             # cached-count path then fails closed if Redis stays down.

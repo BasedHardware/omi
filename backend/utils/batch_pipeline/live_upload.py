@@ -36,7 +36,7 @@ from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_retry_partial import selected as retry_partial_selected
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, has_retained_custody
-from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner, selected_unsigned_owner
+from config.record_wal_packet_diff import packet_diff_mode, selected_s1_owner
 from config.batch_pipeline_coverage_wait import (
     coverage_recovery_canary,
     coverage_recovery_park_at,
@@ -946,7 +946,7 @@ async def _registered_record_response(
         job_route = (
             expired
             and recording_session_id
-            and not (jobs or prior or coalesced or replay_pin or coverage_recovery_handle)
+            and not (jobs or prior or coalesced or coverage_recovery_handle)
             and pending_job_route(
                 tx,
                 uid,
@@ -1033,7 +1033,7 @@ async def _registered_record_response(
                 outcome = 'skip_recovery'
             elif not client_device_id or source not in ('omi', 'phone'):
                 outcome = 'skip_source_or_device'
-            elif rollover_unsigned is not None and not (rollover_s1 and selected_unsigned_owner(uid)):
+            elif rollover_unsigned is not None and not (rollover_s1 and rollover_unsigned.selected(uid)):
                 outcome = 'skip_not_selected'
             elif (
                 rollover_unsigned is None
@@ -1061,7 +1061,9 @@ async def _registered_record_response(
                     response = start_response(status)
                     if outcome == 'stored':
                         handoff_committed()
-                        upload_response_attribution.mark_rollover(response, 'stored', s1=True)
+                        upload_response_attribution.mark_rollover(
+                            response, 'stored', s1=True, unsigned=rollover_unsigned is not None
+                        )
                         return response
                     receipt_replayed()
                     upload_response_attribution.mark_rollover(
@@ -1161,14 +1163,14 @@ async def _registered_record_response(
             coalesced=coalesced,
             expired=expired,
             gap_fill=replay_pin is None,
-            wait_for_jobs=bool(job_route),
+            wait_for_jobs=job_route == 'open' or bool(job_route and replay_pin is None),
             replay_receipt=replay_receipt if expired else None,
         )
         if (
             isinstance(response, _WaitResponse)
             and response.waiting_for_jobs
             and before_coverage is not None
-            and retry_partial_selected(content)
+            and (replay_pin is None and retry_partial_selected(content))
         ):
             from utils.batch_pipeline.retry_partial_upload import attempt
 
