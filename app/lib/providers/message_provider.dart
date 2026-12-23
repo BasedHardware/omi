@@ -372,7 +372,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       try {
         await uploadFiles(filesToAdd, appProvider?.selectedChatAppId);
       } catch (e) {
-        Logger.debug('Failed to upload files: $e');
+        Logger.debug('Failed to upload files: ${e.runtimeType}');
         if (selectedFiles.length >= filesToAdd.length) {
           selectedFiles.removeRange(selectedFiles.length - filesToAdd.length, selectedFiles.length);
           selectedFileTypes.removeRange(selectedFileTypes.length - filesToAdd.length, selectedFileTypes.length);
@@ -575,7 +575,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       try {
         res = await _filesUploader(files, appId: appId);
       } catch (e) {
-        Logger.debug('uploadFiles failed: $e');
+        Logger.debug('uploadFiles failed: ${e.runtimeType}');
         res = null;
       }
       if (res != null) {
