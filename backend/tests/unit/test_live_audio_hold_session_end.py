@@ -90,6 +90,34 @@ async def test_a_slow_retry_is_stored_before_the_conversation_completes(refused)
 
 
 @pytest.mark.asyncio
+async def test_a_refusal_from_before_the_disconnect_does_not_count_as_the_last_try(refused, monkeypatch):
+    """The disconnect arrives while the refusal is still being classified, so ``failed`` is not set yet."""
+    archive, reading, release = refused.archive, asyncio.Event(), asyncio.Event()
+    gate_down(refused.world, UID)
+    archive._retry_now.set()
+    await until(lambda: not archive.uncommitted and not archive.failed)
+    gate_up(refused.world, UID)
+    deleted_by_user = hold.deleted_by_user
+
+    async def slow_lookup(*args):
+        reading.set()
+        await release.wait()
+        return await deleted_by_user(*args)
+
+    monkeypatch.setattr(hold, 'deleted_by_user', slow_lookup)
+    await speak(archive, 3, 2, 'conv-1')
+    await archive.flush(next(iter(archive.packs)))
+    await asyncio.wait_for(reading.wait(), 5)
+    assert not archive.failed
+    ending = asyncio.create_task(refused.end())
+    await until(lambda: archive._ends_at is not None)
+    gate_down(refused.world, UID)
+    release.set()
+    seen = await ending
+    assert seen.finalizing == seen.stored == [0.0, 1.0, 2.0, 3.0, 4.0]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('close', ['server error', 1006])
 async def test_an_error_close_also_stores_the_audio_before_the_conversation_is_finalized(refused, close):
     """The runtime cancels the receiver at once after these, in the middle of the retry."""

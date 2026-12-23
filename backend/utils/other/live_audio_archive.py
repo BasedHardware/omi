@@ -57,7 +57,8 @@ class LiveAudioArchive:
         self.inflight: set[asyncio.Task] = set()
         self._attempts: dict[int, asyncio.Task] = {}  # The held packs among them, by pack.
         self._tried: set[int] = set()  # Held packs that have had at least one attempt.
-        self._refused: set[int] = set()  # Packs refused since the receiver left. A gate also refuses those that wait.
+        # Packs refused in a try that began after the session. A gate also refuses those that wait.
+        self._refused: set[int] = set()
         self._faulted: set[int] = set()  # Packs refused once for a reason other than a deletion gate.
         self.capture_session_id = uuid.uuid4().hex
         self.durable = audio_outbox_enabled()
@@ -394,7 +395,7 @@ class LiveAudioArchive:
             else:
                 kind = hold.refusal_kind(error)
                 hold.HOLD_EVENTS.labels(f'refused_{kind}').inc()
-                if self._ends_at is not None:
+                if late:  # A try from before the session ended does not count as its last one.
                     self._refused |= {key} | (self.uncommitted.keys() - self.running if kind == 'gate' else set())
                 if not self.failed:
                     logger.warning(
@@ -568,7 +569,7 @@ class LiveAudioArchive:
         """The receiver is gone. Hand over, then give waiting audio one more try before returning.
 
         The conversation can complete once this returns, and a merge can then delete it, so a write
-        that would succeed has to land first. The wait ends once each pack is stored or refused again;
+        that would succeed has to land first. The wait ends once each pack is stored or refused in a new try;
         the retry loop goes on.
         A write that hangs is bounded by the session's shutdown limit, which ends this wait but not
         the write. The runtime calls this again before it completes the conversation, because an error
@@ -589,13 +590,21 @@ class LiveAudioArchive:
             self._leave_by = time.monotonic() + LEAVE_SECONDS
         if within is not None:
             self._leave_by = min(self._leave_by, time.monotonic() + within)
-        if self.failed or any(key not in self.running for key in self.uncommitted):
-            self._retry_now.set()
-            while self.uncommitted.keys() - self._refused and time.monotonic() < self._leave_by:
+        # Audio that was never refused keeps its shorter wait.
+        ends = min(self._leave_by, time.monotonic() + hold.SETTLE_WAIT_SECONDS)
+        while outstanding := self.uncommitted.keys() - self._refused:
+            waiting = any(key not in self.running for key in outstanding)
+            if waiting:
+                self._retry_now.set()
+            if waiting or self.failed:
+                ends = self._leave_by
+            if time.monotonic() >= ends:
+                break
+            # A first write can also be refused during this wait, so look again after it.
+            if self.inflight:
+                await asyncio.wait(tuple(self.inflight), timeout=0.05)
+            else:
                 await asyncio.sleep(0.05)
-        elif self.inflight:
-            left = max(0.0, self._leave_by - time.monotonic())
-            await asyncio.wait(tuple(self.inflight), timeout=min(hold.SETTLE_WAIT_SECONDS, left))
         self._left = True
 
     def _report_refused(self) -> None:

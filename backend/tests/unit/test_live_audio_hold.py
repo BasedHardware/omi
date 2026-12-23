@@ -788,21 +788,21 @@ async def test_one_failing_object_does_not_cost_the_pack_that_was_never_tried(wo
 
 @pytest.mark.asyncio
 async def test_no_write_starts_after_the_deadline(world, quick):
-    """The first pause is longer than the time that is left."""
+    """After the one retry at session end, the next pause is longer than the time that is left."""
     quick(HOLD_SECONDS=0.1, RETRY_FIRST_SECONDS=1.0)
     account, archive, attempts = Account(), LiveAudioArchive(host()), []
 
-    def fail_once(name):
+    def fail_twice(name):
         attempts.append(name)
-        if len(attempts) == 1:
+        if len(attempts) <= 2:
             raise ServiceUnavailable('storage down')
 
-    world.bucket.before_upload = fail_once
+    world.bucket.before_upload = fail_twice
     await speak(archive, 0, 5)
     await archive.leave()
     await settled(archive)
     await asyncio.sleep(0.05)
-    assert len(attempts) == 1 and stored(world) == [] and archive.host.events == []
+    assert len(attempts) == 2 and stored(world) == [] and archive.host.events == []
     assert account.delta() == {'received': 5, 'hold_expired_client_copy': 5}
 
 
