@@ -10,7 +10,8 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from google.cloud.firestore_v1 import _helpers, types
 
-from database import batch_pipeline_store, record_wal_handoff
+from database import batch_pipeline_reads, batch_pipeline_store, record_wal_handoff
+from utils.batch_pipeline import artifact_reads
 from utils.batch_pipeline.artifact_reads import status_read_budget
 from routers import sync
 from tests.unit.test_sync_poll_limit import poll_client, poll_redis, poll_lua  # noqa: F401
@@ -99,17 +100,19 @@ def test_read_deadline_returns_no_receipt(poll_client, transport, slow):
 
 
 def test_worker_released_at_rpc_deadline(poll_client, transport, monkeypatch):
-    monkeypatch.setenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '0.05')
+    clock = Mock(wraps=time)
+    clock.monotonic.return_value = 100.0
+    for module in (sync, artifact_reads, batch_pipeline_reads):
+        monkeypatch.setattr(module, 'time', clock)
 
     def stall(path, options):
-        assert 0 < options['timeout'] <= 0.05 and options['retry'] is None
-        time.sleep(options['timeout'])
+        assert options['timeout'] == 8 and options['retry'] is None
+        clock.monotonic.return_value += options['timeout']
         raise DeadlineExceeded('elapsed')
 
     transport.on_read = stall
-    start = time.monotonic()
     assert_retry(poll_client.get(URL + JOB))
-    assert 0.04 <= time.monotonic() - start < 1
+    assert clock.monotonic() == 108.0
     transport.commit.assert_not_called()
     transport.rollback.assert_not_called()
 

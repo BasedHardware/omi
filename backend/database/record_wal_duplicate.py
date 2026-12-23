@@ -11,6 +11,7 @@ from config.record_wal_duplicate import (
     ATTEMPT_SECONDS,
     MAX_JOBS,
     MERGE_TARGET_FIELD,
+    ORIGINAL_FIELD,
     RECEIPT_FIELD,
     SETTLED_FIELD,
     SOURCE_FIELD,
@@ -137,6 +138,7 @@ def _authority(view, reads, request, expected_generation, *, replay, upload=True
         and not (replay and row.get(MERGE_TARGET_FIELD))
         or row.get('record_upload_sessions')
         or row.get('record_wal_handoff_present')
+        or row.get(ORIGINAL_FIELD)
         or request.recording_session is not None
         and (row.get('external_data') or {}).get('recording_session_id') != request.recording_session
     ):

@@ -2746,8 +2746,7 @@ class AuthService {
     do {
       tokens = try Self.decodeFirebaseTokenResult(from: data)
     } catch {
-      NSLog(
-        "OMI AUTH: Failed to parse Firebase signInWithIdp response: %@", String(data: data, encoding: .utf8) ?? "nil")
+      NSLog("OMI AUTH: Failed to parse Firebase signInWithIdp response: %@", Self.firebaseParseFailureSummary(data))
       throw error
     }
 

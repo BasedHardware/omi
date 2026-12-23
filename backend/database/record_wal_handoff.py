@@ -13,7 +13,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from google.cloud import firestore
 from prometheus_client import Counter
 from config.account_cloud_sync import account_cloud_sync_setting
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, ORIGINAL_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 
 from config.firestore_read_levers import lever_enabled
 from config.record_audio import record_identity
@@ -27,8 +27,8 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
     read_batch_owner_snapshot,
 )
-from database.firestore_read_origin import read_origin
 from database.batch_pipeline_store import FirestoreTransaction
+from utils.batch_pipeline.artifact_reads import status_read_budget
 from database import record_wal_capacity as capacity
 
 SCHEMA = 'record_wal_handoff_v1'
@@ -38,6 +38,7 @@ BUNDLE_KIND = 'record_wal_bundle'
 FILE_KIND = 'record_wal_file'
 PENDING_REASON = 'source_alignment_pending'
 SETTLED_REASON = 'source_alignment_settled'
+ORIGINAL_ONLY = 'signed_rollover_original_v1'
 FENCE_SECONDS = 600
 FIRST_ACCEPTS = Counter(
     'omi_record_wal_handoff_first_accepts_total',
@@ -111,23 +112,22 @@ def check_owner_authority(
     user = snapshots.get('user')
     conversations = snapshots.setdefault('conversations', {})
     row = conversations.get(cid)
+
+    def read_row(ref):
+        budget = status_read_budget.get()
+        options = {'timeout': budget.timeout(10), 'retry': None} if budget is not None else {}
+        return ref.get(transaction=tx, **options).to_dict() or {}
+
     if user is None:
-        user_snapshot = client.collection('users').document(uid).get(transaction=tx)
-        user = user_snapshot.to_dict() or {}
+        user = read_row(client.collection('users').document(uid))
         snapshots['user'] = user
     if row is None:
-        row_snapshot = (
-            client.collection('users').document(uid).collection('conversations').document(cid).get(transaction=tx)
-        )
-        row = row_snapshot.to_dict() or {}
+        row = read_row(client.collection('users').document(uid).collection('conversations').document(cid))
         conversations[cid] = row
     target_id = row.get(MERGE_TARGET_FIELD)
     successor = conversations.get(target_id)
     if successor is None and target_id:
-        successor_snapshot = (
-            client.collection('users').document(uid).collection('conversations').document(target_id).get(transaction=tx)
-        )
-        successor = successor_snapshot.to_dict() or {}
+        successor = read_row(client.collection('users').document(uid).collection('conversations').document(target_id))
         conversations[target_id] = successor
     if successor is None:
         successor = {}
@@ -180,6 +180,13 @@ def python_owns_recording(view, uid, content, content_id=None):
     return all(view.get('content', f'{uid}/{key}').get('engine') != 'go' for key in keys)
 
 
+def _require_unsettled(row):
+    if row.get(SETTLED_FIELD) is True:
+        raise HandoffConflict('duplicate settlement owns the record')
+    if row.get(ORIGINAL_FIELD):
+        raise HandoffConflict('separate original owns the record')
+
+
 def begin(client, namespace, uid, cid, files, source, device):
     """A scoped fence independent of RECORD_TOKEN_LEASE_MODE (including off)."""
     job_id = bundle_id(uid, cid, files)
@@ -196,8 +203,7 @@ def begin(client, namespace, uid, cid, files, source, device):
             raise BatchPrivacyBlocked('privacy_generation_changed')
         if previous.get('state') == 'accepted':
             return previous
-        if row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('duplicate settlement owns the record')
+        _require_unsettled(row)
         file_rows = []
         new_files = []
         for entry in files:
@@ -275,8 +281,7 @@ def commit(client, namespace, fence, receipts, content_id=None):
             return current, False
         if not python_owns_recording(FirestoreTransaction(client, namespace, tx), uid, content, content_id):
             raise HandoffConflict('sync owner changed before WAL commit')
-        if row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('duplicate settlement owns the record')
+        _require_unsettled(row)
         if current.get('fence_token') != fence['fence_token'] or current.get('fence_until', 0) < time.time():
             raise HandoffConflict('exact request fence lost')
         if len(receipts) != len(fence['files']) or not receipts:
@@ -376,8 +381,7 @@ def check_fence(client, namespace, fence):
         )
         if protection != fence['data_protection_level']:
             raise BatchPrivacyBlocked('data_protection_changed')
-        if row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('duplicate settlement owns the record')
+        _require_unsettled(row)
         current = _ref(client, namespace, fence['job_id']).get(transaction=tx).to_dict() or {}
         if current.get('fence_token') != fence['fence_token'] or current.get('fence_until', 0) < time.time():
             raise HandoffConflict('exact request fence lost')
@@ -416,8 +420,7 @@ def settle(client, namespace, uid, job_id, method):
         )
         if protection != bundle['data_protection_level']:
             raise BatchPrivacyBlocked('data_protection_changed')
-        if row.get(SETTLED_FIELD) is True:
-            raise HandoffConflict('duplicate settlement owns the record')
+        _require_unsettled(row)
         rows = []
         for entry in bundle['files']:
             file_ref = _file_ref(client, namespace, entry['file_id'])
@@ -515,7 +518,7 @@ def status(receipt):
             'result': settled_result(),
             'poll_after_ms': 0,
             'lane': 'backfill',
-            'reason_code': SETTLED_REASON,
+            'reason_code': 'original_stored' if receipt.get('settlement') == ORIGINAL_ONLY else SETTLED_REASON,
         }
     # Not yet settled: phase 2 settles at upload time when the record covers
     # every file; otherwise the originals stay held with a pending obligation.
@@ -568,39 +571,90 @@ def accepted_bundle(view, uid, cid, files, generation, revision, source, device)
     return status(bundle)
 
 
-def read_status(client, namespace, uid, job_id, *, poll: bool = False):
+def read_status(client, namespace, uid, job_id, *, poll: bool = False, read_only=None):
+    def read(view):
+        tx = view.transaction
+        receipt = view.get('intakes', job_id)
+        if receipt.get('owner_id') != uid or receipt.get('state') != 'accepted':
+            return None
+        if receipt.get('version') != VERSION:
+            raise HandoffConflict('unsupported custody receipt version')
+        if ORIGINAL_ONLY in (receipt.get('schema'), receipt.get('purpose'), receipt.get('settlement')):
+            entries = receipt.get('files')
+            if (
+                not all(receipt.get(k) == ORIGINAL_ONLY for k in ('schema', 'purpose', 'settlement'))
+                or receipt.get('kind') != FILE_KIND
+                or receipt.get('job_id') != job_id
+                or not receipt.get('settled_at')
+                or not receipt.get('receipt')
+                or not isinstance(entries, list)
+                or len(entries) != 1
+            ):
+                raise HandoffConflict('incomplete retained original')
+            key = identity([ORIGINAL_ONLY, uid, receipt['conversation_id'], receipt['privacy_generation'], entries[0]])
+            if receipt.get('file_id') != key or job_id != JOB_PREFIX + key:
+                raise HandoffConflict('retained original identity changed')
+            row = {}
+            for cid in (receipt['first_conversation_id'], receipt['conversation_id']):
+                _, protection, row = check_owner_authority(
+                    client,
+                    tx,
+                    uid,
+                    cid,
+                    receipt['source'],
+                    receipt['client_device_id'],
+                    receipt['privacy_generation'],
+                    sampling_read_budget=view.read_budget,
+                )
+                if (
+                    protection != receipt['data_protection_level']
+                    or row.get('v3_audio_purge_pending')
+                    or row.get('record_audio_removal_pending')
+                ):
+                    raise HandoffConflict('original no longer available')
+            binding = row.get('external_data') or {}
+            if (
+                type(row.get(ORIGINAL_FIELD)) is not int
+                or row[ORIGINAL_FIELD] < 1
+                or binding.get('recording_session_id') != receipt.get('recording_session_id')
+                or binding.get('recording_origin_id') != receipt.get('recording_origin_id')
+                or row.get('record_upload_revision') != receipt.get('upload_revision')
+            ):
+                raise HandoffConflict('original custody removed')
+            return receipt
+        elif receipt.get('schema') != SCHEMA:
+            raise HandoffConflict('unsupported custody receipt schema')
+        elif poll and lever_enabled('bpp_status_skip', uid):
+            STATUS_SKIP.labels('wal_receipt').inc()
+        else:
+            assert_batch_write_allowed(
+                client,
+                tx,
+                uid,
+                conversation_ids=(receipt['conversation_id'],),
+                expected_generation=receipt['privacy_generation'],
+                read_budget=view.read_budget,
+                allow_token_mint=view.read_budget is None,
+            )
+        return status(receipt)
+
     @firestore.transactional
-    def read(tx):
-        return read_status_in_transaction(FirestoreTransaction(client, namespace, tx), uid, job_id, poll=poll)
+    def unbounded(tx):
+        return read(FirestoreTransaction(client, namespace, tx))
 
-    return run_transactional(client, read)
+    def fetch():
+        # Both authority reads around original verification share the poll deadline.
+        return read_only(read) if read_only is not None else run_transactional(client, unbounded)
 
+    result = fetch()
+    if not result or result.get('schema') != ORIGINAL_ONLY:
+        return result
+    from utils.other.record_wal_readback import retained_original
 
-def read_status_in_transaction(view, uid, job_id, *, poll: bool):
-    receipt = view.get('intakes', job_id)
-    if receipt.get('owner_id') != uid or receipt.get('state') != 'accepted':
-        return None
-    if receipt.get('schema') != SCHEMA or receipt.get('version') != VERSION:
-        raise HandoffConflict('unsupported custody receipt schema')
-    if poll and lever_enabled('bpp_status_skip', uid):
-        STATUS_SKIP.labels('wal_receipt').inc()
-    else:
-        assert_batch_write_allowed(
-            view.client,
-            view.transaction,
-            uid,
-            conversation_ids=(receipt['conversation_id'],),
-            expected_generation=receipt['privacy_generation'],
-            **({'read_budget': view.read_budget, 'allow_token_mint': False} if view.read_budget is not None else {}),
-        )
-    return status(receipt)
-
-
-@read_origin('job:record_wal_handoff:pending_sample')
-def pending_sample(client, namespace):
-    """Indexed work discovery, independent of phones, producer switch and TTL."""
-    query = intake_collection(client, namespace)
-    # Single-field indexes only. pending_since exists exactly while unsettled.
-    oldest = list(query.order_by('wal_pending_since').limit(1).stream(timeout=10, retry=None))
-    count = query.where('wal_pending_since', '>=', 0).count().get(timeout=10, retry=None)[0][0].value
-    return int(count), (oldest[0].to_dict()['wal_pending_since'] if oldest else None)
+    try:
+        retained_original(result)
+    except Exception as error:
+        raise HandoffConflict('retained original verification failed') from error
+    if fetch() != result:
+        raise HandoffConflict('retained original authority changed during verification')
+    return status(result)

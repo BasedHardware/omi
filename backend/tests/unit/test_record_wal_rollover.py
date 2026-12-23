@@ -153,6 +153,15 @@ def rollover(client, world, monkeypatch):
         assert not (view.writes or view.patches or view.external)
         return result
 
+    def status_snapshot(self, body, budget):
+        # StrictFirestore supplies transaction objects, not the SDK's RPC transport.
+        budget.deadline = min(budget.deadline, monotonic() + 2.9)
+        tx = world.client.transaction()
+        result = body(tx)
+        assert not tx.has_written
+        return result
+
+    monkeypatch.setattr(batch_pipeline_reads.BudgetedSnapshot, 'run_status', status_snapshot)
     monkeypatch.setattr(batch_pipeline_reads, '_snapshot', snapshot)
 
     def post(data=None, headers=None, params=None, extra=(), route='sync'):

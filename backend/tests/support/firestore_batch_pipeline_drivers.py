@@ -56,7 +56,12 @@ def entries():
             base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
         ),
         DriverEntry(
-            'database.record_wal_handoff.pending_sample',
+            'utils.batch_pipeline.record_wal_cleanup._due',
+            domains={'namespace': namespaces},
+            neutrals={'now': (2000000000.0, 'single-field cleanup deadline only')},
+        ),
+        DriverEntry(
+            'database.record_wal_capacity.pending_sample',
             domains={'namespace': namespaces},
         ),
         DriverEntry(

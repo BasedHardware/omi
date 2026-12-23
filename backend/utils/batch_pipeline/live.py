@@ -836,7 +836,7 @@ async def _manual_finish_admitted(
             pass
 
 
-async def _native_record_cohort_contains(uid: str) -> bool:
+async def _native_record_cohort_contains(uid: str, *, go_owns: bool = False) -> bool:
     # A cold or expired synchronous check on the event loop schedules the read
     # and immediately denies. Join that bounded refresh, then check the grant.
     if (
@@ -845,7 +845,7 @@ async def _native_record_cohort_contains(uid: str) -> bool:
         and external_native_record_candidate(uid)
     ):
         await warm_ramp()
-    return go_native_record.native_record_cohort_contains(uid)
+    return go_native_record.native_record_cohort_contains(uid, go_owns=go_owns)
 
 
 async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None, python_admission=True):
@@ -901,7 +901,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     if not python_admission:
         if current.get('record_audio_partial'):
             raise ValueError(PYTHON_SERVING_OFF)
-        if not await _native_record_cohort_contains(uid):
+        if not await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
             go_native_record.observe_caller_skip()
             raise ValueError(PYTHON_SERVING_OFF)
     client = await run_blocking(storage_executor, create_storage_client)
@@ -1005,7 +1005,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     except ValueError as error:
         _tail_tagged(error, tail_fingerprint)
         raise
-    if handback is None and await _native_record_cohort_contains(uid):
+    if handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')

@@ -24,6 +24,7 @@ from config.batch_pipeline_language import (
     admission_language_sample_enabled,
     batch_admission_language,
     declared_language,
+    go_session_language,
     guarded_unit_provider_enabled,
     profile_inherited_language,
     unsupported_declaration_kept,
@@ -317,12 +318,11 @@ def _only_deleted_total(tx, uid: str, content_id: str) -> int | None:
 def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict | None:
     if job_id.startswith(wal_receipts.JOB_PREFIX):
         authority_store = getattr(store, 'store', store)
-        if budget := status_read_budget.get():
-            return authority_store.run_read_only(
-                lambda view: wal_receipts.read_status_in_transaction(view, uid, job_id, poll=poll),
-                deadline=budget.deadline,
-            )
-        return wal_receipts.read_status(authority_store.client, authority_store.namespace, uid, job_id, poll=poll)
+        budget = status_read_budget.get()
+        read_only = partial(authority_store.run_read_only, deadline=budget.deadline) if budget is not None else None
+        return wal_receipts.read_status(
+            authority_store.client, authority_store.namespace, uid, job_id, poll=poll, read_only=read_only
+        )
     from database.batch_pipeline_artifact_missing import artifact_missing, REASON_CODE
     from utils.batch_pipeline.upload_coalescing import member_status
 
@@ -854,7 +854,7 @@ async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligi
         or not eligible
         or previous.get('status') == 'owner_cancelled'
         or not (conversation_id or previous.get('record_content_id'))
-        or not go_session_intake.external_record_enabled(uid, policy)
+        or not go_session_intake.external_record_enabled(uid, policy, established=True)
     ):
         return None
     target = {}
@@ -895,6 +895,7 @@ async def accept_upload(
     client_device_id: str | None,
     client_platform: str | None,
     byok_enabled: bool = False,
+    allowance_claim: object = None,
     intake_context: dict | None = None,
     routing_pin: EnginePin | None = None,
     record_router=None,
@@ -1075,6 +1076,7 @@ async def accept_upload(
             byok_enabled,
             lane,
             mode,
+            established=pin.admits_go,
         )
 
         async def enroll_owner(pin):
@@ -1110,10 +1112,14 @@ async def accept_upload(
             if refusal is not None:
                 return refusal
             if record_owner:
-                if replay_eligible and go_session_intake.external_record_enabled(uid, policy):
+                if replay_eligible and go_session_intake.external_record_enabled(uid, policy, established=True):
                     return await replay_record(pin, target)
                 go_session_intake.count_record_refusal(record_owner)
             phase = 'go_session_admit'
+            deterministic_key, memo_hit = await _cached_decode_refusal(uid, content_id, paths, decode)
+            if memo_hit:
+                future_capture_request.mark(FutureCaptureOutcome.DECODE_MEMO_HIT)
+                return _decode_failure_response(decode_failure_terminal_refusal_enabled())
             return await admit_session_upload(
                 uid,
                 paths,
@@ -1122,7 +1128,7 @@ async def accept_upload(
                 context,
                 seed,
                 policy,
-                target.get('language') or user.get('language') or 'multi',
+                go_session_language(target, user),
                 source,
                 client_device_id,
                 should_lock,
@@ -1138,6 +1144,8 @@ async def accept_upload(
                 content_id=content_id,
                 **({'backfill': backfill} if routed else {}),
                 byok=byok_enabled,
+                client_platform=client_platform,
+                allowance_claim=allowance_claim,
             )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark
@@ -1683,6 +1691,13 @@ async def accept_upload(
             )
 
         outcome = await admit_prepared()
+        if isinstance(outcome, EnginePin) and outcome.admits_go:
+            # Go custody is not Python's to move: no percent change, pause or retry parks this owner.
+            # The phone keeps its audio and retries; routing sends it to Go once intake is open.
+            batch_rollout.python_intake('error', python_reason).inc()
+            return sync_unavailable_response(
+                'go_pin_unavailable' if go_session_intake.external_intake_open() else 'go_intake_paused'
+            )
         if isinstance(outcome, EnginePin):
             # Only a transaction aborted by the owner fence is safe to repeat.
             # Reuse the staged artifacts and never replay decoding or Go submission.
@@ -1825,8 +1840,13 @@ async def _upload_failure_response(
     # The sampled path advances the same decoder over the same bytes under
     # its own phase (`sample_decode`) before anything is staged; its probe
     # phase classifies already-decoded audio, so a decoder fault can only
-    # surface while the sample itself is being decoded.
-    deterministic = phase in ('decode', 'sample_decode') and uses_wal_decoder and is_deterministic_decode_failure(error)
+    # surface while the sample itself is being decoded. Go admission decodes
+    # inside its own phase; none of its other failures is in the closed set.
+    deterministic = (
+        phase in ('decode', 'sample_decode', 'go_session_admit')
+        and uses_wal_decoder
+        and is_deterministic_decode_failure(error)
+    )
     if deterministic and decode_failure_memo_enabled():
         # These bytes cannot decode however often they are retried. Remember
         # the proven failure so the next retry gets the same answer without

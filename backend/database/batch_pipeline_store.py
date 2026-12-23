@@ -363,7 +363,7 @@ class FirestoreTransaction:
             expected_generation=expected_generation,
             cert_site=batch_privacy_cert.store_site(),
             **({'read_budget': self.read_budget} if self.read_budget is not None else {}),
-            **({'allow_token_mint': False} if status_read_budget.get() is not None else {}),
+            allow_token_mint=status_read_budget.get() is None,
         )
 
     def _note_tokenless_hit(self, uid, ids, site, decision):
@@ -525,7 +525,8 @@ class FirestoreStore:
                 lambda: new_transaction(max_attempts=1),
                 _observed_commit,
                 operation_name=operation,
-                **({'deadline': budget.deadline, 'reserve_retry_time': False} if budget is not None else {}),
+                deadline=budget.deadline if budget is not None else None,
+                reserve_retry_time=budget is None,
             )
         except FirestoreContentionExhausted as error:
             # Name the document kinds the last attempt read and wrote, never keys,
