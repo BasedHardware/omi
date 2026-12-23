@@ -14,13 +14,15 @@ from utils.async_tasks import WebSocketTaskSupervisor
 @pytest.mark.asyncio
 @pytest.mark.parametrize('consumer', ['none', 'app', 'audio_app', 'webhook'])
 async def test_active_consumers_require_vendor(monkeypatch, consumer):
-    monkeypatch.setattr(demand_consumers, 'run_blocking', AsyncMock(side_effect=lambda pool, fn, *args: fn(*args)))
+    monkeypatch.setattr(
+        demand_consumers, 'run_blocking', AsyncMock(side_effect=lambda pool, fn, *args, **kwargs: fn(*args, **kwargs))
+    )
     app = SimpleNamespace(
         enabled=True,
         triggers_realtime=lambda: consumer == 'app',
         triggers_realtime_audio_bytes=lambda: consumer == 'audio_app',
     )
-    monkeypatch.setattr(demand_consumers, 'get_available_apps', lambda uid: [app])
+    monkeypatch.setattr(demand_consumers, 'get_available_apps', lambda uid, **kwargs: [app])
     monkeypatch.setattr(demand_consumers, 'user_webhook_status_db', lambda uid, kind: consumer == 'webhook')
     monkeypatch.setattr(demand_consumers, 'get_user_webhook_db', lambda uid, kind: 'https://example.invalid/hook')
     assert await demand_consumers.realtime_consumer_active('user') == (consumer != 'none')

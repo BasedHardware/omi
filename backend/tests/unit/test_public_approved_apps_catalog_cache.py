@@ -67,6 +67,7 @@ def catalog(monkeypatch, redis):
     monkeypatch.setattr(apps_db, 'get_memory_cache', lambda: memory)
     monkeypatch.setattr(apps_utils, 'get_memory_cache', lambda: memory)
     monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', firestore)
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [_app(key) for key in ids])
     return memory, firestore_reads
 
 
@@ -98,7 +99,7 @@ def test_every_catalog_reader_shares_the_one_process_copy(catalog, monkeypatch):
     _, firestore_reads = catalog
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {})
     monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
@@ -116,7 +117,7 @@ def test_every_catalog_reader_shares_the_one_process_copy(catalog, monkeypatch):
 def test_list_builders_never_annotate_the_shared_records(catalog, monkeypatch):
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {i: 7 for i in ids})
     monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])

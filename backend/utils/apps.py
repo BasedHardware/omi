@@ -14,6 +14,9 @@ from pydantic import ValidationError
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
+    current_app_records,
+    active_creator_ids,
+    viewer_projections,
     get_app_reviews_from_db,
     resolve_marketplace_app,
     username_owner_db,
@@ -64,8 +67,6 @@ from database.redis_db import (
     get_app_money_made_cache,
     set_app_money_made_cache,
     get_apps_installs_count,
-    get_app_cache_by_id,
-    set_app_cache_by_id,
     set_app_review_cache,
     get_app_usage_count_cache,
     set_app_money_made_amount_cache,
@@ -98,26 +99,21 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def active_app_creator_records(records):
-    """Filter cached or fresh marketplace records against deletion authority."""
-
-    def creator_uid(record):
-        return record.get('uid') if isinstance(record, dict) else getattr(record, 'uid', None)
-
-    owners = {uid for record in records if isinstance((uid := creator_uid(record)), str)}
-    blocked_owners = set()
-    for uid in owners:
-        try:
-            if account_deletion_blocks_user_work(uid):
-                blocked_owners.add(uid)
-        except Exception as error:
-            logger.warning(
-                'marketplace app hidden because deletion authority is unavailable type=%s', type(error).__name__
-            )
-            blocked_owners.add(uid)
-    return [
-        record for record in records if not isinstance((uid := creator_uid(record)), str) or uid not in blocked_owners
-    ]
+def active_app_creator_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Filter current parents against the creator deletion authority."""
+    owners = {uid for record in records if isinstance((uid := record.get('uid')), str)}
+    if not owners:
+        return records
+    try:
+        if len(owners) == 1:
+            owner = next(iter(owners))
+            allowed: set[str] = set() if account_deletion_blocks_user_work(owner, fresh=True) else owners
+        else:
+            allowed = active_creator_ids(owners)
+    except Exception as error:
+        logger.warning('marketplace deletion authority unavailable type=%s', type(error).__name__)
+        return []
+    return [record for record in records if not isinstance((uid := record.get('uid')), str) or uid in allowed]
 
 
 _reviewers_env: Optional[str] = os.getenv('MARKETPLACE_APP_REVIEWERS')
@@ -384,6 +380,24 @@ def invalidate_popular_apps_cache() -> None:
     pubsub_manager.publish_invalidation([cache_key])
 
 
+def current_public_apps(hits: list[App], uid: str | None = None) -> list[App]:
+    """Reuse order and aggregate metrics only. Rebuild the public response from live documents."""
+    by_id = {hit.id: hit for hit in hits}
+    records = current_app_records(list(by_id))
+    public = [app for app in records if app.get('approved') is True and is_listable_popular_app(app)]
+    active = active_app_creator_records(public)
+    views = viewer_projections(active, uid) if uid else [App.reduce_dict(app) for app in active]
+    result: list[App] = []
+    for view in views:
+        hit = by_id[view['id']]
+        view.update(
+            enabled=hit.enabled, installs=hit.installs, rating_avg=hit.rating_avg, rating_count=hit.rating_count
+        )
+        if (item := _safe_build_app(view)) is not None:
+            result.append(item)
+    return result
+
+
 def get_popular_apps() -> List[App]:
     cache_key = POPULAR_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
@@ -436,7 +450,7 @@ def get_popular_apps() -> List[App]:
         return apps
 
     # Singleflight: only ONE request fetches, others wait
-    return active_app_creator_records(memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or [])
+    return current_public_apps(memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or [])
 
 
 def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only: bool = False) -> List[App]:
@@ -477,19 +491,14 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
         + public_unapproved_data
         + tester_apps
     )
-    if tester:
-        missing = user_enabled - {app.get('id') for app in combined_records}
-        combined_records.extend(record for key in missing if (record := get_app_by_id_db(key)))
-    seen_ids: Set[str] = set()
-    all_apps: List[Dict[str, Any]] = []
-    for record in _records_with_ids(combined_records):
-        app_id = record['id']
-        if app_id not in seen_ids:
-            seen_ids.add(app_id)
-            all_apps.append(record)
+    # Cached slices supply ordering hints only. Include every enabled ID even if
+    # discovery is stale, and never pass a cached parent to the viewer resolver.
+    ids = dict.fromkeys(record['id'] for record in _records_with_ids(combined_records))
+    for key in sorted(user_enabled):
+        ids.setdefault(key)
     if enabled_only and creator_filter_first_enabled():
-        # Per-record filters commute: the creator check only removes records.
-        all_apps = [record for record in all_apps if record['id'] in user_enabled]
+        ids = {key: None for key in ids if key in user_enabled}
+    all_apps = current_app_records(list(ids))
     all_apps = active_app_creator_records(all_apps)
     if enabled_only:
         all_apps = [record for record in all_apps if record['id'] in user_enabled]
@@ -541,7 +550,7 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
 
 def app_for_viewer(app: dict, uid: str | None) -> dict | None:
     owner = app.get('uid')
-    if isinstance(owner, str) and account_deletion_blocks_user_work(owner):
+    if isinstance(owner, str) and account_deletion_blocks_user_work(owner, fresh=True):
         return None
     restricted = app.get('private') or app.get('approved') is not True or app.get('has_draft')
     preview = bool(uid and (owner == uid or (restricted and is_tester(uid))))
@@ -549,11 +558,8 @@ def app_for_viewer(app: dict, uid: str | None) -> dict | None:
 
 
 def get_available_app_by_id(app_id: str, uid: str | None, *, fresh: bool = False) -> Dict[str, Any] | None:
-    app = None if fresh else get_app_cache_by_id(app_id)
-    if not app:
-        app = get_app_by_id_db(app_id)
-        if app and not fresh and app.get('approved') and not app.get('private'):
-            set_app_cache_by_id(app_id, redact_app_credentials(app))
+    # Keep the fresh keyword for existing callers. Every viewer lookup is authoritative.
+    app = get_app_by_id_db(app_id)
     return app_for_viewer(app, uid) if app else None
 
 
@@ -639,7 +645,7 @@ def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
         return apps
 
     # Singleflight: only ONE request fetches, others wait
-    return active_app_creator_records(memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or [])
+    return current_public_apps(memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or [])
 
 
 def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, str]:

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 
 from database import apps, marketplace_drafts as drafts, redis_db
+from database.cache_manager import InMemoryCacheManager
 from routers import apps as routes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from utils import apps as service
@@ -39,9 +40,7 @@ def db(monkeypatch):
     )
     monkeypatch.setattr(apps, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(service, 'get_app_by_id_db', lambda key: deepcopy(db.rows.get(('plugins_data', key))))
-    monkeypatch.setattr(service, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(service, 'get_app_cache_by_id', lambda key: None)
-    monkeypatch.setattr(service, 'set_app_cache_by_id', Mock())
+    monkeypatch.setattr(service, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     for module in (service, routes):
         monkeypatch.setattr(module, 'is_tester', lambda uid: uid == 'tester')
@@ -49,7 +48,7 @@ def db(monkeypatch):
 
 
 def view(uid):
-    return service.get_available_app_by_id('one', uid, fresh=True)
+    return service.get_available_app_by_id('one', uid)
 
 
 def version(db):
@@ -209,3 +208,65 @@ def test_legacy_private_mcp_requires_first_review_but_republication_keeps_baseli
     apps.update_app_visibility_in_db('one', True)
     apps.update_app_in_db(publish)
     assert view('other')['approved'] and DRAFT not in db.rows
+
+
+def test_default_and_model_reads_ignore_stale_parent_and_marker(db, monkeypatch):
+    redis_db.set_app_cache_by_id('one', APP)
+    blocked = set()
+    monkeypatch.setattr(service, 'account_deletion_blocks_user_work', lambda uid, *, fresh: fresh and uid in blocked)
+    assert view('other')['name'] == 'Live'
+    db.rows[PARENT]['private'] = True
+    assert view('other') is None
+    assert service.get_available_app_model_by_id('one', 'other') is None
+    assert view('tester')['name'] == 'Live'
+    monkeypatch.setattr(service, 'is_tester', lambda uid: False)
+    assert view('tester') is None
+    db.rows[PARENT]['private'] = False
+    db.rows[PARENT]['approved'] = False
+    assert view('other') is None
+    db.rows[PARENT]['approved'] = True
+    blocked.add('owner')
+    assert view('other') is None
+    blocked.clear()
+    del db.rows[PARENT]
+    assert view('other') is None
+    assert redis_db.get_app_cache_by_id('one') == APP
+
+
+def test_installed_and_public_reads_recheck_warm_catalog(db, monkeypatch):
+    memory = InMemoryCacheManager()
+    monkeypatch.setattr(service, 'get_memory_cache', lambda: memory)
+    monkeypatch.setattr(service, 'get_public_approved_apps_cached_db', lambda: [deepcopy(APP)])
+    monkeypatch.setattr(service, 'get_private_apps', lambda uid: [])
+    monkeypatch.setattr(service, 'get_public_unapproved_apps', lambda uid: [])
+    monkeypatch.setattr(service, 'get_apps_for_tester_db', lambda uid: [])
+    monkeypatch.setattr(service, 'get_enabled_apps', lambda uid: ['one'])
+    monkeypatch.setattr(service, 'get_apps_installs_count', lambda ids: {})
+    monkeypatch.setattr(
+        service, 'current_app_records', lambda ids: [deepcopy(db.rows[PARENT])] if PARENT in db.rows else []
+    )
+    hit = service.get_available_apps('tester', enabled_only=True)
+    assert [a.id for a in hit] == ['one']
+    db.rows[PARENT]['private'] = True
+    assert service.current_public_apps(hit) == []
+    assert service.get_available_apps('other') == []
+    assert service.get_available_apps('tester', enabled_only=True)
+    monkeypatch.setattr(service, 'is_tester', lambda uid: False)
+    assert service.get_available_apps('tester', enabled_only=True) == []
+    del db.rows[PARENT]
+    assert service.get_available_apps('owner') == []
+
+
+def test_batch_deletion_checks_use_data_plane_and_require_a_reply(monkeypatch):
+    client = Mock()
+    monkeypatch.setattr(apps, 'account_deletion_firestore_client', lambda: client)
+    snapshots = []
+    for uid, status in [('active', None), ('pending', 'pending_deletion'), ('restored', 'cancelled'), ('invalid', '')]:
+        doc = Mock(id=uid, exists=status is not None)
+        doc.to_dict.return_value = {'wipe_status': status} if doc.exists else None
+        snapshots.append(doc)
+    client.get_all.return_value = snapshots
+    assert apps.active_creator_ids({'active', 'pending', 'restored', 'invalid', 'missing'}) == {'active', 'restored'}
+    client.collection.assert_called_once_with('account_deletions')
+    client.get_all.side_effect = RuntimeError('authority unavailable')
+    assert service.active_app_creator_records([{'uid': 'active'}, {'uid': 'pending'}]) == []

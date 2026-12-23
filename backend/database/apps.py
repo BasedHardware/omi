@@ -6,6 +6,8 @@ from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
 from . import marketplace_drafts
+from .account_deletion_marker import account_deletion_collection, account_deletion_firestore_client
+from .account_deletion_policy import account_deletion_marker_blocks_access
 from models.app import App, UsageHistoryType, redact_app_credentials
 from .cache import get_memory_cache, get_pubsub_manager
 from .apps_catalog_cache import (
@@ -69,6 +71,36 @@ def get_app_by_id_db(app_id: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def active_creator_ids(owners: set[str]) -> set[str]:
+    """Batch fresh marker reads on the deletion data plane. Missing replies never grant access."""
+    client = account_deletion_firestore_client()
+    collection = account_deletion_collection(firestore_client=client)
+    ids = [uid for uid in owners if uid.strip()]
+    allowed: set[str] = set()
+    for start in range(0, len(ids), 100):
+        refs = [collection.document(uid) for uid in ids[start : start + 100]]
+        for doc in client.get_all(refs, field_paths=['wipe_status']):
+            if not account_deletion_marker_blocks_access(
+                marker_exists=doc.exists, raw_status=_typed_doc(doc).get('wipe_status')
+            ):
+                allowed.add(doc.id)
+    return allowed
+
+
+def current_app_records(app_ids: list[str]) -> list[dict[str, Any]]:
+    """Read current parents in discovery order. Firestore batch reads are unordered."""
+    if not app_ids:
+        return []
+    collection = db.collection(apps_collection)
+    records: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(app_ids), 100):
+        refs = [collection.document(key) for key in app_ids[start : start + 100]]
+        for doc in db.get_all(refs):
+            if doc.exists and (record := _typed_doc(doc)).get('id') == doc.id:
+                records[doc.id] = record
+    return [records[key] for key in app_ids if key in records]
+
+
 def get_audio_apps_count(app_ids: List[str]) -> int:
     if not app_ids or len(app_ids) == 0:
         return 0
@@ -90,7 +122,7 @@ def get_unapproved_public_apps_db(*, review_versions: bool = False) -> List[Dict
     return marketplace_drafts.queue(get_firestore_client(), public_apps, review_versions)
 
 
-def resolve_marketplace_app(app, preview):
+def resolve_marketplace_app(app: dict[str, Any], preview: bool) -> dict[str, Any] | None:
     client = get_firestore_client() if preview and app.get('has_draft') else None
     return marketplace_drafts.resolve(client, app, preview=preview)
 
@@ -179,8 +211,7 @@ def search_apps_db(
     enabled_app_ids: List[str] | None = None,
 ) -> List[Dict[str, Any]]:
     """
-    Optimized search function that applies filters at database level.
-    Uses smart filter ordering to minimize data fetched from Firestore.
+    Return fresh personal results or public discovery candidates for page selection.
 
     Note: Rating filter is NOT applied here as rating_avg is calculated from Redis,
     not stored in Firestore. Apply rating filter after fetching from DB.
@@ -197,82 +228,31 @@ def search_apps_db(
         List of app dictionaries matching the filters
     """
     filters: List[FieldFilter] = []
-    # Whether the primary read is the whole approved+public app set. That set is 3k+ documents and
-    # streaming it per request is what made `?q=` search a p50-13s / p90-30s endpoint in prod; the
-    # marketplace list path already serves the same documents from Redis, so read through it here too.
-    reads_public_set = False
-
-    # 1. Apply most restrictive filter first
     if my_apps:
         filters.append(FieldFilter('uid', '==', uid))
-
-    elif installed_apps:
-        if not enabled_app_ids or len(enabled_app_ids) == 0:
-            # User has no enabled apps
-            return []
-
-        if len(enabled_app_ids) > 30:
-            # Firestore 'in' limited to 30 items
-            # Query public approved apps first, then add user's own apps
-            reads_public_set = True
-        else:
-            # Query by specific IDs
-            filters.append(FieldFilter('id', 'in', enabled_app_ids))
-
-    else:
-        # Default: Public approved apps
-        reads_public_set = True
-
-    # 2. Add category filter
-    if category and not my_apps:  # Don't add if already filtering by my_apps
-        filters.append(FieldFilter('category', '==', category))
-
-    # 3. Add capability filter
-    if capability and not my_apps:
-        filters.append(FieldFilter('capabilities', 'array_contains', capability))
-
-    # Execute query with all filters
-    apps: List[Dict[str, Any]] = []
-    if reads_public_set:
-        # Shallow copies: callers annotate these records per user, and the cached set is shared.
-        apps = [dict(app) for app in get_public_approved_apps_cached_db()]
-    elif filters:
         query = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters))
         apps = [_typed_doc(doc) for doc in query.stream()]
+    elif installed_apps:
+        apps = current_app_records(enabled_app_ids or [])
+    else:
+        # Discovery only. The router authorizes and rebuilds matching records from current parents.
+        apps = [dict(app) for app in get_public_approved_apps_cached_db()]
 
-    # For installed_apps with > 30 enabled apps, we need to also fetch user's own apps
-    # because the main query only returns approved+public apps
-    if installed_apps and enabled_app_ids and len(enabled_app_ids) > 30:
-        enabled_set = set(enabled_app_ids)
-        # Filter to only enabled apps from the public approved set
-        apps = [app for app in apps if app.get('id') in enabled_set]
+    if installed_apps or my_apps:
+        apps = viewer_projections(apps, uid)
 
-        # Also fetch user's own enabled apps (which may be private or unapproved)
-        user_apps_filter = FieldFilter('uid', '==', uid)
-        user_apps_query = db.collection(apps_collection).where(filter=user_apps_filter)
-        user_apps = [_typed_doc(doc) for doc in user_apps_query.stream()]
-
-        # Add user's own enabled apps that aren't already in the list
-        existing_ids = {app.get('id') for app in apps}
-        for user_app in user_apps:
-            if user_app.get('id') in enabled_set and user_app.get('id') not in existing_ids:
-                apps.append(user_app)
-
-    if installed_apps or my_apps or any(a.get('has_draft') for a in apps):
-        preview_all = any(
-            a.get('uid') != uid and (a.get('has_draft') or a.get('private') or not a.get('approved')) for a in apps
-        ) and is_tester_db(uid)
-        apps = [view for app in apps if (view := resolve_marketplace_app(app, preview_all or app.get('uid') == uid))]
-
-    # Post-filter category/capability whenever the primary read did not push them to Firestore
-    # (cached public-set reads, >30 installed_apps user_apps merge, and my_apps).
-    if reads_public_set or my_apps:
-        if category:
-            apps = [app for app in apps if app.get('category') == category]
-        if capability:
-            apps = [app for app in apps if capability in (app.get('capabilities') or [])]
-
+    if category:
+        apps = [app for app in apps if app.get('category') == category]
+    if capability:
+        apps = [app for app in apps if capability in (app.get('capabilities') or [])]
     return apps
+
+
+def viewer_projections(apps: list[dict[str, Any]], uid: str) -> list[dict[str, Any]]:
+    preview_all = any(
+        a.get('uid') != uid and (a.get('has_draft') or a.get('private') or not a.get('approved')) for a in apps
+    ) and is_tester_db(uid)
+    return [view for app in apps if (view := resolve_marketplace_app(app, preview_all or app.get('uid') == uid))]
 
 
 # This returns public unapproved apps for a user

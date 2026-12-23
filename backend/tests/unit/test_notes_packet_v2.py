@@ -667,7 +667,7 @@ def test_app_result_receives_the_resolved_output_language_only_in_cohort(monkeyp
         id='synthetic-conversation', language='zh', started_at=None, photos=[], apps_results=[], transcript_segments=[]
     )
     seen = []
-    monkeypatch.setattr(processing, 'get_available_apps', lambda *_args: [app])
+    monkeypatch.setattr(processing, 'get_available_apps', lambda *_args, **kwargs: [app])
     monkeypatch.setattr(processing, 'conversation_transcript_for_llm', lambda *_args: 'Synthetic workshop discussion')
     monkeypatch.setattr(processing, 'track_usage', lambda *_args: nullcontext())
     monkeypatch.setattr(

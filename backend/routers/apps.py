@@ -122,6 +122,7 @@ from utils.apps import (
     get_apps_reviews,
     get_specific_user_review,
     active_app_creator_records,
+    current_public_apps,
     get_available_apps,
     get_available_app_by_id,
     get_approved_available_apps,
@@ -865,7 +866,8 @@ def search_apps(
         installed_apps=installed_apps or False,
         enabled_app_ids=enabled_app_ids,
     )
-    apps_data = active_app_creator_records(apps_data)
+    if installed_apps or my_apps:
+        apps_data = active_app_creator_records(apps_data)
     user_enabled = set(get_enabled_apps(uid))
 
     # Drop any malformed record missing an id before enrichment: id drives the installs/reviews/
@@ -910,6 +912,16 @@ def search_apps(
                 app_dict.get('id'),
                 [err['loc'][0] for err in e.errors() if err.get('loc')],
             )
+
+    if not installed_apps and not my_apps:
+        # Recheck before counting or paginating so stale matches cannot affect totals.
+        apps = current_public_apps(apps, uid)
+        if search_query:
+            apps = [app for app in apps if _raw_app_matches_search_text(app.to_reduced_dict(), search_query)]
+        if category:
+            apps = [app for app in apps if app.category == category]
+        if capability:
+            apps = [app for app in apps if capability in (app.capabilities or [])]
 
     # Persona apps are hidden from browse/search — they are private chat identities, not catalog
     # listings. The one exception is the installed-apps read: the mobile chat picker loads the

@@ -74,7 +74,7 @@ def reprocess(restore_store, monkeypatch):
     monkeypatch.setattr(apps_db, 'get_app_by_id_db', lambda app_id: {'id': app_id})
     monkeypatch.setattr(utils_apps, 'get_available_app_model_by_id', lambda *a, **k: app)
     monkeypatch.setattr(utils_apps, 'is_user_app_enabled', lambda *a, **k: True)
-    monkeypatch.setattr(processor, 'get_available_apps', lambda uid: [app])
+    monkeypatch.setattr(processor, 'get_available_apps', lambda uid, **kwargs: [app])
     # The app prompt reads the user's timezone from Firestore; without it the app call fails
     # before the model boundary, which would look like an empty summary.
     monkeypatch.setattr(notification_db, 'get_user_time_zone', lambda uid: '')
