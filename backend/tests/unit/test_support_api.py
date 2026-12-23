@@ -932,3 +932,21 @@ def test_held_upload_cancel_refuses_owner_cancelled_row_already_erased(api, held
     response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
     assert response.status_code == 409
     assert held.cancelled == []
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_support_read_never_returns_removed_recording_text(api, monkeypatch, deleted):
+    row = _stored_conversation(UID, 'conv-1')
+    row.update(
+        recording=True,
+        deleted=deleted,
+        deleted_spans=[{'start': row['started_at'], 'end': row['started_at'] + timedelta(seconds=1.5)}],
+    )
+    conversations_db._mark_transcript_decode_status(UID, row)
+    monkeypatch.setattr(conversations_db, '_get_conversation_with_photos', lambda *a, **kw: row)
+    response = _get(api, f'/v1/support/conversation/{UID}/conv-1', customer_consent='true')
+    assert response.status_code == (404 if deleted else 200)
+    assert 'hello from the customer' not in response.text
+    assert 'Weekly sync' not in response.text
+    if not deleted:
+        assert [s['text'] for s in response.json()['transcript_segments']] == ['and a reply']

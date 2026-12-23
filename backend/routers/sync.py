@@ -8,7 +8,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 """
 
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from database.conversation_disclosure import disclose
 from utils import backfill_hours_cap
 from utils.sync import future_capture_request, minimal_redrive, playback_build, upload_response_attribution
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
@@ -74,7 +74,7 @@ from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
 from utils.sync import capture_end
 from database import capture_end as capture_end_db
-from database import pipeline_ledger
+from database import pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
 from database import users as users_db
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -602,7 +602,7 @@ def precache_conversation_audio_endpoint(
     Returns immediately - caching happens in background.
     """
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
+    if not conversation or disclose(uid, conversation).row is not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -633,14 +633,21 @@ def get_audio_signed_urls_endpoint(
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.SYNC_AUDIO_URLS_POLL
     )
-    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
+    if not conversation or disclose(uid, conversation).row is not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
-    return sync_playback.get_audio_signed_urls(
+    result = sync_playback.get_audio_signed_urls(
         uid, conversation_id, conversation.get('audio_files', []), conversation=conversation
     )
+    try:
+        ids = record_wal_handoff.published_ids(conversation)
+    except record_wal_handoff.HandoffConflict:
+        return result
+    if ids:
+        return {**result, 'original_file_ids': ids}
+    return result
 
 
 # **********************************************
@@ -699,10 +706,24 @@ def download_audio_file_endpoint(
     """
     # Verify user owns the conversation
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
+    if not conversation or disclose(uid, conversation).row is not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+
+    # An archived phone file is separate from the live playback timeline.
+    if audio_file_id.startswith(record_wal_handoff.JOB_PREFIX):
+        try:
+            if audio_file_id in record_wal_handoff.published_ids(conversation):
+                store = FirestoreStore(f'batch_pipeline_{sync_stage.current_stage()}')
+                pcm = record_wal_handoff.read_original_audio(
+                    store.client, store.namespace, uid, conversation_id, audio_file_id
+                )
+                if pcm:
+                    return sync_playback.original_audio_response(pcm, request, format)
+        except (BatchPrivacyBlocked, record_wal_handoff.HandoffConflict):
+            pass
+        raise HTTPException(status_code=404, detail="Audio file not found in conversation")
 
     # Find the audio file in the conversation
     audio_files = conversation.get('audio_files', [])
@@ -1928,7 +1949,7 @@ def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: 
     except BatchPrivacyBlocked as error:
         return privacy_blocked_response(error)
     except Exception as error:
-        if not is_transaction_retry_failure(error):
+        if not isinstance(error, record_wal_handoff.HandoffConflict) and not is_transaction_retry_failure(error):
             raise
         raise sync_finalization_retrying() from error
     if durable is not None:
