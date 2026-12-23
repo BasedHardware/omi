@@ -265,22 +265,42 @@ complete while a refused write is waiting for its next retry. A manual merge at 
 the pending audio. With the hold off a second refusal ends the socket and teardown retries once.
 Durable custody remains enabled.
 
-The production Listen chart imports `prod-omi-backend-config` in namespace `prod-omi-backend` via
-`envFrom`. Use this temporary ConfigMap merge patch.
+The rollout lead owns the override and rollback through Release's guarded GKE train.
+Record approval and the release revision on SCA-10543. This runbook grants no write access.
+Do not patch `prod-omi-backend-config` directly. Listen and Pusher share it, and a live-only
+key can survive apply while being absent from the rendered Pusher canary.
 
-```json
-{"data":{"LIVE_AUDIO_HOLD_ENABLED":"false"}}
+1. If `LIVE_AUDIO_HOLD_ENABLED=false` is already staged only on the live map, pause Pusher
+   promotion. Preserve the hold-off setting. In a reviewed release change, declare
+   `LIVE_AUDIO_HOLD_ENABLED: {source: literal, value: 'false'}` under
+   `overlay.gke.config_map.entries` in `backend/deploy/runtime_env/prod.overlay.yaml`,
+   regenerate `backend/deploy/runtime_env.yaml` following the
+   [manifest instructions](../../deploy/runtime_env/README.md), and update the binding in
+   `config/feature-flags.yaml`. This documentation change supplies no binding.
+2. Before promotion, require a clean drift check and matching rendered canary and canonical
+   ConfigMap fingerprints for the release revision. Verify the Pusher Helm baseline.
+   Listen imports the map through `envFrom`. Existing processes keep their environment,
+   so verify the effective value on each replacement pod through Release's rollout checks.
+3. Only after the repair serves fleet-wide, revert the temporary binding through the same
+   approved train. Verify the key is absent from both maps, repeat the checks above and
+   confirm new Listen pods use the default-on behavior. Stop if drift remains.
+
+For the first hour starting when the first new Listen pod serves, Release uses `ro-prod`
+(`source ~/.local/bin/gcp-agent-env.sh ro-prod`). In Cloud Logging Logs Explorer for
+`based-hardware`, set that exact UTC hour and count matching entries in the histogram.
+
+```text
+resource.type="k8s_container"
+resource.labels.namespace_name="prod-omi-backend"
+resource.labels.pod_name=~"^prod-omi-backend-listen-"
+(textPayload:"archive tail flush failed" OR jsonPayload.message:"archive tail flush failed")
 ```
 
-Pin the current resource version when applying the patch. The ConfigMap is shared with Pusher.
-Change only this key. Existing processes retain their environment. Verify the setting on new pods
-after the guarded rollout. After confirming the repair serves, restore the default by removing this
-key only if it still equals `false`, then verify the next rollout.
-
-For the first hour from the first serving pod, count Listen `archive tail flush failed` lines,
-including a separate count of `TimeoutError`. In the seconds query above, measure lost seconds
-with `outcome="discarded", reason="storage_refused"`. Hold events should stay at zero while disabled.
-Missing samples do not establish zero loss.
+Repeat with the phrase replaced in both fields by `archive tail flush failed: TimeoutError`
+for the timeout subset. With the same read-only tier, evaluate both PromQL queries above
+in managed Prometheus at the hour's end, scoped to `namespace="prod-omi-backend"`.
+Report discarded seconds with `outcome="discarded", reason="storage_refused"` and hold
+events by type. Expect zero hold events while disabled. Missing samples do not establish zero loss.
 
 Pusher commits every incoming PCM run before trimming overlap or adding it to
 any derivative buffer. Its queue holds at most 20 generation-pinned receipts.
