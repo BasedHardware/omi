@@ -37,8 +37,11 @@ def world(remote, monkeypatch):  # noqa: F811
 
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     source = {'created_at': now, 'started_at': now, 'finished_at': now, 'language': 'en', 'source': 'omi'}
+    remote.v3 = set()
     monkeypatch.setattr(
-        merge.conversations_db, 'get_conversation', lambda uid, cid: {'id': cid, 'transcript_segments': [], **source}
+        merge.conversations_db,
+        'get_conversation',
+        lambda uid, cid: {'id': cid, 'transcript_segments': [], 'v3_derived': cid in remote.v3, **source},
     )
     monkeypatch.setattr(
         merge.conversations_db,
@@ -140,12 +143,9 @@ def test_merge_stops_when_skipped_audio_has_no_other_copy(world, caplog, reason)
     assert_stopped(world, run_merge(world, caplog), reason)
 
 
-def test_a_v3_sources_own_skipped_audio_stops_the_merge(world, monkeypatch, caplog):
+def test_a_v3_sources_own_skipped_audio_stops_the_merge(world, caplog):
     """A v3 source's folder is erased too, so its skipped audio needs another copy as well (SCA-10656)."""
-    read = merge.conversations_db.get_conversation
-    monkeypatch.setattr(
-        merge.conversations_db, 'get_conversation', lambda uid, cid: {**read(uid, cid), 'v3_derived': cid == 'a'}
-    )
+    world.v3.add('a')
     damaged_manifest(world)
     store_pack(world, 'b')
     assert_stopped(world, run_merge(world, caplog), 'invalid')
