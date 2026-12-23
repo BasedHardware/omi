@@ -237,31 +237,6 @@ class CleanupClaim:
             raise RuntimeError('merge source audio claim changed')
 
 
-def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
-    client = client_for(firestore_client)
-    ref = client.collection(COLLECTION).document(job_id)
-
-    @track_queue_transaction(firestore.transactional)
-    def commit(transaction: Any) -> bool:
-        row = ref.get(transaction=transaction).to_dict() or {}
-        if not owned(row, epoch, _now()):
-            return False
-        now = _now()
-        stage_queue_rows(transaction, 'conversation_finalization', 'done', accepted_at=row.get('created_at'))
-        transaction.update(
-            ref,
-            dict(
-                status='completed',
-                expires_at=now + FINALIZATION_HISTORY_TTL,
-                updated_at=now,
-                reconcile_after_at=firestore.DELETE_FIELD,
-            ),
-        )
-        return True
-
-    return commit(client.transaction())
-
-
 def wait_for_audio(job_id: str, epoch: int, *, delay: timedelta, limit: timedelta, firestore_client: Any = None):
     """Queue the same merge again after ``delay``, for at most ``limit`` in total. None once that is used up.
 
@@ -301,6 +276,31 @@ def wait_for_audio(job_id: str, epoch: int, *, delay: timedelta, limit: timedelt
         finish_recovery(job_id, result['release_epoch'], firestore_client=client)
         return None
     return result
+
+
+def finish(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
+    client = client_for(firestore_client)
+    ref = client.collection(COLLECTION).document(job_id)
+
+    @track_queue_transaction(firestore.transactional)
+    def commit(transaction: Any) -> bool:
+        row = ref.get(transaction=transaction).to_dict() or {}
+        if not owned(row, epoch, _now()):
+            return False
+        now = _now()
+        stage_queue_rows(transaction, 'conversation_finalization', 'done', accepted_at=row.get('created_at'))
+        transaction.update(
+            ref,
+            dict(
+                status='completed',
+                expires_at=now + FINALIZATION_HISTORY_TTL,
+                updated_at=now,
+                reconcile_after_at=firestore.DELETE_FIELD,
+            ),
+        )
+        return True
+
+    return commit(client.transaction())
 
 
 def begin_recovery(job_id: str, *, firestore_client: Any = None) -> dict | None:
