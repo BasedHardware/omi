@@ -82,7 +82,7 @@ def _held_in_projections(
             size = round((bounds[1] - bounds[0]) * int(item['sample_rate'])) * 2 if bounds else 0
         except (KeyError, OverflowError, TypeError, ValueError):
             continue
-        if size > 0 and item.get('pcm_sha256'):
+        if bounds and size > 0 and item.get('pcm_sha256'):
             windows.append((bounds[0], size, item['pcm_sha256'], id(item)))
     windows.sort(key=lambda window: window[0])
     held: set[int] = set()
