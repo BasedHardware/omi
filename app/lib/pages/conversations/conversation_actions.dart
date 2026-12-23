@@ -11,6 +11,7 @@ import 'package:omi/pages/conversation_detail/capture_group_separation.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversation_detail/share.dart';
 import 'package:omi/pages/conversation_detail/widgets/capture_recordings.dart';
+import 'package:omi/pages/conversations/conversation_action_analytics.dart';
 import 'package:omi/pages/conversations/widgets/move_to_folder_sheet.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -151,6 +152,7 @@ Future<void> confirmAndDeleteSelectedConversations(BuildContext context) async {
     destructive: true,
   );
   if (!confirmed || !context.mounted) return;
+  trackConversationDeleteConfirmed(ConversationDeleteConfirmedSurface.selectionToolbar, selected.length);
   provider.exitSelectionMode();
   await deleteConversationsWithUndo(context, selected);
 }

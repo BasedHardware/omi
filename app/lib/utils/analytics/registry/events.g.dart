@@ -1890,6 +1890,23 @@ final class ConversationAction extends RegisteredEvent {
   Map<String, Object> get properties => {"action": action.wireName, "surface": surface.wireName};
 }
 
+enum ConversationDeleteConfirmedSurface {
+  selectionToolbar("selection_toolbar"),
+  episode("episode");
+  const ConversationDeleteConfirmedSurface(this.wireName);
+  final String wireName;
+}
+
+final class ConversationDeleteConfirmed extends RegisteredEvent {
+  const ConversationDeleteConfirmed({required this.surface, required this.count});
+  final ConversationDeleteConfirmedSurface surface;
+  final int count;
+  @override
+  String get wireName => "Conversation Delete Confirmed";
+  @override
+  Map<String, Object> get properties => {"surface": surface.wireName, "count": count};
+}
+
 enum ConversationAskOpenedConversationState {
   live("live"),
   finishing("finishing"),

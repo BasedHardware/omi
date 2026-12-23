@@ -2967,6 +2967,32 @@
       "correlation": null
     },
     {
+      "id": "conversationDeleteConfirmed",
+      "wire_name": "Conversation Delete Confirmed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "surface": {
+          "type": "enum",
+          "wire_name": "surface",
+          "values": [
+            "selection_toolbar",
+            "episode"
+          ]
+        },
+        "count": {
+          "type": "int",
+          "wire_name": "count"
+        }
+      },
+      "consumers": [
+        "mobile-conversation-actions"
+      ],
+      "correlation": null
+    },
+    {
       "id": "conversationAskOpened",
       "wire_name": "Conversation Ask Opened",
       "status": "active",
