@@ -381,6 +381,57 @@ def test_background_audio_purge_reports_provider_outcome_once(error, outcome, re
     logger.exception.assert_not_called()
 
 
+def background_purge_with_error(error):
+    obligations = MagicMock()
+    logger = MagicMock()
+    namespace = {
+        'delete_privacy_conversation_audio': MagicMock(side_effect=error),
+        'conversation_tombstones': obligations,
+        'DestructiveOperationInProgress': DestructiveOperationInProgress,
+        'DestructiveGateTakeover': DestructiveGateTakeover,
+        'LegalHoldActive': LegalHoldActive,
+        'LegalHoldAuthorityUnavailable': LegalHoldAuthorityUnavailable,
+        'logger': logger,
+    }
+    background_purge = function('routers/conversations.py', '_delete_privacy_audio_after_response', namespace)
+    return background_purge, obligations, logger
+
+
+@pytest.mark.parametrize('error', [ValueError('invalid bucket'), InvalidArgument('invalid object')])
+def test_background_audio_purge_propagates_unrelated_errors(error):
+    background_purge, obligations, logger = background_purge_with_error(error)
+
+    with pytest.raises(type(error), match='invalid'):
+        background_purge('u', 'c', source_ids=['donor'])
+
+    obligations.defer_audio_erasure.assert_not_called()
+    logger.info.assert_not_called()
+
+
+@pytest.mark.parametrize('revision', ['owed', None])
+@pytest.mark.parametrize(
+    'error',
+    [
+        DestructiveOperationInProgress(),
+        DestructiveGateTakeover(),
+        LegalHoldAuthorityUnavailable(),
+        Aborted('contention'),
+        ValueError('Failed to commit transaction in 5 attempts.'),
+    ],
+)
+def test_background_audio_purge_defers_busy_gate(error, revision):
+    background_purge, obligations, logger = background_purge_with_error(error)
+
+    background_purge('u', 'c', source_ids=['donor'], owed_revision=revision)
+
+    obligations.settle_audio_purge.assert_not_called()
+    if revision is None:
+        obligations.defer_audio_erasure.assert_called_once_with('u', 'c', source_ids=['donor'])
+    else:
+        obligations.defer_audio_erasure.assert_not_called()
+    logger.info.assert_called_once_with('event=conversation_audio_purge outcome=gate_busy')
+
+
 def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch):
     tombstones.record_deletion('u', 'c')
     data_plane = Store()

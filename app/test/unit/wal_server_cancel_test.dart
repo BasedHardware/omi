@@ -236,6 +236,7 @@ void main() {
     expect(sibling.status, WalStatus.uploaded);
     expect(sibling.jobId, 'bp_new');
     expect(sibling.syncedAt, 0);
+    expect(sibling.needsAudioProofForCleanup, isTrue);
     expect(listener.synced, isEmpty);
     expect(stale.newConversationIds, isEmpty);
     expect(await File('${dir.path}/kept.bin').readAsBytes(), [1, 2, 3, 4]);

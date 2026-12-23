@@ -62,6 +62,7 @@ from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, pyt
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus, PostProcessingModel, PostProcessingStatus
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, project_card
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
 from models.transcript_segment import TranscriptSegment, legacy_conversation_segment_id
@@ -2807,10 +2808,11 @@ def get_public_shared_conversation_bounded(
             [conversation_ref, marker_ref],
             field_paths=[
                 'visibility',
+                'recording',
                 'deleted',
                 'is_locked',
-                'pre_pairing_quarantined',
-                'home_hidden_reason',
+                *PAIRING_FIELDS,
+                'v3_recording_ids',
                 'transcript_segments_compressed',
                 'transcript_segments',
                 'has_transcript_corrections',
@@ -2836,18 +2838,14 @@ def get_public_shared_conversation_bounded(
     if not isinstance(raw, dict):
         return None
 
-    if is_soft_deleted(raw) or is_pre_pairing_quarantined(raw):
+    if raw.get('recording') or is_soft_deleted(raw) or not pairing_allows(uid, raw, firestore_client=client):
         return None
 
     visibility = raw.get('visibility')
     is_locked = raw.get('is_locked', False)
-    public_conversation: Dict[str, Any] = {
-        'visibility': visibility,
-        'is_locked': is_locked,
-    }
+    public_conversation: Dict[str, Any] = {'visibility': visibility, 'is_locked': is_locked}
     if not isinstance(visibility, str) or visibility not in {'shared', 'public'} or is_locked:
         return public_conversation
-
     try:
         public_conversation['transcript_segments'] = _decode_public_transcript_segments_bounded(
             uid,
@@ -2864,7 +2862,10 @@ def get_public_shared_conversation_bounded(
     )
     try:
         projected = project(uid, public_conversation, firestore_client=client)
-        segments = projected['transcript_segments']
+        card = project_card(uid, conversation_id, {**raw, **projected}, firestore_client=client)
+        if not card:
+            return None
+        segments = projected['transcript_segments'] = card['transcript_segments']
         if (
             any(len(segment['text']) > _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS for segment in segments)
             or len(json.dumps(segments, ensure_ascii=False).encode()) > _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES
@@ -4132,8 +4133,10 @@ def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
     db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
 
 
-def delete_conversation(uid, conversation_id):
+def delete_conversation(uid, conversation_id, *, merged_into=None):
     """Delete a conversation and every subcollection underneath it.
+
+    ``merged_into`` names the row a merge moved the words to; see ``delete_document``.
 
     Firestore does not cascade, and a conversation owns more than ``photos``: the per-provider
     post-processing transcripts (verbatim segment text), the Hume emotion predictions, and the
@@ -4154,7 +4157,7 @@ def delete_conversation(uid, conversation_id):
     from database.go_conversation_purge import delete_document
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
-        delete_document(db, conversation_ref, uid, conversation_id)
+        delete_document(db, conversation_ref, uid, conversation_id, merged_into)
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     from config.stt_cap_dispatch import any_execution_admission_enabled
 

@@ -92,6 +92,9 @@ environments:
           BATCH_HELD_DEAD_LETTER_ENABLED:
             value: 'true'
             category: ops_kill
+          BATCH_GO_USAGE_PUBLISH_ENABLED:
+            value: 'false'
+            category: ops_kill
           BATCH_PARKED_JOB_SWEEPER_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1119,6 +1122,9 @@ environments:
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
               category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1544,6 +1550,9 @@ environments:
             BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -1976,6 +1985,9 @@ environments:
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
               category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2384,6 +2396,9 @@ environments:
             BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -3120,6 +3135,9 @@ environments:
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
           BATCH_HELD_DEAD_LETTER_ENABLED:
             value: 'true'
+            category: ops_kill
+          BATCH_GO_USAGE_PUBLISH_ENABLED:
+            value: 'false'
             category: ops_kill
           BATCH_PARKED_JOB_SWEEPER_ENABLED:
             value: 'true'
@@ -4406,6 +4424,9 @@ environments:
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
               category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4784,7 +4805,7 @@ environments:
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
               category: ops_kill
-            STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '5', category: rollout}
+            STRIPE_DUNNING_GRACE_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
             LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
@@ -5005,7 +5026,7 @@ environments:
             NEW_OWNER_OFFER_COUPON_ID:
               value: omi-new-owner-first-year-199
             PREPAID_CODE_REDEEM: {value: 'on', category: rollout}
-            SHOPIFY_PREPAID_GRANT_MODE: {value: shadow, category: rollout}
+            SHOPIFY_PREPAID_GRANT_MODE: {value: pilot, category: rollout}
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             MCP_OAUTH_CLAUDE_CLIENT_ID:
               env_var: MCP_OAUTH_CLAUDE_CLIENT_ID
@@ -5155,6 +5176,9 @@ environments:
             BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
@@ -5912,6 +5936,9 @@ environments:
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
               category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
+              category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6618,6 +6645,9 @@ environments:
             BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
             BATCH_HELD_DEAD_LETTER_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_GO_USAGE_PUBLISH_ENABLED:
+              value: 'false'
               category: ops_kill
             BATCH_PARKED_JOB_SWEEPER_ENABLED:
               value: 'true'

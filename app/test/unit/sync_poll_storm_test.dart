@@ -231,7 +231,7 @@ void main() {
     tearDown(() => ReliabilityExperiments.overrideForTesting(null));
 
     for (final on in [false, true]) {
-      test('receipt_long_poll=$on ignores a GET for a job the file has left', () async {
+      test('GET never settles a recording reassigned to a different job (long poll $on)', () async {
         ReliabilityExperiments.overrideForTesting(on ? {'receipt_long_poll'} : {});
         late final LocalWalSyncImpl sync;
         sync = LocalWalSyncImpl(_Listener(),

@@ -76,15 +76,17 @@ extension _WalJobCompletion on LocalWalSyncImpl {
           await Future.wait(slice.map((e) async => (e.key, e.value, waited?[e.key] ?? await _jobStatusFetcher(e.key))));
       if (!_isCurrent(generation)) return resp;
 
-      for (final (jobId, members, fetch) in fetched) {
+      for (final (watchedId, members, fetch) in fetched) {
         if (!fetch.pollAdmitted) continue;
         polledJobs++;
-        if (longPoll && waited == null && _receiptWaiter?.handles(jobId) == true) {
+        if (longPoll && waited == null && _receiptWaiter?.handles(watchedId) == true) {
           // Keeps a longer server hint: defer only ever moves a deadline later.
-          _jobPoller.defer(jobId, ReceiptWaiter.backstop.inMilliseconds);
+          _jobPoller.defer(watchedId, ReceiptWaiter.backstop.inMilliseconds);
         }
-        // A cancellation can move a sibling to a new job while the original GET is in flight.
+        // Bind every poll to the requested handle, even if a row changed jobs during the GET.
+        final jobId = watchedId;
         if (!members.any((w) => _stillUploadedUnder(w, jobId))) continue;
+        if (fetch.outcome == SyncJobFetchOutcome.ok && fetch.status?.jobId != jobId) continue;
         final memberWalIds = members.map((w) => w.id).toList();
         switch (fetch.outcome) {
           case SyncJobFetchOutcome.throttled:
@@ -212,6 +214,17 @@ extension _WalJobCompletion on LocalWalSyncImpl {
               );
             }
             if (terminalPolicy == SyncJobTerminalPolicy.acknowledge) {
+              // Processing, transcript output and legacy empty results alone cannot release original audio.
+              final verifiedBundle = s.reasonCode == 'original_stored' &&
+                  RegExp(r'^bp_wh_[0-9a-f]{64}$').hasMatch(jobId) &&
+                  s.totalFiles == members.length &&
+                  s.failedSegments == 0 &&
+                  s.error == null &&
+                  s.result != null &&
+                  !s.result!.heldAudio &&
+                  s.result!.failedSegments == 0 &&
+                  s.result!.errors.isEmpty &&
+                  members.every((w) => _stillUploadedUnder(w, jobId) && w.custodyDigest?.length == 64);
               if (s.result != null) completed.add(s.result!);
               DebugLogManager.logEvent('reconcile_poll', {
                 'jobId': jobId,
@@ -246,7 +259,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 heldChanged |= w.holdForUser;
                 if (s.result?.speechDetectedNoText == true) w.markSpeechDetectedNoText();
                 w.status = WalStatus.synced;
-                w.audioEvidence = WalAudioEvidence.serverAudio;
+                if (verifiedBundle) w.audioEvidence = WalAudioEvidence.serverAudio;
                 w.holdForUser = false;
                 w.jobId = null;
                 if (w.syncedAt == 0) w.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;

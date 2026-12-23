@@ -157,6 +157,7 @@ def rollover(client, world, monkeypatch):
 
     def post(data=None, headers=None, params=None, extra=(), route='sync'):
         raw = data if data is not None else _make_opus_pack_bytes(payloads[1:-1])
+        name = case.name
         files = [('files', (name, raw, 'application/octet-stream')), *extra]
         claims = [dict(name=n, sha256=hashlib.sha256(body).hexdigest()) for _, (n, body, _) in files]
         token = issue_capture_manifest(UID, DEVICE, CID, claims)
