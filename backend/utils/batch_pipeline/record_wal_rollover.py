@@ -490,6 +490,9 @@ async def completed(
         ):
             budget.timeout(1)
             row = before.authority['conversations'][cid]
+            # The reservation, retry and commit each compare the entire live snapshot to this one.
+            if not receipts.original_in_target(before.authority['conversations'][first], row, files[0]):
+                return packets.PacketDiff('authority_refused'), None
 
             def authorized(view, reserved):
                 if old_original is not None and not old_original.selected(uid):

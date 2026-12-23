@@ -8,9 +8,11 @@ import hashlib
 import json
 import re
 import time
+from datetime import datetime
 from uuid import uuid4
 
 from utils.conversations.fragment_visibility import is_completed_rule_discard
+from utils.sync.recording_session_target import TRAILING_AUDIO_SECONDS
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
@@ -586,6 +588,25 @@ def accepted_bundle(view, uid, cid, files, generation, revision, source, device)
     return status(bundle)
 
 
+def original_in_target(first, target, entry):
+    """Erasing the first recording does not sweep the later recording's archive."""
+    bounds = [row.get(field) for row in (first, target) for field in ('started_at', 'finished_at')]
+    if not all(isinstance(t, datetime) and t.utcoffset() is not None for t in bounds) or not isinstance(entry, dict):
+        return False
+    first_start, first_end, start, end = (t.timestamp() for t in bounds)
+    capture = entry.get('capture_start')
+    samples = entry.get('sample_count')
+    return (
+        type(capture) in (int, float)
+        and type(samples) is int
+        and samples > 0
+        and entry.get('sample_rate') == 16000
+        and 0 < first_start <= first_end <= start <= capture
+        and first_end + TRAILING_AUDIO_SECONDS < capture
+        and capture < capture + samples / 16000 <= end
+    )
+
+
 def original_blocked(row):
     # Deleted intervals may remain on a recording whose other claims still need audio.
     return (
@@ -723,13 +744,17 @@ def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid):
             key = identity([ORIGINAL_ONLY, uid, receipt['conversation_id'], receipt['privacy_generation'], entries[0]])
             if receipt.get('file_id') != key or job_id != JOB_PREFIX + key:
                 raise HandoffConflict('retained original identity changed')
-            row = {}
+            recordings = []
             for cid in (receipt['first_conversation_id'], receipt['conversation_id']):
                 _, protection, row = check_owner_authority(
                     client, tx, uid, cid, receipt['source'], receipt['client_device_id'], receipt['privacy_generation']
                 )
                 if protection != receipt['data_protection_level'] or original_blocked(row):
                     raise HandoffConflict('original no longer available')
+                recordings.append(row)
+            first, row = recordings
+            if playback_cid is None and not original_in_target(first, row, entries[0]):
+                raise HandoffConflict('original recording interval ambiguous')
             card = original_card(client, tx, uid, receipt['conversation_id'], row, receipt['privacy_generation'])
             if receipt.get('original_card_id') != (card or row).get('id') or job_id not in published_ids(card or row):
                 raise HandoffConflict('original no longer discoverable')
