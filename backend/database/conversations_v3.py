@@ -73,13 +73,20 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
+from database import go_conversation_purge
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
+from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
     MERGE_PLAN_FIELD,
     MERGE_TARGET_FIELD,
     RETAINED_DONORS_FIELD,
+    AUDIO_PURGE_CUSTODY_FIELDS,
+    ORIGINAL_FIELD,
+    ORIGINAL_IDS_FIELD,
+    PROJECTED_ORIGINAL_IDS_FIELD,
     SETTLED_FIELD,
     has_retained_custody,
+    has_separate_original,
 )
 from config.refactor_modes import pipeline_ledger_enabled
 from config.reliability_experiments import TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, enabled as experiment
@@ -2555,7 +2562,18 @@ def commit_projection(
         patches = retire or neighbours.fitted
         if final:
             touched.update((*patches, *remove, *settle))
-        if any(has_retained_custody(observed.get(cid)) for cid in touched):
+        planned_cards = {row['id']: row for row in batch_rows}
+        retiring = set(absorbed) | (set(remove) | retired if final else set())
+        if adds_original_claim(observed, batch_rows) or any(
+            projection_blocked(
+                observed.get(cid),
+                planned_cards.get(cid),
+                cid in retiring,
+                patches.get(cid) if final else None,
+                settle.get(cid) if final else None,
+            )
+            for cid in touched
+        ):
             collisions.report(
                 collisions.RACED, collisions.CONVERSATION, None, writer='retained_custody', lane=key, phase='guards'
             )
@@ -2671,6 +2689,10 @@ def commit_projection(
             if photo_marker and row['id'] in created:
                 # This transaction proved the document absent (target_exists above), so it has no photos yet.
                 row.setdefault('has_photos', False)
+            row.pop(PROJECTED_ORIGINAL_IDS_FIELD, None)
+            projected = (observed.get(row['id']) or {}).get(PROJECTED_ORIGINAL_IDS_FIELD)
+            if projected:
+                row[PROJECTED_ORIGINAL_IDS_FIELD] = projected
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
@@ -2808,6 +2830,8 @@ def commit_projection(
                         rid, [{'start': row['started_at'], 'end': row['finished_at']}]
                     )
                     claims.extend({'conversation_id': row['id'], **span} for span in spans)
+                if original_claims_changed(observed[rid], claims):
+                    raise Conflict('source_changed')
                 # The new speech is still owed to the next pass; leave purge decisions to that pass.
                 update = {
                     **(hold_patch if hold_patch.get(policy.SETTLE_UNTIL_FIELD) is not None else {}),
@@ -2838,6 +2862,8 @@ def commit_projection(
             # Identical copies (left by an earlier duplicate plan) collapse, so a bloated source shrinks
             # on its next commit instead of failing every pass at the document limit.
             claims = unique_claims(claims)
+            if original_claims_changed(observed[rid], claims):
+                raise Conflict('source_changed')
             wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
@@ -3586,9 +3612,6 @@ def undo_backfill_group(uid, token, donor_ids, row_ids, *, run_id, firestore_cli
     return undo(client.transaction())
 
 
-# Record-WAL duplicate custody a user erasure invalidates. The merge plan is
-# job-scoped today; clearing it here keeps a stray row copy from outliving erasure.
-AUDIO_PURGE_CUSTODY_FIELDS = (SETTLED_FIELD, RETAINED_DONORS_FIELD, MERGE_TARGET_FIELD, MERGE_PLAN_FIELD)
 # Batch intakes keyed to the recording (wal_duplicate_<file>, wal_duplicate_terminal_<job>)
 # are owed erasure before the blobs go: 'inline' runs purge_batch_owner in the sweep,
 # 'armed' means a conversation_batch_purge_jobs obligation was written with this marker.
@@ -3604,12 +3627,15 @@ def _custody_clear(row):
     can see this patch never carries ``status``.
     """
     clear = {
+        ORIGINAL_FIELD: firestore.DELETE_FIELD,
+        ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
+        PROJECTED_ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
         SETTLED_FIELD: firestore.DELETE_FIELD,
         RETAINED_DONORS_FIELD: firestore.DELETE_FIELD,
         MERGE_TARGET_FIELD: firestore.DELETE_FIELD,
         MERGE_PLAN_FIELD: firestore.DELETE_FIELD,
     }
-    for field in list(clear):
+    for field in AUDIO_PURGE_CUSTODY_FIELDS:
         if field not in row:
             del clear[field]
     return clear
@@ -3708,6 +3734,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
         if lineage:
             # The erased donor leaves its successor's lineage, so no later delete or merge resolves it.
             tx.update(successor_ref, lineage)
+        # Go Batch keeps its own copy of the words it published to this recording.
+        go_conversation_purge.arm(tx, client, uid, rid, row)
         updates: dict[str, Any] = {'deleted': True, 'v3_audio_erased': True}
         if custody:
             updates.update(_custody_clear(row))
@@ -3748,6 +3776,8 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
         records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
         if not target_row or target_row.get('deleted'):
             raise Conflict('merge_target_unavailable')
+        if any(has_separate_original(snap.to_dict()) for _, snap in source_rows):
+            raise Conflict('merge_original_unavailable')
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
             if row.get('deleted'):

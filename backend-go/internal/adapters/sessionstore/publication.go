@@ -33,6 +33,23 @@ func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[PublicationTarget])
 }
 
+const unpublishedLimit = 10000
+
+// UnpublishedSessions counts sessions whose finished text has waited over an
+// hour to reach a conversation, split by whether that conversation exists yet.
+// Refused and deleted work is not owed. The scan stops at unpublishedLimit.
+func (s *Store) UnpublishedSessions(ctx context.Context, now time.Time) (create, update int64, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE conversation_id IS NULL), count(*) FILTER (WHERE conversation_id IS NOT NULL)
+		FROM (SELECT s.conversation_id FROM sessions s
+			WHERE s.deleted_at IS NULL AND s.empty_at IS NULL AND s.dirty_since < $1::timestamptz-interval '1 hour'
+			  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
+			  AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=s.uid
+			    AND (p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))
+			      OR (p.conversation_id='' AND p.finished_at IS NULL)))
+			LIMIT $2) owed`, now, unpublishedLimit).Scan(&create, &update)
+	return create, update, err
+}
+
 // InitRecovery recovers a conversation target from an earlier initialization attempt.
 // On ErrMissingBinding a nonempty live ID identifies a committed device match
 // solely for the notice check. It does not authorize publication.
@@ -138,31 +155,58 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	return s.flush(ctx, a, row, now, writer)
 }
 
-func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) (err error) {
+func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.Session, attempted bool, writer session.ConversationWriter) error {
 	var raw []byte
-	err = s.pool.QueryRow(ctx, `SELECT metadata FROM session_chunks WHERE uid=$1 AND session_id=$2
-        ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw)
+	var unsaved *time.Time
+	err := s.pool.QueryRow(ctx, `SELECT metadata,(SELECT max(metadata->>'device_target') FROM session_chunks WHERE uid=$1 AND session_id=$2),
+		(SELECT min((metadata->>'device_unsaved_since')::timestamptz) FROM session_chunks WHERE uid=$1 AND session_id=$2)
+		FROM session_chunks WHERE uid=$1 AND session_id=$2
+        ORDER BY received_at,chunk_key LIMIT 1`, a.Tenant(), row.ID).Scan(&raw, &row.DeviceTarget, &unsaved)
 	if err != nil {
 		return err
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &row.Metadata) != nil {
 		return session.ErrInvalid
 	}
+	row.DeviceUnsavedSince = stamp(unsaved)
 	// Keep the attempt marker durable even when the Firestore commit reply is lost.
 	if !attempted {
-		tag, markErr := s.pool.Exec(ctx, `UPDATE sessions SET initialize_started_at=clock_timestamp()
-            WHERE uid=$1 AND session_id=$2 AND initialize_started_at IS NULL AND deleted_at IS NULL`, a.Tenant(), row.ID)
-		if markErr != nil || tag.RowsAffected() != 1 {
+		marked, markErr := s.markInitialization(ctx, a, &row, writer, false)
+		if markErr != nil || !marked {
 			return markErr
 		}
+		// Without its match in the query, an older worker could create over a
+		// deleted recording. Keep the marker, which stops it from creating at all.
+		return s.attemptInitialization(ctx, a, row, false, row.DeviceTarget != nil && *row.DeviceTarget != "", writer)
 	}
+	err = s.attemptInitialization(ctx, a, row, true, true, writer)
+	// An attempt from before matches were saved might have had one that is now
+	// deleted, so it is never made again. Live means it was acknowledged once.
+	if !errors.Is(err, session.ErrInitializeAbsent) || (row.MatchesDevice() && row.DeviceTarget == nil && !row.Live) {
+		return err
+	}
+	if row.DrainedEmpty {
+		return s.discardEmpty(ctx, a, row.ID, writer)
+	}
+	// Renew the marker instead of clearing it. An older worker creates only when
+	// it is null, and knows none of the checks this create makes.
+	marked, markErr := s.markInitialization(ctx, a, &row, writer, true)
+	if markErr != nil || !marked {
+		return errors.Join(err, markErr)
+	}
+	return s.attemptInitialization(ctx, a, row, false, true, writer)
+}
+
+// attemptInitialization recovers an earlier attempt or makes one. keep leaves
+// the attempt marker set after a refusal.
+func (s *Store) attemptInitialization(ctx context.Context, a queue.Admitting, row session.Session, attempted, keep bool, writer session.ConversationWriter) (err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer rollbackSession(ctx, tx, &err)
 	if row.Kind == session.ExternalUpload {
-		allowed, lockErr := lockInitialization(ctx, tx, row, attempted)
+		allowed, lockErr := lockInitialization(ctx, tx, row, keep)
 		if lockErr != nil {
 			return lockErr
 		}
@@ -173,16 +217,16 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 		if readErr != nil || !current.DeletedAt.IsZero() || current.Empty || current.ConversationID != "" {
 			return readErr
 		}
-		current.Metadata = row.Metadata
+		current.Metadata, current.DeviceTarget, current.DeviceUnsavedSince = row.Metadata, row.DeviceTarget, row.DeviceUnsavedSince
 		row = current
 	}
 	err = initializeTarget(ctx, tx, a, row, attempted, writer)
 	if err == nil {
 		return tx.Commit(ctx)
 	}
-	// Only the first call can prove there was never a commit. An error
+	// Only the first call can prove there was never a commit. Any other error
 	// during recovery says nothing about that earlier transaction.
-	if attempted || row.Kind != session.ExternalUpload || !errors.Is(err, session.ErrInitializeRefused) {
+	if keep || !errors.Is(err, session.ErrInitializeRefused) {
 		return err
 	}
 	if clearErr := clearInitialization(ctx, tx, row); clearErr != nil {
@@ -193,7 +237,7 @@ func (s *Store) initialize(ctx context.Context, a queue.Admitting, row session.S
 
 // Serialize creation and acknowledgement with notice enqueue and purge.
 // A publisher can have passed its scope check before either one.
-func lockInitialization(ctx context.Context, tx pgx.Tx, row session.Session, attempted bool) (bool, error) {
+func lockInitialization(ctx context.Context, tx pgx.Tx, row session.Session, keep bool) (bool, error) {
 	var locked, blocked bool
 	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", row.UID).Scan(&locked); err != nil {
 		return false, err
@@ -207,7 +251,7 @@ func lockInitialization(ctx context.Context, tx pgx.Tx, row session.Session, att
 	if locked && !blocked {
 		return true, nil
 	}
-	if attempted {
+	if keep {
 		return false, nil
 	}
 	// No external call was made. Leave first initialization eligible on retry.
@@ -230,7 +274,12 @@ func initializeTarget(ctx context.Context, tx pgx.Tx, a queue.Admitting, row ses
 		}
 		target, err = recoverer.Recover(ctx, a, row)
 	} else {
-		target, err = writer.Initialize(ctx, a, row)
+		if row.DeviceTarget != nil {
+			err = deviceNotice(ctx, tx, row, session.Conversation{ID: *row.DeviceTarget, Live: true}, nil)
+		}
+		if err == nil {
+			target, err = writer.Initialize(ctx, a, row)
+		}
 	}
 	err = deviceNotice(ctx, tx, row, target, err)
 	if errors.Is(err, session.ErrDeleted) {
@@ -298,6 +347,38 @@ func lockPublication(ctx context.Context, tx pgx.Tx, prior session.Session) erro
 	return nil
 }
 
+// publishable reads the session's transcribed chunks and the upload handles they answer.
+// The session interval also includes admitted chunks without a transcript result.
+func publishable(ctx context.Context, tx pgx.Tx, row *session.Session) ([]rules.Captured[session.Chunk], []string, error) {
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,COALESCE(c.result_revision,0),
+		EXISTS (SELECT 1 FROM session_chunks
+		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
+		FROM session_chunks c
+		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL
+		AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`, row.UID, row.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var chunks []rules.Captured[session.Chunk]
+	var handles []string
+	for results.Next() {
+		var c session.Chunk
+		var ids []string
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &c.ResultRevision, &row.Metadata.UntrustedCapture)...); queryErr != nil {
+			results.Close()
+			return nil, nil, queryErr
+		}
+		if c.Kind == session.ExternalUpload {
+			handles = append(handles, ids...)
+		}
+		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
+	}
+	if queryErr := results.Err(); queryErr != nil {
+		return nil, nil, queryErr
+	}
+	return chunks, handles, nil
+}
+
 func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Session, now time.Time, writer session.ConversationWriter) (err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -312,34 +393,18 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
 		return err
 	}
-	// The session interval also includes admitted chunks without a transcript result.
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,
-		EXISTS (SELECT 1 FROM session_chunks
-		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
-		FROM session_chunks c
-		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
+	chunks, handles, err := publishable(ctx, tx, &row)
 	if err != nil {
 		return err
 	}
-	var chunks []rules.Captured[session.Chunk]
-	var handles []string
-	for results.Next() {
-		var c session.Chunk
-		var ids []string
-		if queryErr := results.Scan(append(chunkFields(&c), &ids, &row.Metadata.UntrustedCapture)...); queryErr != nil {
-			results.Close()
-			return queryErr
-		}
-		if c.Kind == session.ExternalUpload {
-			handles = append(handles, ids...)
-		}
-		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
-	}
-	if queryErr := results.Err(); queryErr != nil {
-		return queryErr
-	}
 	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
 	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
+	if closed, ok := errors.AsType[session.ClosedError](err); ok {
+		if err = closeSession(ctx, tx, row, closed); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
 	if errors.Is(err, session.ErrDeleted) {
 		if err = markSessionDeleted(ctx, tx, a.Tenant(), id); err != nil {
 			return err
@@ -372,6 +437,11 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 		return err
 	}
 	defer rollbackSession(ctx, tx, &err)
+	// Lock before reading. A read that waited for a joining chunk would still see
+	// the chunks from before it, and close the session over that chunk.
+	if _, err = tx.Exec(ctx, "SELECT FROM sessions WHERE uid=$1 AND session_id=$2 FOR NO KEY UPDATE", a.Tenant(), id); err != nil {
+		return err
+	}
 	row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
 	if err != nil || !row.DrainedEmpty || !row.DeletedAt.IsZero() || row.Empty {
 		return err
