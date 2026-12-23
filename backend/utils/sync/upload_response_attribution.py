@@ -202,7 +202,14 @@ def _observe_rollover(route: str, answer: Any, status: str, branch: str) -> str 
     if status == '409' and branch == 'session_mismatch':
         if not isinstance(outcome, str) or outcome not in _ROLLOVER_REFUSALS:
             outcome = UNKNOWN
-    elif status != '202' or outcome != 'replayed' or json.loads(answer.body).get('status') != 'completed':
+    elif (
+        status != '202'
+        or (
+            outcome != 'replayed'
+            and not (outcome == 'stored' and s1 and (not unsigned or route == '/v2/sync-local-files'))
+        )
+        or json.loads(answer.body).get('status') != 'completed'
+    ):
         return None
     if unsigned:
         outcome = f'unsigned_{outcome}'

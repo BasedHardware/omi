@@ -12,7 +12,7 @@ import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/auth/clear_deleted_account_session.dart';
-import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 /// How long the per-device forget phase may run before moving on to the native sweep.
@@ -113,7 +113,9 @@ Future<void> clearFinishedDeletion(BuildContext context) async {
       }
     },
     clearUserState: () async {
-      if (context.mounted) await clearAllUserState(context, captureRetirement: retirement);
+      if (context.mounted) {
+        await context.read<AuthenticationProvider>().retireUserState(context, captureRetirement: retirement);
+      }
     },
     clearWal: WalFileManager.clearAll,
     clearPreferences: SharedPreferencesUtil().clear,
