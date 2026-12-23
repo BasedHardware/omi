@@ -89,7 +89,9 @@ class _SourceMetadata extends _Metadata {
 }
 
 class _Decoded {
-  _Decoded(this.rows, this.error, {this.loaderEvents = const [], this.invalidRows = 0, this.indexMix});
+  _Decoded(this.rows, this.error,
+      {this.loaderEvents = const [], this.invalidRows = 0, this.indexMix, this.authoritative = false});
+  final bool authoritative;
   final List<RecordingInventoryRow> rows;
   final _IndexMix? indexMix;
   final String? error;
@@ -587,6 +589,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   final loaderEvents = <Map<String, Object?>>[];
   var unreadable = 0, changed = 0, invalidRows = 0;
   _IndexMix? indexMix;
+  List<RecordingInventoryRow>? sqliteRows;
   for (final meta in metadata) {
     final details = <String, Object?>{
       'kind': meta.kind,
@@ -633,6 +636,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         final file = meta.filePath;
         final decoded = await compute(() => (_decodeSqlite(file, 'rows'), _decodeSqlite(file, 'ring_custody')),
             size: 1, threshold: 0, debugName: 'recording_inventory_sqlite');
+        if (audit && decoded.$1.authoritative && path.dirname(file) == roots.first) sqliteRows = decoded.$1.rows;
         buckets.putIfAbsent('ring_custody', () => []).addAll(decoded.$2.rows);
         result = decoded.$2.error == null ? decoded.$1 : _Decoded(decoded.$1.rows, decoded.$2.error);
       } else if (meta.bytes > 128 * 1024 * 1024) {
@@ -971,8 +975,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   if (audit) {
     try {
       final journalReadable = await _dryRunJournalReadable(documents);
-      final report = withAllocationProbe(
-          (probe) => _dryRunCounts(census, audio, journalReadable, dryRunObservation, probe, pace.checkpoint));
+      final report = withAllocationProbe((probe) => _dryRunCounts(
+          census, audio, journalReadable, dryRunObservation, probe, pace.checkpoint, roots.first, sqliteRows));
       try {
         report['wal_index_mix'] = indexMix?.json(audio, documents);
       } catch (_) {/* Losing the mix must not lose the dry-run report. */}

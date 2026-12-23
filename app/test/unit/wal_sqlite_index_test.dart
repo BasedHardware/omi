@@ -600,6 +600,41 @@ void main() {
       expect(file(batch(3)).existsSync(), isFalse, reason: 'unindexed audio of the deleted account');
     });
 
+    test('count disk audio outside SQLite independently of backup references and ownership', () async {
+      Future<Map<String, Object?>> scan() async {
+        final census = await captureRecordingCensus(
+          documents: dir.path,
+          phoneSeconds: 1800000000,
+          memoryBuckets: {'active': []},
+          currentOwner: _owner,
+          dryRunObservation: (at: DateTime.utc(2027), reclaimOff: true),
+        );
+        return census.dryRun!;
+      }
+
+      const field = 'audio_files_outside_sqlite';
+      expect((await scan())[field], isNull);
+      await boot();
+      await WalFileManager.saveWals([_row(1, file: 'AUDIO_old_1.bin', owner: 'another')]);
+      file('audio_old_1.bin').writeAsBytesSync([1]);
+      file('audio_empty_3.bin').createSync();
+      file('audio_temp_4.bin.part').writeAsBytesSync([1]);
+      expect((await scan())[field], 0);
+      final old = [for (var i = 0; i < 2700; i++) _row(i + 10, file: 'audio_legacy_$i.bin')];
+      writeIndex('wals_backup.json', old);
+      for (final wal in old) {
+        file(wal.filePath!).writeAsBytesSync([1]);
+      }
+      final report = await scan();
+      expect(report[field], 2700);
+      expect(report['snapshot_candidate_files'], 0);
+      expect(jsonEncode(report), isNot(contains('audio_legacy')));
+      expect(store((s) => s.rowCount), 1);
+      file('wals_backup.json').writeAsStringSync('{');
+      expect((await scan())[field], isNull);
+      expect(file('audio_legacy_2699.bin').readAsBytesSync(), [1]);
+    });
+
     test('orphan census counts SQLite rows and checkpoints as references', () async {
       await boot();
       await WalFileManager.saveWals([_row(1, file: 'audio_indexed_1.bin')]);

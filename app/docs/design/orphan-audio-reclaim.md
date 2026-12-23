@@ -2,6 +2,12 @@
 
 ## Approval and implementation
 
+Keep orphan cleanup disabled until file recovery has shipped and passed upgrade tests on both iOS and Android.
+The daily local report counts nonempty, finished audio files in Documents without a matching basename
+in the authoritative SQLite index as `audio_files_outside_sqlite`. A missing index, an incomplete scan
+or changed sources leave the count unknown. A file can still belong to a backup, journal or another
+account. This count never grants permission to restore, upload or delete a file.
+
 David approved step 1, the counts-only dry run. It is implemented on the stacked branch. Steps 2–4, including a new duplicate rule, quarantine and deletion, still require David’s approval.
 
 The foreground recovery census supplies the observations. The first complete, bounded pass can publish once per launch and at most once per 24 hours. Build with `--dart-define=OMI_ORPHAN_RECLAIM_DRY_RUN=false` to disable. Incomplete passes accumulate diagnostic evidence until a complete pass. A persistent pending marker lets the next successful report identify process death during a prior attempt. A killed process cannot emit at the instant of termination.

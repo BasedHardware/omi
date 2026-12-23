@@ -77,8 +77,25 @@ String _ageBand(String name, int seconds) {
   return 'over_67';
 }
 
-Map<String, Object?> _dryRunCounts(RecordingOrphanCensus census, Map<String, _Metadata> inventory, bool journalReadable,
-    OrphanDryRunObservation observation, AllocationProbe allocated, void Function() checkpoint) {
+Map<String, Object?> _dryRunCounts(
+    RecordingOrphanCensus census,
+    Map<String, _Metadata> inventory,
+    bool journalReadable,
+    OrphanDryRunObservation observation,
+    AllocationProbe allocated,
+    void Function() checkpoint,
+    String documents,
+    List<RecordingInventoryRow>? sqliteRows) {
+  // Compare physical files to all committed rows, including cold and other-owner
+  // rows. A reference in an old JSON backup still protects the file from reclaim.
+  final indexed = <String>{};
+  if (sqliteRows != null) {
+    for (final row in sqliteRows) {
+      checkpoint();
+      if (_reference(row, documents) case final ref?) indexed.add(path.basename(ref).toLowerCase());
+    }
+  }
+  var missing = 0;
   final now = observation.at;
   final seconds = now.millisecondsSinceEpoch ~/ 1000;
   final off = observation.reclaimOff;
@@ -102,6 +119,13 @@ Map<String, Object?> _dryRunCounts(RecordingOrphanCensus census, Map<String, _Me
     checkpoint();
     final name = path.basename(meta.filePath);
     if (!_audio(name)) continue;
+    if (sqliteRows != null &&
+        meta.bytes > 0 &&
+        (name.endsWith('.bin') || name.endsWith('.wav')) &&
+        path.dirname(meta.filePath) == documents &&
+        !indexed.contains(name.toLowerCase())) {
+      missing++;
+    }
     final disk = allocated(meta.filePath);
     final f = more && orphans.current.filePath == meta.filePath ? orphans.current : null;
     if (f != null) more = orphans.moveNext();
@@ -147,6 +171,7 @@ Map<String, Object?> _dryRunCounts(RecordingOrphanCensus census, Map<String, _Me
     'schema_version': 1,
     'snapshot_at_ms': now.millisecondsSinceEpoch,
     'files_observed': total.json,
+    'audio_files_outside_sqlite': sqliteRows != null && census.complete && stable ? missing : null,
     'source_kind': buckets(sources),
     'capture_age_days': buckets(ages),
     'file_predicate': buckets(reasons),
