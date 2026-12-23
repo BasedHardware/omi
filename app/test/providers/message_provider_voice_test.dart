@@ -9,6 +9,10 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/models/plan_storefront.dart';
+import 'package:omi/models/voice_question_result.dart';
+import 'package:omi/services/agent_connect/lead_agent_state.dart';
+import 'package:omi/utils/app_channel.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -194,6 +198,35 @@ void main() {
     expect(firstChunks, 1, reason: 'one confirmation buzz');
     expect(provider.messages.map((m) => m.text), ['Book the flight'], reason: 'no empty or failed Omi reply');
     expect(provider.showTypingIndicator, isFalse);
+  });
+
+  test('a chat cap does not stop a pendant question for the Lead Agent', () async {
+    SharedPreferencesUtil().uid = 'u1';
+    LeadAgentState.instance = LeadAgentState(channel: () => AppChannel.beta, load: () async => null);
+    addTearDown(() => LeadAgentState.instance = LeadAgentState());
+    LeadAgentState.instance.record('key', uid: 'u1');
+    var streamCalls = 0;
+    final provider = MessageProvider(
+      voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
+      voiceReplyStreamer: (_, {language, source, abort}) {
+        streamCalls++;
+        return Stream.value(ServerMessageChunk('question', 'OpenClaw', MessageChunkType.routedToAgent));
+      },
+    );
+    addTearDown(provider.dispose);
+    provider.applyChatAtCap(ChatAtCap(
+        title: 'Paused',
+        body: 'Budget used',
+        resetLine: 'Soon',
+        resetAt: DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600));
+
+    Future<VoiceQuestionResult> send(String? source) => provider.sendVoiceMessageStreamToServer([
+          <int>[1]
+        ], codec: BleAudioCodec.opus, source: source);
+
+    expect((await send(null)).failure, VoiceQuestionFailure.quota);
+    expect((await send('pendant')).routedToAgent, isTrue);
+    expect(streamCalls, 1);
   });
 
   test('voice reply timeout clears the re-entry guard for the next question', () async {

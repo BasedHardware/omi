@@ -28,6 +28,7 @@ import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/streaming_error.dart';
+import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/services/chat_video_sampler.dart';
 import 'package:omi/services/voice_playback/chat_reply_read_aloud.dart';
@@ -702,7 +703,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     bool playResponseAudio = false,
     String? source,
   }) async {
-    if (chatAtCap != null) {
+    // A Lead Agent question uses no Omi chat quota; the server still enforces the cap if none is set.
+    if (chatAtCap != null && !(source == 'pendant' && LeadAgentState.instance.isActive)) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.chatQuota);
       return const VoiceQuestionResult.failed(VoiceQuestionFailure.quota);
     }

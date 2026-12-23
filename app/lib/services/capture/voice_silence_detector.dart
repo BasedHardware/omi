@@ -56,12 +56,12 @@ class VoiceSilenceDetector {
       }
       return false;
     }
-    if (_loudUs >= speechToResume.inMicroseconds) {
-      _loudUs = speechToResume.inMicroseconds;
-      if (loud) {
-        _quietUs = 0;
-        return false;
-      }
+    if (_loudUs > speechToResume.inMicroseconds) _loudUs = speechToResume.inMicroseconds;
+    // Loud audio is never pause time: speech resuming just before the limit must not be cut off.
+    // Only a lasting sound starts the pause over.
+    if (loud) {
+      if (_loudUs == speechToResume.inMicroseconds) _quietUs = 0;
+      return false;
     }
     _quietUs += us;
     return _quietUs >= quietToStop.inMicroseconds;

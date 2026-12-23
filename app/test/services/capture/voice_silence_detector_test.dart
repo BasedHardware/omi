@@ -61,6 +61,12 @@ void main() {
     expect(quiet(const Duration(milliseconds: 1600)), isNotNull);
   });
 
+  test('speech resuming just before the limit is not cut off', () {
+    speak(const Duration(seconds: 1));
+    expect(quiet(const Duration(milliseconds: 2300)), isNull);
+    expect(speak(const Duration(seconds: 2)), isNull);
+  });
+
   test('a one-word question is heard', () {
     expect(feed(const Duration(milliseconds: 350), (_) => _speech), isNull);
     expect(quiet(const Duration(seconds: 3)), isNotNull);
