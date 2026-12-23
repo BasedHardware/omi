@@ -380,6 +380,7 @@ void main() {
 
     group('a linked recording the monthly allowance kept', () {
       var clock = now;
+      final gates = <SyncUploadGate>[];
       setUp(() {
         clock = now;
         SyncJobPoller.instance.resetForTesting(clock: () => clock);
@@ -431,6 +432,7 @@ void main() {
               if (requests.length >= maxRequests) sync.cancelSync();
               return (answer ?? () => UploadFilesResult.queued('job-${requests.length}'))();
             });
+        gates.add(gate);
         sync = LocalWalSyncImpl(_Listener(),
             now: () => clock,
             persistWals: (_) async {},
@@ -496,9 +498,29 @@ void main() {
         expect(wals.where((wal) => wal.isLinkedAudioKept).map((wal) => wal.filePath), ['r5.bin', 'r4.bin', 'r3.bin']);
       });
 
-      test('a recording longer than everything the plan has left still goes, alone', () async {
-        final (sync, _) = await ledger([kept('long.bin', seconds: 3600), kept('older.bin', age: 9000)]);
+      test('a recording longer than what is left stays, and older ones that fit go', () async {
+        final (sync, _) = await ledger([
+          kept('long.bin', seconds: 3600),
+          kept('older.bin', age: 9000, seconds: 300),
+          kept('oldest.bin', age: 90000, seconds: 301),
+        ]);
         expect(await sync.releaseLinkedAudioForUpgrade(maxSeconds: 600), 1);
+        expect(sync.testWals.where((wal) => wal.onDeviceOnly).map((wal) => wal.filePath), ['long.bin', 'oldest.bin']);
+        expect(await sync.releaseLinkedAudioForUpgrade(maxSeconds: 200), 0);
+      });
+
+      test('a resend the server completes at once settles a failed hold', () async {
+        await read(out: false);
+        final wal = linked('held.bin');
+        final (sync, requests) = await ledger([wal],
+            answer: () => UploadFilesResult.done(
+                SyncLocalFilesResponse(newConversationIds: ['conversation'], updatedConversationIds: [])));
+        await gates.last.deferFailedHold('held.bin');
+        clock = clock.add(const Duration(days: 1, minutes: 1));
+        await sync.syncAll();
+        expect(requests, hasLength(1));
+        expect(wal.status, WalStatus.synced);
+        expect(gates.last.failedHold('held.bin'), isFalse);
       });
 
       test('this month\'s minutes take every unlinked recording and leave linked ones', () async {

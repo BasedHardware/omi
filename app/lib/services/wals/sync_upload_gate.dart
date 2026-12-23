@@ -408,6 +408,11 @@ class SyncUploadGate {
         }
         SyncJobPoller.instance.validateOwner(result);
         if (sameSession() && !(resuming && result.keptOnDevice)) await _recordingWaits.clear(attemptWaitKeys);
+        if (sameSession() && result.completed != null) {
+          for (final key in fileKeys) {
+            await _recordingWaits.settleFailedHold(key);
+          }
+        }
         if (ReliabilityExperiments.enabled('keep_cooldown_after_upload')) {
           // A status GET can establish a new account cooldown during this POST.
           if (!_limiter.isLimited) _limiter.clear();

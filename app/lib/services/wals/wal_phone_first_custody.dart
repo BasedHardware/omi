@@ -42,9 +42,8 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
 
   /// A paid plan can take the linked recordings the free allowance kept here (David 2026-12-01: an
   /// upgrade releases them, a new month does not). The runner still transcribes the unlinked ones.
-  /// With [maxSeconds], the newest whose recorded length fits; a newest one longer than that goes
-  /// alone, and the server decides. Each goes once per process, so a server that keeps one again is
-  /// not asked on every plan read.
+  /// With [maxSeconds], newest first, those whose recorded length still fits. Each goes once per
+  /// process, so a server that keeps one again is not asked on every plan read.
   Future<int> releaseLinkedAudioForUpgrade({int? maxSeconds}) async {
     final prefs = SharedPreferencesUtil.rawPreferences;
     if (prefs == null || _cloudUploadNeedsHold(prefs)) return 0;
@@ -52,8 +51,11 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
       ..sort((a, b) => b.timerStart.compareTo(a.timerStart));
     if (maxSeconds != null) {
       var left = maxSeconds;
-      final fits = rows.takeWhile((wal) => (left -= max(0, wal.seconds)) >= 0).toList();
-      rows = fits.isEmpty ? rows.take(1).toList() : fits;
+      rows = rows.where((wal) {
+        if (wal.seconds > left) return false;
+        left -= max(0, wal.seconds);
+        return true;
+      }).toList();
     }
     final released = await _releasePhoneRows(rows, _sessionGeneration);
     if (released > 0) {

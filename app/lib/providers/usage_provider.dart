@@ -158,9 +158,9 @@ class UsageProvider with ChangeNotifier {
     final upgraded = plan.isPaid && remaining != null && remaining > 0 && PhoneFirst.lastReadWasOut;
     if (!unlimited && !upgraded) return;
     _upgradeMinutes = (maxSeconds: remaining);
-    _deliverUpgradeMinutes();
   }
 
+  /// Only after the read released the free plan's phone choice, which would hold these uploads back.
   void _deliverUpgradeMinutes() {
     final callback = _onUpgradeMinutes, minutes = _upgradeMinutes;
     if (callback == null || minutes == null) return;
@@ -861,6 +861,7 @@ class UsageProvider with ChangeNotifier {
           Logger.debug('Failed to release paywall STT pin: $e');
         }
         if (generation == _sessionGeneration) {
+          _deliverUpgradeMinutes();
           _isSubscriptionLoading = false;
           _scheduleBacklogRefresh();
           notifyListeners();
