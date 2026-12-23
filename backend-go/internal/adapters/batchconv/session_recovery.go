@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -89,6 +90,16 @@ func (s SessionWriter) checkTombstone(tx *docstore.Tx, path, uid, id, purgeID st
 			return session.ErrMissingBinding
 		}
 		return session.InitializationDeletionError{ID: purgeID}
+	}
+	return err
+}
+
+// A deleted row carrying this session's own binding was already handled
+// by legacy callers. Only a scoped notice or a failed read changes that decision.
+func (s SessionWriter) checkBoundSource(tx *docstore.Tx, path string, row session.Session, id string) error {
+	err := s.checkTombstone(tx, path, row.UID, id, row.ID)
+	if errors.Is(err, session.ErrDeleted) {
+		return nil
 	}
 	return err
 }
@@ -255,6 +266,11 @@ func (s SessionWriter) recoverTarget(tx *docstore.Tx, user docstore.Ref, row ses
 	return s.boundConversation(tx, user, row)
 }
 
+func relativeConversation(path string) string {
+	_, id, _ := strings.Cut(path, "/conversations/")
+	return id
+}
+
 func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row session.Session) (session.Conversation, error) {
 	var target session.Conversation
 	query := docstore.GroupScan{Collection: "conversations", Limit: 1, Fields: []string{"deleted", mergedInto, "data_protection_level"},
@@ -274,9 +290,12 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 	}
 	id := relativeConversation(rows[0].Path)
 	if rows[0].Fields["deleted"] == true && !merged(rows[0].Fields) {
-		// Older device matches have no separate witness. The binding
-		// query itself proves the deleted row belonged to this session.
 		if row.MatchesDevice() {
+			// An old binding can be the only witness. Keep its source ID
+			// for the SQL notice check before retiring the device session.
+			if err := s.checkBoundSource(tx, recoveryPath, row, id); err != nil {
+				return session.Conversation{ID: id, Live: true}, err
+			}
 			return target, session.InitializationDeletionError{ID: row.ID}
 		}
 		return target, session.InitializationDeletionError{ID: id}
