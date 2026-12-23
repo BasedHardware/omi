@@ -218,6 +218,28 @@ def test_an_older_reading_never_moves_a_followed_cursor_down(ledger, monkeypatch
     assert ledger.data['users/u/go_usage_cursor/2026-12']['seconds'] == 500
 
 
+def test_a_slow_delivery_with_an_old_reading_never_causes_a_second_debit(ledger, meter):
+    publish(ledger, {'2026-12': 500})  # read Go after the slow one did, and committed first
+    replies = iter([{'periods': {'2026-12': 300}}, {'periods': {'2026-12': 500}}])
+    assert go_usage.publish_owner('u', now=NOW, client=ledger, usage=lambda _: next(replies)) == 0
+    assert publish(ledger, {'2026-12': 500}) == 0
+    assert seconds_on(ledger) == 500 and [ms for ms, *_ in meter] == [500000]
+
+
+def test_a_cursor_that_moved_since_it_was_read_is_never_pulled_down(ledger, meter, monkeypatch):
+    publish(ledger, {'2026-12': 100})
+    real = backfill_usage.publish
+
+    def raced(client, uid, write):
+        monkeypatch.setattr(backfill_usage, 'publish', real)
+        publish(ledger, {'2026-12': 500})  # another delivery commits between the read and the transaction
+        return real(client, uid, write)
+
+    monkeypatch.setattr(backfill_usage, 'publish', raced)
+    assert publish(ledger, {'2026-12': 300}) == 0
+    assert publish(ledger, {'2026-12': 500}) == 0 and seconds_on(ledger) == 500
+
+
 def test_erasure_takes_back_only_what_was_added_back(ledger):
     publish(ledger, {'2026-12': 1000}, uid='new', metered={'2026-12': 1000})  # the starting point adds nothing
     publish(ledger, {'2026-12': 1100}, uid='new', metered={'2026-12': 1100})
