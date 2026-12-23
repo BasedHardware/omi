@@ -197,7 +197,7 @@ void main() {
     expect(outcomes, isEmpty);
   });
 
-  test('a conversation deleted elsewhere is finished, never recreated, and its audio follows retention', () async {
+  test('a conversation deleted elsewhere is finished, never recreated, and its audio stays', () async {
     final older = recording(1, 1700000000), deleted = recording(2, 1700010000)..reclaimedServerJobId = 'job';
     server.onPost = (session) => session.contains(deleted.id)
         ? http.Response(jsonEncode({'id': 'cloud-x', 'status': 'deleted', 'discarded': true}), 200)
@@ -210,7 +210,7 @@ void main() {
     expect(server.reads, ['cloud-ondevice-${older.id}'], reason: 'a deleted conversation is not fetched');
     expect(published, ['cloud-ondevice-${older.id}']);
     expect(outcomes, ['deleted_settled']);
-    expect(File('${directory.path}/r2.bin').existsSync(), isTrue, reason: 'only the retention policy deletes audio');
+    expect(File('${directory.path}/r2.bin').existsSync(), isTrue, reason: 'finishing never deletes audio');
 
     final settled = reload([deleted]).single;
     expect(settled.processing, WalProcessing.settled);
@@ -218,7 +218,7 @@ void main() {
     expect(settled.onDeviceConversation, isNull);
     expect(cancelled, ['job'], reason: 'audio the server held cannot bring it back either');
     expect(settled.syncedAt, greaterThan(0));
-    expect(LocalAudioRetention.deletable(settled), isTrue);
+    expect(LocalAudioRetention.deletable(settled), isFalse, reason: 'the server never confirmed this audio');
     expect(isAutoUploadEligible(settled), isFalse);
     expect(await sync.releaseDrainedDeviceAudioForUpload(), 0);
   });

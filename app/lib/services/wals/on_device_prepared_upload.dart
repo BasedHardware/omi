@@ -54,7 +54,7 @@ extension OnDeviceTranscriptCustody on LocalWalSyncImpl {
   }
 
   /// The server says the user deleted the conversation of [members]. They are finished: nothing is
-  /// uploaded or shown again, and the existing synced-audio retention policy owns the files.
+  /// uploaded or shown again. Automatic cleanup keeps the files: the server never confirmed the audio.
   Future<bool> settleDeletedOnDeviceRecordings(List<Wal> members, int generation) async {
     if (!_isCurrent(generation) || members.any((wal) => !_wals.contains(wal) || !wal.onDeviceOnly)) return false;
     final syncedAt = _now().millisecondsSinceEpoch ~/ 1000;

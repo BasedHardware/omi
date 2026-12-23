@@ -1023,8 +1023,8 @@ later mode switch never rewrites custody.
   its `client_session_id` there, so audio drained later starts its own conversation.
 - `from-segments` answers `deleted` when the user deleted that conversation. The recording is then
   finished (`synced`, `on_device_upload_failure: conversation_deleted`): nothing is fetched, shown or
-  uploaded again, server-held audio for it is cancelled, and only the synced-copy retention policy
-  deletes the file.
+  uploaded again, and server-held audio for it is cancelled. The file stays until the user removes it,
+  because the server never confirmed its audio.
 - `mobile-on-device-queue-isolation-disabled` restores the older queue (every upload failure ends the
   run, each try decodes again). Guard: `unit/on_device_queue_isolation_test.dart`.
 - The runner kill switch (`mobile-on-device-runner-disabled`) is checked on every run, in the app
