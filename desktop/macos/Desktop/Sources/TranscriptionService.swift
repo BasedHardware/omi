@@ -453,8 +453,12 @@ class TranscriptionService: @unchecked Sendable {
   /// Keep a connected socket open until its unsent tail is sent, then disconnect. Returns
   /// `false`, changing nothing, when there is no such tail or no socket to send it on.
   private func startTailDrain() -> Bool {
-    guard longReconnectBuffer, sendTail() else { return false }
+    audioBufferLock.lock()
+    let needed = longReconnectBuffer && isConnected && hasUnsentTailLocked
+    audioBufferLock.unlock()
+    guard needed else { return false }
     // The recording is over: this session must not reconnect, report errors or add text.
+    // Before the send below, whose failure can report back at once.
     shouldReconnect = false
     onBackendSegments = nil
     onListenEvent = nil
@@ -462,6 +466,7 @@ class TranscriptionService: @unchecked Sendable {
     watchdogTask?.cancel()
     watchdogTask = nil
     let deadline = Date(timeIntervalSinceNow: Self.tailDrainSeconds)
+    _ = sendTail()
     tailDrain = Task {  // holds this service until the tail is sent
       while Date() < deadline, sendTail() {
         try? await Task.sleep(nanoseconds: 50_000_000)

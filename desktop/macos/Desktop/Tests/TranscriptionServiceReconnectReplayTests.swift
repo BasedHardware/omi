@@ -406,6 +406,7 @@ import XCTest
       service.handleWebSocketOpen()
       next = capture(service, from: next, seconds: 10)
 
+      service.sendCompletionQueueForTesting.sync {}
       // The uplink stalls: three more frames are handed over but never finish sending.
       service.sendCompletionQueueForTesting.suspend()
       service.audioFrameSinkForTesting = { _ in false }
