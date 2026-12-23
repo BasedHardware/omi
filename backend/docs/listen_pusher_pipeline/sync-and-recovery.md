@@ -1124,6 +1124,7 @@ deletion, not-admitted, error, oversized-close attempt, cancellation and current
 Unexpected metric inputs fold to the shared reason enum’s `unknown` bucket.
 Acceptance is not worker completion. `STALE_IN_PROGRESS_RECOVERY_ENABLED=false`
 is the default-on feature's kill switch; it disables this reconnect sweep only.
+The new descending status/activity composite must be READY before shipment.
 
 ### Approved historical stuck-row backfill
 
