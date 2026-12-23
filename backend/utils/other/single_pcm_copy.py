@@ -78,7 +78,11 @@ for _outcome in (
 ):
     SINGLE_PCM_WINDOWS.labels(outcome=reason_label(ReasonFamily.PUSHER_PCM, _outcome, SinglePcmOutcome))
 # Outcomes that degrade an eligible window; a boundary or a missing owner is ordinary.
-FALLBACK_REASONS = {UNCONFIRMED_TIMEOUT: 'timeout', UNCONFIRMED_CAPACITY: 'capacity_full', WRITE_FAILED: 'other'}
+FALLBACK_REASONS: dict[str, str] = {
+    UNCONFIRMED_TIMEOUT: 'timeout',
+    UNCONFIRMED_CAPACITY: 'capacity_full',
+    WRITE_FAILED: 'other',
+}
 
 
 @dataclass(frozen=True)
