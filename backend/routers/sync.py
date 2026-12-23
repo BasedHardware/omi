@@ -72,7 +72,7 @@ from utils.conversations import speaker_label_rerun as label_rerun
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
-from utils.sync import capture_end
+from utils.sync import capture_end, upload_retry_mark as retry_mark
 from database import capture_end as capture_end_db
 from database import pipeline_ledger, record_wal_handoff
 from database import fair_use as fair_use_db
@@ -427,7 +427,7 @@ async def check_sync_retry(
             uid, device.client_device_id, payload.conversation_id, recording_session_id, claims
         )
     if isinstance(coverage_ticket, str):
-        if coverage_precheck_enabled(uid) and coverage_wait_memo_enabled():
+        if coverage_precheck_enabled(uid) and coverage_wait_memo_enabled() and not retry_mark.must_upload(claims):
             proof = verify_coverage_ticket(
                 coverage_ticket, uid, device.client_device_id, payload.conversation_id, claims
             )
@@ -446,7 +446,7 @@ async def check_sync_retry(
         return Response(status_code=204)
     if valid_retry_handle(retry_handle, uid, device.client_device_id, payload.conversation_id, claims):
         try:
-            wait = await memoized_record_wait(uid, payload.conversation_id)
+            wait = None if retry_mark.must_upload(claims) else await memoized_record_wait(uid, payload.conversation_id)
         except Exception:
             wait = None
         if wait is not None and valid_retry_handle(
