@@ -24,6 +24,26 @@ func TestCoverDueWalksEveryOwnerInPages(t *testing.T) {
 	}
 }
 
+// Fair use reads fresh speech as today's, and a release can hold days of it.
+func TestReleasedSpeechIsNotCountedAsFresh(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		f := newCoverFixture(t)
+		admitRecording(t, f.Store, "owner", 1000, 40)
+		f.exec(`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}'::jsonb)||'{"fresh":true}'`)
+		if expired {
+			f.expire("owner")
+		}
+		if got := f.release("cover", fullCover, false); got.Chunks == 0 {
+			t.Fatalf("expired %t: release = %+v", expired, got)
+		}
+		f.transcribe(5)
+		all, fresh, _, err := f.OwnerSpeech(t.Context(), "owner")
+		if err != nil || len(all) != 1 || len(fresh) != 0 {
+			t.Fatalf("expired %t: all = %v, fresh = %v, %v", expired, all, fresh, err)
+		}
+	}
+}
+
 func TestCoverDueListsOwnersAtRiskOldestAudioFirst(t *testing.T) {
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 40)

@@ -316,10 +316,10 @@ def test_an_owner_that_keeps_failing_lets_the_rest_through_and_goes_round_again(
 
 def test_an_owner_that_always_fails_cannot_hold_up_the_next_review(workerd):
     workerd.due, workerd.reply['a'] = ['a'], GoAdmissionUnavailable('down')
-    rounds = go_paid_release.REVIEW_TRIES * (go_paid_release.REVIEW_TRIES + 1)
-    for _ in range(rounds + 3):
+    asked = 2 * go_paid_release.REVIEW_TRIES  # in a row, then once in each later round
+    for _ in range(asked + 3):
         go_paid_release.reconcile()
-    assert len(workerd.calls) == rounds
+    assert len(workerd.calls) == asked
 
 
 def test_a_walk_that_fails_goes_on_from_the_last_page(workerd, monkeypatch):

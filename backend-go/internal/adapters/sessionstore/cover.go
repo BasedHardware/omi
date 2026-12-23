@@ -60,7 +60,8 @@ const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_end_s-c.captur
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
 // reopened chunk's session may have closed as empty when the hold ran out. A
 // finite release is tagged as an admission under the claim is, so settling gives
-// back what a chunk did not use.
+// back what a chunk did not use. Days of held speech are not today's, so they stop
+// counting as fresh: fair use would judge an owner who has just paid by them.
 const releaseCoveredSQL = `WITH picked AS (
  SELECT c.chunk_key,c.session_id,c.state='failed' AS expired,r.after
  FROM unnest($2::text[],$3::float8[]) AS r(chunk_key,after) JOIN session_chunks c ON c.uid=$1 AND c.chunk_key=r.chunk_key
@@ -69,7 +70,7 @@ const releaseCoveredSQL = `WITH picked AS (
  WHERE uid=$1 AND session_id IN (SELECT session_id FROM picked WHERE expired))
  UPDATE session_chunks c SET state='pending',settled_at=NULL,allowance_deadline=NULL,
  ready_at=statement_timestamp()+p.after*interval '1 second',
- metadata=COALESCE(c.metadata,'{}'::jsonb)
+ metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')
   ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
   ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END
  FROM picked p WHERE c.uid=$1 AND c.chunk_key=p.chunk_key AND c.state IN ('pending','failed')`

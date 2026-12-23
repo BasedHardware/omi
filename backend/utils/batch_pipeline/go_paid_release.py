@@ -218,7 +218,7 @@ def review(now: float) -> None:
             logger.warning('event=go_cover_review outcome=owner_failed uid=%s error=%s', uid, type(error).__name__)
             totals['failed'] += 1
             state['in_a_row'] = state.get('in_a_row', 0) + 1
-            if state['in_a_row'] < REVIEW_TRIES:
+            if state['tries'] == 0 and state['in_a_row'] < REVIEW_TRIES:
                 state['owners'].insert(0, uid)
                 break
             state['in_a_row'] = 0

@@ -381,7 +381,8 @@ through workerd (`POST /internal/batch/session-cover-due`, backend identity), up
 those whose held audio expires within a day, or already expired and is still stored. It then resolves
 25 of them a minute, oldest audio first. An owner whose check fails is asked again before anyone
 behind it, once a minute and five times at most, then goes round again at the end of the list. A
-writer that never asked cannot lose audio.
+writer that never asked cannot lose audio. Released speech never counts as fresh, so fair use does
+not judge someone who has just paid by days of held audio.
 
 **Expired audio** is a chunk that failed with `settled_at >= allowance_deadline`. It stays closed
 when it failed for another reason, when its stored copy is gone, due for cleanup or within hours
