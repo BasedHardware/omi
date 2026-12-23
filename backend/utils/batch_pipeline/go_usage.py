@@ -11,6 +11,12 @@ The same step feeds the Redis fair-use meter, which Go never writes: fresh speec
 month, and only work after publishing starts; history is never replayed into the meter. The
 step is stored with the debit and replayed under the same idempotency keys, so a crash between
 the two is repaired by the next run and never counted twice.
+
+Only work settled while publishing is on is ever debited. The first contact with an owner records
+where Go's receipts stand and debits nothing, and while the switch is off each delivery still moves
+the cursor forward without a debit, so turning it on (again) starts from there. The starting point
+lives beside the cursors in Firestore and Go's receipts only grow, so neither a workerd restart nor
+a rollback moves it.
 """
 
 import calendar
@@ -37,6 +43,7 @@ PUBLISHES = Counter(
 )
 PUBLISHED_SECONDS = Counter('omi_go_usage_publish_seconds_total', 'Speech seconds debited by the Go usage publisher')
 CURSOR = 'go_usage_cursor'
+START = 'start'  # beside the per-month cursors: present once the owner's starting point is recorded
 # Live capture plus a full backfill day, every day of the month, twice over. More is a wrong number.
 MAX_MONTH_SECONDS = 4 * 31 * 86400
 _PERIOD = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
@@ -44,6 +51,61 @@ _PERIOD = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
 
 def _whole(raw) -> int:
     return int(raw) if type(raw) in (int, float) and math.isfinite(raw) and raw > 0 else 0
+
+
+def _count(data: dict, name: str) -> int:
+    value = data.get(name, 0)
+    return value if type(value) is int else 0
+
+
+def _readings(reply) -> dict[str, tuple[int, int, int]]:
+    """``{period: (all, fresh, metered)}`` whole seconds of every believable month in Go's reply."""
+    out = {}
+    reply = reply or {}
+    fresh, metered = reply.get('fresh') or {}, reply.get('metered') or {}
+    for period, raw in sorted((reply.get('periods') or {}).items()):
+        if not _PERIOD.fullmatch(period) or type(raw) not in (int, float) or not math.isfinite(raw) or raw < 0:
+            continue
+        if raw > MAX_MONTH_SECONDS:
+            PUBLISHES.labels('refused').inc()
+            logger.error('event=go_usage_publish outcome=refused reason=impossible_total period=%s', period)
+            continue
+        total = int(raw)
+        out[period] = total, min(_whole(fresh.get(period, 0)), total), min(_whole(metered.get(period, 0)), total)
+    return out
+
+
+def _follow(client, uid: str, cursors, readings: dict, now: datetime) -> None:
+    """Move the owner's cursors up to Go's receipts and debit nothing. Never moves one down."""
+    refs = {period: cursors.document(period) for period in readings}
+
+    def behind(seen: dict, period: str) -> bool:
+        return readings[period][0] > _count(seen, 'seconds') or 'pending' in seen
+
+    if cursors.document(START).get().to_dict() and not any(
+        behind(ref.get().to_dict() or {}, period) for period, ref in refs.items()
+    ):
+        return
+
+    def move(tx):
+        seen = {period: ref.get(transaction=tx).to_dict() or {} for period, ref in refs.items()}
+        for period, (total, fresh, metered) in readings.items():
+            if behind(seen[period], period):
+                tx.set(
+                    refs[period],
+                    {
+                        'seconds': max(total, _count(seen[period], 'seconds')),
+                        'fresh': max(fresh, _count(seen[period], 'fresh')),
+                        'metered': max(metered, _count(seen[period], 'metered')),
+                        # A meter step left from before is past usage by the time publishing is on again.
+                        'pending': firestore.DELETE_FIELD,
+                        'updated_at': now,
+                    },
+                    merge=True,
+                )
+        tx.set(cursors.document(START), {'followed_at': now}, merge=True)
+
+    backfill_usage.publish(client, uid, move)
 
 
 def _stamp(period: str, now: datetime) -> datetime:
@@ -75,41 +137,27 @@ def _record_fair_use(uid: str, cursor_ref, cursor: dict) -> None:
 
 def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=None) -> int:
     """Debit what Go settled since the last publish. Returns the whole seconds debited."""
-    if not kill_switch('BATCH_GO_USAGE_PUBLISH_ENABLED', log=False):
+    fetch = usage or go_session.usage
+    readings = _readings(fetch(uid))
+    if not readings:
         return 0
-    reply = (usage or go_session.usage)(uid)
-    periods = (reply or {}).get('periods')
-    if not periods:
-        return 0
-    fresh_by_period = (reply or {}).get('fresh') or {}
-    metered_by_period = (reply or {}).get('metered') or {}
     client = client or get_data_plane_firestore_client()
     now = now or datetime.now(timezone.utc)
     owner = client.collection('users').document(uid)
+    cursors = owner.collection(CURSOR)
+    if not kill_switch('BATCH_GO_USAGE_PUBLISH_ENABLED', log=False) or not cursors.document(START).get().to_dict():
+        _follow(client, uid, cursors, readings, now)
+        PUBLISHES.labels('followed').inc()
+        return 0
     debited = 0
     plan = None
     plan_read = False
-    for period, raw in sorted(periods.items()):
-        if not _PERIOD.fullmatch(period) or type(raw) not in (int, float) or not math.isfinite(raw) or raw < 0:
-            continue
-        if raw > MAX_MONTH_SECONDS:
-            PUBLISHES.labels('refused').inc()
-            logger.error('event=go_usage_publish outcome=refused reason=impossible_total period=%s', period)
-            continue
-        cumulative = int(raw)
-        cursor_ref = owner.collection(CURSOR).document(period)
+    for period, (cumulative, fresh_cum, metered_cum) in readings.items():
+        cursor_ref = cursors.document(period)
         seen = cursor_ref.get().to_dict() or {}
-        prior = seen.get('seconds', 0)
-        if type(prior) is not int:
-            prior = 0
+        prior = _count(seen, 'seconds')
         if seen.get('pending') and period == now.strftime('%Y-%m'):
             _record_fair_use(uid, cursor_ref, seen)
-        fresh_raw = fresh_by_period.get(period, 0)
-        fresh_cum = (
-            int(fresh_raw) if type(fresh_raw) in (int, float) and math.isfinite(fresh_raw) and fresh_raw > 0 else 0
-        )
-        fresh_cum = min(fresh_cum, cumulative)
-        metered_cum = min(_whole(metered_by_period.get(period, 0)), cumulative)
         if cumulative == prior:
             continue
         if cumulative > prior and not plan_read:
@@ -118,40 +166,35 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
 
         def debit(tx, ref=cursor_ref, cumulative=cumulative, stamp=stamp):
             seen = ref.get(transaction=tx).to_dict() or {}
-            done = seen.get('seconds', 0)
-            done = done if type(done) is int else 0
+            done = _count(seen, 'seconds')
+            metered_done = _count(seen, 'metered')
+            added = _count(seen, 'added')  # what the edge adds back; less than metered after a followed step
             if cumulative <= done:
                 # Equal: another publisher got here. Lower: the owner was erased and Go started
                 # over; follow it down so only new speech is debited, never a negative or repeat.
                 if cumulative < done:
-                    metered_done = seen.get('metered', 0)
-                    metered_done = metered_done if type(metered_done) is int else 0
-                    if metered_done > metered_cum:
+                    if added > metered_cum:
                         # Go's reservations went with the erased owner, so what the edge adds back must too.
                         tx.set(
                             monthly_usage_totals.month_ref(owner, stamp),
-                            {monthly_usage_totals.GO_PUBLISHED_FIELD: firestore.Increment(metered_cum - metered_done)},
+                            {monthly_usage_totals.GO_PUBLISHED_FIELD: firestore.Increment(metered_cum - added)},
                             merge=True,
                         )
                     tx.set(
                         ref,
                         {
                             'seconds': cumulative,
-                            'fresh': min(fresh_cum, cumulative),
+                            'fresh': fresh_cum,
                             'metered': metered_cum,
+                            'added': min(added, metered_cum),
                             'updated_at': stamp,
                         },
                     )
                 return 0
             delta = cumulative - done
-            fresh_done = seen.get('fresh', 0)
-            fresh_done = fresh_done if type(fresh_done) is int else 0
-            fresh_delta = min(delta, max(0, fresh_cum - fresh_done))
-            metered_done = seen.get('metered', 0)
-            metered_done = metered_done if type(metered_done) is int else 0
+            fresh_delta = min(delta, max(0, fresh_cum - _count(seen, 'fresh')))
             metered_delta = max(0, metered_cum - metered_done)
-            step = seen.get('step', 0)
-            step = (step if type(step) is int else 0) + 1
+            step = _count(seen, 'step') + 1
             updates = backfill_usage.usage_updates(stamp, delta, plan, source='go_sync')
             hour_key = stamp.strftime('%Y-%m-%d-%H')
             if updates:
@@ -167,6 +210,7 @@ def publish_owner(uid: str, *, now: datetime | None = None, client=None, usage=N
                 'seconds': cumulative,
                 'fresh': fresh_cum,
                 'metered': max(metered_cum, metered_done),
+                'added': added + metered_delta,
                 'step': step,
                 'updated_at': stamp,
             }

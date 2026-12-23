@@ -87,6 +87,9 @@ def ledger(monkeypatch):
     monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *a, **k: 'basic')
     original_get = Doc.get
     monkeypatch.setattr(Doc, 'get', lambda self, *a, transaction=None, **k: original_get(self, *a))
+    # Most tests are about an owner whose starting point was recorded before any of this speech.
+    for uid in ('u', 'secret-owner'):
+        store.data[f'users/{uid}/go_usage_cursor/start'] = {'followed_at': NOW}
     return store
 
 
@@ -148,8 +151,9 @@ def test_an_erased_owner_starts_over_without_a_negative_or_repeated_debit(ledger
 
 def test_no_route_or_bad_numbers_debit_nothing(ledger):
     assert go_usage.publish_owner('u', now=NOW, client=ledger, usage=lambda _: None) == 0
+    before = dict(ledger.data)
     assert publish(ledger, {'bad': 5, '2026-12': float('nan'), '2026-11': -1}) == 0
-    assert not ledger.data
+    assert ledger.data == before
 
 
 @pytest.mark.parametrize('value', ['false', 'off', '0', '', 'flase', 'yes'])
@@ -158,7 +162,67 @@ def test_anything_but_true_stops_every_debit(ledger, meter, monkeypatch, value, 
     monkeypatch.setenv('CAPTURE_COVERAGE_MODE', mode)
     monkeypatch.setenv('BATCH_GO_USAGE_PUBLISH_ENABLED', value)
     assert publish(ledger, {'2026-12': 300}, fresh={'2026-12': 300}) == 0
-    assert not ledger.data and meter == []
+    assert billed(ledger) == {} and meter == []
+
+
+def billed(store):
+    """Everything written outside the publisher's own cursors."""
+    return {path: data for path, data in store.data.items() if '/go_usage_cursor/' not in path}
+
+
+def test_the_first_publish_records_a_starting_point_and_debits_nothing_before_it(ledger, meter):
+    past = {'2026-11': 7200, '2026-12': 40 * 3600}
+    assert publish(ledger, past, uid='new', fresh=past, metered=past) == 0
+    assert billed(ledger) == {} and meter == []
+    now = {'2026-11': 7200, '2026-12': 40 * 3600 + 60}
+    assert publish(ledger, now, uid='new', fresh=now, metered=now) == 60
+    totals = ledger.data['users/new/monthly_usage_totals/2026-12']
+    assert totals['totals']['transcription_seconds'] == 60 and totals['go_published_seconds'] == 60
+    assert meter == [(60000, 'sync_fresh', 'go:2026-12:1:fresh')]
+    # A month the owner had no speech in before counts from its first second.
+    assert publish(ledger, {**now, '2027-01': 30}, uid='new') == 30
+
+
+def test_speech_settled_while_publishing_was_off_is_never_debited(ledger, meter, monkeypatch):
+    def at(total):
+        return {'2026-12': total}
+
+    assert publish(ledger, at(100), fresh=at(100), metered=at(100)) == 100
+    monkeypatch.setenv('BATCH_GO_USAGE_PUBLISH_ENABLED', 'false')
+    before = billed(ledger)
+    for total in (5000, 90000, 90000):  # deliveries keep arriving while it is off
+        assert publish(ledger, at(total), fresh=at(total), metered=at(total)) == 0
+    assert billed(ledger) == before and len(meter) == 1
+    monkeypatch.setenv('BATCH_GO_USAGE_PUBLISH_ENABLED', 'true')
+    assert publish(ledger, at(90000), fresh=at(90000), metered=at(90000)) == 0
+    assert publish(ledger, at(90010), fresh=at(90010), metered=at(90010)) == 10
+    assert seconds_on(ledger) == 110
+    assert ledger.data['users/u/monthly_usage_totals/2026-12']['go_published_seconds'] == 110
+    assert [ms for ms, *_ in meter] == [100000, 10000]
+
+
+def test_a_meter_step_left_before_publishing_went_off_is_dropped_not_replayed_later(ledger, meter, monkeypatch):
+    with monkeypatch.context() as broken:
+        broken.setattr(go_usage, '_record_fair_use', lambda *a: None)  # died before Redis
+        assert publish(ledger, {'2026-12': 300}) == 300
+    monkeypatch.setenv('BATCH_GO_USAGE_PUBLISH_ENABLED', 'false')
+    publish(ledger, {'2026-12': 300})
+    monkeypatch.setenv('BATCH_GO_USAGE_PUBLISH_ENABLED', 'true')
+    assert publish(ledger, {'2026-12': 300}) == 0 and meter == []
+
+
+def test_an_older_reading_never_moves_a_followed_cursor_down(ledger, monkeypatch):
+    monkeypatch.setenv('BATCH_GO_USAGE_PUBLISH_ENABLED', 'false')
+    publish(ledger, {'2026-12': 500})
+    publish(ledger, {'2026-12': 300})  # a slower delivery that read Go earlier
+    assert ledger.data['users/u/go_usage_cursor/2026-12']['seconds'] == 500
+
+
+def test_erasure_takes_back_only_what_was_added_back(ledger):
+    publish(ledger, {'2026-12': 1000}, uid='new', metered={'2026-12': 1000})  # the starting point adds nothing
+    publish(ledger, {'2026-12': 1100}, uid='new', metered={'2026-12': 1100})
+    publish(ledger, {'2026-12': 20}, uid='new', metered={'2026-12': 20})
+    assert ledger.data['users/new/monthly_usage_totals/2026-12']['go_published_seconds'] == 20
 
 
 # Python used 200 of the 300 free minutes and Go 100: whatever has been published, Go gets nothing more.
