@@ -1052,7 +1052,7 @@ def test_empty_collection_check_is_not_reused_on_next_request(monkeypatch):
     second = db.get_conversations_without_photos('u', limit=PAGE, budget=budget())
     assert [row['id'] for row in second] == visible[1 : PAGE + 1]
     assert query.marker_probes == 2
-    assert query.marker_batches[0] == visible[:PAGE]
+    assert query.marker_batches[:2] == [visible[:30], visible[30:PAGE]]
 
 
 def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes):
@@ -1080,3 +1080,44 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes):
         call_route(routes)
     assert error.value.status_code == 503
     assert len(probes) == 2
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'indexed'])
+@pytest.mark.parametrize('recover', [True, False])
+def test_later_marker_group_retries_before_any_page_is_returned(monkeypatch, routes, hybrid, mode, recover):
+    from fastapi import HTTPException
+
+    data, cutoff, visible = recent_owner(recent_visible=60, recent_hidden=0, tail_visible=5, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    query = CountingQuery(data)
+    query.markers = {visible[29], visible[30], visible[49]}
+    collection = query.collection
+    attempts = []
+
+    def collections(name):
+        ref = collection(name)
+        if name != 'deleted_conversations':
+            return ref
+        where = ref.where
+
+        def interrupted(*, filter):
+            if filter.value[0].id == visible[30]:
+                attempts.append(1)
+                if not recover or len(attempts) == 1:
+                    raise TimeoutError()
+            return where(filter=filter)
+
+        ref.where = interrupted
+        return ref
+
+    monkeypatch.setattr(query, 'collection', collections)
+    monkeypatch.setattr(db, 'db', query)
+    if recover:
+        page, response = call_route(routes, request=home_request(mode), limit=PAGE)
+        assert response.headers['X-Omi-Home-Page-Mode'] == mode
+        assert [row['id'] for row in page] == [key for key in visible if key not in query.markers][:PAGE]
+    else:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, request=home_request(mode), limit=PAGE)
+        assert error.value.status_code == 503
+    assert len(attempts) == 2

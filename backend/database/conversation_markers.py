@@ -2,6 +2,8 @@
 
 from collections.abc import Iterable
 
+from google.cloud.firestore_v1 import FieldFilter
+
 
 class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
@@ -27,9 +29,13 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
     # For larger batches a fresh, empty collection
     # proves absence for the whole batch without billing every missing key.
     probe = len(keys) >= 10 and (budget is None or budget.remaining_documents > len(keys))
+    # For a full Home page with historical deletions, point misses would
+    # double billed reads. Query document IDs in groups of at most 30.
+    grouped = budget is not None and len(keys) >= 10
+    size = 30 if grouped else 100
     deleted = set()
-    for start in range(0, len(keys), 100):
-        batch = keys[start : start + 100]
+    for start in range(0, len(keys), size):
+        batch = keys[start : start + size]
         refs = [markers.document(key) for key in batch]
         for attempt in range(2):
             try:
@@ -46,8 +52,16 @@ def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) ->
                         return set()
                     probe = False
                 if budget is not None:
-                    # Charge missing documents and retries too.
+                    # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))
+                if grouped:
+                    query = markers.where(filter=FieldFilter('__name__', 'in', refs)).select([])
+                    hits = list(query.stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
+                    found = {hit.id for hit in hits}
+                    if len(found) != len(hits) or not found.issubset(batch):
+                        raise ConversationMarkersUnavailable()
+                    deleted.update(found)
+                    break
                 snapshots = client.get_all(refs, field_paths=['id'], retry=FIRESTORE_NO_RETRY, timeout=timeout)
                 seen = {}
                 for snapshot in snapshots:

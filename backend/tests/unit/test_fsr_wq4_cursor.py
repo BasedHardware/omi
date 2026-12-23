@@ -86,7 +86,21 @@ class CountingQuery:
                 self.counts['marker_reads'] = self.counts.get('marker_reads', 0) + 1
                 return iter(list(self.markers)[:1])
 
+            def where(*, filter):
+                assert filter.field_path == '__name__' and filter.op_string == 'in'
+                keys = [ref.id for ref in filter.value]
+                assert 1 <= len(keys) <= 30
+
+                def read(**kwargs):
+                    self.marker_batches.append(keys)
+                    found = [SimpleNamespace(id=k) for k in keys if k in self.markers]
+                    self.counts['marker_reads'] = self.counts.get('marker_reads', 0) + max(1, len(found))
+                    return iter(found)
+
+                return SimpleNamespace(select=lambda fields: SimpleNamespace(stream=read))
+
             return SimpleNamespace(
+                where=where,
                 document=lambda key: SimpleNamespace(id=key),
                 select=lambda fields: SimpleNamespace(limit=lambda count: SimpleNamespace(stream=probe)),
             )
