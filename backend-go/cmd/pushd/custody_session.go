@@ -136,13 +136,14 @@ func (c *custodySession) latched() bool { return c.unresolved || c.fenced }
 // window the run closed is committed in order.
 func (c *custodySession) audio(ctx context.Context, run pushd.CustodyRun) error {
 	if c.latched() || (run.ConversationID != "" && (c.deleted[run.ConversationID] || c.blocked[run.ConversationID])) {
+		c.noteRefusal(run.ConversationID, len(run.PCM))
 		return nil
 	}
 	if cid := run.ConversationID; cid != "" {
 		c.begin(ctx, cid)
 		c.renew(ctx, cid)
 		if c.blocked[cid] {
-			c.noteRefusal(len(run.PCM))
+			c.noteRefusal(cid, len(run.PCM))
 			return nil
 		}
 	}

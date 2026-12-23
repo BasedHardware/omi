@@ -53,8 +53,14 @@ func (c *custodySession) recordUnreceipted() {
 	}
 }
 
-func (c *custodySession) noteRefusal(size int) {
-	if size > 0 {
+func (c *custodySession) noteRefusal(cid string, size int) {
+	if size == 0 {
+		return
+	}
+	// A debt marker may fence the socket after a receipt. Only later audio is missing.
+	if c.fenced || c.deleted[cid] {
+		c.missing("deletion_gate", "unknown")
+	} else {
 		c.missing("other", "unknown")
 	}
 }

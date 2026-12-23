@@ -19,6 +19,7 @@ func TestUnreceiptedSessions(t *testing.T) {
 		{"empty", nil, "", ""},
 		{"ack_failed", nil, "", ""},
 		{"debt_fenced", nil, "", ""},
+		{"debt_fenced_later_audio", nil, "deletion_gate", "unknown"},
 		{"prior_receipt", &pushdcustody.CommitError{Err: pushdcustody.ErrStorage, Regional: true, Stored: true}, "", ""},
 		{"owner_fenced", docstore.ErrOwnerDeleting, "deletion_gate", "unknown"},
 		{"deleted", &pushdcustody.CommitError{Err: pushdcustody.ErrDeleted}, "deletion_gate", "private"},
@@ -34,7 +35,7 @@ func TestUnreceiptedSessions(t *testing.T) {
 			if tc.name == "ack_failed" {
 				c.ack = func(context.Context, pushd.Receipt) error { return errCustodyAck }
 			}
-			if tc.name == "debt_fenced" {
+			if tc.name == "debt_fenced" || tc.name == "debt_fenced_later_audio" {
 				f.debt.err = docstore.ErrOwnerDeleting
 			}
 			if tc.name != "empty" {
@@ -42,7 +43,7 @@ func TestUnreceiptedSessions(t *testing.T) {
 				if err := c.audio(t.Context(), run); err != nil {
 					t.Fatal(err)
 				}
-				if tc.name == "deleted" {
+				if tc.name == "deleted" || tc.name == "debt_fenced_later_audio" {
 					if err := c.cut(t.Context()); err != nil {
 						t.Fatal(err)
 					}
