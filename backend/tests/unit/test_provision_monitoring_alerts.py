@@ -656,6 +656,7 @@ def test_census_scope_selects_registry_rules_and_explicit_goal_pipeline_rules(pr
     assert [path.name for path in scope.dashboards] == ['batch-stuck-census.json']
     expected = [
         *rendered,
+        'omi-stuck-people-rising',
         'omi-enrichment-recovery-failing',
         'omi-summary-auto-retry-failing',
         'omi-batch-delivered-share-stale',

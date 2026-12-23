@@ -167,6 +167,40 @@ queryable enqueue clock. Enrichment re-stamps `first_pending_at` on
 supersession or transfer. Terminal job, recovery and projection outcomes and
 the undated legacy claimed projection have no waiting-age buckets.
 
+## People with stuck recordings
+
+The stocks above count rows. `omi_stuck_people{symptom,cause,age}` counts distinct
+people, so judge a fix by this number. The hourly request measures it after the
+waiting ages (`backend/utils/sync/stuck_people.py`); panel "People with stuck
+recordings", alert `omi-stuck-people-rising`.
+
+| symptom | a person counts when |
+|---|---|
+| `refused_upload` | a file was first refused over a day ago, was never accepted, and was refused again in the last day |
+| `held_upload` | a server job accepted over a day ago has no final status |
+| `either` | one or both; the distinct union, so less than the sum |
+
+A person counts once per symptom, under the cause and age of their oldest stuck item.
+Plan holds, rate limits and day caps are excluded. Refusal causes come from the bounded
+answer attribution of `POST` and `PUT /v2/sync-local-files` and
+`POST /v2/capture-receipts/upload`. Held causes group job states in `HELD_CAUSES`.
+
+- **Read the newest observation per symptom**, as the panel does. A failed measurement
+  leaves the old observation to go stale; it never publishes zero.
+- **`refused_upload` is absent for the first 24 hours** after the recorder ships, and ages
+  start at that moment, so the 30-day bucket fills only after 30 days.
+- **Held age is a lower bound.** It is the acceptance time of the owner's first-captured
+  job in the state, not a scan for the oldest acceptance.
+- **Not counted:** committed results that are not yet visible (`batch:committed_hidden`,
+  whose collection has no owner index), Go batch sessions, refusals produced outside the
+  application, and phones that made no attempt in the last day.
+
+Refusals live in Redis as `file hash -> first:last:cause` under a hashed owner, at most
+256 files per person, dropped three days after the last retry. No uid or filename is
+stored, logged or exported. The held count reads one job per person and state: about
+9,000 reads a pass on 2026-12-22, or 216,000 a day. A pass stops at 20,000 reads and
+publishes nothing, so the ceiling is 480,000 a day.
+
 ## Cost
 
 At the ten-minute schedule, each count costs
