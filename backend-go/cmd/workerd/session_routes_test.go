@@ -35,7 +35,7 @@ func TestRouteMetrics(t *testing.T) {
 			for _, metric := range family.GetMetric() {
 				key := family.GetName()
 				for _, label := range metric.GetLabel() {
-					if label.GetName() != "route" && label.GetName() != "outcome" {
+					if label.GetName() != "route" && label.GetName() != "outcome" && label.GetName() != "cause" {
 						t.Fatalf("unexpected label %s", label.GetName())
 					}
 					key += "/" + label.GetValue()
@@ -80,7 +80,8 @@ func TestRouteMetrics(t *testing.T) {
 	group.Wait()
 	after := read()
 	if after[prefix+"slots_in_use/soniox"] != 0 || after[prefix+"slot_seconds_total/soniox"] <= 0 ||
-		after[prefix+"chunks_total/settled/soniox"] != 1 || after[prefix+"chunks_total/failed/modulate"] != 1 ||
+		after[prefix+"chunks_total/settled/soniox"] != 1 || after[prefix+"chunks_total/failed/modulate"] != 0 ||
+		after["omi_go_batch_interrupted_chunks_total/no_words/retried/modulate"] != 1 ||
 		after[prefix+"http_429_total/modulate"] != 1 || after[prefix+"reserved/soniox"] != 0 {
 		t.Fatalf("settlement %v", after)
 	}

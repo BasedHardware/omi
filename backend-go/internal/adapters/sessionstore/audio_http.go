@@ -56,32 +56,49 @@ func (s *Store) Subscription(ctx context.Context, c apix.Call, _ userstail.Clien
 		v.Plan = map[string]any{"plan": plan.Plan, "limits": map[string]any{}}
 		v.Allowance = &userstail.Allowance{Mode: "managed"}
 		if !plan.paid() {
-			remaining, err := available(ctx, s.pool, a.Tenant(), plan, false)
+			remaining, known, err := releasable(ctx, s.pool, a.Tenant(), plan)
 			if err != nil {
 				return err
 			}
-			v.SecondsUsed = userstail.FreeSeconds - int64(remaining)
-			v.Allowance.Limit = new(int64(userstail.FreeSeconds))
-			v.Allowance.Remaining = new(int64(remaining))
-			if remaining < 1 {
-				v.Allowance.Mode = "on_device"
-				v.Allowance.Reason = "plan_allowance_exhausted"
+			// Without a current decision from the edge the figure would be Go's own
+			// reservations alone, which ignore minutes used in Python: name the limit
+			// and leave the remainder unknown. No limit would read as no monthly cap.
+			if !known {
+				v.Allowance.Limit = new(int64(userstail.FreeSeconds))
+			} else if remaining < fundedSeconds/10 {
+				showRemaining(&v, remaining)
 			}
 		}
 		if held.Count > 0 {
-			held.State = "paused"
-			held.RetainLive = v.Allowance.Mode == "on_device"
-			held.ResetAt = time.Date(plan.Now.Year(), plan.Now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Unix()
-			v.Held = &held
-			v.Backlog = &userstail.Backlog{Count: held.Count, Seconds: held.Seconds, State: "waiting_choice"}
-			if held.RetainLive {
-				v.Backlog.State = "capped"
-				v.Backlog.Exhausted = true
-			}
+			showHeld(&v, held, plan.Now)
 		}
 		return nil
 	})
 	return v, err
+}
+
+// showRemaining fills the finite allowance figures.
+func showRemaining(v *userstail.Subscription, remaining float64) {
+	v.SecondsUsed = userstail.FreeSeconds - int64(min(remaining, userstail.FreeSeconds))
+	v.Allowance.Limit = new(int64(userstail.FreeSeconds))
+	v.Allowance.Remaining = new(int64(remaining))
+	if remaining < 1 {
+		v.Allowance.Mode = "on_device"
+		v.Allowance.Reason = "plan_allowance_exhausted"
+	}
+}
+
+// showHeld fills the held audio and what the owner can do about it.
+func showHeld(v *userstail.Subscription, held userstail.HeldAudio, now time.Time) {
+	held.State = "paused"
+	held.RetainLive = v.Allowance.Mode == "on_device"
+	held.ResetAt = time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	v.Held = &held
+	v.Backlog = &userstail.Backlog{Count: held.Count, Seconds: held.Seconds, State: "waiting_choice"}
+	if held.RetainLive {
+		v.Backlog.State = "capped"
+		v.Backlog.Exhausted = true
+	}
 }
 
 // Process is the only HTTP call that can unpark existing chunks.

@@ -21,6 +21,11 @@ alert when the oldest pending purge reaches 24 hours:
 max(omi_session_privacy_oldest_pending_purge_age_seconds) >= 86400
 ```
 
+A legal hold or an account deletion that can still be cancelled is a correct
+wait and does not raise this age. `omi_session_privacy_waiting_rows` counts it.
+Workerd reads the hold from Firestore `legal_holds` and does not erase if that
+read fails.
+
 In `GO_BATCH_SESSION_BUCKET`, set a GCS lifecycle **Delete** rule with
 **Age = 7 days** and
 `matchesPrefix = ["batch-pipeline/<GO_BATCH_SESSION_NAMESPACE>/session-staging/"]`.
