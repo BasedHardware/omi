@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import type {
   AppResponse,
   Conversation,
@@ -15,6 +15,7 @@ vi.mock('@/lib/utils', () => ({
 }));
 
 vi.mock('@/lib/api', () => ({
+  fetchAudioBlob: vi.fn(),
   precacheConversationAudio: vi.fn(),
   getConversationAudioUrls: vi.fn(async () => []),
   updateSegmentText: vi.fn(),
@@ -75,7 +76,9 @@ vi.mock('../TranscriptView', () => ({
 }));
 
 vi.mock('../AudioPlayer', () => ({
-  AudioPlayer: () => null,
+  AudioPlayer: ({ audioFiles }: { audioFiles: { status: string }[] }) => (
+    <div data-testid="player">{audioFiles[0].status}</div>
+  ),
 }));
 
 vi.mock('../ConversationScreenFrameBanner', () => ({
@@ -103,6 +106,7 @@ vi.mock('react-markdown', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
+import { fetchAudioBlob, getConversationAudioUrls } from '@/lib/api';
 import { ConversationDetailPanel } from '../ConversationDetailPanel';
 import { NoteParticipants } from '../NoteParticipants';
 import { ActionItemsTab, NextStepsList } from '../NoteActionItems';
@@ -227,6 +231,77 @@ describe('ConversationDetailPanel structured note', () => {
   beforeEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it('mounts the player for a pending file and drops it on a conversation switch', async () => {
+    vi.mocked(getConversationAudioUrls).mockResolvedValueOnce([
+      { id: 'part', status: 'pending' },
+    ]);
+    const first = baseConversation();
+    const { rerender } = renderPanel(first);
+    fireEvent.click(screen.getByText('Transcript'));
+    expect(await screen.findByTestId('player')).toHaveTextContent('pending');
+    const panel = (id: string) => (
+      <ConversationDetailPanel
+        conversationId={id}
+        conversation={{ ...first }}
+        loading={false}
+        onBack={vi.fn()}
+        onConversationUpdate={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    );
+    rerender(panel(first.id));
+    expect(getConversationAudioUrls).toHaveBeenCalledTimes(1);
+    rerender(panel('second'));
+    expect(screen.queryByTestId('player')).toBeNull();
+    expect(getConversationAudioUrls).toHaveBeenCalledTimes(1);
+  });
+
+  it('revokes the phone file on lock and needs a fresh response on unlock', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const list = vi.mocked(getConversationAudioUrls);
+    const ready = [
+      { id: 'conversation', status: 'cached', signed_url: 'https://example.test/live' },
+    ];
+    list.mockImplementationOnce(async (_, __, report) => {
+      report?.(['held']);
+      return ready;
+    });
+    vi.mocked(fetchAudioBlob).mockResolvedValueOnce('blob:test');
+    const first = baseConversation();
+    const { rerender } = renderPanel(first);
+    const panel = (locked: boolean) => (
+      <ConversationDetailPanel
+        conversationId={first.id}
+        conversation={{ ...first, is_locked: locked }}
+        loading={false}
+        onBack={vi.fn()}
+        onConversationUpdate={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    );
+    expect(fetchAudioBlob).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText('Open phone recording'));
+    expect((await screen.findByLabelText('Phone recording')).getAttribute('src')).toBe(
+      'blob:test',
+    );
+    fireEvent.click(screen.getByText('Transcript'));
+    expect(await screen.findByTestId('player')).toHaveTextContent('cached');
+    rerender(panel(true));
+    expect(screen.queryByLabelText('Phone recording')).toBeNull();
+    expect(screen.queryByTestId('player')).toBeNull();
+    expect(revoke).toHaveBeenCalledWith('blob:test');
+    expect(list).toHaveBeenCalledTimes(1);
+
+    list.mockResolvedValueOnce(ready);
+    rerender(panel(false));
+    expect(screen.queryByLabelText('Phone recording')).toBeNull();
+    expect(await screen.findByTestId('player')).toHaveTextContent('cached');
+    expect(screen.queryByText('Open phone recording')).toBeNull();
+    expect(fetchAudioBlob).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
+    revoke.mockRestore();
   });
 
   it('renders main headings, side notes last, participants and insights', async () => {

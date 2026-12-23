@@ -20,21 +20,6 @@
           "reason": "Existing app-key grant lookup tuple; covered by memory authorization tests until the response contract is migrated."
         },
         {
-          "path": "backend/utils/memory_ingestion/pipeline.py",
-          "function": "_redact_input",
-          "reason": "Existing pipeline stage contract; covered by memory ingestion contract tests until migrated."
-        },
-        {
-          "path": "backend/utils/memory_ingestion/pipeline.py",
-          "function": "_positive_secret_signals",
-          "reason": "Existing redaction signal contract; covered by memory ingestion contract tests until migrated."
-        },
-        {
-          "path": "backend/utils/memory_ingestion/pipeline.py",
-          "function": "_compile_mutations",
-          "reason": "Existing mutation compilation contract; covered by memory ingestion contract tests until migrated."
-        },
-        {
           "path": "backend/utils/memory/memory_service.py",
           "function": "read_scan_page",
           "reason": "Retired offset-scan stub (raises RuntimeError); retained only so accidental callers fail loudly. Annotated return type kept for the legacy call surface."
@@ -502,25 +487,6 @@
       ]
     },
     {
-      "id": "memory_ingestion_export_runner",
-      "risk": "high",
-      "sources": [
-        "backend/utils/memory_ingestion/export_runner.py",
-        "backend/utils/memory_ingestion/pipeline.py"
-      ],
-      "tests": [
-        "tests/unit/test_memory_ingestion_pipeline.py",
-        "tests/unit/test_production_like_memory_model.py"
-      ],
-      "checks": [
-        "no_large_tuple_results"
-      ],
-      "invariants": [
-        "resume config mismatches fail closed",
-        "failed shards remain visible in run summaries"
-      ]
-    },
-    {
       "id": "listen_ws_session",
       "risk": "high",
       "sources": [
@@ -547,8 +513,7 @@
       "id": "canonical_memory_pipeline",
       "risk": "high",
       "sources": [
-        "backend/utils/memory/**",
-        "backend/utils/memory_ingestion/**"
+        "backend/utils/memory/**"
       ],
       "tests": [
         "testing/e2e/test_canonical_memory_pipeline.py"
@@ -878,7 +843,6 @@
         "backend/charts/llm-gateway/**",
         "backend/charts/diarizer/**",
         "backend/charts/parakeet/**",
-        "backend/charts/nllb-translation/**",
         "backend/charts/vad/**",
         "backend/scripts/validate_rendered_deployment_contract.py"
       ],
@@ -954,8 +918,7 @@
         "backend/charts/internal-gateway/**",
         "backend/charts/diarizer/**",
         "backend/charts/parakeet/**",
-        "backend/charts/vad/**",
-        "backend/charts/nllb-translation/**"
+        "backend/charts/vad/**"
       ],
       "tests": [
         "tests/unit/test_internal_gateway_helm.py",
@@ -1216,13 +1179,11 @@
       "risk": "high",
       "sources": [
         ".github/workflows/gcp_models.yml",
-        ".github/workflows/gcp_nllb_translation.yml",
         ".github/workflows/gcp_parakeet.yml"
       ],
       "tests": [
         "tests/unit/test_runtime_image_contracts.py",
         "tests/unit/test_workflow_contracts.py",
-        "tests/unit/test_nllb_release_image.py",
         "tests/unit/test_parakeet_helm_contract.py"
       ],
       "checks": [],

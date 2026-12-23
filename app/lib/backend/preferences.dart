@@ -17,6 +17,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences_quarantine.dart';
+import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -124,8 +125,10 @@ class SharedPreferencesUtil {
 
   SharedPreferencesUtil._internal();
 
-  String get deviceIdHash => getString('deviceIdHash');
-  set deviceIdHash(String value) => _preferences?.setString('deviceIdHash', value);
+  /// Written only by `PlatformManager.loadDeviceIdHash`; the native uploaders read this key too.
+  static const String deviceIdHashKey = 'deviceIdHash';
+  static const String deviceIdHashPinnedKey = 'deviceIdHashPinned';
+  String get deviceIdHash => getString(deviceIdHashKey);
 
   static const String appearanceModeKey = 'appearanceMode';
   static const String appearanceDefaultMigrationKey = 'appearanceDefaultMigration';
@@ -222,7 +225,7 @@ class SharedPreferencesUtil {
     final expected = <String, bool Function(Object)>{
       'authToken': (value) => value is String,
       _authTokenMigratedPrefsKey: (value) => value is bool,
-      'deviceIdHash': (value) => value is String,
+      deviceIdHashKey: (value) => value is String,
       appearanceModeKey: (value) => value is String,
       'onboardingCompleted': (value) => value is bool,
       'uid': (value) => value is String,
@@ -1434,6 +1437,9 @@ class SharedPreferencesUtil {
 
   int get conversationCacheSession => _conversationCacheReadSession;
 
+  /// Invalidates queued work even on a rapid sign-out and sign-in to the same uid.
+  int get accountSession => _conversationCacheReadSession;
+
   /// Equal (`==`) between two reads only if [cachedConversations] would return the same rows: every
   /// write stores a new list object, the counters cover clear and init, and the owner's persisted
   /// evictions are the deletion filter's input.
@@ -1840,15 +1846,21 @@ class SharedPreferencesUtil {
   /// Clears persisted user identity and server-backed display caches while
   /// preserving device, onboarding, permissions, and offline recording state.
   void clearUserDisplayCache() {
-    _conversationCacheReadSession++;
     final ownerUid = uid;
-    if (ownerUid.isNotEmpty) _scopeLegacyUserData(ownerUid);
     authToken = '';
     tokenExpirationTime = 0;
     uid = '';
     email = '';
     givenName = '';
     familyName = '';
+    clearAccountDisplayData(ownerUid);
+  }
+
+  /// A direct account switch may already have installed the new credentials.
+  /// Drop the previous account's display data without touching those credentials.
+  void clearAccountDisplayData(String ownerUid) {
+    _scopeLegacyUserData(ownerUid);
+    _conversationCacheReadSession++;
     cachedConversations = <ServerConversation>[];
     cachedMessages = <ServerMessage>[];
     cachedPeople = <Person>[];
@@ -2028,6 +2040,7 @@ class SharedPreferencesUtil {
 
   Future<bool> remove(String key) async {
     if (key == 'appsList' || key == 'uid') _appsListRevision++;
+    if (key == 'uid') _conversationCacheReadSession++;
     final removal = _preferences?.remove(key);
     _noteAccountBtDevice(key);
     return await removal ?? false;
@@ -2048,21 +2061,17 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
-    // "Use a Different Account" resets even device settings. The pending owner
-    // belongs to the recording index and must survive until its stamp commits.
-    if (keep.isEmpty) {
-      if (!prefs.containsKey(ownerStampPendingKey)) {
-        final cleared = prefs.clear();
-        _noteAccountBtDevice('uid');
-        return cleared;
-      }
-      keep = const {ownerStampPendingKey};
-    }
-    for (final key in prefs.getKeys().difference(keep)) {
+    // "Use a Different Account" resets even device settings. The pending owner belongs to the
+    // recording index and must survive until its stamp commits. The upload identity is the phone's,
+    // not the account's: recordings still waiting here are refused under any other.
+    final kept = {...keep, ownerStampPendingKey, deviceIdHashKey, deviceIdHashPinnedKey};
+    for (final key in prefs.getKeys().difference(kept)) {
+      if (isRecordingWaitsKey(key)) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;
     }
+    await retainRecordingParks(prefs);
     return true;
   }
 }

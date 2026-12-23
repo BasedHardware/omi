@@ -344,7 +344,10 @@
             "firebase_other",
             "network",
             "timeout",
-            "other"
+            "other",
+            "apple_web_fallback_started",
+            "apple_web_fallback_succeeded",
+            "apple_web_fallback_failed"
           ]
         }
       },
@@ -6773,6 +6776,40 @@
       },
       "consumers": [
         "orphan-reclaim-dry-run"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "walIndexMigration",
+      "wire_name": "WAL Index Migration",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "imported",
+            "adopted",
+            "read_failed",
+            "import_failed"
+          ]
+        },
+        "beforeRows": {
+          "type": "int",
+          "wire_name": "before_rows",
+          "optional": true
+        },
+        "afterRows": {
+          "type": "int",
+          "wire_name": "after_rows",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "wal-index-migration"
       ],
       "correlation": null
     },

@@ -200,7 +200,7 @@ def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
-def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False):
+def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, strict_s1=False):
     before = listed.metadata or {}
     live = media.metadata or {}
     pcm = positions and live.get('codec') == 'pcm16' and live.get('format') == 'pcm16le'
@@ -263,7 +263,16 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False):
         raise ValueError('unsupported live capture geometry')
     frames = manifest['frames']
     framed = live.get('frame_schema') == FRAME_SCHEMA
-    validate_frames(frames, rate, allow_empty=not framed)
+    if strict_s1 and (
+        str(capture['sample_rate']) != '16000'
+        or str(capture['channels']) != '1'
+        or capture.get('codec', 'opus') != 'opus'
+        or capture.get('source_layout', 'mono') != 'mono'
+        or capture.get('capture_session_id', live.get('capture_session_id')) != live.get('capture_session_id')
+    ):
+        raise ValueError('inconsistent S1 capture')
+    # Never drop a diagnostic frame from the source uniqueness check.
+    validate_frames(frames, rate, allow_empty=not framed and not strict_s1)
     result = []
     cursor = 0
     for frame in frames:
@@ -273,7 +282,7 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False):
         header = 0 if pcm else 4
         if type(length) is not int or not header < length <= 65536 + header or not _is_sha256(digest):
             raise ValueError('invalid packet proof')
-        if frame['byte_offset'] != cursor:
+        if frame['byte_offset'] != cursor or (strict_s1 and type(frame['byte_offset']) is not int):
             raise ValueError('invalid packet offset')
         cursor += length
         samples = frame['samples']
@@ -287,6 +296,8 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False):
             if isinstance(position, dict)
             else None
         )
+        if strict_s1 and source and (type(source[1]) is not int or type(source[2]) is not int):
+            raise ValueError('invalid S1 ordinal')
         if pcm and length != frame['samples'] * 2:
             raise ValueError('PCM manifest byte length differs from sample count')
         fields = live_fields(position, source[2]) if positions and source else {}
@@ -413,7 +424,7 @@ def run_parallel_io(tasks: Sequence[Callable[[], Any]], budget: ArtifactReadBudg
 
 
 def read_opus_manifest_inventory(
-    uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS, max_workers=4
+    uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS, max_workers=4, strict_s1=False
 ):
     """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects."""
     bucket = get_private_cloud_sync_bucket()
@@ -449,20 +460,15 @@ def read_opus_manifest_inventory(
             raise ValueError('conflicting live manifests')
         by_name[name] = manifest
     pairs = [(idx, item, by_name[media_name(item.name, uid)]) for idx, item in enumerate(opus_media)]
+    read = functools.partial(_manifest, bucket, uid, cid, strict_s1=strict_s1)
     if len(pairs) > 1 and max_workers > 1:
         runs_by_pair = run_parallel_io(
-            [
-                functools.partial(_manifest, bucket, uid, cid, item, manifest, budget, positions=False)
-                for _idx, item, manifest in pairs
-            ],
+            [functools.partial(read, item, manifest, budget) for _idx, item, manifest in pairs],
             budget,
         )
         ordered_entries = [(item, manifest, run) for (_idx, item, manifest), run in zip(pairs, runs_by_pair)]
     else:
-        ordered_entries = [
-            (item, manifest, _manifest(bucket, uid, cid, item, manifest, budget, positions=False))
-            for _idx, item, manifest in pairs
-        ]
+        ordered_entries = [(item, manifest, read(item, manifest, budget)) for _idx, item, manifest in pairs]
     runs = []
     for item, manifest, run in ordered_entries:
         if not run:

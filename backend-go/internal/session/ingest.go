@@ -59,6 +59,20 @@ type UploadDetails struct {
 	// Plan, when set, is the owner's plan from the edge's fenced read after
 	// every chunk was staged. The store then does not read the account again.
 	Plan *PlanObservation
+	// Allowance, when set, is the edge's signed decision for this upload: it
+	// has already resolved the owner's plan, promo, credit and usage, so the
+	// store obeys it instead of working the plan out again.
+	Allowance *AllowanceClaim
+}
+
+// AllowanceClaim is the edge's one allowance decision for an upload. Funded
+// means managed with no limit. Otherwise Seconds is what the owner may still
+// have transcribed this month (UTC, "2006-01"), before any audio this engine
+// admitted, because no Go sync session writes the usage the edge reads.
+type AllowanceClaim struct {
+	Funded  bool
+	Seconds int64
+	Period  string
 }
 
 // PlanObservation is a server-side read of the owner's plan, never a client field.
@@ -202,7 +216,11 @@ func (s Intake) stageAll(ctx context.Context, a queue.Admitting, chunks []Chunk,
 func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audio []byte) error {
 	prior, err := s.Store.Lookup(ctx, a, chunk.Key)
 	if err == nil {
+		offered := chunk.State
 		*chunk = prior
+		if offered == Pending && prior.State == Failed && prior.Route == GPU {
+			return s.restage(ctx, a, chunk, audio)
+		}
 		return nil
 	}
 	if !errors.Is(err, ErrAbsent) {
@@ -216,6 +234,24 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 	}
 	// A concurrent admission can reuse this generation. Leave abandoned
 	// objects to the staging lifecycle even if our transaction fails.
+	chunk.Object, err = s.Objects.Stage(ctx, a, chunk.Key, audio)
+	return err
+}
+
+// restage gives a chunk the GPU failed its audio again, when the store will
+// reopen it. Arriving pending at admission is what asks for that.
+func (s Intake) restage(ctx context.Context, a queue.Admitting, chunk *Chunk, audio []byte) error {
+	store, ok := s.Store.(interface {
+		Reopenable(context.Context, queue.Admitting, IdempotencyKey) (bool, error)
+	})
+	if !ok || s.Objects == nil {
+		return nil
+	}
+	reopen, err := store.Reopenable(ctx, a, chunk.Key)
+	if err != nil || !reopen {
+		return err
+	}
+	chunk.State = Pending
 	chunk.Object, err = s.Objects.Stage(ctx, a, chunk.Key, audio)
 	return err
 }

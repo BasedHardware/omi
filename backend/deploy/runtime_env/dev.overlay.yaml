@@ -86,9 +86,6 @@ overlay:
           value: http://diarizer.omiapi.com:80
         PUBLIC_SHARED_CONVERSATION_CHAT_MODE:
           value: gateway
-        HOSTED_TRANSLATION_API_URL:
-          category: service_discovery
-          value: http://nllb.omiapi.com
         REFERRAL_PUBLIC_BASE_URL:
           value: https://api.omiapi.com
         OMI_SHAPED_AGENT_MODE:
@@ -102,21 +99,6 @@ overlay:
           value: 'projects/based-hardware-dev/locations/us-central1/keyRings/object-lake/cryptoKeys/space-deks'
         BUCKET_SCREEN_FRAMES:
           value: based-hardware-prod-screen-frames
-        TRANSCRIPTION_SHADOW_ENABLED:
-          value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_KILL_SWITCH:
-          value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
-        TRANSCRIPTION_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-          value: '0'
-          category: rollout
         OMI_CUSTOMER_DATA_PROJECT:
           value: based-hardware
         OMI_FIRESTORE_DATA_PLANE_PROJECT:
@@ -173,21 +155,6 @@ overlay:
           value: 'projects/based-hardware-dev/locations/us-central1/keyRings/object-lake/cryptoKeys/space-deks'
         BUCKET_SCREEN_FRAMES:
           value: based-hardware-prod-screen-frames
-        TRANSCRIPTION_SHADOW_ENABLED:
-          value: 'true'
-          category: rollout
-        TRANSCRIPTION_SHADOW_KILL_SWITCH:
-          value: 'false'
-          category: rollout
-        TRANSCRIPTION_SHADOW_UID_ALLOWLIST:
-          value: omi-release-probe
-          category: rollout
-        TRANSCRIPTION_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-          value: '1'
-          category: rollout
         OMI_LLM_GATEWAY_URL:
           value: http://dev-omi-llm-gateway.dev-omi-backend.svc.cluster.local:8080
           category: service_discovery
@@ -548,18 +515,6 @@ overlay:
             value: ''
           BUCKET_OMIGLASS:
             value: ''
-          TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'false'
-            category: rollout
-          TRANSCRIPTION_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
-          TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
-            value: '0'
-            category: rollout
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
           GOOGLE_CLOUD_PROJECT:
