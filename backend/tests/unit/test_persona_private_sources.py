@@ -768,6 +768,22 @@ def test_a_form_opened_before_the_rebuild_keeps_the_rebuilt_description(world, s
     assert row['name'] == 'Ada L.' and row['description'] == f'Ada: {PUBLIC}'
 
 
+def test_publishing_again_while_a_rebuild_waits_starts_no_second_one(world):
+    row = _seed(world)
+    _publish = lambda choice: apps.change_app_visibility('p', False, uid='owner', private_sources=choice)
+    _publish('public_only')
+    assert len(world.jobs) == 1
+    _publish('public_only')
+    assert len(world.jobs) == 1
+    # A different answer makes the waiting one useless, so it needs its own.
+    _publish('allowed')
+    _publish('public_only')
+    assert len(world.jobs) == 3
+    _run_jobs(world)
+    _assert_public_only(row)
+    assert row['persona_rebuild'] == [] and PUBLIC in row['persona_prompt']
+
+
 def test_publishing_a_persona_uses_the_source_choice_limit(world, monkeypatch):
     row = _seed(world, private=True)
     checked = []

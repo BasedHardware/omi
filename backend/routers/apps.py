@@ -1871,7 +1871,9 @@ def change_app_visibility(
         persona = save_persona_edit(app_id, uid, edit, requested=private_sources, asked_at=asked_at)
         if persona is None:
             raise HTTPException(status_code=404, detail='App not found')
-        _start_rebuild(persona)
+        # An unchanged answer leaves the waiting rebuild to finish. A failed one is retried by the daily refresh.
+        if any(persona.get(key) != app_data.get(key) for key in ('private_sources', 'persona_rebuild')):
+            _start_rebuild(persona)
     elif app_data and has_mcp_integration(app_data) and app.private and not private:
         # Older registrations marked private connections approved. Submit those
         # connections for review in the same write that changes their visibility.
