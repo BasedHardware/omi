@@ -283,8 +283,18 @@ def _keep_app_kind(app: dict, updates: dict) -> None:
         raise HTTPException(status_code=409, detail=str(e))
 
 
-def _start_rebuild(persona: dict) -> None:
-    if persona.get('persona_rebuild'):
+def _limit_source_choice(uid: str, requested: Optional[PrivateSources]) -> None:
+    """An answer can start a rebuild, so every route that takes one shares the same hourly limit."""
+    if requested:
+        auth.check_rate_limit_inline(uid, 'apps:persona_sources')
+
+
+def _start_rebuild(persona: dict, was: dict) -> None:
+    """Rebuild what this write left waiting. An unchanged answer leaves the rebuild already started to finish;
+    the daily refresh retries one that failed."""
+    if persona.get('persona_rebuild') and any(
+        persona.get(field) != was.get(field) for field in ('private_sources', 'persona_rebuild')
+    ):
         submit_with_context(postprocess_executor, rebuild_persona, persona)
 
 
@@ -1191,6 +1201,7 @@ async def update_persona(
         if data.get(field) is None:
             data.pop(field, None)
     requested_sources = _requested_sources(data)
+    await run_blocking(db_executor, _limit_source_choice, uid, requested_sources)
 
     persona = await run_blocking(db_executor, partial(get_available_app_by_id, persona_id, uid, fresh=True))
     if not persona:
@@ -1259,7 +1270,7 @@ async def update_persona(
     )
     if saved is None:
         raise HTTPException(status_code=404, detail='Persona not found')
-    _start_rebuild(saved)
+    _start_rebuild(saved, persona)
     if file:
         await run_blocking(storage_executor, _delete_replaced_logo, persona.get('image'), update_dict['image'])
 
@@ -1324,7 +1335,8 @@ def set_persona_sources(
         invalidate_approved_apps_cache()
     if persona.get('is_popular'):
         invalidate_popular_apps_cache()
-    _start_rebuild(persona)
+    # This route is already limited, and answering again here is how an owner retries.
+    _start_rebuild(persona, {})
     return _persona_sources_view(persona)
 
 
@@ -1413,6 +1425,7 @@ def update_app(
     asked_at = datetime.now(timezone.utc)
     data = parse_form_json(dict, app_data, 'app_data')
     requested_sources = _requested_sources(data)
+    _limit_source_choice(uid, requested_sources)
     app = get_available_app_by_id(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
@@ -1463,7 +1476,7 @@ def update_app(
         saved = _save_owner_edit(app_id, uid, update_dict, requested=requested_sources, asked_at=asked_at)
         if saved is None:
             raise HTTPException(status_code=404, detail='App not found')
-        _start_rebuild(saved)
+        _start_rebuild(saved, app)
         if app.get('is_popular'):
             invalidate_popular_apps_cache()
     else:
@@ -1871,9 +1884,7 @@ def change_app_visibility(
         persona = save_persona_edit(app_id, uid, edit, requested=private_sources, asked_at=asked_at)
         if persona is None:
             raise HTTPException(status_code=404, detail='App not found')
-        # An unchanged answer leaves the waiting rebuild to finish. A failed one is retried by the daily refresh.
-        if any(persona.get(key) != app_data.get(key) for key in ('private_sources', 'persona_rebuild')):
-            _start_rebuild(persona)
+        _start_rebuild(persona, app_data)
     elif app_data and has_mcp_integration(app_data) and app.private and not private:
         # Older registrations marked private connections approved. Submit those
         # connections for review in the same write that changes their visibility.
@@ -2374,7 +2385,7 @@ async def update_omi_persona_connected_accounts(uid: str):
                     ),
                 )
                 if saved is not None:
-                    _start_rebuild(saved)
+                    _start_rebuild(saved, persona)
                 await run_blocking(db_executor, delete_app_cache_by_id, persona['id'])
             except Exception as e:
                 # One bad persona must not stop the rest of the migration.

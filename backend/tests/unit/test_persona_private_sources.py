@@ -768,23 +768,28 @@ def test_a_form_opened_before_the_rebuild_keeps_the_rebuilt_description(world, s
     assert row['name'] == 'Ada L.' and row['description'] == f'Ada: {PUBLIC}'
 
 
-def test_publishing_again_while_a_rebuild_waits_starts_no_second_one(world):
+def _change_visibility(private_sources=None, **_):
+    apps.change_app_visibility('p', False, uid='owner', private_sources=private_sources)
+
+
+@pytest.mark.parametrize('save', [_edit, _app_edit, _change_visibility])
+def test_repeating_an_answer_while_a_rebuild_waits_starts_no_second_one(world, save):
     row = _seed(world)
-    _publish = lambda choice: apps.change_app_visibility('p', False, uid='owner', private_sources=choice)
-    _publish('public_only')
-    assert len(world.jobs) == 1
-    _publish('public_only')
+    save(private_sources='public_only')
+    save(private_sources='public_only')
+    save(name='Ada')
     assert len(world.jobs) == 1
     # A different answer makes the waiting one useless, so it needs its own.
-    _publish('allowed')
-    _publish('public_only')
+    save(private_sources='allowed')
+    save(private_sources='public_only')
     assert len(world.jobs) == 3
     _run_jobs(world)
     _assert_public_only(row)
     assert row['persona_rebuild'] == [] and PUBLIC in row['persona_prompt']
 
 
-def test_publishing_a_persona_uses_the_source_choice_limit(world, monkeypatch):
+@pytest.mark.parametrize('save', [_edit, _app_edit, _change_visibility])
+def test_every_route_that_takes_an_answer_shares_one_limit(world, monkeypatch, save):
     row = _seed(world, private=True)
     checked = []
 
@@ -794,7 +799,7 @@ def test_publishing_a_persona_uses_the_source_choice_limit(world, monkeypatch):
 
     monkeypatch.setattr(apps.auth, 'check_rate_limit_inline', refuse)
     with pytest.raises(HTTPException) as error:
-        apps.change_app_visibility('p', False, uid='owner', private_sources='public_only')
+        save(private_sources='public_only')
     assert error.value.status_code == 429 and checked == [('owner', 'apps:persona_sources')]
     assert row['private'] is True and 'private_sources' not in row
 
