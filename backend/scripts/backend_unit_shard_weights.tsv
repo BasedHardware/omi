@@ -558,8 +558,6 @@ tests/unit/test_cap_recovery_pacing.py	2.0
 tests/unit/test_cap_staging_resilience.py	17.0
 tests/unit/test_capture_assignment_dedupe.py	4.0
 tests/unit/test_capture_check_tombstone_guard.py	3.0
-tests/unit/test_capture_containment.py	5.0
-tests/unit/test_capture_containment_policy.py	6.0
 tests/unit/test_capture_coverage_ledger.py	10.0
 tests/unit/test_capture_day_mark.py	2.0
 tests/unit/test_capture_evidence_paths.py	7.0
@@ -2500,7 +2498,6 @@ tests/unit/test_speaker_evidence_sweep.py	2.0
 tests/unit/test_speaker_evidence_v2.py	3.0
 tests/unit/test_speaker_fifo_diagnostics.py	11.0
 tests/unit/test_speaker_grouping_review_regressions.py	10.0
-tests/unit/test_speaker_grouping_shadow.py	4.0
 tests/unit/test_speaker_id_pipeline.py	4.0
 tests/unit/test_speaker_identification_language_fallback.py	12.0
 tests/unit/test_speaker_label_provenance.py	4.0

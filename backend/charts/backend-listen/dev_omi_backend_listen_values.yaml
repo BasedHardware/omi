@@ -363,8 +363,6 @@ env:
     value: "true"
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
     value: "off"
-  - name: CAPTURE_GROUP_CONTAINMENT_MODE
-    value: "off"
   - name: NOTES_PACKET_V2_MODE
     value: "off"
   - name: CALLS_RECAP_MODE

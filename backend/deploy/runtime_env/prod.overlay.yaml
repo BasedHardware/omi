@@ -273,12 +273,6 @@ overlay:
         MENTOR_PIPELINE:
           value: cohort
           category: rollout
-        SPEAKER_GROUPING_SHADOW:
-          value: 'off'
-          category: rollout
-        SPEAKER_GROUPING_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
           category: rollout
@@ -532,15 +526,6 @@ overlay:
           category: telemetry
         MENTOR_PIPELINE:
           value: cohort
-          category: rollout
-        SPEAKER_GROUPING_SHADOW:
-          value: 'off'
-          category: rollout
-        SPEAKER_GROUPING_SHADOW_PERCENT:
-          value: '0'
-          category: rollout
-        SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST:
-          value: ''
           category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
@@ -1124,12 +1109,6 @@ overlay:
           MENTOR_PIPELINE:
             value: cohort
             category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
           OMI_SHAPED_AGENT_MODE:
             value: 'on'
             category: rollout
@@ -1704,12 +1683,6 @@ overlay:
           MENTOR_PIPELINE:
             value: cohort
             category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
-            category: rollout
           LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED:
             value: 'true'
             category: rollout
@@ -2241,12 +2214,6 @@ overlay:
             category: rollout
           MENTOR_PIPELINE:
             value: cohort
-            category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
             category: rollout
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
@@ -2820,12 +2787,6 @@ overlay:
             category: rollout
           MENTOR_PIPELINE:
             value: cohort
-            category: rollout
-          SPEAKER_GROUPING_SHADOW:
-            value: 'off'
-            category: rollout
-          SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
             category: rollout
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
