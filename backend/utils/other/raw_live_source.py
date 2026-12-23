@@ -9,7 +9,7 @@ from utils.observability.fallback import record_fallback
 from utils.other.audio_frame_table import io_timeout
 from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, WAVE1_EVENTS, avoided, discovery_fields
 from utils.other.raw_live_bucket import receipt_bucket
-from utils.other.raw_live_recovery import UploadPending, receipts_after_recovery
+from utils.other.raw_live_recovery import receipts_after_recovery
 
 LIST_JOIN_FLAG_KEY = 'RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED'
 # One LIST only pays for itself when it replaces more metadata GETs than this.
@@ -114,29 +114,3 @@ def has_pending_packs(uid, cid, *, timeout=10):
         return False
     routes = raw_live_routes.committed_and_pending_routes(uid, cid, limit=100, timeout=timeout)
     return any(not route.get('receipt') for route in routes)
-
-
-def regional_pack_paths(uid, cid, *, timeout=10, limit=10000):
-    """Every regional pack reserved for this recording, stored or not."""
-    if not raw_live_regional_bucket() or not raw_live_receipt_recovery_enabled():
-        return set()
-    routes = raw_live_routes.committed_and_pending_routes(uid, cid, limit=limit + 1, timeout=timeout)
-    if len(routes) > limit:
-        raise TimeoutError('regional raw-live index budget exhausted')
-    return {route['path'] for route in routes}
-
-
-def publish_pending_packs(bucket, uid, cid, *, require_uploaded=False, timeout=10, limit=10000):
-    """Publish what a stopped writer left behind before the caller copies this recording.
-
-    ``require_uploaded`` is for a caller that then deletes the originals: it also raises
-    ``UploadPending`` while a reserved pack may still be uploading.
-    """
-    regional = raw_live_regional_bucket()
-    if regional and raw_live_receipt_recovery_enabled():
-        target = receipt_bucket(bucket, regional)
-        try:
-            receipts_after_recovery(target, uid, cid, deadline=None, timeout=timeout, limit=limit, require=True)
-        except UploadPending:
-            if require_uploaded:
-                raise

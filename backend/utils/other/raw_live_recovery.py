@@ -10,7 +10,6 @@ rewritten or deleted here.
 import hashlib
 import json
 import time
-from datetime import datetime, timedelta, timezone
 
 from google.api_core.exceptions import GoogleAPICallError, NotFound
 
@@ -27,14 +26,6 @@ from utils.other.audio_manifest_codec import decode_manifest
 from utils.other.gcs_read_reuse import discovery_fields
 
 MAX_RECOVERY_SECONDS = 60
-# Live audio that storage refused keeps retrying under its first reservation: until its session
-# reaches the hold's byte limit, then for live_audio_hold.HOLD_SECONDS. An older reservation with
-# nothing stored has no writer left, so it cannot block a merge for ever.
-WRITER_MAY_RETURN = timedelta(hours=1)
-
-
-class UploadPending(RuntimeError):
-    """A recent reservation has nothing stored yet, and its writer may still be retrying."""
 
 
 class _Unrecovered(Exception):
@@ -43,28 +34,19 @@ class _Unrecovered(Exception):
         self.reason = reason
 
 
-def receipts_after_recovery(bucket, uid, cid, *, deadline, timeout, limit, require=False):
-    """Committed receipts, including those this call publishes. No pending route means no storage call.
-
-    ``require`` is for a caller that deletes the source next. It raises when a stored pack stays
-    unpublished, or ``UploadPending`` when a recent reservation has nothing stored.
-    """
+def receipts_after_recovery(bucket, uid, cid, *, deadline, timeout, limit):
+    """Committed receipts, including those this call publishes. No pending route means no storage call."""
     routes = raw_live_routes.committed_and_pending_routes(
         uid, cid, limit=limit + 1, timeout=io_timeout(deadline, timeout)
     )
     if len(routes) > limit:
         raise TimeoutError('regional raw-live index budget exhausted')
     receipts = [route['receipt'] for route in routes if route.get('receipt')]
-    pending = {route['path']: route['reserved_at'] for route in routes if not route.get('receipt')}
+    pending = {route['path'] for route in routes if not route.get('receipt')}
     if pending:
         # Leave at least half of the caller's time for its own reads.
         stop = time.monotonic() + io_timeout(deadline, MAX_RECOVERY_SECONDS) / 2
-        recovered, failures, unstored = _recover(bucket, uid, cid, pending, stop=stop, timeout=timeout, limit=limit)
-        if require and failures:
-            raise RuntimeError('stored regional audio could not be published')
-        if require and any(pending[path] > datetime.now(timezone.utc) - WRITER_MAY_RETURN for path in unstored):
-            raise UploadPending('reserved regional audio may still be uploading')
-        receipts.extend(recovered)
+        receipts.extend(_recover(bucket, uid, cid, pending, stop=stop, timeout=timeout, limit=limit))
     return receipts
 
 
@@ -74,7 +56,7 @@ def _recover(bucket, uid, cid, pending, *, stop, timeout, limit):
         stored = _stored_packs(bucket, uid, cid, pending, stop=stop, timeout=timeout, limit=limit)
     except Exception as error:
         stored, failures = {}, [_reason(error)] * len(pending)
-    # A pending path with no object holds no audio yet. Only a caller that deletes the source must wait for it.
+    # A pending path with no object holds no audio yet.
     for blob in stored.values():
         try:
             receipt = _verified_receipt(bucket, uid, cid, blob, stop=stop, timeout=timeout)
@@ -94,7 +76,7 @@ def _recover(bucket, uid, cid, pending, *, stop, timeout, limit):
             reason='timeout' if Reason.TIMEOUT in failures else 'other',
             outcome='degraded',
         )
-    return recovered, failures, pending.keys() - stored.keys()
+    return recovered
 
 
 def _reason(error) -> Reason:
