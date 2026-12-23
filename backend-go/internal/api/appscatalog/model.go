@@ -47,9 +47,12 @@ const generatedPromptMark = "Personal Facts and Context:"
 
 // unusedPersonaPrompt reports a generated persona prompt that the app's capabilities do not use.
 func unusedPersonaPrompt(fields map[string]any) bool {
-	prompt, _ := fields["persona_prompt"].(string)
-	capabilities, _ := fields["capabilities"].([]any)
-	return strings.Contains(prompt, generatedPromptMark) && !slices.Contains(capabilities, any("persona"))
+	prompt, ok := fields["persona_prompt"].(string)
+	if !ok || !strings.Contains(prompt, generatedPromptMark) {
+		return false
+	}
+	capabilities, ok := fields["capabilities"].([]any)
+	return !ok || !slices.Contains(capabilities, any("persona"))
 }
 
 // Redact copies a stored app without its server-side credentials, at the top level and at
