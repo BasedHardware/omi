@@ -16,7 +16,6 @@ logger = logging.getLogger(__name__)
 # needs a real copy.
 EDGE_TOLERANCE_SECONDS = 0.1
 EDGE_TOLERANCE_SHARE = 0.1
-EMPTY_PCM_SHA256 = hashlib.sha256(b'').hexdigest()
 
 
 class SkippedAudioNotCovered(RuntimeError):
@@ -131,8 +130,6 @@ def require_skipped_audio_covered(
         unplaced: list[tuple[dict, float]] = []
         for item in skipped:
             bounds = _bounds(item)
-            if bounds is not None and bounds[0] == bounds[1] and item.get('pcm_sha256') == EMPTY_PCM_SHA256:
-                continue  # The writer decoded it and got no samples. Equal times alone could be damage.
             reasons.append(item['reason'])
             if bounds is None or not span_valid(*bounds):
                 unmeasured += 1

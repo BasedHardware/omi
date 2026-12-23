@@ -163,21 +163,17 @@ def test_disabled_gapped_packs_stop_the_merge(world, monkeypatch, caplog):
 
 
 @pytest.mark.parametrize(
-    'values', [{'capture_end': 'nan'}, {'capture_end': '999.0'}, {'capture_start': 'inf', 'capture_end': 'inf'}]
+    'values',
+    [
+        {'capture_end': 'nan'},
+        {'capture_end': '999.0'},
+        {'capture_end': repr(START)},
+        {'capture_start': 'inf', 'capture_end': 'inf'},
+    ],
 )
 def test_a_pack_without_valid_times_stops_the_merge_even_beside_a_chunk(world, caplog, values):
     set_metadata(store_pack(world)[0], **values)
     store_chunk(world, START - 1, 3)
-    assert_stopped(world, run_merge(world, caplog), 'bounds')
-
-
-def test_a_pack_that_holds_no_audio_does_not_stop_the_merge(world, caplog):
-    set_metadata(store_pack(world)[0], capture_end=repr(START), pcm_sha256=hashlib.sha256(b'').hexdigest())
-    assert run_merge(world, caplog) == (True, [])
-
-
-def test_equal_times_alone_do_not_show_that_a_pack_is_empty(world, caplog):
-    set_metadata(store_pack(world)[0], capture_end=repr(START))
     assert_stopped(world, run_merge(world, caplog), 'bounds')
 
 
