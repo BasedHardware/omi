@@ -31,7 +31,7 @@ class LogPrivacyTests(unittest.TestCase):
         for file, forbidden in (
             ("AppState/AppState+ListenEvents.swift", r"(?:segment\.text|spoken)\.prefix"),
             ("ProactiveAssistants/Assistants/Goals/GoalsAIService.swift",
-             r"goal\.title|suggestion\.suggested(?:Title|Description)|ctx\.existingGoals\)|text\.prefix"),
+             r"goal\.(?:title|currentValue)|Found progress:|suggestion\.suggested(?:Title|Description)|ctx\.existingGoals\)|text\.prefix"),
             ("ProactiveAssistants/Services/NotificationService.swift", r"Sending notification:.*(?:title|message)"),
             ("Chat/AgentRuntimeProcess.swift", r"failed to parse message:.*line"),
             *((f"MainWindow/Pages/{page}Page.swift", r"\\\(query\)") for page in ("Conversations", "Memories", "Tasks")),

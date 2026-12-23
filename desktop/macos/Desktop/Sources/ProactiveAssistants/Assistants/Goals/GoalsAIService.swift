@@ -394,9 +394,9 @@ actor GoalsAIService {
       for goal in goals {
         do {
           if let result = try await extractProgress(text: text, goal: goal, updateIfFound: true),
-            result.found, let value = result.value
+            result.found, result.value != nil
           {
-            log("GoalsAI: Found progress: \(value)")
+            log("GoalsAI: Found progress")
           }
         } catch {
           // Swallow per-goal errors to continue checking other goals
@@ -458,7 +458,7 @@ actor GoalsAIService {
 
     // Update via API if found and requested
     if updateIfFound, result.found, let value = result.value, value != goal.currentValue {
-      log("GoalsAI: Updating progress: \(goal.currentValue) -> \(value)")
+      log("GoalsAI: Updating progress")
       _ = try await APIClient.shared.updateGoalProgress(goalId: goal.id, currentValue: value)
     }
 
