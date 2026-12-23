@@ -172,8 +172,13 @@ def test_a_pack_without_valid_times_stops_the_merge_even_beside_a_chunk(world, c
 
 
 def test_a_pack_that_holds_no_audio_does_not_stop_the_merge(world, caplog):
-    set_metadata(store_pack(world)[0], capture_end=repr(START))
+    set_metadata(store_pack(world)[0], capture_end=repr(START), pcm_sha256=hashlib.sha256(b'').hexdigest())
     assert run_merge(world, caplog) == (True, [])
+
+
+def test_equal_times_alone_do_not_show_that_a_pack_is_empty(world, caplog):
+    set_metadata(store_pack(world)[0], capture_end=repr(START))
+    assert_stopped(world, run_merge(world, caplog), 'bounds')
 
 
 @pytest.mark.parametrize('covered, stops', [(0.95, False), (0.5, True)])
@@ -191,12 +196,16 @@ def test_a_chunk_without_a_recorded_length_does_not_prove_coverage(world, caplog
     assert_stopped(world, run_merge(world, caplog), 'invalid')
 
 
-def test_a_readable_pack_left_out_for_an_unmeasured_chunk_is_counted_but_does_not_stop(world, caplog):
+@pytest.mark.parametrize('held', [True, False])
+def test_a_readable_pack_left_out_for_an_unmeasured_chunk_needs_the_same_audio_in_it(world, caplog, held):
     store_pack(world)
-    store_chunk(world, START, 0.5, measured=False)
-    done, (line,) = run_merge(world, caplog)
-    assert done is True and len(world.list_blobs(f'chunks/{UID}/merged/')) == 1
-    assert 'outcome=counted attempt=1 objects=0' in line and 'readable_left_out=1' in line
+    chunk = store_chunk(world, START, 1, measured=False)
+    if held:
+        chunk.data = PCM
+        done, (line,) = run_merge(world, caplog)
+        assert done is True and 'outcome=covered' in line and line.endswith('reasons=unmeasured_chunk')
+    else:
+        assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
 
 
 def test_a_readable_pack_covers_a_damaged_copy_of_the_same_second(world, caplog):
