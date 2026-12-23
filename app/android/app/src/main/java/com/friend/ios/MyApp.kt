@@ -6,16 +6,33 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Process
+import dalvik.system.BaseDexClassLoader
 import com.friend.ios.ble.DeviceHealthPersistence
 import org.json.JSONArray
 import org.json.JSONObject
 import io.maido.intercom.IntercomFlutterPlugin
 
+internal fun shouldInitializeIntercom(appId: String, apiKey: String, missingFlutterSplit: Boolean) =
+    appId.isNotEmpty() && apiKey.isNotEmpty() && !missingFlutterSplit
+
 class MyApp : Application() {
+    internal val missingFlutterSplit by lazy {
+        val loader = classLoader
+        if (loader !is BaseDexClassLoader || loader.findLibrary("flutter") != null) {
+            false
+        } else {
+            // ReLinker can still extract a packaged library the system loader missed.
+            val info = applicationInfo
+            missingFlutterLibrary(listOf(info.sourceDir) + info.splitSourceDirs.orEmpty(), Build.SUPPORTED_ABIS)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         recordProcessStart()
-        if (BuildConfig.INTERCOM_APP_ID.isNotEmpty() && BuildConfig.INTERCOM_ANDROID_API_KEY.isNotEmpty()) {
+        // Intercom asynchronously loads DataStore's native counter from the same
+        // ABI split. A failed load would crash before the repair dialog can be used.
+        if (shouldInitializeIntercom(BuildConfig.INTERCOM_APP_ID, BuildConfig.INTERCOM_ANDROID_API_KEY, missingFlutterSplit)) {
             IntercomFlutterPlugin.initSdk(this, appId = BuildConfig.INTERCOM_APP_ID, androidApiKey = BuildConfig.INTERCOM_ANDROID_API_KEY)
         }
     }

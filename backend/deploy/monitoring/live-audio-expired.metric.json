@@ -1,0 +1,19 @@
+{
+  "name": "live_audio_expired",
+  "description": "Listen gave up on live audio that storage kept refusing. Counted from logs because a pod that is shutting down is no longer scraped.",
+  "filter": "resource.type=\"k8s_container\" AND (textPayload =~ \"event=live_audio_hold outcome=expired reason=[a-z_]+ lost_packs=[1-9]\" OR jsonPayload.message =~ \"event=live_audio_hold outcome=expired reason=[a-z_]+ lost_packs=[1-9]\")",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "reason",
+        "valueType": "STRING"
+      }
+    ]
+  },
+  "labelExtractors": {
+    "reason": "REGEXP_EXTRACT(textPayload, \"reason=([a-z_]+)\")"
+  }
+}

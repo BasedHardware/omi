@@ -16,6 +16,7 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/custom_stt_backlog/custom_stt_backlog_protocol.dart';
 import 'package:omi/services/custom_stt_backlog/custom_stt_backlog_runner.dart';
+import 'package:omi/services/on_device/on_device_segment_upload.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
@@ -299,7 +300,7 @@ void main() {
     var posts = 0;
     final runner = runnerFor(sync, [],
         server: () => FakeServer(segments: [
-              for (var i = 0; i <= maxUploadSegments; i++) {'text': 'Synthetic $i.', 'start': i, 'end': i + 0.5}
+              for (var i = 0; i <= maxOnDeviceSegments; i++) {'text': 'Synthetic $i.', 'start': i, 'end': i + 0.5}
             ]),
         send: (_) async {
           posts++;
@@ -433,6 +434,23 @@ void main() {
     expect(posts.single['transcript_segments'], hasLength(1));
     expect(wal.onDeviceConversation?['id'], 'cloud-1');
     expect(wal.status, WalStatus.synced);
+  });
+
+  test('a conversation the user deleted in Omi finishes the recording and never comes back', () async {
+    await selectOwnServer();
+    SharedPreferencesUtil().savedRecordingsTranscriptsToOmi = true;
+    recording('a.bin');
+    final wal = drained('a.bin', 1765000000);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [wal];
+    final servers = <FakeServer>[];
+    final runner = runnerFor(sync, servers,
+        send: (_) async => http.Response(jsonEncode({'id': 'cloud-1', 'status': 'deleted'}), 200));
+    await runner.run();
+    expect(wal.onDeviceConversation, isNull);
+    expect(wal.onDeviceUploadFailure, WalProcessingPolicy.conversationDeleted);
+    expect(wal.processing, WalProcessing.settled);
+    await runner.run();
+    expect(servers, hasLength(1), reason: 'finished, not retried');
   });
 
   test('a drained chunk wakes the runner once the drain goes quiet, without polling', () async {

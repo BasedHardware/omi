@@ -84,8 +84,5 @@ String backlogRecordingId(List<Wal> group) {
 /// treats as phone-only everywhere (kept across server refreshes, deleted with its WAL bytes).
 String backlogConversationId(List<Wal> group) => 'ondevice-custom-${backlogRecordingId(group)}';
 
-/// The most segments `from-segments` accepts in one conversation.
-const maxUploadSegments = 500;
-
 /// A segment time from the server, or 0 when it is missing or not a number.
 double backlogSeconds(Object? value) => value is num && value.isFinite ? value.toDouble() : 0;

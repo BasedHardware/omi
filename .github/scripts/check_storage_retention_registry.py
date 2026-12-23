@@ -11,6 +11,10 @@ in backend/config/storage_retention_registry.yaml with a valid retention_class:
   - internal_ttl:<Nd>   (positive integer days, e.g. internal_ttl:30d)
   - coldline:<Nd>       (positive integer days, e.g. coldline:60d)
 
+Separately, every root collection named anywhere under backend/ must be declared with an ``owner``,
+which says where an account id sits in it. The account wipe and its verifier read ``doc_id`` and
+``field:<name>`` entries from this registry, so an undeclared collection cannot silently keep data.
+
 Stdlib-only; no third-party dependencies.
 """
 
@@ -31,6 +35,12 @@ STORAGE_LIFECYCLE_PREFIX = "backend/deploy/storage-lifecycle/"
 
 RETENTION_CLASS_RE = re.compile(r"^(?:user_data|internal_ttl:[1-9][0-9]*d|coldline:[1-9][0-9]*d)$")
 COLLECTION_SEGMENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,80}$")
+# doc_id / field:<name>: erased and verified from this registry. code: erased by dedicated wipe code.
+# none: holds nothing about an account. unreviewed: predates the rule and may not be added.
+OWNER_RE = re.compile(r"^(?:doc_id|field:[a-z_]+|code|none|unreviewed)$")
+# A receiver that is a Firestore client, so the collection named on it is a root collection.
+CLIENT_RECEIVER_RE = re.compile(r"(?:^|[._])(?:db|client|database|data_plane)(?:\([^()]*\))?$")
+TREE_SKIP = {".venv", ".openapi-venv", "node_modules", "tests", "testing", "scripts", "__pycache__"}
 
 
 def is_valid_retention_class(value: str) -> bool:
@@ -207,6 +217,66 @@ def extract_firestore_collections(source: str) -> set[str]:
         elif isinstance(arg, ast.JoinedStr):
             collections.update(_extract_collection_segments_from_fstring(arg, module_constants))
     return collections
+
+
+def extract_root_collections(source: str) -> set[str]:
+    """Collection names that ``source`` opens directly on a Firestore client."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    constants = {
+        target.id: stmt.value.value
+        for stmt in tree.body
+        if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
+        for target in stmt.targets
+        if isinstance(target, ast.Name)
+    }
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args):
+            continue
+        if node.func.attr != "collection" or not CLIENT_RECEIVER_RE.search(ast.unparse(node.func.value)):
+            continue
+        arg = node.args[0]
+        if isinstance(arg, ast.Name):
+            found.update(_extract_collection_segments_from_literal(constants.get(arg.id, "")))
+        elif isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            found.update(_extract_collection_segments_from_literal(arg.value))
+    return found
+
+
+def root_collections_in_tree(root: Path) -> dict[str, str]:
+    """Root collection name -> one backend file that opens it."""
+    found: dict[str, str] = {}
+    backend = root / "backend"
+    for path in sorted(backend.rglob("*.py")):
+        parts = path.relative_to(backend).parts
+        if TREE_SKIP.intersection(parts) or parts[-1].startswith("test_"):
+            continue
+        for name in extract_root_collections(path.read_text(encoding="utf-8", errors="replace")):
+            found.setdefault(name, path.relative_to(root).as_posix())
+    return found
+
+
+def check_owners(root: Path, registry: Mapping[str, Mapping[str, Any]], base_registry_text: str | None) -> list[str]:
+    entries = registry.get("firestore_collections") or {}
+    errors = [
+        f"{where}: Firestore collection {name!r} needs an `owner` in {REGISTRY_REL} "
+        "(doc_id | field:<name> | code | none)"
+        for name, where in sorted(root_collections_in_tree(root).items())
+        if not OWNER_RE.fullmatch(str((entries.get(name) or {}).get("owner") or ""))
+    ]
+    if base_registry_text is not None:
+        before = parse_registry_yaml(base_registry_text)["firestore_collections"]
+        # Only the change that introduces owners may record a backlog of unreviewed names.
+        if any("owner" in meta for meta in before.values()):
+            errors += [
+                f"{REGISTRY_REL}: {name!r} may not be added as unreviewed"
+                for name, meta in sorted(entries.items())
+                if meta.get("owner") == "unreviewed" and (before.get(name) or {}).get("owner") != "unreviewed"
+            ]
+    return errors
 
 
 def extract_gcs_prefixes(source: str) -> set[str]:
@@ -464,6 +534,10 @@ def main(argv: list[str] | None = None) -> int:
         files = _git_changed_files(root, args.base, args.head)
 
     errors = check_changes(root, files, base=args.base, registry_path=reg_path)
+    if reg_path.is_file() and (root / "backend").is_dir():
+        base_blobs = _git_ls_tree_blobs(root, args.base, REGISTRY_REL)
+        registry = parse_registry_yaml(reg_path.read_text(encoding="utf-8"))
+        errors += check_owners(root, registry, base_blobs.get(REGISTRY_REL))
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)

@@ -374,17 +374,18 @@ class CustomSttBacklogRunner with WidgetsBindingObserver {
     var serverConfirmed = false;
     final prefs = SharedPreferencesUtil();
     final toOmi = prefs.savedRecordingsTranscriptsToOmi && segments.isNotEmpty;
-    // Like the on-device runner: a transcript Omi can't take keeps the audio pending, never a
-    // silent local-only commit when the user asked for it in Omi.
-    if (toOmi && segments.length > maxUploadSegments) {
+    // A transcript Omi can't take keeps the audio pending, never a silent local-only commit when the
+    // user asked for it in Omi.
+    if (toOmi && segments.length > maxOnDeviceSegments) {
       throw StateError('Transcript exceeds ingestion limit; audio retained');
     }
     if (toOmi) {
       final baseUrl = cloudBaseUrl ?? Env.apiBaseUrl;
       if (baseUrl != null && baseUrl.isNotEmpty) {
-        id = await uploadOnDeviceSegments(
+        final accepted = await uploadOnDeviceSegments(
           baseUrl: baseUrl,
           sessionId: id,
+          isolate: true,
           segments: segments,
           metadata: {
             'source': source.name,
@@ -395,6 +396,12 @@ class CustomSttBacklogRunner with WidgetsBindingObserver {
           send: send,
           canSend: () => !_cancelled && generation == sync.sessionGeneration,
         );
+        if (accepted == null) {
+          // The user deleted this conversation in Omi: finish the recording, never bring it back.
+          await sync.settleDeletedOnDeviceRecordings(group, generation);
+          return;
+        }
+        id = accepted;
         serverConfirmed = true;
       }
     }
