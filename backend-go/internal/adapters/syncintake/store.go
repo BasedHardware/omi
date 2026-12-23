@@ -159,20 +159,8 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 	if err != nil {
 		return api.Status{}, err
 	}
-	reopen := false
-	if handle != "" {
-		// A chunk a new upload may reopen sends this upload to admission again.
-		if reopen, err = s.Receipts.ReopenableUpload(ctx, a, handle); err != nil {
-			return api.Status{}, api.ErrUnavailable
-		}
-	}
-	if handle != "" && !reopen {
-		// The claim read held these barriers before this lookup.
-		status, e := s.Receipts.Projection(ctx, a, handle)
-		if e != nil || status.JobID != handle {
-			return api.Status{}, api.ErrUnavailable
-		}
-		return status, a.Err()
+	if replay, done, e := s.replay(ctx, a, handle); done || e != nil {
+		return replay, e
 	}
 	input, deadline, err := s.stageOriginal(ctx, a, b, raw, auth, decoded)
 	if err != nil {
@@ -212,6 +200,27 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 		return api.Status{}, api.ErrUnavailable
 	}
 	return api.Status{JobID: committed, State: "queued", Poll: new(3000), Segments: len(input), Files: len(raw), Lane: b.Lane}, nil
+}
+
+// replay answers an upload whose content is already committed from its
+// projection. A failed chunk a new upload may reopen sends it to admission.
+func (s *Store) replay(ctx context.Context, a queue.Admitting, handle string) (api.Status, bool, error) {
+	if handle == "" {
+		return api.Status{}, false, nil
+	}
+	reopen, err := s.Receipts.ReopenableUpload(ctx, a, handle)
+	if err != nil {
+		return api.Status{}, false, api.ErrUnavailable
+	}
+	if reopen {
+		return api.Status{}, false, nil
+	}
+	// The claim read held these barriers before this lookup.
+	status, err := s.Receipts.Projection(ctx, a, handle)
+	if err != nil || status.JobID != handle {
+		return api.Status{}, false, api.ErrUnavailable
+	}
+	return status, true, a.Err()
 }
 
 // claim runs the pre-staging fence under both SQL privacy and erasure
@@ -329,8 +338,8 @@ func (s *Store) LookupUpload(ctx context.Context, c apix.Call, content string) (
 			return err
 		}
 		// A miss sends the phone's retry to admission, which reopens it.
-		if reopen, err := s.Receipts.ReopenableUpload(ctx, a, id); reopen || err != nil {
-			return err
+		if reopen, reopenErr := s.Receipts.ReopenableUpload(ctx, a, id); reopen || reopenErr != nil {
+			return reopenErr
 		}
 		status, err = s.Receipts.Projection(ctx, a, id)
 		if err != nil || status.JobID != id {
