@@ -9,7 +9,13 @@ from typing import Callable
 
 from google.cloud import firestore
 
-from config.record_wal_duplicate import MAX_ORIGINALS, ORIGINAL_FIELD, ORIGINAL_IDS_FIELD, PROJECTED_ORIGINAL_IDS_FIELD
+from config.record_wal_duplicate import (
+    DEVICE_ORIGINAL_IDS_FIELD,
+    MAX_ORIGINALS,
+    ORIGINAL_FIELD,
+    ORIGINAL_IDS_FIELD,
+    PROJECTED_ORIGINAL_IDS_FIELD,
+)
 from config.record_wal_packet_diff import selected_original_owner
 from config.record_wal_storage import new_record_wal_route
 from database import record_wal_capacity as capacity, record_wal_handoff as receipts
@@ -37,11 +43,19 @@ class Original:
     file: dict
     binding: dict
     authorized: Callable[[FirestoreTransaction, bool], bool]
+    # Set only for a copy saved after the phone's device id changed (SCA-9435): written once with the
+    # reservation, never compared on a retry. Such a copy is not listed for playback and answers no status poll.
+    upload: dict | None = None
+
+    @property
+    def key(self):
+        return receipts.identity([PURPOSE, self.uid, self.cid, self.generation, self.file])
 
     def transaction(self, store, receipt=None):
         """Reserve before writing. Re-read both conversations and the complete job at commit."""
         uid, cid = self.uid, self.cid
-        key = receipts.identity([PURPOSE, uid, cid, self.generation, self.file])
+        key, device_changed = self.key, self.upload is not None
+        index = DEVICE_ORIGINAL_IDS_FIELD if device_changed else ORIGINAL_IDS_FIELD
         job = receipts.JOB_PREFIX + key
         ref = FirestoreTransaction.intake_reference(store.client, store.namespace, job)
         identity = dict(
@@ -65,14 +79,19 @@ class Original:
                 store.client, store.namespace, tx, read_budget=ArtifactReadBudget(time.monotonic() + 3, 0, 0)
             )
             snap = ref.get(transaction=tx)
-            if not selected_original_owner(uid) or not self.authorized(view, snap.exists):
+            if not (device_changed or selected_original_owner(uid)) or not self.authorized(view, snap.exists):
                 raise receipts.HandoffConflict('original authority changed')
             target = store.client.collection('users').document(uid).collection('conversations').document(cid)
             current = target.get(transaction=tx).to_dict() or {}
-            card = receipts.original_card(store.client, tx, uid, cid, current, self.generation)
+            card = (
+                None if device_changed else receipts.original_card(store.client, tx, uid, cid, current, self.generation)
+            )
             bound = dict(identity, original_card_id=card['id'] if card else cid)
             published = receipts.published_ids(card) if card else []
-            ids = receipts.original_ids(current)
+            ids = receipts.original_ids(current, index)
+            listed = len(receipts.original_ids(current)) + len(
+                receipts.original_ids(current, DEVICE_ORIGINAL_IDS_FIELD)
+            )
             count = current.get(ORIGINAL_FIELD, 0)
             if not snap.exists:
                 if receipt is not None:
@@ -94,6 +113,7 @@ class Original:
                     reservation_id=uuid.uuid4().hex,
                     original_cleanup_at=time.time() + 1800,
                     quota_bytes=self.file['size'] + capacity.ENCRYPTION_OVERHEAD,
+                    **({'device_changed_upload': self.upload} if device_changed else {}),
                 )
                 tx.update(target, {ORIGINAL_FIELD: count + 1})
                 tx.set(ref, row)
@@ -130,7 +150,7 @@ class Original:
                 raise receipts.HandoffConflict('original route changed')
             # Publish a discoverable handle in the same transaction as the receipt.
             # This list never participates in the merged conversation's playback timeline.
-            if len(ids) >= count or len(published) >= MAX_ORIGINALS or job in ids or job in published:
+            if listed >= count or len(published) >= MAX_ORIGINALS or job in ids or job in published:
                 raise receipts.HandoffConflict('invalid original index')
             refs, counts = capacity.read_ledgers(store.client, tx, uid)
             capacity.write_release(tx, refs, counts, [row.pop('quota_bytes')])
@@ -147,7 +167,7 @@ class Original:
             )
             if card:
                 tx.update(target.parent.document(card['id']), {PROJECTED_ORIGINAL_IDS_FIELD: [*published, job]})
-            tx.update(target, {ORIGINAL_IDS_FIELD: [*ids, job]})
+            tx.update(target, {index: [*ids, job]})
             tx.set(ref, accepted)
             return accepted
 

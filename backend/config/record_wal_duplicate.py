@@ -55,6 +55,8 @@ def mode(uid: str, now: float, *, positioned=False) -> tuple[str, int | None]:
 ORIGINAL_FIELD = 'record_wal_original_v1'
 ORIGINAL_IDS_FIELD = 'record_wal_original_ids_v1'
 PROJECTED_ORIGINAL_IDS_FIELD = 'record_wal_projected_original_ids_v1'
+# Copies kept for a phone whose device id changed (SCA-9435). Never listed for playback.
+DEVICE_ORIGINAL_IDS_FIELD = 'record_wal_device_original_ids_v1'
 # Keep the conversation document bounded. Never evict a previously accepted original.
 MAX_ORIGINALS = 128
 SETTLED_FIELD = 'wal_duplicate_settled_v1'
@@ -69,6 +71,7 @@ AUDIO_PURGE_CUSTODY_FIELDS = (
     ORIGINAL_FIELD,
     ORIGINAL_IDS_FIELD,
     PROJECTED_ORIGINAL_IDS_FIELD,
+    DEVICE_ORIGINAL_IDS_FIELD,
     SETTLED_FIELD,
     RETAINED_DONORS_FIELD,
     MERGE_TARGET_FIELD,

@@ -89,3 +89,18 @@ func TestF22DeletedDonorCannotReplay(t *testing.T) {
 		t.Fatalf("a deleted donor started refresh: %v", err)
 	}
 }
+
+func TestAbsorbRefusesSeparateOriginal(t *testing.T) {
+	t.Parallel()
+	store, bench, g, claim := admitted(t)
+	beginClaim(t, store, g, claim)
+	seedAbsorbPair(t, store, bench, claim)
+	row := read(t, bench, conversationPath)
+	if !absorbPairRow(row) {
+		t.Fatal("fixture donor is not absorbable")
+	}
+	row["record_wal_original_v1"] = int64(1)
+	if absorbPairRow(row) {
+		t.Fatal("absorbed a conversation with its own archived audio")
+	}
+}

@@ -63,7 +63,7 @@ from database.sync_record_wait_cache import (
     remember_coverage_wait,
     remember_recovery_waits,
 )
-from utils.batch_pipeline import record_wal_device_shadow
+from utils.batch_pipeline import record_wal_device_save
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
@@ -160,6 +160,7 @@ class _WaitResponse(JSONResponse):
     handoff_held: bool = False
     awaiting_recovery: bool = False
     waiting_for_jobs: bool = False
+    saved_sha256: tuple[str, ...] = ()
 
 
 # A failed read or write is not an intentional wait, even though it shares the same
@@ -696,10 +697,13 @@ class _ConflictBranch(StrEnum):
     REPLAY_NOT_READY = 'replay_not_ready'
 
 
-def _custody_conflict(branch: RecordUploadWait | _ConflictBranch):
+def _custody_conflict(branch: RecordUploadWait | _ConflictBranch, saved=()):
     response = JSONResponse(
         status_code=409,
-        content={'code': 'record_capture_conflict', 'detail': 'Retain local audio', 'retryable': False},
+        # A saved copy is not a release: the phone still keeps its own (SCA-9435).
+        content={'code': 'record_capture_conflict', 'detail': 'Retain local audio', 'retryable': False}
+        | ({'saved_sha256': list(saved)} if saved else {}),
+        headers={'X-Omi-Original-Saved': '1'} if saved else None,
     )
     # Keep the wire code and aggregate reason stable. Only the metric distinguishes these exits.
     capture_receipt_telemetry.mark(response, reason='record_capture_conflict', branch=branch.value)
@@ -725,7 +729,7 @@ async def registered_record_response(
     ):
         # An unresolved Go replay, immutable prior receipt, or wrong device
         # must never fall through to an unrelated Python/Go dispatcher.
-        return _custody_conflict(response.wait_reason)
+        return _custody_conflict(response.wait_reason, response.saved_sha256)
     return response
 
 
@@ -906,8 +910,8 @@ async def _registered_record_response(
         or row.get('client_device_id') != client_device_id
     ):
         if expired and not row.get('deleted') and row.get('source') == source:
-            # Only the device differs. Count what the server holds; the answer never changes.
-            await record_wal_device_shadow.observe(
+            # Only the device differs. Count what the server holds and keep a copy; still refused.
+            saved = await record_wal_device_save.observe_and_save(
                 store=store,
                 uid=uid,
                 cid=conversation_id,
@@ -918,6 +922,9 @@ async def _registered_record_response(
                 session_id=recording_session_id,
                 artifacts=lambda: artifacts_for(store),
             )
+            response = _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+            response.saved_sha256 = saved
+            return response
         return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
     content, _ = record_identity(uid, conversation_id)
 

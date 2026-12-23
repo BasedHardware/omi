@@ -1,0 +1,49 @@
+# Keep a copy of uploads refused for a changed device id (SCA-9435)
+
+David approved saving and later recovering these recordings on 2026-12-23. This is the save step. The
+[count](2026-12-23-changed-device-shadow.md) measures them; this keeps them past the phone's 60-day upload limit.
+
+**The phone is still refused.** The answer stays 409 `record_capture_conflict`, never 202, so released apps keep
+their file. When every file in the upload has a verified copy, the 409 also carries `X-Omi-Original-Saved: 1` and
+`saved_sha256`, in upload order. Released apps ignore both. No transcript, minutes, summary or playback list changes.
+
+## What is saved
+
+An upload over 1 hour old whose device id is the only mismatch, when all of these hold in one snapshot:
+
+- same account, source and platform, and the conversation's `recording_origin_id` is the id the phone sent, bound
+  to this account;
+- cloud sync is on, the recording is closed, Python owns it, and `lifecycle_blocked` is false;
+- the audio is within 30 minutes of the recording. If the id began in an earlier recording, the audio must also
+  clear that recording and end inside this one, because erasing the earlier one would not reach this copy;
+- every file is complete 16 kHz Opus, and the count did not find the whole upload on the server already.
+
+The writes re-read all of this. Finished transcription and an unexpired receipt are not required.
+
+## Storage
+
+Each file is a [separate original](2026-12-22-signed-phone-original.md): same reservation, empty-slot fence,
+read-back, capacity limits, cleanup and erasure. Three things differ:
+
+- Handles go to `record_wal_device_original_ids_v1`, which no playback route lists.
+- The receipt keeps the recording's own device id. The phone's new id is in `device_changed_upload` and is not
+  compared, so another id change finds the same copy.
+- A file already in that list is not stored or read again.
+
+`record_wal_original_v1` marks the conversation, so it **cannot be merged** and skips some repair paths until the
+recovery step or deletion clears it. Go's three merge paths now honour the marker too. **Deploy them before
+raising the percent.**
+
+## Rollout
+
+`RECORD_WAL_DEVICE_SAVE_PERCENT` is the only switch: 0 by default, then 5, 50 and 100. Set 0 to stop new copies.
+`omi_record_wal_device_save_total{result}`: `saved` and `already` mean every file has a verified copy. `held` was
+already in the recording, `repeat` was checked within 6 hours, and `skip_*` names the check that stopped it.
+`failed`, `timed_out`, `incomplete`, `busy`, `capacity` and `conversation_full` leave the audio on the phone.
+The first four try again. At most 4 uploads per process save at once, for about 20 seconds each.
+
+## Not covered
+
+Recordings held by Go never reach this path. A conversation holds at most 128 saved files.
+
+Tests: `tests/unit/test_record_wal_device_save.py` and `tests/unit/test_record_wal_handoff_emulator.py`.

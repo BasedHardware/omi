@@ -47,6 +47,9 @@ for _result in _ANSWERS.values():
     for _session in ('bound', 'rollover'):
         results.labels(_result, _session)
 
+# This upload was already counted within the memo's lifetime.
+REPEAT = 'repeat'
+
 # Separate from the packet diff's slot: this must never make a real upload's proof answer busy.
 _slot = threading.BoundedSemaphore(1)
 
@@ -59,8 +62,8 @@ def same_platform(stored, sent) -> bool:
     return bool(platform and separator) and sent.startswith(platform + '_')
 
 
-def _authorize(view, uid, cid, source, device, session_id):
-    """``(skip reason, session kind, comparison inputs)`` from one snapshot of the complete rows."""
+def origin(view, uid, cid, source, device, session_id):
+    """``(skip reason, session kind, session, authority, generation)``: is the device id the only mismatch?"""
     authority: dict = {}
     generation = read_batch_owner_snapshot(
         view.client,
@@ -74,17 +77,27 @@ def _authorize(view, uid, cid, source, device, session_id):
     row = authority['conversations'][cid]
     stored = row.get('client_device_id')
     if row.get('source') != source or not same_platform(stored, device):
-        return 'skip_platform', '-', None
+        return 'skip_platform', '-', {}, authority, generation
     external = row.get('external_data')
     if not session_id or not isinstance(external, dict) or external.get('recording_origin_id') != session_id:
-        return 'skip_origin', '-', None
+        return 'skip_origin', '-', {}, authority, generation
     ref = view.client.collection('users').document(uid).collection('recording_sessions').document(session_id)
     binding = ref.get(transaction=view.transaction, timeout=view.read_budget.timeout(2), retry=None).to_dict() or {}
     if binding.get('uid') != uid or binding.get('recording_session_id') != session_id:
-        return 'skip_origin', '-', None
+        return 'skip_origin', '-', {}, authority, generation
     session = 'bound' if binding.get('conversation_id') == cid else 'rollover'
     if lifecycle_blocked(row) or row.get('private_cloud_sync_enabled') is not True:
-        return 'skip_lifecycle', session, None
+        return 'skip_lifecycle', session, binding, authority, generation
+    return None, session, binding, authority, generation
+
+
+def _authorize(view, uid, cid, source, device, session_id):
+    """``(skip reason, session kind, comparison inputs)`` from one snapshot of the complete rows."""
+    skipped, session, _, authority, generation = origin(view, uid, cid, source, device, session_id)
+    if skipped:
+        return skipped, session, None
+    row = authority['conversations'][cid]
+    stored = row['client_device_id']
     intake = view.get('intakes', 'bp_' + record_identity(uid, cid)[0])
     jobs = [view.get('jobs', segment) for segment in intake.get('segment_ids') or []]
     if (
@@ -156,7 +169,7 @@ async def _observe(*, store, uid, cid, content_id, paths, source, device, sessio
     scope = json.dumps([uid, cid, content_id, device, session_id])
     key = 'device_shadow_v1:' + hashlib.sha256(scope.encode()).hexdigest()
     if await run_blocking(db_executor, cached_coverage_wait, key):
-        return None
+        return REPEAT
     if not _slot.acquire(blocking=False):
         results.labels('skipped_busy', '-').inc()
         return 'skipped_busy'

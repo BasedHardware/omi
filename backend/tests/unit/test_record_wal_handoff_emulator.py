@@ -1592,6 +1592,8 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
     forbidden.assert_not_called()
 
 
+# ``device_changed``: the same custody for a copy saved after the phone's id changed (SCA-9435).
+@pytest.mark.parametrize('device_changed', [False, True])
 @pytest.mark.parametrize(
     'erase',
     [
@@ -1606,8 +1608,12 @@ async def test_external_replay_respects_record_authority_and_recovery(duplicate_
         'abandoned',
     ],
 )
-def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkeypatch, tmp_path, erase):
+def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkeypatch, tmp_path, erase, device_changed):
+    from config.record_wal_duplicate import DEVICE_ORIGINAL_IDS_FIELD
     from database import conversations_v3
+
+    if device_changed and erase == 'projected':
+        pytest.skip('a copy saved after an id change is never published')
     from utils.batch_pipeline.record_wal_original import Original, ORIGINAL_FIELD, ORIGINAL_IDS_FIELD
     import hashlib
 
@@ -1645,7 +1651,9 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
             )
         )
         conversation.update(dict(id=cid, status='completed', recording=True, claims=[{'conversation_id': card.id}]))
-    item = Original(uid, cid, 0, 'standard', entry, {}, lambda view, reserved: True)
+    upload = {'client_device_id': 'synthetic-new-device'} if device_changed else None
+    item = Original(uid, cid, 0, 'standard', entry, {}, lambda view, reserved: True, upload=upload)
+    index = DEVICE_ORIGINAL_IDS_FIELD if device_changed else ORIGINAL_IDS_FIELD
     from utils.batch_pipeline.record_wal_slots import slot_checkpoint
 
     checkpoint = client.collection(namespace + '_control').document(slot_checkpoint('synthetic-wal-private'))
@@ -1719,7 +1727,7 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
         assert not list(handoff.intake_collection(client, namespace).stream())
         assert capacity.sample(client) == {'bytes': 0, 'files': 0}
         assert ORIGINAL_FIELD not in conversation.get().to_dict()
-        assert ORIGINAL_IDS_FIELD not in conversation.get().to_dict()
+        assert index not in conversation.get().to_dict()
         return
     slot = bucket.blob(path)
     slot.metadata = {'wal_slot': rows[0]['reservation_id']}
@@ -1730,7 +1738,7 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
         with ThreadPoolExecutor(max_workers=2) as pool:
             answers = list(pool.map(lambda row: item.archive(store, row, raw), rows))
         assert answers[0] == answers[1]
-        assert conversation.get().to_dict()[ORIGINAL_IDS_FIELD] == [answers[0]['job_id']]
+        assert conversation.get().to_dict()[index] == [answers[0]['job_id']]
         if erase == 'projected':
             assert handoff.published_ids(card.get().to_dict()) == [answers[0]['job_id']]
             assert handoff.published_ids(conversation.get().to_dict()) == []
@@ -1759,7 +1767,7 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
         conversation.update(dict(status='completed', recording=True, v3_audio_purge_pending=True))
         assert conversations_v3.claim_audio_purge(uid, cid, firestore_client=client).intakes == 'inline'
         assert ORIGINAL_FIELD not in conversation.get().to_dict()
-        assert ORIGINAL_IDS_FIELD not in conversation.get().to_dict()
+        assert index not in conversation.get().to_dict()
     elif erase == 'conversation':
         client.collection('users').document(uid).collection('deleted_conversations').document(cid).set(
             {'deleted': True}

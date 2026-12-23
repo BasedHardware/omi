@@ -699,9 +699,9 @@ def published_ids(row):
     return original_ids(row)
 
 
-def original_ids(row):
+def original_ids(row, field=ORIGINAL_IDS_FIELD):
     """Only list accepted handles. The count also covers in-flight reservations."""
-    ids = row.get(ORIGINAL_IDS_FIELD, [])
+    ids = row.get(field, [])
     count = row.get(ORIGINAL_FIELD, 0)
     if (
         type(count) is not int

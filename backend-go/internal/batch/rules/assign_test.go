@@ -322,3 +322,19 @@ func TestAssignmentFrameCoverageRequiresFullValidatedLifetime(t *testing.T) {
 		t.Fatal("a partial range authorized suppression")
 	}
 }
+
+// Mirrors Python config.record_wal_duplicate.has_retained_custody.
+func TestAssignmentRetainedWALFields(t *testing.T) {
+	t.Parallel()
+	for field, value := range map[string]any{
+		"wal_duplicate_settled_v1": true, "wal_duplicate_retained_donors_v1": []any{"donor"}, "wal_duplicate_merge_target_v1": "target",
+		"record_wal_original_v1": int64(1), "record_wal_projected_original_ids_v1": []any{"bp_wh_held"},
+	} {
+		if !assignRetainedWAL(AssignmentRow{field: value}) {
+			t.Errorf("%s does not hold the conversation in place", field)
+		}
+	}
+	if assignRetainedWAL(AssignmentRow{"record_wal_original_v1": int64(0)}) {
+		t.Error("an empty marker held the conversation")
+	}
+}
