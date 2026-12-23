@@ -21,7 +21,7 @@ from google.api_core.exceptions import PermissionDenied, ServiceUnavailable
 
 from config.refactor_modes import live_audio_hold_enabled
 from database import _client, conversation_merge_jobs, conversation_tombstones
-from database.legal_holds import LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION
+from database.legal_holds import LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION, DestructiveOperationInProgress
 from routers.listen.receiver import ListenReceiver
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_audio_durable_outbox import Blob, Bucket
@@ -532,6 +532,24 @@ async def test_a_fault_that_is_not_a_gate_ends_the_socket_without_losing_the_fra
 
 
 @pytest.mark.asyncio
+async def test_a_second_fault_closes_the_socket_even_if_storage_recovers_first(world, quick):
+    archive, attempts = LiveAudioArchive(host()), []
+
+    def fail_twice(name):
+        attempts.append(name)
+        if len(attempts) <= 2:
+            raise ServiceUnavailable('storage down')
+
+    world.bucket.before_upload = fail_twice
+    await speak(archive, 0, 60)
+    await until(lambda: not archive.uncommitted and not archive.failed)  # Recovered while no frame arrived.
+    with pytest.raises(ServiceUnavailable):
+        await speak(archive, 60, 1)
+    await archive.leave()
+    assert len(stored(world)) == 61
+
+
+@pytest.mark.asyncio
 async def test_one_fault_that_passes_keeps_the_socket(world, quick):
     archive, attempts = LiveAudioArchive(host()), []
 
@@ -590,6 +608,69 @@ def stalled(monkeypatch):
     monkeypatch.setattr(live_audio_archive, 'commit_capture', hung)
     yield state
     state.release.set()
+
+
+@pytest.mark.asyncio
+async def test_a_gate_does_not_end_the_wait_for_a_write_that_already_passed_it(world, quick, monkeypatch):
+    commit, release, calls = live_audio_archive.commit_capture, threading.Event(), []
+
+    def write(uid, raw, name, *args, **kwargs):
+        pack = name.rsplit('/', 1)[1]
+        calls.append(pack)
+        if pack == '60' or calls.count('0') == 1:
+            raise DestructiveOperationInProgress('gate')
+        release.wait(10)  # Past the gate and still uploading.
+        return commit(uid, raw, name, *args, **kwargs)
+
+    monkeypatch.setattr(live_audio_archive, 'commit_capture', write)
+    archive = LiveAudioArchive(host())
+    await speak(archive, 0, 65)
+    await until(lambda: calls.count('0') == 2)
+    leaving = asyncio.create_task(archive.leave())
+    await until(lambda: calls.count('60') >= 2)
+    await asyncio.sleep(0.1)
+    assert not leaving.done()
+    release.set()
+    await leaving
+    assert stored(world) == [float(index) for index in range(60)]
+    monkeypatch.setattr(live_audio_archive, 'commit_capture', commit)
+    await settled(archive)
+
+
+@pytest.mark.asyncio
+async def test_the_wait_at_session_end_has_its_own_limit(world, quick, stalled, monkeypatch):
+    """With STT recovery off, the runtime awaits teardown without a deadline."""
+    monkeypatch.setattr(live_audio_archive, 'LEAVE_SECONDS', 0.2)
+    archive = LiveAudioArchive(host())
+    gate_up(world, 'owner')
+    stalled.release.set()
+    await speak(archive, 0, 60)
+    await until(lambda: archive.failed and not archive.inflight)
+    stalled.release.clear()
+    started = time.monotonic()
+    await archive.leave()
+    assert time.monotonic() - started < 2 and archive.uncommitted
+    gate_down(world, 'owner')
+    stalled.release.set()
+    await settled(archive)
+    assert len(stored(world)) == 60
+
+
+@pytest.mark.asyncio
+async def test_a_queued_first_write_after_the_session_also_looks_for_a_merge(world, quick, stalled, monkeypatch):
+    """Four slow writes hold every slot, so the fifth pack is first tried after completion."""
+    quick(SETTLE_WAIT_SECONDS=0.05)
+    archive = LiveAudioArchive(host())
+    for index in range(5):
+        await speak(archive, index * 10, 10, conversation=f'recording-{index}')
+    monkeypatch.setattr(live_audio_archive, 'LEAVE_SECONDS', 0.1)
+    await archive.leave()
+    assert stalled.entered == 4 and not archive.failed
+    world.merged.add('recording-4')
+    stalled.release.set()
+    await settled(archive)
+    assert stored(world) == [float(index) for index in range(40)]
+    assert not world.bucket.list_blobs('raw-live/owner/recording-4/')
 
 
 @pytest.mark.asyncio

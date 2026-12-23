@@ -43,23 +43,30 @@ def _source(client: Any, uid: str, cid: str) -> Any:
 
 
 def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
-    """Whether a merge has deleted this source and its audio.
+    """Whether a merge, and not its owner, has deleted this source and its audio.
 
     A merge writes no tombstone for a source, so nothing else refuses audio that arrives afterwards.
+    Only a job that reached source cleanup deletes sources. One that was rolled back proves nothing.
     A sync bridge keeps its source row and its audio, and has no ``merge_job_id``.
     """
     client = client_for(firestore_client)
     source = _source(client, uid, conversation_id).get(field_paths=['deleted', 'merge_job_id'], timeout=10)
     if source.exists:
         row = source.to_dict() or {}
-        return bool(row.get('deleted') and row.get('merge_job_id'))
-    jobs = client.collection(COLLECTION).where(
-        filter=FieldFilter('conversation_ids', 'array_contains', conversation_id)
-    )
-    return any(
-        job.get('kind') == KIND and job.get('uid') == uid
-        for job in (snapshot.to_dict() or {} for snapshot in jobs.limit(10).stream(timeout=10))
-    )
+        merged = bool(row.get('deleted') and row.get('merge_job_id'))
+    else:
+        jobs = client.collection(COLLECTION).where(
+            filter=FieldFilter('conversation_ids', 'array_contains', conversation_id)
+        )
+        merged = any(
+            job.get('kind') == KIND
+            and job.get('uid') == uid
+            and (job.get('status') == 'completed' or job.get('phase') == 'source_cleanup')
+            for job in (snapshot.to_dict() or {} for snapshot in jobs.limit(10).stream(timeout=10))
+        )
+    owner = client.collection('users').document(uid)
+    tombstone = owner.collection('deleted_conversations').document(conversation_id)
+    return merged and not tombstone.get(timeout=10).exists
 
 
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:

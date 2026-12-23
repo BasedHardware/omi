@@ -250,6 +250,9 @@ def test_rollback_stamps_the_settle_time_only_when_missing(store, monkeypatch, s
         ({'deleted': True, 'sync_merged_into': 'c'}, {}, False),  # A sync bridge keeps its audio.
         ({'deleted': True, 'sync_merged_into': 'c', 'merge_job_id': 'merge-1'}, {}, True),
         (None, {}, True),
+        (None, {'status': 'leased', 'phase': 'source_cleanup'}, True),
+        (None, {'status': 'leased', 'phase': 'source_retraction'}, False),
+        (None, {'status': 'dead_letter', 'phase': 'recovering'}, False),  # Rolled back, then the user deleted it.
         (None, None, False),  # Gone for another reason: not proof of a merge.
         (None, {'uid': 'other'}, False),
         (None, {'kind': 'conversation'}, False),
@@ -261,5 +264,13 @@ def test_only_a_merge_that_deleted_the_source_counts_as_merged_away(monkeypatch,
     monkeypatch.setattr(_CollectionRef, 'stream', lambda self, timeout=None: stream(self))
     docs = {'users/owner/conversations/a': source} if source else {}
     if job is not None:
-        docs[f'{jobs.COLLECTION}/merge-1'] = {'kind': jobs.KIND, 'uid': 'owner', 'conversation_ids': ['a', 'b'], **job}
+        docs[f'{jobs.COLLECTION}/merge-1'] = {
+            'kind': jobs.KIND,
+            'uid': 'owner',
+            'conversation_ids': ['a', 'b'],
+            'status': 'completed',
+            **job,
+        }
     assert jobs.merged_away('owner', 'a', firestore_client=_FakeDb(docs)) is gone
+    docs['users/owner/deleted_conversations/a'] = {'conversation_id': 'a'}  # The owner's deletion explains it.
+    assert jobs.merged_away('owner', 'a', firestore_client=_FakeDb(docs)) is False

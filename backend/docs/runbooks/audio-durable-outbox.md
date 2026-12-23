@@ -206,13 +206,13 @@ the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen tr
 - Every attempt passes the gate and tombstone fences again. If the owner deleted the recording, or an account
   deletion can no longer be cancelled, its audio is dropped as `user_deleted`. An unreadable tombstone means wait.
 - A merge deletes its sources without a tombstone, so those fences would accept audio that arrives later and store it
-  where nothing can reach or delete it. After the socket ends, each retry therefore looks first, and a pack whose
+  where nothing can reach or delete it. After the socket ends, each retry or queued write therefore looks first, and a pack whose
   recording a merge has deleted is dropped as `merged_away`. A lookup that fails never drops audio: the pack keeps
   waiting. A merge that starts during that write is still a gap; the merge guard (SCA-10644) replaces this check.
 - A pack keeps its first encoding, so a retry cannot store the same audio under a second name.
 - When the socket ends, audio that was refused or is queued gets one retry at once, and the conversation completes
   only after each piece is stored or refused again. Otherwise a merge could delete the source before a write that would have
-  succeeded. The session's shutdown deadline (about 30 s after an ordinary disconnect) still bounds this wait.
+  succeeded. The session's shutdown limit (about 30 s) still bounds this wait.
 - The loop then keeps the remaining packs for up to 300 s, outside the session's task supervisor.
   `close` and `finish_recording` still raise until the audio is stored, so a recording is never sealed over a gap.
 - Memory: 32 MiB for a session and 512 MiB for the process, counting open, waiting and running packs, their encoded
@@ -223,8 +223,8 @@ the gate is released. With `LIVE_AUDIO_HOLD_ENABLED` on (the default), Listen tr
 - A session runs at most four writes at once. When its time is up, a write that is still running is given up too: a
   late finish sends no receipt and changes no count. Its thread keeps its own copy until the storage client returns.
 - Any other refusal, such as a storage or database error, a permission error or a replaced producer, can belong to
-  this pod alone. The pack gets one retry; if that is refused too, the next frame closes the socket with 1011 so the
-  client can connect to another pod. The packs still get their retries after that.
+  this pod alone. The pack gets one retry; if that is refused too, the next frame closes the socket with 1011, even if
+  storage has recovered by then, so the client can connect to another pod. The packs still get their retries after that.
 - Shutdown: `drain_held_audio` runs before executors and clients close. preStop ends within 285 s of the 360 s grace.
   Retries keep running through uvicorn's graceful shutdown, which can use its whole 60 s; the drain then waits for the
   rest of the first 60 s after SIGTERM, but at least 8 s. What is left is then counted as expired.

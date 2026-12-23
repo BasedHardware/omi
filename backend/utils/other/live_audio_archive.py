@@ -31,9 +31,12 @@ from utils.other.audio_outbox_metrics import BACKGROUND_STT_LAST_RISK, BACKPRESS
 from utils.observability.fallback import record_fallback
 from utils.other.relay_recovery_metrics import SAMPLES
 from utils.pusher_protocol import AudioBackpressure
+from utils.sync.cap_hold_lifecycle import SHUTDOWN_DELIVERY_SECONDS
 
 logger = logging.getLogger(__name__)
 
+# The session's own shutdown limit. It also bounds a runtime that awaits teardown without a deadline.
+LEAVE_SECONDS = SHUTDOWN_DELIVERY_SECONDS + 2.0
 MAX_COMMITS = 4  # Storage writes one session may run at once, first attempts and retries together.
 
 
@@ -54,7 +57,7 @@ class LiveAudioArchive:
         self.inflight: set[asyncio.Task] = set()
         self._attempts: dict[int, asyncio.Task] = {}  # The held packs among them, by pack.
         self._tried: set[int] = set()  # Held packs that have had at least one attempt.
-        self._refused: set[int] = set()  # Packs refused since the receiver left. A gate refuses them all.
+        self._refused: set[int] = set()  # Packs refused since the receiver left. A gate also refuses those that wait.
         self._faulted: set[int] = set()  # Packs refused once for a reason other than a deletion gate.
         self.capture_session_id = uuid.uuid4().hex
         self.durable = audio_outbox_enabled()
@@ -64,7 +67,8 @@ class LiveAudioArchive:
         self._settler: asyncio.Task[None] | None = None
         self._retry_now = asyncio.Event()
         self._ends_at: float | None = None  # Set once the receiver has left.
-        self._refusal: Exception | None = None  # A second fault on one pack: the client should move.
+        self._refusal: Exception | None = None  # A second fault on one pack, for a caller that needs proof.
+        self._moving: Exception | None = None  # The same fault. It closes the socket even if storage recovers.
         self._lost = False
         self._deleted: set[str] = set()
         self._committed: set[int] = set()  # Packs with a receipt, even if a later step still fails.
@@ -247,7 +251,7 @@ class LiveAudioArchive:
         ):
             await self.flush(channel)
         # A write that hangs raises nothing, so running commits count like refused and queued ones.
-        if self.hold and self.uncommitted:
+        if self.hold and (self.uncommitted or self._moving is not None):
             self._check_hold()
 
     def _check_hold(self) -> None:
@@ -259,8 +263,8 @@ class LiveAudioArchive:
         """
         if self.failed or any(key not in self.running for key in self.uncommitted):
             self._ensure_settler()
-        if self._refusal is not None:
-            raise self._refusal
+        if self._moving is not None:
+            raise self._moving
         if sum(self._charged.values()) > hold.SESSION_HELD_BYTES or hold.process_full():
             hold.HOLD_EVENTS.labels('limit').inc()
             raise AudioBackpressure('raw_held')
@@ -335,10 +339,9 @@ class LiveAudioArchive:
             return
         self._launch(pack, channel)
 
-    def _launch(self, pack: CapturePack, channel: int) -> asyncio.Task:
+    def _launch(self, pack: CapturePack, channel: int, late: bool = False) -> asyncio.Task:
         # Not host.spawn: the session's own drain must not cancel a commit.
         key = id(pack)
-        late = self._ends_at is not None and (self.failed or key in self._tried)
         self.running.add(key)
         self._tried.add(key)
         task = start_background_task(self._attempt(pack, channel, late), name='raw_capture_commit')
@@ -385,7 +388,7 @@ class LiveAudioArchive:
             else:
                 kind = hold.refusal_kind(error)
                 hold.HOLD_EVENTS.labels(f'refused_{kind}').inc()
-                self._refused |= set(self.uncommitted) if kind == 'gate' else {key}
+                self._refused |= {key} | (self.uncommitted.keys() - self.running if kind == 'gate' else set())
                 if not self.failed:
                     logger.warning(
                         'event=live_audio_hold outcome=waiting reason=%s type=%s', kind, type(error).__name__
@@ -396,7 +399,7 @@ class LiveAudioArchive:
                 # its second refusal closes the socket and lets the client connect elsewhere.
                 if kind != 'gate':
                     if key in self._faulted:
-                        self._refusal = error
+                        self._refusal = self._moving = error
                     self._faulted.add(key)
         self.running.discard(key)
         if kind is not None:
@@ -480,7 +483,7 @@ class LiveAudioArchive:
             left = self._time_left()
             if left <= 0 or len(self.inflight) >= MAX_COMMITS:
                 return False
-            task = self._launch(pack, channel)
+            task = self._launch(pack, channel, late=self._ends_at is not None)
             done, _ = await asyncio.wait({task}, timeout=min(left, hold.RETRY_MAX_SECONDS))
             # A gate is account-wide, so the next pack would be refused too. A storage error can
             # belong to one object, so the others still get their try. A write that outlasts this
@@ -560,8 +563,8 @@ class LiveAudioArchive:
         The conversation can complete once this returns, and a merge can then delete it, so a write
         that would succeed has to land first. The wait ends once each pack is stored or refused again;
         the retry loop goes on.
-        A write that hangs is bounded by the session's shutdown deadline, which cancels this wait but
-        not the write. Callers that need proof of storage use `close`.
+        A write that hangs is bounded by the session's shutdown limit, which ends this wait but not
+        the write. Callers that need proof of storage use `close`.
         """
         if not self.hold:
             try:
@@ -574,7 +577,8 @@ class LiveAudioArchive:
         self.hand_over()
         if self.failed or any(key not in self.running for key in self.uncommitted):
             self._retry_now.set()
-            while self.uncommitted.keys() - self._refused:
+            ends = time.monotonic() + LEAVE_SECONDS
+            while self.uncommitted.keys() - self._refused and time.monotonic() < ends:
                 await asyncio.sleep(0.05)
         elif self.inflight:
             await asyncio.wait(tuple(self.inflight), timeout=hold.SETTLE_WAIT_SECONDS)
