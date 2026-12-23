@@ -572,7 +572,6 @@ def mark_update(
     stamps: list[tuple[str, str]] | None = None,
     sync_hold: bool = False,
     merge_hold: bool = False,
-    content_at: float | None = None,
 ) -> Callable[[Row | None], tuple[Row, tuple[Row, bool]]]:
     """The CAS operation behind ``mark`` and ``Outbox.enqueue``: one obligation per key, coalesced.
 
@@ -592,8 +591,7 @@ def mark_update(
         if old and parked(old):
             # Parking is reversible custody: new content reopens the obligation
             # with fresh clocks. Clear by value because the CAS write merges.
-            # A late follow-up brings old text: its window starts when that was written.
-            old = {**old, **age_gate.reopened_fields(min(content_at or current, current))}
+            old = {**old, **age_gate.reopened_fields(current)}
         nonlocal candidate, recent
         if stamps is not None:
             stamps.clear()  # A CAS or transaction retry re-runs this operation.

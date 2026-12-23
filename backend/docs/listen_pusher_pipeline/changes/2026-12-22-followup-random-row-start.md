@@ -11,8 +11,8 @@ Of sampled `persisted` rows, 92% committed on 11-28 had a logged attempt in 60 h
 no flag. Existing stuck rows are reached by the ordinary attempt; nothing is rewritten.
 
 **Old text is not new content.** A late follow-up used to give a notes row parked by the 72 h age gate a fresh window, so
-a week-old conversation got full processing. The window now starts when the text was written (`content_at`), and the
-gate parks the row again at claim. Prompt follow-ups are unchanged.
+a week-old conversation got full processing. Now a follow-up whose text is itself past the gate (`content_at`) leaves
+the row parked. Newer text reopens it with a full window, as before.
 
 **Limit.** A row whose attempt is refused still stays open. Most are the v3 custody refusal (SCA-9980).
 

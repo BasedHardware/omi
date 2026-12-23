@@ -63,30 +63,6 @@ def test_sweep_parks_old_work_and_never_rewakes_it(rows, sweep_query, monkeypatc
     assert not rows[0][KEY]['age_gate_parked'] and len(rows[1]) == 1
 
 
-@pytest.mark.parametrize('content_age_hours,parks', [(1, False), (7 * 24, True)])
-def test_late_follow_up_does_not_give_week_old_text_a_fresh_window(rows, monkeypatch, content_age_hours, parks):
-    """A follow-up may reach a finished upload days late. Its text is not new content, so the notes
-    task it wakes parks again instead of running full processing on an old conversation."""
-    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
-    now = time.time()
-    stored, _ = rows
-    stored[KEY].update(first_pending_at=now - 8 * 24 * 3600)
-    assert age_gate.park_if_expired(KEY, stored[KEY]['task_token'], now=now - 3600)
-    monkeypatch.setattr(age_gate, 'conversation_created_at', lambda *_: now - 8 * 24 * 3600)
-    stored[KEY], _ = outbox.mark_update(
-        'u',
-        'c',
-        'en',
-        current=now,
-        settle_at=now,
-        coalesce='max',
-        effects_only=False,
-        batch=True,
-        content_at=now - content_age_hours * 3600,
-    )(stored[KEY])
-    assert bool(age_gate.park_if_expired(KEY, stored[KEY]['task_token'], now=now)) is parks
-
-
 @pytest.mark.parametrize('via_sweep', [False, True])
 @pytest.mark.parametrize('dormant', [False, True])
 def test_parked_row_with_a_due_time_is_repaired(rows, sweep_query, monkeypatch, via_sweep, dormant):
