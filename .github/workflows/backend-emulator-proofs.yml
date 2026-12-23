@@ -469,8 +469,10 @@ jobs:
   # "Backend emulator proofs". It reports on every non-draft pull request,
   # merge group and nightly call, and fails closed on anything but a
   # succeeded scope plus all-green shards, or out-of-scope skipped shards.
-  # A superseded pull-request run leaves this gate skipped; a cancelled
-  # merge group still fails closed.
+  # A superseded pull-request run is cancelled and leaves this gate skipped,
+  # while a cancelled merge group still fails closed. A job killed by its
+  # timeout also reports `cancelled` without cancelling the run, so the gate
+  # still runs and fails closed on that result.
   emulator-proofs-gate:
     needs: [scope, emulator-proofs]
     if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}
@@ -480,20 +482,11 @@ jobs:
     steps:
       - name: Require the scope decision and every proof shard
         env:
-          EVENT_NAME: ${{ github.event_name }}
           SCOPE_RESULT: ${{ needs.scope.result }}
           APPLIES: ${{ needs.scope.outputs.applies }}
           PROOFS_RESULT: ${{ needs.emulator-proofs.result }}
         run: |
           echo "scope=$SCOPE_RESULT applies=${APPLIES:-unset} shards=$PROOFS_RESULT"
-          # Belt to the `!cancelled()` suspenders: a partially-cancelled run
-          # (an upstream job cancelled without the gate itself being cancelled)
-          # is superseded pull-request work, not a failure. Merge groups still
-          # fail closed after cancellation.
-          if [ "$EVENT_NAME" != merge_group ] && { [ "$SCOPE_RESULT" = cancelled ] || [ "$PROOFS_RESULT" = cancelled ]; }; then
-            echo "Emulator proof work was cancelled by a superseding run; deferring to that run's gate."
-            exit 0
-          fi
           if [ "$SCOPE_RESULT" != success ]; then
             echo "::error::emulator proof scope job did not succeed: $SCOPE_RESULT"
             exit 1
