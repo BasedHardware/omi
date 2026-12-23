@@ -1,5 +1,6 @@
 // Sweeps upload trouble against the real API and prints what is still stuck afterwards.
 // Not a CI test: backend/testing/phone_upload_stack/run.sh --test test/harness/phone_sync/real_server_explore.dart
+// ignore_for_file: avoid_print
 // PHONE_EXPLORE=<text> limits it to cases whose name contains the text.
 
 import 'dart:io';
@@ -133,7 +134,6 @@ void main() {
   void report(String name, double? days, Iterable<Wal> wals, List<Seen> last) {
     final verdict = days == null ? 'STUCK' : 'ok after ${days}d';
     rows.add('$name | $verdict | ${wals.map(describe).join(' ; ')} | ${last.where((s) => s.isUpload).join(', ')}');
-    // ignore: avoid_print
     print('ROW ${rows.last}');
   }
 
@@ -459,6 +459,105 @@ void main() {
       await phone.boot();
     }
     report('40 refused files, 10 uploads a day', arrived, [old], const []);
+  });
+
+  // ---- With --go: the real Go session service behind the API.
+  final withGo = Platform.environment['OMI_PHONE_STACK_GO'] == '1';
+  Future<void> intake(bool open, num percent) => server!.control('go_intake', {'open': open, 'percent': percent});
+  void go(String name, Future<void> Function() body) {
+    if (withGo) probe('go $name', body);
+  }
+
+  Future<String> custody(Wal wal) async =>
+      '${await server!.control('owner', {'uid': phone.uid})} job=${phone.row(wal).jobId?.substring(0, 6)}';
+
+  go('first upload enrolls the owner', () async {
+    await intake(true, 100);
+    final wal = await phone.record();
+    await settle('Go: first upload', [wal], days: 3);
+    print('ROW   custody ${await custody(wal)}');
+    server!.advance(const Duration(hours: 1));
+    print('ROW   polls ${await phone.pass()} ${describe(wal)}');
+  });
+  go('same audio again', () async {
+    await intake(true, 100);
+    final wal = await phone.record();
+    await phone.pass();
+    final row = phone.row(wal);
+    row.status = WalStatus.miss; // The phone never saw the 202.
+    row.jobId = null;
+    await settle('Go: the answer was lost and the file is sent again', [wal], days: 5);
+  });
+  go('switch between two files', () async {
+    await intake(false, 0);
+    final one = await copyOf('c', 's', endedAgo: const Duration(minutes: 20));
+    await phone.pass();
+    print('ROW   before ${await custody(one)}');
+    await intake(true, 100);
+    final plain = await phone.record();
+    await phone.pass();
+    final two = await phone.record(endedAgo: const Duration(minutes: 15), conversationId: 'c', session: 's');
+    await settle('Go: Python to Go between two files of a recording', [one, two, plain]);
+    print('ROW   after ${await custody(two)}');
+  });
+  go('ordinary switch between two files', () async {
+    await intake(false, 0);
+    await server!.conversation(phone.uid, 'c', nowSeconds - 3000, nowSeconds - 60);
+    final one = await phone.record(conversationId: 'c', session: 's');
+    await phone.pass();
+    await intake(true, 100);
+    final two = await phone.record(conversationId: 'c', session: 's');
+    await settle('Go: ordinary recording, Python to Go between files', [one, two]);
+    print('ROW   after ${await custody(one)} ${await custody(two)}');
+  });
+  go('paused 73 h then opened', () async {
+    await intake(true, 100);
+    await phone.record();
+    await phone.pass();
+    await intake(false, 100);
+    final wal = await phone.record();
+    await phone.pass();
+    server!.advance(const Duration(hours: 73));
+    await phone.boot();
+    await phone.pass();
+    await intake(true, 100);
+    await settle('Go: intake paused 73 h, then opened', [wal]);
+  });
+  go('percent to zero', () async {
+    await intake(true, 100);
+    await phone.record();
+    await phone.pass();
+    await intake(true, 0);
+    final wal = await phone.record();
+    await settle('Go: percent set to 0 for an enrolled owner', [wal]);
+  });
+  go('handback with work unfinished', () async {
+    await intake(true, 100);
+    await phone.record();
+    await phone.pass();
+    await server!.control('owner_pin', {
+      'uid': phone.uid,
+      'fields': {'batch_engine': 'to_python'}
+    });
+    final wal = await phone.record();
+    await settle('Go: handed back while Go still has unfinished work', [wal]);
+    print('ROW   custody ${await custody(wal)}');
+  });
+  go('live copy, no jobs', () async {
+    await intake(true, 100);
+    await phone.record();
+    await phone.pass();
+    await settle('Go: live copy, record has no jobs', [await copyOf('c', 's')]);
+  });
+  go('conversation deleted', () async {
+    await intake(true, 100);
+    await server!.conversation(phone.uid, 'c', nowSeconds - 9000, nowSeconds - 7000, {'deleted': true});
+    await settle('Go: ordinary conversation deleted',
+        [await phone.record(endedAgo: const Duration(hours: 2), conversationId: 'c', session: 's')]);
+  });
+  go('58 days old', () async {
+    await intake(true, 100);
+    await settle('Go: 58 days old', [await phone.record(endedAgo: const Duration(days: 58))]);
   });
 
   tearDownAll(() {

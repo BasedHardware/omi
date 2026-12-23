@@ -27,6 +27,14 @@ from database import conversations as conversations_db
 from database import recording_sessions
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key
+from utils.rollout import runtime_percent
+
+if os.getenv('OMI_PHONE_STACK_GO_DIR'):
+    # Cloud Run checks this Google identity token before the Go service sees a request. The service
+    # itself checks the signed owner proof, which stays real here.
+    from utils.batch_pipeline import go_session
+
+    go_session.fetch_id_token = lambda *_args, **_kwargs: 'local-identity'
 
 ADMIN_KEY = os.environ['ADMIN_KEY']
 CONTROL_TOKEN = os.environ['OMI_SYNC_STACK_CONTROL_TOKEN']
@@ -112,6 +120,9 @@ def _control(op: str, args: dict) -> Any:
             _decode(args['fields']), merge=True
         )
         return None
+    if op == 'owner':
+        row = client.collection(f'{NAMESPACE}_owners').document(privacy_owner_key(args['uid'])).get().to_dict() or {}
+        return {key: row.get(key) for key in ('batch_engine', 'batch_engine_epoch')}
     if op == 'doc_update':
         client.document(args['path']).set(_decode(args['fields']), merge=True)
         return None
@@ -126,6 +137,22 @@ def _control(op: str, args: dict) -> Any:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+        return None
+    if op == 'go_intake':
+        # The two operator documents: the intake switch and the owner percent.
+        cohorts = client.collection('rollout_cohorts')
+        cohorts.document('go-batch-intake').set({'schema_version': 1, 'environment': 'prod', 'open': args['open']})
+        percents = {'batch-pipeline': 100, 'legacy-sync': 100, 'go-batch-bucket-percent': args['percent']}
+        cohorts.document('_ramp').set(
+            {
+                'schema_version': 1,
+                'revision': int(time.monotonic() * 1000),
+                'envs': {'prod': {'percents': percents, 'legacy_sync': 'dark'}},
+            }
+        )
+        # Both are cached on the monotonic clock, which the phone's clock does not move.
+        runtime_percent._cache.invalidate()
+        runtime_percent._go_intake.expires = runtime_percent._go_intake.valid_until = float('-inf')
         return None
     if op == 'edge':
         _edge.clear()

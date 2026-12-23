@@ -13,7 +13,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from testing.sync_cloud_tasks_stack.batch import BatchStack
-from testing.sync_cloud_tasks_stack.run import PROJECT, PYTHON, ROOT, _wait_for_port
+from testing.sync_cloud_tasks_stack.run import PROJECT, PYTHON, ROOT, _wait_for_port, _wait_until
 
 HERE = Path(__file__).resolve().parent
 TEST = 'test/harness/phone_sync/real_server_test.dart'
@@ -32,17 +32,50 @@ def build_clock(state_dir: Path) -> dict[str, str]:
 
 
 class PhoneStack(BatchStack):
-    """Redis and the API on the shared clock. ``pipeline`` adds the serving and batch worker processes."""
+    """Redis and the API on the shared clock.
 
-    def __init__(self, state_dir: Path, *, pipeline: bool):
+    ``pipeline`` adds the serving and batch worker processes. ``go`` adds the real Go session
+    service and puts the API in the production stage, the only one that routes owners to it.
+    """
+
+    def __init__(self, state_dir: Path, *, pipeline: bool, go: bool):
         self.clock = build_clock(state_dir)
         self.pipeline = pipeline
+        self.go = go
+        self.go_dir = state_dir / 'go'
+        self.go_dir.mkdir(exist_ok=True)
         super().__init__(state_dir)
 
     def _environment(self) -> dict[str, str]:
-        return {**super()._environment(), **self.clock}
+        settings = {**super()._environment(), **self.clock}
+        if self.go:
+            settings.update(
+                {
+                    'OMI_ENV_STAGE': 'prod',
+                    'BATCH_PIPELINE_NAMESPACE': 'batch_pipeline_prod',
+                    'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': 'true',
+                    'GO_BATCH_SESSION_EDGE_KEY': 'phone-stack-synthetic-edge-key-0123456789',  # pragma: allowlist secret
+                    'GO_BATCH_WORKERD_AUDIENCE': 'https://workerd.local',
+                    'SSL_CERT_FILE': str(self.go_dir / 'cert.pem'),
+                    'OMI_PHONE_STACK_GO_DIR': str(self.go_dir),
+                }
+            )
+        return settings
+
+    def _start_go(self) -> None:
+        """Serve the session routes from the Go test binary: real handler, real Postgres, no object store."""
+        binary = self.go_dir / 'workerd.test'
+        subprocess.run(['go', 'test', '-c', '-o', str(binary), './cmd/workerd'], cwd=ROOT / 'backend-go', check=True)
+        os.environ.setdefault('TEST_DATABASE_REQUIRED', '1')
+        self.env['TEST_DATABASE_URL'] = os.environ['TEST_DATABASE_URL']
+        self._start('go-session', [str(binary), '-test.run=^TestServePhoneStack$', '-test.timeout=0', '-test.v'])
+        url = self.go_dir / 'url'
+        _wait_until(url.exists, label='Go session service', timeout=120.0)
+        self.env['GO_BATCH_WORKERD_URL'] = url.read_text()
 
     def start(self) -> None:
+        if self.go:
+            self._start_go()
         if self.pipeline:
             return super().start()
         redis = shutil.which('redis-server')
@@ -94,6 +127,7 @@ def run_phone(stack: PhoneStack, args: argparse.Namespace) -> int:
         **stack.clock,
         'OMI_PHONE_STACK_URL': stack.admission_url,
         'OMI_PHONE_STACK_TOKEN': stack.control_token,
+        'OMI_PHONE_STACK_GO': '1' if stack.go else '',
     }
     process = subprocess.Popen(command, cwd=ROOT / 'app', env=env, start_new_session=True)
     try:
@@ -109,6 +143,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state-dir', type=Path)
     parser.add_argument('--pipeline', action='store_true', help='also run projection and a batch worker')
+    parser.add_argument('--go', action='store_true', help='also run the Go session service (needs go and Postgres 16)')
     parser.add_argument('--test', default=TEST, help='test file, relative to app/')
     parser.add_argument('--timeout', type=int, default=1800)
     parser.add_argument('flutter_args', nargs='*', help='passed to flutter test, for example --plain-name x')
@@ -118,7 +153,7 @@ def main() -> int:
     os.environ.setdefault('GOOGLE_CLOUD_PROJECT', PROJECT)
     state_dir = (args.state_dir or Path(tempfile.mkdtemp(prefix='omi-phone-stack-'))).resolve()
     state_dir.mkdir(parents=True, exist_ok=True)
-    stack = PhoneStack(state_dir, pipeline=args.pipeline)
+    stack = PhoneStack(state_dir, pipeline=args.pipeline, go=args.go)
     code = 1
     try:
         stack.start()
