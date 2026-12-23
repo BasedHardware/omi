@@ -34,6 +34,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get deleteConversationTitle => 'কথোপকথন মুছে ফেলুন?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'আপনার অ্যাকাউন্ট ও সিঙ্ক করা সব ডিভাইস থেকে ক্লাউড কপি মুছে যাবে। পূর্বাবস্থায় ফেরার সময় শেষ হলে আর ফিরিয়ে আনা যাবে না।';
+
+  @override
   String get deleteConversationMessage => 'এটি সম্পর্কিত স্মৃতি, কাজ এবং অডিও ফাইলগুলিও মুছে ফেলবে।';
 
   @override

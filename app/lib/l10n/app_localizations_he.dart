@@ -34,6 +34,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deleteConversationTitle => 'מחיקת שיחה?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'העותקים בענן יימחקו מהחשבון שלך ומכל המכשירים המסונכרנים. בתום הזמן לביטול הפעולה, המחיקה תהיה סופית.';
+
+  @override
   String get deleteConversationMessage => 'פעולה זו תמחק גם זיכרונות משויכים, משימות וקבצי אודיו.';
 
   @override

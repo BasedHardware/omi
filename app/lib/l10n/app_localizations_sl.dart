@@ -34,6 +34,10 @@ class AppLocalizationsSl extends AppLocalizations {
   String get deleteConversationTitle => 'Izbriši pogovor?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Kopije v oblaku se izbrišejo iz vašega računa in vseh sinhroniziranih naprav. Po izteku časa za razveljavitev je izbris dokončen.';
+
+  @override
   String get deleteConversationMessage => 'To bo tudi izbrisalo povezane spomine, naloge in zvočne datoteke.';
 
   @override

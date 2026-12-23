@@ -122,7 +122,7 @@ class EpisodePage extends StatelessWidget {
     final confirmed = await showOmiConfirm(
       context,
       title: l10n.deleteConversationsTitle(targets.length),
-      message: l10n.deleteConversationsMessage,
+      message: conversationDeleteMessage(context, targets),
       confirmLabel: l10n.delete,
       destructive: true,
     );

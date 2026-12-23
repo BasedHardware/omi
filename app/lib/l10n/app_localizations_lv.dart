@@ -34,6 +34,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deleteConversationTitle => 'Dzēst sarunu?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Mākoņa kopijas tiks dzēstas no jūsu konta un visām sinhronizētajām ierīcēm. Kad beigsies darbības atsaukšanas laiks, dzēšana būs neatgriezeniska.';
+
+  @override
   String get deleteConversationMessage => 'Tas arī izdzēsīs saistītās atmiņas, uzdevumus un audio failus.';
 
   @override

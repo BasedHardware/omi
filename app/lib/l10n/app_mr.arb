@@ -24,6 +24,7 @@
     "@deleteConversationTitle": {
         "description": "Title for delete confirmation dialog"
     },
+    "conversationDeleteCloudWarning": "क्लाउडमधील प्रती तुमच्या खात्यातून आणि सिंक केलेल्या सर्व डिव्हाइसवरून हटवल्या जातील. पूर्ववत करण्याची वेळ संपल्यावर त्या कायमच्या हटवल्या जातील.",
     "deleteConversationMessage": "यामुळे संबंधित स्मृती, कार्य आणि ऑडिओ फाइल देखील हटवल्या जातील.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"

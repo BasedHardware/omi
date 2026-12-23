@@ -34,6 +34,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get deleteConversationTitle => 'Изтриване на разговор?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Облачните копия се изтриват от акаунта ви и всички синхронизирани устройства. След като изтече времето за отмяна, изтриването е окончателно.';
+
+  @override
   String get deleteConversationMessage => 'Това ще изтрие и свързаните спомени, задачи и аудио файлове.';
 
   @override

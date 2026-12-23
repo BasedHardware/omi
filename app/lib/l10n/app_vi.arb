@@ -8,6 +8,7 @@
     "transcriptTab": "Bản ghi",
     "actionItemsTab": "Nhiệm vụ",
     "deleteConversationTitle": "Xóa cuộc trò chuyện?",
+    "conversationDeleteCloudWarning": "Các bản sao trên đám mây sẽ bị xóa khỏi tài khoản và tất cả thiết bị đã đồng bộ của bạn. Sau khi hết thời gian hoàn tác, thao tác xóa sẽ có hiệu lực vĩnh viễn.",
     "deleteConversationMessage": "Thao tác này cũng sẽ xóa các kỷ niệm, nhiệm vụ và tệp âm thanh liên quan.",
     "confirm": "Xác nhận",
     "cancel": "Hủy",

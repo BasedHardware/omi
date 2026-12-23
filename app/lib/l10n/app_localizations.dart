@@ -237,6 +237,12 @@ abstract class AppLocalizations {
   /// **'Delete Conversation?'**
   String get deleteConversationTitle;
 
+  /// Warn before deleting a conversation from the cloud, after the list of related items. Undo is temporary.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.'**
+  String get conversationDeleteCloudWarning;
+
   /// Message for delete confirmation dialog
   ///
   /// In en, this message translates to:

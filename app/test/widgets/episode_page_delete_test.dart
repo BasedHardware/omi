@@ -344,6 +344,9 @@ void main() {
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
       expect(find.text('Delete 3 Conversations?'), findsOneWidget);
+      expect(find.textContaining('Cloud copies are deleted from your account and all synced devices.'), findsOneWidget);
+      expect(find.textContaining('Deletion is permanent once Undo expires.'), findsOneWidget);
+      expect(find.text("Don't ask me again"), findsNothing);
       expect(history.memoriesToDelete, isEmpty);
       expect(calls, isEmpty);
       await tester.tap(find.text(outcome == 'cancel' ? 'Cancel' : 'Delete').last);
