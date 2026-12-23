@@ -399,7 +399,7 @@ env:
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
   - name: BUCKET_SPEECH_PROFILES
-    value: "profiles"
+    value: "speech-profiles"
   - name: GITHUB_TOKEN
     valueFrom:
       secretKeyRef:

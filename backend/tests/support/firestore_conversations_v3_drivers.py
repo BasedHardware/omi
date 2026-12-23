@@ -5,6 +5,7 @@ from importlib import import_module
 from unittest.mock import patch
 
 from tests.support.firestore_query_drivers import (
+    CLIENT,
     CoveredByEntry,
     DriverEntry,
     SHAPE_UID,
@@ -446,12 +447,15 @@ def entries():
             setup=_settlement_held,
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
-        DriverEntry('utils.conversations.v3.service.sweep'),
-        DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),
-        CoveredByEntry(
-            'utils.conversations.v3.memory.redrive_pending',
-            covered_by=('utils.conversations.v3.service.sweep',),
-            reason='The scheduled v3 sweep always reads the pending-memory collection group.',
+        *(
+            DriverEntry(
+                f'utils.conversations.v3.service.{phase}',
+                base={'client': CLIENT, 'now': FROZEN_NOW, 'users': set()},
+            )
+            for phase in ('_sweep_stale_owners', '_sweep_processing')
         ),
+        DriverEntry('utils.conversations.v3.service._sweep_audio_purges', base={'client': CLIENT, 'now': FROZEN_NOW}),
+        DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),
+        DriverEntry('utils.conversations.v3.memory.redrive_pending', base={'client': CLIENT, 'now': FROZEN_NOW}),
         DriverEntry('utils.conversations.v3.service.measure_legacy_users'),
     )
