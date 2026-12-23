@@ -49,22 +49,6 @@ extension _PendantJournalCapture on CaptureController {
     unawaited(activate());
   }
 
-  bool _journalPacket(int counter, int fragment, List<int> payload) {
-    final barrier = _pendingEnd;
-    final exact = barrier != null &&
-        barrier.barrier == EndBarrier.pendantMarker &&
-        barrier.targetPacket != null &&
-        barrier.closedBy(counter);
-    final journal = PendantJournal.instance;
-    final accepted = journal.append(this, counter, fragment, payload);
-    if (accepted && exact && journal.endAt(this, counter)) {
-      final socket = _socket;
-      final generation = _socketEventGeneration;
-      _pendingEnd = null;
-      _completeEndBoundary(barrier, EndLane.pending);
-      unawaited(journal.renewAfterEnd(this,
-          currentSocket: () => socket != null && _isCurrentSocketListener(socket, generation)));
-    }
-    return accepted;
-  }
+  bool _journalPacket(int counter, int fragment, List<int> payload) =>
+      PendantJournal.instance.append(this, counter, fragment, payload);
 }

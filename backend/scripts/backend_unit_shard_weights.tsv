@@ -11,6 +11,7 @@
 # the ~3,370 run files unpriced. Replaying each of these runs with a table
 # fitted on the other seven moved the slowest of eight shards from 733s to
 # 655s on average and narrowed the shard spread from ~200s to ~25s.
+# Split estimate after virtualizing the Soniox 429 retry backoff (~149s in hosted logs).
 tests/routers/test_billing_read_budget.py	25.0
 tests/routers/test_calendar_capture_gaps.py	9.0
 tests/routers/test_conversations_processing_rollback.py	12.0
@@ -386,10 +387,6 @@ tests/unit/test_batch_pipeline_second_provider.py	10.0
 tests/unit/test_batch_pipeline_serving.py	18.0
 tests/unit/test_batch_pipeline_serving_config.py	11.0
 tests/unit/test_batch_pipeline_serving_sweep_controls.py	10.0
-tests/unit/test_batch_pipeline_shadow.py	12.0
-tests/unit/test_batch_pipeline_shadow_busy.py	2.0
-tests/unit/test_batch_pipeline_shadow_projection.py	11.0
-tests/unit/test_batch_pipeline_shadow_runtime.py	14.0
 tests/unit/test_batch_pipeline_shard_spread.py	3.0
 tests/unit/test_batch_pipeline_silence_reads.py	12.0
 tests/unit/test_batch_pipeline_source_reader_marker.py	4.0
@@ -460,7 +457,6 @@ tests/unit/test_batch_retry_age_alerts.py	2.0
 tests/unit/test_batch_route_selection.py	3.0
 tests/unit/test_batch_scan_parking.py	10.0
 tests/unit/test_batch_serving_language_probe.py	4.0
-tests/unit/test_batch_shadow_contention_labels.py	11.0
 tests/unit/test_batch_speaker_audio_evidence.py	11.0
 tests/unit/test_batch_speech_floor_recovery.py	10.0
 tests/unit/test_batch_speech_redrive_census.py	10.0
@@ -477,7 +473,6 @@ tests/unit/test_batch_upload_measurements.py	26.0
 tests/unit/test_batch_upload_storage.py	3.0
 tests/unit/test_batch_vendor_clients.py	7.0
 tests/unit/test_batch_vendor_health.py	3.0
-# Split estimate after virtualizing the Soniox 429 retry backoff (~149s in hosted logs).
 tests/unit/test_batch_vendor_outage_drills.py	175.0
 tests/unit/test_batch_vendor_outage_drills_redelivery.py	20.0
 tests/unit/test_batch_vendor_overflow.py	3.0
@@ -819,7 +814,6 @@ tests/unit/test_conversations_v3_engine.py	8.0
 tests/unit/test_conversations_v3_fast_finish.py	5.0
 tests/unit/test_conversations_v3_fast_finish_chunked.py	23.0
 tests/unit/test_conversations_v3_fewer_requests.py	14.0
-tests/unit/test_conversations_v3_finish_landing_wake.py	11.0
 tests/unit/test_conversations_v3_finish_late_predecessor.py	13.0
 tests/unit/test_conversations_v3_first_open.py	2.0
 tests/unit/test_conversations_v3_fragmentation.py	5.0
@@ -854,7 +848,7 @@ tests/unit/test_conversations_v3_side_calls.py	11.0
 tests/unit/test_conversations_v3_sitdown.py	2.0
 tests/unit/test_conversations_v3_size_held_freeze.py	13.0
 tests/unit/test_conversations_v3_size_quarantine.py	19.0
-tests/unit/test_conversations_v3_stage_queues.py	13.0
+tests/unit/test_conversations_v3_stages.py	10.0
 tests/unit/test_conversations_v3_stored_over_estimate.py	9.0
 tests/unit/test_conversations_v3_stream.py	32.0
 tests/unit/test_conversations_v3_stretch_cohesion.py	2.0
@@ -1064,7 +1058,6 @@ tests/unit/test_empty_capture_recovery.py	4.0
 tests/unit/test_empty_conversation_audio_cleanup.py	5.0
 tests/unit/test_empty_structure_minimum_fallback.py	5.0
 tests/unit/test_empty_transcription.py	2.0
-tests/unit/test_end_checkpoint.py	11.0
 tests/unit/test_enrichment_age_gate.py	12.0
 tests/unit/test_enrichment_age_gate_unpark.py	3.0
 tests/unit/test_enrichment_age_gate_unpark_emulator.py	2.0
@@ -1465,6 +1458,8 @@ tests/unit/test_listen_epoch_detection_bound.py	12.0
 tests/unit/test_listen_epoch_writers.py	3.0
 tests/unit/test_listen_finalization_cloud_tasks.py	32.0
 tests/unit/test_listen_finalization_local.py	20.0
+tests/unit/test_listen_helm_argv.py	9.0
+tests/unit/test_listen_helm_dispatch.py	7.0
 tests/unit/test_listen_helm_env_overrides.py	6.0
 tests/unit/test_listen_idempotent_create_capture.py	12.0
 tests/unit/test_listen_lifecycle_epoch_loop.py	11.0
@@ -1473,8 +1468,6 @@ tests/unit/test_listen_loop_metrics.py	25.0
 tests/unit/test_listen_multichannel_mix_buffer_leak.py	10.0
 tests/unit/test_listen_no_audio_close_reason.py	2.0
 tests/unit/test_listen_no_audio_observation.py	9.0
-tests/unit/test_listen_helm_argv.py	9.0
-tests/unit/test_listen_helm_dispatch.py	7.0
 tests/unit/test_listen_parity_capture.py	3.0
 tests/unit/test_listen_parity_runtime.py	13.0
 tests/unit/test_listen_persistence.py	11.0
@@ -1541,7 +1534,6 @@ tests/unit/test_live_local_delivery_death_log.py	7.0
 tests/unit/test_live_oversized_persist_recovery.py	10.0
 tests/unit/test_live_poison_persist_recovery.py	12.0
 tests/unit/test_live_preflight.py	10.0
-tests/unit/test_live_privacy_lease.py	5.0
 tests/unit/test_live_recap_telemetry.py	14.0
 tests/unit/test_live_receipt_overlap.py	4.0
 tests/unit/test_live_recovery_canary_regressions.py	16.0

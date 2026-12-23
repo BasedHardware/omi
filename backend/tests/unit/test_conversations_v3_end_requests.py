@@ -356,7 +356,7 @@ def test_the_end_route_stores_the_request_with_the_experiment_off_and_on(
     monkeypatch.setenv(reliability_experiments.ENV, experiments)
     value = header(tap) if isinstance(tap, int) else tap
     with pytest.raises(HTTPException) as missing:
-        conversations.process_in_progress_conversation(None, UID, None, None, None, after(5), value)
+        conversations.process_in_progress_conversation(None, UID, None, None, after(5), value)
     assert missing.value.status_code == 404
     # The same document and the same samples for both accounts. A request without the header (an app build
     # from before it) or with an unusable one is stored as the arrival alone, as it always was.
@@ -376,7 +376,7 @@ def test_the_end_route_is_unchanged_by_a_store_fault(monkeypatch, log, series, e
     monkeypatch.setenv(reliability_experiments.ENV, 'end_open_conversation')
     log.down = fault
     with pytest.raises(HTTPException) as missing:
-        conversations.process_in_progress_conversation(None, UID, None, None, None, after(5), tap and header(tap))
+        conversations.process_in_progress_conversation(None, UID, None, None, after(5), tap and header(tap))
     assert missing.value.status_code == 404 and end_route.called and log.docs == {UID: []}
     # The wait from the tap to the arrival needs no database.
     expected = {'tap_accepted': 1, 'tap_request': 1, 'tap_request_sum': 2.0} if tap else {'tap_absent': 1}
@@ -384,26 +384,17 @@ def test_the_end_route_is_unchanged_by_a_store_fault(monkeypatch, log, series, e
 
 
 @pytest.mark.asyncio
-async def test_the_arrival_is_taken_before_the_end_checkpoint_wait(monkeypatch):
+async def test_the_route_passes_the_arrival_and_the_tap_header_as_sent(monkeypatch):
     seen = {}
 
-    async def wait(uid, checkpoint_id, lane):
-        seen['waited'] = datetime.now(timezone.utc)
-        return {'conversation_id': 'r'}
-
-    def ended(request, uid, ended_at, response, checkpoint, arrived_at, tapped_at):
-        seen.update(arrived=arrived_at, checkpoint=checkpoint, tapped=tapped_at)
+    def ended(request, uid, ended_at, response, arrived_at, tapped_at):
+        seen.update(arrived=arrived_at, tapped=tapped_at)
         return 'answer'
 
-    monkeypatch.setattr(conversations.end_checkpoint, 'identifier', lambda end_id: end_id)
-    monkeypatch.setattr(conversations.end_checkpoint, 'wait', wait)
     monkeypatch.setattr(conversations, 'process_in_progress_conversation', ended)
     before = datetime.now(timezone.utc)
-    answer = await conversations.end_conversation_with_checkpoint(None, UID, None, 'end-1', 'live', None, None, '12.5')
-    assert answer == 'answer'
-    assert before <= seen['arrived'] <= seen['waited'] and seen['checkpoint'] == {'conversation_id': 'r'}
-    # The tap header goes on as sent; the wait neither reads nor moves it.
-    assert seen['tapped'] == '12.5'
+    assert await conversations.end_conversation(None, UID, None, None, '12.5') == 'answer'
+    assert before <= seen['arrived'] <= datetime.now(timezone.utc) and seen['tapped'] == '12.5'
 
 
 def test_finalize_by_id_stores_a_client_request_without_a_tap_and_not_the_end_routes_inner_call(
@@ -494,7 +485,7 @@ def test_tap_never_raises(monkeypatch, series):
 
 
 def test_the_route_reads_the_tap_header_for_every_account_and_hides_it_from_the_schema():
-    for route in (conversations.end_conversation_with_checkpoint,):
+    for route in (conversations.end_conversation,):
         tapped = inspect.signature(route).parameters['tapped_at'].default
         assert tapped.alias == end_requests.TAPPED_AT_HEADER == 'X-Omi-End-Tapped-At'
         assert tapped.default is None and tapped.include_in_schema is False
@@ -697,7 +688,7 @@ def test_both_kinds_of_account_get_the_same_row_stamps_and_the_same_samples(
     # The request arrives 5 s after the last speech; with a tap, the person pressed End 2 s before that.
     # The flagged account's row also carries the experiment's own cut, which the measurement does not read.
     with pytest.raises(HTTPException):
-        conversations.process_in_progress_conversation(None, UID, None, None, None, after(5), tap and header(tap))
+        conversations.process_in_progress_conversation(None, UID, None, None, after(5), tap and header(tap))
     extra = {planner.CUT_FIELD: after(3)} if experiments else {}
     row = summary_pass.run(derived(manual_end=True, **extra))
     assert row['v3_notes_written'] is True and row['tile_state'] == 'done'

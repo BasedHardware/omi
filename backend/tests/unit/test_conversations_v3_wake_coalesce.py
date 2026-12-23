@@ -213,14 +213,6 @@ def test_a_new_epoch_wakes_at_once(tasks, marks):
     assert tasks.created == [owed_name(NOW - timedelta(minutes=3)), owed_name(NOW - timedelta(minutes=2))]
 
 
-def test_a_held_finish_landing_still_takes_its_own_wake(tasks, marks, monkeypatch):
-    marks.owed_since = NOW - timedelta(hours=1)
-    landed = []
-    monkeypatch.setattr(triggers, '_wake_held_finish', lambda uid, cid, at: landed.append(at) or True)
-    triggers.changed(UID, 'r', source='batch_commit', batch_landed_at=NOW)
-    assert landed == [NOW] and tasks.created == []
-
-
 def test_a_write_after_the_owed_task_ran_keeps_a_fast_follow_up(tasks, marks, monkeypatch):
     """Goal Owner C1: the viewer is active (instant_live_text), the slot's owed task already ran, and no later write
     comes. The refused owed write still gets a follow-up within one 15 s follow-up slot."""

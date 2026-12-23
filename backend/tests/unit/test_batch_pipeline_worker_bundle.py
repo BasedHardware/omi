@@ -567,37 +567,6 @@ def test_released_attempt_cannot_overwrite_another_attempts_staged_context():
     assert source.language(second) == 'vi'
 
 
-@pytest.mark.parametrize('shadow', ['silent', 'speech', 'unavailable'])
-def test_shadow_cannot_change_words_speakers_clocks_or_model_calls(monkeypatch, shadow):
-    baseline_vad, candidate_vad = [], []
-
-    def vad(calls):
-        def run(samples):
-            calls.append(len(samples))
-            return [(0, len(samples) / 16000)]
-
-        return run
-
-    baseline, baseline_words, saved, _, diarized, _ = setup_worker(io_concurrency=1, vad=vad(baseline_vad))
-    expected = baseline.process_batch([item()])
-    worker, candidate_words, actual, _, actual_diarized, _ = setup_worker(io_concurrency=5, vad=vad(candidate_vad))
-    if shadow == 'unavailable':
-
-        def inspect(*args):
-            raise RuntimeError('synthetic shadow failure')
-
-    else:
-        inspect = lambda work, samples: (work.duration_seconds, [] if shadow == 'silent' else [{'start': 0, 'end': 1}])
-    monkeypatch.setattr(worker_module, 'inspect_worker_vad', inspect)
-    prepared = worker.prepare_first([work := item()])
-    try:
-        assert worker.process_batch_deferred([work], prepared=prepared).settle() == expected
-    finally:
-        prepared.close()
-    assert actual == saved and actual_diarized == diarized
-    assert candidate_words.calls == baseline_words.calls and candidate_vad == baseline_vad
-
-
 @pytest.mark.asyncio
 async def test_stop_after_dispatch_cannot_cancel_a_queued_first_decode(monkeypatch):
     loop = asyncio.get_running_loop()
@@ -722,7 +691,7 @@ def test_maintenance_reads_counter_exports_only_the_seven_pump_leaves():
     leaves = {
         sample.labels['leaf'] for metric in worker_metrics.MAINTENANCE_READS.collect() for sample in metric.samples
     }
-    assert leaves == {'shadow', 'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held'}
+    assert leaves == {'coordination', 'recover', 'ready_cursor', 'ready_fallback', 'markers', 'held'}
 
 
 @pytest.mark.asyncio

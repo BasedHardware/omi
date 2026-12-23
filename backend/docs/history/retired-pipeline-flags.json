@@ -22,5 +22,25 @@
   "SYNC_LEGACY_FRESH_UID_ALLOWLIST": {
     "on": "2026-11-06",
     "replaced_by": null
+  },
+  "BATCH_PIPELINE_SHADOW_PERCENT": {
+    "on": "2026-12-22",
+    "replaced_by": null
+  },
+  "BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR": {
+    "on": "2026-12-22",
+    "replaced_by": null
+  },
+  "BATCH_PIPELINE_SHADOW_LANGUAGE_PROBES_PER_HOUR": {
+    "on": "2026-12-22",
+    "replaced_by": null
+  },
+  "HOSTNAME": {
+    "on": "2026-12-22",
+    "replaced_by": null
+  },
+  "POD_NAME": {
+    "on": "2026-12-22",
+    "replaced_by": null
   }
 }

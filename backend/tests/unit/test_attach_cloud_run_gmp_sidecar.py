@@ -1505,14 +1505,6 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         # Batch ramp gates (batchdesign 2026-11-01 §7.1): the per-upload intake
         # outcome counter gates every 25->100% ramp step.
         'omi_batch_intake_outcome_total',
-        # Shadow admission/CPU recovery outcomes must survive the same filter
-        # as the GPU metrics; otherwise gate readouts lose paid/failed units.
-        'omi_batch_shadow_outcome_total',
-        'omi_batch_shadow_speech_seconds_total',
-        'omi_batch_shadow_speech_loss_seconds_total',
-        'omi_batch_shadow_gpu_seconds_total',
-        'omi_batch_shadow_paid_calls_total',
-        'omi_batch_shadow_paid_audio_seconds_total',
         'omi_accept_to_summary_seconds_bucket',
         'omi_accept_to_summary_seconds_count',
         'omi_accept_to_summary_seconds_sum',
@@ -1687,17 +1679,6 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
     ]
     counters += ['omi_conversations_v3_summary_wait_total', 'omi_conversations_v3_fast_finish_skipped_total']
     counters += ['omi_conversations_v3_end_request_matches_total', 'omi_conversations_v3_end_request_taps_total']
-
-    if profile == 'sync':
-        histograms += [
-            'omi_conversations_v3_finish_landing_to_builder_seconds',
-            'omi_conversations_v3_finish_landing_to_release_by_arm_seconds',
-        ]
-        counters += [
-            'omi_conversations_v3_finish_landing_wakes_total',
-            'omi_conversations_v3_finish_landing_held_cuts_total',
-            'omi_conversations_v3_finish_landing_extra_tasks_total',
-        ]
 
     samples = counters + [f'{family}_{suffix}' for family in histograms for suffix in ('bucket', 'count', 'sum')]
     for sample in samples:

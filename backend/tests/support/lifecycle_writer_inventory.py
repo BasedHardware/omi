@@ -26,10 +26,6 @@ FIELD_SITES = {
     'utils/plugin_transport_wire.py': [
         ('<module>', 'status', '600', ('audio', 'delivery', 'setup', 'status')),
     ],
-    # Redis End receipt outcomes are independent of conversation and job status.
-    'utils/conversations/end_checkpoint_receipt.py': [
-        ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),
-    ],
     # An End answered while its conversation is still open projects processing into the HTTP response
     # only (flag end_open_conversation). Nothing is stored.
     'utils/conversations/v3/end_answer.py': [
@@ -1138,46 +1134,6 @@ FIELD_SITES = {
             "'privacy_blocked'",
             ('lease_until', 'merge_pending', 'privacy_blocked_at', 'state', 'token'),
         ),
-    ],
-    'database/batch_pipeline_shadow.py': [
-        (
-            'ShadowStore._finish',
-            'state',
-            "'settled'",
-            (
-                'class',
-                'created_at',
-                'expires_at',
-                'outcome',
-                'owner_key',
-                'paid_providers',
-                'settled_at',
-                'shadow',
-                'speech_loss_seconds',
-                'speech_seconds',
-                'state',
-                'vad',
-            ),
-        ),
-        ('ShadowStore.handoff.prepare', 'state', "'recovery_ready'", ('state',)),
-        ('ShadowStore.offer.update', 'state', "'closed' if closed else 'idle'", ('state', 'until', 'worker')),
-        ('ShadowStore.ready.publish', 'state', "'ready'", ('item', 'language', 'projection_context', 'state')),
-        ('ShadowStore.ready.publish', 'state', "'ready'", ('state', 'until')),
-        (
-            'ShadowStore.reserve.claim',
-            'state',
-            "'staging'",
-            ('class', 'created_at', 'expires_at', 'owner_key', 'shadow', 'state'),
-        ),
-        ('ShadowStore.reserve.claim', 'state', "'staging'", ('segment', 'state', 'until')),
-        (
-            'ShadowStore.start_recovery.pin_shadow_recovery',
-            'state',
-            "'recovering'",
-            ('expires_at', 'recovery_policy', 'recovery_started_at', 'state'),
-        ),
-        ('ShadowStore.take.claim', 'state', "'closed'", ('state', 'until', 'worker')),
-        ('ShadowStore.take.claim', 'state', "'running'", ('started_at', 'state')),
     ],
     'database/batch_pipeline_speech_redrive.py': [
         (
@@ -3263,10 +3219,6 @@ FIELD_SITES = {
         )
     ],
     'utils/apps.py': [('set_app_review', 'status', "'ok'", ('status',))],
-    'utils/batch_pipeline/artifact_policy.py': [
-        ('shadow_result', 'status', "'error'", ('status',)),
-        ('shadow_result', 'status', "'not_eligible'", ('status',)),
-    ],
     'utils/batch_pipeline/artifacts.py': [
         ('ArtifactStore.missing_audio_evidence', 'status', '404', ('generation', 'status', 'uri_sha256', 'verified_at'))
     ],
@@ -3702,14 +3654,6 @@ FIELD_SITES = {
             "'leased'",
             ('attempt', 'lease_until', 'state', 'token'),
         ),
-    ],
-    'utils/batch_pipeline/shadow_projection.py': [
-        ('plan', 'status', "'empty'", ('parts', 'planned_writes', 'reads', 'status')),
-        ('plan', 'status', "'planned'", ('parts', 'planned_writes', 'reads', 'status')),
-        ('run', 'status', "'busy'", ('status',)),
-        ('run', 'status', "'error'", ('status',)),
-        ('run', 'status', "'error'", ('status',)),
-        ('run', 'status', "'not_eligible'", ('status',)),
     ],
     'utils/batch_pipeline/vendor_health.py': [
         ('BreakerRecord.to_raw', 'state', 'self.state', ('opened_at', 'reason', 'state', 'successes'))

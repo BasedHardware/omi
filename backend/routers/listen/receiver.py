@@ -410,7 +410,6 @@ class ListenReceiver(ReplayFilterMixin):
             self._listen_loop = None
         # Capture start sample of the STT buffer's first byte; the buffer is
         # one contiguous run of accepted decoded audio.
-        self._checkpoint_cuts: deque[int] = deque(maxlen=CAPTURE_RANGE_MAX_RUNS)
         self._stt_buffer_start_sample: Optional[int] = None
 
     def _owner_for_sample(self, sample: int) -> Optional[str]:
@@ -542,11 +541,6 @@ class ListenReceiver(ReplayFilterMixin):
             if start_owner is None or end_owner is None:
                 self._fallback_unplaced(segment, kept, 'late_owner_fallback')
                 continue
-            if start_owner != end_owner and sum(start_sample < cut < end_sample for cut in self._checkpoint_cuts) == 1:
-                # One provider segment ends on the far side of an explicit cut.
-                segment['_conversation_id'] = end_owner
-                kept.append(segment)
-                continue
             if start_owner != end_owner:
                 self._fallback_unplaced(segment, kept, 'straddled')
                 continue
@@ -600,11 +594,6 @@ class ListenReceiver(ReplayFilterMixin):
             source_map.remember_transcripts(segments)
         _strip_capture_word_ranges(segments)
         segments = self._filter_replayed_segments(segments, provider)
-        if getattr(self, '_checkpoint_observed', False):
-            for segment in segments:
-                end = segment.get('_capture_end_sample')
-                if end is not None:
-                    segment['_checkpoint_owner'] = self._owner_for_sample(max(0, end - 1))
         if not audio_flags.live_speaker_capture_clock_enabled():
             for segment in segments:
                 segment.pop('_capture_start_sample', None)
@@ -2447,11 +2436,7 @@ class ListenReceiver(ReplayFilterMixin):
 
         payload = cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
         kind = payload.get('type')
-        if kind == 'end_checkpoint' and payload.get('version') == 1 and buffer is not None:
-            from routers.listen.end_checkpoint import drain
-
-            await drain(self, payload, buffer)
-        elif kind == 'image_chunk':
+        if kind == 'image_chunk':
             try:
                 await self._handle_image_chunk(payload)
             except ValueError:
@@ -2761,16 +2746,6 @@ class ListenReceiver(ReplayFilterMixin):
                                 frame_probabilities = batch.probabilities[start_index:end_index]
                                 if frame_probabilities:
                                     first_scored_window = max(0, (batch.first_window - start_window) // 512)
-                        operation = ReceiveOperation.CHECKPOINT
-                        previous = getattr(self, '_end_checkpoint_owner', None)
-                        if previous:
-                            if self.host.state.current_conversation_id == previous:
-                                await self.host.conversations.create_new_in_progress_conversation(
-                                    rollover=True, supersede=previous
-                                )
-                            if self.host.state.current_conversation_id == previous:
-                                raise RuntimeError('End checkpoint successor unavailable')
-                            self._end_checkpoint_owner = None
                         operation = ReceiveOperation.RESERVE
                         session = getattr(self.host, 'pusher_audio_session', None)
                         reservation = (

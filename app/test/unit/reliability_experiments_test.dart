@@ -33,7 +33,6 @@ void main() {
       'status_fetch_failure_isolated',
       'keep_cooldown_after_upload',
       'end_open_conversation',
-      'end_checkpoint',
       'fast_end_feedback',
       'end_button_by_device',
       'instant_live_text',
@@ -91,7 +90,6 @@ void main() {
     expect(ReliabilityExperiments.registered.keys.toSet().containsAll(ReliabilityFlags.keys.keys), isTrue);
     expect(ReliabilityFlags.keys.keys, {
       'end_open_conversation',
-      'end_checkpoint',
       'fast_end_feedback',
       'end_button_by_device',
       'instant_live_text',

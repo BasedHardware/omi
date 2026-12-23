@@ -207,11 +207,6 @@ unsupported language, the backend logs `event=language_gate_shadow_disagreement`
 with bounded codes and scores only. Call outcomes are counted in
 `omi_stt_language_gate_self_total{surface,outcome}`.
 
-The separately bounded [batch-unit qualification](batch-language-shadow-qualification.md)
-uses `surface=batch_shadow`, canonical decoded units and durable probe budgets;
-it never routes or projects user output. Its sample window must use the current
-candidate threshold, with language/duration coverage reported separately.
-
 The percentage cohort that let the gate replace the Modulate probe
 (`STT_PRERECORDED_LANGUAGE_GATE_PERCENT`) was retired on 2026-12-01 without ever
 serving in production. The gate decides a route only through the confident skip

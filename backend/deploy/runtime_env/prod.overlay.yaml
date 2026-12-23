@@ -993,7 +993,6 @@ overlay:
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
           # superseded 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): retired to 0,
           # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
           # Enforce funded STT cap dispatch admission (cohort- and lane-gated); the cap cohort is runtime-doc driven.
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
           # Explicit shared-speech rollback; GKE hosts remain off.
@@ -1588,7 +1587,6 @@ overlay:
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
           # superseded 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): retired to 0,
           # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
           # Companion cap for #28512: pace held-audio recovery below the 60 h/h and 12000/h code defaults.
           # Rollback: remove both lines (restores 60 audio hours/h and 12000 holds/h).
@@ -2156,7 +2154,6 @@ overlay:
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
           # superseded 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): retired to 0,
           # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
           # Explicit shared-speech rollback; GKE hosts remain off.
           BATCH_PIPELINE_ENABLED:
             value: 'true'
@@ -2706,7 +2703,6 @@ overlay:
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
           # superseded 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): retired to 0,
           # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
           # 2026-11-09 David (relay 3e764e): enable the scheduled repair owner until the long-term fix.
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'true', category: rollout}
           # lead2 8b9c8f (2026-11-10): 8/tick spend cap; rollback 10.

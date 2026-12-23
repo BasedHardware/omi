@@ -383,7 +383,6 @@ def test_no_presence_read_outside_the_refused_write_driven_wake(on, queue, prese
         triggers.enqueue('u', source='manual_end', manual_end_id='cut')
         triggers.enqueue('u', source='self_settle', at=scheduled, settlement=True)
         triggers.enqueue('u', source='native_ready', native_manual_ready=('c', 1))
-        triggers.enqueue('u', source='finish_landed', finish_wake=('cut', NOW))
     assert presence.reads == 0 and counted(before) == {}
     assert not late_names(queue)
 
@@ -548,10 +547,9 @@ def test_relaxed_cadence_never_delays_ends_finishes_or_native_ready(on, queue, p
     presence.seat('phone', 'hidden')
     triggers.enqueue('u', source='speech_write')
     triggers.enqueue('u', source='manual_end', manual_end_id='rec')
-    triggers.enqueue('u', source='finish_landed', finish_wake=('cut', NOW))
     triggers.enqueue('u', source='native_ready', native_manual_ready=('rec', 1))
     assert all(at == int(NOW.timestamp()) for _, at, *_ in queue.created)
-    assert len(queue.created) == 4 and not late_names(queue)
+    assert len(queue.created) == 3 and not late_names(queue)
 
 
 def test_relaxed_cadence_needs_the_presence_read(on, queue, presence, monkeypatch):

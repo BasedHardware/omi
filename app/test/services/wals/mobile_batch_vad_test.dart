@@ -256,13 +256,12 @@ void main() {
       lane.onSpeech = (_, at, __) => speech.add(at);
       lane.authorize(true);
       await lane.pendingInitialization;
-      final ends = <bool>[];
       for (var i = 0; i < packets.length; i++) {
         clock = start.add(Duration(milliseconds: 10 * i));
         expect(lane.route(packets[i], codec: BleAudioCodec.opus, realtimeConsumer: false, recordingSessionId: 'rec'),
             isTrue);
         await lane.pendingInference;
-        if (endAt != null && i + 1 == endAt) ends.add(lane.sealForEnd(recordingId: 'rec'));
+        if (endAt != null && i + 1 == endAt) lane.sealForEnd();
       }
       await lane.close();
       return {
@@ -279,7 +278,6 @@ void main() {
         ],
         'edges': edges,
         'speech': speech,
-        'ends': ends,
       };
     }
 

@@ -991,7 +991,6 @@ NON_JOB_STATE_MODULES = {
     'utils/batch_pipeline/pendant_journal_transport.py': 'range storage status returned to the phone, never a job state',
     'utils/batch_pipeline/backlog_heartbeat.py': 'fenced backlog release control gate; never a jobs document',
     'database/batch_pipeline_coalescing.py': 'request-lane intake coalescing, not a pipeline stock',
-    'database/batch_pipeline_shadow.py': 'shadow-lane documents',
     'database/batch_pipeline_projection.py': 'result documents',
     'database/batch_pipeline_projection_privacy.py': 'result documents',
     'database/batch_pipeline_projection_session.py': 'result documents',

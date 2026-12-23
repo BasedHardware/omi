@@ -138,7 +138,6 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/support/pre_coalescing_worker.py",
     "backend/tests/unit/__init__.py",
     "backend/tests/unit/fixtures/__init__.py",
-    "backend/tests/unit/fixtures/batch_shadow_metadata_query.py",
     "backend/tests/unit/fixtures/legacy_projection_release.py",
     "backend/tests/unit/fixtures/strict_firestore_transaction.py",
     "backend/tests/unit/test_batch_pipeline_artifacts.py",

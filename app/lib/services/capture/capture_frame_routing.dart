@@ -63,8 +63,6 @@ extension _CaptureFrameRouting on CaptureController {
         }
         _reportCaptureEnd(_captureEnd.packet(activeRecordingId, _batchSilenceNow()));
       }
-      // The End's closing packet went into the batch file: seal it there and upload it now.
-      if (batched && packetIndex != null && _pendingEnd?.closedBy(packetIndex) == true) _closeEndInBatch(_pendingEnd!);
       if (batched != _mobileBatchOwnsSocketAudio) {
         _mobileBatchOwnsSocketAudio = batched;
         final handle = _wedgeSession?.handle;

@@ -476,7 +476,6 @@ def test_failure_preserves_shared_packet_counter(rollover, monkeypatch, error, e
         'invalid_identity',
         'skip_routing',
         'skip_source_or_device',
-        'skip_pin_or_checkpoint',
         'skip_prior',
     ],
 )
@@ -487,8 +486,6 @@ def test_mismatch_without_proof(rollover, monkeypatch, expected, tmp_path):
     elif expected == 'skip_source_or_device':
         rollover.source = 'sdcard'
         monkeypatch.setattr(router, 'detect_source_from_filenames', lambda _: SimpleNamespace(value='sdcard'))
-    elif expected == 'skip_pin_or_checkpoint':
-        params['end_id'] = 'invalid'
     elif expected == 'skip_prior':
         path = tmp_path / rollover.name
         path.write_bytes(_make_opus_pack_bytes(rollover.payloads[1:-1]))

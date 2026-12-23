@@ -14,12 +14,7 @@ import pytest
 from utils.batch_pipeline.contracts import Priority, WorkItem
 
 BACKEND = Path(__file__).resolve().parents[2]
-READERS = (
-    'database/batch_pipeline_shadow.py',
-    'utils/batch_pipeline/shadow_projection.py',
-    'utils/batch_pipeline/shadow_recovery.py',
-    'utils/batch_pipeline/upload_coalescing.py',
-)
+READERS = ('utils/batch_pipeline/upload_coalescing.py',)
 
 
 def _item(**fields):

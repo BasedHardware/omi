@@ -124,7 +124,7 @@ async def test_builder_commits_transcript_and_defers_with_no_deadline(builder, a
     monkeypatch.setattr(triggers, 'enqueue_summary', dispatch)
     assert unopened.promote('u', row)
     assert unopened.promote('u', rebuilt)
-    dispatch.assert_called_once_with('u', strict.rows[path], source='summary_open', user_ended=True)
+    dispatch.assert_called_once_with('u', strict.rows[path], source='summary_open')
     assert strict.rows[path]['v3_process_pending'] and not strict.rows[path]['v3_unopened']
     strict.rows['users', 'u', leases.LEASE_COLLECTION, 'summary-' + cid] = {
         'token': 'writer',
@@ -296,7 +296,7 @@ def test_open_releases_latest_eligible_revision_once(strict, enqueue_summary, ch
         enqueue_summary.assert_not_called()
         assert strict.rows[PATH]['v3_unopened'] and not strict.rows[PATH]['v3_process_pending']
     else:
-        enqueue_summary.assert_called_once_with('u', strict.rows[PATH], source='summary_open', user_ended=True)
+        enqueue_summary.assert_called_once_with('u', strict.rows[PATH], source='summary_open')
         assert strict.rows[PATH]['v3_process_pending'] and not strict.rows[PATH]['v3_unopened']
         assert strict.rows[PATH]['tile_state'] == 'writing'
         assert policy.processing_due(strict.rows[PATH], NOW)
@@ -355,7 +355,7 @@ async def test_only_explicit_gui_detail_and_stream_promote(
     assert stored['v3_unopened'] is not opens
     assert stored['v3_process_pending'] is opens
     if opens:
-        enqueue_summary.assert_called_once_with('u', stored, source='summary_open', user_ended=True)
+        enqueue_summary.assert_called_once_with('u', stored, source='summary_open')
     else:
         enqueue_summary.assert_not_called()
 

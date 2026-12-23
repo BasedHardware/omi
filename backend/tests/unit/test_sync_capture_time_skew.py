@@ -396,42 +396,6 @@ def test_early_offsets_follow_original_files_when_trimming_reverses_derived_star
     assert 1704067195.0 - offsets['newer'] == receipt - 1
 
 
-def test_fresh_upload_preserves_checkpoint_target_and_id(client, monkeypatch):
-    from dataclasses import replace
-    from uuid import uuid4
-    from unittest.mock import AsyncMock
-    from utils.conversations import end_checkpoint
-
-    end_id = str(uuid4())
-    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
-    monkeypatch.setattr(end_checkpoint, 'bind_batch_owner', AsyncMock(return_value='ending'))
-    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
-    admitted = {}
-
-    async def accept(**kwargs):
-        admitted.update(kwargs)
-        kwargs['evidence'].batch_accepted = True
-        return JSONResponse(status_code=202, content={'job_id': 'batch'})
-
-    monkeypatch.setattr(router, 'accept_batch_upload', accept)
-    # An unbound upload is fresh only through the retired legacy-fresh promotion (plan C C11);
-    # pin a device-bound fresh decision so the checkpoint contract stays under test.
-    classify = router.classify_sync_lane
-    monkeypatch.setattr(
-        router,
-        'classify_sync_lane',
-        lambda *args, **kwargs: replace(classify(*args, **kwargs), lane=router.SyncLane.FRESH),
-    )
-    response = client.post(
-        '/v2/sync-local-files',
-        params={'end_id': end_id},
-        files=[('files', (_filename(-600), bytes(32), 'application/octet-stream'))],
-    )
-    assert response.status_code == 202, response.text
-    assert (admitted['lane'], admitted['conversation_id']) == ('fresh', 'ending')
-    assert admitted['intake_context']['end_id'] == end_id
-
-
 def test_early_clock_does_not_forward_untrusted_client_session_bounds(client, monkeypatch):
     captured = {}
 

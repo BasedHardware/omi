@@ -62,7 +62,6 @@ import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/services/capture/background_socket_health.dart';
 import 'package:omi/services/capture/capture_coordinator.dart';
 import 'package:omi/services/capture/capture_end.dart';
-import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/capture/calendar_capture_gap_monitor.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_lifetime.dart';
@@ -230,13 +229,6 @@ class CaptureController extends ChangeNotifier
     return key == null ? null : homeRowTelemetry?.beginEndTap(key, conversationId: conversationId);
   }
 
-  /// End checkpoint (experiment `end_checkpoint`): the last pendant transport index this phone
-  /// received and when, and the End still waiting for its closing packet.
-  int? _lastPendantPacket;
-  int _endAudioRevision = 0;
-  DateTime? _lastPendantPacketAt;
-  int? _lastPendantPacketUs;
-
   /// Production clock for side effects that do not need a sample per packet.
   /// Virtual tests inject [_nowOverride] and still observe every packet.
   final Stopwatch _packetSideEffectClock = Stopwatch()..start();
@@ -250,7 +242,6 @@ class CaptureController extends ChangeNotifier
   static const int _custodySampleIntervalMs = 1000;
   static const int _syncActivityIntervalMs = 60000;
   static const int _batchSilenceIntervalMs = 1000;
-  EndCheckpoint? _pendingEnd;
 
   /// End-of-recording clock for pendant audio the batch lane journals. Fed by
   /// the lane's VAD; reports through [captureEndReporter] when one is installed.
@@ -341,9 +332,6 @@ class CaptureController extends ChangeNotifier
   // again within [_endResendWindow] is the same End sent again, not a later one: the next
   // conversation must not lose the words spoken while the first request was lost.
   DateTime? _unansweredEndAt;
-  EndCheckpoint? _unansweredEndCheckpoint;
-  int? _unansweredEndAudioRevision;
-  String? _unansweredEndWindow;
   static const _endResendWindow = Duration(minutes: 2);
 
   /// Reliability experiment end_open_conversation: the longest an End's request waits for the file queue.
@@ -1170,16 +1158,12 @@ class CaptureController extends ChangeNotifier
   /// Packet index advances every frame. Freshness, custody, and sync-activity
   /// stamps do not: at 100 pkt/s they were a DateTime each, and none of them
   /// decides whether the audio is kept.
-  void _noteLivePendantPacket(int packetIndex) {
-    _lastPendantPacket = packetIndex;
-    _endAudioRevision++;
+  void _noteLivePendantPacket() {
     if (_nowOverride != null) {
-      _lastPendantPacketAt = _now();
       CaptureContinuityMonitor.instance.onFrameInCustody();
       SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio');
       return;
     }
-    _lastPendantPacketUs = _packetSideEffectClock.elapsedMicroseconds;
     final elapsed = _packetSideEffectClock.elapsedMilliseconds;
     if (elapsed - _custodySampleAtMs >= _custodySampleIntervalMs) {
       _custodySampleAtMs = elapsed;
@@ -1628,12 +1612,7 @@ class CaptureController extends ChangeNotifier
 
   void _rollCaptureSession(String identity) {
     if (!_captureControllerDisposed) _lockedPark.unpark('session_changed');
-    _releaseEndBarrier();
     _unansweredEndAt = null;
-    _unansweredEndCheckpoint = null;
-    _lastPendantPacket = null;
-    _lastPendantPacketAt = null;
-    _lastPendantPacketUs = null;
     _liveSocketIdentity = null;
     _pausedRecording = null;
     _captureSttRevision = null;
@@ -1696,7 +1675,6 @@ class CaptureController extends ChangeNotifier
   void updateRecordingDevice(BtDevice? device, {String? reconnectDeviceId}) {
     if (_captureControllerDisposed) return;
     _deviceIdentityRevision++;
-    _releaseEndBarrier();
     if (_testingReconnectProbeDepth > 0 &&
         _capture.readModel.phase == CapturePhase.idle &&
         !_capture.readModel.callActive) {
@@ -1903,7 +1881,6 @@ class CaptureController extends ChangeNotifier
             _completeWedgeSession(socket, intentional: true);
             if (identical(_socket, socket)) {
               _socket?.unsubscribe(this);
-              _releaseEndBarrier();
               _socket = null;
               _transcriptServiceReady = false;
             }
@@ -2157,7 +2134,6 @@ class CaptureController extends ChangeNotifier
   Future<void> _releaseStaleTranscriptionSocket(TranscriptSegmentSocketService socket) async {
     if (identical(_socket, socket)) {
       _socket?.unsubscribe(this);
-      _releaseEndBarrier();
       _socket = null;
       _transcriptServiceReady = false;
       _completeWedgeSession(socket, intentional: true);
@@ -2185,7 +2161,6 @@ class CaptureController extends ChangeNotifier
     final socketEventGeneration = ++_socketEventGeneration;
     if (!identical(_socket, socket)) {
       _socket?.unsubscribe(this);
-      _releaseEndBarrier();
       _socket = socket;
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
@@ -2397,8 +2372,7 @@ class CaptureController extends ChangeNotifier
           Uint8List.fromList(snapshot.sublist(0, 4).reversed.toList()).buffer,
         ).getUint32(0);
         Logger.debug("device button $buttonState");
-        _handleButtonEvent(deviceId, buttonState,
-            link: link, pendantEndPacket: buttonState == 2 ? EndCheckpoint.markerFromButtonPayload(snapshot) : null);
+        _handleButtonEvent(deviceId, buttonState, link: link);
       },
     );
     if (_captureControllerDisposed || binding != _buttonBinding || _recordingDevice?.id != deviceId) {
@@ -2415,13 +2389,11 @@ class CaptureController extends ChangeNotifier
   }
 
   @visibleForTesting
-  void handleButtonEventForTesting(String deviceId, int buttonState, {int? pendantEndPacket}) {
-    _handleButtonEvent(deviceId, buttonState, pendantEndPacket: pendantEndPacket);
+  void handleButtonEventForTesting(String deviceId, int buttonState) {
+    _handleButtonEvent(deviceId, buttonState);
   }
 
-  /// [pendantEndPacket]: on a double tap from newer firmware, the last audio packet captured before
-  /// the tap (end checkpoint).
-  void _handleButtonEvent(String deviceId, int buttonState, {DeviceConnection? link, int? pendantEndPacket}) {
+  void _handleButtonEvent(String deviceId, int buttonState, {DeviceConnection? link}) {
     unawaited(DebugLogManager.logEvent('pendant_button_event', {'state': buttonState}));
     _lockedPark.unpark('button');
     // Only an admitted capture transition may move the question UI. Raw
@@ -2504,7 +2476,7 @@ class CaptureController extends ChangeNotifier
         PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
         HapticFeedback.lightImpact(); // The tap's only feedback on the phone until the processing row.
         unawaited(
-          forceProcessingCurrentConversation(manualFinish: true, pendantEndPacket: pendantEndPacket).catchError(
+          forceProcessingCurrentConversation(manualFinish: true).catchError(
             (Object error, StackTrace stack) => _reportDetachedCaptureError(
               'capture_process_now',
               error,
@@ -2596,7 +2568,7 @@ class CaptureController extends ChangeNotifier
         final packetIndex = snapshot[0] | (snapshot[1] << 8);
         // Native returns the original packet on an I/O or policy failure.
         if (_lockedPark.nativeActive) _lockedPark.unpark('native_fallback');
-        _noteLivePendantPacket(packetIndex);
+        _noteLivePendantPacket();
         // Home recording has no device-audio tap. Skip the empty listener copy.
         if (deviceAudioTap != null || _deviceAudioListenerRegistry.isNotEmpty) {
           _deviceAudioListeners.emit(snapshot, deviceAudioTap);
@@ -2732,100 +2704,6 @@ class CaptureController extends ChangeNotifier
     _recordingTelemetry.observeSent(socketPayload.length);
     // Do not mark pendant frames synced on transport send. The durable copy is
     // pruned only after transcript confirmation.
-    // The End's closing packet is on the socket: the checkpoint follows it, in socket order.
-    final end = _pendingEnd;
-    final packetIndex = frame.packetIndex;
-    if (end != null && packetIndex != null && end.closedBy(packetIndex)) _sendEndCheckpointFrame(end, positionedFrame);
-  }
-
-  // ---- End checkpoint (experiment `end_checkpoint`) -------------------------------------------------
-
-  /// The capture or its socket changed: an End waiting for its closing packet goes on without the barrier.
-  void _releaseEndBarrier() {
-    _pendingEnd?.complete(EndLane.none);
-    _pendingEnd = null;
-  }
-
-  /// Pendant audio is arriving now (not a stale index from an earlier session).
-  int? get _livePendantPacket {
-    if (_recordingDevice == null) return null;
-    if (_nowOverride != null) {
-      final at = _lastPendantPacketAt;
-      if (at == null || _now().difference(at) > const Duration(seconds: 2)) return null;
-      return _lastPendantPacket;
-    }
-    final us = _lastPendantPacketUs;
-    if (us == null || _packetSideEffectClock.elapsedMicroseconds - us > 2000000) return null;
-    return _lastPendantPacket;
-  }
-
-  void _completeEndBoundary(EndCheckpoint end, EndLane lane) {
-    if (!end.isReached && identical(_unansweredEndCheckpoint, end)) {
-      _unansweredEndAudioRevision = _endAudioRevision;
-    }
-    end.complete(lane);
-  }
-
-  EndLane _unconfirmedEndLane(EndCheckpoint end) =>
-      end.targetPacket != null || _lastPendantPacket != null || recordingState == RecordingState.systemAudioRecord
-          ? EndLane.pending
-          : EndLane.none;
-
-  /// Sends the checkpoint frame on the live socket: everything sent before it is the ended
-  /// conversation's audio.
-  void _sendEndCheckpointFrame(EndCheckpoint end, [WalFrame? positioned]) {
-    if (identical(_pendingEnd, end)) _pendingEnd = null;
-    final socket = _socket;
-    if (socket == null || socket.state != SocketServiceState.connected) {
-      _completeEndBoundary(end, _unconfirmedEndLane(end));
-      return;
-    }
-    try {
-      socket.sendText(jsonEncode(
-          end.socketFrame(captureRoot: positioned?.captureRoot, sourceFrame: positioned?.sourceFramePosition)));
-      _completeEndBoundary(end, EndLane.live);
-    } catch (e) {
-      Logger.debug('end_checkpoint send failed: $e');
-      _completeEndBoundary(end, _unconfirmedEndLane(end));
-    }
-  }
-
-  /// Seals the batch file at the End, tags it with the End and releases its upload hold.
-  void _closeEndInBatch(EndCheckpoint end) {
-    if (identical(_pendingEnd, end)) _pendingEnd = null;
-    final session = activeRecordingId;
-    final tagged = _mobileStandardBatch?.sealForEnd(endId: end.endId, recordingId: session) ?? false;
-    if (session != null) onMobileBatchCaptureEnded?.call(session);
-    _completeEndBoundary(end, tagged ? EndLane.batch : EndLane.pending);
-  }
-
-  /// Waits (bounded) until the End's closing packet has left this phone on the lane carrying
-  /// pendant audio. Without pendant audio the barrier is now. Never throws.
-  Future<EndLane> _closeEndBarrier(EndCheckpoint end) async {
-    final earlier = _pendingEnd;
-    if (earlier != null) _endAtCurrentAudio(earlier);
-    if (end.targetPacket == null) {
-      _endAtCurrentAudio(end);
-      return end.reached;
-    }
-    _pendingEnd = end;
-    return end.reached.timeout(EndCheckpoint.barrierTimeout, onTimeout: () {
-      _endAtCurrentAudio(end);
-      return end.lane ?? EndLane.none;
-    });
-  }
-
-  /// Ends at whatever audio this phone has sent or journaled so far.
-  void _endAtCurrentAudio(EndCheckpoint end) {
-    if (end.isReached) return;
-    if (_mobileBatchOwnsSocketAudio && _mobileStandardBatch != null) {
-      _closeEndInBatch(end);
-    } else if (_localPreview.holdsFrames) {
-      if (identical(_pendingEnd, end)) _pendingEnd = null;
-      _completeEndBoundary(end, EndLane.pending);
-    } else {
-      _sendEndCheckpointFrame(end);
-    }
   }
 
   Future<void> _resetState({bool recordStartStep = true}) async {
@@ -3363,7 +3241,6 @@ class CaptureController extends ChangeNotifier
   }
 
   Future _closeBleStream({bool disableNativeBackground = false}) async {
-    _releaseEndBarrier();
     _uplinkSilence.cancel();
     await _audioSubscriptionErrors?.cancel();
     _audioSubscriptionErrors = null;
@@ -3457,7 +3334,6 @@ class CaptureController extends ChangeNotifier
   void updateRecordingState(RecordingState state) {
     recordingState = state;
     if (state == RecordingState.stop) {
-      _releaseEndBarrier();
       _lockedPark.clearRefusedFrames();
       _localPreview.end(send: _openSocketSender);
     }
@@ -4294,14 +4170,14 @@ class CaptureController extends ChangeNotifier
   }
 
   Future<void> forceProcessingCurrentConversation(
-      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket, DateTime? tappedAt}) async {
+      {bool manualFinish = false, String? liveConversationId, DateTime? tappedAt}) async {
     // Every End, whatever the experiments: the instant it was asked for, taken before any wait below (a
     // finish that came through the coordinator brings its own, from before it queued). It goes with the
     // request for measurement only (X-Omi-End-Tapped-At); nothing on this phone reads it.
     final endTappedAt = tappedAt ?? DateTime.now();
     final endedAtNow = DateTime.now();
     final parkedTail = _lockedPark.beforeEnd();
-    // This End is for what is open at the tap. It can wait (parked tail, barrier, disk) through a
+    // This End is for what is open at the tap. It can wait (parked tail, disk) through a
     // reconnect, which replaces the capture but not the conversation; it is dropped only when a later
     // End or offline cut took over, or that conversation is already closed or replaced.
     final ordinal = ++_endOrdinal;
@@ -4328,67 +4204,19 @@ class CaptureController extends ChangeNotifier
       return replaced;
     }
 
-    // Reliability experiment end_checkpoint: the End is a barrier in the audio. Wait (bounded) until
-    // its closing pendant packet has left this phone, then name the End and its lane so the server
-    // finalizes only once that audio is transcribed. It also stamps the End time below.
-    final checkpoint = ReliabilityExperiments.enabled('end_checkpoint');
     // Reliability experiment end_open_conversation: the End happened now, not when the request leaves
     // (it waits for the disk below). Seal the speech file still being written so the audio up to this
     // moment is published, and send the moment with the request. Off: neither happens.
-    var endedAt = checkpoint || ReliabilityExperiments.enabled('end_open_conversation') ? endedAtNow : null;
-    EndCheckpoint? retry;
-    if (endedAt != null && (checkpoint || ExperimentalDesign.enabled)) {
+    var endedAt = ReliabilityExperiments.enabled('end_open_conversation') ? endedAtNow : null;
+    if (endedAt != null && ExperimentalDesign.enabled) {
       final unanswered = _unansweredEndAt;
-      final sameBoundary = !checkpoint ||
-          (_unansweredEndAudioRevision == _endAudioRevision &&
-              _unansweredEndWindow == liveConversationId &&
-              (pendantEndPacket == null || pendantEndPacket == _unansweredEndCheckpoint?.targetPacket));
-      if (sameBoundary && unanswered != null && endedAt.difference(unanswered) < _endResendWindow) {
-        endedAt = unanswered;
-        if (checkpoint) retry = _unansweredEndCheckpoint;
-      }
+      if (unanswered != null && endedAt.difference(unanswered) < _endResendWindow) endedAt = unanswered;
       _unansweredEndAt = endedAt;
     }
-    EndCheckpoint? end;
-    EndLane? endLane;
-    if (checkpoint && endedAt != null) {
-      final barrierStarted = _now();
-      if (retry != null) {
-        end = retry;
-        endLane = await retry.reached;
-      } else {
-        end = EndCheckpoint.at(endedAt, pendantMarker: pendantEndPacket, lastReceivedPacket: _livePendantPacket);
-        _unansweredEndCheckpoint = end;
-        _unansweredEndAudioRevision = _endAudioRevision;
-        _unansweredEndWindow = liveConversationId;
-        endLane = await _closeEndBarrier(end);
-      }
-      if (lifetime.isClosed || superseded()) {
-        if (identical(_unansweredEndCheckpoint, end)) {
-          _unansweredEndAt = null;
-          _unansweredEndCheckpoint = null;
-        }
-        return;
-      }
-      // One line per End in the shared debug log: which barrier, which lane, how long the phone waited.
-      unawaited(DebugLogManager.logEvent('end_checkpoint', {
-        'end_id': end.endId,
-        'barrier': end.barrier.wire,
-        'lane': endLane.wire,
-        'wait_ms': _now().difference(barrierStarted).inMilliseconds,
-      }));
-    } else if (endedAt != null) {
-      _mobileStandardBatch?.sealForEnd();
-    }
+    if (endedAt != null) _mobileStandardBatch?.sealForEnd();
     if (parkedTail != null) {
       await parkedTail; // Parked audio uploads before forwarding End.
-      if (lifetime.isClosed || superseded()) {
-        if (end != null && identical(_unansweredEndCheckpoint, end)) {
-          _unansweredEndAt = null;
-          _unansweredEndCheckpoint = null;
-        }
-        return;
-      }
+      if (lifetime.isClosed || superseded()) return;
     }
     // Reliability experiment live_words_cascade: the same instant cuts the live words, and the words shown
     // up to it go with the request. Off: null, and the live words are left as they are.
@@ -4440,9 +4268,6 @@ class CaptureController extends ChangeNotifier
                   endedAt: endedAt,
                   endTappedAt: endTappedAt,
                   liveTail: liveTail,
-                  endId: end?.endId,
-                  endLane: endLane,
-                  endBarrier: end?.barrier,
                   sendRequest: _processRequestSender);
       requestAdmitted = true;
       if (confirmedProcessing) _lastProcessRequest = request;
@@ -4455,10 +4280,7 @@ class CaptureController extends ChangeNotifier
         if (endedAt != null && outcome.absence != ProcessAbsence.transport) {
           // Answered: a later End is a new one. Accepted (anything but "audio not received"): the
           // live words of the ended conversation leave the screens of the next one.
-          if (_unansweredEndAt == endedAt) {
-            _unansweredEndAt = null;
-            _unansweredEndCheckpoint = null;
-          }
+          if (_unansweredEndAt == endedAt) _unansweredEndAt = null;
           if (saved?.status != ConversationStatus.in_progress) liveWordsOnEndAccepted?.call(endedAt);
         }
         close.bind(conversationId);

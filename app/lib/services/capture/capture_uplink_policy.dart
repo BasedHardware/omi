@@ -251,7 +251,6 @@ extension _CaptureUplinkPolicy on CaptureController {
 
   Future<void> _abandonTranscriptionSocket({required String reason, bool userStop = false}) async {
     final previousSocket = _socket;
-    _releaseEndBarrier();
     _socket = null;
     _transcriptServiceReady = false;
     if (previousSocket != null) _completeWedgeSession(previousSocket, intentional: true);
@@ -481,7 +480,6 @@ extension _CaptureUplinkPolicy on CaptureController {
       callActive: _capture.stagedReadModel.callActive || _omiCallActive,
       batchMode: _preferences.batchModeEnabled,
       keepAudioLocal: OnDeviceTranscriptionController.instance.shouldKeepAudioLocal,
-      endPending: _pendingEnd != null,
       autoSyncOn: _preferences.autoSyncOfflineRecordings,
     );
   }

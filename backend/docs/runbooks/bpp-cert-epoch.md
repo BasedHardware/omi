@@ -77,20 +77,6 @@ conversation-created webhook) are not: they never hold the drain, and any
 request they send under a certificate permit walks live first, scope open or not
 (fallback reason `unheld`).
 
-**L1 uploads (`LIVE_PRIVACY_LEASE`, PR #27158).** L1 answers listen and pusher
-upload checks from cached authority under the same epoch document. #27158 exports
-no series counting uploads admitted from its lease that are still running
-(`privacy_global_epoch_reuse_allowed_until_seconds` bounds acceptance, not
-in-flight work), so this drain cannot count them. `freeze` therefore refuses,
-before writing, while `LIVE_PRIVACY_LEASE` is anything but `off` or `shadow` on
-any listen, pusher or worker pod or Cloud Run revision (a `valueFrom` value is not
-proven off), and checks again after the drain (`FREEZE KEPT` if L1 came on). In
-`shadow` the live check decides every upload, so there is nothing to drain.
-Before L1 `on`, #27158 must export a per-process in-flight gauge
-(`service, revision, pod, seq` labels, reported from start, counting each upload
-from its lease acceptance until the storage call and its library retries end),
-kept by the listen and pusher scrapes; the script then drains it like `external`.
-
 Revisions built before the certificate code export nothing and never reuse
 cached authority. Acknowledge each by image digest with `--legacy-digest`; the
 receipt lists them. An unacknowledged revision or pod without reports blocks.
@@ -132,8 +118,8 @@ A missing or unreadable epoch at any point means no acceptance and no mint.
 
 ## Restore
 
-1. Set `BPP_CERT_MODE=off` and `LIVE_PRIVACY_LEASE=off` on every service that
-   runs them (runtime env and the listen/pusher/worker chart values) and roll.
+1. Set `BPP_CERT_MODE=off` on every service that
+   runs it (runtime env and the listen/pusher/worker chart values) and roll.
 2. `bpp_cert_epoch.py restore-prepare --reason "<ticket>"` (dry run) checks the
    switches on every Cloud Run revision with running instances, **from the
    revision's env**, and on every running listen, pusher and worker pod **from
@@ -143,13 +129,13 @@ A missing or unreadable epoch at any point means no acceptance and no mint.
    requests) and re-checks. It never writes the epoch.
 4. Restore.
 5. `bpp_cert_epoch.py restore-finish --reason "<ticket>" --apply` re-checks that
-   both modes are still off, then writes a fresh value with
+   the mode is still off, then writes a fresh value with
    `seq = max(highest seq in the receipt log, the restored document's seq, server time in ms) + 1`
    (or creates the document if the restore dropped it) and reads it back. The
    server-time floor keeps the seq above anything issued even by another
    operator's log. Every warm process rejects a restored lower seq; a cold process
-   has no prior seq, which is why the modes stay off until this step is verified.
-6. Turn both modes back on and roll. Check `bpp_global_epoch_seen` reports the
+   has no prior seq, which is why the mode stays off until this step is verified.
+6. Turn the mode back on and roll. Check `bpp_global_epoch_seen` reports the
    new seq with `frozen="false"` on every revision.
 
 ## Controlled drill before production use
@@ -160,8 +146,7 @@ production. Use the staging project, namespace and receipt log
 (`--project <staging> --namespace staging-omi-backend --receipt-log ~/.local/state/omi/bpp_cert_epoch_drill.jsonl`).
 
 1. **Setup.** Staging runs `BPP_CERT_MODE=on` with the
-   `bpp_shared_owner_cache` lever at 100 on backend-sync, and
-   `LIVE_PRIVACY_LEASE=off` (or `shadow`) on listen and pusher. Provision the
+   `bpp_shared_owner_cache` lever at 100 on backend-sync. Provision the
    epoch if missing, and confirm `bpp_cert_global_epoch_state{state="ok"} == 1`
    and `bpp_global_epoch_seen` on every staging revision and pod.
 2. **Load.** Use a synthetic staging owner. Drive batch units through provider STT
@@ -184,11 +169,9 @@ production. Use the staging project, namespace and receipt log
    `bpp_cert_precall_dispatch_total{result="rechecked"}` must rise for the retry,
    and a revocation between the attempts must stop the retry
    (`result="refused"`) with no second request at the stub.
-7. **L1 refusal.** Set `LIVE_PRIVACY_LEASE=on` on one staging pusher pod and run
-   `freeze --apply`: it must refuse before writing. Restore the value.
-8. **Clean finish.** Release everything, `unfreeze --apply`, rerun `freeze --apply`
+7. **Clean finish.** Release everything, `unfreeze --apply`, rerun `freeze --apply`
    and expect exit 0 with `external_drained_at` in the receipt, then `unfreeze`.
-9. **Restore path.** Run `restore-prepare` with the modes on (must refuse), turn
+8. **Restore path.** Run `restore-prepare` with the modes on (must refuse), turn
    them off, run it with `--apply`, then `restore-finish --apply`, and confirm a
    cold staging instance started during the procedure accepts nothing until the
    modes are back on.

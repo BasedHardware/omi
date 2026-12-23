@@ -29,18 +29,6 @@ the last live word and covers all expected timestamps within the two-second reco
 Silence between expected words needs no transcript. The builder clears those timestamps and
 the completion marker together, so replaying a chunk cannot schedule another final summary.
 
-## End checkpoint
-
-An opted-in Finish sends the same UUIDv4 on the audio lane and in the HTTP End headers.
-The ordered live frame flushes the current provider utterance and waits for the transcript
-write before returning `end_checkpoint_ack`. The next audio frame opens the successor
-recording. HTTP waits up to five seconds for live audio or thirty seconds for a sealed
-batch. Lane `pending` proceeds without waiting when the app has no receipt to expect. That lane and
-a missing receipt both leave `end_tail_pending` on the recording.
-A request with no checkpoint or lane `none` takes the existing Finish path. Set
-`END_CHECKPOINT_ENABLED=false` to disable checkpoint handling.
-See the [wire contract](changes/2026-11-30-end-checkpoint.md).
-
 ## Summary vectors during durable finalization
 
 The finalizer writes summary vectors only after successful lifecycle persistence
