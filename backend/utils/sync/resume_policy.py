@@ -2,15 +2,23 @@
 
 from typing import TYPE_CHECKING, TypeGuard
 
+from prometheus_client import Counter
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from config.capture_retention import RETAINED_AT
-from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_retained_custody
+from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_duplicate_custody
 from database.batch_engine_pin import requires_python_byok
 from database.batch_pipeline_privacy import read_batch_owner_snapshot
 
 if TYPE_CHECKING:
     from database.batch_pipeline_store import FirestoreTransaction
+
+
+resume_checks = Counter(
+    'omi_record_wal_handoff_resume_check_total',
+    'Permission checks for a parked phone file: allowed, refused, or unset (cloud sync was never chosen, so refused)',
+    ['result'],
+)
 
 
 def _valid(key: object) -> TypeGuard[str]:
@@ -62,7 +70,8 @@ def _eligible(row: dict, uid: str, cid: str) -> bool:
         and row.get('private_cloud_sync_enabled') is True
         and row.get('record_audio_closed') is True
         and RETAINED_AT not in row
-        and not has_retained_custody(row)
+        # A separately saved original leaves the recording as it was, so its sibling files may still retry.
+        and not has_duplicate_custody(row)
         and not any(
             row.get(key)
             for key in (
@@ -83,10 +92,16 @@ def _eligible(row: dict, uid: str, cid: str) -> bool:
 
 def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> bool:
     """Advisory permission to retry. The upload still runs all normal checks."""
+    result = _decide(view, uid, body)
+    resume_checks.labels(result).inc()
+    return result == 'allowed'
+
+
+def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
     sid, cid = body.recording_session_id, body.conversation_id
     first = _binding(view, uid, sid)
     if not first:
-        return False
+        return 'refused'
     authority = {}
     read_batch_owner_snapshot(
         view.client,
@@ -98,6 +113,8 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> boo
         read_budget=view.read_budget,
     )
     user = authority['user']
+    if user.get('private_cloud_sync_enabled') is None:
+        return 'unset'
     # Require a deliberate re-enable, even on accounts that default to on.
     if (
         user.get('private_cloud_sync_enabled') is not True
@@ -105,18 +122,18 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> boo
         or user.get('stt_byok_enabled')
         or requires_python_byok(user)
     ):
-        return False
+        return 'refused'
     rows = authority['conversations']
     if not all(_eligible(rows[key], uid, key) for key in {first, cid}):
-        return False
+        return 'refused'
     origin, target = rows[first], rows[cid]
     initial = origin.get('external_data') or {}
     current = target.get('external_data') or {}
     if not isinstance(initial, dict) or not isinstance(current, dict) or initial.get('recording_session_id') != sid:
-        return False
+        return 'refused'
     if first == cid:
-        return True
-    return bool(
+        return 'allowed'
+    same_recording = (
         initial.get('recording_origin_id') == current.get('recording_origin_id') == sid
         and origin.get('source')
         and origin.get('source') == target.get('source')
@@ -124,3 +141,4 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> boo
         and origin.get('client_device_id') == target.get('client_device_id')
         and _binding(view, uid, current.get('recording_session_id')) == cid
     )
+    return 'allowed' if same_recording else 'refused'
