@@ -12,9 +12,11 @@ import logging
 import threading
 import time
 
+from cachetools import TTLCache
 from prometheus_client import Counter, Gauge, Histogram
 from google.api_core.exceptions import NotFound
 
+from utils.batch_pipeline import upload_entitlement
 from utils.batch_pipeline.admission import LegacyWaiver, admitted_as_byok
 from utils.stt_cap_dispatch import sync_allowed, funded_allowance
 from config.stt_cap_dispatch import offline_admission_enabled as cap_enabled
@@ -165,7 +167,7 @@ PARKED_EMPTY_ASR_RECOVERY = Counter(
     'Parked, never-attempted non-language empty_asr holds returned to ordinary recovery',
     ['outcome'],
 )
-PARKED_EMPTY_ASR_OUTCOMES = DISPATCH_OUTCOMES | {'ineligible', 'refused', 'rate_limited', 'allowance_held'}
+PARKED_EMPTY_ASR_OUTCOMES = DISPATCH_OUTCOMES | {'ineligible', 'refused', 'rate_limited', 'allowance_held', 'unpaid'}
 
 
 def count_parked_empty_asr(outcome) -> None:
@@ -326,6 +328,7 @@ class QuarantineRecovery:
         # Parked non-language empty_asr pass (#28410): skip scans once the shared cap is exhausted.
         self._empty_asr_unit_offset = 0
         self._empty_asr_hour_exhausted: tuple[int, int] | None = None
+        self._parked_owner_plans: TTLCache[str, str] = TTLCache(maxsize=4096, ttl=300)
         # Parked language pass (#28410): unit-list offset, per instance. The owner page cursor is
         # durable (control/quarantine_recovery_parked_language) so a new leader resumes it.
         self._parked_unit_offset = 0
@@ -1283,6 +1286,12 @@ class QuarantineRecovery:
                 or not empty_asr_recovery_unattempted(job, now)
             ):
                 return False, 'ineligible'
+            # Automatic retry of parked recordings is for paid owners only (David, 2026-12-22, SCA-6641).
+            plan = self._parked_owner_plans.get(resolved_owner)
+            if plan is None:
+                plan = self._parked_owner_plans[resolved_owner] = upload_entitlement.classify(resolved_owner)
+            if plan != 'paid':
+                return False, 'unpaid'
             if not self._parked_empty_asr_unpark_allowed(job, resolved_owner):
                 return False, 'allowance_held'
             _, policy = load_stage_policy(self.store, segment_id, 'recovery')

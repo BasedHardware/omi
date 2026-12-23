@@ -267,6 +267,11 @@ develop or locally verify this path. Use only synthetic fixtures.
 
 ## Parked non-language empty_asr units
 
+**Parked recordings are closed, except this capped automatic retry for paid users** (David,
+2026-12-22, SCA-6641). The pass unparks a row only when `upload_entitlement.classify(owner)` is `paid`.
+Free, trial, lapsed, unknown and failed lookups stay parked, untouched, counted as `unpaid`, and use
+none of the hourly cap. A plan lookup is cached per owner for five minutes.
+
 `#27398` parks dormant `held` units past the catch-up window into `quarantine_parked`. That
 stranded ~39,000 non-language `worker_failed` holds with `worker_failure.reason == 'empty_asr'`
 that never had a recovery attempt (`#28410`).
@@ -289,7 +294,7 @@ that never had a recovery attempt (`#28410`).
   `0` or malformed disables unparking), and per-pass unparks are capped at `max(1, budget // 8)`.
 - **Telemetry & rollback.** `omi_batch_pipeline_parked_empty_asr_recovery_total{outcome}` tracks
   every attempt (`queued`, `recovered`, `ineligible`, `disabled`, `refused`, `cancelled`,
-  `rate_limited`, `allowance_held`). Rows that are neither proven eligible for a free local
+  `rate_limited`, `allowance_held`, `unpaid`). Paid owners' rows that are neither proven eligible for a free local
   `speech_floor` close nor funded (`BYOK`, `legacy_period`, or `sync_allowed`) stay cleanly in
   `quarantine_parked` with `allowance_held` and zero writes. Setting `_ENABLED=false` or
   `_MAX_PER_HOUR=0` stops the next pass immediately; already-unparked rows retain their ordinary

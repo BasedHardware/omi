@@ -26,12 +26,14 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import (
     setup,  # noqa: F401  # pyright: ignore[reportUnusedImport]
 )
 from utils.batch_pipeline import quarantine_recovery as module
+from utils.batch_pipeline import upload_entitlement
 from utils.batch_pipeline.contracts import vad_receipt
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS
 from utils.batch_pipeline.quarantine_recovery import QuarantineRecovery
 from utils.observability.stt_cap_dispatch import DispatchPath
 
 DAY = 86400.0
+REAL_CLASSIFY = upload_entitlement.classify
 NOW = 200 * DAY
 SESSION_URI = 'gs://based-hardware-batch-pipeline-staging/session-staging/synthetic.enc#1'
 KEPT_URI = 'gs://based-hardware-batch-pipeline-staging/owners/synthetic/unit/audio.enc#1'
@@ -105,6 +107,7 @@ def parked(setup, monkeypatch):  # noqa: F811
     monkeypatch.setattr(module, 'recovery_candidates', Mock(return_value=[]))
     monkeypatch.setattr(module, 'fresh_recovery_candidates', Mock(return_value=[]))
     monkeypatch.setattr(module, 'sync_allowed', Mock(return_value=True))
+    monkeypatch.setattr(module.upload_entitlement, 'classify', Mock(return_value='paid'))
     recovery.dispatch = Mock(return_value='queued')
     return SimpleNamespace(
         client=client,
@@ -869,3 +872,52 @@ def test_sync_allowed_exception_leaves_parked_and_returns_held(parked, monkeypat
     assert row(parked.client) == before
     unpark_spy.assert_not_called()
     parked.recovery.dispatch.assert_not_called()
+
+
+@pytest.mark.parametrize('plan', ['free', 'trial', 'unknown'])
+def test_only_a_paid_owner_is_retried_and_others_stay_untouched_at_no_hourly_cost(parked, monkeypatch, plan):
+    template = deepcopy(row(parked.client))
+    del parked.client.rows[('batch_pipeline_prod_jobs', 'bad')]
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST', f'{parked.owner},paid-owner')
+    for sid, owner in (('u-00', parked.owner), ('u-01', parked.owner), ('u-02', 'paid-owner')):
+        _clone_unit(parked.client, template, sid, owner_id=owner)
+        parked_empty_job(parked.client.rows[('batch_pipeline_prod_jobs', sid)])
+    before = deepcopy(parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')])
+    classify = Mock(side_effect=lambda uid: 'paid' if uid == 'paid-owner' else plan)
+    monkeypatch.setattr(module.upload_entitlement, 'classify', classify)
+    switch_on(monkeypatch, owners='*', max_per_hour=1)
+    before_unpaid = counted('unpaid')
+
+    summary = parked.recovery._recover_parked_empty_asr(NOW, 8)
+
+    assert summary == {'unpaid': 2, 'queued': 1}
+    assert counted('unpaid') - before_unpaid == 2
+    assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')] == before
+    assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-02')]['state'] == 'quarantined'
+    # The one hourly slot went to the paid row, and one owner costs one plan lookup.
+    control = parked.client.rows[CONTROL]
+    assert control['hour_count'] == 1 and control['after'] == 'u-02'
+    assert [c.args[0] for c in classify.call_args_list] == [parked.owner, 'paid-owner']
+
+
+def test_plan_lookup_error_leaves_the_row_parked_and_moves_the_cursor_past_it(parked, monkeypatch):
+    template = deepcopy(row(parked.client))
+    del parked.client.rows[('batch_pipeline_prod_jobs', 'bad')]
+    for index in range(70):
+        sid = f'u-{index:02d}'
+        _clone_unit(parked.client, template, sid, owner_id=parked.owner)
+        parked_empty_job(parked.client.rows[('batch_pipeline_prod_jobs', sid)])
+    before = deepcopy(parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')])
+    # The real classifier, with its entitlement source failing.
+    monkeypatch.setattr(upload_entitlement, 'classify', REAL_CLASSIFY)
+    monkeypatch.setattr(upload_entitlement, 'subscription_policy', Mock(side_effect=RuntimeError('unavailable')))
+    switch_on(monkeypatch, owners='*')
+
+    summary = parked.recovery._recover_parked_empty_asr(NOW, 8)
+
+    assert summary == {'unpaid': 16}
+    assert parked.client.rows[('batch_pipeline_prod_jobs', 'u-00')] == before
+    control = parked.client.rows[CONTROL]
+    assert control['after'] == 'u-15' and control.get('hour_count') is None
+    assert parked.recovery._recover_parked_empty_asr(NOW, 8) == {'unpaid': 16}
+    assert parked.client.rows[CONTROL]['after'] == 'u-31'
