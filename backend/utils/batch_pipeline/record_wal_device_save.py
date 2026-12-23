@@ -35,13 +35,17 @@ DEADLINE_SECONDS = 20
 WINDOW_SECONDS = 1800
 
 results = Counter(
-    'omi_record_wal_device_save_total',
+    'omi_record_wal_handoff_device_save_total',
     'Uploads refused only for a changed device id, by whether every file has a verified server copy (saved, already) '
     'or why not',
     ['result'],
 )
-files_saved = Counter('omi_record_wal_device_save_files_total', 'Files newly saved and read back from those uploads')
-audio_seconds = Counter('omi_record_wal_device_save_audio_seconds_total', 'Audio seconds in those newly saved files')
+files_saved = Counter(
+    'omi_record_wal_handoff_device_save_files_total', 'Files newly saved and read back from those uploads'
+)
+audio_seconds = Counter(
+    'omi_record_wal_handoff_device_save_audio_seconds_total', 'Audio seconds in those newly saved files'
+)
 for _result in ('saved', 'already', 'incomplete'):
     results.labels(_result)
 
@@ -134,9 +138,11 @@ async def _save(*, store, uid, cid, content_id, paths, source, device, session_i
     def eligible(view):
         return _eligible(view, uid, cid, source, device, session_id, files)
 
-    row, generation, protection, binding = await run_blocking(
-        db_executor, lambda: store.run_read_only(eligible, deadline=deadline)
-    )
+    def read():
+        found = store.run_read_only(eligible, deadline=deadline)
+        return *found, set(receipts.original_ids(found[0], DEVICE_ORIGINAL_IDS_FIELD))
+
+    row, generation, protection, binding, saved = await run_blocking(db_executor, read)
 
     def authorized(view, _):
         try:
@@ -148,7 +154,6 @@ async def _save(*, store, uid, cid, content_id, paths, source, device, session_i
     originals = [
         Original(uid, cid, generation, protection, entry, binding, authorized, upload=upload) for entry in files
     ]
-    saved = set(receipts.original_ids(row, DEVICE_ORIGINAL_IDS_FIELD))
     missing = [
         (path, original) for path, original in zip(paths, originals) if receipts.JOB_PREFIX + original.key not in saved
     ]

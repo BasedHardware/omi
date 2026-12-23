@@ -303,6 +303,18 @@ def test_removing_the_audio_clears_the_saved_copies(changed):
     assert changed.rows[ROW_PATH][MARK] is deleted and changed.rows[ROW_PATH][IDS] is deleted
 
 
+def test_a_merge_works_again_once_the_mark_clears(changed):
+    changed.send()
+    row = changed.rows[ROW_PATH]
+    (job,) = row[IDS]
+    with pytest.raises(record_wal_merge.RetainedMergeDeferred):
+        record_wal_merge.plan_retention({CID: row})
+    # The refusal wrote nothing, so the copy is still there.
+    assert changed.rows[(NS + '_intakes', job)]['state'] == 'accepted' and len(changed.bucket.rows) == 1
+    cleared = {key: value for key, value in row.items() if key not in (MARK, IDS)}
+    assert record_wal_merge.plan_retention({CID: cleared}) == {}
+
+
 def test_only_merges_and_erasure_see_the_mark(changed):
     """Finishing, retry and repair paths ask ``has_retained_custody`` or read #29729's own count. Neither may see a
     saved copy, or the conversation could be left unfinished."""

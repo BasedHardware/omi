@@ -465,6 +465,10 @@ def test_smart_merge_leaves_a_conversation_with_saved_phone_audio(world, held):
     assert world.finish('n') is False
     assert _rows_without_decision(world) == before
     assert not world.retracted
+    # With the mark cleared, the same pair merges.
+    del world.raw(held)[DEVICE_ORIGINAL_FIELD]
+    world.raw('n').pop('smart_merge', None)
+    assert world.finish('n') is True
 
 
 def test_flatten_replay_does_not_duplicate_cleanup(world):
