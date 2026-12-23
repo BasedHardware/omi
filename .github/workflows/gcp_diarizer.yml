@@ -975,6 +975,7 @@ jobs:
           TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
           EXPECTED_DIGEST: ${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          WORKER_ROLLBACK: ${{ inputs.preserve_live_worker == true && inputs.worker_rollback_receipt != '' }}
         run: |
           rollout_timeout=600s
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
@@ -1027,13 +1028,24 @@ jobs:
               echo "deploy/$fallback ($fallback_replicas replicas) is ready"
             fi
           fi
-          timeout 120 python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE"
+          # Rollbacks report after receipt verification, with the pinned image and live pod evidence.
+          if [[ "$WORKER_ROLLBACK" != true ]]; then
+            timeout 120 python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE"
+          fi
 
       - name: Verify preserved worker runtime and sibling bindings
         if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true
         run: |
           python3 .github/worker-workflow/.github/scripts/worker_image_only.py verify \
             --receipt "$RUNNER_TEMP/worker-image-receipt.json"
+
+      - name: Verify worker rollback pod images and health
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_rollback_receipt != '' && inputs.worker_dry_run != true
+        env:
+          IMAGE_DIGEST: ${{ steps.promote.outputs.image_digest }}
+        run: |
+          timeout 120 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
+            --env prod --include-gke --gke-service batch-pipeline-worker --worker-rollback-digest "${IMAGE_DIGEST:?}"
 
       - name: Dry-run the dormant T4 image repin
         if: inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply' && steps.proof.outcome == 'success'
