@@ -24,6 +24,7 @@ model named on its command line, through `gateway.py` and under a hard spend cap
 | `gateway.py` | live model client: the Omi LLM gateway (Luna, Vertex PT) or OpenAI, token from a 0600 file, fail-closed `--budget-usd` |
 | `notes_arm.py`, `notes_run.py` | the production notes agent on each conversation, scoring its action items live |
 | `run.py`, `compare.py`, `report.py` | run an arm, compare two runs, render a report |
+| `gate.py`, `gate_cases.json` | what intake would store (extractor, grounding, subject, `MemoryGate`), on the days and on synthetic gate incidents in four languages |
 
 ## Each day
 
