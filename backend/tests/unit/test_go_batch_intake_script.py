@@ -12,25 +12,34 @@ CONFIRMED = ','.join(f'{name}=0123456789ab' for name in script.UPLOAD_SERVICES)
 
 
 class Ref:
-    def __init__(self, data, kind='intake'):
-        self.data, self.writes, self.fail, self.kind = data, [], None, kind
+    def __init__(self, data):
+        self.data, self.writes, self.fail = data, [], None
 
     def get(self, **_):
         return SimpleNamespace(exists=self.data is not None, to_dict=lambda: self.data, update_time='t1')
 
-    def update(self, doc, option=None):
-        if self.fail:
-            raise self.fail
-        self.writes.append(('update', doc, option))
-        self.data = doc
 
-    def create(self, doc, **_):
-        if self.fail:
-            raise self.fail
-        if self.data is not None and self.kind == 'opening':
-            raise gax.AlreadyExists('used')
-        self.writes.append(('create', doc, None))
-        self.data = doc
+class Batch:
+    """All or nothing, like a Firestore commit: every precondition is checked before any write applies."""
+
+    def __init__(self):
+        self.pending = []
+
+    def update(self, ref, doc, option=None):
+        self.pending.append((ref, ('update', doc, option)))
+
+    def create(self, ref, doc):
+        self.pending.append((ref, ('create', doc, None)))
+
+    def commit(self, **_):
+        for ref, (kind, _doc, _option) in self.pending:
+            if ref.fail:
+                raise ref.fail
+            if kind == 'create' and ref.data is not None:
+                raise gax.AlreadyExists('exists')
+        for ref, write in self.pending:
+            ref.writes.append(write)
+            ref.data = write[1]
 
 
 SEEN = []
@@ -48,11 +57,12 @@ def factory(ref):
     def document(doc):
         if doc == 'go-batch-intake':
             return ref
-        return OPENINGS.setdefault(doc, Ref(None, 'opening'))
+        return OPENINGS.setdefault(doc, Ref(None))
 
     client = SimpleNamespace(
         collection=lambda name: SimpleNamespace(document=document),
         write_option=lambda **kw: kw,
+        batch=Batch,
     )
 
     def make(project, database):
@@ -97,6 +107,11 @@ def test_a_lost_compare_and_set_writes_nothing_and_exits_3(error):
     ref = Ref(None)
     ref.fail = error
     assert run(ref, '--apply') == 3 and ref.writes == []
+    # The reviewed entry is not spent by an opening that did not happen.
+    assert all(opening.data is None for opening in OPENINGS.values())
+    ref.fail = None
+    assert run(ref, '--apply') == 0 and ref.data['open'] is True
+    assert [opening.data is not None for opening in OPENINGS.values()] == [True]
 
 
 def test_bad_actor_or_reason_and_missing_tier_are_refused(monkeypatch):

@@ -61,8 +61,11 @@ func (s *Store) Subscription(ctx context.Context, c apix.Call, _ userstail.Clien
 				return err
 			}
 			// Without a current decision from the edge the figure would be Go's own
-			// reservations alone, which ignore minutes used in Python: say nothing.
-			if known && remaining < fundedSeconds/10 {
+			// reservations alone, which ignore minutes used in Python: name the limit
+			// and leave the remainder unknown. No limit would read as no monthly cap.
+			if !known {
+				v.Allowance.Limit = new(int64(userstail.FreeSeconds))
+			} else if remaining < fundedSeconds/10 {
 				showRemaining(&v, remaining)
 			}
 		}
