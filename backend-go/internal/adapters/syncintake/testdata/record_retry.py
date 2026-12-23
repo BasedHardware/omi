@@ -19,7 +19,8 @@ app.include_router(sync.router)
 app.dependency_overrides[sync.auth.get_current_user_uid] = lambda: 'owner'
 client = TestClient(app)
 now = 1800000000
-claims = [{'name': 'audio_fixture_1790000000.bin', 'sha256': 'a' * 64}]
+# Recent audio: the probe hands files 71 hours or older to the upload (SCA-10562).
+claims = [{'name': f'audio_fixture_{now - 60}.bin', 'sha256': 'a' * 64}]
 content = proofs.sync_content_id_from_claims('owner', [(claims[0]['name'], claims[0]['sha256'])])
 payload = {'conversation_id': 'target', 'files': claims}
 device = 'android_abcdef01'
@@ -67,7 +68,7 @@ with (
 
     record('ordinary', {})
     record('conversation', retry)
-    unicode_files = [{**claims[0], 'name': 'capture_é&🌍.bin'}]
+    unicode_files = [{**claims[0], 'name': f'capture_é&🌍_{now - 60}.bin'}]
     record(
         'escaped name',
         {'X-Omi-Wal-Retry': proofs.issue_retry_handle('owner', device, 'target', unicode_files)},
@@ -82,6 +83,14 @@ with (
     record('memo miss', {**retry, coverage: ticket('c')})
     record('wrong device', {coverage: ticket(), 'X-App-Platform': 'ios'})
     record('wrong content', {coverage: ticket()}, files=[{**claims[0], 'sha256': 'f' * 64}])
+    old_files = [{**claims[0], 'name': 'audio_fixture_1790000000.bin'}]
+    old_content = proofs.sync_content_id_from_claims('owner', [(f['name'], f['sha256']) for f in old_files])
+    old_ticket = proofs.issue_coverage_ticket(
+        'owner', device, 'target', old_content, 'a' * 64, 'b' * 64, 1024, now + 48
+    )
+    old_retry = {'X-Omi-Wal-Retry': proofs.issue_retry_handle('owner', device, 'target', old_files)}
+    record('old conversation', old_retry, files=old_files)
+    record('old coverage', {coverage: old_ticket}, files=old_files)
     record('prepare', {proofs.RECOVERY_HEADER: 'prepare', coverage: ticket()})
     record('invalid', {}, files=[])
 
