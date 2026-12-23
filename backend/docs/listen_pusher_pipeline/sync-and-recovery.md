@@ -85,7 +85,7 @@ and clears the boolean. This acknowledgement does not remove conversations alrea
 A crashed worker or failed acknowledgement can leave the boolean true; clients must not infer
 settlement from elapsed time. See the [rollout and verification note](changes/2026-12-10-import-cancellation-settlement.md).
 
-## Phone originals
+## Signed phone original retention
 
 [Signed](changes/2026-12-22-signed-phone-original.md) and [prior Python](changes/2026-12-23-python-record-owner.md) retention default off.
 
