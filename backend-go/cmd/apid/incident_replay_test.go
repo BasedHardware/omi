@@ -19,9 +19,7 @@ import (
 func missingUpload(t *testing.T, name string) (uploads, uploadFixture, string) {
 	t.Helper()
 	f := openUpload(t)
-	t.Setenv("GO_BATCH_PHONE_RETRY_ENABLED", "true")
-	t.Setenv("GO_BATCH_PHONE_RETRY_PERCENT", "100")
-	t.Setenv("GO_BATCH_PHONE_RETRY_PER_MINUTE", "8")
+	f.put(t, "rollout_cohorts/phone-upload-retry", map[string]any{"schema_version": 1, "environment": "prod", "open": true, "percent": 100, "chunks_per_minute": 8})
 	t.Setenv("SYNC_LEDGER_FENCE_MODE", "legacy")
 	f.b.mode = ModeRoutes
 	f.bind(t)
@@ -142,7 +140,7 @@ func TestIncidentReplay(t *testing.T) {
 	}
 }
 func TestMissingRetryFences(t *testing.T) {
-	for _, name := range []string{"disabled", "live", "prior_device", "new_device", "empty_target", "switch_off", "refunded", "refund_during_write", "wrong_keys", "cancelled", "purge", "deleted", "revocation", "corrupt", "allowance", "privacy", "epoch", "tombstone", "other_generation"} {
+	for _, name := range []string{"disabled", "mid_stop", "live", "prior_device", "new_device", "empty_target", "switch_off", "refunded", "refund_during_write", "wrong_keys", "cancelled", "purge", "deleted", "revocation", "corrupt", "allowance", "privacy", "epoch", "tombstone", "other_generation"} {
 		t.Run(name, func(t *testing.T) {
 			f, item, _ := missingUpload(t, "pcm")
 			exec := func(sql string) {
@@ -161,8 +159,9 @@ func TestMissingRetryFences(t *testing.T) {
 			case "prior_device":
 				exec(`UPDATE session_chunks SET metadata=metadata||'{"device_target":"older"}'::jsonb`)
 			case "disabled":
-				t.Setenv("GO_BATCH_PHONE_RETRY_ENABLED", "false")
-				f.bind(t)
+				f.put(t, "rollout_cohorts/phone-upload-retry", map[string]any{"open": false})
+			case "mid_stop":
+				f.objects.beforeChunk = func() { f.put(t, "rollout_cohorts/phone-upload-retry", map[string]any{"open": false}) }
 			case "switch_off":
 				t.Setenv("GO_BATCH_GPU_SECOND_TRANSCRIBER", "off")
 				f.bind(t)
@@ -217,20 +216,16 @@ func TestMissingRetryFences(t *testing.T) {
 func TestMissingRetryLimits(t *testing.T) {
 	now := time.Unix(1800000100, 0)
 	clock := func() time.Time { return now }
-	t.Setenv("GO_BATCH_PHONE_RETRY_ENABLED", "")
-	if missingRetryGate(clock) != nil {
+	g := missingRetryGate(clock)
+	if g(nil, uploadOwner, 1) {
 		t.Fatal("default enrollment")
 	}
-	t.Setenv("GO_BATCH_PHONE_RETRY_ENABLED", "true")
-	t.Setenv("GO_BATCH_PHONE_RETRY_PERCENT", "0")
-	t.Setenv("GO_BATCH_PHONE_RETRY_OWNER_SHA256", fmt.Sprintf("%x", sha256.Sum256([]byte(uploadOwner))))
-	t.Setenv("GO_BATCH_PHONE_RETRY_PER_MINUTE", "2")
-	g := missingRetryGate(clock)
-	if g("other", 1) || !g(uploadOwner, 2) || g(uploadOwner, 1) {
+	control := map[string]any{"schema_version": int64(1), "environment": "prod", "open": true, "percent": int64(0), "qa_owner_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(uploadOwner))), "chunks_per_minute": int64(2)}
+	if g(control, "other", 1) || !g(control, uploadOwner, 2) || g(control, uploadOwner, 1) || !g(control, uploadOwner, 0) {
 		t.Fatal("scope or budget")
 	}
 	now = now.Add(time.Minute)
-	if !g(uploadOwner, 1) {
+	if !g(control, uploadOwner, 1) {
 		t.Fatal("budget did not refresh")
 	}
 }

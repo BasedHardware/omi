@@ -24,7 +24,7 @@ import (
 
 // Store composes workerd's stores without introducing a second admission ledger.
 type Store struct {
-	AllowRetry                       func(string, int) bool
+	AllowRetry                       func(map[string]any, string, int) bool
 	DiscardRetry                     func(context.Context, string, map[session.IdempotencyKey]session.ObjectRef, func(session.IdempotencyKey) error) error
 	OrdinaryOnly, RetryDecodeFailure bool
 	Artifacts                        RecordArtifacts

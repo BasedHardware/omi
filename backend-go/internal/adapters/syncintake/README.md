@@ -135,13 +135,14 @@ encrypted, generation-pinned reference.
 
 ## Phone retry after a missing GPU upload
 
-Deploy the worker, status readers and apid before enabling retries. Leave
-`GO_BATCH_PHONE_RETRY_ENABLED` off to stop new repairs. Require the second
-transcriber on every worker and apid. Set `GO_BATCH_PHONE_RETRY_PERCENT`
-to 0 for a pilot with `GO_BATCH_PHONE_RETRY_OWNER_SHA256` (hex SHA-256
-of one QA UID). A stable owner percentage and
-`GO_BATCH_PHONE_RETRY_PER_MINUTE` (1 through 128 missing chunks per
-process) limit new attempts. Account for all replicas before increasing traffic.
+Deploy the worker, status readers and apid before enabling retries. Require
+the second transcriber on every worker and apid. The independent document
+`rollout_cohorts/phone-upload-retry` defaults closed. Require schema_version
+1, environment prod, open true, percent 0 for QA, qa_owner_sha256 set to one
+QA UID digest and chunks_per_minute between 1 and 128 per apid process.
+Account for all replicas before increasing the stable owner percentage.
+Set open false to stop repairs. Keep readers upgraded while accepted work
+drains. Leave the global ramp and intake control unchanged.
 
 Only the original owner and exact committed upload can repair a missing
 unsettled GPU chunk. Skip live or ambiguous device matches, refunded usage,

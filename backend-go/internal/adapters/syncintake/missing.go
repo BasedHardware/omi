@@ -17,7 +17,7 @@ type retryStore interface {
 }
 
 func (s *Store) retryMissing(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte, auth authority, status api.Status) (api.Status, error) {
-	if s.AllowRetry == nil || !b.OrdinaryWAL() || (status.State != "failed" && status.State != "partial_failure") || !s.AllowRetry(a.Tenant(), status.Failed) {
+	if s.AllowRetry == nil || !b.OrdinaryWAL() || (status.State != "failed" && status.State != "partial_failure") || status.Failed <= 0 || !s.retrySelected(ctx, a, status.Failed) {
 		return status, a.Err()
 	}
 	store, ok := s.Receipts.(retryStore)
@@ -42,7 +42,7 @@ func (s *Store) retryMissing(ctx context.Context, a queue.Admitting, b api.Batch
 		if e != nil {
 			return e
 		}
-		if !next.same(auth) || !next.planOK || !auth.planOK || next.plan.Plan != auth.plan.Plan || next.plan.PaidUntil != auth.plan.PaidUntil || next.plan.NewFree != auth.plan.NewFree {
+		if !s.retrySelected(ctx, a, 0) || !next.same(auth) || !next.planOK || !auth.planOK || next.plan.Plan != auth.plan.Plan || next.plan.PaidUntil != auth.plan.PaidUntil || next.plan.NewFree != auth.plan.NewFree {
 			return api.ErrUnavailable
 		}
 		return s.checkRetryTarget(ctx, a, binding)
@@ -117,4 +117,16 @@ func checkRetryCard(tx *docstore.Tx, uid, id string, r session.Session) error {
 		return api.ErrPrivacyBlocked
 	}
 	return nil
+}
+
+// The operator can stop retries independently of normal uploads. Without
+// an affirmative decision the original receipt remains the only response.
+func (s *Store) retrySelected(ctx context.Context, a queue.Admitting, charge int) bool {
+	var control row
+	err := s.Docs.FencedRead(ctx, a, a.Tenant(), func(tx *docstore.Tx) error {
+		var err error
+		control, err = read(tx, "rollout_cohorts", "phone-upload-retry")
+		return err
+	})
+	return err == nil && s.AllowRetry(control, a.Tenant(), charge)
 }

@@ -5,33 +5,31 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
-	"strconv"
 	"sync"
 	"time"
 )
 
-// One budget per serving process, measured in missing chunks per minute.
-// A named QA owner can exercise the path while percentage enrollment is zero.
-func missingRetryGate(now func() time.Time) func(string, int) bool {
-	if os.Getenv("GO_BATCH_PHONE_RETRY_ENABLED") != "true" {
-		return nil
-	}
+// One process budget, charged only at admission. A second read before
+// commit must see the owner still enabled, without using budget twice.
+func missingRetryGate(now func() time.Time) func(map[string]any, string, int) bool {
 	if v := os.Getenv("GO_BATCH_GPU_SECOND_TRANSCRIBER"); v != "" && v != "on" {
-		return nil
-	}
-	pct, parseErr := strconv.Atoi(os.Getenv("GO_BATCH_PHONE_RETRY_PERCENT"))
-	qa := os.Getenv("GO_BATCH_PHONE_RETRY_OWNER_SHA256")
-	limit, err := strconv.Atoi(os.Getenv("GO_BATCH_PHONE_RETRY_PER_MINUTE"))
-	if parseErr != nil || err != nil || limit < 1 || limit > 128 || pct < 0 || pct > 100 {
 		return nil
 	}
 	var mu sync.Mutex
 	var until time.Time
-	used := 0
-	return func(uid string, n int) bool {
-		hash := sha256.Sum256([]byte("phone-retry:" + uid))
-		if n < 1 || int(binary.BigEndian.Uint32(hash[:4])%100) >= pct && fmt.Sprintf("%x", sha256.Sum256([]byte(uid))) != qa {
+	var used int64
+	return func(policy map[string]any, uid string, n int) bool {
+		pct, ok := policy["percent"].(int64)
+		limit, validLimit := policy["chunks_per_minute"].(int64)
+		if policy["schema_version"] != int64(1) || policy["environment"] != "prod" || policy["open"] != true || !ok || !validLimit || pct < 0 || pct > 100 || limit < 1 || limit > 128 || n < 0 {
 			return false
+		}
+		hash := sha256.Sum256([]byte("phone-retry:" + uid))
+		if int64(binary.BigEndian.Uint32(hash[:4])%100) >= pct && fmt.Sprintf("%x", sha256.Sum256([]byte(uid))) != policy["qa_owner_sha256"] {
+			return false
+		}
+		if n == 0 {
+			return true
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -39,10 +37,10 @@ func missingRetryGate(now func() time.Time) func(string, int) bool {
 			until = t.Add(time.Minute)
 			used = 0
 		}
-		if n > limit-used {
+		if int64(n) > limit-used {
 			return false
 		}
-		used += n
+		used += int64(n)
 		return true
 	}
 }
