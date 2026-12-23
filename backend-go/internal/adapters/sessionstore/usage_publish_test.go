@@ -163,3 +163,59 @@ func TestPublishedSpeechIgnoresTheStoredDecision(t *testing.T) {
 		t.Fatalf("published all %v fresh %v tagged %v: %v", all, fresh, tagged, err)
 	}
 }
+
+// A funded owner's decision is stored as a huge stand-in, and a later engine may
+// store rows this one does not know. None of them is speech.
+func TestOnlyTheThreeReceiptsAreEverSpeech(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"o": {}})
+	s.Plans.Clock = clock.System{}
+	admitWithMetadata(t, s, "o", 1000, 100, `{}`, funded)
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ VALUES ('o','later:'||$1::text,$1,'none',999)`, thisMonth()); err != nil {
+		t.Fatal(err)
+	}
+	if all, fresh, tagged, err := s.OwnerSpeech(t.Context(), "o"); err != nil || len(all)+len(fresh)+len(tagged) != 0 {
+		t.Fatalf("nothing is transcribed: all %v fresh %v tagged %v: %v", all, fresh, tagged, err)
+	}
+	settleNext(t, s, "o", session.Result{SpeechSeconds: 50, Payload: []byte(`{"speech_seconds":1}`)})
+	admitWithMetadata(t, s, "o", 9000, 100, `{}`, funded)
+	if got := speechOf(t, s, "o"); got != 50 {
+		t.Fatalf("speech = %v, want 50", got)
+	}
+}
+
+// Seconds released by Process are reserved here and published. They are tagged
+// like claimed ones, so the edge adds them back and they come off once, and
+// settling gives back what they did not use.
+func TestProcessedSecondsComeOffOnce(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	s.Plans.Clock = clock.System{}
+	month := thisMonth()
+	admitWithMetadata(t, s, "free", 1000, 6000, `{}`, &session.AllowanceClaim{Seconds: 0, Period: month}) // held
+	setDecision(t, s, "free", 18000)
+	if state, seconds := processFor(t, s, "free", "press", time.Now()); state != "processing" {
+		t.Fatalf("released %q %v", state, seconds)
+	}
+	settleNext(t, s, "free", session.Result{SpeechSeconds: 2000, Payload: []byte(`{"speech_seconds":1}`)})
+	all, _, tagged, err := s.OwnerSpeech(t.Context(), "free")
+	if err != nil || all[month] != 2000 || tagged[month] != 2000 {
+		t.Fatalf("published %v, added back %v: %v", all, tagged, err)
+	}
+	// The edge signs 18000 - 2000 published + 2000 added back.
+	admitWithMetadata(t, s, "free", 90000, 1, `{}`, &session.AllowanceClaim{Seconds: 18000, Period: month})
+	if left, known := leftFor(t, s, "free", time.Now()); !known || left != 15999 {
+		t.Fatalf("left = %v, %v; want 15999", left, known)
+	}
+	if state, _ := processFor(t, s, "free", "press", time.Now()); state != "processing" {
+		t.Fatalf("a replayed press answers %q", state)
+	}
+}
+
+// setDecision replaces the owner's stored decision with a current one.
+func setDecision(t *testing.T, s *Store, uid string, seconds float64) {
+	t.Helper()
+	if _, err := s.pool.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=CASE request_key WHEN $2 THEN $4::float8 ELSE $5::float8 END
+ WHERE uid=$1 AND request_key IN ($2,$3)`, uid, claimKey+thisMonth(), claimAtKey+thisMonth(), seconds, float64(time.Now().Unix())); err != nil {
+		t.Fatal(err)
+	}
+}

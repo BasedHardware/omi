@@ -103,6 +103,7 @@ DISABLE_ONLY_SWITCHES = frozenset(
 # serve-mode parser, which treats an unset default-off switch as on.
 TRUE_ONLY_SWITCHES = frozenset(
     {
+        'BATCH_GO_USAGE_PUBLISH_ENABLED',
         'CLOUD_ADMISSION_GATE_ENABLED',
         'CAPTURE_RETRY_CAP_ENFORCED',
         'BATCH_HELD_REDRIVE_COUNTER_ENABLED',

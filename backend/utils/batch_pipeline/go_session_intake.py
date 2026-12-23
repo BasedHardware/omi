@@ -449,6 +449,9 @@ def allowance_claim(allowance, period):
         return 'funded', period
     if isinstance(remaining, bool) or not isinstance(remaining, int) or remaining <= 0:
         return 0, period
+    if allowance.go_published_seconds is None:
+        # Signing without it would take Go's own seconds off twice and hold audio that fits.
+        raise GoAdmissionUnavailable('allowance unresolved; retry')
     return remaining + max(0, allowance.go_published_seconds), period
 
 

@@ -63,6 +63,24 @@ def month_ref(user_ref: Any, date: datetime) -> Any:
     return user_ref.collection('monthly_usage_totals').document(f'{date.year}-{date.month:02d}')
 
 
+def _published(data: dict) -> int:
+    value = data.get(GO_PUBLISHED_FIELD, 0)
+    return int(value) if type(value) in (int, float) and math.isfinite(value) and value > 0 else 0
+
+
+def with_go_published(stats: dict, uid: str, date: datetime, *, firestore_client: Any) -> dict:
+    """Hourly rows hold Go's published seconds but not their count: read it from the month's total.
+
+    ``None`` when it cannot be read, so the caller never takes a missing answer for zero.
+    """
+    try:
+        snapshot = month_ref(firestore_client.collection('users').document(uid), date).get()
+        published = _published(snapshot.to_dict() or {})
+    except Exception:
+        return {**stats, GO_PUBLISHED_FIELD: None}
+    return {**stats, GO_PUBLISHED_FIELD: published} if published else stats
+
+
 def queue_increment(writer: Any, user_ref: Any, date: datetime, update_doc: dict) -> None:
     """Reuse source transforms and once receipts under the caller's publication fence."""
     increments = {key: update_doc[key] for key in FIELDS if key in update_doc}
@@ -214,6 +232,9 @@ def _rebuild(
             'days': days,
             'rebuilt_at': datetime.now(timezone.utc),
         }
+        if published := _published(current):
+            # Not derivable from the hourly rows, and Go's reservations outlive a rebuild or a reset.
+            data[GO_PUBLISHED_FIELD] = published
         # Replace: a reset may have invalidated stale daily fields, and concurrent
         # increments must conflict/retry rather than merge into an old baseline.
         transaction.set(ref, data)
@@ -269,10 +290,8 @@ def read_monthly_totals(
                             for key in FIELDS:
                                 stats[key] += values.get(key, 0)
             _observe_total(uid, date, start_date, stats, firestore_client, read_time, epoch, shadow_metadata)
-            published = data.get(GO_PUBLISHED_FIELD, 0)
-            if type(published) in (int, float) and math.isfinite(published) and published > 0:
-                return {**stats, GO_PUBLISHED_FIELD: int(published)}
-            return stats
+            published = _published(data)
+            return {**stats, GO_PUBLISHED_FIELD: published} if published else stats
     except Exception:
         # Do not retain a stale total on transaction/read failure.
         pass
