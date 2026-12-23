@@ -32,8 +32,8 @@ class BetaCacheUnavailable(Exception):
 
 
 def fence_beta_pointer(generation: int) -> None:
-    # A transaction can retry. This marker has no servable manifest and only
-    # a committed pointer at this generation or later can replace it.
+    # Retrying renews a pending marker without replacing an already committed
+    # release at the same generation. The marker itself has no servable manifest.
     marker = {"pointer": {"generation": generation}, "pending": True}
     if publish_beta_pointer_release(marker) is None:
         raise BetaCacheUnavailable
