@@ -873,7 +873,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           update: (_, conversations, tasks, previous) => previous!..bind(conversations, tasks),
         ),
         ChangeNotifierProvider(lazy: true, create: (context) => GoalsProvider()..init()),
-        ChangeNotifierProvider(create: (context) => SyncProvider()),
+        ChangeNotifierProvider(create: (context) {
+          final sync = SyncProvider();
+          context.read<UsageProvider>().onUpgradeMinutes = sync.uploadLinkedAudioAfterUpgrade;
+          return sync;
+        }),
         ChangeNotifierProvider(lazy: true, create: (context) => TaskIntegrationProvider()),
         ChangeNotifierProvider(lazy: true, create: (context) => IntegrationProvider()),
         ChangeNotifierProvider(lazy: true, create: (context) => MessagingChannelsProvider()),

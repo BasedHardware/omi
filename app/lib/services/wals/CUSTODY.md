@@ -53,7 +53,7 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 | `omibatchwatch` | Apple Watch recovery copy, one per minute | dropped when the live safety copy already covers it; otherwise auto |
 | `omibatchoverflow` | on-device overflow | admitted by `services/on_device/on_device_overflow_intake.dart` as `onDeviceOnly` custody |
 | pendant ring drain (on-device STT) | drained device audio while the user chose on-device transcription | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
-| server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left. A recording that is linked to a conversation, repairs a transcript or has a record wait uploads instead (`needsServerRecordAnswer`), because only the server knows whether it already holds the audio. If the server answers `kept_on_device` for a linked one, it stays a phone backup and is never transcribed here; a load at least a day later returns it to the upload path. A row an older build kept without asking returns on load |
+| server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes": newest first, what the remaining minutes cover) returns it to the upload path. One linked to a conversation (`isLinkedAudioKept`) is never transcribed here, because that could make a duplicate; the same button takes it, and so does an upgrade (`releaseLinkedAudioForUpgrade`: all of it on a plan without a monthly limit, what fits on the first read after a free account that was out moved to a limited plan). A new month alone releases nothing. A copy with `serverAudio` proof is neither counted nor sent. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left. A recording with a record wait and no linked conversation uploads instead, because only the server knows whether it already holds the audio. A row an older build saved with both returns to the upload path on load |
 
 Overflow discovery runs before native migration retires the legacy owners file, and also in
 `OnDeviceRunner` (foreground and background). This replaces the old dependency on the Home
@@ -457,6 +457,8 @@ which also allows one retry after 24 hours. Any subsequent 503 keeps that
 daily delay. A request consisting entirely of daily probes does not extend
 the recording-wide wait for unsent files. Earlier parks have no stored
 reason and remain parked. The phone keeps the audio on disk.
+A job that fails after the server held its file for the monthly allowance (`failedHold`) puts the file on
+the same daily delay, because the answer does not say whether the hold only expired.
 No timer forces an upload. Auto-Sync, manual retries and daily coverage recovery
 all respect the daily deadline, permanent parks and account limits.
 On either upload route, only a 409 with a top-level `record_capture_privacy_blocked`
@@ -576,7 +578,8 @@ them as pending. Sync details shows only Your Omi, On your Omi, Waiting to uploa
 when untranscribed phone-only audio exists, On-device only (never `phoneBackup`); backup-copy
 duration goes only into "Copy details for support". Display only: disk custody, retention,
 deletion, `WalProcessing`, upload eligibility and the record-wait pacing above are unchanged, and
-backup copies still upload. Guard: `test/widgets/sync_display_truth_render_test.dart`.
+backup copies still upload. Linked recordings the allowance kept (`isLinkedAudioKept`) are the exception: the
+phone-kept card counts them, because the person's minutes or an upgrade can send them. Guard: `test/widgets/sync_display_truth_render_test.dart`.
 
 ## Offline Sync cleanup acceptance (#24783)
 

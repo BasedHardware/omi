@@ -24,6 +24,9 @@ class RecordingWaitDeferrals {
   final Map<String, ({int deadlineMs, int baseSeconds, int firstMs})> _waits = {};
   // Keep the persisted wait tuples readable by clients that predate daily probes.
   final Set<String> _daily = {};
+  // Files the server held for the monthly allowance and then failed. An accepted resend clears the
+  // wait but not this, so a second failure waits a day too.
+  final Set<String> _failedHolds = {};
   // Keep the original -1 deadline for older clients. A missing, malformed
   // or unrecognised tag never turns a permanent park into a retry.
   final Map<String, ({String fingerprint, int nextMs})> _accountHolds = {};
@@ -199,6 +202,25 @@ class RecordingWaitDeferrals {
     await _save();
   }
 
+  bool failedHold(String? key) {
+    if (key == null) return false;
+    _loadOwner();
+    return _failedHolds.isNotEmpty && _failedHolds.contains(_storageKey(key));
+  }
+
+  Future<void> deferFailedHold(String? key) async {
+    if (key == null) return;
+    _loadOwner();
+    _failedHolds.add(_storageKey(key));
+    await defer({key}, null, park: true, allowDailyRetry: true);
+  }
+
+  Future<void> settleFailedHold(String? key) async {
+    if (!failedHold(key)) return;
+    _failedHolds.remove(_storageKey(key!));
+    await _save();
+  }
+
   Future<void> clear(Set<String> keys) async {
     if (keys.isEmpty) return;
     _loadOwner();
@@ -239,6 +261,7 @@ class RecordingWaitDeferrals {
     _accountHolds.clear();
     _waits.clear();
     _daily.clear();
+    _failedHolds.clear();
     _maxDeadlineMs = 0;
     _hasParked = false;
     if (owner.isEmpty) return;
@@ -278,6 +301,8 @@ class RecordingWaitDeferrals {
           }
         }
       }
+      final failedHolds = decoded['failedHolds'];
+      if (failedHolds is List) _failedHolds.addAll(failedHolds.whereType<String>());
       final daily = decoded['daily'];
       if (daily is List) _daily.addAll(daily.whereType<String>().where(_waits.containsKey));
     } on FormatException {
@@ -295,6 +320,7 @@ class RecordingWaitDeferrals {
         jsonEncode({
           if (owner == prefs.uid) 'owner': owner else 'ownerHash': _storageKey(owner),
           if (_daily.isNotEmpty) 'daily': _daily.toList(),
+          if (_failedHolds.isNotEmpty) 'failedHolds': _failedHolds.toList(),
           if (_accountHolds.isNotEmpty)
             'accountDisabled': {
               for (final entry in _accountHolds.entries) entry.key: [entry.value.fingerprint, entry.value.nextMs],

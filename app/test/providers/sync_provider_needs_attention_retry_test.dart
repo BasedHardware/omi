@@ -171,6 +171,31 @@ void main() {
     expect(private.onDeviceOnly, isTrue);
   });
 
+  test('this month’s minutes and an upgrade both send linked recordings through the real provider', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    TranscriptionAllowanceCache.replace(
+        const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'plan_allowance', remainingSeconds: 60));
+    addTearDown(TranscriptionAllowanceCache.clear);
+    final [newest, older] = [
+      for (final (name, age) in [('newest.bin', 900), ('older.bin', 90000)])
+        (await diskWal(name, timerStart: now - age))
+          ..conversationId = 'conversation-$name'
+          ..capturedOnDeviceOnly = false
+          ..onDeviceOnly = true
+          ..keptForAllowance = true
+    ];
+    final syncProvider = await start([older, newest]);
+    expect(syncProvider.derivedWals.linkedKeptSeconds, 120);
+    expect(await syncProvider.uploadPhoneKeptAudio(), 1);
+    expect(older.isLinkedAudioKept, isTrue);
+    await syncProvider.uploadLinkedAudioAfterUpgrade(null);
+    expect(uploads, [
+      ['newest.bin'],
+      ['older.bin']
+    ]);
+    expect(syncProvider.derivedWals.linkedKeptSeconds, 0);
+  });
+
   test('the provider skips a phone-only backlog and sends only the reviewed historical files', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     SharedPreferencesUtil().uid = 'owner';

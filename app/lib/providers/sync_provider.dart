@@ -29,6 +29,7 @@ import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/experiments/pendant_ring_drain_gate.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/wals.dart';
@@ -1251,10 +1252,25 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// "Use this month's minutes" (phone-first free tier, SCA-6157 C): recordings the server kept on
   /// this phone go back to the ordinary cloud upload path and a sync starts. Returns how many moved.
+  /// Newest first, and only what this month's minutes still cover.
   Future<int> uploadPhoneKeptAudio() async {
-    final released = await _phoneLedger.releaseKeptAudioForUpload();
+    final released =
+        await _phoneLedger.releaseKeptAudioForUpload(maxSeconds: TranscriptionAllowanceCache.current?.remainingSeconds);
     if (released > 0) await syncWals();
     return released;
+  }
+
+  /// A paid plan can take the linked recordings the free allowance kept on this phone.
+  Future<void> uploadLinkedAudioAfterUpgrade(int? maxSeconds) async {
+    final generation = _sessionGeneration;
+    try {
+      await initialized;
+      if (!_isCurrent(generation) || _deviceSyncs?.transfersHeldForClear == true) return;
+      final released = await _phoneLedger.releaseLinkedAudioForUpgrade(maxSeconds: maxSeconds);
+      if (released > 0 && _isCurrent(generation)) await syncWals(trigger: WakeTrigger.phoneBacklogReady);
+    } catch (e) {
+      Logger.debug('SyncProvider: linked audio release after an upgrade failed: ${e.runtimeType}');
+    }
   }
 
   Future<void> syncWals({WakeTrigger trigger = WakeTrigger.userRetry}) async {

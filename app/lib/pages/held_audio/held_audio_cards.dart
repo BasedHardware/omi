@@ -223,7 +223,8 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
 
   @override
   Widget build(BuildContext context) {
-    final seconds = context.select<SyncProvider?, int>((p) => p?.derivedWals.phoneKeptSeconds ?? 0);
+    final forPhone = context.select<SyncProvider?, int>((p) => p?.derivedWals.phoneKeptSeconds ?? 0);
+    final seconds = forPhone + context.select<SyncProvider?, int>((p) => p?.derivedWals.linkedKeptSeconds ?? 0);
     if (seconds <= 0) return const SizedBox.shrink();
     final usage = context.watch<UsageProvider?>();
     final paid = usage?.subscription?.subscription.plan.isPaid ?? false;
@@ -231,11 +232,14 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
       listenable: _controller,
       builder: (context, _) => PhoneKeptAudioCardView(
         seconds: seconds,
-        engine: _controller.runnerEnabled ? phoneKeptEngineState(_controller) : PhoneKeptEngineState.unsupported,
+        // The phone never transcribes linked recordings: alone, the card must not promise it.
+        engine: _controller.runnerEnabled && forPhone > 0
+            ? phoneKeptEngineState(_controller)
+            : PhoneKeptEngineState.unsupported,
         canUseMinutes: usage?.hasAllowanceLeft ?? false,
         canUpgrade: (usage?.showSubscriptionUI ?? false) && !paid,
         uploading: _uploading,
-        onProcessOnPhone: () => unawaited(_controller.transcribeNow(seconds: seconds)),
+        onProcessOnPhone: () => unawaited(_controller.transcribeNow(seconds: forPhone)),
         onUseMinutes: _useMinutes,
         onUpgrade: () => openHeldAudioPlans(context),
       ),
@@ -390,7 +394,8 @@ class HeldAudioSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final kept = context.select<SyncProvider?, int>((p) => p?.derivedWals.phoneKeptSeconds ?? 0);
+    final kept = context.select<SyncProvider?, int>(
+        (p) => (p?.derivedWals.phoneKeptSeconds ?? 0) + (p?.derivedWals.linkedKeptSeconds ?? 0));
     final held = context.select<UsageProvider?, CloudHeldAudio?>((p) => p?.cloudHeldAudio);
     if (kept <= 0 && held == null) return const SizedBox.shrink();
     return Padding(
