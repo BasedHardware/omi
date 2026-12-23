@@ -335,7 +335,7 @@ class TrialEndingNotificationCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Omi',
+                    'Omi', // omi-ux-allow: hardcoded-text -- Omi is the product name.
                     style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
                   ),
                   const SizedBox(height: 3),
