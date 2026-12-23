@@ -6,8 +6,10 @@ from unittest.mock import Mock
 
 import pytest
 
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, ORIGINAL_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from routers import sync
+from utils.sync import resume_policy as policy
 from tests.unit.test_record_wal_rollover import (
     CID,
     FIRST,
@@ -74,6 +76,37 @@ def test_opt_in_needs_positive_authority_again(rollover, check, sid):
         assert response.json() == {'allowed': flag is True}
     del rollover.rows[ACCOUNT][FIELD]
     assert check(sid).json() == {'allowed': False}
+
+
+def counted(action):
+    def read():
+        return {result: policy.resume_checks.labels(result)._value.get() for result in ('allowed', 'unset', 'refused')}
+
+    before = read()
+    action()
+    return {result: value - before[result] for result, value in read().items() if value != before[result]}
+
+
+@pytest.mark.parametrize('key', [FIRST, ROW_PATH])
+def test_one_saved_original_does_not_park_its_siblings(rollover, check, key):
+    rollover.rows[key][ORIGINAL_FIELD] = 1
+    assert check().json() == {'allowed': True}
+
+
+@pytest.mark.parametrize('custody', [SETTLED_FIELD, RETAINED_DONORS_FIELD, MERGE_TARGET_FIELD])
+def test_other_custody_still_refuses(rollover, check, custody):
+    rollover.rows[ROW_PATH].update({ORIGINAL_FIELD: 1, custody: 'held'})
+    assert check().json() == {'allowed': False}
+
+
+def test_an_unset_account_setting_stays_refused_and_is_counted_apart(rollover, check):
+    assert counted(check) == {'allowed': 1}
+    for flag, result in [(None, 'unset'), (False, 'refused'), (0, 'refused')]:
+        rollover.rows[ACCOUNT][FIELD] = flag
+        assert counted(check) == {result: 1}
+    del rollover.rows[ACCOUNT][FIELD]
+    assert counted(check) == {'unset': 1}
+    assert check().json() == {'allowed': False}
 
 
 @pytest.mark.parametrize(
