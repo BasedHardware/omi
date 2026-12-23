@@ -5063,6 +5063,11 @@ KNOWN_TERMINAL_WRITERS = {
         ): 'known_extra_writer: dead_letter',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
         ('database/conversation_tombstones.py', 'accept_deletion.body'): 'known_extra_writer: deletion_tombstone',
+        # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
+        (
+            'database/go_conversation_purge.py',
+            'delete_document.commit',
+        ): 'known_extra_writer: merge redirect without a status field',
         (
             'database/conversation_processing_recovery.py',
             '_complete_orphan_conversation_txn',

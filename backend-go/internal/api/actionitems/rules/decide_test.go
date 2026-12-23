@@ -19,6 +19,11 @@ func TestAdmitDecidesAccessToOneRow(t *testing.T) {
 		{name: "a soft-deleted row is missing", found: true, row: rules.Fields{"deleted": true}, want: rules.AccessMissing},
 		{name: "a soft-deleted locked row is missing, never payable", found: true, row: rules.Fields{"deleted": true, "is_locked": true}, want: rules.AccessMissing},
 		{name: "a locked row needs a paid plan", found: true, row: rules.Fields{"is_locked": true}, want: rules.AccessLocked},
+		{name: "a quarantined row is missing", found: true, row: rules.Fields{"pre_pairing_quarantined": true}, want: rules.AccessMissing},
+		{name: "a row with the quarantine reason is missing", found: true, row: rules.Fields{"home_hidden_reason": "pre_account_untrusted_capture"}, want: rules.AccessMissing},
+		{name: "a hidden locked row is missing, never payable", found: true, row: rules.Fields{"hidden": true, "is_locked": true}, want: rules.AccessMissing},
+		{name: "a suppressed row is missing", found: true, row: rules.Fields{"suppressed": true}, want: rules.AccessMissing},
+		{name: "only the boolean true and the one reason hide a row", found: true, row: rules.Fields{"pre_pairing_quarantined": false, "home_hidden_reason": "other", "hidden": "true", "suppressed": int64(1)}, want: rules.AccessAllowed},
 		{name: "deleted false does not hide a row", found: true, row: rules.Fields{"deleted": false}, want: rules.AccessAllowed},
 		{name: "an ordinary row is allowed", found: true, row: rules.Fields{"description": "x"}, want: rules.AccessAllowed},
 	}
@@ -164,6 +169,7 @@ func TestIfNoneMatchComparesWeakly(t *testing.T) {
 func TestJudgeShareDecidesWhetherAShareCanBeAccepted(t *testing.T) {
 	t.Parallel()
 	open, locked, gone := rules.Fields{"description": "x"}, rules.Fields{"is_locked": true}, rules.Fields{"deleted": true}
+	hidden := rules.Fields{"hidden": true, "is_locked": true}
 	cases := []struct {
 		name     string
 		rows     []rules.Fields
@@ -171,6 +177,8 @@ func TestJudgeShareDecidesWhetherAShareCanBeAccepted(t *testing.T) {
 		eligible []int
 	}{
 		{name: "every shared task was deleted", rows: []rules.Fields{nil, gone}, want: rules.ShareGone},
+		{name: "a hidden task counts as deleted", rows: []rules.Fields{hidden}, want: rules.ShareGone},
+		{name: "a hidden task is not copied", rows: []rules.Fields{hidden, open}, want: rules.ShareAcceptable, eligible: []int{1}},
 		{name: "the tasks exist but all are locked", rows: []rules.Fields{locked, gone}, want: rules.ShareLocked},
 		{name: "only the unlocked existing tasks are copied", rows: []rules.Fields{locked, open, nil, open}, want: rules.ShareAcceptable, eligible: []int{1, 3}},
 	}
