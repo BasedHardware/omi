@@ -37,6 +37,7 @@ class Original:
     file: dict
     binding: dict
     authorized: Callable[[FirestoreTransaction, bool], bool]
+    old: bool = False
 
     def transaction(self, store, receipt=None):
         """Reserve before writing. Re-read both conversations and the complete job at commit."""
@@ -65,7 +66,7 @@ class Original:
                 store.client, store.namespace, tx, read_budget=ArtifactReadBudget(time.monotonic() + 3, 0, 0)
             )
             snap = ref.get(transaction=tx)
-            if not selected_original_owner(uid) or not self.authorized(view, snap.exists):
+            if not selected_original_owner(uid, old=self.old) or not self.authorized(view, snap.exists):
                 raise receipts.HandoffConflict('original authority changed')
             target = store.client.collection('users').document(uid).collection('conversations').document(cid)
             current = target.get(transaction=tx).to_dict() or {}

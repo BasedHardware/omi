@@ -8,7 +8,7 @@ import re
 import struct
 from time import time
 
-from config.record_wal_packet_diff import selected_old_original_owner, selected_unsigned_owner
+from config.record_wal_packet_diff import selected_original_owner, selected_unsigned_owner
 from utils import encryption
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.batch_pipeline.record_wal_duplicate import rollover_qualifier
@@ -26,7 +26,7 @@ class Candidate:
     original_only: bool = False
 
     def selected(self, uid: str) -> bool:
-        return selected_old_original_owner(uid) if self.original_only else selected_unsigned_owner(uid)
+        return selected_original_owner(uid, old=True) if self.original_only else selected_unsigned_owner(uid)
 
     def permits(self, row, epoch, files):
         # The routing shortcut can report epoch zero. The live snapshot must always
@@ -69,7 +69,9 @@ def candidate(uid, request, pin, record_end):
     if not request or not uid or pin.engine != 'python':
         return None
     original_only = not selected_unsigned_owner(uid)
-    if original_only and (not selected_old_original_owner(uid) or request.scope['path'] != '/v2/sync-local-files'):
+    if original_only and (
+        not selected_original_owner(uid, old=True) or request.scope['path'] != '/v2/sync-local-files'
+    ):
         return None
     cutoff = time() - 6 * 3600
     if not record_end or not 0 < record_end < cutoff:

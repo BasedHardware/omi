@@ -409,6 +409,7 @@ async def completed(
     *,
     claims=None,
     unsigned=None,
+    signed_original_only=False,
     proof=None,
 ):
     if not all(
@@ -416,6 +417,8 @@ async def completed(
     ):
         return None, 'invalid_identity'
 
+    if signed_original_only and (unsigned is not None or not claims or len(paths) != 1):
+        return None, 'unsupported'
     old_original = unsigned if unsigned is not None and unsigned.original_only else None
     if old_original is not None and (
         not claims or len(paths) != 1 or old_original.receipt is not None or not old_original.selected(uid)
@@ -476,7 +479,7 @@ async def completed(
             ),
             artifacts=artifacts,
             allow_chunk_windows=False,
-            original_only=old_original is not None,
+            original_only=signed_original_only or old_original is not None,
             proof=proof,
             attestation=before.intake.get(SOURCE_FIELD),
         )
@@ -486,7 +489,7 @@ async def completed(
             and (unsigned is None or old_original is not None)
             and claims
             and len(files) == 1
-            and selected_original_owner(uid)
+            and selected_original_owner(uid, old=old_original is not None)
         ):
             budget.timeout(1)
             row = before.authority['conversations'][cid]
@@ -495,8 +498,6 @@ async def completed(
                 return packets.PacketDiff('authority_refused'), None
 
             def authorized(view, reserved):
-                if old_original is not None and not old_original.selected(uid):
-                    return False
                 current = snapshot(view)
                 if current is None:
                     return False
@@ -533,9 +534,10 @@ async def completed(
                     content_id=content_id,
                 ),
                 authorized,
+                old=old_original is not None,
             )
         # A separate copy is the only permitted success. Even a match cannot release this file.
-        if old_original is not None:
+        if signed_original_only or old_original is not None:
             return result, None
         duration = sum(packet.ticks for _, _, frames in staged for packet in frames) / CLOCK_RATE
         if (
