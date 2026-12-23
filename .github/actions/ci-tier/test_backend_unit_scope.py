@@ -393,6 +393,8 @@ class EmulatorWorkflow(unittest.TestCase):
         proofs = self.JOBS["emulator-proofs"]
         self.assertEqual([step.get("id") for step in self.steps("merge_group")],
                          ["checkout", "merge-group-diff", "scope"])
+        # The scope reads the diff and two scripts; the whole backend tree is not an input.
+        self.assertEqual(self.steps("merge_group")[0]["with"]["sparse-checkout"].split(), [".github", "scripts"])
         # The nightly caller is scheduled or dispatched and has no diff: no answer means the proofs apply.
         for event in ("schedule", "workflow_dispatch"):
             self.assertEqual([step.get("id") for step in self.steps(event)], ["checkout"])
