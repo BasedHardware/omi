@@ -1691,9 +1691,9 @@ checks:
     reason: "#9843 Rung-0: desktop Swift CI must pin its toolchain and cache on Package.resolved; the pin (version+build+app path) lives only in desktop/macos/ci/xcode-pin.json and the workflow, runner script, and the two Codemagic desktop Swift workflows must agree with it (#12867/#13548 ship-vs-CI divergence class)"
   - id: desktop-windows-ci-contract
     command: ["python3", ".github/scripts/test_desktop_windows_ci_contract.py"]
-    triggers: [".github/workflows/desktop-windows-ci.yml", ".github/scripts/test_desktop_windows_ci_contract.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/desktop-windows-ci.yml", ".github/scripts/test_desktop_windows_ci_contract.py", "desktop/windows/scripts/check-packaged-login.ps1", "desktop/windows/scripts/check-upgrade-profile.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "PR #11447: Linux Electron package smoke retries transient postinstall downloads without masking persistent failures"
+    reason: "PR #11447: retry transient Linux downloads. #10738 and #10849: verify installed Windows startup and upgrade before artifact upload."
   - id: firestore-schema-queue-tests
     command: ["python3", ".github/scripts/test_firestore_schema_queue.py"]
     triggers: [".github/workflows/gcp_firestore_indexes.yml", ".github/scripts/check-deployment-concurrency.py", ".github/scripts/test_firestore_schema_queue.py", "backend/scripts/firestore_workflow_policy.py", ".github/checks-manifest.yaml"]
