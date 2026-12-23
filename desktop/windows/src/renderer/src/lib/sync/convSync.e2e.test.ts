@@ -257,7 +257,7 @@ describe.skipIf(!OPTED_IN || (!DIRECT_TOKEN && !REFRESH_TOKEN))('conversation sy
     // ---- 5. The unconfirmed-dedupe rule finds it in the REAL list -----------
     const list = await listConversations()
     const match = findCloudMatch(
-      { startedAt: sessionStart, endedAt, segmentCount: segments.length },
+      { ...conv, syncState: 'unconfirmed', segmentCount: segments.length },
       list as Array<{ id: string; started_at?: string | null; finished_at?: string | null }>
     )
     expect(match, 'findCloudMatch locates our conversation in the live list').toBe(createdId)
