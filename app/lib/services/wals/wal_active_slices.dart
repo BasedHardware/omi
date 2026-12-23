@@ -1,3 +1,5 @@
+// The ledger rows each hot path asks for, kept current one changed row at a time.
+// It is a derived view only: the tracked list and the WAL fields stay the source of truth for custody.
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';

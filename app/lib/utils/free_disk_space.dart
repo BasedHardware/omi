@@ -1,3 +1,5 @@
+// The app's only reader of free disk space, so capture paths share one answer instead of each asking iOS.
+// A kept answer must never hide a floor: near one, every call asks the volume again.
 import 'dart:io';
 
 import 'package:disk_space_2/disk_space_2.dart';
