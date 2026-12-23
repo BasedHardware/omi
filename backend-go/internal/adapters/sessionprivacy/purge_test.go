@@ -148,6 +148,45 @@ func TestPurgePreservesOnlyFlushedBackfillUsage(t *testing.T) {
 	}
 }
 
+// Deleting a conversation keeps the seconds it used and returns the rest: a
+// transcribed clip keeps its speech, one never transcribed keeps nothing, and one
+// whose books are already settled changes nothing. An odd row is deleted too.
+func TestPurgeReturnsReservedSecondsTheConversationDidNotUse(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid) VALUES ('owner');
+ INSERT INTO owner_usage(uid) VALUES ('owner');
+ INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES
+ ('owner','monthly:2026-12','2026-12','processing',7510),('owner','speech:2026-12','2026-12','none',410);
+ INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','conv',0,20000);
+ INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,speech_seconds,metadata) VALUES
+ ('owner','spoken','s',0,3600,'complete',360,'{"free_period":"2026-12","free_reserved":3600}'),
+ ('owner','waiting','s',4000,7600,'pending',0,'{"free_period":"2026-12","free_reserved":3600}'),
+ ('owner','settled','s',8000,8100,'complete',50,'{"free_period":"2026-12","free_reserved":100,"free_settled":true}'),
+ ('owner','odd','s',9000,9100,'pending',0,'{"free_period":"2026-12","free_reserved":"x"}'),
+ ('owner','plain','s',9200,9300,'pending',0,NULL);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if worked, err := s.Purge(ctx, func(context.Context, string, string) error { return nil }, nil); !worked || err != nil {
+			t.Fatalf("purge %t %v", worked, err)
+		}
+	}
+	assertPurgeRows(t, s, 0)
+	var reserved, speech float64
+	if err := s.pool.QueryRow(ctx, `SELECT max(seconds) FILTER (WHERE request_key='monthly:2026-12'),
+ max(seconds) FILTER (WHERE request_key='speech:2026-12') FROM session_audio_reservations`).Scan(&reserved, &speech); err != nil {
+		t.Fatal(err)
+	}
+	if reserved != 7510-3240-3600 || speech != 410 {
+		t.Fatalf("reserved %v, speech %v; want 670 and 410", reserved, speech)
+	}
+}
+
 func TestOldestPendingAges(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
