@@ -52,7 +52,10 @@ func TestStagingRemovesOnlyExactVersionInChunkPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	staging := SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev"}
-	if err := staging.RemoveStaged(t.Context(), "owner", key); err != nil || !deleted.Load() {
-		t.Fatalf("object was not deleted: %v", err)
+	if gone, err := staging.RemoveStaged(t.Context(), "owner", key, func() bool { return true }); gone || err != nil || deleted.Load() {
+		t.Fatalf("deleted after the time was up: gone=%t %v", gone, err)
+	}
+	if gone, err := staging.RemoveStaged(t.Context(), "owner", key, func() bool { return false }); !gone || err != nil || !deleted.Load() {
+		t.Fatalf("object was not deleted: gone=%t %v", gone, err)
 	}
 }
