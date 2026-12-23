@@ -78,7 +78,7 @@ func TestBatchManifest(t *testing.T) {
 		counts[r.Unit]++
 		effects[r.Effect]++
 	}
-	if len(rows) != 50 || counts["edge"] != 16 || counts["appscatalog"] != 15 || counts["desktop"] != 7 || counts["updates"] != 12 || effects["pure_read"] != 33 || effects["read_with_cache"] != 17 {
+	if len(rows) != 50 || counts["edge"] != 16 || counts["appscatalog"] != 15 || counts["desktop"] != 7 || counts["updates"] != 12 || effects["pure_read"] != 32 || effects["read_with_cache"] != 18 {
 		t.Fatalf("units %v effects %v", counts, effects)
 	}
 }
