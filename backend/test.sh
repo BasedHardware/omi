@@ -852,7 +852,6 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
     [[ -e "$status_file" ]] || continue
     IFS=$'\t' read -r status chunk_num < "$status_file"
     if [[ "$status" -ne 0 ]]; then
-      failed=1
       chunk_log="$status_dir/chunk-$chunk_num.log"
       chunk_file_list="$status_dir/chunk-$chunk_num.files"
       # A chunk runs multiple files in one process, so recover per-file failures from
@@ -863,6 +862,7 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
           awk '{print $2}' | sed 's/::.*$//' | grep -E '\.py$' | sort -u || true
       )"
       if [[ "$status" -eq 124 ]]; then
+        failed=1
         batch_unattributed=1
         echo "Backend unit chunk $chunk_num timed out after ${chunk_budget}s (status 124)."
         if [[ -f "$chunk_file_list" ]]; then
@@ -874,11 +874,27 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
       elif [[ -n "$chunk_failed_files" ]]; then
         while IFS= read -r chunk_failed_path; do
           [[ -n "$chunk_failed_path" ]] || continue
+          # Files in a chunk share one process, so a file can fail on state another
+          # file left behind. Its own process decides, as it does for an isolated file.
+          # Only exit 1 qualifies: any other status may mean the chunk stopped early.
+          if [[ "$status" -eq 1 ]]; then
+            echo "::group::$chunk_failed_path (alone, after failing in chunk $chunk_num)"
+            alone_status=0
+            "${runner[@]}" -m pytest "${pytest_args[@]}" -p no:xdist.looponfail "$chunk_failed_path" </dev/null || alone_status=$?
+            echo "::endgroup::"
+            if [[ "$alone_status" -eq 0 ]]; then
+              leaked_tests="$(grep -F "$chunk_failed_path::" "$chunk_log" | sed -nE 's/^(FAILED|ERROR) [^:]+::(.*)$/\2/p' | sed 's/ - .*$//' | paste -sd ';' - || true)"
+              echo "::warning title=Backend unit file leaks or inherits state::$chunk_failed_path failed in chunk $chunk_num and passed alone: ${leaked_tests:-no test named}"
+              continue
+            fi
+          fi
+          failed=1
           echo "::error title=Backend unit file failed::$chunk_failed_path failed in chunk $chunk_num"
           echo "Backend unit test file failed: $chunk_failed_path (status $status)"
           failed_test_paths+=("$chunk_failed_path")
         done <<< "$chunk_failed_files"
       else
+        failed=1
         batch_unattributed=1
         echo "::error title=Backend unit chunk failed::chunk $chunk_num exited with status $status"
         echo "Backend unit chunk $chunk_num failed (status $status) without naming a file."

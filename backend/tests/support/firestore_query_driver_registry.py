@@ -211,7 +211,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '00575f5010e97b60669bf18b777c9c84ac688f2457136650fceef8f9198e194c',
-    'database.conversations_v3.commit_projection': 'fcb8649cefe30e5ee99d3545f1f1ff4e443ee9f142927485bee0ae76cc1010dc',
+    'database.conversations_v3.commit_projection': '028c2117018a0a65d744be549eb8c79a85a9dd09eef21d9880fa21ab502b3ee5',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -4091,7 +4091,7 @@ for entry in (
         reason='Multipart removals enumerate bounded child IDs in the parent transaction. '
         'Refinement and live repair use the same bounded donor-task query and write point markers with donor redirects. '
         'Backfill uses that task query and scans projected memory links before writing a removal marker and deleting. '
-        'The WAL custody guard uses the existing observation rows before donor-task queries or projection writes. '
+        'Original playback handles and changes to their claimant use the existing transactional snapshots and planned rows. '
         'The Home index bit is derived from the flags already present in those writes. '
         'Native settlement only updates existing documents and their recording claims. '
         'Write elision uses only the projection snapshots already read under revision fences. '
