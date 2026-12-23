@@ -219,6 +219,9 @@ class TranscriptionService: @unchecked Sendable {
   /// would overrun the server's 90 s transcription replay window.
   static let replayBurstBytes = 160_000
   private static let replayTickSeconds: TimeInterval = 0.5
+  /// How long a final stop keeps the socket open to send the tail of a replay.
+  static let tailDrainSeconds: TimeInterval = 10
+  private(set) var tailDrain: Task<Void, Never>?
   /// True while a replay is draining. Guarded by `audioBufferLock`, as is the task.
   private var replayPacerRunning = false
   private var replayPacerTask: Task<Void, Never>?
@@ -249,9 +252,19 @@ class TranscriptionService: @unchecked Sendable {
   /// everything the new socket sends.
   private final class ReplayBatch: @unchecked Sendable {  // mutated only under audioBufferLock
     let generation: Int
-    var outstanding = 0
+    /// Frames handed to the socket whose send has not reported back, in send order.
+    private(set) var inFlight: [(id: Int, frame: Data)] = []
     var restoredCount = 0
+    private var lastFrameId = 0
     init(generation: Int) { self.generation = generation }
+
+    func add(_ frame: Data) -> Int {
+      lastFrameId += 1
+      inFlight.append((lastFrameId, frame))
+      return lastFrameId
+    }
+
+    func remove(_ id: Int) { inFlight.removeAll { $0.id == id } }
   }
   private var unsettledReplayBatch: ReplayBatch?
 
@@ -354,12 +367,17 @@ class TranscriptionService: @unchecked Sendable {
     connect()
   }
 
-  /// Stop the transcription service. Returns the PCM it could not send (WS-1): the
-  /// replay buffer and partial chunk when the socket is down, so a caller that starts a
-  /// replacement session can hand it over with `enqueueReplayPrefix`. Empty when
-  /// connected (everything was flushed) or when `discardBufferedAudio` is set.
+  /// Stop the transcription service. Returns the PCM it could not send (WS-1), so a caller
+  /// that starts a replacement session can hand it over with `enqueueReplayPrefix`: the
+  /// replay buffer and partial chunk when the socket is down, and with the long buffer also
+  /// a replay this stop cuts short and frames still being sent. Empty when everything was
+  /// sent or when `discardBufferedAudio` is set.
+  ///
+  /// `drainsTail` is for a stop with no replacement session: a connected socket stays open
+  /// to send that tail, for up to `tailDrainSeconds`, and `tailDrain` finishes when it closes.
   @discardableResult
-  func stop(discardBufferedAudio: Bool = false) -> Data {
+  func stop(discardBufferedAudio: Bool = false, drainsTail: Bool = false) -> Data {
+    if drainsTail, !discardBufferedAudio, startTailDrain() { return Data() }
     // Flush or take before `shouldReconnect` drops and before `disconnect()` clears
     // `isConnected`: a connected stop must still send on this socket.
     let unsent = discardBufferedAudio ? Data() : flushOrTakePendingAudio()
@@ -385,26 +403,39 @@ class TranscriptionService: @unchecked Sendable {
     return unsent
   }
 
-  /// Connected: send the partial chunk and anything still pending on this socket and
-  /// return empty. Otherwise: take the partial chunk and the replay buffer, oldest
-  /// first, and clear them.
+  /// Audio captured but not known to be sent. Caller holds `audioBufferLock`.
+  private var hasUnsentTailLocked: Bool {
+    !pendingAudio.isEmpty || !(unsettledReplayBatch?.inFlight.isEmpty ?? true)
+  }
+
+  /// Move the partial live chunk behind the replay buffer; it is the newest audio.
+  /// Caller holds `audioBufferLock`.
+  private func queuePartialChunkLocked() {
+    guard !audioBuffer.isEmpty else { return }
+    pendingAudio.append(audioBuffer)
+    pendingAudioBytes += audioBuffer.count
+    audioBuffer = Data()
+  }
+
+  /// Connected and caught up: send the partial chunk on this socket and return empty.
+  /// Otherwise: take everything not known to be sent, oldest first, and clear it. The caller
+  /// cancels the socket next, which would throw away a tail handed to it now.
   private func flushOrTakePendingAudio() -> Data {
     audioBufferLock.lock()
-    if isConnected && !awaitingStaleReplayLocked {
-      if !audioBuffer.isEmpty {
-        // The partial chunk is the newest audio.
-        pendingAudio.append(audioBuffer)
-        pendingAudioBytes += audioBuffer.count
-        audioBuffer = Data()
-      }
-      // Stopping mid-replay: hand the socket everything now, there is no later tick.
+    if isConnected && !awaitingStaleReplayLocked && !(longReconnectBuffer && hasUnsentTailLocked) {
+      queuePartialChunkLocked()
       flushPendingAudioLocked(maxBytes: .max)  // releases audioBufferLock
       return Data()
     }
+    // Frames restored after a failure are older than those still being sent, and those are
+    // older than the rest. Any deferral moves the partial chunk into pendingAudio first, so
+    // a partial still here is the newest.
+    let batch = longReconnectBuffer ? unsettledReplayBatch : nil
+    let restoredCount = min(batch?.restoredCount ?? 0, pendingAudio.count)
     var unsent = Data(capacity: pendingAudioBytes + audioBuffer.count)
-    // Any deferral moves the partial chunk into pendingAudio first, so a partial still
-    // here only follows restored failed frames, which are older.
-    for chunk in pendingAudio { unsent.append(chunk) }
+    for chunk in pendingAudio.prefix(restoredCount) { unsent.append(chunk) }
+    for sending in batch?.inFlight ?? [] { unsent.append(sending.frame) }
+    for chunk in pendingAudio.dropFirst(restoredCount) { unsent.append(chunk) }
     unsent.append(audioBuffer)
     audioBuffer = Data()
     pendingAudio.removeAll()
@@ -413,9 +444,54 @@ class TranscriptionService: @unchecked Sendable {
     pendingAudioTruncatedBytes = 0
     pendingAudioReplayedBytes = 0
     unsettledReplayBatch = nil
+    stopReplayPacerLocked()
     audioBufferLock.unlock()
     if truncatedBytes > 0 { reportReplay(replayedBytes: 0, truncatedBytes: truncatedBytes) }
     return unsent
+  }
+
+  /// Keep a connected socket open until its unsent tail is sent, then disconnect. Returns
+  /// `false`, changing nothing, when there is no such tail or no socket to send it on.
+  private func startTailDrain() -> Bool {
+    guard longReconnectBuffer, sendTail() else { return false }
+    // The recording is over: this session must not reconnect, report errors or add text.
+    shouldReconnect = false
+    onBackendSegments = nil
+    onListenEvent = nil
+    onError = nil
+    watchdogTask?.cancel()
+    watchdogTask = nil
+    let deadline = Date(timeIntervalSinceNow: Self.tailDrainSeconds)
+    tailDrain = Task {  // holds this service until the tail is sent
+      while Date() < deadline, sendTail() {
+        try? await Task.sleep(nanoseconds: 50_000_000)
+      }
+      let lost = flushOrTakePendingAudio()
+      if !lost.isEmpty {
+        log("TranscriptionService: audio_unsent_on_terminal_stop bytes=\(lost.count)")
+      }
+      disconnect()
+    }
+    return true
+  }
+
+  /// Send everything still queued, once an older socket's sends have settled. Returns whether
+  /// this socket still has something to finish.
+  private func sendTail() -> Bool {
+    audioBufferLock.lock()
+    guard isConnected, hasUnsentTailLocked else {
+      audioBufferLock.unlock()
+      return false
+    }
+    let onlySending = pendingAudio.isEmpty && audioBuffer.isEmpty
+    let sendFailed = (unsettledReplayBatch?.restoredCount ?? 0) > 0
+    if awaitingStaleReplayLocked || onlySending || sendFailed {
+      audioBufferLock.unlock()
+      return true
+    }
+    queuePartialChunkLocked()
+    flushPendingAudioLocked(maxBytes: .max)  // releases audioBufferLock
+    return true
   }
 
   /// Queue PCM from a previous session ahead of this one's audio; it is sent first on
@@ -533,11 +609,7 @@ class TranscriptionService: @unchecked Sendable {
       // WS-3: live sends share this socket generation's in-flight batch so a failed live
       // frame goes back ahead of later audio, and a replacement socket waits for older
       // in-flight sends to settle before flushing newer audio.
-      let dispatched = sendAudioChunk(chunk) { [weak self] succeeded in
-        self?.settleReplayFrame(chunk, batch: batch, succeeded: succeeded)
-      }
-      if dispatched {
-        batch.outstanding += 1
+      if sendTrackedFrameLocked(chunk, batch: batch) {
         unsettledReplayBatch = batch
       } else if shouldReconnect {
         restoreReplayFrameLocked(chunk, batch: batch)
@@ -621,17 +693,10 @@ class TranscriptionService: @unchecked Sendable {
       frame.append(chunk)
     }
     if !frame.isEmpty { frames.append(frame) }
-    for replayFrame in frames {
-      let dispatched = sendAudioChunk(replayFrame) { [weak self] succeeded in
-        self?.settleReplayFrame(replayFrame, batch: batch, succeeded: succeeded)
-      }
-      if dispatched {
-        batch.outstanding += 1
-      } else {
-        restoreReplayFrameLocked(replayFrame, batch: batch)
-      }
+    for replayFrame in frames where !sendTrackedFrameLocked(replayFrame, batch: batch) {
+      restoreReplayFrameLocked(replayFrame, batch: batch)
     }
-    if batch.outstanding > 0 { unsettledReplayBatch = batch }
+    if !batch.inFlight.isEmpty { unsettledReplayBatch = batch }
     pendingAudioReplayedBytes += replayBytes
     if hasMore {
       startReplayPacerLocked()
@@ -709,18 +774,29 @@ class TranscriptionService: @unchecked Sendable {
       extra: ["replayed_seconds": Int(replayedSeconds), "dropped_seconds": Int(truncatedSeconds.rounded(.up))])
   }
 
+  /// Hand `frame` to the socket and track it in `batch` until its send reports back. Returns
+  /// `false`, tracking nothing, when there is no socket. Caller holds `audioBufferLock`.
+  private func sendTrackedFrameLocked(_ frame: Data, batch: ReplayBatch) -> Bool {
+    let id = batch.add(frame)
+    let dispatched = sendAudioChunk(frame) { [weak self] succeeded in
+      self?.settleReplayFrame(frame, id: id, batch: batch, succeeded: succeeded)
+    }
+    if !dispatched { batch.remove(id) }
+    return dispatched
+  }
+
   /// A replay or live frame's send reported back. A failed frame is kept for the next
   /// replay. When the last in-flight frame of an older socket settles and a newer socket
   /// is already open, that socket's held audio is replayed now.
-  private func settleReplayFrame(_ frame: Data, batch: ReplayBatch, succeeded: Bool) {
+  private func settleReplayFrame(_ frame: Data, id: Int, batch: ReplayBatch, succeeded: Bool) {
     audioBufferLock.lock()
     guard unsettledReplayBatch === batch else {
       audioBufferLock.unlock()
       return
     }
     if !succeeded { restoreReplayFrameLocked(frame, batch: batch) }
-    batch.outstanding -= 1
-    guard batch.outstanding == 0 else {
+    batch.remove(id)
+    guard batch.inFlight.isEmpty else {
       audioBufferLock.unlock()
       return
     }
