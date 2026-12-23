@@ -1,6 +1,7 @@
 # Start one verified, paged handback for #29267
 
-This is a one-time operator extension of the [single-page procedure](go_handback_start.md).
+This [paged import](../docs/listen_pusher_pipeline/changes/2026-12-23-go-paged-handback.md)
+is a one-time extension of the [single-page procedure](go_handback_start.md).
 The existing command still rejects more than 100 receipts. Its source hash
 changed. Old pinned launchers must keep their matching image or stop.
 
