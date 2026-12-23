@@ -63,6 +63,7 @@ from database.sync_record_wait_cache import (
     remember_coverage_wait,
     remember_recovery_waits,
 )
+from utils.batch_pipeline import record_wal_device_shadow
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.intake import durable_status, start_response
 from utils.batch_pipeline.artifact_policy import artifacts_for
@@ -904,6 +905,19 @@ async def _registered_record_response(
         or row.get('source') != source
         or row.get('client_device_id') != client_device_id
     ):
+        if expired and not row.get('deleted') and row.get('source') == source:
+            # Only the device differs. Count what the server holds; the answer never changes.
+            await record_wal_device_shadow.observe(
+                store=store,
+                uid=uid,
+                cid=conversation_id,
+                content_id=content_id,
+                paths=paths,
+                source=source,
+                device=client_device_id,
+                session_id=recording_session_id,
+                artifacts=lambda: artifacts_for(store),
+            )
         return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
     content, _ = record_identity(uid, conversation_id)
 
