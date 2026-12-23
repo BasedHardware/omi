@@ -4,7 +4,7 @@ import logging
 from typing import Any
 
 from database.audio_timeline import chunk_span, span_valid
-from utils.other.raw_audio_read import uncovered_raw_packs
+from utils.other.raw_audio_read import LEFT_OUT_FOR_UNMEASURED_CHUNK, uncovered_raw_packs
 
 logger = logging.getLogger(__name__)
 
@@ -35,15 +35,19 @@ def require_skipped_audio_covered(listings: list[tuple[list[dict], list[dict]]],
 
     A chunk without a recorded length proves nothing, and neither does a skipped object without
     valid times. Every attempt that met a skip logs one line without ids; ``attempt=1`` (0 for a
-    merge without a job) counts merges rather than retries.
+    merge without a job) counts merges rather than retries. ``readable_left_out`` only counts readable
+    packs dropped for a chunk without a recorded length; those don't stop the merge.
     """
     skipped_seconds = uncovered = 0.0
-    unmeasured = 0
+    unmeasured = left_out = 0
     reasons: list[str] = []
     stop = False
     for chunks, skipped in listings:
         measured = [chunk for chunk in chunks if chunk_span(chunk)]
         for item in skipped:
+            if item['reason'] == LEFT_OUT_FOR_UNMEASURED_CHUNK:
+                left_out += 1
+                continue
             bounds = _bounds(item)
             if bounds is not None and bounds[0] == bounds[1]:
                 continue  # It holds no audio.
@@ -56,17 +60,18 @@ def require_skipped_audio_covered(listings: list[tuple[list[dict], list[dict]]],
             skipped_seconds += bounds[1] - bounds[0]
             uncovered += missing
             stop = stop or missing > EDGE_TOLERANCE_SECONDS
-    if not reasons:
+    if not reasons and not left_out:
         return
     logger.warning(
         'event=conversation_merge_skipped_audio outcome=%s attempt=%d objects=%d seconds=%.1f '
-        'uncovered_seconds=%.1f unmeasured=%d reasons=%s',
-        'stopped' if stop else 'covered',
+        'uncovered_seconds=%.1f unmeasured=%d readable_left_out=%d reasons=%s',
+        'stopped' if stop else 'covered' if reasons else 'counted',
         attempt,
         len(reasons),
         skipped_seconds,
         uncovered,
         unmeasured,
+        left_out,
         ','.join(sorted(set(reasons))),
     )
     if stop:

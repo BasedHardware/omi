@@ -175,6 +175,14 @@ def test_a_chunk_without_a_recorded_length_does_not_prove_coverage(world, caplog
     assert_stopped(world, run_merge(world, caplog), 'invalid')
 
 
+def test_a_readable_pack_left_out_for_an_unmeasured_chunk_is_counted_but_does_not_stop(world, caplog):
+    store_pack(world)
+    store_chunk(world, START, 0.5, measured=False)
+    done, (line,) = run_merge(world, caplog)
+    assert done is True and len(world.list_blobs(f'chunks/{UID}/merged/')) == 1
+    assert 'outcome=counted attempt=1 objects=0' in line and 'readable_left_out=1' in line
+
+
 def test_a_readable_pack_covers_a_damaged_copy_of_the_same_second(world, caplog):
     damaged_manifest(world)
     receipt = audio_outbox.commit_pcm_window(

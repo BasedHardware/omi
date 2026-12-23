@@ -44,6 +44,8 @@ from utils.other.audio_raw_read_metrics import (
 from config.refactor_modes import inventory_manifest_body_cache_enabled, raw_live_gapped_packs_enabled
 from config.record_drain import RAW_CAPTURE_NO_MANIFEST, UNCOVERED_RAW_INVALID
 
+LEFT_OUT_FOR_UNMEASURED_CHUNK = 'unmeasured_chunk'
+
 _index_lock = threading.Lock()
 _indexes: dict[tuple, tuple[float, list]] = {}
 # Pack writes invalidate their conversation's entry proactively
@@ -339,6 +341,14 @@ def raw_chunks_for_listing(
             else list_raw(bucket, uid, conversation_id, **({'memo': memo} if memo is not None else {}), **strict)
         )
         raw_chunks = packs if include_raw else uncovered_raw_packs(packs, chunks)
+        if skipped is not None:
+            # uncovered_raw_packs drops a readable pack when a chunk without a length starts inside it.
+            stamps = [chunk['timestamp'] for chunk in chunks if not chunk_span(chunk)]
+            skipped.extend(
+                {'reason': LEFT_OUT_FOR_UNMEASURED_CHUNK}
+                for pack in packs
+                if any(pack['timestamp'] <= stamp < pack['raw_end'] for stamp in stamps)
+            )
         if refusals:
             raise_uncovered_refusals(refusals, chunks)
         if max_count is not None and len(chunks) + len(raw_chunks) > max_count:
