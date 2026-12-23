@@ -8,6 +8,24 @@ config OMI_CODEC_OPUS
         "Enable the Opus audio codec support."
     default n
 
+config OMI_CODEC_OPUS_BITRATE
+    int "Opus target bitrate (bit/s)"
+    depends on OMI_CODEC_OPUS
+    range 12000 32000
+    default 32000
+    help
+        24000 is the bench candidate: 26% fewer Opus bytes on the host with no
+        clear speech-recognition loss, not yet qualified on hardware. See
+        docs/2026-12-22-cv1-opus-codec-sweep.md.
+
+config OMI_CODEC_OPUS_SILK
+    bool "EXPERIMENTAL: Opus SILK (VOIP) instead of CELT"
+    depends on OMI_CODEC_OPUS
+    default n
+    help
+        Bench use only. On the host it recognised far, quiet speech worse than
+        CELT at the same bitrate, and it needs more CPU and stack.
+
 config OMI_ENABLE_OFFLINE_STORAGE
 	bool "Offline SD Card Storage"
     help

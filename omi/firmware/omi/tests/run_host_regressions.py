@@ -83,21 +83,24 @@ def main():
         for name in ("codec.c", "codec.h", "config.h", "utils.h"):
             shutil.copyfile(app / "src/lib/core" / name, copied / name)
         shutil.copyfile(fixtures / "codec_regression.c", output / "codec_regression.c")
-        run(
-            "codec-compile",
-            flags
-            + [
-                "-DCONFIG_OMI_CODEC_OPUS=1",
-                "-I" + str(fixtures / "codec-stubs"),
-                "-I" + str(app / "src"),
-                str(output / "codec_regression.c"),
-                str(output / "clock.c"),
-                str(output / "diagnostics.o"),
-                "-o",
-                str(output / "codec"),
-            ],
-        )
-        run("codec", [str(output / "codec")])
+        for name, defines in (("codec", []), ("codec-silk", ["-DCONFIG_OMI_CODEC_OPUS_SILK=1"])):
+            run(
+                name + "-compile",
+                flags
+                + defines
+                + [
+                    "-DCONFIG_OMI_CODEC_OPUS=1",
+                    "-DCONFIG_OMI_CODEC_OPUS_BITRATE=32000",
+                    "-I" + str(fixtures / "codec-stubs"),
+                    "-I" + str(app / "src"),
+                    str(output / "codec_regression.c"),
+                    str(output / "clock.c"),
+                    str(output / "diagnostics.o"),
+                    "-o",
+                    str(output / name),
+                ],
+            )
+            run(name, [str(output / name)])
         cases = [
             ("packet", [app / "src/diagnostics_packet.c", tests / "diagnostics_packet_test.c"]),
             (
