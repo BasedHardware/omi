@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,6 +21,13 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
+
+// everyCopy is a bucket that still has every staged copy.
+type everyCopy struct{}
+
+func (everyCopy) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]bool, error) {
+	return slices.Repeat([]bool{true}, len(chunks)), nil
+}
 
 // A device upload is held for days without cover, then released by a paid save.
 // Its words must reach a published conversation from every state a hold leaves.
@@ -36,6 +44,7 @@ func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
 			f, wire := closedUpload(t, false)
 			now := time.Now()
 			f.store.Plans = &sessionstore.PlanReader{Docs: f.db.Store, Clock: clock.Fixed{T: now}}
+			f.store.Copies = everyCopy{}
 			recording := f.recording()
 			recording["record_audio_closed"] = !tc.matches
 			if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording").Set(ctx, recording); err != nil {
@@ -99,6 +108,48 @@ func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
 				t.Fatalf("conversation is not published: %v", err)
 			}
 		})
+	}
+}
+
+// The route asks the bucket itself. An outage is a 503 that the caller retries, and a missing copy is not.
+func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		k := newKeptAudio(t, true)
+		now := time.Now()
+		db := docstoretest.Open(t)
+		if _, err := db.Raw.Collection("users").Doc("owner").Set(t.Context(), map[string]any{}); err != nil {
+			t.Fatal(err)
+		}
+		k.gpu.store.Plans = &sessionstore.PlanReader{Docs: db.Store, Clock: clock.Fixed{T: now}}
+		k.gpu.store.Copies = k.gpu.objects
+		if _, err := k.pool.Exec(t.Context(), "UPDATE session_chunks SET allowance_deadline=now()-interval '1 hour'"); err != nil {
+			t.Fatal(err)
+		}
+		if leases, err := k.gpu.store.Claim(t.Context(), session.GPU, 1, 7200, time.Minute); err != nil || len(leases) != 0 {
+			t.Fatalf("expired hold was claimed: %+v %v", leases, err)
+		}
+		release := func() (int, string) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPaidRelease, strings.NewReader(`{"key":"cover-release:a"}`))
+			sessionHTTP{queue: k.gpu.queue, store: k.gpu.store}.paidRelease(w, r,
+				sessionOwnerProof{uid: "owner", allowance: &session.AllowanceClaim{Funded: true, Period: now.UTC().Format("2006-01")}})
+			return w.Code, w.Body.String()
+		}
+		k.bucket.down = true
+		if code, body := release(); code != http.StatusServiceUnavailable {
+			t.Fatalf("storage outage = %d %s", code, body)
+		}
+		k.want(session.Failed, session.GPU)
+		k.bucket.down = false
+		state, answer := session.Pending, `"reopened":1`
+		if deleted {
+			delete(k.bucket.objects, k.prefix+"audio")
+			state, answer = session.Failed, `"state":"none"`
+		}
+		if code, body := release(); code != http.StatusOK || !strings.Contains(body, answer) {
+			t.Fatalf("deleted %t: %d %s", deleted, code, body)
+		}
+		k.want(state, session.GPU)
 	}
 }
 

@@ -131,9 +131,10 @@ type PaidRelease struct {
 	State   string
 	Chunks  int64
 	Seconds float64
-	// Reopened of the Chunks had expired. OverLimit more would not fit. Both are
+	// Reopened of the Chunks had expired. OverLimit more wait for another call.
+	// Gone more had expired and their stored copy no longer exists. They are
 	// counted only for a release under the edge's allowance decision.
-	Reopened, OverLimit int64
+	Reopened, OverLimit, Gone int64
 }
 
 // ReleasePaid unparks a newly paid owner's held chunks through ProcessHeld's
@@ -143,7 +144,7 @@ type PaidRelease struct {
 // answer and writes nothing.
 //
 // The edge's signed allowance decision, when it sent one, replaces the plan read
-// here, and audio that expired while held is released too.
+// here, and audio that expired while held is released too if Copies still finds it.
 func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session.AllowanceClaim, dryRun bool) (PaidRelease, error) {
 	out := PaidRelease{State: "unpaid"}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {

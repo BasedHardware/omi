@@ -99,7 +99,7 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 		}
 		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
 			"chunks", release.Chunks, "seconds", release.Seconds, "reopened", release.Reopened, "over_limit", release.OverLimit,
-			"dry_run", request.DryRun)
+			"gone", release.Gone, "dry_run", request.DryRun)
 		writeBatchCompute(w, http.StatusOK, map[string]any{
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
 			"reopened": release.Reopened, "over_limit": release.OverLimit,

@@ -385,7 +385,10 @@ oldest audio first. A writer that never asked cannot lose audio.
 when it failed for another reason, when its stored copy is gone, due for cleanup or within hours
 of the age limit, or when an owner privacy purge or a handback to Python came since. Held and
 expired audio alike stays closed when its conversation or account is deleted, its owner is
-refused or its recording has a retention hold. No deadline is extended.
+refused or its recording has a retention hold. No deadline is extended. Before it reopens expired
+audio, workerd asks the bucket for the exact copy the row names. A missing copy stays closed and
+uncharged; any other storage error fails the call, which is retried. One call looks up 512 copies,
+or more until one is found, and the next call takes the rest.
 
 **Bounds.** Released audio starts at 4 seconds per second per owner, at most 8 h per call (a plan
 save asks again for the rest) and about 100 h a day for plan saves and the review together; past

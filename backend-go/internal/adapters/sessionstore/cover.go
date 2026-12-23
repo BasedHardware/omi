@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -17,6 +18,10 @@ import (
 // that one owner's backlog cannot crowd out new recordings. The rest stays held
 // or stored for the next call.
 const CoverReleaseSeconds = 8 * 3600.0
+
+// copyChecks is how many expired chunks' copies one storage call looks up. It
+// bounds a release to a few rounds of small reads, inside the route's five seconds.
+const copyChecks = 512
 
 // expiredHold is a chunk that failed only because its allowance hold ran out. A
 // claim clears the deadline, so a row that still has one was never sent. Work
@@ -47,11 +52,16 @@ const coverable = `NOT ` + byokChunk + ` AND ((c.state='pending' AND ` + parkedC
  AND ` + visibleSession + ` AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
   AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))`
 
+const ownerCoverable = ` FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
+ WHERE c.uid=$1 AND t.entitlement_check_at IS NULL AND ` + coverable
+
 // Oldest first, so a finite allowance pays for the audio closest to deletion.
-const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_end_s-c.capture_start_s
- FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
- WHERE c.uid=$1 AND t.entitlement_check_at IS NULL AND ` + coverable + `
- ORDER BY c.capture_start_s,c.chunk_key FOR UPDATE OF c`
+const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
+
+const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation` + ownerCoverable + ` AND c.state='failed'` + oldestFirst
+
+const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_end_s-c.capture_start_s,COALESCE(c.object_generation,0)` +
+	ownerCoverable + oldestFirst + ` FOR UPDATE OF c`
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
 // reopened chunk's session may have closed as empty when the hold ran out. A
@@ -70,6 +80,44 @@ const releaseCoveredSQL = `WITH picked AS (
   ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END
  FROM picked p WHERE c.uid=$1 AND c.chunk_key=p.chunk_key AND c.state IN ('pending','failed')`
 
+// stagedCopy names one stored copy of a chunk's audio.
+type stagedCopy struct {
+	key        session.IdempotencyKey
+	generation int64
+}
+
+// expiredCopies looks up the stored copies of the owner's expired chunks, oldest
+// first, and maps each one it looked up to whether it exists. A row can name a
+// copy that is gone: a new upload replaced it and was then refused, or the bucket
+// deleted it early. The calls run before the release takes any lock. It stops
+// after the first batch that found a copy, so missing ones never hide the rest.
+func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (map[stagedCopy]bool, error) {
+	rows, err := s.pool.Query(ctx, expiredSQL, a.Tenant())
+	if err != nil {
+		return nil, err
+	}
+	chunks, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (c session.Chunk, err error) {
+		return c, row.Scan(&c.Key, &c.Object.URI, &c.Object.Generation)
+	})
+	if err != nil {
+		return nil, err
+	}
+	copies := make(map[stagedCopy]bool)
+	for batch := range slices.Chunk(chunks, copyChecks) {
+		stored, err := s.Copies.Stored(ctx, a, batch)
+		if err != nil {
+			return nil, err
+		}
+		for i, c := range batch {
+			copies[stagedCopy{c.Key, c.Object.Generation}] = stored[i]
+		}
+		if slices.Contains(stored, true) {
+			break
+		}
+	}
+	return copies, nil
+}
+
 // coverPick is what one release returns to work, oldest first, each with its delay.
 type coverPick struct {
 	keys  []string
@@ -77,8 +125,9 @@ type coverPick struct {
 }
 
 // pickCovered locks what the owner's cover may release and picks up to limit
-// seconds of it. The rest is only counted.
-func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64) (coverPick, PaidRelease, error) {
+// seconds of it. The rest is only counted. An expired chunk is picked only while
+// its row names a copy that copies found; one not looked up waits for the next call.
+func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies map[stagedCopy]bool) (coverPick, PaidRelease, error) {
 	var pick coverPick
 	var out PaidRelease
 	rows, err := tx.Query(ctx, coveredSQL, uid)
@@ -88,8 +137,14 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64) (cov
 	var key string
 	var expired bool
 	var duration float64
-	_, err = pgx.ForEachRow(rows, []any{&key, &expired, &duration}, func() error {
-		if out.OverLimit > 0 || out.Seconds+duration > limit {
+	var generation int64
+	_, err = pgx.ForEachRow(rows, []any{&key, &expired, &duration, &generation}, func() error {
+		stored, checked := copies[stagedCopy{session.IdempotencyKey(key), generation}]
+		if expired && checked && !stored {
+			out.Gone++
+			return nil
+		}
+		if out.OverLimit > 0 || expired && !checked || out.Seconds+duration > limit {
 			out.OverLimit++
 			return nil
 		}
@@ -116,9 +171,12 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 		return out, session.ErrInvalid
 	}
 	uid := a.Tenant()
-	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var err error
-		if out, err = s.releaseCoveredOnce(ctx, tx, uid, key, plan); err != nil || !dryRun {
+	copies, err := s.expiredCopies(ctx, a)
+	if err != nil {
+		return out, err
+	}
+	err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if out, err = s.releaseCoveredOnce(ctx, tx, uid, key, plan, copies); err != nil || !dryRun {
 			return err
 		}
 		return errDryRun
@@ -130,7 +188,7 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 }
 
 // releaseCoveredOnce answers a key that released something with its first state.
-func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan) (PaidRelease, error) {
+func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan, copies map[stagedCopy]bool) (PaidRelease, error) {
 	var out PaidRelease
 	if err := s.lockAdmission(ctx, tx, uid); err != nil {
 		return out, err
@@ -148,7 +206,7 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 		}
 		limit, period = min(limit, left), plan.claimPeriod()
 	}
-	pick, out, err := pickCovered(ctx, tx, uid, limit)
+	pick, out, err := pickCovered(ctx, tx, uid, limit, copies)
 	if err != nil {
 		return out, err
 	}

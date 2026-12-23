@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -18,7 +21,37 @@ import (
 
 type coverFixture struct {
 	*Store
-	t *testing.T
+	t      *testing.T
+	bucket *stagingBucket
+}
+
+// stagingBucket has every copy at the generation its row names, unless a test
+// deletes it (zero) or replaces it (another generation).
+type stagingBucket struct {
+	mu      sync.Mutex
+	changed map[session.IdempotencyKey]int64
+	fail    error
+	during  func()
+	lookups int
+}
+
+func (b *stagingBucket) Stored(_ context.Context, _ queue.Admitting, chunks []session.Chunk) ([]bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lookups += len(chunks)
+	if b.during != nil {
+		b.during()
+	}
+	stored := make([]bool, len(chunks))
+	for i, c := range chunks {
+		generation, changed := b.changed[c.Key]
+		stored[i] = !changed || generation == c.Object.Generation
+	}
+	return stored, b.fail
+}
+
+func clipKey(start float64) session.IdempotencyKey {
+	return session.Key("owner", start, sha256.Sum256([]byte("clip")))
 }
 
 func newCoverFixture(t *testing.T) coverFixture {
@@ -38,7 +71,9 @@ func newCoverFixture(t *testing.T) coverFixture {
 		}
 	}
 	s.Plans = &PlanReader{Docs: b.Store, Clock: clock.Fixed{T: time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)}}
-	return coverFixture{Store: s, t: t}
+	bucket := &stagingBucket{changed: map[session.IdempotencyKey]int64{}}
+	s.Copies = bucket
+	return coverFixture{Store: s, t: t, bucket: bucket}
 }
 
 func (f coverFixture) exec(query string, args ...any) {
@@ -78,7 +113,12 @@ func (f coverFixture) due() []string {
 // expire runs out the hold of the owner's recording at 1000 s and lets the worker's own claim fail it.
 func (f coverFixture) expire(uid string) {
 	f.t.Helper()
-	f.exec(`UPDATE session_chunks SET allowance_deadline=statement_timestamp()-interval '1 hour' WHERE state='pending' AND uid=$1 AND capture_start_s=1000`, uid)
+	f.expireThrough(uid, 1000)
+}
+
+func (f coverFixture) expireThrough(uid string, last float64) {
+	f.t.Helper()
+	f.exec(`UPDATE session_chunks SET allowance_deadline=statement_timestamp()-interval '1 hour' WHERE state='pending' AND uid=$1 AND capture_start_s<=$2`, uid, last)
 	if leases, err := f.Claim(f.t.Context(), session.GPU, 1, 120, time.Minute); err != nil || len(leases) != 0 {
 		f.t.Fatalf("claimed held audio: %+v %v", leases, err)
 	}
@@ -161,10 +201,11 @@ func TestCoveredReleaseReopensExpiredAudioOnce(t *testing.T) {
 // Calls that race, a webhook and the review say, release and charge the audio once.
 func TestConcurrentCoveredReleasesChargeOnce(t *testing.T) {
 	f := newCoverFixture(t)
-	for _, start := range []float64{1000, 2000} {
+	for _, start := range []float64{900, 1000, 2000} {
 		admitRecording(t, f.Store, "owner", start, 40)
 	}
 	f.expire("owner")
+	f.bucket.changed[clipKey(900)] = 0
 	var wait sync.WaitGroup
 	results := make([]PaidRelease, 6)
 	for i := range results {
@@ -215,6 +256,120 @@ func TestFiniteCoverReleasesOldestFirstWithinTheLimit(t *testing.T) {
 	}
 	if got := f.release("spent", session.AllowanceClaim{}, false); got != (PaidRelease{State: "none"}) {
 		t.Fatalf("nothing left = %+v", got)
+	}
+}
+
+// An expired chunk whose named copy is gone stays failed and costs nothing. The rest is released.
+func TestExpiredAudioWithoutItsCopyStaysClosed(t *testing.T) {
+	for name, current := range map[string]int64{"deleted": 0, "replaced by another copy": 2} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			for _, start := range []float64{1000, 2000, 3000, 4000} {
+				admitRecording(t, f.Store, "owner", start, 40)
+			}
+			f.expireThrough("owner", 2000)
+			f.bucket.changed[clipKey(1000)] = current
+			f.bucket.changed[clipKey(3000)] = current // held audio is not looked up
+			left := session.AllowanceClaim{Seconds: 80}
+			want := PaidRelease{State: "processing", Chunks: 2, Seconds: 80, Reopened: 1, OverLimit: 1, Gone: 1}
+			if got := f.release("payment", left, true); got != want || f.one(monthlyReserved) != 0 {
+				t.Fatalf("dry run = %+v", got)
+			}
+			if got := f.release("payment", left, false); got != want || f.bucket.lookups != 4 {
+				t.Fatalf("release = %+v after %d lookups", got, f.bucket.lookups)
+			}
+			const closed = `SELECT count(*) FROM session_chunks WHERE capture_start_s=1000 AND state='failed' AND allowance_deadline IS NOT NULL
+ AND NOT COALESCE(metadata ? 'free_reserved',false)`
+			if reserved := f.one(monthlyReserved); f.one(closed) != 1 || reserved != 80 {
+				t.Fatalf("the missing copy was reopened or charged: %v reserved", reserved)
+			}
+			if n := f.transcribe(4); n != 2 {
+				t.Fatalf("transcribed %d", n)
+			}
+			if got := f.release("again", left, false); got.Chunks != 1 || got.Gone != 1 {
+				t.Fatalf("next call = %+v", got)
+			}
+			if got := f.release("last", left, false); got != (PaidRelease{State: "none", Gone: 1}) {
+				t.Fatalf("only the missing copy left = %+v", got)
+			}
+		})
+	}
+}
+
+// A storage failure is no answer about the copy: nothing is committed, and the same request succeeds later.
+func TestStorageFailureLeavesTheReleaseToRetry(t *testing.T) {
+	f := newCoverFixture(t)
+	for _, start := range []float64{1000, 2000} {
+		admitRecording(t, f.Store, "owner", start, 40)
+	}
+	f.expire("owner")
+	f.bucket.fail = errors.New("storage unavailable")
+	claim := session.AllowanceClaim{Seconds: 500, Period: "2026-12"}
+	for _, dryRun := range []bool{true, false} {
+		if got, err := f.ReleasePaid(t.Context(), "owner", "payment", &claim, dryRun); !errors.Is(err, f.bucket.fail) {
+			t.Fatalf("release = %+v %v", got, err)
+		}
+	}
+	if touched := f.one(`SELECT (SELECT count(*) FROM session_audio_reservations)+(SELECT count(*) FROM session_chunks WHERE allowance_deadline IS NULL)`); touched != 0 {
+		t.Fatalf("a failed release wrote %v rows", touched)
+	}
+	f.bucket.fail = nil
+	if got := f.release("payment", claim, false); got != (PaidRelease{State: "processing", Chunks: 2, Seconds: 80, Reopened: 1}) {
+		t.Fatalf("retry = %+v", got)
+	}
+}
+
+// The look-up holds no lock, so the row is read again under it before the chunk is reopened.
+func TestExpiredAudioIsCheckedAgainUnderTheLock(t *testing.T) {
+	for name, c := range map[string]struct {
+		change string
+		want   PaidRelease
+	}{
+		"another copy":         {`UPDATE session_chunks SET object_generation=2`, PaidRelease{State: "capped", OverLimit: 1}},
+		"conversation deleted": {`UPDATE sessions SET deleted_at=clock_timestamp()`, PaidRelease{State: "none"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			admitRecording(t, f.Store, "owner", 1000, 40)
+			f.expire("owner")
+			f.bucket.during = func() {
+				f.exec(`SELECT FROM queue_tenants,session_chunks FOR UPDATE NOWAIT`)
+				f.exec(c.change)
+			}
+			if got := f.release("payment", fullCover, false); got != c.want {
+				t.Fatalf("release = %+v", got)
+			}
+			if closed := f.one(`SELECT count(*) FROM session_chunks WHERE state='failed'`); closed != 1 {
+				t.Fatal("reopened from an outdated look-up")
+			}
+		})
+	}
+}
+
+func TestExpiredCopyLookupsAreBoundedPerCall(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 1)
+	f.exec(`INSERT INTO session_chunks SELECT (jsonb_populate_record(c,jsonb_build_object('chunk_key',lpad(n::text,64,'0'),
+ 'capture_start_s',1000+n,'capture_end_s',1001+n))).* FROM session_chunks c,generate_series(1,$1::int) n`, 2*copyChecks)
+	f.expireThrough("owner", 1e6)
+	first := f.release("one", fullCover, false)
+	if first.Reopened != copyChecks || first.OverLimit != copyChecks+1 || f.bucket.lookups != copyChecks {
+		t.Fatalf("first = %+v after %d lookups", first, f.bucket.lookups)
+	}
+	// A whole batch of missing copies does not hide the stored one behind it.
+	rows, err := f.pool.Query(t.Context(), `SELECT chunk_key FROM session_chunks WHERE state='failed' ORDER BY capture_start_s LIMIT $1`, copyChecks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, err := pgx.CollectRows(rows, pgx.RowTo[session.IdempotencyKey])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range missing {
+		f.bucket.changed[key] = 0
+	}
+	if rest := f.release("two", fullCover, false); rest != (PaidRelease{State: "processing", Chunks: 1, Seconds: 1, Reopened: 1, Gone: copyChecks}) {
+		t.Fatalf("rest = %+v", rest)
 	}
 }
 
