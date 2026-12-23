@@ -314,7 +314,11 @@ class ServerMessage {
     // `List<Map>` reader rejects outright.
     final generatedJson = Map<String, dynamic>.from(json)
       ..remove('evidence')
-      ..remove('content_blocks');
+      ..remove('content_blocks')
+      ..remove('routed_to_agent_key_id')
+      ..remove('routed_to_agent_name')
+      ..remove('delivery_status')
+      ..remove('delivered_at');
     final generated = wire.GeneratedMessage.fromJson(generatedJson);
     final fromIntegration = (json['from_integration'] as bool?) ?? generated.fromExternalIntegration;
     return ServerMessage.fromGenerated(
@@ -328,7 +332,11 @@ class ServerMessage {
   static ServerMessage fromResponseJson(Map<String, dynamic> json) {
     final generatedJson = Map<String, dynamic>.from(json)
       ..remove('evidence')
-      ..remove('content_blocks');
+      ..remove('content_blocks')
+      ..remove('routed_to_agent_key_id')
+      ..remove('routed_to_agent_name')
+      ..remove('delivery_status')
+      ..remove('delivered_at');
     final generated = wire.GeneratedResponseMessage.fromJson(generatedJson);
     final fromIntegration = (json['from_integration'] as bool?) ?? generated.fromExternalIntegration;
     return ServerMessage.fromGeneratedResponse(
