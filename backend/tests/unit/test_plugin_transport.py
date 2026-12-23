@@ -230,3 +230,14 @@ def test_validate_url_accepts_registered_origin_root():
     root_transport.validate_url('https://plugin.example')
     root_transport.validate_url('https://plugin.example?uid=user-a')
     root_transport.validate_url('https://plugin.example/')
+
+
+@pytest.mark.parametrize('include_audio', [False, True], ids=['HEAD', 'GET'])
+def test_prior_grant_cannot_access_a_hidden_recording(audio_boundary, include_audio):
+    boundary, calls = audio_boundary
+    token = TRANSPORT.token('user-a', 'audio', conversation_id='conversation-a')
+    boundary.get_conversation = lambda uid, cid: {'recording': True, 'id': cid, 'audio_files': [{'id': 'file'}]}
+    with pytest.raises(HTTPException) as rejected:
+        boundary.backup_audio_manifest(APP, 'conversation-a', 'Bearer ' + token, include_audio=include_audio)
+    assert rejected.value.status_code == 404
+    assert not any(call[0] == 'audio' for call in calls)
