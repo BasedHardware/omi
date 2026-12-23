@@ -182,7 +182,7 @@ class ScriptedUploads {
 
   /// Sees each upload's files while they still exist (a completed upload may
   /// delete them), e.g. to follow audio custody into the server.
-  void Function(List<File> files)? onUploadFiles;
+  Future<void> Function(List<File> files)? onUploadFiles;
 
   /// When set, every attempt is forwarded to this uploader after it is
   /// recorded (for example the production multipart client against a loopback
@@ -214,12 +214,16 @@ class ScriptedUploads {
         claimLiveCapture = false,
         geolocation,
       }) async {
-        onUploadFiles?.call(files);
+        await onUploadFiles?.call(files);
+        var totalBytes = 0;
+        for (final file in files) {
+          totalBytes += await file.length();
+        }
         attempts.add(
           UploadAttempt(
             at: clock.now(),
             fileNames: files.map((f) => f.path.split(Platform.pathSeparator).last).toList(),
-            totalBytes: files.fold(0, (sum, f) => sum + f.lengthSync()),
+            totalBytes: totalBytes,
             conversationId: conversationId,
             claimLiveCapture: claimLiveCapture,
             captureEvidence: captureEvidence,
@@ -455,10 +459,10 @@ class CaptureReplayWorld {
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall call) async {
-        if (call.method == 'getApplicationDocumentsDirectory') return tempDir.path;
-        return null;
-      },
+      (MethodCall call) async =>
+          const {'getApplicationDocumentsDirectory', 'getApplicationSupportDirectory'}.contains(call.method)
+              ? tempDir.path
+              : null,
     );
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('com.omi/live_wal_receipt_durability'),
@@ -476,6 +480,8 @@ class CaptureReplayWorld {
       phoneUploadGate: uploads.buildGate(),
       phoneNow: clock.now,
       phonePeriodic: scheduler.periodic,
+      // Preserve the callback Future so settle awaits the protected tail write.
+      phoneOnce: scheduler.once,
       phoneJobStatusFetcher: (jobId) async {
         jobPolls.add((jobId: jobId, at: clock.now()));
         return jobStatuses[jobId] ?? const SyncJobFetch(SyncJobFetchOutcome.notFound);

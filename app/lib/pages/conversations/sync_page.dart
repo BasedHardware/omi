@@ -20,7 +20,6 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/synced_history_pager.dart';
 import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
-import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
@@ -546,13 +545,12 @@ class _SyncPageState extends State<SyncPage> {
             },
           ),
           Divider(height: 1, color: OmiColors.border, indent: 52),
-          Consumer<UserProvider>(
-            builder: (context, userProvider, child) {
-              final isCloudOn = userProvider.privateCloudSyncEnabled;
+          Builder(
+            builder: (context) {
               return _buildSettingsItem(
                 icon: FontAwesomeIcons.cloud,
                 title: context.l10n.storeAudioOnCloud,
-                status: isCloudOn ? context.l10n.on : context.l10n.off,
+                status: cloudStorageStatus(context),
                 onTap: () {
                   routeToPage(context, const PrivateCloudSyncPage());
                 },

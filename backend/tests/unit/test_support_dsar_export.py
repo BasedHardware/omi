@@ -5,7 +5,7 @@ import json
 import zipfile
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -137,7 +137,8 @@ def _ctx(apply):
 
 
 def _data_plane_clients(project="based-hardware", database="omi-uc1"):
-    client = SimpleNamespace(project=project, _database=database)
+    client = SimpleNamespace(project=project, _database=database, collection=MagicMock())
+    client.collection.return_value.select.return_value.limit.return_value.stream.return_value = []
     return {"default": client, "customer": client, "data_plane": client}
 
 
@@ -294,8 +295,68 @@ def test_manifest_matches_every_file_and_audio_is_decrypted(seams):
     assert "audio/audio_manifest.json" in readme
     assert "Decrypted objects: 2" in readme
     assert "Not included:" in readme
-    assert "raw-live" in readme and "derived audio" in readme
+    assert "derived audio" in readme
+    # Nothing live-capture was skipped, so the README claims no raw-live copy was left out.
+    assert "raw-live" not in readme
     assert "legal preservation" not in readme
+
+
+RAW_LIVE_UNLINKED = f"raw-live/{UID}/unlinked/1/0/sess/0/digest1.bin"
+
+
+def _zip(seams, action_id):
+    dsar_export.export(_args(), _ctx(apply=True), ActionRecord(action_id=action_id))
+    return zipfile.ZipFile(io.BytesIO(_uploaded(seams).data))
+
+
+def test_sole_raw_live_audio_is_exported(seams):
+    seams.objects.clear()
+    seams.objects[RAW_LIVE_UNLINKED] = b"pcm-only-copy"
+
+    archive = _zip(seams, "a-raw-1")
+
+    assert archive.read("audio/raw-live/unlinked/1/0/sess/0/digest1.bin") == b"pcm-only-copy"
+    readme = archive.read("README.txt").decode()
+    assert "audio/raw-live/" in readme
+    entries = json.loads(archive.read("audio/audio_manifest.json"))["entries"]
+    assert [entry["category"] for entry in entries] == ["raw-live"]
+
+
+def test_encrypted_raw_live_and_audio_outbox_are_decrypted(seams):
+    seams.objects.clear()
+    # Production custody names are <digest>.bin.enc.
+    seams.objects[f"raw-live/{UID}/conv7/1/0/sess/0/digest2.bin.enc"] = b"ENC:live"
+    seams.objects[f"audio-outbox/{UID}/conv7/receipt.bin.enc"] = b"ENC:outbox"
+
+    archive = _zip(seams, "a-raw-2")
+
+    assert archive.read("audio/raw-live/conv7/1/0/sess/0/digest2.bin") == b"PLAIN:live"
+    assert archive.read("audio/audio-outbox/conv7/receipt.bin") == b"PLAIN:outbox"
+    by_path = {e["archive_path"]: e for e in json.loads(archive.read("audio/audio_manifest.json"))["entries"]}
+    assert by_path["audio/audio-outbox/conv7/receipt.bin"]["category"] == "audio-outbox"
+    assert by_path["audio/raw-live/conv7/1/0/sess/0/digest2.bin"]["conversation_id"] == "conv7"
+
+
+def test_raw_live_is_exported_even_when_chunks_exist_for_its_conversation(seams):
+    # A chunk can cover only part of a pack's samples, so the pack is never skipped.
+    seams.objects[f"raw-live/{UID}/conv1/1/0/sess/0/digest3.bin"] = b"longer-than-the-chunks"
+
+    archive = _zip(seams, "a-raw-3")
+
+    assert archive.read("audio/raw-live/conv1/1/0/sess/0/digest3.bin") == b"longer-than-the-chunks"
+    assert archive.read("audio/chunks/conv1/1700000001.000.bin") == b"raw-pcm-bytes"
+
+
+def test_regional_raw_live_is_exported_when_the_private_bucket_has_none(seams, monkeypatch):
+    seams.objects.clear()
+    monkeypatch.setenv("BUCKET_AUDIO_CANONICAL_REGIONAL", "omi-audio-regional")
+    seams.bucket_objects["omi-private-cloud-sync"] = {}
+    seams.bucket_objects["omi-audio-regional"] = {RAW_LIVE_UNLINKED: b"regional-pcm"}
+
+    archive = _zip(seams, "a-raw-4")
+
+    assert archive.read("audio/raw-live/unlinked/1/0/sess/0/digest1.bin") == b"regional-pcm"
+    assert ("omi-audio-regional", f"raw-live/{UID}/") in seams.listed
 
 
 def test_signing_failure_uploads_nothing(seams, monkeypatch):
@@ -571,6 +632,10 @@ class _FakeColRef:
 
     def document(self, doc_id):
         return _FakeDocRef(self._store, f"{self._path}/{doc_id}")
+
+    def select(self, fields):
+        assert fields == []
+        return self.order_by("__name__")
 
     def order_by(self, field):
         prefix = f"{self._path}/"
@@ -1239,3 +1304,34 @@ def test_cli_parses_new_optional_flags():
     assert opt_args.include_speech_profile is True
     assert opt_args.readme_note == "custom note"
     assert opt_args.workdir == "/tmp"
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("in_json", [False, True])
+def test_no_raw_audio_when_deletion_cannot_be_excluded(seams, apply, in_json):
+    clients = _data_plane_clients()
+    if in_json:
+        dsar_export._export_chunks.side_effect = lambda uid: iter(['{"recording_redactions":{"applied":true}}'])
+    else:
+        clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.return_value = [
+            object()
+        ]
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients), patch.object(
+        dsar_export, "_audio_blobs"
+    ) as read:
+        with pytest.raises(dsar_export.DsarExportError, match="no-audio"):
+            dsar_export.export(_args(), _ctx(apply=apply), ActionRecord(action_id="partial"))
+        read.assert_not_called()
+    assert not seams.created
+
+
+def test_deletion_after_audio_enumeration_stops_publication(seams):
+    clients = _data_plane_clients()
+    clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.side_effect = [
+        [],
+        [object()],
+    ]
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients):
+        with pytest.raises(dsar_export.DsarExportError, match="no-audio"):
+            dsar_export.export(_args(), _ctx(apply=True), ActionRecord(action_id="late"))
+    assert not seams.created

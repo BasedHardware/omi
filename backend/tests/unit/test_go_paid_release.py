@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import base64
 import json
+import time
 from concurrent.futures import Future
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -327,7 +328,7 @@ def test_backfill_refuses_without_workerd_or_a_valid_uid(seams, backfill_run):
 
 def test_backfill_apply_waits_out_each_owner_before_the_next(seams, backfill_run, monkeypatch):
     waits = []
-    monkeypatch.setattr(backfill.time, 'sleep', waits.append)
+    monkeypatch.setattr(backfill, 'time', SimpleNamespace(time=time.time, sleep=waits.append))
     seams.run_queued, seams.reply = True, PROCESSING
     code, lines = backfill_run('--uid', 'paid', '--uid', 'also-paid', '--apply')
     assert code == 0 and [line['outcome'] for line in lines] == ['released', 'released']

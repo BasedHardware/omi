@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Gateway ledger aggregation: never scans documents, never invents a class for
 // spend it can't attribute, and degrades to the BYOK-inclusive superset rather
@@ -74,7 +74,13 @@ async function load() {
   return await import("@/lib/services/gateway-ledger");
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-08-30T16:00:00Z"));
   vi.clearAllMocks();
   queries.length = 0;
   rejectPayerFilter = false;
@@ -83,6 +89,16 @@ beforeEach(() => {
 });
 
 describe("fetchGatewayLedgerDays", () => {
+  it("omits expired days before reading or populating the cache", async () => {
+    const { fetchGatewayLedgerDays } = await load();
+    expect(await fetchGatewayLedgerDays(["2026-07-31"])).toBeNull();
+    expect(mockGetPayload).not.toHaveBeenCalled();
+    expect(mockSetPayload).not.toHaveBeenCalled();
+    expect(queries).toHaveLength(0);
+    const days = await fetchGatewayLedgerDays(["2026-07-31", DAY]);
+    expect(days?.map((day) => day.date)).toEqual([DAY]);
+  });
+
   it("aggregates a day by class and provider without reading documents", async () => {
     const { fetchGatewayLedgerDays } = await load();
 

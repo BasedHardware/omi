@@ -141,6 +141,10 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
 class _User extends ChangeNotifier implements UserProvider {
   @override
   bool get privateCloudSyncEnabled => false;
+  @override
+  bool get privateCloudSyncKnown => true;
+  @override
+  bool get privateCloudSyncSaving => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

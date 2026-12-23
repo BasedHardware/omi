@@ -19,9 +19,12 @@ import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/services/experiments/wal_sqlite_store_gate.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/persistent_isolate.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_worker.dart';
 import 'package:omi/utils/wal_index_row.dart';
@@ -209,12 +212,18 @@ class WalFileManager {
     _walFile = File('${directory.path}/$_walFileName');
     _walBackupFile = File('${directory.path}/$_walBackupFileName');
     if (_indexStoreResolvedFor != directory.path) {
-      _indexStoreResolvedFor = directory.path;
       _sqlitePath = null;
       _sqliteLastLoadGeneration = null;
       _coldBefore = null;
       _dropMirror();
-      await _resolveIndexStore(directory.path);
+      try {
+        await _resolveIndexStore(directory.path);
+        _indexStoreResolvedFor = directory.path;
+      } catch (_) {
+        _walFile = _walBackupFile = null;
+        _indexStoreResolvedFor = null;
+        rethrow;
+      }
     }
   }
 
@@ -225,6 +234,20 @@ class WalFileManager {
     return WalSqliteStoreGate.sqliteStoreAllowed();
   }
 
+  static bool _reportedReadFailure = false;
+
+  static void _reportMigration(WalIndexMigration event) {
+    if (event.result == WalIndexMigrationResult.readFailed) {
+      if (_reportedReadFailure) return;
+      _reportedReadFailure = true;
+    }
+    try {
+      const TypedEvents().emit(event);
+    } catch (_) {
+      // Analytics must never affect the choice of store.
+    }
+  }
+
   /// Decides, once per process and documents directory, which store is the
   /// index. Kill switch off (default): import the JSON index once (journal
   /// replay and backup fallback through the normal JSON reader), verified by
@@ -233,6 +256,8 @@ class WalFileManager {
   /// leaves this launch on the JSON index, which nothing has changed.
   static Future<void> _resolveIndexStore(String documents) async {
     final path = walSqlitePath(documents);
+    bool readingLegacy = false;
+    int? sourceRows;
     try {
       if (_followDiskAuthority) {
         if (await _sqliteIsolate<bool>(WalSqliteOp.authority, path)) _sqlitePath = path;
@@ -248,11 +273,20 @@ class WalFileManager {
           return;
         }
         if (!await _sqliteIsolate<bool>(WalSqliteOp.authority, path)) {
+          readingLegacy = true;
           final legacy = await _readIndexed(_identity);
+          readingLegacy = false;
+          sourceRows = legacy.length;
           final rows = await offUiIsolate(() => [for (final wal in legacy) wal.toJson()],
               size: legacy.length, threshold: backgroundEncodeThreshold, debugName: 'wal_sqlite_import_encode');
           final imported =
               await _sqliteIsolate<({bool imported, int rows, int generation})>(WalSqliteOp.import, path, [rows]);
+          _reportMigration(WalIndexMigration(
+            result: imported.imported ? WalIndexMigrationResult.imported : WalIndexMigrationResult.adopted,
+            beforeRows: sourceRows,
+            afterRows: imported.rows,
+          ));
+          sourceRows = null;
           await _markMutation();
           Logger.debug('WalFileManager: SQLite index holds ${imported.rows} of ${rows.length} JSON rows');
           await BootJournal.instance.record('wal_sqlite_index', imported.imported ? 'imported' : 'adopted');
@@ -260,6 +294,13 @@ class WalFileManager {
         _sqlitePath = path;
       });
     } catch (error) {
+      if (readingLegacy) {
+        _reportMigration(const WalIndexMigration(result: WalIndexMigrationResult.readFailed));
+        rethrow;
+      }
+      if (sourceRows != null) {
+        _reportMigration(WalIndexMigration(result: WalIndexMigrationResult.importFailed, beforeRows: sourceRows));
+      }
       // Never switch to JSON unless SQLite is proven non-authoritative:
       // - if relinquish rolled back, SQLite is still authoritative (`true`);
       // - if the existing store cannot be opened/read (`null`), authority is unknown
@@ -539,6 +580,7 @@ class WalFileManager {
 
   static Future<int> purgeDeletedBatchJournals(
     Set<String> owners, {
+    bool worker = false,
     required bool Function(String) mayDelete,
   }) =>
       _saveLock.withResource(() async {
@@ -546,9 +588,14 @@ class WalFileManager {
         final backup = _walBackupFile;
         if (primary == null || backup == null) return 0;
         try {
+          final journals = worker
+              ? await _sqliteIsolate<List<String>>(WalSqliteOp.batchJournals, _sqlitePath!, [primary.parent.path])
+              : null;
+          if (journals != null && journals.isEmpty) return 0;
           return await MobileBatchBuffer.purgeDeletedJournals(
             primary.parent,
             owners,
+            journals: journals,
             mayDelete: mayDelete,
             protectedNames: () => _indexedBasenamesLocked(
               primary,
@@ -621,9 +668,11 @@ class WalFileManager {
   /// only that stamp clears the marker (the ledger's warm rows carry the outgoing
   /// uid in memory until its next save).
   static Future<void> stampOwnerlessCold(String uid,
-      {Set<String> exclude = const {}, bool signOut = false, bool everywhere = false}) {
+      {Set<String> exclude = const {}, bool signOut = false, bool admissionPending = false, bool everywhere = false}) {
     final path = _sqlitePath, before = everywhere ? null : _coldBefore;
-    if (signOut && path != null && uid != 'legacy') {
+    // During a deferred import the outgoing account's rows may still be
+    // unreadable. Preserve its identity until a complete load can stamp them.
+    if (signOut && (path != null || admissionPending || _indexStoreResolvedFor == null) && uid != 'legacy') {
       final pending = pendingOwnerStamp;
       if (pending.isEmpty) {
         unawaited(SharedPreferencesUtil().saveString(ownerStampPendingKey, uid));
@@ -778,6 +827,21 @@ class WalFileManager {
     _retirementBindings[_sqlitePath!] = mirror.bindingsSnapshot();
   }
 
+  static Future<WalCleanupPlan> cleanupPlan(List<String> warm, List<String> shadow, List<String> targets) async {
+    await _ownerStamp;
+    final plan = await _sqliteIsolate<WalCleanupPlan>(
+        WalSqliteOp.cleanupPlan, _sqlitePath!, [warm, shadow, targets, walStorageFoldsCase]);
+    if (_coldBefore != null) await afterColdReferenceRead?.call();
+    return plan;
+  }
+
+  static Future<WalCleanupResult?> cleanupBatch(int generation, List<List<Object?>> rows, Map<String, int> counts,
+          {bool reclaim = false}) =>
+      _sqliteIsolate(WalSqliteOp.cleanupBatch, _sqlitePath!, [generation, rows, counts, reclaim]);
+
+  static Future<List<int?>> cleanupLengths(List<String?> paths, {required bool existenceOnly}) =>
+      _sqliteIsolate(WalSqliteOp.cleanupLengths, _sqlitePath!, [paths, existenceOnly]);
+
   /// Select by confirmation time off the UI isolate. A second engine can
   /// invalidate the result while the caller yields between unlink batches.
   static Future<({int generation, List<Map<String, dynamic>> rows})> retainedCopies(int cutoff) async {
@@ -905,18 +969,10 @@ class WalFileManager {
     if (_walFile == null) await _initLocked();
     final sqlite = _sqlitePath;
     if (sqlite != null) return _readSqlite(sqlite, project);
-    final main = _walFile!;
-    final loaded = await main.exists() ? await _loadIndex(main, project, includeBindings: includeBindings) : null;
+    final loaded = await _loadIndex(_walFile!, project, includeBindings: includeBindings);
     if (loaded != null) return loaded;
-    final backup = _walBackupFile!;
-    if (await backup.exists()) {
-      final recovered = await _loadIndex(
-        backup,
-        project,
-        includeBindings: includeBindings,
-      );
-      if (recovered != null) return recovered;
-    }
+    final recovered = await _loadIndex(_walBackupFile!, project, includeBindings: includeBindings);
+    if (recovered != null) return recovered;
     return project([]);
   }
 
@@ -1021,6 +1077,13 @@ class WalFileManager {
         }
       }
       return result.value;
+    } on PathNotFoundException catch (error) {
+      if (error.path == file.path) return null;
+      rethrow;
+    } on FileSystemException {
+      // A temporarily inaccessible snapshot or journal may hold unsent recordings.
+      // Let admission retry instead of making a stale backup authoritative in SQLite.
+      rethrow;
     } catch (error) {
       await _quarantineIndex(
         file,

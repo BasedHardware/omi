@@ -153,6 +153,7 @@ _stubs = [
     'google.cloud.firestore_v1.base_document',
     'google.cloud.firestore_v1.document',
     'google.cloud.firestore_v1.base_query',  # database.omi_flags (sync intake reads the tail-priority rule)
+    'google.cloud.firestore_v1.query_profile',  # database.batch_census_export imports ExplainOptions
     'langchain_core',
     'langchain_core.callbacks',
     'langchain_core.language_models',
@@ -344,6 +345,12 @@ def _force_legacy_memory_paths(module):
 
 class TestSyncAudioLockEnforcement:
     """H2-H4: Audio sync endpoints must return 402 for locked conversations."""
+
+    @pytest.fixture(autouse=True)
+    def no_deletion_marker(self, monkeypatch):
+        from database import conversation_tombstones
+
+        monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
 
     def test_precache_rejects_locked(self):
         """H4: precache_conversation_audio_endpoint must raise 402 for locked."""

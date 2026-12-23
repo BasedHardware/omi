@@ -162,14 +162,15 @@ def test_requeue_is_reason_and_state_cas(state, reason):
     assert requeue_record(store, 'missing', NOW) is False
 
 
+@pytest.mark.parametrize('reason', ['record_barrier_aged', 'record_admission_refused'])
 @pytest.mark.parametrize('blocked', [False, True])
-def test_requeue_uses_real_store_commit_privacy_fence(monkeypatch, blocked):
+def test_requeue_uses_real_store_commit_privacy_fence(monkeypatch, blocked, reason):
     from database import batch_pipeline_store
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     job = {
         'state': 'dead',
-        'dead_letter_reason': 'record_barrier_aged',
+        'dead_letter_reason': reason,
         'owner_id': 'owner',
         'conversation_id': 'capture',
         'privacy_generation': 3,
@@ -293,8 +294,9 @@ async def test_defer_expiry_cannot_bypass_commit_privacy_fence(monkeypatch):
     assert fence.call_count == 2
 
 
+@pytest.mark.parametrize('reason', ['record_barrier_aged', 'record_admission_refused'])
 @pytest.mark.parametrize('outcome', ['accepted', 'privacy', 'wrong-reason', 'stage-mismatch', 'unauthorized'])
-def test_private_requeue_http_boundary(monkeypatch, outcome):
+def test_private_requeue_http_boundary(monkeypatch, outcome, reason):
     from types import SimpleNamespace
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
@@ -304,7 +306,7 @@ def test_private_requeue_http_boundary(monkeypatch, outcome):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
     store = MemoryStore()
-    job = {'state': 'dead', 'dead_letter_reason': 'record_barrier_aged', 'audio_uri': 'gs://retained'}
+    job = {'state': 'dead', 'dead_letter_reason': reason, 'audio_uri': 'gs://retained'}
     if outcome == 'wrong-reason':
         job['dead_letter_reason'] = 'held_expired'
     store.rows['jobs', 'record'] = job

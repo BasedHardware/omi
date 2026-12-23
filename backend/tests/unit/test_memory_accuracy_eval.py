@@ -278,3 +278,288 @@ def test_unconfirmed_trap_blocks_comparison(
     assert run_module.main([*trap_replay, '--judge', 'none', '--out', str(disabled)]) == 0
     assert json.loads(disabled.read_text())['meta']['trap_judge'] is None
     assert compare_module.main([str(disabled), str(disabled)]) == 0
+
+
+def _sample_ab_result(
+    *,
+    dataset_sha256: str = 'abc123',
+    precision: float = 0.8,
+    keep_recall: float = 0.75,
+    action_precision: float = 0.85,
+    action_recall: float = 0.7,
+    spent_usd: float = 0.12,
+    trap_misses: int = 0,
+    with_actions: bool = True,
+) -> dict[str, Any]:
+    agg: dict[str, Any] = {
+        'conversations': 40,
+        'errors': 0,
+        'keep_recall': keep_recall,
+        'critical_recall': keep_recall,
+        'precision': precision,
+        'distinct_precision': precision,
+        'noise_rate': round(1.0 - precision, 4),
+        'trap_hit_rate': 0.01,
+        'wrong_subject': 0,
+    }
+    if with_actions:
+        agg['action_items'] = {'precision': action_precision, 'recall': action_recall}
+    return {
+        'meta': {
+            'dataset_sha256': dataset_sha256,
+            'trap_judge': {'judge': 'live', 'cached': 0, 'calls': 1, 'misses': trap_misses},
+            'budget': {
+                'cap_usd': 1.0,
+                'spent_usd': spent_usd,
+                'calls': 40,
+                'refused_calls': 0,
+                'unpriced_calls': 0,
+                'rates_usd_per_million': [0.1, 0.6],
+            },
+        },
+        'conditions': {
+            'pipeline': {
+                'aggregate': agg,
+                'conversations': [{'conversation': 'day_01_c1', 'keep_missed': [], 'traps_hit': []}],
+            }
+        },
+    }
+
+
+def test_memory_ab_forwards_live_judge_runs_notes_and_writes_pillar3_gauge_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import re
+
+    from evals.memory_accuracy import notes_run
+    from testing.pipeline_lab import quality_eval
+
+    run_calls: list[list[str]] = []
+    notes_calls: list[list[str]] = []
+
+    def fake_run_main(argv: list[str]) -> int:
+        run_calls.append(list(argv))
+        out = Path(argv[argv.index('--out') + 1])
+        Path(argv[argv.index('--save-predictions') + 1]).write_text('', encoding='utf-8')
+        label = argv[argv.index('--label') + 1]
+        out.write_text(
+            json.dumps(_sample_ab_result(spent_usd=0.05 if label == 'base' else 0.07, with_actions=False)),
+            encoding='utf-8',
+        )
+        return 0
+
+    def fake_notes_main(argv: list[str]) -> int:
+        notes_calls.append(list(argv))
+        out = Path(argv[argv.index('--out') + 1])
+        label = argv[argv.index('--label') + 1]
+        payload = (
+            _sample_ab_result(
+                precision=0.80, keep_recall=0.75, action_precision=0.82, action_recall=0.71, spent_usd=0.09
+            )
+            if label == 'base'
+            else _sample_ab_result(
+                precision=0.81, keep_recall=0.76, action_precision=0.84, action_recall=0.72, spent_usd=0.11
+            )
+        )
+        out.write_text(json.dumps(payload), encoding='utf-8')
+        return 0
+
+    monkeypatch.setattr(run_module, 'main', fake_run_main)
+    monkeypatch.setattr(notes_run, 'main', fake_notes_main)
+
+    out = tmp_path / 'ab.json'
+    gauge = tmp_path / 'pillar3.json'
+    code = quality_eval.main(
+        [
+            'ab',
+            '--suite',
+            'memory',
+            '--work',
+            str(tmp_path / 'work'),
+            '--out',
+            str(out),
+            '--gauge-receipt',
+            str(gauge),
+            '--candidate-provider',
+            'gateway',
+            '--candidate-model',
+            'gpt-6-luna',
+            '--condition',
+            'pipeline',
+            '--budget-usd',
+            '2.0',
+        ]
+    )
+
+    assert code == 0
+    assert len(run_calls) == 2 and len(notes_calls) == 2
+    assert all(argv[argv.index('--judge') + 1] == 'none' for argv in run_calls)
+    assert all(argv[argv.index('--judge') + 1] == 'live' for argv in notes_calls)
+    assert all(argv[argv.index('--condition') + 1] == 'pipeline' for argv in notes_calls)
+
+    ab_receipt = json.loads(out.read_text(encoding='utf-8'))
+    assert ab_receipt['regressed'] is False
+    assert ab_receipt['total_cost_usd'] == pytest.approx(0.32)
+
+    pillar3 = json.loads(gauge.read_text(encoding='utf-8'))
+    assert set(pillar3.keys()) == {'generated', 'cost_usd', 'items', 'luna', 'candidate'}
+    assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', pillar3['generated'])
+    assert pillar3['cost_usd'] == pytest.approx(0.32)
+    assert pillar3['items'] == 40
+    assert pillar3['luna'] == {
+        'memory_precision': 0.80,
+        'memory_recall': 0.75,
+        'action_item_precision': 0.82,
+        'action_item_recall': 0.71,
+    }
+    assert pillar3['candidate'] == {
+        'memory_precision': 0.81,
+        'memory_recall': 0.76,
+        'action_item_precision': 0.84,
+        'action_item_recall': 0.72,
+    }
+
+
+def test_memory_ab_returns_exit_2_without_writing_gauge_receipt_on_judge_misses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from testing.pipeline_lab import quality_eval
+
+    def fake_run_main(argv: list[str]) -> int:
+        out = Path(argv[argv.index('--out') + 1])
+        Path(argv[argv.index('--save-predictions') + 1]).write_text('', encoding='utf-8')
+        out.write_text(json.dumps(_sample_ab_result(trap_misses=2, with_actions=False)), encoding='utf-8')
+        return 0
+
+    monkeypatch.setattr(run_module, 'main', fake_run_main)
+
+    out = tmp_path / 'ab.json'
+    gauge = tmp_path / 'pillar3.json'
+    code = quality_eval.main(
+        [
+            'ab',
+            '--suite',
+            'memory',
+            '--work',
+            str(tmp_path / 'work'),
+            '--out',
+            str(out),
+            '--candidate-provider',
+            'gateway',
+            '--candidate-model',
+            'gpt-6-luna',
+            '--judge',
+            'cache',
+        ]
+    )
+
+    assert code == 2
+    assert not gauge.exists()
+    assert 'trap_judge_misses' in json.loads(out.read_text(encoding='utf-8'))['error']
+
+
+def test_notes_run_preserves_budget_and_forwards_live_judge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from evals.memory_accuracy import notes_run
+
+    days = load_days()[:1]
+    gold = run_module.gold_predictions(days)
+    mem_path = tmp_path / 'memories.jsonl'
+    run_module.write_predictions(mem_path, {'pipeline': gold})
+
+    def fake_predict_notes(subset_days, llm_factory, *, workers=4, attempts=2):
+        chat = llm_factory()
+        reserved = chat.budget.reserve(300, 100)
+        chat.budget.settle(reserved, {'input_tokens': 100, 'output_tokens': 50})
+        return {
+            conv.id: {'action_items': gold[conv.id]['action_items'], 'notes_latency_s': 0.1}
+            for day in subset_days
+            for conv in day.conversations
+        }
+
+    seen_replay: list[str] = []
+
+    def fake_replay_main(argv: list[str]) -> int:
+        seen_replay.extend(argv)
+        out = Path(argv[argv.index('--out') + 1])
+        out.write_text(json.dumps(_sample_ab_result(spent_usd=0.03)), encoding='utf-8')
+        return 0
+
+    monkeypatch.setenv('OMI_LLM_GATEWAY_URL', 'http://gateway.local:9080')
+    monkeypatch.setenv('OMI_LLM_GATEWAY_SERVICE_TOKEN', 'tok')
+    monkeypatch.setattr(notes_run, 'predict_notes', fake_predict_notes)
+    monkeypatch.setattr(run_module, 'main', fake_replay_main)
+
+    out = tmp_path / 'notes_out.json'
+    saved = tmp_path / 'notes_pred.jsonl'
+    code = notes_run.main(
+        [
+            '--memories',
+            str(mem_path),
+            '--days',
+            'day_01',
+            '--condition',
+            'pipeline',
+            '--provider',
+            'vertex',
+            '--model',
+            'gemini-3.8-flash',
+            '--price-in',
+            '0.01',
+            '--price-out',
+            '0.02',
+            '--judge',
+            'live',
+            '--judge-model',
+            'gpt-6-luna',
+            '--budget-usd',
+            '1.0',
+            '--save-predictions',
+            str(saved),
+            '--out',
+            str(out),
+        ]
+    )
+
+    assert code == 0
+    assert seen_replay[seen_replay.index('--judge') + 1] == 'live'
+    assert seen_replay[seen_replay.index('--provider') + 1] == 'gateway'
+    assert seen_replay[seen_replay.index('--model') + 1] == 'gpt-6-luna'
+    assert seen_replay[seen_replay.index('--days') + 1] == 'day_01'
+    # Custom prices for a different notes model must never override the judge model's rate card (panel F1).
+    assert '--price-in' not in seen_replay and '--price-out' not in seen_replay
+    report = json.loads(out.read_text(encoding='utf-8'))
+    assert report['meta']['notes_budget']['calls'] == 1
+    assert report['meta']['budget']['calls'] == 41
+    assert report['meta']['budget']['spent_usd'] >= 0.03
+    # An uncarded judge model distinct from the notes model fails closed before sending any calls.
+    assert (
+        notes_run.main(
+            [
+                '--memories',
+                str(mem_path),
+                '--days',
+                'day_01',
+                '--condition',
+                'pipeline',
+                '--provider',
+                'gateway',
+                '--model',
+                'custom-notes-model',
+                '--price-in',
+                '0.01',
+                '--price-out',
+                '0.02',
+                '--judge',
+                'live',
+                '--judge-model',
+                'uncarded-judge',
+                '--budget-usd',
+                '1.0',
+                '--save-predictions',
+                str(saved),
+                '--out',
+                str(out),
+            ]
+        )
+        == 2
+    )

@@ -48,6 +48,7 @@ from utils.mcp_server.errors import (
     stable_error_code,
     tool_error_from_http,
 )
+from utils.mcp_server.helpers import is_backfill, list_fields
 from utils.mcp_server.payloads import admitted_row_count
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget
@@ -76,6 +77,72 @@ def _project_confidence(memory: Dict[str, Any]) -> Dict[str, Any]:
 def _memory_list_payload(memory: Dict[str, Any]) -> Dict[str, Any]:
     projected = {key: value for key, value in _project_confidence(memory).items() if value is not None}
     return {**memory, **memory_provenance_timestamps(memory), **projected}
+
+
+MEMORY_FIELDS = tuple(
+    (
+        "id content category created_at updated_at source_at extracted_at conversation_id source_type source_id "
+        "memory_tier manually_added reviewed visibility tags subject_attribution capture_confidence veracity is_backfill evidence"
+    ).split()
+)
+
+
+def _visible_provenance(row: Dict[str, Any]) -> Dict[str, Any]:
+    evidence = row.get("evidence") or []
+    visible = [
+        e
+        for e in evidence
+        if isinstance(e, dict)
+        and e.get("redaction_status", "active") == "active"
+        and e.get("source_state", "active") == "active"
+        and e.get("encryption_or_redaction_status", "active") == "active"
+        and e.get("provenance_visibility", "visible") == "visible"
+    ]
+    if len(visible) == len(evidence):
+        return row
+    # The compatibility adapter can also derive the conversation id from evidence.
+    conversation = next((e.get("source_id") for e in reversed(visible) if e.get("source_type") == "conversation"), None)
+    return {**row, "evidence": visible, "conversation_id": conversation, "capture_confidence": None, "veracity": None}
+
+
+def _compact_memory(row: Dict[str, Any], fields: Optional[list[str]], include_evidence: bool) -> Dict[str, Any]:
+    evidence = row.get("evidence") or []
+    first = evidence[0] if evidence else {}
+    conversation = row.get("conversation_id") or first.get("conversation_id")
+    kind = first.get("source_type") or ""
+    if kind == "conversation":
+        conversation = conversation or first.get("source_id")
+    elif kind not in ("chat", "manual") and not (
+        isinstance(kind, str) and kind.startswith("integration:") and kind.removeprefix("integration:")
+    ):
+        kind = "conversation" if conversation else "manual" if row.get("manually_added") else "unknown"
+    projected = {
+        **row,
+        "source_type": kind,
+        "source_id": first.get("source_id") or conversation,
+        "conversation_id": conversation,
+        "is_backfill": is_backfill(row.get("created_at"), row.get("source_at")),
+    }
+    result = {
+        key: projected[key]
+        for key in MEMORY_FIELDS
+        if key != "evidence" and key in projected and (fields is None or key == "id" or key in fields)
+    }
+    if result.get("memory_tier") is None:
+        result.pop("memory_tier", None)
+    if not result.get("tags"):
+        result.pop("tags", None)
+    if include_evidence and (fields is None or "evidence" in fields):
+        result["evidence"] = evidence
+    return result
+
+
+def _without_backfill(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [
+        row
+        for row in rows
+        if not is_backfill(row.get("created_at"), memory_provenance_timestamps(_visible_provenance(row))["source_at"])
+    ]
 
 
 def _memory_search_fields(memory: Dict[str, Any]) -> Dict[str, Any]:
@@ -160,6 +227,7 @@ def _read_memories_keyset_page(
     *,
     limit: int,
     uml_cursor: Optional[str],
+    exclude_backfill: bool = False,
     reviewed: Optional[bool],
     manually_added: Optional[bool],
     include_activity: bool,
@@ -229,6 +297,8 @@ def _read_memories_keyset_page(
                 categories=categories,
             )
         )
+        if exclude_backfill:
+            filtered = _without_backfill(filtered)
         rounds += 1
         if page.next_cursor is None:
             break
@@ -256,6 +326,7 @@ def get_memories(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
+    fields = list_fields(arguments.get("fields"), MEMORY_FIELDS)
     raw_categories: object = arguments.get("categories", [])
     categories_list: List[Any] = cast(List[Any], raw_categories) if isinstance(raw_categories, list) else []
     try:
@@ -270,6 +341,8 @@ def get_memories(
         reviewed = parse_optional_mcp_bool(arguments.get("reviewed"), "reviewed")
         manually_added = parse_optional_mcp_bool(arguments.get("manually_added"), "manually_added")
         include_activity = parse_mcp_bool(arguments.get("include_activity"), "include_activity", default=False)
+        include_evidence = parse_mcp_bool(arguments.get("include_evidence"), "include_evidence", default=False)
+        exclude_backfill = parse_mcp_bool(arguments.get("exclude_backfill"), "exclude_backfill", default=False)
         include_sensitive = parse_mcp_bool(arguments.get("include_sensitive"), "include_sensitive", default=True)
         updated_after = parse_mcp_datetime(arguments.get("updated_after"), "updated_after")
     except ValueError as e:
@@ -304,6 +377,7 @@ def get_memories(
     def present(result: Dict[str, Any]) -> Dict[str, Any]:
         if include_activity and not any(is_activity_memory(memory) for memory in result["memories"]):
             result = {**result, "note": _MEMORY_ACTIVITY_NOTE}
+        result = {**result, "memories": [_compact_memory(row, fields, include_evidence) for row in result["memories"]]}
         return localize_timestamps(result, zone) if zone is not None else result
 
     return memories_page_core(
@@ -321,6 +395,9 @@ def get_memories(
         cursor_kind="get_memories",
         budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
         present=present,
+        fields=fields,
+        include_evidence=include_evidence,
+        exclude_backfill=exclude_backfill,
         max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     )
 
@@ -350,6 +427,7 @@ def _read_source_window(
     offset: int,
     window_start: int,
     window_limit: int,
+    exclude_backfill: bool = False,
     include_activity: bool,
     include_sensitive: bool,
     sort: str,
@@ -375,6 +453,8 @@ def _read_source_window(
     rows = filter_and_sort_memories(
         source, include_activity=include_activity, include_sensitive=include_sensitive, sort=sort
     )
+    if exclude_backfill:
+        rows = _without_backfill(rows)
     page = rows[offset : offset + limit]
     more = len(rows) > offset + limit
     next_window = window_start + len(source)
@@ -418,6 +498,9 @@ def memories_page_core(
     max_scan: int = MCP_MEMORY_LIST_MAX_SCAN,
     cursor_kind: str,
     budget: Optional[ListReadBudget] = None,
+    fields: Optional[list[str]] = None,
+    include_evidence: bool = False,
+    exclude_backfill: bool = False,
     present: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
     max_response_chars: Optional[int] = None,
 ) -> Dict[str, Any]:
@@ -441,6 +524,12 @@ def memories_page_core(
         "include_activity": include_activity,
         "include_sensitive": include_sensitive,
     }
+    if fields is not None:
+        filters["fields"] = fields
+    if include_evidence:
+        filters["include_evidence"] = True
+    if exclude_backfill:
+        filters["exclude_backfill"] = True
     uml_cursor = None
     window_start = 0
     window_limit = min(max_scan, _MEMORY_SOURCE_WINDOW_MAX, max(100, limit * 3))
@@ -468,6 +557,7 @@ def memories_page_core(
             offset=offset,
             window_start=window_start,
             window_limit=window_limit,
+            exclude_backfill=exclude_backfill,
             include_activity=include_activity,
             include_sensitive=include_sensitive,
             sort=sort,
@@ -508,6 +598,8 @@ def memories_page_core(
                 'categories': valid_categories or None,
             },
         )
+        if exclude_backfill:
+            rows = _without_backfill(rows)
         page = rows[offset : offset + limit]
         has_more = len(rows) > offset + limit
         result: Dict[str, Any] = {
@@ -532,6 +624,7 @@ def memories_page_core(
                 uid,
                 limit=offset + limit,
                 uml_cursor=uml_cursor,
+                exclude_backfill=exclude_backfill,
                 reviewed=reviewed,
                 manually_added=manually_added,
                 include_activity=include_activity,
@@ -579,7 +672,15 @@ def memories_page_core(
             result['limit'] = limit
             if resume_uml is not None:
                 continuation = {'uml': resume_uml}
-    if result.get('scan_truncated') and use_keyset and 'coverage' not in result and not result.get('memories'):
+    # A fully filtered keyset page is still useful when the source cursor advanced.
+    resumable_backfill = exclude_backfill and resume_uml is not None and resume_uml != uml_cursor
+    if (
+        result.get('scan_truncated')
+        and use_keyset
+        and 'coverage' not in result
+        and not result.get('memories')
+        and not resumable_backfill
+    ):
         raise ToolExecutionError(
             'memory_scan_incomplete: no complete empty page can be established; narrow updated_after or use updated_desc and a cursor.',
             code=-32009,
@@ -603,7 +704,10 @@ def memories_page_core(
 
     if continuation is not None:
         result["next_cursor"] = encode_cursor(kind=cursor_kind, uid=uid, position=continuation, filters=filters)
-    result["memories"] = [_memory_list_payload(memory) for memory in result["memories"]]
+    result["memories"] = [
+        _memory_list_payload(_visible_provenance(memory) if cursor_kind == "get_memories" else memory)
+        for memory in result["memories"]
+    ]
     result["effective_limit"] = limit
     shape = present or (lambda value: value)
     if max_response_chars is None:

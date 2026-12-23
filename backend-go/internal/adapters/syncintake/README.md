@@ -12,7 +12,9 @@ privacy fences. Only an ordinary upload with ready storage, dark legacy
 policy and all three cohort checks can claim a Python owner. The new
 `to_go` epoch admits Go while preserving Python drain rights. Intake never
 declares the legacy drain complete. It rechecks the pin before staging and
-after admission. A parked `to_python` owner resumes even after the ramp
+after admission. The percentage applies only to the first move to Go. The pause document
+`rollout_cohorts/go-batch-intake` is read in the same fenced transaction, so absent or
+malformed refuses before staging and again at the recheck. A parked `to_python` owner resumes even after the ramp
 increases. The final empty page alone reopens Python.
 
 The queue's tenant barrier, per-content subject lock and session privacy lock
@@ -31,7 +33,7 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
   decoder failure, clock overlap, padding and silence.
 * sessionstore TestPinCohort and TestOriginalOrder pin the ramp and deterministic packing.
 * cmd/apid TestSyncUploadEnrollConcurrent, TestSyncUploadEnrollFences and
-  TestSyncUploadResumeSealedHandback exercise ownership through HTTP.
+  TestSyncUploadEnrolledOwnerIgnoresPercentButHonorsPause exercise ownership through HTTP.
 * cmd/apid TestSyncUploadRecorded, TestSyncUploadRefusals and
   TestSyncUploadConcurrentAndPartial run multipart requests through Firestore
   and Postgres. Regenerate the synthetic recording from backend with the
@@ -130,3 +132,23 @@ fill, source-position or packet proof, retained formats requiring an
 unsupported decoder, and legacy ownership changes. No routing is enabled
 here. Record artifact reads require BUCKET_BATCH_PIPELINE and a matching
 encrypted, generation-pinned reference.
+
+## Phone retry after a missing GPU upload
+
+Deploy the worker, status readers and apid before enabling retries. Require
+the second transcriber on every worker and apid. The independent document
+`rollout_cohorts/phone-upload-retry` defaults closed. Require schema_version
+1, environment prod, open true, percent 0 for QA, qa_owner_sha256 set to one
+QA UID digest and chunks_per_minute between 1 and 128 per apid process.
+Account for all replicas before increasing the stable owner percentage.
+Set open false to stop repairs. Keep readers upgraded while accepted work
+drains. Leave the global ramp and intake control unchanged.
+
+Only the original owner and exact committed upload can repair a missing
+unsettled GPU chunk. Skip live or ambiguous device matches, refunded usage,
+changed privacy or epoch, and any previous handover. A fresh generation must
+read back byte for byte. Keep the same receipt and send only failed chunks
+through the existing second transcriber. A queued response keeps the phone
+copy. An empty retry result cannot report completion. Check
+`TestIncidentReplay` and `TestMissingRetry*` with the local emulators.
+Verify a full and partial failure on a QA phone before a wider rollout.

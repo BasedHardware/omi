@@ -10,7 +10,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple, cast
 
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
-_USER_FIELDS = ['time_zone', 'notifications_enabled', 'fcm_token', 'signup_platform_at']
+_USER_FIELDS = ['time_zone', 'notifications_enabled', 'fcm_token', 'signup_platform_at', 'language']
 
 
 class EarlyConversation(NamedTuple):

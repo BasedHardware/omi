@@ -101,7 +101,8 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
           selector: (_, provider) => (
             provider.displayBatteryLevel,
             provider.connectedDevice,
-            provider.pairedDevice,
+            // A live pill needs no owner.
+            provider.connectedDevice == null ? provider.accountPairedDevice : null,
             provider.isConnecting,
             provider.isCharging,
           ),
@@ -199,6 +200,17 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                 semanticsLabel: '${pairedDevice.name}, $status',
                 onTap: () async {
                   OmiHaptics.selection();
+                  final devices = context.read<DeviceProvider>();
+                  final uid = SharedPreferencesUtil().savedDeviceOwnership?.uid;
+                  // Asked again on every tap and change: the account or the saved device can go while this pill or the
+                  // sheet is up, and Connect reaches the saved device, so another one's link is no success.
+                  bool current(String? connectedId) =>
+                      (connectedId == null || connectedId == pairedDevice.id) &&
+                      (saved != null
+                          ? _stillSaved(saved)
+                          : mounted &&
+                              SharedPreferencesUtil().savedDeviceOwnership?.uid == uid &&
+                              devices.accountPairedDevice?.id == pairedDevice.id);
                   // The phone mic's one Start lives here: no pendant, so offer the phone.
                   if (phoneMicSheetAvailable(context)) {
                     await showPhoneMicSheet(
@@ -213,15 +225,14 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                           ? PendantAbsence.instance.absenceStartedAt(SharedPreferencesUtil().uid)
                           : null,
                       connecting: isConnecting,
-                      deviceCurrent:
-                          saved == null ? null : (id) => (id == null || id == saved.device.id) && _stillSaved(saved),
+                      deviceCurrent: current,
                       onReconnect: () => context.read<DeviceProvider>().reconnectSavedDeviceFromUser('phone_mic_sheet'),
                       onDeviceSettings: () => routeToPage(context, const ConnectedDevice()),
                       onConnectDevice: () => unawaited(_connectDevice()),
                     );
                     return;
                   }
-                  if (saved != null && !_stillSaved(saved)) return _connectDevice();
+                  if (!current(null)) return _connectDevice();
                   await routeToPage(context, const ConnectedDevice());
                 },
                 children: [

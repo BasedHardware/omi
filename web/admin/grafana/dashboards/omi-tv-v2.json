@@ -188,7 +188,7 @@
             "url_options": {
               "method": "GET"
             },
-            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), basis 2026-11-28.1: settled days only, the newest non-provisional run per day and source. Real Prod COGS = 100% net prod GCP (usage plus the rest of the prod project, excluding prepaid Vertex provisioned throughput and one-time GCP drills) + pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges, Pinecone, non-GCP infra, Product SaaS (saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog (saas_posthog). Other SaaS stays memo and is not in this profit: engineering tooling, coding plans, company-overhead and one-time SaaS, and unclassified SaaS, plus the development project's GCP, one-time GCP charges, developer and agent tooling (Anthropic seats, xAI, Replicate) and other Stripe fees. The Modulate volume model is a cross-check beside the measured line, never a cost: in no total, not even memo. A day not wholly on basis 2026-11-28.1, or that the ledger does not call complete, is a gap: never an older method's number, never $0. Bars: Real Prod COGS of each settled ledger day, stacked as GCP (usage and the rest of prod GCP together, so half of GCP is not hidden as fixed), LLM, STT, Fees & Pinecone, Non-GCP infra, and Product SaaS & PostHog. A line the ledger cannot place by name stacks as Other variable or Other fixed by its flags, never dropped; a SaaS line the ledger still flags into all-in stacks as Other fixed, never as infra, except Product SaaS and PostHog, which stack in their own group. A day whose all-in stack does not add up to margin_daily's totals within $0.01 is a gap. Violet line: trial-adjusted revenue on the old basis 2026-11-28.1 = margin_daily cash revenue (MRR \u00f7 30.44) plus trial credit; the headline basis 2026-12-18.1 also adds organic trial credit and recognized prepaid terms (Sw profit/mo). Cash revenue, vendor detail, the memo lines (PT, dev GCP, coding plans, engineering tooling, one-time GCP) and the cross-check are in the tooltip only. An empty day is a gap: old method, incomplete, unreconciled, or no 7-day margin yet (a day in its window is missing). This is the same usable-day rule as the Software profit tile, so the chart and the tile never disagree about a day. When the ledger cannot be read or margin_daily returns no rows, the chart is empty and the tile says Ledger unavailable. \" : \"All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2\u00d7). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. Settled through D\u22122. Seven legend entries group the same costs: GCP; LLM (Vertex, OpenAI, Anthropic); STT actual (Soniox/Deepgram measured plus Mercury cash); STT est/model (Soniox console estimate plus Modulate modelled); measured SaaS (Mercury); SaaS est.; Revenue. Actual/invoiced groups are blue-grey; estimates and models stay sand-colored. Provider detail remains in the tooltip. Modulate modelled is measured volume \u00d7 committed price, not measured spend. Grouping never changes the cost total. One-time GCP spikes (a service-day above 2\u00d7 and $500 over its 14-day median) are excluded. Revenue (violet line) = FinOps MRR \u00f7 30.4.\"}",
+            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), basis 2026-11-28.1: settled days only, the newest non-provisional run per day and source. Real Prod COGS = 100% net prod GCP (usage plus the rest of the prod project, excluding prepaid Vertex provisioned throughput and one-time GCP drills) + pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges, Pinecone, non-GCP infra, Product SaaS (saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog (saas_posthog). Other SaaS stays memo and is not in this profit: engineering tooling, coding plans, company-overhead and one-time SaaS, and unclassified SaaS, plus the development project's GCP, one-time GCP charges, developer and agent tooling (Anthropic seats, xAI, Replicate) and other Stripe fees. The Modulate volume model is a cross-check beside the measured line, never a cost: in no total, not even memo. A day not wholly on basis 2026-11-28.1, or that the ledger does not call complete, is a gap: never an older method's number, never $0. Bars: Real Prod COGS of each settled ledger day, stacked as GCP (usage and the rest of prod GCP together, so half of GCP is not hidden as fixed), LLM, STT, Fees & Pinecone, Non-GCP infra, and Product SaaS & PostHog. A line the ledger cannot place by name stacks as Other variable or Other fixed by its flags, never dropped; a SaaS line the ledger still flags into all-in stacks as Other fixed, never as infra, except Product SaaS and PostHog, which stack in their own group. A day whose all-in stack does not add up to margin_daily's totals within $0.01 is a gap. Violet line: trial-adjusted revenue = margin_daily cash revenue (MRR \u00f7 30.44) plus trial credit; profit basis 2026-12-18.1 (Sw profit/mo) also adds organic trial credit and recognized prepaid terms. Cash revenue, vendor detail, the memo lines (PT, dev GCP, coding plans, Replicate, xAI, Anthropic seats, engineering tooling, one-time GCP) and the cross-check are in the tooltip only. An empty day is a gap: unavailable (not on the current ledger basis), incomplete, unreconciled, or no 7-day margin yet (a day in its window is missing). This is the same usable-day rule as the Software profit tile, so the chart and the tile never disagree about a day. When the ledger cannot be read or margin_daily returns no rows, the chart is empty and the tile says Ledger unavailable. \" : \"All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2\u00d7). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. Settled through D\u22122. Seven legend entries group the same costs: GCP; LLM (Vertex, OpenAI, Anthropic); STT actual (Soniox/Deepgram measured plus Mercury cash); STT est/model (Soniox console estimate plus Modulate modelled); measured SaaS (Mercury); SaaS est.; Revenue. Actual/invoiced groups are blue-grey; estimates and models stay sand-colored. Provider detail remains in the tooltip. Modulate modelled is measured volume \u00d7 committed price, not measured spend. Grouping never changes the cost total. One-time GCP spikes (a service-day above 2\u00d7 and $500 over its 14-day median) are excluded. Revenue (violet line) = FinOps MRR \u00f7 30.4.\"}",
             "columns": [
               {
                 "selector": "text",
@@ -235,7 +235,7 @@
             "url_options": {
               "method": "GET"
             },
-            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Software profit (Margin 50, David Zhang 2026-12-19: profit basis 2026-12-18.1, goal 50% gross margin; the line below names old basis 2026-11-28.1): trial-adjusted monthly software profit and gross margin, 7-day settled, from omi_finops.margin_daily over the one ledger omi_finops.spend_daily. Trial-adjusted revenue = cash MRR \u00f7 30.44 plus organic trial credit plus recognized prepaid terms. Real Prod COGS = 100% net prod GCP excluding prepaid Vertex provisioned throughput (PT) and one-time GCP drills, plus AI, STT, Pinecone and Stripe fees, non-GCP infra, Product SaaS (saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog (saas_posthog). Other SaaS stays memo: engineering tooling, coding plans, company-overhead and one-time SaaS. Profit / mo = (trial-adjusted revenue \u2212 Real Prod COGS) \u00d7 30.44 over the trailing 7 settled days. Gross margin = 100 \u00d7 (1 \u2212 Real Prod COGS / trial-adjusted revenue) over the same 7 days. The 7-day median of each (old basis only; null on a 2026-12-18.1 headline), and the paid-user cash-MRR variable margin, ride in the API (variableMargin profitMedianPerMonth, grossMarginMedianPct, marginPct; variableMarginStatus). Two 7-day numbers sit side by side. Both are always the latest usable ledger day's 7-day figure. A day is usable when it is on the current basis, complete, its cost stack reconciles with margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. The line below says 7d settled and that date; a newer day that is not usable is named there as a gap (7d settled \u00b7 Nov 25 \u00b7 Nov 26 gap). With no usable day the tile shows \u2014 and the line says No usable ledger day; when the ledger cannot be read, or margin_daily returns no rows, it says Ledger unavailable. The hourly margin meter is not used. Each sparkline is that number's daily 7-day series over 60 days. Green when the 7-day figure is positive, red when it is negative.\" : \"Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR \u2212 real monthly cost) \u00f7 MRR. Real monthly cost = the trailing-7-day run rate (\u00d7 30.44) of GCP net of credits with only the prepaid Vertex reserved capacity excluded (a one-time GCP incident stays in), plus OpenAI, Soniox, Modulate (Mercury cash), OpenRouter and Pinecone (configured, dated estimates) and Stripe fees. The development project's GCP is excluded. It excludes marketing, hardware, SaaS tooling and non-GCP infra (the all-in stack on Health counts those). MRR = the FinOps plan book, USD-only: non-USD paying subscriptions are excluded from the figure and counted in the variableMarginStatus frame of /api/omi/stats/wall/series/health. The headline uses the margin meter's newest hourly row (omi_finops.margin_meter_hourly) while it is under 3 hours old, else the metered Cloud Monitoring estimate lagged 5 minutes when there is one, else the latest settled day's margin. The visible line below names Hourly meter, Live estimate or Settled and its date; a stale meter is named. The meter's figure is its own 24-hour basis, so the last point can step away from the trailing-7d sparkline; the variableMarginStatus frame names the meter hour, or how long it has been stale. Settled through D\u22122 beneath it; the sparkline is the daily trailing-7d series over 60 days. Goal 50%: green at or above, red below. When the latest day has no MRR book snapshot the headline shows no value (no MRR book) unless a fresh margin-meter row supplies it (the meter uses its own revenue basis), never the previous day's margin. The variableMarginStatus frame names each line's source; a missing or stale vendor line is disclosed there, never silently dropped.\"}",
+            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": $exists($$.frames.costSource) ? \"Software profit (Margin 50, David Zhang 2026-12-19: profit basis 2026-12-18.1, goal 50% gross margin): trial-adjusted monthly software profit and gross margin, 7-day settled, from omi_finops.margin_daily over the one ledger omi_finops.spend_daily. Trial-adjusted revenue = cash MRR \u00f7 30.44 plus organic trial credit plus recognized prepaid terms. Real Prod COGS = 100% net prod GCP excluding prepaid Vertex provisioned throughput (PT) and one-time GCP drills, plus AI, STT, Pinecone and Stripe fees, non-GCP infra, Product SaaS (saas_product_runtime: Redis, Typesense, Intercom, Railway, Featurebase, Twilio, Vercel) and PostHog (saas_posthog). Other SaaS stays memo: engineering tooling, coding plans, company-overhead and one-time SaaS. Profit / mo = (trial-adjusted revenue \u2212 Real Prod COGS) \u00d7 30.44 over the trailing 7 settled days. Gross margin = 100 \u00d7 (1 \u2212 Real Prod COGS / trial-adjusted revenue) over the same 7 days, as margin_daily computes them. A day without those 7-day figures shows \u2014 (unavailable), never another basis. The paid-user cash-MRR variable margin rides in the API (variableMargin marginPct; variableMarginStatus). Two 7-day numbers sit side by side. Both are always the latest usable ledger day's 7-day figure. A day is usable when it is on the current basis, complete, its cost stack reconciles with margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. The line below says 7d settled and that date; a newer day that is not usable is named there as a gap (7d settled \u00b7 Nov 25 \u00b7 Nov 26 gap). With no usable day the tile shows \u2014 and the line says No usable ledger day; when the ledger cannot be read, or margin_daily returns no rows, it says Ledger unavailable. The hourly margin meter is not used. Each sparkline is that number's daily 7-day series over 60 days. Green when the 7-day figure is positive, red when it is negative.\" : \"Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR \u2212 real monthly cost) \u00f7 MRR. Real monthly cost = the trailing-7-day run rate (\u00d7 30.44) of GCP net of credits with only the prepaid Vertex reserved capacity excluded (a one-time GCP incident stays in), plus OpenAI, Soniox, Modulate (Mercury cash), OpenRouter and Pinecone (configured, dated estimates) and Stripe fees. The development project's GCP is excluded. It excludes marketing, hardware, SaaS tooling and non-GCP infra (the all-in stack on Health counts those). MRR = the FinOps plan book, USD-only: non-USD paying subscriptions are excluded from the figure and counted in the variableMarginStatus frame of /api/omi/stats/wall/series/health. The headline uses the margin meter's newest hourly row (omi_finops.margin_meter_hourly) while it is under 3 hours old, else the metered Cloud Monitoring estimate lagged 5 minutes when there is one, else the latest settled day's margin. The visible line below names Hourly meter, Live estimate or Settled and its date; a stale meter is named. The meter's figure is its own 24-hour basis, so the last point can step away from the trailing-7d sparkline; the variableMarginStatus frame names the meter hour, or how long it has been stale. Settled through D\u22122 beneath it; the sparkline is the daily trailing-7d series over 60 days. Goal 50%: green at or above, red below. When the latest day has no MRR book snapshot the headline shows no value (no MRR book) unless a fresh margin-meter row supplies it (the meter uses its own revenue basis), never the previous day's margin. The variableMarginStatus frame names each line's source; a missing or stale vendor line is disclosed there, never silently dropped.\"}",
             "columns": [
               {
                 "selector": "text",
@@ -3652,7 +3652,7 @@
     {
       "type": "timeseries",
       "title": "MRR by plan",
-      "description": "Neo = legacy Unlimited (plan id unlimited), Unlimited = unlimited_v2, Pro = operator. Daily FinOps snapshots of the Stripe plan book (deduplicated by snapshot date; known gaps: an unmapped enterprise price and two JPY subscriptions). A day with no snapshot is a gap, never a line drawn across it (no book exists from 2026-10-07 to 2026-11-07). The final point is the live Stripe book, the MRR stat. Shopify plan prepay is cash and never included.",
+      "description": "Neo = legacy Unlimited (plan id unlimited), Unlimited = unlimited_v2, Pro = operator. Daily FinOps snapshots of the Stripe plan book (deduplicated by snapshot date; known gaps: an unmapped enterprise price and two JPY subscriptions). MRR is a stock: when a daily run failed, up to 3 missing days between two snapshots repeat the earlier book, and the tooltip names it (Carried from); a longer hole, or one the book moved more than 3% across, stays a gap (no book exists from 2026-10-07 to 2026-11-07). The final point is the live Stripe book, the MRR stat. Shopify plan prepay is cash and never included.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -3707,6 +3707,11 @@
             {
               "selector": "other",
               "text": "Other",
+              "type": "number"
+            },
+            {
+              "selector": "carriedFrom",
+              "text": "Carried from",
               "type": "number"
             }
           ]
@@ -3859,6 +3864,57 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Carried from"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Carried from"
+              },
+              {
+                "id": "unit",
+                "value": "time:YYYY-MM-DD"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
           }
         ]
       },
@@ -3884,7 +3940,8 @@
               "Pro": 3,
               "Plus": 4,
               "Architect": 5,
-              "Other": 6
+              "Other": 6,
+              "Carried from": 7
             },
             "excludeByName": {},
             "renameByName": {}
@@ -6251,7 +6308,7 @@
           "url_options": {
             "method": "GET"
           },
-          "root_selector": "($rows := $filter(frames.cost, function($r){$r.costSource = \"ledger\"}); $count($rows) = 0 ? [] : $rows.{\"date\": date, \"gcp\": $exists(gcpUsage) or $exists(gcpFixed) ? (gcpUsage ? gcpUsage : 0) + (gcpFixed ? gcpFixed : 0) : null, \"llm\": llm, \"stt\": stt, \"feesPinecone\": feesPinecone, \"otherVariable\": otherVariable, \"saasInfra\": saasInfra, \"prodSaas\": prodSaas, \"otherFixed\": otherFixed, \"variableTotal\": variableTotal, \"trialAdjustedRevenuePerDay\": trialAdjustedRevenuePerDay, \"revenuePerDay\": revenuePerDay, \"vertexPaygo\": vertexPaygo, \"openai\": openai, \"anthropic\": anthropic, \"soniox\": soniox, \"modulate\": modulate, \"stripeSubscription\": stripeSubscription, \"pinecone\": pinecone, \"memoTotal\": memoTotal, \"ptMemo\": ptMemo, \"devMemo\": devMemo, \"modulateModelled\": modulateModelled, \"codingPlansMemo\": codingPlansMemo, \"engineeringTooling\": engineeringTooling, \"gcpOneTimeMemo\": gcpOneTimeMemo, \"realProdCogs\": realProdCogs, \"total\": total})",
+          "root_selector": "($rows := $filter(frames.cost, function($r){$r.costSource = \"ledger\"}); $count($rows) = 0 ? [] : $rows.{\"date\": date, \"gcp\": $exists(gcpUsage) or $exists(gcpFixed) ? (gcpUsage ? gcpUsage : 0) + (gcpFixed ? gcpFixed : 0) : null, \"llm\": llm, \"stt\": stt, \"feesPinecone\": feesPinecone, \"otherVariable\": otherVariable, \"saasInfra\": saasInfra, \"prodSaas\": prodSaas, \"otherFixed\": otherFixed, \"variableTotal\": variableTotal, \"trialAdjustedRevenuePerDay\": trialAdjustedRevenuePerDay, \"revenuePerDay\": revenuePerDay, \"vertexPaygo\": vertexPaygo, \"openai\": openai, \"anthropic\": anthropic, \"soniox\": soniox, \"modulate\": modulate, \"stripeSubscription\": stripeSubscription, \"pinecone\": pinecone, \"memoTotal\": memoTotal, \"ptMemo\": ptMemo, \"devMemo\": devMemo, \"modulateModelled\": modulateModelled, \"replicateMemo\": replicateMemo, \"xaiMemo\": xaiMemo, \"anthropicSeatsMemo\": anthropicSeatsMemo, \"codingPlansMemo\": codingPlansMemo, \"engineeringTooling\": engineeringTooling, \"gcpOneTimeMemo\": gcpOneTimeMemo, \"realProdCogs\": realProdCogs, \"total\": total})",
           "columns": [
             {
               "selector": "date",
@@ -6371,6 +6428,21 @@
             {
               "selector": "codingPlansMemo",
               "text": "Coding plans (memo)",
+              "type": "number"
+            },
+            {
+              "selector": "replicateMemo",
+              "text": "Replicate (memo)",
+              "type": "number"
+            },
+            {
+              "selector": "xaiMemo",
+              "text": "xAI (memo)",
+              "type": "number"
+            },
+            {
+              "selector": "anthropicSeatsMemo",
+              "text": "Anthropic seats (memo)",
               "type": "number"
             },
             {
@@ -7350,6 +7422,10 @@
             },
             "properties": [
               {
+                "id": "decimals",
+                "value": 2
+              },
+              {
                 "id": "custom.drawStyle",
                 "value": "line"
               },
@@ -7388,6 +7464,10 @@
               "options": "Vertex PT (memo)"
             },
             "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
               {
                 "id": "custom.drawStyle",
                 "value": "line"
@@ -7428,6 +7508,10 @@
             },
             "properties": [
               {
+                "id": "decimals",
+                "value": 2
+              },
+              {
                 "id": "custom.drawStyle",
                 "value": "line"
               },
@@ -7466,6 +7550,10 @@
               "options": "Modulate model (cross-check)"
             },
             "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
               {
                 "id": "custom.drawStyle",
                 "value": "line"
@@ -7506,6 +7594,139 @@
             },
             "properties": [
               {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Replicate (memo)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "xAI (memo)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Anthropic seats (memo)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
                 "id": "custom.drawStyle",
                 "value": "line"
               },
@@ -7545,6 +7766,10 @@
             },
             "properties": [
               {
+                "id": "decimals",
+                "value": 2
+              },
+              {
                 "id": "custom.drawStyle",
                 "value": "line"
               },
@@ -7583,6 +7808,10 @@
               "options": "One-time GCP (memo)"
             },
             "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
               {
                 "id": "custom.drawStyle",
                 "value": "line"
@@ -7671,12 +7900,15 @@
               "Vertex PT (memo)": 30,
               "Dev GCP (memo)": 31,
               "Coding plans (memo)": 32,
-              "Engineering tooling (memo)": 33,
-              "One-time GCP (memo)": 34,
-              "Modulate model (cross-check)": 35,
-              "One-time excluded": 36,
-              "Real prod COGS": 37,
-              "All-in total": 38
+              "Replicate (memo)": 33,
+              "xAI (memo)": 34,
+              "Anthropic seats (memo)": 35,
+              "Engineering tooling (memo)": 36,
+              "One-time GCP (memo)": 37,
+              "Modulate model (cross-check)": 38,
+              "One-time excluded": 39,
+              "Real prod COGS": 40,
+              "All-in total": 41
             },
             "excludeByName": {},
             "renameByName": {}

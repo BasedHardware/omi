@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from config import conversations_v3 as switch
 from config import rollout_cohorts as policy
+from database import conversation_tombstones
 from database import conversations as db
 from routers import conversations as routes, episodes
 from utils.conversations.v3 import service, audio, triggers
@@ -761,6 +762,8 @@ def test_released_episode_and_home_kind_fallback(monkeypatch):
 
 
 def test_audio_alias_is_owner_checked(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     calls = []
 
     def load(uid, cid):
@@ -915,6 +918,9 @@ def _serve_windows(monkeypatch, rows, calls=None):
         served = rows() if callable(rows) else rows
         return served, len(served)
 
+    # Live reads mark the caller in process-wide caches shared with other cohorts.
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: None)
+    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: None)
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
     monkeypatch.setattr(routes.conversations_v3_live, 'recent_windows', recent)
 
@@ -1006,10 +1012,10 @@ def _live_row(id, *, v3=True, minutes_ago=1, tile_state='live', **extra):
         # A legacy in-progress row (not v3-derived) is never the live tile, however new.
         ([_live_row('legacy', v3=False)], None),
         ([_live_row('legacy', v3=False), _live_row('window')], 'window'),
-        # A v3 window whose last speech is past the idle bound is stale, not live.
-        ([_live_row('stale', minutes_ago=121)], None),
+        # Build both idle-boundary rows at lookup. Collection can precede this test by over a minute.
+        (lambda: [_live_row('stale', minutes_ago=121)], None),
         ([_live_row('writing', tile_state='writing')], None),
-        ([_live_row('window', minutes_ago=119)], 'window'),
+        (lambda: [_live_row('window', minutes_ago=119)], 'window'),
         # Hidden, deleted, discarded or finished windows are never the live tile.
         ([_live_row('hidden', home_hidden=True)], None),
         ([_live_row('deleted', deleted=True)], None),

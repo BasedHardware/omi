@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"runtime/debug"
@@ -45,6 +46,9 @@ type exchange struct {
 	undeclared bool
 	committed  bool
 	stack      string
+	// late is set when the response failed after its status was sent: a body write or a
+	// stream that ended in error. QuietSuccess still logs such a request.
+	late bool
 }
 
 // serveAPI is the API handler: CORS first, because a preflight has no route, then the mux.
@@ -84,7 +88,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	s.record(r.Context(), rules.LogFacts{
 		RequestID: newRequestID(), Unit: unitNone, Route: routeUnmatched, Method: r.Method,
 		Status: cors.Status, Reason: string(reason),
-	}, start)
+	}, start, reason == ReasonClientClosed)
 }
 
 // unmatched answers a request no route serves: 405 with Allow when the path exists under
@@ -112,7 +116,7 @@ func (s *Server) unmatched(w http.ResponseWriter, r *http.Request) {
 	s.record(r.Context(), rules.LogFacts{
 		RequestID: newRequestID(), Unit: unitNone, Route: routeUnmatched, Method: r.Method,
 		Status: x.status, Reason: string(x.reason),
-	}, start)
+	}, start, x.late)
 }
 
 func (s *Server) lookup(pattern string) *mounted {
@@ -152,6 +156,9 @@ func (x *exchange) run(request context.Context) {
 	}
 	// The deadline is armed before anything that can wait, so it bounds the body read,
 	// authentication, the gate, the fences and the limiter as well as the handler.
+	split := x.s.cfg.MCPFallback != nil && x.m.unit == "mcp-hosted" && x.m.route.Method == http.MethodPost && (x.m.route.Pattern == "/v1/mcp" || x.m.route.Pattern == "/v1/mcp/sse")
+	// The incumbent can spend 45s on one mutation. Preserve the 120s
+	// request budget for fallback. Native reads have a shorter RPC deadline.
 	ctx, cancel := context.WithTimeout(request, x.m.timeout)
 	defer cancel()
 	x.connectionDeadline(ctx, writeGrace)
@@ -161,6 +168,17 @@ func (x *exchange) run(request context.Context) {
 		return
 	}
 	body, refusal := x.readBody(policy.MaxBodyBytes)
+	if refusal == nil && split {
+		if handler := x.s.cfg.MCPFallback(body); handler != nil {
+			// The incumbent owns admission, activity and rate charging for the
+			// whole request. Never retry an admitted native call at this boundary.
+			req := x.r.WithContext(ctx)
+			req.Body = io.NopCloser(bytes.NewReader(body))
+			req.GetBody = nil
+			handler.ServeHTTP(proxyWriter{x.w, x}, req)
+			return
+		}
+	}
 	if refusal == nil && policy.JSONBody {
 		refusal = checkJSON(x.r.Header.Get("Content-Type"), body)
 	}
@@ -177,8 +195,26 @@ func (x *exchange) run(request context.Context) {
 		x.cancelStream = stop
 		ctx = context.WithValue(ctx, streamContextKey{}, upstream)
 	}
-	call := x.requestCall(ctx)
-	out, err := x.m.route.Handle(ctx, call, x.input(body))
+	x.handle(request, ctx, body)
+}
+
+func (x *exchange) handle(request, ctx context.Context, body []byte) {
+	in := x.input(body)
+	in.CanForwardDetail = x.s.cfg.DetailFallback != nil && x.authed && x.gated && !x.m.records &&
+		x.m.unit == "conversations" && x.m.route.Pattern == "/v1/conversations/{conversation_id}" &&
+		x.r.Method == http.MethodGet && x.r.URL.RawQuery == "" && x.m.route.Policy.Effect == EffectPureRead
+	out, err := x.m.route.Handle(ctx, x.requestCall(ctx), in)
+	if in.CanForwardDetail && errors.Is(err, ErrForwardDetail) {
+		if stopped := x.interrupted(ctx); stopped != nil {
+			x.write(*stopped)
+			return
+		}
+		// Stay inside the outer 30s LB budget, including admission and the snapshot.
+		upstream, cancel := context.WithDeadline(ctx, x.start.Add(25*time.Second))
+		defer cancel()
+		x.s.cfg.DetailFallback.ServeHTTP(proxyWriter{x.w, x}, x.r.WithContext(upstream))
+		return
+	}
 	if err != nil {
 		x.write(x.classify(ctx, err))
 		return
@@ -293,13 +329,18 @@ func (x *exchange) serve(request context.Context, out Output) {
 // input is the handler's view: the body, and only the headers its Policy lists.
 func (x *exchange) input(body []byte) Input {
 	var query url.Values
+	var queryErr error
+	params := func() url.Values {
+		if query == nil {
+			query, queryErr = url.ParseQuery(x.r.URL.RawQuery)
+		}
+		return query
+	}
 	return Input{
-		Path: x.r.PathValue,
-		Query: func(name string) []string {
-			if query == nil {
-				query = x.r.URL.Query()
-			}
-			return query[name]
+		Path:  x.r.PathValue,
+		Query: func(name string) []string { return params()[name] },
+		QueryNames: func() ([]string, error) {
+			return slices.Collect(maps.Keys(params())), queryErr
 		},
 		Header: func(name string) string {
 			if !x.m.headers[http.CanonicalHeaderKey(name)] {
@@ -366,14 +407,18 @@ func (x *exchange) finish(ctx context.Context) {
 		facts.Auth = x.principal.Class.String()
 		facts.TenantHash = x.s.tenantHash(x.principal.Tenant)
 	}
-	x.s.record(ctx, facts, x.start)
+	x.s.record(ctx, facts, x.start, x.late)
 }
 
-// record observes one finished request and writes its line.
-func (s *Server) record(ctx context.Context, facts rules.LogFacts, start time.Time) {
+// record observes one finished request and writes its line. late marks a response that
+// failed after its status was sent, which QuietSuccess must still log.
+func (s *Server) record(ctx context.Context, facts rules.LogFacts, start time.Time, late bool) {
 	elapsed := s.clock.Now().Sub(start)
 	facts.DurationMillis = elapsed.Milliseconds()
 	s.metrics.observe(facts.Unit, facts.Route, facts.Method, facts.Status, Reason(facts.Reason), elapsed.Seconds())
+	if s.cfg.QuietSuccess && !late && facts.Status < http.StatusBadRequest && facts.Stack == "" && !facts.Undeclared {
+		return
+	}
 	level := slog.LevelInfo
 	if facts.Status >= http.StatusInternalServerError {
 		level = slog.LevelError

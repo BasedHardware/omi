@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "FC-android-player-release-blocks-main",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "Stopping playback on Android must not hold the main looper while a detached MediaPlayer waits for the system audio service to release its session.",
+  "canonical_prevention": "Stop and reset playback before handing off the detached player for release. Exercise a delayed release and a replacement player in the Android JVM suite.",
+  "canonical_prevention_artifact": [
+    "app/android/app/src/test/java/xyz/canardoux/TauEngine/FlautoPlayerMediaTest.java"
+  ],
+  "evidence_prs": [],
+  "scope_hints": ["app/android/flutter_sound_core/src/main/java/xyz/canardoux/TauEngine/FlautoPlayerMedia.java"],
+  "status": "open"
+}

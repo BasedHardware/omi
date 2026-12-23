@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -69,6 +70,7 @@ void main() {
   late List<Wal> published;
   late List<String> nativeCalls;
   late int publishedAtNativeEntry;
+  Future<void> Function()? onPublication;
   var nextSeq = 0;
 
   void emit(int count, int fill) {
@@ -97,7 +99,13 @@ void main() {
       if (call.method == 'exitLockedPark') return <dynamic>[];
       return null;
     });
-    buffer = MobileBatchBuffer(directory: batchDir, publish: (wal) async => published.add(wal));
+    onPublication = null;
+    buffer = MobileBatchBuffer(
+        directory: batchDir,
+        publish: (wal) async {
+          await onPublication?.call();
+          published.add(wal);
+        });
     lane = MobileStandardBatch(
       buffer: buffer,
       loadVad: () async => _Vad(),
@@ -191,6 +199,33 @@ void main() {
       expect(fills.containsAll({1, 3}), isFalse, reason: '${file.path} holds audio from both sides of native park');
     }
   }
+
+  test('battery-RC4 a new unproved write during batch publication prevents native dispatch', () async {
+    await grant();
+    emit(20, 1);
+    await world.settle();
+    _mark(pendant.id, 10, nextSeq - 1);
+    final publishing = Completer<void>();
+    final release = Completer<void>();
+    onPublication = () {
+      if (!publishing.isCompleted) publishing.complete();
+      return release.future;
+    };
+    world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+    await world.elapse(LockedUplinkPark.debounce);
+    await publishing.future;
+    PendantRingCustody.shared.noteInfo(pendant.id, 1,
+        RingInfo(readSeq: 10, writeSeq: 12, capacityPackets: 1000, droppedPackets: 0, packetSize: 444, ringId: 42));
+    release.complete();
+    await buffer.pending;
+    await world.settle();
+    expect(nativeCalls, isEmpty);
+    expect(published, hasLength(1));
+    expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+    world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+    await world.settle();
+    expect(nativeCalls, isEmpty);
+  });
 
   test('native park entry ends the open Standard batch file; later audio never joins it', () async {
     await grant();

@@ -51,6 +51,8 @@ class ReconcileRequest(BaseModel):
     lane: Literal['user'] | None = None
     finish_landed_at: AwareDatetime | None = None
     card_wake_ms: tuple[int, int] | None = None
+    c1_cohort: Literal['on', 'passes'] | None = None
+    c1_wake_ms: int | None = Field(default=None, ge=0, le=2**63 - 1)
 
     @field_validator('trigger', mode='wrap')
     @classmethod
@@ -102,15 +104,17 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
     # SCA-6050 Phase 0: count each delivery by its class, how it was answered, and whether it
     # committed no write, only lease bookkeeping, or work. Observation only; the answer is unchanged.
     seen = {'outcome': 'error'}
-    with count_delivery_writes() as writes:
+    task_name = request.headers.get('x-cloudtasks-taskname')
+    with count_delivery_writes() as writes, wake_attribution.delivery(task_name, body.c1_cohort, body.c1_wake_ms):
         try:
             return await _reconcile(body, request, _retry, seen)
         finally:
             wake_attribution.delivered(
-                request.headers.get('x-cloudtasks-taskname'),
+                task_name,
                 seen['outcome'],
                 writes,
                 outline_open=body.stage == 'outline_open',
+                c1_cohort=body.c1_cohort,
             )
 
 
@@ -120,7 +124,8 @@ async def _continue_now(
     """Re-create this task after a short unwind delay on the delivering queue, or hand background back to
     ``conversations-v3`` (without ``lane='user'``) when a user-queue delivery yielded after its manual Ends."""
     queue_name = request.headers.get('x-cloudtasks-queuename')
-    payload = body.model_dump(mode='json', exclude_none=True)
+    # Charge the extra delivery to the original cohort. Only the write wake supplies latency.
+    payload = body.model_dump(mode='json', exclude_none=True, exclude={'c1_wake_ms'})
     if hand_back_to_builder and queue_name == triggers.queue(handoff.USER):
         queue_name = triggers.queue()
         payload.pop('lane', None)

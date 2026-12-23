@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -35,15 +36,18 @@ func (s *Store) Photos(ctx context.Context, call apix.Call, id string) ([]conver
 	var photos []conversations.Photo
 	err := s.readMedia(ctx, call, id, false, func(tx docstore.TenantReadTx, parent []string) error {
 		var err error
-		photos, err = readPhotos(tx, parent)
+		photos, err = readPhotos(tx, parent, 500)
 		return err
 	})
 	return photos, err
 }
 
-func readPhotos(tx docstore.TenantReadTx, parent []string) ([]conversations.Photo, error) {
+func readPhotos(tx docstore.TenantReadTx, parent []string, limit int) ([]conversations.Photo, error) {
+	if limit <= 0 {
+		return nil, readmodel.ErrBudgetExhausted
+	}
 	rows, err := tx.ScanChildren(parent, docstore.GroupScan{
-		Collection: "photos", Limit: 500, Fields: []string{"id", "base64", "storage_id", "content_type",
+		Collection: "photos", Limit: limit, Fields: []string{"id", "base64", "storage_id", "content_type",
 			"description", "created_at", "discarded", "data_protection_level"},
 	})
 	if err != nil {
@@ -51,6 +55,9 @@ func readPhotos(tx docstore.TenantReadTx, parent []string) ([]conversations.Phot
 	}
 	if len(rows) == 500 {
 		return nil, ErrUnsupported
+	}
+	if len(rows) == limit {
+		return nil, readmodel.ErrBudgetExhausted
 	}
 	photos := make([]conversations.Photo, 0, len(rows))
 	for _, row := range rows {

@@ -10,6 +10,13 @@ from database import batch_pipeline_purge, user_data_deletion
 from utils.other import storage
 from utils.sync import cap_hold_recovery as recovery
 from utils.sync.cap_hold_erasure import terminal_receipts
+from database import owner_data_registry
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 @pytest.fixture
@@ -216,6 +223,7 @@ def test_account_wipe_enumerates_custody_and_choice_subcollections_even_without_
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda _key: None)
     recursive = Mock()
     retirements = []

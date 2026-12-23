@@ -182,7 +182,6 @@ The legacy pipeline introduced **L1/L2 as processing stages** — **not** the sa
 
 | System | Location | Relationship |
 |--------|----------|--------------|
-| **`memory_ingestion` pipeline** | `backend/utils/memory_ingestion/` | Benchmark-oriented extraction (`WorkingMemoryCandidate`, `working_memory_candidate.v1`). Align `source_type`; not a separate product store |
 | **Benchmark v10–v15** | `omi-ingestion-benchmark` repo | Memory cards, L1 spike, L2 evidence packaging. Feeds `durable_memory_patches` via drift guard. **Benchmark-only** — never leak `v13`/`v14` into production domain |
 
 ### Adjacent domains (not memory layers)

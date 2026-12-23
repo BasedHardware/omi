@@ -101,7 +101,9 @@ conversation's summary.
 ## Reconcile pass budget
 
 Cloud Tasks reconcile deliveries share a 120-second monotonic budget across builder passes, inline
-summaries and subsequent work. Outline and notes model waits use the remaining budget. Admission of
+summaries and subsequent work. A leased background summary with Flex headroom can extend that pass
+once by 42 seconds (162 seconds total). Retries and later rows share the same deadline.
+See the [Flex budget](conversation-flex-replay.md). Outline and notes model waits use the remaining budget. Admission of
 additional work pauses at a safe boundary, and the route returns HTTP 409 `policy_defer` to retry the
 original payload. A delivery that settled a summary before the budget ran out instead re-creates the task 3 s ahead
 (`CONTINUATION_DELAY_SECONDS`) so the current handler unwinds cleanly, on the queue that delivered it—or back
@@ -367,6 +369,12 @@ stretch-local speaker labels, and short conversational topics fold within the
 same silence, manual-end and two-hour cap boundaries. Home evaluates the
 150-word threshold against that fresh stretch. Media, recognized background
 and late fragments around published claims retain their own visibility rules.
+Transcript cleanup (loop, echo, script and sync-repeat rules) changes only the card projection: it never edits
+recordings, audio or stored identity. The loop, echo and script rules act only on non-owner segments. A card keeps only the
+outline sections that start on its own lines.
+A published card takes late speech line to line within five minutes or inside its own span. It gets at most two
+notes rewrites, the second only once the words appended since the first reach max(100, 25% of the card). A null
+`v3_rewrites` counts as zero.
 Set the switch to `off` on v3 builder and backfill runners to restore the prior
 prompt and per-topic Home minimum for subsequent passes. Existing published
 windows and claims remain in place when the switch changes.
@@ -467,11 +475,30 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   is due on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the backoff
   ladder up to the one-hour ceiling. Another head or another reason starts a new run; parks that name no
   head leave it as it is. A run from before the recording last became pending is dropped.
-- **Closure budgets require isolation.** Checked only on a due park. Not while another pending recording's time is within
-  10 seconds of the head's own (the widest window the outline matches two recordings over): the park
-  then counts `outcome="overlap"` and the owner stays parked. A head whose time cannot be checked (still
+- **Isolation.** On a due park the builder checks pending recordings within 10 seconds of the head's
+  time. An overlap keeps the owner parked unless the entire group qualifies below. A source closure
+  budget requires isolation by default. A head whose time cannot be checked (still
   recording, unreadable, more than 32 other pending recordings from 12 hours before it to its end, a
   failed read) counts `outcome="unproven"`.
+- **Derived budget groups.** For `v3_derived_budget`, all overlaps must be unclaimed, completed and inside
+  the head's speech span. Each source must be readable, pending and unchanged for at least 75 minutes,
+  past any settlement wait by that much, with no outstanding batch transcript. A truncated page,
+  unreadable nonterminal peer, competing hold or insufficient room blocks the group. The lease transaction
+  rechecks each member's revision and pending bit in one masked BatchGet of at most 32 documents. A late
+  write invalidates the entire group. The builder never extends an active peer hold. On success the
+  next pass can reach unrelated recordings while every group member remains pending.
+- **[Extended budget groups](../listen_pusher_pipeline/changes/2026-12-23-v3-budget-overlap.md).**
+  The `v3-budget-groups` runtime cohort defaults to empty. On due budget parks, the builder uses the
+  existing membership cache (one point read on a cold miss). Unknown membership leaves the default
+  check in place. Start with one QA owner using `scripts/rollout_cohort.py`.
+  For either budget the same ascending pending query can look up to 12 hours past the original
+  right boundary, still reading at most 34 documents. Each overlap can extend the end.
+  Stop at the first start more than 10 seconds beyond that end. An overlap starting before the
+  head, a group reaching beyond the query, or an overflow document within the group leaves the
+  owner parked. The same stability, no-peer-claims and transaction checks apply to every member.
+  Check for one card for the later independent source and unchanged pending bits for the group.
+  Remove membership to stop new extended holds after the cache refresh. Existing holds expire within 24 hours. Turning
+  `CONVERSATIONS_V3_HEAD_SET_ASIDE` off also stops skipping all held heads immediately.
 - **Fence while held.** A load that reads any recording within 10 seconds of a held head's time, as a
   seed or through a closure, placed or owed, loads the head too. If that load overflows, the park names no
   head, ends the head's hold and counts `outcome="pulled_back"`. `v3_set_aside_reason` then reads
@@ -493,6 +520,14 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   continues to prevent publication under the deleted id. The allowlist does
   not apply. A held head that feeds a deleted id again after a load pulled it back in is released as
   `pulled_back`. A set-aside clears the backoff so the next seed runs on the post-park wake.
+- **Indirect size failures.** If direct quarantine cannot attribute a named oversized derived
+  document, the builder checks whether the only pending seed loaded that document through
+  stored claims, sources or time neighbours. All loaded rows must be complete and readable,
+  without deleted spans, independent roots or held sources. After the same five parks over
+  75 minutes the bounded peer check must prove isolation. The head stays pending, uses the
+  time fence and does not receive the direct size quarantine alert. The blocked reason stays
+  `document_too_large`. Count these decisions under `reason="oversize_dependency"` on the
+  set-aside counter. See the [change note](../listen_pusher_pipeline/changes/2026-12-22-v3-oversize-dependency.md).
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
   (a stored row, a patched neighbour, or a window fed by more than one recording).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
@@ -589,13 +624,18 @@ outcome `blocked` instead of a 500 retry and park the owner on the builder lease
 (`v3_backoff_until`, 5 min doubling to 1 h, token-fenced); `v3_pending` stays owed, on-open bypasses it,
 backfill never parks the live builder, and the next successful commit clears it. `request_too_large`
 is a commit request over Firestore's payload limit. Blocked and backoff live passes still drain notes for
-windows earlier passes committed (not for `account_deletion`). The blocked log carries `owner=<sha256[:12]>`
+windows earlier passes committed (not for `account_deletion`). A pass fenced by a completed account wipe ends
+without a park or successor task; a pending wipe still parks, so a restored account resumes. The blocked log carries `owner=<sha256[:12]>`
 and the redacted cause. A size failure also logs `v3 projection write too large
 kind=<derived_row|recording|builder_lease> bytes=<estimate> claims=<n>` for the largest staged document.
 Batches split at 2 MiB of derived rows or 8 MiB of all writes, counting each source claim rewrite. Source `claims` are deduplicated on every
 commit: the 2026-11-18 incident was a fresh late-speech window time-matching a retained finished id, so
 two planned rows re-added the same held claims and the array doubled each pass. A planned id that
-already exists outside the loaded closure is adopted once as the prior (live derived rows only).
+already exists outside the loaded closure is adopted as the prior (live derived rows only). Adoption repeats
+for ids no earlier round read, at most three rounds per plan and only while a round adopts something; a refused
+or still unadopted id parks the owner.
+In `omi_conversations_v3_deliveries_total`, `writes="lease_only"` means lease claim, renewal and release only;
+backoff or cursor state stored on the lease document is `work`.
 Watch `omi_conversations_v3_blocked_total{reason}` and `omi_conversations_v3_adopted_total`; an owner
 blocked for hours needs investigation. With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
 closure-budget or document-size park gets an early background attempt. A closure-budget park

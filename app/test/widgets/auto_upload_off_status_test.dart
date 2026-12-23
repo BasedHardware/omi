@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -110,13 +111,6 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _User extends ChangeNotifier implements UserProvider {
-  @override
-  bool get privateCloudSyncEnabled => false;
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 final _today = DateTime.now();
 final _now = DateTime(_today.year, _today.month, _today.day, 12);
 
@@ -136,7 +130,7 @@ final _customStt = {
 const _autoSyncOff = {'autoSyncOfflineRecordings': false};
 
 Future<void> _pump(WidgetTester tester, Widget page, Map<String, Object> prefs,
-    {List<Wal>? recordings, bool syncing = false}) async {
+    {List<Wal>? recordings, bool syncing = false, UserProvider? account}) async {
   SharedPreferences.setMockInitialValues(prefs);
   await SharedPreferencesUtil.init();
   tester.view.physicalSize = const Size(390, 844);
@@ -144,7 +138,7 @@ Future<void> _pump(WidgetTester tester, Widget page, Map<String, Object> prefs,
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   final sync = _Sync(recordings ?? [_phone(1800), _phone(3 * 3600)], syncing: syncing);
-  final device = _Device(), user = _User();
+  final device = _Device(), user = account ?? UserProvider(privateCloudSyncFetcher: () async => false);
   addTearDown(sync.dispose);
   addTearDown(device.dispose);
   addTearDown(user.dispose);
@@ -175,6 +169,40 @@ Future<OnTheWayPage> _onTheWay() async {
 }
 
 void main() {
+  for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+    testWidgets('$page only reports a confirmed cloud storage setting', (tester) async {
+      bool? answer;
+      final write = Completer<bool>();
+      final user =
+          UserProvider(privateCloudSyncFetcher: () async => answer, privateCloudSyncSetter: (_) => write.future);
+      await _pump(tester, page, {}, account: user);
+      final title = find.text('Store Audio on Cloud');
+      await tester.ensureVisible(title);
+      await tester.pumpAndSettle();
+      expect(title, findsOneWidget);
+      expect(find.text('Off'), findsNothing);
+      expect(find.text('On'), findsNothing);
+
+      for (final value in [false, true, null]) {
+        answer = value;
+        await user.loadPrivateCloudSyncStatus();
+        await tester.pumpAndSettle();
+        expect(find.text(value == false ? 'Off' : 'On'), findsOneWidget);
+        expect(find.text(value == false ? 'On' : 'Off'), findsNothing);
+      }
+
+      final saving = user.setPrivateCloudSync(false);
+      await tester.pumpAndSettle();
+      expect(find.text('Saving…'), findsOneWidget);
+      expect(find.text('Off'), findsNothing);
+      write.complete(true);
+      expect(await saving, isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('Saving…'), findsNothing);
+      expect(find.text('Off'), findsOneWidget);
+    });
+  }
+
   group('Offline Sync, custom transcription provider', () {
     testWidgets('rows say automatic upload is off, the line says why, and Sync still confirms', (tester) async {
       await _pump(tester, const AutoSyncPage(), _customStt);

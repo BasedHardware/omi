@@ -23,7 +23,6 @@ DEFAULT_GKE_SERVICES = (
 DEFAULT_CLOUD_RUN_SERVICES = (
     'backend',
     'backend-sync',
-    'backend-sync-backfill',
     'backend-integration',
     'desktop-backend',
 )
@@ -623,10 +622,13 @@ def fetch_cloud_run_state(*, project: str, region: str, services: list[str]) -> 
 def kubectl_json(namespace: str, resource: str) -> dict[str, Any]:
     result = subprocess.run(
         ['kubectl', '-n', namespace, 'get', resource, '--request-timeout=30s', '-o', 'json'],
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
     )
+    if result.returncode:
+        print(result.stderr, end='', file=sys.stderr)
+        result.check_returncode()
     return json.loads(result.stdout)
 
 

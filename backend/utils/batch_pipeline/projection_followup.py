@@ -52,6 +52,7 @@ from utils.batch_pipeline.projection import (
     error_site_field,
     error_type,
     fence_reason_field,
+    PROJECTION_HEAD_RETRY_SECONDS,
     head_retry_bound_exceeded,
     projection_block_reason,
     projection_exception_transient,
@@ -486,7 +487,7 @@ class ProjectionFollowups:
         # Finish launching this bounded page before advancing discovery. Slow
         # tasks must not cause the next serving pass to discard queued rows.
         # Owed rows fall through to discovery once the queue has launched.
-        elif self.pending:
+        elif self.pending or self.targeted_pending or self.recent_pending:
             self.launch()
             if (self.pending or not self.owed) and not self.only_owed_queued_and_discovery_due():
                 await self.offer_recent(recent)
@@ -1182,12 +1183,18 @@ class ProjectionFollowups:
         exhausted SDK retry's last attempt), so a failure the store re-raised is never closed as poison.
         A retryable failure stamps the head's first failure time (one write per episode) and keeps
         retrying. Anything else, or a failure past the existing 24 h head bound, closes this playback
-        attempt so the committed receipt can finish. No disposition is written: the receipt is already
+        attempt so the committed receipt can finish. The stamp may predate the receipt (an assignment
+        failure left it), so the bound never ends sooner than it would counted from the text's own
+        ``persisted_at``. No disposition is written: the receipt is already
         committed, and the walk's hold on it is at best a replay.
         """
         projector = self.projector
         now = projector.clock()
-        if not retry_owed(projection_exception_transient, error) or head_retry_bound_exceeded(entry, now):
+        written = text_written_at(entry)
+        expired = head_retry_bound_exceeded(entry, now) and (
+            written is None or now - written > PROJECTION_HEAD_RETRY_SECONDS
+        )
+        if not retry_owed(projection_exception_transient, error) or expired:
             logger.warning(
                 'event=batch_projection_followup action=playback outcome=closed unit=%s exception_type=%s',
                 self.unit_key(segment_id),

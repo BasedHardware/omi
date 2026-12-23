@@ -5,7 +5,7 @@ import {
   type FirestoreActivationCompat,
 } from "@/lib/activation-compat";
 import { activationCacheKey } from "@/app/api/omi/stats/activation/route";
-import { getPayload } from "@/lib/payload-cache";
+import { getPayload, MAX_PRECOMPUTED_AGE_MS } from "@/lib/payload-cache";
 import { posthogResults } from "@/lib/posthog";
 import { SAMPLE_PCT_SQL, SAMPLE_WEIGHT_SQL } from "@/lib/posthog-sampling";
 import {
@@ -79,7 +79,8 @@ export async function GET(request: NextRequest) {
       platform === "macos"
         ? (
             await getPayload<FirestoreActivationCompat>(
-              activationCacheKey(days)
+              activationCacheKey(days),
+              { maxAgeMs: MAX_PRECOMPUTED_AGE_MS }
             )
           )?.data ?? null
         : null;

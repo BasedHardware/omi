@@ -315,6 +315,10 @@ class PlanTests(unittest.TestCase):
         chart = "backend/charts/pusher/values.yaml"
         for path in (
             "backend/test.sh",
+            "backend/scripts/run-unit-ci.sh",
+            "scripts/check_backend_test_imports_prod.py",
+            # A backend unit test names run.sh, so a Go-tree script of that name still counts.
+            "backend-go/scripts/parity/run.sh",
             "backend/pylock.toml",
             "backend/requirements.txt",
             "backend/.python-version",
@@ -323,8 +327,9 @@ class PlanTests(unittest.TestCase):
             ".github/workflows/backend-unit-tests.yml",
             ".github/actions/ci-tier/merge_group_fast_lane.py",
             # Unit tests read these, and no workflow contract selects them.
-            ".github/scripts/deploy_diarizer_batch.py",
-            ".github/workflows/gcp_backend.yml",
+            ".github/scripts/provision_grafana_dashboards.py",
+            ".github/workflows/openapi-contract.yml",
+            ".github/workflows/gcp_storage_lifecycle.yml",
         ):
             with self.subTest(path=path):
                 values = self.fast_lane_plan([chart, path])
@@ -339,6 +344,13 @@ class PlanTests(unittest.TestCase):
             ".github/checks-manifest.yaml",
             ".github/ci-budget.yaml",
             ".github/firestore-collection-budgets.json",
+            # No unit test reads these; their own checks run them.
+            "scripts/backend_test_imports_prod_baseline.txt",
+            "backend-go/deploy/pushd/test-render.sh",
+            # ci_file_readers_* contracts select every unit test that reads these.
+            ".github/scripts/deploy_diarizer_batch.py",
+            ".github/workflows/backend-emulator-proofs.yml",
+            ".github/workflows/gcp_backend.yml",
         ):
             with self.subTest(path=path):
                 values = self.fast_lane_plan(["backend/charts/pusher/values.yaml", path])

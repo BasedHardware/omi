@@ -7,6 +7,7 @@ shape; the allowlist only lets an exception stay at or below its reviewed count.
 
 from __future__ import annotations
 
+import time
 import unittest
 
 from check_mobile_battery import check, find_hits
@@ -70,6 +71,22 @@ Future<void> send(Object big) => worker.request<void>([1, () => big]);
 
     def test_strings_and_comments_are_ignored(self):
         self.assertNotIn("isolate-closure", rules("// offUiIsolate(() => x)\nconst s = 'compute(() => 1)';\n"))
+
+    def test_three_deep_type_arguments_fail(self):
+        # A list nested three deep closed after two levels before, which hid the call.
+        compute = "Future<int> f(Map<String, List<int>> m) => compute<Map<String, List<int>>>(() => m.length, m);\n"
+        request = (
+            "final worker = PersistentIsolate('w', handle);\n"
+            "Future<void> send(Object big) => worker.request<Map<String, List<int>>>([() => big]);\n"
+        )
+        self.assertEqual(rules(compute)["isolate-closure"], [1])
+        self.assertEqual(rules(request)["isolate-closure"], [2])
+
+    def test_long_unterminated_type_arguments_finish_quickly(self):
+        # A long '<' run with no closing '>' must not send the matcher into heavy backtracking.
+        start = time.perf_counter()
+        self.assertNotIn("isolate-closure", rules("Future<void> f() => compute<" + "<" * 60000))
+        self.assertLess(time.perf_counter() - start, 5)
 
 
 class UiSyncFileIoTest(unittest.TestCase):

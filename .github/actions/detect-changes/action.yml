@@ -173,8 +173,9 @@ runs:
 
         echo "diff_base=$base_sha" >> "$GITHUB_OUTPUT"
         echo "applies=$hermetic_applies" >> "$GITHUB_OUTPUT"
-        # Both contract gauntlets follow the full hermetic scope: every PR the
-        # scope admits runs both suites. The previous per-suite path filters
+        # Both contract gauntlets follow the full hermetic scope wherever they
+        # run (nightly, schedule, dispatch; the workflow skips them on pull
+        # requests, SCA-9202). The previous per-suite path filters
         # matched only selected integration owners, so #23919 (sync processing
         # under backend/utils/sync/**, backend/database/) skipped the Sync Cloud
         # Tasks gauntlet and let the break reach main behind a green gate.

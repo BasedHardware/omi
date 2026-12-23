@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 def _custody_503(detail: str, reason: str) -> HTTPException:
     # Same answer as before; the bounded reason only names it for upload attribution (SCA-3376).
-    error = HTTPException(status_code=503, detail=detail)
+    error = HTTPException(status_code=503, headers={'Retry-After': '30'}, detail=detail)
     capture_receipt_telemetry.mark(error, reason=reason, branch='custody_lease', memo='-')
     return error
 

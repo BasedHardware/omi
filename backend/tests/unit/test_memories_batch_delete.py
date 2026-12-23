@@ -8,6 +8,8 @@ from pydantic import ValidationError
 
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from routers import memories as mem_mod
+from tests.unit._account_gate import answered
+from utils.other.account_gate_app import register_account_gate_handlers
 
 
 def _service(monkeypatch, *, error=None):
@@ -87,11 +89,10 @@ def test_delete_memory_maps_gate_busy_to_409_not_500(monkeypatch):
     service = MagicMock()
     service.delete.side_effect = DestructiveOperationInProgress("another destructive operation owns the account gate")
     monkeypatch.setattr(mem_mod, "MemoryService", lambda **_kwargs: service)
-    with pytest.raises(HTTPException) as error:
-        mem_mod.delete_memory(memory_id="mem-1", uid="uid-gate")
-    assert error.value.status_code == 409
-    assert error.value.detail == "account_gate_busy"
-    assert error.value.headers["Retry-After"] == "2"
+    error = answered("DELETE", "/v3/memories/{memory_id}", lambda: mem_mod.delete_memory("mem-1", uid="uid-gate"))
+    assert error.status_code == 409
+    assert error.detail == "account_gate_busy"
+    assert error.headers["Retry-After"] == "2"
 
 
 def test_batch_delete_maps_gate_busy_to_409_not_500(monkeypatch):
@@ -99,14 +100,11 @@ def test_batch_delete_maps_gate_busy_to_409_not_500(monkeypatch):
         monkeypatch,
         error=DestructiveOperationInProgress("another destructive operation owns the account gate"),
     )
-    with pytest.raises(HTTPException) as error:
-        mem_mod.delete_memories_batch(
-            data=mem_mod.BatchDeleteMemoriesRequest(memory_ids=["a", "b"]),
-            uid="uid-gate",
-        )
-    assert error.value.status_code == 409
-    assert error.value.detail == "account_gate_busy"
-    assert error.value.headers["Retry-After"] == "2"
+    data = mem_mod.BatchDeleteMemoriesRequest(memory_ids=["a", "b"])
+    error = answered("DELETE", "/v3/memories/batch", lambda: mem_mod.delete_memories_batch(data=data, uid="uid-gate"))
+    assert error.status_code == 409
+    assert error.detail == "account_gate_busy"
+    assert error.headers["Retry-After"] == "2"
     service.delete_batch.assert_called_once_with("uid-gate", ["a", "b"])
 
 
@@ -124,6 +122,7 @@ def test_memory_delete_routes_map_transaction_fence_with_retry_after(monkeypatch
     getattr(service, method).side_effect = fence
     monkeypatch.setattr(mem_mod, "MemoryService", lambda **_kwargs: service)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(mem_mod.router)
     app.dependency_overrides[mem_mod.auth.get_current_user_uid] = lambda: "uid-gate"
     # The route dependencies wrap auth with the released rate-limit policy.

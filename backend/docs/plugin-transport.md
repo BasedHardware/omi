@@ -33,7 +33,11 @@ The signer validates that the active seed derives the registered public key for
 its `kid` when loading configuration. The registry rejects legacy `key` fields,
 duplicate JSON keys, unknown or repeated capabilities, and malformed origins or
 paths. A registered endpoint must match its trusted HTTPS origin and path
-prefix. Server HTTP requests resolve public addresses once, retain the
+prefix. Sign-in steps and the app home page may link to another HTTPS host, such
+as Zapier's own site. The backend returns those links as stored, without
+a grant. Clients still append the plain `uid` parameter to setup links, as they
+do for unregistered apps. Status
+probes and deliveries never leave the registered origin. Server HTTP requests resolve public addresses once, retain the
 original Host and TLS SNI, and disable redirects. Registered webhook recovery
 probes the configured health endpoint with GET.
 
@@ -112,13 +116,14 @@ model to call them before those device tools when the request may be the app's.
 Accounts without such an app see no prompt or tool change.
 
 The Zapier setup page validates its launch URL and binds its forms to the
-grant with a secure, host-only CSRF cookie. Connect and disconnect exchange
-the grant with the fixed backend origin at
-`POST /v1/apps/{app_id}/zapier-connection`. The backend requires current app
-availability and `zapier_connection`, checks the grant against the app's setup
-URL, and consumes the nonce in Redis before returning a
-`Cache-Control: no-store` JSON response with a `token` field. This preserves
-setup before the user enables the app in Omi.
+grant with a secure, host-only CSRF cookie. Connect exchanges the grant with
+the fixed backend origin at `POST /v1/apps/{app_id}/zapier-connection`. The
+backend requires current app availability and `zapier_connection`, checks the
+grant against the app's setup URL, and consumes the nonce in Redis before
+returning a `Cache-Control: no-store` JSON response with a `token` field. This
+preserves setup before the user enables the app in Omi. The page does not
+consume the nonce again on connect, because both services share that Redis.
+Disconnect calls no backend and consumes the nonce itself.
 
 Zapier checks the returned `oz2.<base64url-uid>.<base64url-32-random-bytes>` UID
 against the launch subject and atomically records the SHA-256 token digest and
@@ -141,7 +146,7 @@ both modes.
 | --- | --- |
 | Backend issuers | Configure each runtime that serves app detail, enable or OAuth, chat tools, realtime delivery or finalized conversation fanout. Use the same registry, active signing key and public keyring in the environment. |
 | Shared Zapier service | The Cloud Run `plugins` workflow builds `plugins/Dockerfile` and serves the root `main:app`, which includes Zapier. Configure the public keyring, app ID and existing Redis on that shared service. Set `OMI_BASE_API_URL` to the intended HTTPS backend origin. |
-| Zapier JS integration | Authentication, actions and triggers currently point to `based-hardware--plugins-api.modal.run`. Release must confirm the v2 verifier serves that hostname or coordinate updating and publishing the Zapier integration. A Cloud Run revision alone does not switch JS traffic. |
+| Zapier JS integration | Authentication, actions and triggers point to the Cloud Run `plugins` service. The former Modal host is gone. Merging or deploying does not change what Zapier runs: a new integration version has to be published in Zapier's developer platform. |
 | Ten standalone OAuth apps | Deploy each from its own root under `plugins/`: Twitter Chat Tools, Slack, Google Calendar, Notion, Dropbox, Linear, Whoop, Hive, ClickUp and GitHub. Each carries byte-identical verifier and wire modules. Verify its health probe, persistent replay store and stable cookie secret. Slack, ClickUp and GitHub retain their post-OAuth session ownership. GitHub binds only its settings pages, OAuth and setup status; its `/tools/*` routes keep the `GITHUB_TOOLS_SECRET` guard. |
 | pCloud | Deploy from `plugins/omi-pcloud-app` with the public keyring, existing volume and existing session and encryption configuration. Preserve job state and verify the worker at startup. |
 

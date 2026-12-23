@@ -646,7 +646,16 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
             condition.startswith("github.event_name == 'merge_group' && ") and "||" not in condition
         )
         dormant_push_only = is_push_only_job(job.get("if")) and "push" not in triggers
-        if workflow in pr_names and job.get("expected_runs_per_day", 0) == 0 and not merge_group_only and not dormant_push_only:
+        # A job skipped on pull requests reports a passing required check there
+        # without a runner, so it has no PR runs to forecast.
+        pr_skipped = condition == "github.event_name != 'pull_request'"
+        if (
+            workflow in pr_names
+            and job.get("expected_runs_per_day", 0) == 0
+            and not merge_group_only
+            and not dormant_push_only
+            and not pr_skipped
+        ):
             errors.append(f"{key}: PR job needs nonzero expected runs/day")
         if "merge_group" in actual["workflows"].get(workflow, {}).get("triggers", {}):
             group_runs = job.get("expected_merge_group_runs_per_day")
@@ -732,6 +741,13 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                     and row.get("if") == "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
                     and "merge_group" in actual["workflows"][workflow_name]["triggers"]
                 )
+                emulator_proofs_cancel_gate = (
+                    section == "jobs"
+                    and key == "backend-emulator-proofs.yml/emulator-proofs-gate"
+                    and previous.get("if") == "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"
+                    and row.get("if") == "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+                    and "merge_group" in actual["workflows"][workflow_name]["triggers"]
+                )
                 if changed or raised:
                     if row["rationale"] == previous.get("rationale") and not deferred_draft_check:
                         errors.append(f"{key}: structural or budget change needs rationale change")
@@ -740,7 +756,12 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                         widening = (
                             row["matrix_size"] > previous.get("matrix_size", 1)
                             or row["runner"] != previous.get("runner")
-                            or (row["if"] != previous.get("if") and not deferred_draft_check and not merge_group_fail_fast_gate)
+                            or (
+                                row["if"] != previous.get("if")
+                                and not deferred_draft_check
+                                and not merge_group_fail_fast_gate
+                                and not emulator_proofs_cancel_gate
+                            )
                             or (row["runs_on"] != previous.get("runs_on") and not moved_to_slim(previous.get("runs_on"), row["runs_on"]))
                         )
                         if widening:

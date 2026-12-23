@@ -6,9 +6,18 @@
   "canonical_prevention": "Treat the checkout fetch as the retryable unit under a wall-clock deadline that fits inside the recovery step's timeout-minutes ceiling with at least 60 s left for the final transfer: every recovery step loops with bounded exponential backoff (10 s doubling to a 60 s cap) until the deadline, re-fetches, re-applies its sparse cone, checks out with --force, and still requires `git diff --quiet HEAD --` before succeeding; only an outage that outlasts the whole window fails the job, and a genuine tree mismatch still fails on its own state. Recovery steps carry a 10-minute ceiling with an 8-minute deadline (or a 5-minute ceiling with a 4-minute deadline on slim scope jobs), and the blobless-checkout sweep plus the macOS checkout contract require both the deadline and its ceiling margin so a new recovery cannot ship with the old short fixed attempt count.",
   "canonical_prevention_artifact": [
     ".github/workflows/mobile-app-checks.yml",
+    ".github/workflows/openapi-contract.yml",
     "backend/tests/unit/test_workflow_contracts.py",
     "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py",
-    ".github/scripts/test_desktop_swift_ci_contract.py"
+    "backend/tests/unit/test_app_client_openapi_compatibility.py",
+    ".github/scripts/test_desktop_swift_ci_contract.py",
+    ".github/scripts/ci_preflight_fast.py",
+    ".github/scripts/test_ci_preflight_fast.py",
+    "scripts/ci/test_nightly_main_workflow.py",
+    ".github/workflows/pr-metadata.yml",
+    ".github/scripts/test_pr_preflight.py",
+    ".github/workflows/release-eligibility.yml",
+    ".github/scripts/test_check_release_eligibility.py"
   ],
   "evidence_prs": [],
   "scope_hints": [

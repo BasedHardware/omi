@@ -84,6 +84,7 @@ import XCTest
 
       service.handleWebSocketOpen()
       service.sendAudio(chunk(23))
+      service.sendCompletionQueueForTesting.sync {}
 
       XCTAssertEqual(log.bytes, chunks(0..<24), "deferred audio replays in order, then live audio")
       XCTAssertTrue(log.frames.allSatisfy { $0.count <= 32_000 })
@@ -114,10 +115,96 @@ import XCTest
       service.isConnected = false
       for i in 0..<10 { service.sendAudio(chunk(i)) }
 
-      service.stop(discardBufferedAudio: true)
+      let unsent = service.stop(discardBufferedAudio: true)
       service.handleWebSocketOpen()
 
+      XCTAssertEqual(unsent, Data())
       XCTAssertTrue(log.frames.isEmpty, "discarded audio must not replay into a later open")
+    }
+
+    // MARK: - WS-1: stop returns what it could not send
+
+    func testStopWhileDisconnectedReturnsTheReplayBuffer() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      service.shouldReconnect = true
+      service.isConnected = false
+      for i in 0..<10 { service.sendAudio(chunk(i)) }
+
+      let unsent = service.stop()
+
+      XCTAssertEqual(unsent, chunks(0..<10))
+      XCTAssertTrue(log.frames.isEmpty)
+      service.handleWebSocketOpen()
+      XCTAssertTrue(log.frames.isEmpty, "returned audio is not also replayed by this service")
+    }
+
+    func testStopWhileConnectedSendsThePartialChunk() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      service.isConnected = true
+      let partial = Data(repeating: 0x7F, count: 3199)
+      service.sendAudio(partial)
+
+      let unsent = service.stop()
+      service.sendCompletionQueueForTesting.sync {}
+
+      XCTAssertEqual(unsent, Data())
+      XCTAssertEqual(log.bytes, partial)
+    }
+
+    func testEnqueueReplayPrefixIsSentFirstOnOpen() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      XCTAssertFalse(service.shouldReconnect, "a fresh service has not started")
+
+      service.enqueueReplayPrefix(chunks(0..<2))
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes, chunks(0..<2))
+
+      service.sendAudio(chunk(2))
+      XCTAssertEqual(log.bytes, chunks(0..<3))
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes, chunks(0..<3), "the prefix is sent once")
+    }
+
+    // MARK: - WS-3: a failed live frame is replayed
+
+    func testSeveralFailedLiveFramesKeepSendOrder() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      service.shouldReconnect = true
+      service.isConnected = true
+      service.audioFrameSinkForTesting = { _ in false }
+
+      // Both sends are in flight before either failure reports back.
+      service.sendCompletionQueueForTesting.suspend()
+      service.sendAudio(chunk(0))
+      service.sendAudio(chunk(1))
+      service.sendCompletionQueueForTesting.resume()
+      service.sendCompletionQueueForTesting.sync {}
+
+      service.audioFrameSinkForTesting = acceptAll(log)
+      service.handleWebSocketOpen()
+      XCTAssertEqual(log.bytes, chunks(0..<2))
+    }
+
+    func testFailedLiveFrameIsReplayedAheadOfLaterAudio() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      service.shouldReconnect = true
+      service.isConnected = true
+      service.audioFrameSinkForTesting = { _ in false }
+
+      service.sendAudio(chunk(0))  // one full 3200-byte frame
+      service.sendCompletionQueueForTesting.sync {}
+      XCTAssertFalse(service.isConnected, "a failed send disconnects")
+
+      service.sendAudio(chunk(1))
+      service.audioFrameSinkForTesting = acceptAll(log)
+      service.handleWebSocketOpen()
+
+      XCTAssertEqual(log.bytes, chunks(0..<2))
     }
 
     func testReplayFramesThatFailToSendAreKeptForTheNextOpen() throws {
@@ -174,6 +261,41 @@ import XCTest
       XCTAssertEqual(
         log.bytes, chunks(0..<37),
         "late-failed replay frames are sent first on the new socket, then held and live audio, in order")
+    }
+
+    /// Panel F1/F2: a live send on an older socket can report failure after a replacement
+    /// socket opens. The new socket must hold deferred and live audio until the old socket's
+    /// live send settles so the failed live frame is restored ahead of newer audio.
+    func testLateLiveFailureFromReplacedSocketKeepsOrderOnNewSocket() throws {
+      let log = FrameLog()
+      let service = try makeService(log)
+      service.shouldReconnect = true
+      service.isConnected = true
+
+      // Old socket: live chunk 0 is in flight and will fail, but its callback is delayed.
+      service.sendCompletionQueueForTesting.suspend()
+      service.audioFrameSinkForTesting = { _ in false }
+      service.sendAudio(chunk(0))
+      XCTAssertTrue(log.frames.isEmpty)
+
+      // Old socket closes, chunk 1 is captured during the gap, new socket opens and gets chunk 2.
+      service.handleDisconnection()
+      service.sendAudio(chunk(1))
+      service.audioFrameSinkForTesting = acceptAll(log)
+      service.handleWebSocketOpen()
+      XCTAssertTrue(service.isConnected)
+      service.sendAudio(chunk(2))
+      XCTAssertTrue(log.frames.isEmpty, "new socket holds audio until the old live send settles")
+
+      // Old socket's failure callback finally arrives.
+      service.sendCompletionQueueForTesting.resume()
+      service.sendCompletionQueueForTesting.sync {}
+
+      XCTAssertTrue(service.isConnected, "a replaced socket's live send failure must not disconnect its successor")
+      service.sendAudio(chunk(3))
+      XCTAssertEqual(
+        log.bytes, chunks(0..<4),
+        "late-failed live frame is sent first on the new socket, ahead of deferred and new live audio")
     }
 
     func testAudioIsNotHeldWhenServiceWillNotReconnect() throws {

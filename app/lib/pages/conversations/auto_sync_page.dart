@@ -25,7 +25,6 @@ import 'package:omi/pages/conversations/widgets/sync_step_bar.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
-import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/device_capture_clock.dart' show deviceCaptureFutureToleranceSeconds;
 import 'package:omi/ui/ui.dart';
@@ -103,8 +102,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           final ring = WalSyncs.isRingBufferFirmware(d.currentFirmwareVersion);
           return (ring, ring ? d.ringStatus : null);
         });
-        context.select((UserProvider u) => u.privateCloudSyncEnabled);
-        final userProvider = context.read<UserProvider>();
         _held.watch(syncProvider.derivedWals);
         final syncState = syncProvider.syncState;
         final history = syncProvider.syncedHistory;
@@ -143,11 +140,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                       DeviceStorageCard(status: ringStatus),
                     ],
                     const SizedBox(height: 32),
-                    _buildStorageSettings(userProvider, syncProvider),
+                    _buildStorageSettings(syncProvider),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
-                      _buildFilterChips(
-                          walSeconds(syncProvider.derivedWals.pendingWork.where((w) => !walIsConversationCopy(w)))),
+                      _buildFilterChips(syncProvider.derivedWals.pendingNonConversationSeconds),
                       const SizedBox(height: 4),
                     ],
                   ]),
@@ -477,8 +473,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // Storage settings
   // ─────────────────────────────────────────
 
-  Widget _buildStorageSettings(UserProvider userProvider, SyncProvider syncProvider) {
-    final isCloudOn = userProvider.privateCloudSyncEnabled;
+  Widget _buildStorageSettings(SyncProvider syncProvider) {
     final autoRemoveOn = SharedPreferencesUtil().autoRemoveSyncedCopies;
     final autoRemoveDays = SharedPreferencesUtil().autoRemoveSyncedCopiesDays;
     final recentPolicy = SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent;
@@ -495,11 +490,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           value: keepAudioOnPhoneValue(context.l10n),
           onTap: () => routeToPage(context, const LocalStoragePage()).then((_) => setState(() {})),
         ),
-        OmiSettingsRow(
-          leading: const FaIcon(FontAwesomeIcons.cloud),
-          title: context.l10n.storeAudioOnCloud,
-          value: isCloudOn ? context.l10n.on : context.l10n.off,
-          onTap: () => routeToPage(context, const PrivateCloudSyncPage()),
+        Builder(
+          builder: (context) => OmiSettingsRow(
+            leading: const FaIcon(FontAwesomeIcons.cloud),
+            title: context.l10n.storeAudioOnCloud,
+            value: cloudStorageStatus(context),
+            onTap: () => routeToPage(context, const PrivateCloudSyncPage()),
+          ),
         ),
         // The 7-day policy replaces Auto-Remove; upgraded installs keep their legacy toggle.
         if (!recentPolicy)

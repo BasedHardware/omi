@@ -7,7 +7,7 @@ const appTester = zapier.createAppTester(App);
 // read the `.env` file into the environment, if available
 zapier.tools.env.inject();
 
-const API_HOST = 'https://based-hardware--plugins-api.modal.run';
+const API_HOST = 'https://plugins-hhibjajaja-uc.a.run.app';
 
 // Intercepts one POST to the create-memory endpoint and exposes the parsed
 // JSON body so assertions run after the call, not inside nock's predicate.
