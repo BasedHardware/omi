@@ -56,7 +56,9 @@ SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'sta
 # ``target_changed``: the target was merged away or deleted while the audio was written.
 OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed')
 # Nothing may be saved: every piece of the session takes the outcome as its state.
-REFUSED = ('gone', 'sync_off', 'unsupported_protection')
+# ``survivor_sync_off``: a merge wrote its survivor without cloud sync, so audio stored there could not be played.
+# Unlike the others it is looked at again whenever the session is saved, in case the survivor is corrected.
+REFUSED = ('gone', 'sync_off', 'survivor_sync_off', 'unsupported_protection')
 MERGE_HOPS = 16
 # A long save records its progress this often, so one cut short does not start over.
 BATCH = 50
@@ -327,6 +329,8 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
     state, target, row = _target(client, uid, session, origin)
     if state == 'live':
         outcome, level = _policy(client, uid, row)
+        if outcome is None and row.get('private_cloud_sync_enabled') is False:
+            outcome = 'sync_off' if target == origin else 'survivor_sync_off'
         if outcome is None:
             try:
                 assert_batch_write_allowed(client, None, uid, conversation_ids=(target,))

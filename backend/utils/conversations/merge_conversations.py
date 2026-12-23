@@ -30,7 +30,7 @@ from database.record_audio import fence_record_audio_removal
 from database import conversation_tombstones, conversations_v3_backfill_runs
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import db as firestore_db
-from database.go_conversation_purge import GO_SESSION_BINDING
+from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
@@ -347,8 +347,8 @@ def perform_merge_async(
         # Visibility: most restrictive wins
         visibility = _determine_visibility(sorted_convs)
 
-        # Private cloud sync: True if any has it
-        private_cloud_sync_enabled = any(c.get("private_cloud_sync_enabled", False) for c in sorted_convs)
+        # Private cloud sync: True if any has it, or a Go upload without the flag and none says off
+        private_cloud_sync_enabled = merged_cloud_sync(sorted_convs)
 
         # Custom STT: True if any source was transcribed on a third-party
         # provider, so the merged conversation keeps accurate provenance (#7690).

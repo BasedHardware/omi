@@ -334,7 +334,7 @@ func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
 	want := map[string]bool{}
 	for i, state := range sessionstore.AudioStates() {
 		f.settle(state, false, keys[i])
-		if state == "no_retained_text" || state == "conflict" {
+		if state == "no_retained_text" || state == "conflict" || state == "survivor_sync_off" {
 			want[keys[i]] = true
 		}
 	}
@@ -342,8 +342,11 @@ func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
 	if len(*sent) != 0 || f.slot() != nil {
 		t.Fatalf("settled pieces are asked for again: %+v", *sent)
 	}
+	if overdue, err := f.s.OverdueAudio(t.Context(), time.Now().Add(time.Hour)); err != nil || len(overdue) != 0 {
+		t.Fatalf("overdue = %+v, %v", overdue, err)
+	}
 	got := f.unsaved()
-	if len(got) != 2 || !want[got[0]] || !want[got[1]] {
+	if len(got) != 3 || !want[got[0]] || !want[got[1]] || !want[got[2]] {
 		t.Fatalf("looked at again = %v, want %v", got, want)
 	}
 	// A late answer of an older save does not undo a saved piece, and a piece can become saved.

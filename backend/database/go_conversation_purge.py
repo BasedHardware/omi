@@ -22,6 +22,17 @@ REDIRECT_FIELDS = (
 )
 
 
+def merged_cloud_sync(rows) -> bool:
+    """Whether the row that rows are merged into has cloud sync. It permits playback and voice learning.
+
+    Go admits an upload only while its owner's sync is on or never set, and leaves the flag off the row it creates.
+    Such a row counts as on, unless a source says it was recorded with sync off.
+    """
+    flags = [row.get('private_cloud_sync_enabled') for row in rows]
+    unset = any(flag is None and row.get(GO_SESSION_BINDING) for flag, row in zip(flags, rows))
+    return any(flags) or (unset and False not in flags)
+
+
 def arm(writer, client, uid, conversation_id, row):
     if not row.get(GO_SESSION_BINDING):
         return
