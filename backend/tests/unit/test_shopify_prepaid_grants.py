@@ -749,7 +749,7 @@ def test_expanded_shopify_promo_tiers_gated_to_on_and_shadow_and_duration_aware(
 def test_partial_refund_revokes_sku_less_variant_grant_by_variant_id(monkeypatch, env):
     monkeypatch.setenv(grant_config.ENV, 'on')
     paid(order({'id': 31, 'sku': None, 'variant_id': 68201365242148, 'quantity': 1}, order_id=901))
-    assert grants.auto_claim_for_user(UID) is True
+    assert asyncio.run(grants.auto_claim_for_user(UID)) is True
     assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'active'
 
     refund_payload = {
