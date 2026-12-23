@@ -129,13 +129,14 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	registerSessionPrivacy(mux, privacyAuth, privacy)
 	registerRecordRetention(mux, privacyAuth, store)
-	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, purgeMetrics: newPurgeMetrics(registry)}
+	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, gate: eraseGate(docs), purgeMetrics: newPurgeMetrics(registry)}
 	outbox, err := openSessionOutbox(ctx, s.summary, writer)
 	if err != nil {
 		closeRuntime()
 		return nil, err
 	}
 	outbox.Observe = registerBatchCandidates(registry)
+	writer.WakeV3 = v3Waker(outbox, steps)
 	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
 		closeRuntime()
@@ -185,7 +186,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	}
 	steps = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_session_steps_total",
 		Help: "Go Batch session publication and summary dispatch attempts by result."}, []string{"phase", "outcome"})
-	for _, phase := range []string{"publish", "summarize", "promote"} {
+	for _, phase := range []string{"publish", "summarize", "promote", "v3_wake"} {
 		for _, outcome := range []string{"ok", "error"} {
 			steps.WithLabelValues(phase, outcome)
 		}
@@ -211,6 +212,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	store := sessionstore.New(pool, q)
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
+	store.KeepStagedAudio = cfg.session.keepStagedAudio
 	if stall := cfg.postFenceStall; stall > 0 {
 		store.AfterFence = func(ctx context.Context, handle string) {
 			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
@@ -245,12 +247,27 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session log schema is unavailable")
 	}
 	privacy := sessionprivacy.New(privacyPool)
-	if readyErr := privacy.Ready(startup); readyErr != nil {
+	if readyErr := errors.Join(privacy.Ready(startup), privacy.PurgeReady(startup)); readyErr != nil {
 		closeRuntime()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
 	}
 	store.NativeDocs = docs
 	return store, privacy, docs, closeRuntime, nil
+}
+
+// v3Waker bounds the wake: a publication holds its session while it runs, and Python's
+// sweep covers a wake that fails.
+func v3Waker(outbox batchfollow.SessionOutbox, steps *prometheus.CounterVec) func(context.Context, queue.Admitting, session.Session) {
+	return func(ctx context.Context, a queue.Admitting, row session.Session) {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		outcome := "ok"
+		if err := outbox.WakeV3(ctx, a, row); err != nil {
+			outcome = "error"
+			slog.WarnContext(ctx, "go_batch_v3_wake", "cause", sessionFailureCause(err))
+		}
+		steps.WithLabelValues("v3_wake", outcome).Inc()
+	}
 }
 
 func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter, opts ...option.ClientOption) (batchfollow.SessionOutbox, error) {
@@ -294,7 +311,8 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
 	}
-	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.store.ExpireAuthorized) })
+	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.expireCompute) })
+	group.Go(func() { s.tick(ctx, logger, "reopen_hidden", time.Minute, s.store.ReopenHidden) })
 	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
 		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
 	}
@@ -309,6 +327,10 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	})
 	s.tick(ctx, logger, "publish", time.Second, s.publish)
 	group.Wait()
+}
+
+func (s *sessionRuntime) expireCompute(ctx context.Context) error {
+	return s.store.ExpireAuthorized(ctx, s.gpu.attemptCap())
 }
 
 func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operation string, interval time.Duration, pass func(context.Context) error) {

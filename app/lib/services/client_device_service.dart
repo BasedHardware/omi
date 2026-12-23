@@ -1,10 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-import 'package:device_info_plus/device_info_plus.dart';
-
-import 'package:omi/backend/preferences.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 
 /// Stable device-type labels returned by [ClientDeviceService.deviceProvenanceType].
 ///
@@ -16,13 +12,7 @@ class ClientDeviceService {
   ClientDeviceService._();
   static final ClientDeviceService instance = ClientDeviceService._();
 
-  String? _deviceIdHash;
-
-  Future<void> initialize() async {
-    _deviceIdHash = await _loadOrCreateDeviceIdHash();
-  }
-
-  String get deviceIdHash => _deviceIdHash ?? '';
+  String get deviceIdHash => PlatformManager.instance.deviceIdHash;
 
   String get platform => Platform.operatingSystem;
 
@@ -63,31 +53,5 @@ class ClientDeviceService {
     if (localId.isEmpty) return false;
     if (primaryCaptureDevice == localId) return true;
     return captureDeviceIds.contains(localId);
-  }
-
-  Future<String> _loadOrCreateDeviceIdHash() async {
-    final storedHash = SharedPreferencesUtil().deviceIdHash;
-    if (storedHash.isNotEmpty) {
-      return storedHash;
-    }
-
-    final deviceInfo = DeviceInfoPlugin();
-    String deviceIdentifier = '';
-
-    try {
-      if (Platform.isIOS) {
-        final iosInfo = await deviceInfo.iosInfo;
-        deviceIdentifier = iosInfo.identifierForVendor ?? '';
-      } else if (Platform.isAndroid) {
-        final androidInfo = await deviceInfo.androidInfo;
-        deviceIdentifier = androidInfo.id;
-      }
-    } catch (_) {
-      deviceIdentifier = DateTime.now().millisecondsSinceEpoch.toString();
-    }
-
-    final hash = sha256.convert(utf8.encode(deviceIdentifier)).toString().substring(0, 8);
-    SharedPreferencesUtil().deviceIdHash = hash;
-    return hash;
   }
 }

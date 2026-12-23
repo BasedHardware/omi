@@ -1,9 +1,11 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/experiments/wal_sqlite_store_gate.dart';
@@ -98,16 +100,59 @@ void main() {
     });
   });
 
+  test('SQLite cleanup forgets a missing row without unlinking its replacement', () async {
+    writeIndex('wals.json', []);
+    await boot();
+    final generation = store((s) => s.generation);
+    const name = 'audio_omibatch_race.bin';
+    final audio = file(name)..writeAsBytesSync([1]);
+    final io = ReappearingWal(audio, probe: 2);
+    final result = IOOverrides.runWithIOOverrides(
+        () => runWalCleanup(
+            sqlite(),
+            generation,
+            [
+              [
+                audio.path,
+                name,
+                null,
+                true,
+                confirmedDigest([1])
+              ]
+            ],
+            {name: 1},
+            false),
+        io);
+    expect(io.replaced, isTrue);
+    expect(audio.readAsBytesSync(), [9]);
+    expect(io.sidecar.readAsBytesSync(), [8]);
+    expect(result?.removed, [0]);
+    expect(result?.remaining[name], 0);
+  });
+
   group('existing install confirmed retention', () {
     const now = 1794873600;
-    Wal eligible(int i) => _row(i, status: WalStatus.synced)..syncedAt = now - 8 * 86400;
+    Wal eligible(int i) => _row(i, status: WalStatus.synced)
+      ..custodyDigest = confirmedDigest()
+      ..audioEvidence = WalAudioEvidence.serverAudio
+      ..syncedAt = now - 8 * 86400;
 
     test('indexed selection includes unloaded rows, excludes shared paths and preserves metadata', () async {
       final ready = eligible(1), shared = eligible(2), held = eligible(3)..holdForUser = true;
       final alias = _row(4, owner: 'foreign', file: '/old/${shared.filePath!.toUpperCase()}');
+      final transcriptOnly = eligible(5)
+        ..syncedAt = now - 80 * 86400
+        ..audioEvidence = WalAudioEvidence.transcriptOnly;
+      final legacy = eligible(6)
+        ..audioEvidence = null
+        ..uploadedAt = now - 91 * 86400
+        ..syncedAt = now - 90 * 86400
+        ..conversationId = 'legacy';
       writeIndex('wals.json', []);
       await boot();
-      for (final row in [ready, shared, held]) {
+      final replaced = eligible(7);
+      file(replaced.filePath!).writeAsBytesSync([4, 5, 6]);
+      for (final row in [ready, shared, held, transcriptOnly, legacy]) {
         file(row.filePath!).writeAsBytesSync([1, 2, 3]);
       }
       final sync = LocalWalSyncImpl(_Listener(),
@@ -117,7 +162,8 @@ void main() {
       await sync.walReady;
       // Nonresident rows: committed to SQLite after the ledger loaded, so only the indexed query sees them.
       store((s) => s.applyDelta(changed: [
-            for (final row in [ready, shared, alias, held]) (original: null, row: row.toJson())
+            for (final row in [ready, shared, alias, held, transcriptOnly, legacy, replaced])
+              (original: null, row: row.toJson())
           ]));
       expect(sync.testWals, isEmpty);
       expect(await sync.applySyncedCopyRetention(), 1);
@@ -125,7 +171,13 @@ void main() {
       expect(file(shared.filePath!).existsSync(), isTrue);
       expect(file(held.filePath!).existsSync(), isTrue);
       final rows = await WalFileManager.loadWals();
-      expect(rows, hasLength(4));
+      expect(rows, hasLength(7));
+      expect(file(replaced.filePath!).readAsBytesSync(), [4, 5, 6]);
+      expect(rows.singleWhere((row) => row.filePath == replaced.filePath).toJson(), replaced.toJson());
+      for (final original in [transcriptOnly, legacy]) {
+        expect(file(original.filePath!).readAsBytesSync(), [1, 2, 3]);
+        expect(rows.singleWhere((row) => row.filePath == original.filePath).toJson(), original.toJson());
+      }
       expect(rows.first.toJson(), {...ready.toJson(), 'file_path': null, 'audio_reclaimed': true});
       expect(await sync.applySyncedCopyRetention(), 0);
       final census = await captureRecordingCensus(
@@ -134,7 +186,10 @@ void main() {
     });
 
     test('loaded copy is cleared in RAM and after restart, even with a colliding device time', () async {
-      final a = eligible(1), b = eligible(1)..filePath = 'second.bin';
+      final a = eligible(1)..custodyDigest = confirmedDigest([7]);
+      final b = eligible(1)
+        ..custodyDigest = confirmedDigest([7])
+        ..filePath = 'second.bin';
       writeIndex('wals.json', [a, b]);
       await boot();
       for (final row in [a, b]) {
@@ -186,6 +241,102 @@ void main() {
   });
 
   group('one-shot import', () {
+    for (final blocked in ['snapshot', 'journal', 'backup']) {
+      test('temporary $blocked read failure cannot make a stale import authoritative', () async {
+        await boot(sqliteOn: false);
+        final main = file('wals.json');
+        final worker = await WalFileManager.createIndexWorker();
+        await worker.apply({0: _row(0).toJson()}, []);
+        await worker.apply({1: _row(1).toJson()}, [], journal: true);
+        worker.close();
+        expect(File(walIndexJournalPath(main.path)).existsSync(), isTrue);
+        final backup = file('wals_backup.json');
+        writeIndex('wals_backup.json', [_row(0)]);
+        if (blocked == 'backup') main.deleteSync();
+        final locked = switch (blocked) {
+          'journal' => File(walIndexJournalPath(main.path)),
+          'backup' => backup,
+          _ => main,
+        };
+        final before = locked.readAsBytesSync();
+        expect((await Process.run('chmod', ['000', locked.path])).exitCode, 0);
+        try {
+          await expectLater(boot(), throwsA(isA<FileSystemException>()));
+          expect(WalFileManager.sqliteIndexActive, isFalse);
+          await expectLater(WalFileManager.loadWals(), throwsA(isA<FileSystemException>()));
+          expect(locked.existsSync(), isTrue);
+        } finally {
+          if (locked.existsSync()) await Process.run('chmod', ['600', locked.path]);
+        }
+        expect(locked.readAsBytesSync(), before);
+        final expected = [_row(0).filePath, if (blocked != 'backup') _row(1).filePath];
+        expect((await WalFileManager.loadWals()).map((w) => w.filePath), expected);
+        expect(WalFileManager.sqliteIndexActive, isTrue, reason: 'retry must not need another cold launch');
+        await boot();
+        expect(WalFileManager.sqliteIndexActive, isTrue);
+        expect((await WalFileManager.loadWals()).map((w) => w.filePath), expected);
+      }, skip: Platform.isWindows);
+    }
+
+    test('switching accounts while locked keeps unowned legacy rows with the outgoing account', () async {
+      writeIndex('wals.json', [_row(0)..ownerUid = null]);
+      final main = file('wals.json');
+      expect((await Process.run('chmod', ['000', main.path])).exitCode, 0);
+      try {
+        await expectLater(boot(), throwsA(isA<FileSystemException>()));
+        LocalWalSyncImpl(_Listener()).clearUserData(ownerUid: _owner);
+        expect(WalFileManager.pendingOwnerStamp, _owner);
+        SharedPreferencesUtil().uid = 'new-owner';
+        await WalFileManager.stampOwnerlessCold('new-owner', signOut: true);
+        expect(WalFileManager.pendingOwnerStamp, _owner);
+      } finally {
+        await Process.run('chmod', ['600', main.path]);
+      }
+      await boot();
+      final sync = LocalWalSyncImpl(_Listener());
+      await sync.loadForOnDeviceWorker();
+      expect(sync.testWals, isEmpty);
+      expect((await WalFileManager.loadWals()).single.ownerUid, _owner);
+      expect(WalFileManager.pendingOwnerStamp, isEmpty);
+    }, skip: Platform.isWindows);
+
+    test('JSON fallback remembers an outgoing owner when the first load is locked', () async {
+      writeIndex('wals.json', [_row(0)..ownerUid = null]);
+      final main = file('wals.json');
+      await boot(sqliteOn: false);
+      expect((await Process.run('chmod', ['000', main.path])).exitCode, 0);
+      try {
+        final oldSession = LocalWalSyncImpl(_Listener());
+        await expectLater(oldSession.loadForOnDeviceWorker(), throwsStateError);
+        oldSession.clearUserData(ownerUid: _owner);
+        expect(WalFileManager.pendingOwnerStamp, _owner);
+      } finally {
+        await Process.run('chmod', ['600', main.path]);
+      }
+      SharedPreferencesUtil().uid = 'next';
+      await boot(sqliteOn: false);
+      final next = LocalWalSyncImpl(_Listener());
+      await next.loadForOnDeviceWorker();
+      expect(next.testWals, isEmpty);
+      expect(WalFileManager.pendingOwnerStamp, _owner);
+      await boot();
+      expect((await WalFileManager.loadWals()).single.ownerUid, _owner);
+      expect(WalFileManager.pendingOwnerStamp, isEmpty);
+    }, skip: Platform.isWindows);
+
+    test('upgrade preserves every unsent file in a large queue through restart and rollback', () async {
+      final rows = [for (var i = 0; i < 2700; i++) _row(i)];
+      writeIndex('wals.json', rows);
+      writeIndex('wals_backup.json', rows.take(10).toList());
+      for (final sqliteOn in [true, true, false, true]) {
+        await boot(sqliteOn: sqliteOn);
+        expect(WalFileManager.sqliteIndexActive, sqliteOn);
+        final loaded = await WalFileManager.loadWals();
+        expect(loaded.map((w) => w.filePath), rows.map((w) => w.filePath));
+        expect(loaded.every((w) => w.status == WalStatus.miss && w.ownerUid == _owner), isTrue);
+      }
+    });
+
     test('imports wals.json once, verified, and leaves every JSON file byte-identical', () async {
       writeIndex('wals.json', [for (var i = 0; i < 5; i++) _row(i)]);
       writeIndex('wals_backup.json', [for (var i = 0; i < 4; i++) _row(i)]);

@@ -137,7 +137,6 @@ finalization:
   - backend/utils/conversations/transcribing_hold.py
   - backend/utils/conversations/transcript_for_llm.py
   - backend/utils/conversations/transcript_hash.py
-  - backend/utils/conversations/transcription_shadow.py
   - backend/utils/conversations/typesense_index.py
   - backend/utils/conversations/v3/__init__.py
   - backend/utils/conversations/v3/context.py
@@ -404,7 +403,6 @@ updates:
   - backend/config/app_channel.py
   - backend/database/desktop_previews.py
   - backend/database/desktop_update_channels.py
-  - backend/database/desktop_update_policy.py
   - backend/desktop_download_page.py
   - backend/routers/firmware.py
   - backend/routers/updates.py

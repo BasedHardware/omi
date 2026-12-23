@@ -29,6 +29,8 @@ const sonioxOrigin = "https://api.soniox.com/v1"
 type SonioxStaging interface {
 	RecordSonioxStaging(ctx context.Context, path string) error
 	ForgetSonioxStaging(ctx context.Context, path string) error
+	// RecordVendorJob saves the paid job on its chunk, so another call can resume it.
+	RecordVendorJob(ctx context.Context, a queue.Admitting, key, token, job string) error
 	DueSonioxStaging(ctx context.Context, limit int) ([]string, error)
 }
 
@@ -86,6 +88,9 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	}
 	call, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
+	if in.Job != "" {
+		return s.resumeJob(ctx, call, in)
+	}
 	fileID, err := s.stageFile(ctx, call, in.Audio)
 	if err != nil {
 		return Transcript{}, err
@@ -128,12 +133,36 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 		// both copies and the caller settles a paid failure.
 		return Transcript{}, failure(CauseStoreUnavailable)
 	}
+	saved := s.staging.RecordVendorJob(call, a, in.ChunkKey, in.Reservation, path) == nil
 	out, err := s.readTranscript(call, path, transcription, in.Language)
 	if err != nil {
+		if saved && call.Err() != nil {
+			handedOff = true
+			return Transcript{}, errors.Join(ErrJobPending, err)
+		}
 		return Transcript{}, err
 	}
 	out.Release = release
 	handedOff = true
+	return out, nil
+}
+
+// resumeJob reads a job an earlier call started. The staging sweep removes the
+// job's audio file.
+func (s *ReservedSoniox) resumeJob(ctx, call context.Context, in Request) (Transcript, error) {
+	id, found := strings.CutPrefix(in.Job, "/transcriptions/")
+	if parsed, err := uuid.Parse(id); err != nil || !found || parsed.String() != id {
+		return Transcript{}, failure(CauseInput)
+	}
+	out, err := s.readTranscript(call, in.Job, sonioxState{Status: "processing"}, in.Language)
+	if err != nil {
+		if call.Err() != nil {
+			return Transcript{}, errors.Join(ErrJobPending, err)
+		}
+		s.remove(ctx, in.Job)
+		return Transcript{}, err
+	}
+	out.Release = func() { s.remove(ctx, in.Job) }
 	return out, nil
 }
 
@@ -175,6 +204,21 @@ func isRateLimited(err error) bool {
 	return errors.As(err, &rl)
 }
 
+// ErrJobPending marks a call that ended before a saved Soniox job did. The job
+// stays at Soniox, so sending the same chunk with Request.Job costs nothing more.
+var ErrJobPending = errors.New("soniox job still pending")
+
+// lostReplyError is a 5xx or a dropped connection. A poll may ask again: the
+// job it reads is already paid for.
+type lostReplyError struct{ error }
+
+func (e lostReplyError) Unwrap() error { return e.error }
+
+func pollAgain(err error) bool {
+	var lost lostReplyError
+	return isRateLimited(err) || errors.As(err, &lost)
+}
+
 func (s *ReservedSoniox) createTranscription(call context.Context, payload []byte, dst *sonioxState) error {
 	delay := time.Second
 	for {
@@ -204,7 +248,7 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 			delay = min(2*delay, 2*time.Second)
 		}
 		if err := s.call(call, http.MethodGet, path, "", nil, &transcription); err != nil {
-			if isRateLimited(err) {
+			if pollAgain(err) {
 				continue
 			}
 			return Transcript{}, err
@@ -216,7 +260,7 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 		if err == nil {
 			return sonioxTranscript(result, language)
 		}
-		if !isRateLimited(err) {
+		if !pollAgain(err) {
 			return Transcript{}, err
 		}
 		select {
@@ -226,6 +270,14 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 			delay = min(2*delay, 2*time.Second)
 		}
 	}
+}
+
+// lostReply reports the caller's own deadline or cancellation as itself.
+func lostReply(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return lostReplyError{unresolvedSend(ctx)}
 }
 
 func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType string, body io.Reader, dst any) error {
@@ -239,34 +291,45 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return unresolvedSend(ctx)
+		return lostReply(ctx)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests && s.observe429 != nil {
 		s.observe429()
 	}
 	raw, oversized, readErr := readReply(resp)
-	if oversized || readErr != nil {
+	if readErr != nil {
+		return lostReply(ctx)
+	}
+	if oversized {
 		return unresolvedSend(ctx)
 	}
 	if method == http.MethodDelete && resp.StatusCode == http.StatusNotFound {
 		return nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		cause := rejection(resp.StatusCode, raw, false)
-		err := failure(cause)
-		if cause == CauseProviderRateLimit {
-			err = rateLimitedError{err}
-		}
-		if path == "/transcriptions" && method == http.MethodPost &&
-			(resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusTooManyRequests) {
-			err = unbilledSendError{err}
-		}
-		return err
+		return refusedCall(method, path, resp.StatusCode, raw)
 	}
 	if dst != nil && json.Unmarshal(raw, dst) != nil {
 		return failure(CauseInvalidReply)
 	}
 	return nil
+}
+
+// refusedCall marks which refusals may still have an answer and which cost nothing.
+func refusedCall(method, path string, status int, raw []byte) error {
+	cause := rejection(status, raw, false)
+	err := failure(cause)
+	if cause == CauseProviderRateLimit {
+		err = rateLimitedError{err}
+	}
+	if status >= http.StatusInternalServerError {
+		err = lostReplyError{err}
+	}
+	if path == "/transcriptions" && method == http.MethodPost &&
+		(status == http.StatusPaymentRequired || status == http.StatusTooManyRequests) {
+		err = unbilledSendError{err}
+	}
+	return err
 }
 
 func (s *ReservedSoniox) remove(ctx context.Context, path string) {
