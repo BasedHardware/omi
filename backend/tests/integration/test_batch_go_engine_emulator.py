@@ -1,6 +1,7 @@
 """Real Firestore cutover races with fake objects and a fake workerd."""
 
 import asyncio
+from functools import partial
 import json
 import os
 from types import SimpleNamespace
@@ -212,6 +213,8 @@ async def test_concurrent_retries_return_a_parked_owner_once_and_resent_files_st
     owner.set({'batch_engine': 'to_python', 'batch_engine_epoch': 4, fence.EXTERNAL_PIN: True, 'revision': 9})
     kept, cancelled, fresh = 'a' * 64, 'b' * 64, 'c' * 64
     together = threading.Barrier(2, timeout=20)
+    # The emulator locks what a transaction reads, so two at once can take several turns to finish.
+    monkeypatch.setattr(client, 'transaction', partial(client.transaction, max_attempts=20))
     requests = []
 
     def seal(method, path, subject, body):
@@ -285,6 +288,55 @@ async def test_concurrent_retries_return_a_parked_owner_once_and_resent_files_st
     assert admitted == [(fresh, moved)]
     assert answers[kept]['job_id'] == 'bp_go_' + kept and answers[kept]['status'] == 'queued'
     assert (answers[cancelled]['status'], answers[cancelled]['reason_code']) == ('failed', 'owner_cancelled')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('refusal', ['protection raised', 'account gone'])
+async def test_a_remembered_privacy_decision_never_moves_a_parked_owner(plane, monkeypatch, refusal):
+    """The account refuses during the seal call while the memo still answers "allowed". The owner stays parked.
+
+    The write fence rotates the memo token with an account change, so the stale entry is put back by hand.
+    """
+    from config import go_batch
+    from database import batch_engine_pin as fence
+    from database import batch_pipeline_privacy as privacy
+    from utils.batch_pipeline import go_session, go_session_intake
+
+    client, store, uid = plane
+    _configured(monkeypatch, 'step0')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_owner_memo": 100, "bpp_owner_memo_enforce": 100}')
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: 100)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
+    monkeypatch.setattr(fence, 'legacy_sync_mode', lambda uid: 'dark')
+    monkeypatch.setattr(fence, 'account_authority_writer_enabled', lambda: True)
+    owner, account = fence.owner_reference(store, uid), client.collection('users').document(uid)
+    parked = {'batch_engine': 'to_python', 'batch_engine_epoch': 4, fence.EXTERNAL_PIN: True}
+    owner.set(parked)
+
+    @firestore.transactional
+    def remembered(tx):
+        rows = {}
+        privacy.assert_batch_write_allowed(client, tx, uid, snapshots=rows)
+        return 'user' not in rows  # A decision from the memo exports no account row.
+
+    def seal(_method, _path, _uid, body):
+        assert json.loads(body)['early'] is True  # Allowed when the retry began.
+        if refusal == 'account gone':
+            account.delete()
+        else:
+            account.update({'data_protection_level': 'e2ee'})
+        token = client.collection(privacy.PRIVACY_COLLECTION).document(privacy.privacy_owner_key(uid)).get()
+        now = privacy.PROCESS_OWNERS.clock()
+        entry = (privacy.token_version(token), token.to_dict().get('generation', 0), frozenset(), True, now)
+        assert entry[0] and privacy.PROCESS_OWNERS.put((client, uid), entry, started=now)
+        assert remembered(client.transaction())
+        return {'version': 1, 'epoch': 4, 'drained': True, 'receipts': []}
+
+    monkeypatch.setattr(go_session, '_call', seal)
+    with pytest.raises(go_session.GoAdmissionUnavailable, match='cannot hand back'):
+        await go_session_intake.resume_external_handback(uid, store, fence.EnginePin('to_python', 4))
+    assert owner.get().to_dict() == parked
 
 
 def test_external_zero_cannot_park_a_step0_pin_after_allowlist_change(plane, monkeypatch):

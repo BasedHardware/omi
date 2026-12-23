@@ -164,12 +164,12 @@ def _require_no_held_group(store, tx, uid):
         raise GoCohortRefused('coalescing receipts still draining', cause=RefusalCause.COALESCING_RECEIPT)
 
 
-def _allowed_user(client, tx, uid) -> dict:
+def _allowed_user(client, tx, uid, *, live=False) -> dict:
     """The account settings, once the privacy authority allows batch writes."""
     from database.batch_pipeline_privacy import assert_batch_write_allowed
 
     snapshots: dict = {}
-    assert_batch_write_allowed(client, tx, uid, snapshots=snapshots)
+    assert_batch_write_allowed(client, tx, uid, snapshots=snapshots, live=live)
     user = snapshots.get('user')
     if user is None:  # A cached privacy decision cannot supply BYOK settings.
         user = client.collection('users').document(uid).get(transaction=tx).to_dict() or {}
@@ -272,7 +272,7 @@ def _early_destination(store, tx, uid) -> Engine | None:
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
     try:
-        user = _allowed_user(store.client, tx, uid)
+        user = _allowed_user(store.client, tx, uid, live=True)  # The move never rests on a remembered decision.
         if account_recording_policy_denies(user):
             return 'python'
         _require_no_held_group(store, tx, uid)
