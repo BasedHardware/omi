@@ -1390,10 +1390,8 @@ extension APIClient {
     return goal
   }
 
-  /// Gets completed goals for history
-  func getCompletedGoals() async throws -> [Goal] {
-    let goals: [Goal] = try await get("v1/goals/completed")
-    return goals
+  func getGoalsIncludingEnded() async throws -> [OmiAPI.GoalResponse] {
+    try await get("v1/goals/all", queryItems: [URLQueryItem(name: "include_ended", value: "true")])
   }
 
   /// Completes a goal (marks as inactive with completed_at)
