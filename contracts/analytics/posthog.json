@@ -508,6 +508,7 @@
     "Native Custody Observed",
     "Orphan Audio Reclaim",
     "Orphan Reclaim Dry Run",
+    "WAL Index Migration",
     "WAL Index Mix",
     "Orphan Audio Recovery",
     "Pendant Frames Dropped",
@@ -2801,6 +2802,12 @@
     "contracts/analytics/consumers/wal-speech-retention-outcomes.sql"
    ],
    "note": "Pre-release sizing estimate. A phone reports when a retention sweep observes flagged WALs or has removed unproven copies under storage pressure, at most once per day within one app process unless it detects an early age removal."
+  },
+  "WAL Index Migration": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug",
+   "note": "Estimate based on one initial import per installation and a bounded read failure report per launch."
   },
   "WAL Index Mix": {
    "est_events_per_day": 2050,

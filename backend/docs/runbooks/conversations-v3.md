@@ -335,6 +335,12 @@ stretch-local speaker labels, and short conversational topics fold within the
 same silence, manual-end and two-hour cap boundaries. Home evaluates the
 150-word threshold against that fresh stretch. Media, recognized background
 and late fragments around published claims retain their own visibility rules.
+Transcript cleanup (loop, echo, script and sync-repeat rules) changes only the card projection: it never edits
+recordings, audio or stored identity. The loop, echo and script rules act only on non-owner segments. A card keeps only the
+outline sections that start on its own lines.
+A published card takes late speech line to line within five minutes or inside its own span. It gets at most two
+notes rewrites, the second only once the words appended since the first reach max(100, 25% of the card). A null
+`v3_rewrites` counts as zero.
 Set the switch to `off` on v3 builder and backfill runners to restore the prior
 prompt and per-topic Home minimum for subsequent passes. Existing published
 windows and claims remain in place when the switch changes.
@@ -572,13 +578,18 @@ outcome `blocked` instead of a 500 retry and park the owner on the builder lease
 (`v3_backoff_until`, 5 min doubling to 1 h, token-fenced); `v3_pending` stays owed, on-open bypasses it,
 backfill never parks the live builder, and the next successful commit clears it. `request_too_large`
 is a commit request over Firestore's payload limit. Blocked and backoff live passes still drain notes for
-windows earlier passes committed (not for `account_deletion`). The blocked log carries `owner=<sha256[:12]>`
+windows earlier passes committed (not for `account_deletion`). A pass fenced by a completed account wipe ends
+without a park or successor task; a pending wipe still parks, so a restored account resumes. The blocked log carries `owner=<sha256[:12]>`
 and the redacted cause. A size failure also logs `v3 projection write too large
 kind=<derived_row|recording|builder_lease> bytes=<estimate> claims=<n>` for the largest staged document.
 Batches split at 2 MiB of derived rows or 8 MiB of all writes, counting each source claim rewrite. Source `claims` are deduplicated on every
 commit: the 2026-11-18 incident was a fresh late-speech window time-matching a retained finished id, so
 two planned rows re-added the same held claims and the array doubled each pass. A planned id that
-already exists outside the loaded closure is adopted once as the prior (live derived rows only).
+already exists outside the loaded closure is adopted as the prior (live derived rows only). Adoption repeats
+for ids no earlier round read, at most three rounds per plan and only while a round adopts something; a refused
+or still unadopted id parks the owner.
+In `omi_conversations_v3_deliveries_total`, `writes="lease_only"` means lease claim, renewal and release only;
+backoff or cursor state stored on the lease document is `work`.
 Watch `omi_conversations_v3_blocked_total{reason}` and `omi_conversations_v3_adopted_total`; an owner
 blocked for hours needs investigation. With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
 closure-budget or document-size park gets an early background attempt. A closure-budget park

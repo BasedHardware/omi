@@ -3135,7 +3135,7 @@ def purge_audio(uid, rid):
     # place_legal_hold refuses, so no hold can land between the canonical and the prefix deletes.
     # The storage helpers' own audio gate nests in this one (same uid and kind) rather than releasing it.
     try:
-        with legal_holds.destructive_operation_gate(uid, kind=AUDIO_GATE_KIND):
+        with storage.audio_purge_gate(uid):
             if claim.donor_ids:
                 # A merge target's retained donors served only this recording, as a user delete erases them:
                 # their canonical packs with the recording's, then each donor's own prefixes.

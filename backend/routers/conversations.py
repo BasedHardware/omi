@@ -2533,6 +2533,9 @@ def _delete_privacy_audio_after_response(
     uid: str, conversation_id: str, *, source_ids: List[str], owed_revision: str | None = None
 ) -> None:
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
+    from database.firestore_transaction_retry import FirestoreContentionExhausted
+    from google.api_core.exceptions import Aborted, InvalidArgument
+    from utils.other.firestore_contention import is_contention
 
     try:
         delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
@@ -2551,6 +2554,22 @@ def _delete_privacy_audio_after_response(
             'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
             sanitize(error),
         )
+        return
+    except (
+        DestructiveOperationInProgress,
+        DestructiveGateTakeover,
+        LegalHoldAuthorityUnavailable,
+        FirestoreContentionExhausted,
+        Aborted,
+        InvalidArgument,
+        ValueError,
+    ) as error:
+        if isinstance(error, (InvalidArgument, ValueError)) and not is_contention(error):
+            raise
+        # The 204 is already sent. Leave the runner's revision intact or arm a retry.
+        if owed_revision is None:
+            conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids)
+        logger.info('event=conversation_audio_purge outcome=gate_busy')
         return
     if owed_revision is not None:
         conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
@@ -2649,19 +2668,14 @@ def _delete_conversation_under_gate(
         # have no other cleanup path once the parent doc is gone.
         delete_conversation_screen_frames(uid, conversation_id)
     else:
-        # Primary audio is primary conversation content, not cascade-only derived
-        # data. Non-cascade deletes hold no outer explicit_memory_deletion gate:
-        # acquire the audio gate before committing delete intent so a held or
-        # contended account fails closed with 409 without stranding a tombstone
-        # on a live row, wait out transient explicit_memory_deletion peers (e.g.
-        # background batch-purge units), purge primary audio and screen frames
-        # synchronously before removing the parent row, and release the gate
-        # before delete_conversation_and_frame_evidence so any retained sync-donor
-        # cleanup cannot hit a nested gate-kind conflict. Never arm
-        # conversation_erasure_jobs here because its runner cascades.
+        # Acquire before intent so contention leaves no tombstone. Keep exclusion through
+        # prompt, audio and frames, delegating only the replayable GCS prefix deletes.
+        # Release before retained sync-donor cleanup needs a different gate kind.
+        # Never arm conversation_erasure_jobs here because its runner cascades.
         with destructive_operation_gate(
             uid,
             kind='audio_conversation_deletion',
+            delegate_audio_prefixes=True,
             firestore_client=db_client,
             wait_seconds=CONVERSATION_DELETE_GATE_WAIT_SECONDS,
             peer_kinds=frozenset({'explicit_memory_deletion'}),

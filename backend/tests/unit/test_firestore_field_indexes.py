@@ -71,8 +71,8 @@ def test_expected_field_requirements_parses_only_additive_overrides():
         (requirement.collection_group, requirement.field_path, requirement.collection_group_modes)
         for requirement in FIELD_INDEX_REQUIREMENTS
     ]
-    assert len(requirements) == 36
-    assert sum(len(requirement.collection_group_modes) for requirement in requirements) == 38
+    assert len(requirements) == 37
+    assert sum(len(requirement.collection_group_modes) for requirement in requirements) == 39
     assert all(
         requirement.collection_group_modes
         and all(mode in {'ASCENDING', 'DESCENDING', 'CONTAINS'} for mode in requirement.collection_group_modes)
@@ -151,6 +151,24 @@ def test_ready_when_required_group_modes_are_ready_and_no_write_needed():
     )
 
     assert (state, patch) == ('READY', None)
+
+
+def test_retention_marker_adds_only_group_ascending_and_preserves_collection_indexes():
+    marker = 'retained_without_transcription_at'
+    (requirement,) = [
+        r
+        for r in fields.expected_field_requirements(firebase_index_manifest())
+        if (r.collection_group, r.field_path) == ('conversations', marker)
+    ]
+    live = _collection_defaults(marker)
+    payload = {'name': _field_name(requirement), 'indexConfig': {'indexes': live}}
+    state, patch = _state(requirement, payload)
+    assert state == 'MISSING'
+    live.append(_index('COLLECTION_GROUP', marker, 'ASCENDING'))
+    assert patch['indexConfig']['indexes'] == [
+        {'queryScope': index['queryScope'], 'fields': index['fields']} for index in live
+    ]
+    assert _state(requirement, payload) == ('READY', None)
 
 
 def test_missing_patch_unions_live_modes_with_declared_scalar_modes():
