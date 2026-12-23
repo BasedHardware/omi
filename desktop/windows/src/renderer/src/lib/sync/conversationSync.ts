@@ -59,7 +59,10 @@ async function listRecentCloud(): Promise<CloudConversationLite[]> {
   const r = await omiApi.get<CloudConversationLite[]>('/v1/conversations', {
     params: { limit: 30, offset: 0 }
   })
-  return Array.isArray(r.data) ? r.data : []
+  if (!Array.isArray(r.data) || r.data.some((c) => !c || typeof c.id !== 'string' || !c.id)) {
+    throw new Error('Invalid recent conversation list')
+  }
+  return r.data
 }
 
 /** True when this local row belongs to (or could enter) the sync pipeline. */

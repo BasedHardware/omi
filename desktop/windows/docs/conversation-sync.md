@@ -42,8 +42,8 @@ behavior, not assumptions.
 
 ## Outbox semantics (`lib/sync/outbox.ts`)
 
-**Prod does NOT honor `client_session_id` — a blind retry duplicates.** Retry
-idempotency is therefore client-owned:
+The outbox sends a stable `client_session_id` on every attempt. Older cloud
+rows may lack the key, so retries still check the list before posting.
 
 ```
 local_only ─▶ pending ─▶ posting ─▶ done
@@ -57,9 +57,10 @@ local_only ─▶ pending ─▶ posting ─▶ done
   re-post. `unconfirmed` = timeout / network drop after send (ambiguous).
   Unclassified errors default to ambiguous.
 - A retry from `unconfirmed` **must** first check `GET /v1/conversations` for a
-  conversation whose `started_at`/`finished_at` match ours (they round-trip from
-  our own POST; segment count breaks ties — `findCloudMatch`). Match → adopt it
-  as `done` without posting. No match → the earlier POST never landed → re-post.
+  matching `external_data.from_segments_client_session_id`. An explicit different
+  session or non-desktop source rules out adoption. Only unconfirmed uploads
+  can match a legacy row by time. Both timestamps must be within two seconds
+  and segment count breaks ties. A malformed list defers the retry.
 - **The pending→posting flip is a DB compare-and-swap** (`db.claimConversationForPosting`
   — `UPDATE … SET sync_state='posting' WHERE id=? AND sync_state IN (pending,failed,unconfirmed)`,
   returning whether it won). Two drivers can target one row (stop()'s
