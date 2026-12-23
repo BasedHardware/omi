@@ -946,7 +946,7 @@ async def _registered_record_response(
         job_route = (
             expired
             and recording_session_id
-            and not (jobs or prior or coalesced or replay_pin or coverage_recovery_handle)
+            and not (jobs or prior or coalesced or coverage_recovery_handle)
             and pending_job_route(
                 tx,
                 uid,
@@ -957,6 +957,9 @@ async def _registered_record_response(
                 now=datetime.fromtimestamp(time(), timezone.utc),
             )
         )
+        if replay_pin is not None and job_route != 'open':
+            # Only the partial-retry writer serves a finished recording, and a pinned owner never runs it.
+            job_route = None
         attested = record_wal_packet_diff.current_attestation(intake, row)
         return prior, jobs, attested, coalesced, bool(can_defer), job_route
 
@@ -1167,6 +1170,7 @@ async def _registered_record_response(
         if (
             isinstance(response, _WaitResponse)
             and response.waiting_for_jobs
+            and replay_pin is None
             and before_coverage is not None
             and retry_partial_selected(content)
         ):
