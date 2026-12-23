@@ -261,7 +261,7 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 		if kind, _ := row.Kind.Normalize(); kind != session.ExternalUpload {
 			return target, session.ErrMissingBinding
 		}
-		return target, session.ErrInitializeAbsent
+		return s.reclaimOwn(tx, row)
 	}
 	id := relativeConversation(rows[0].Path)
 	if rows[0].Fields["deleted"] == true && !merged(rows[0].Fields) {
@@ -277,6 +277,31 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 	}
 	target = session.Conversation{ID: id, Live: id != row.ID, Protection: value[string](rows[0].Fields, "data_protection_level")}
 	return target, nil
+}
+
+// reclaimOwn links a session again to the conversation it created. Closing a session
+// as empty keeps a conversation that was changed or quarantined and only clears its
+// link, so words that arrive later would otherwise collide with it on every create.
+func (s SessionWriter) reclaimOwn(tx *docstore.Tx, row session.Session) (session.Conversation, error) {
+	ref, err := docstore.Doc("users", row.UID, "conversations", row.ID)
+	if err != nil {
+		return session.Conversation{}, err
+	}
+	var fields map[string]any
+	found, err := s.read(tx, recoveryPath, ref, &fields)
+	if err != nil {
+		return session.Conversation{}, err
+	}
+	link, cleared := fields[sessionBinding]
+	if !found || !cleared || link != nil || truthy(fields["deleted"]) {
+		return session.Conversation{}, session.ErrInitializeAbsent
+	}
+	if err := s.checkNeverDeleted(tx, recoveryPath, row); err != nil {
+		return session.Conversation{}, err
+	}
+	s.count(recoveryPath, "write", 1)
+	return session.Conversation{ID: row.ID, Protection: value[string](fields, "data_protection_level")},
+		tx.Update(ref, map[string]any{sessionBinding: row.ID})
 }
 
 func (s SessionWriter) bindLive(tx *docstore.Tx, path string, row session.Session, live string) error {
