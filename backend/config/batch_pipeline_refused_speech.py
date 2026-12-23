@@ -2,9 +2,15 @@
 
 import hashlib
 import os
+from pathlib import Path
 
 # Percent of uploads measured, picked by content hash so it spreads across accounts and is stable across retries.
 SAMPLE_PERCENT = 1
+
+
+def refused_speech_dir(pid: int | None) -> Path:
+    """One process's links to staged files. Under ``syncing/``: a hard link cannot cross filesystems."""
+    return Path('syncing') / f'.refused-speech-{pid}'
 
 
 def refused_speech_selected(content_id: str) -> bool:

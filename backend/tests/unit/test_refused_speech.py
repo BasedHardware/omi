@@ -1,8 +1,11 @@
 """SCA-9435: the refused-upload speech count, through the upload route. It may only count."""
 
+from concurrent.futures import Future
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
+import inspect
+import os
 from pathlib import Path
 import struct
 from time import time
@@ -24,6 +27,7 @@ from tests.unit.test_record_wal_rollover import (
 from tests.unit.test_record_wal_settle import RATE, voice
 from utils.batch_pipeline import refused_speech as measure
 from utils.sync.capture_manifest import issue_capture_manifest
+from utils.sync.segment_split import _cleanup_files
 
 
 def packed(samples):
@@ -63,15 +67,20 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
         rollover.seen.append(len(pcm) / 2 / RATE)
         return [{'start': 0.0, 'end': 1.5, 'duration': 1.5}]
 
-    def inline(executor, fn, tmpdir, *args):
-        rollover.dirs.append(Path(tmpdir.name))
-        fn(tmpdir, *args)
+    def inline(executor, fn, *args):
+        rollover.dirs.append(Path(args[-1][0]).parent)
+        future = Future()
+        try:
+            future.set_result(fn(*args))
+        except BaseException as error:
+            future.set_exception(error)
+        return future
 
     monkeypatch.setattr(measure, 'claim_refused_speech_marker', claim)
     monkeypatch.setattr(measure, 'offline_pcm_speech_segments', detector)
     monkeypatch.setattr(measure, 'submit_with_context', inline)
 
-    def post(seconds=10.0, sid=ORIGIN):
+    def post(seconds=30.0, sid=ORIGIN):
         name, body = f'audio_omi_pcm16_16000_1_fs160_{rollover.start}.bin', packed(voice(seconds, seed=3))
         claims = [dict(name=name, sha256=hashlib.sha256(body).hexdigest())]
         before = deepcopy(rollover.rows)
@@ -100,11 +109,13 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
 def test_counts_uncovered_speech_once_and_removes_its_copy(refused):
     before = totals()
     refused.send()
-    assert refused.seen == [6.0]  # only the part no finished unit covers reaches the detector
+    assert refused.seen == [26.0]  # only the part no finished unit covers reaches the detector
     assert added(before) == {
         ('paid', 'new', 'covered'): 4.0,
-        ('paid', 'new', 'speech'): 1.5,
-        ('paid', 'new', 'non_speech'): 4.5,
+        # The first ten seconds after covered audio may be clock error, so they are counted apart.
+        ('paid', 'new', 'edge_speech'): 1.5,
+        ('paid', 'new', 'edge_non_speech'): 8.5,
+        ('paid', 'new', 'non_speech'): 16.0,
         ('measured',): 1.0,
     }
     before = totals()
@@ -118,13 +129,13 @@ def test_audio_held_by_a_neighbor_conversation_is_covered(refused):
     namespace = UNIT[0].removesuffix('_jobs')
     refused.rows[namespace + '_intakes', 'bp_' + record] = dict(segment_ids=[segment])
     refused.rows[namespace + '_jobs', segment] = dict(
-        state='committed', capture_at=refused.start + 4.0, duration_seconds=6.0
+        state='committed', capture_at=refused.start + 4.0, duration_seconds=26.0
     )
     own = dict(refused.rows[ROW_PATH], id=CID)
     refused.generations = lambda: [own, dict(own, id=neighbor)]
     before = totals()
     refused.send()
-    assert not refused.seen and added(before) == {('paid', 'new', 'covered'): 10.0, ('measured',): 1.0}
+    assert not refused.seen and added(before) == {('paid', 'new', 'covered'): 30.0, ('measured',): 1.0}
 
 
 @pytest.mark.parametrize(
@@ -161,19 +172,17 @@ def test_off_busy_or_failing_never_changes_the_answer(refused, monkeypatch, case
         monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'false')
     elif case == 'sample':
         monkeypatch.setattr(config, 'SAMPLE_PERCENT', 0)
-    elif case == 'busy':
-        monkeypatch.setattr(measure, '_slot', type(measure._slot)(1))
-    else:
+    elif case != 'busy':
         name = dict(marker='claim_refused_speech_marker', detector='offline_pcm_speech_segments').get(case)
         monkeypatch.setattr(measure, name or 'submit_with_context', broken)
     before = totals()
     if case == 'busy':
         original = measure.launch
 
-        async def while_busy(**kwargs):
+        def while_busy(**kwargs):
             assert measure._slot.acquire(blocking=False)
             try:
-                await original(**kwargs)
+                original(**kwargs)
             finally:
                 measure._slot.release()
 
@@ -182,6 +191,63 @@ def test_off_busy_or_failing_never_changes_the_answer(refused, monkeypatch, case
     assert not refused.seen
     outcome = {'busy': ('busy',), 'switch': None, 'sample': None}.get(case, ('failed',))
     assert added(before) == ({outcome: 1.0} if outcome else {})
+
+
+def test_speech_beyond_the_clock_edge_is_certain(refused, monkeypatch):
+    # Speech 8 to 12 s after covered audio straddles the ten second edge.
+    monkeypatch.setattr(
+        measure, 'offline_pcm_speech_segments', lambda pcm: [{'start': 8.0, 'end': 12.0, 'duration': 4.0}]
+    )
+    before = totals()
+    refused.send()
+    counted = added(before)
+    assert counted['paid', 'new', 'speech'] == 2.0 and counted['paid', 'new', 'edge_speech'] == 2.0
+    assert counted['paid', 'new', 'non_speech'] == 14.0 and counted['paid', 'new', 'edge_non_speech'] == 8.0
+
+
+def test_length_is_refused_before_decoding(refused, monkeypatch):
+    monkeypatch.setattr(measure, 'MAX_AUDIO_SECONDS', 29)
+    monkeypatch.setattr(measure, 'source_units', lambda paths: pytest.fail('decoded an oversized upload'))
+    before = totals()
+    refused.send()
+    assert added(before) == {('too_large',): 1.0}
+
+
+@pytest.mark.parametrize('end', ['dropped', 'raised', 'refused', 'unlinkable'])
+def test_links_and_slot_are_released_exactly_once(tmp_path, monkeypatch, end):
+    assert not inspect.iscoroutinefunction(measure.launch)  # no await, so no cancellation inside it
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config, 'SAMPLE_PERCENT', 100)
+    job = Path('syncing', UID, 'job')
+    job.mkdir(parents=True)
+    staged = job / f'audio_omi_pcm16_16000_1_fs160_{int(time())}.bin'
+    staged.write_bytes(packed(voice(1.0, seed=4)))
+    submitted, future = [], Future()
+
+    def submit(executor, fn, *args):
+        submitted.append(Path(args[-1][0]))
+        if end == 'refused':
+            raise RuntimeError('pool is full')
+        return future
+
+    monkeypatch.setattr(measure, 'submit_with_context', submit)
+    # The second link to one name fails after the first was made.
+    paths = [str(staged)] * (2 if end == 'unlinkable' else 1)
+    before = totals()
+    measure.launch(store=None, uid=UID, sid=ORIGIN, cid=CID, source='omi', device='d', content_id='c', paths=paths)
+    links = config.refused_speech_dir(os.getpid())
+    if end in ('dropped', 'raised'):
+        assert submitted[0].samefile(staged)  # a link, not a copy
+        _cleanup_files(paths)
+        job.rmdir()  # the original is gone while its link is still open to the measurement
+        assert submitted[0].exists() and not measure._slot.acquire(blocking=False)
+        future.cancel() if end == 'dropped' else future.set_exception(MemoryError())
+    else:
+        assert staged.exists() and added(before) == {('failed',): 1.0}
+        assert bool(submitted) is (end == 'refused')
+    assert not links.exists()
+    assert measure._slot.acquire(blocking=False)
+    measure._slot.release()  # a bounded semaphore raises if anything released it twice
 
 
 def test_one_percent_of_uploads_and_stable_across_retries():

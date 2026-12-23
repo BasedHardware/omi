@@ -1,28 +1,32 @@
 """Count speech in refused late uploads that no conversation of the recording covers (SCA-9435). Temporary.
 
-Runs detached, after the route has decided its 409, on a short-lived copy of the staged files. It never changes
+Runs detached, after the route has decided its 409, on short-lived hard links to the staged files. It never changes
 the answer, stores or sends audio, or starts transcription: units are compared by time only, and speech is found
-by the local CPU detector. One file runs at a time per process; busy, unclear or failed files are skipped.
+by the local CPU detector. A late upload cannot reveal its phone's clock error, so uncovered time close to covered
+time is counted apart, as edge_*. One file runs at a time per process; busy, unclear or failed files are skipped.
 """
 
 from datetime import datetime, timezone
 import logging
+import os
 from pathlib import Path
 import shutil
-import tempfile
 import threading
 import time
 
 from prometheus_client import Counter
 
-from config.batch_pipeline_refused_speech import refused_speech_selected
+from config.batch_pipeline_refused_speech import refused_speech_dir, refused_speech_selected
 from config.record_audio import record_identity
 from database import users as users_db
 from database.sync_record_wait_cache import claim_refused_speech_marker
 from database.sync_recording_lineage import get_recording_generations
 from utils.batch_pipeline.record_gap_fill import RATE, source_units, wav_pcm
+from utils.batch_pipeline.record_wal_sample import staged_provenance
 from utils.executor_marks import no_provider_call
-from utils.executors import run_blocking, submit_with_context, sync_executor
+from utils.executors import submit_with_context, sync_executor
+from utils.other.audio_opus import opus_packet_samples
+from utils.other.raw_audio import wal_packets
 from utils.stt.local_vad import offline_pcm_speech_segments
 from utils.subscription import is_paid_plan
 
@@ -33,13 +37,16 @@ MAX_GENERATIONS = 8
 MAX_UNITS = 64
 MAX_AUDIO_SECONDS = 1200  # decoded audio held in memory
 DEADLINE_SECONDS = 60.0
-# Phone and server clocks differ slightly; a shorter hole is not evidence of missing audio.
+# A shorter hole is a unit boundary, not evidence of missing audio.
 MIN_GAP_SECONDS = 2.0
+# Uncovered time this close to covered time may only be clock error. Of 18,555 recordings that also sent a file
+# within two minutes of capture (2026-12-21 and 22), 59 showed a phone more than 10 seconds ahead.
+CLOCK_EDGE_SECONDS = 10.0
 NEW_AUDIO_SECONDS = 25 * 3600
 
 seconds = Counter(
     'omi_record_wal_handoff_refused_speech_seconds_total',
-    'Sampled refused uploads: audio covered by a finished unit, or uncovered speech and non-speech',
+    'Sampled refused uploads: covered audio, and uncovered speech and non-speech; edge_* may be clock error',
     ['plan', 'age', 'kind'],
 )
 files = Counter(
@@ -56,15 +63,32 @@ class _Unclear(Exception):
     """The record cannot say which time is covered, or its owner removed or restricted it."""
 
 
-def uncovered(start: float, end: float, spans) -> list[tuple[float, float]]:
-    """Holes of at least ``MIN_GAP_SECONDS`` left in [start, end) by ``spans``."""
+def uncovered(start: float, end: float, spans, *, minimum: float = MIN_GAP_SECONDS) -> list[tuple[float, float]]:
+    """Holes of at least ``minimum`` seconds left in [start, end) by ``spans``."""
     holes, cursor = [], start
     for left, right in [*sorted(spans), (end, end)]:
         left = min(left, end)
-        if left - cursor >= MIN_GAP_SECONDS:
+        if left > cursor and left - cursor >= minimum:
             holes.append((cursor, left))
         cursor = max(cursor, right)
     return holes
+
+
+def _overlap(start, end, spans) -> float:
+    return sum(max(0.0, min(end, right) - max(start, left)) for left, right in spans)
+
+
+def _staged_seconds(path) -> float:
+    """Duration from packet headers, before anything is decoded."""
+    info = staged_provenance(path, normalize_names=True)
+    packets = wal_packets(Path(path).read_bytes())
+    if info.get('codec') == 'pcm16':
+        samples = sum(len(packet) // 2 for packet in packets)
+    elif info.get('codec') == 'opus':
+        samples = sum(opus_packet_samples(packet, info['sample_rate']) for packet in packets)
+    else:
+        raise _Unclear
+    return samples / info['sample_rate']
 
 
 def _plan_class(uid, now) -> str:
@@ -129,33 +153,45 @@ def measure(store, uid, sid, cid, source, device, content_id, paths) -> str:
     if not claim_refused_speech_marker(content_id):
         return 'repeat'
     deadline = time.monotonic() + DEADLINE_SECONDS
-    audio, total = [], 0.0
-    for unit in source_units(paths):
-        audio.append((unit.capture_at, wav_pcm(unit.wav)))
-        total += len(audio[-1][1]) / 2 / RATE
-        if total > MAX_AUDIO_SECONDS:
+    planned = 0.0
+    for path in paths:
+        planned += _staged_seconds(path)
+        if planned > MAX_AUDIO_SECONDS:
             return 'too_large'
+    audio = [(unit.capture_at, wav_pcm(unit.wav)) for unit in source_units(paths)]
     if not audio:
         raise _Unclear
+    total = sum(len(pcm) / 2 / RATE for _, pcm in audio)
     end = max(at + len(pcm) / 2 / RATE for at, pcm in audio)
     spans = _covered_spans(store, uid, sid, cid, source, device, min(at for at, _ in audio), end)
-    speech = missing = 0.0
+    near = [(left - CLOCK_EDGE_SECONDS, right + CLOCK_EDGE_SECONDS) for left, right in spans]
+    speech = missing = edge_speech = edge = 0.0
     for at, pcm in audio:
         for left, right in uncovered(at, at + len(pcm) / 2 / RATE, spans):
             if time.monotonic() > deadline:
                 return 'too_large'
             piece = pcm[round((left - at) * RATE) * 2 : round((right - at) * RATE) * 2]
-            missing += len(piece) / 2 / RATE
-            speech += sum(span['duration'] for span in offline_pcm_speech_segments(piece))
+            certain = uncovered(left, right, near, minimum=0.0)
+            missing += right - left
+            edge += right - left - _overlap(left, right, certain)
+            for span in offline_pcm_speech_segments(piece):
+                speech += span['duration']
+                edge_speech += span['duration'] - _overlap(left + span['start'], left + span['end'], certain)
     now = time.time()
     labels = _plan_class(uid, now), 'new' if now - end <= NEW_AUDIO_SECONDS else 'older'
-    for kind, value in (('covered', total - missing), ('speech', speech), ('non_speech', missing - speech)):
+    for kind, value in (
+        ('covered', total - missing),
+        ('speech', speech - edge_speech),
+        ('non_speech', missing - speech - edge + edge_speech),
+        ('edge_speech', edge_speech),
+        ('edge_non_speech', edge - edge_speech),
+    ):
         seconds.labels(*labels, kind).inc(max(0.0, value))
     return 'measured'
 
 
 @no_provider_call
-def _run(tmpdir, *args) -> None:
+def _run(*args) -> None:
     started = time.thread_time()
     outcome = 'failed'
     try:
@@ -165,41 +201,41 @@ def _run(tmpdir, *args) -> None:
     except Exception as error:
         logger.info('event=refused_speech outcome=failed exception_type=%s', type(error).__name__)
     finally:
-        tmpdir.cleanup()
-        _slot.release()
         files.labels(outcome).inc()
         cpu.inc(time.thread_time() - started)
 
 
-def _copy(paths):
-    tmpdir = tempfile.TemporaryDirectory(prefix='omi-refused-speech-')
-    try:
-        copies = [str(shutil.copy2(path, Path(tmpdir.name) / Path(path).name)) for path in paths]
-        return tmpdir, copies
-    except BaseException:
-        tmpdir.cleanup()
-        raise
+def launch(*, store, uid, sid, cid, source, device, content_id, paths) -> None:
+    """Link one sampled upload and measure it detached. Never raises.
 
-
-async def launch(*, store, uid, sid, cid, source, device, content_id, paths) -> None:
-    """Copy one sampled upload and measure it detached. Never raises and never waits for the measurement."""
+    Synchronous on purpose: with no await, a cancelled request cannot stop between taking the slot and handing the
+    files over. The future's callback then owns cleanup, and it also runs when the pool drops the task at shutdown.
+    ``backend_server`` removes the links of a killed worker. Links that cannot be made skip the file; nothing is copied.
+    """
     if not refused_speech_selected(content_id) or not device:
         return
     if not _slot.acquire(blocking=False):
         files.labels('busy').inc()
         return
-    tmpdir = None
-    try:
-        size = sum(Path(path).stat().st_size for path in paths)
-        if size > MAX_BYTES or len({Path(path).name for path in paths}) != len(paths):
-            files.labels('too_large').inc()
-            _slot.release()
-            return
-        tmpdir, copies = await run_blocking(sync_executor, _copy, paths)
-        submit_with_context(sync_executor, _run, tmpdir, store, uid, sid, cid, source, device, content_id, copies)
-    except Exception as error:
-        if tmpdir is not None:
-            tmpdir.cleanup()
+    directory = refused_speech_dir(os.getpid())
+
+    def finish(_=None):
+        shutil.rmtree(directory, ignore_errors=True)
         _slot.release()
+
+    try:
+        if sum(os.path.getsize(path) for path in paths) > MAX_BYTES:
+            files.labels('too_large').inc()
+            finish()
+            return
+        directory.mkdir(parents=True)
+        links = [str(directory / Path(path).name) for path in paths]
+        for path, link in zip(paths, links):
+            os.link(path, link)
+        future = submit_with_context(sync_executor, _run, store, uid, sid, cid, source, device, content_id, links)
+    except Exception as error:
+        finish()
         files.labels('failed').inc()
         logger.info('event=refused_speech outcome=not_started exception_type=%s', type(error).__name__)
+        return
+    future.add_done_callback(finish)

@@ -1077,7 +1077,7 @@ async def _registered_record_response(
                 response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
             )
             if binding and replay_pin is None:
-                await refused_speech.launch(
+                refused_speech.launch(
                     store=store,
                     uid=uid,
                     sid=recording_session_id,
