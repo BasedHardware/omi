@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import struct
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -452,6 +453,46 @@ async def test_full_memory_ends_intake_and_keeps_every_accepted_frame(world, qui
     assert stored(world) == [float(index) for index in range(accepted)]
     assert account.delta() == {'received': accepted, 'committed': accepted}
     assert not archive._charged
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('limit', ['SESSION_HELD_BYTES', 'PROCESS_HELD_BYTES'])
+async def test_a_write_that_hangs_without_an_error_ends_intake_at_the_limit(world, quick, monkeypatch, limit):
+    pack = 60 * (2 * RATE + hold.FRAME_OVERHEAD_BYTES)
+    quick(**{limit: hold._held_bytes + 6 * pack})
+    release, commit = threading.Event(), live_audio_archive.commit_capture
+
+    def hung(*args, **kwargs):
+        release.wait(30)
+        return commit(*args, **kwargs)
+
+    monkeypatch.setattr(live_audio_archive, 'commit_capture', hung)
+    account, archive, accepted = Account(), LiveAudioArchive(host()), 0
+    try:
+        with pytest.raises(AudioBackpressure):
+            for index in range(10 * 60):
+                accepted += 1  # The frame that reaches the limit is kept too.
+                await speak(archive, index, 1)
+        assert not archive.failed and accepted <= 6 * 60 + 1
+    finally:
+        release.set()
+    await archive.leave()
+    if archive.uncommitted:
+        await settled(archive)
+    assert stored(world) == [float(index) for index in range(accepted)]
+    assert account.delta() == {'received': accepted, 'committed': accepted}
+
+
+@pytest.mark.asyncio
+async def test_a_healthy_session_is_not_refused_when_other_sessions_fill_the_process(world, quick):
+    quick(PROCESS_HELD_BYTES=1)
+    archive = LiveAudioArchive(host())
+    for index in range(130):
+        await speak(archive, index, 1)
+        if archive.inflight:
+            await asyncio.wait(tuple(archive.inflight))
+    await archive.leave()
+    assert stored(world) == [float(index) for index in range(130)]
 
 
 @pytest.mark.asyncio

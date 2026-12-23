@@ -240,7 +240,9 @@ class LiveAudioArchive:
             and pack.end - pack.start >= seconds - 0.0001
         ):
             await self.flush(channel)
-        if self.hold and self.failed:
+        # A write that hangs raises nothing, so packs behind it count as well as refused ones.
+        # Without either, this session holds no more than its four running commits.
+        if self.hold and (self.failed or any(key not in self.running for key in self.uncommitted)):
             self._check_hold()
 
     def _check_hold(self) -> None:
