@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple, cast
+from zoneinfo import ZoneInfo
 
 from utils.conversations.datetime_utils import coerce_utc_datetime
 
@@ -13,6 +14,11 @@ def parse_event_times(event: Dict[str, Any]) -> Tuple[Optional[datetime], Option
     Returns (None, None) if parsing fails. Always returns timezone-aware UTC
     datetimes — a floating-time or ICS-imported event's dateTime has no UTC
     offset, and callers compare the result against timezone-aware bounds.
+
+    For floating-time events (a ``dateTime`` without an offset) Google Calendar
+    may provide an IANA ``timeZone`` alongside it. When present and valid, that
+    zone is attached before UTC coercion so the wall-clock time is converted
+    correctly instead of being treated as already-UTC.
     """
     start_raw: object = event.get('start', {})
     end_raw: object = event.get('end', {})
@@ -21,6 +27,13 @@ def parse_event_times(event: Dict[str, Any]) -> Tuple[Optional[datetime], Option
     try:
         if 'dateTime' in start:
             start_dt = datetime.fromisoformat(str(start['dateTime']).replace('Z', '+00:00'))
+            if start_dt.tzinfo is None:
+                tz_name = start.get('timeZone')
+                if isinstance(tz_name, str) and tz_name:
+                    try:
+                        start_dt = start_dt.replace(tzinfo=ZoneInfo(tz_name))
+                    except (ValueError, KeyError):
+                        pass
         elif 'date' in start:
             start_dt = datetime.fromisoformat(str(start['date']) + 'T00:00:00+00:00')
         else:
@@ -28,6 +41,13 @@ def parse_event_times(event: Dict[str, Any]) -> Tuple[Optional[datetime], Option
 
         if 'dateTime' in end:
             end_dt = datetime.fromisoformat(str(end['dateTime']).replace('Z', '+00:00'))
+            if end_dt.tzinfo is None:
+                tz_name = end.get('timeZone')
+                if isinstance(tz_name, str) and tz_name:
+                    try:
+                        end_dt = end_dt.replace(tzinfo=ZoneInfo(tz_name))
+                    except (ValueError, KeyError):
+                        pass
         elif 'date' in end:
             # Google Calendar end.date is exclusive (the day after the event ends)
             end_dt = datetime.fromisoformat(str(end['date']) + 'T00:00:00+00:00') - timedelta(seconds=1)
