@@ -432,10 +432,8 @@ import XCTest
 
     /// A started conversation service owned by a signed-in test user.
     private func makeSignedInService(_ log: FrameLog) throws -> TranscriptionService {
-      let previous = UserDefaults.standard.object(forKey: .authUserId)
-      addTeardownBlock { UserDefaults.standard.set(previous, forKey: .authUserId) }
-      UserDefaults.standard.set("replay-owner", forKey: .authUserId)
       let service = try makeConversationService(log)
+      service.signedInUserId = { "replay-owner" }
       service.start(
         onSegments: { _ in XCTFail("no text after a stop") }, onEvent: { _ in },
         onError: { _ in XCTFail("the recording is over") })
@@ -505,7 +503,7 @@ import XCTest
 
     func testKeptAudioIsDroppedWhenTheUserChangesOrTheServerRefusesIt() async throws {
       for drop in [
-        { (_: TranscriptionService) in UserDefaults.standard.set("someone-else", forKey: .authUserId) },
+        { (service: TranscriptionService) in service.signedInUserId = { "someone-else" } },
         { (service: TranscriptionService) in service.noteCloseCode(.policyViolation) },
       ] {
         let log = FrameLog()

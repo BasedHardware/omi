@@ -225,6 +225,11 @@ class TranscriptionService: @unchecked Sendable {
   private(set) var tailDrain: Task<Void, Never>?
   /// Finishes when the stopped session has nothing left to send and is closed.
   private(set) var tailDelivery: Task<Void, Never>?
+  /// The user signed in right now. Internal so tests can sign in without shared defaults.
+  var signedInUserId: () -> String? = {
+    let id = UserDefaults.standard.string(forKey: .authUserId)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return id?.isEmpty == false ? id : nil
+  }
   /// The signed-in user when this session started.
   private var sessionOwnerId: String?
   /// Set once the recording has stopped and only its tail is left to send. Only this user's
@@ -374,7 +379,7 @@ class TranscriptionService: @unchecked Sendable {
     self.onDisconnected = onDisconnected
     self.shouldReconnect = true
     self.reconnectAttempts = 0
-    self.sessionOwnerId = Self.signedInUserId
+    self.sessionOwnerId = signedInUserId()
 
     connect()
   }
@@ -463,17 +468,12 @@ class TranscriptionService: @unchecked Sendable {
     return unsent
   }
 
-  private static var signedInUserId: String? {
-    let id = UserDefaults.standard.string(forKey: .authUserId)?.trimmingCharacters(in: .whitespacesAndNewlines)
-    return id?.isEmpty == false ? id : nil
-  }
-
   /// Keep this session until its unsent tail is sent, then close it. The audio stays in
   /// memory, so it survives an outage but not quitting the app. It rejoins its own
   /// conversation, or a new one if the server has already finished that. Returns `false`,
   /// changing nothing, when there is no tail or the user it belongs to is not signed in.
   private func startTailDrain() -> Bool {
-    guard longReconnectBuffer, let owner = sessionOwnerId, owner == Self.signedInUserId else { return false }
+    guard longReconnectBuffer, let owner = sessionOwnerId, owner == signedInUserId() else { return false }
     audioBufferLock.lock()
     let needed = hasUnsentTailLocked
     if needed { queuePartialChunkLocked() }
@@ -516,7 +516,7 @@ class TranscriptionService: @unchecked Sendable {
 
   /// There is still audio to send, and it may still be sent.
   private var tailCanBeSent: Bool {
-    guard !tailRefused, tailOwnerId == Self.signedInUserId else { return false }
+    guard !tailRefused, tailOwnerId == signedInUserId() else { return false }
     audioBufferLock.lock()
     defer { audioBufferLock.unlock() }
     return hasUnsentTailLocked
