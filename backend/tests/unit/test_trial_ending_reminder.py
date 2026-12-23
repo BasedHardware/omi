@@ -15,6 +15,7 @@ from fastapi import BackgroundTasks, FastAPI
 from fastapi.testclient import TestClient
 
 from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
+from database import redis_db
 from models.users import PlanType, Subscription
 from routers import payment
 from utils import trial_reminder
@@ -221,7 +222,8 @@ def lane(monkeypatch):
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID', PAID_PRICE)
     state = SimpleNamespace(
         stored=Subscription(plan=PlanType.unlimited, stripe_subscription_id='sub-trial'),
-        claims=set(),
+        claims={},
+        released=[],
         notifications=[],
         scheduled=[],
         claim_error=None,
@@ -235,13 +237,23 @@ def lane(monkeypatch):
             raise state.claim_error
         marker = (uid, subscription_id, trial_end)
         if marker in state.claims:
+            return None
+        token = f'claim-{len(state.claims) + 1}'
+        state.claims[marker] = token
+        return token
+
+    def release(uid, subscription_id, trial_end, token):
+        marker = (uid, subscription_id, trial_end)
+        if state.claims.get(marker) != token:
             return False
-        state.claims.add(marker)
+        del state.claims[marker]
+        state.released.append(marker)
         return True
 
     monkeypatch.setattr(payment, 'run_blocking', run_blocking)
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: state.stored)
     monkeypatch.setattr(payment, 'claim_trial_ending_notification', claim)
+    monkeypatch.setattr(payment, 'release_trial_ending_notification', release)
     monkeypatch.setattr(payment.time, 'time', lambda: NOW)
     monkeypatch.setattr(payment.trial_reminder_tasks, 'enabled', lambda: True)
     monkeypatch.setattr(payment.notification_db, 'resolve_user_timezone', lambda _uid: 'UTC')
@@ -312,6 +324,55 @@ def test_worker_returns_shared_retry_response_for_dependency_failures(lane, monk
     assert json.loads(response.body) == {'status': 'retry', 'reason': 'dependency_warming'}
 
 
+def test_worker_returns_retry_response_for_confirmed_zero_delivery(lane, monkeypatch):
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', lambda _subscription_id: _trial())
+
+    async def dispatch(_intent):
+        return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=0)
+
+    monkeypatch.setattr(payment, 'dispatch_notification_async', dispatch)
+    response = asyncio.run(
+        payment.run_trial_ending_reminder_task(
+            payment.TrialEndingReminderTask(uid='user-trial', subscription_id='sub-trial', trial_end=NOW + 3 * DAY),
+            _retry_count=0,
+        )
+    )
+
+    assert response.status_code == 409
+    assert json.loads(response.body) == {'status': 'retry', 'reason': 'dependency_warming'}
+    assert lane.released == [('user-trial', 'sub-trial', NOW + 3 * DAY)]
+
+
+def test_trial_reminder_claim_release_is_atomic_and_owner_bound(monkeypatch):
+    class FakeRedis:
+        def __init__(self):
+            self.values = {}
+
+        def set(self, key, value, *, nx, ex):
+            assert nx and ex == redis_db.TRIAL_ENDING_NOTIFICATION_TTL_SECONDS
+            if key in self.values:
+                return None
+            self.values[key] = value
+            return True
+
+        def eval(self, _script, numkeys, key, token):
+            assert numkeys == 1
+            if self.values.get(key) != token:
+                return 0
+            del self.values[key]
+            return 1
+
+    fake = FakeRedis()
+    monkeypatch.setattr(redis_db, 'r', fake)
+
+    token = redis_db.claim_trial_ending_notification('uid', 'sub', NOW)
+    assert isinstance(token, str) and token
+    assert redis_db.claim_trial_ending_notification('uid', 'sub', NOW) is None
+    assert not redis_db.release_trial_ending_notification('uid', 'sub', NOW, 'another-owner')
+    assert redis_db.release_trial_ending_notification('uid', 'sub', NOW, token)
+    assert isinstance(redis_db.claim_trial_ending_notification('uid', 'sub', NOW), str)
+
+
 def test_a_discounted_trial_gets_its_first_charge_and_a_coupon_id_is_read_off_the_event_loop(lane, monkeypatch):
     monkeypatch.setattr(payment.stripe.Coupon, 'retrieve', lambda coupon_id: ONCE_199)
     monkeypatch.setattr(
@@ -322,7 +383,7 @@ def test_a_discounted_trial_gets_its_first_charge_and_a_coupon_id_is_read_off_th
 
     async def dispatch(intent):
         lane.notifications.append((intent.user_id, intent.title, intent.body, intent.data))
-        return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED)
+        return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=1)
 
     monkeypatch.setattr(payment, 'dispatch_notification_async', dispatch)
     assert (
@@ -336,6 +397,79 @@ def test_a_discounted_trial_gets_its_first_charge_and_a_coupon_id_is_read_off_th
     ]
     assert lane.notifications[0][1] == trial_reminder.TRIAL_ENDING_NOTIFICATION_TITLE
     assert lane.notifications[0][3]['navigate_to'] == f'/settings/trial-ending?trial_end={NOW + 3 * DAY}'
+
+
+def test_worker_expands_local_currency_options_before_quoting_annual_charge(lane, monkeypatch):
+    live = _trial(currency='gbp')
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', lambda _subscription_id: live)
+    looked_up = []
+
+    def retrieve_with_options(price_id):
+        looked_up.append(price_id)
+        return {
+            'id': price_id,
+            'currency': 'usd',
+            'unit_amount': 26991,
+            'recurring': {'interval': 'year'},
+            'currency_options': {
+                'usd': {'unit_amount': 26991},
+                'gbp': {'unit_amount': 20699},
+            },
+        }
+
+    monkeypatch.setattr(payment.local_currency, 'retrieve_with_options', retrieve_with_options)
+
+    async def dispatch(intent):
+        lane.notifications.append((intent.user_id, intent.title, intent.body, intent.data))
+        return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=1)
+
+    monkeypatch.setattr(payment, 'dispatch_notification_async', dispatch)
+    result = asyncio.run(payment._deliver_trial_ending_notification('user-trial', 'sub-trial', NOW + 3 * DAY))
+
+    assert result == 'dispatched'
+    assert looked_up == [PAID_PRICE]
+    assert 'charged £206.99 a year' in lane.notifications[0][2]
+
+
+def test_worker_releases_own_claim_when_no_device_accepted_and_can_retry(lane, monkeypatch):
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', lambda _subscription_id: _trial())
+    attempts = []
+
+    async def dispatch(_intent):
+        attempts.append(None)
+        if len(attempts) == 1:
+            return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=0)
+        return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=1)
+
+    monkeypatch.setattr(payment, 'dispatch_notification_async', dispatch)
+    first = asyncio.run(payment._deliver_trial_ending_notification('user-trial', 'sub-trial', NOW + 3 * DAY))
+    marker = ('user-trial', 'sub-trial', NOW + 3 * DAY)
+    assert first == 'delivery_retry'
+    assert marker not in lane.claims
+    assert lane.released == [marker]
+
+    second = asyncio.run(payment._deliver_trial_ending_notification('user-trial', 'sub-trial', NOW + 3 * DAY))
+    assert second == 'dispatched'
+    assert len(attempts) == 2
+    assert marker in lane.claims
+
+
+def test_worker_keeps_claim_after_ambiguous_delivery_to_prevent_duplicate(lane, monkeypatch):
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', lambda _subscription_id: _trial())
+    attempts = []
+
+    async def dispatch(_intent):
+        attempts.append(None)
+        return NotificationDispatchOutcome(NotificationDispatchStatus.FAILED, reason='delivery_failed')
+
+    monkeypatch.setattr(payment, 'dispatch_notification_async', dispatch)
+    first = asyncio.run(payment._deliver_trial_ending_notification('user-trial', 'sub-trial', NOW + 3 * DAY))
+    second = asyncio.run(payment._deliver_trial_ending_notification('user-trial', 'sub-trial', NOW + 3 * DAY))
+
+    assert first == 'delivery_retry'
+    assert second == 'duplicate'
+    assert len(attempts) == 1
+    assert lane.released == []
 
 
 def test_a_trial_extended_gets_a_new_durable_task_key(lane, monkeypatch):
@@ -355,7 +489,7 @@ def test_worker_rechecks_live_subscription_and_claims_once(lane, monkeypatch):
 
     async def dispatch(intent):
         lane.notifications.append((intent.user_id, intent.title, intent.body, intent.data))
-        return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED)
+        return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=1)
 
     monkeypatch.setattr(payment, 'dispatch_notification_async', dispatch)
     assert (

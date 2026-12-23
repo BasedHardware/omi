@@ -44,7 +44,7 @@ from database import (
 )
 from database.locked_content import has_recoverable_locked_content
 from database.redis_db import claim_payment_recovery_notification, set_credits_invalidation_signal
-from database.redis_db import claim_trial_ending_notification
+from database.redis_db import claim_trial_ending_notification, release_trial_ending_notification
 from database import cloud_admission_grace
 from database import trial_decline_deferred_push as trial_decline_store
 from database import auto_monthly as auto_monthly_store
@@ -79,6 +79,7 @@ from utils.notifications import send_subscription_paid_personalized_notification
 from utils.notification_dispatch import (
     NotificationIntent,
     NotificationKind,
+    NotificationDispatchStatus,
     dispatch_notification,
     dispatch_notification_async,
 )
@@ -2162,7 +2163,7 @@ async def _deliver_trial_ending_notification(uid: str, subscription_id: str, exp
             stripe_executor,
             functools.partial(
                 trial_reminder.trial_ending_reminder_body,
-                retrieve_price=stripe.Price.retrieve,
+                retrieve_price=local_currency.retrieve_with_options,
                 retrieve_coupon=stripe.Coupon.retrieve,
                 timezone_name=timezone_name,
             ),
@@ -2177,8 +2178,10 @@ async def _deliver_trial_ending_notification(uid: str, subscription_id: str, exp
     if body is None:
         return 'ineligible'
 
-    claimed = await run_blocking(db_executor, claim_trial_ending_notification, uid, subscription_id, expected_trial_end)
-    if not claimed:
+    claim_token = await run_blocking(
+        db_executor, claim_trial_ending_notification, uid, subscription_id, expected_trial_end
+    )
+    if not claim_token:
         return 'duplicate'
     outcome = await dispatch_notification_async(
         NotificationIntent(
@@ -2193,7 +2196,24 @@ async def _deliver_trial_ending_notification(uid: str, subscription_id: str, exp
             },
         )
     )
-    return outcome.status.value
+    if outcome.status == NotificationDispatchStatus.SUPPRESSED:
+        return outcome.status.value
+    if outcome.status == NotificationDispatchStatus.DISPATCHED and outcome.delivered is not None:
+        if outcome.delivered > 0:
+            return outcome.status.value
+        # A confirmed zero means no device accepted the push; release our own claim so
+        # Cloud Tasks can retry after the provider/token state recovers.
+        await run_blocking(
+            db_executor,
+            release_trial_ending_notification,
+            uid,
+            subscription_id,
+            expected_trial_end,
+            claim_token,
+        )
+    # FAILED or a missing provider receipt is ambiguous. Keep the claim to avoid a
+    # duplicate push if FCM accepted the batch before the response was lost.
+    return 'delivery_retry'
 
 
 class TrialEndingReminderTask(BaseModel):
@@ -2227,6 +2247,8 @@ async def run_trial_ending_reminder_task(
             raise
         return retry_response(reason)
     logger.info('trial ending reminder delivery outcome=%s', outcome)
+    if outcome == 'delivery_retry':
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
     return {'status': outcome}
 
 

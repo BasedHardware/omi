@@ -1,6 +1,7 @@
 import ast
 import base64
 import json
+import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, Union, cast
@@ -1227,19 +1228,40 @@ def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
 TRIAL_ENDING_NOTIFICATION_TTL_SECONDS = 60 * 24 * 60 * 60
 
 
-def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: int) -> bool:
-    """Atomically claim one trial-ending reminder per subscription and trial end.
+def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: int) -> Optional[str]:
+    """Atomically claim one trial-ending reminder and return its release token.
 
     Stripe retries and replays of the same `trial_will_end` event send nothing twice; an
-    extended trial (new `trial_end`) earns its own reminder. Redis errors propagate so the
+    extended trial (new `trial_end`) earns its own reminder. The token lets a worker release
+    only its own claim after a confirmed zero-delivery result. Redis errors propagate so the
     webhook stays retryable and never sends without a confirmed claim.
     """
+    token = secrets.token_urlsafe(24)
+    claimed = r.set(
+        f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}',
+        token,
+        nx=True,
+        ex=TRIAL_ENDING_NOTIFICATION_TTL_SECONDS,
+    )
+    return token if claimed else None
+
+
+_RELEASE_TRIAL_ENDING_NOTIFICATION_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+
+def release_trial_ending_notification(uid: str, subscription_id: str, trial_end: int, token: str) -> bool:
+    """Release a claim only when it is still owned by the worker that claimed it."""
     return bool(
-        r.set(
+        r.eval(
+            _RELEASE_TRIAL_ENDING_NOTIFICATION_LUA,
+            1,
             f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}',
-            '1',
-            nx=True,
-            ex=TRIAL_ENDING_NOTIFICATION_TTL_SECONDS,
+            token,
         )
     )
 

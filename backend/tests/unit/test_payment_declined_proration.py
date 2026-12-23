@@ -107,6 +107,7 @@ def _install_stub_modules() -> None:
     redis_mod.bounded_redis = nullcontext
     redis_mod.claim_payment_recovery_notification = _shared_mock()
     redis_mod.claim_trial_ending_notification = _shared_mock()
+    redis_mod.release_trial_ending_notification = _shared_mock()
     redis_mod.set_credits_invalidation_signal = _shared_mock()
 
     locked_content_mod = sys.modules["database.locked_content"]
