@@ -44,7 +44,7 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 			return err
 		}
 		s.count(path, "write", 1)
-		if row.Live || (provisional && !created.Equal(updated)) || truthy(fields["has_content"]) || truthy(fields["has_transcript_corrections"]) || fields["status"] != "processing" {
+		if row.Live || (provisional && !created.Equal(updated)) || !openPlaceholder(fields) || userEdited(fields) {
 			return tx.Update(ref, map[string]any{sessionBinding: nil})
 		}
 		return tx.Delete(ref)

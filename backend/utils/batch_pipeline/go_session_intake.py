@@ -1,6 +1,7 @@
 """Submit decoded batches to the Go session log while preserving the Go ownership fence."""
 
 from dataclasses import replace
+from datetime import timezone
 from functools import partial
 import hashlib
 import logging
@@ -352,6 +353,21 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False):
         raise BatchPrivacyBlocked('recording_privacy_changed') from None
 
 
+async def capture_facts(intake_context, client_platform) -> dict:
+    """What Python's projection writes on a new conversation: the device platform and the resolved place."""
+    from models.geolocation import Geolocation
+    from utils.conversations.location import async_resolve_geolocation
+
+    facts = {'client_platform': client_platform} if client_platform and len(client_platform) <= 64 else {}
+    if place := (intake_context or {}).get('geolocation'):
+        resolved = await async_resolve_geolocation(Geolocation.model_validate(place))
+        if resolved.captured_at and resolved.captured_at.tzinfo is None:
+            # Firestore stores a naive time as UTC, and workerd requires the zone.
+            resolved = resolved.model_copy(update={'captured_at': resolved.captured_at.replace(tzinfo=timezone.utc)})
+        facts['geolocation'] = resolved.model_dump(mode='json')
+    return facts
+
+
 def _refuse_denied_recording_policy(user):
     if account_recording_policy_denies(user):
         raise BatchPrivacyBlocked('recording_policy_changed')
@@ -382,6 +398,7 @@ async def admit_session_upload(
     backfill=None,
     wal_target=None,
     byok=False,
+    client_platform=None,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
@@ -493,6 +510,8 @@ async def admit_session_upload(
                 return sync_unavailable_response('go_record_target')
         if not upload:
             return covered_response()
+        if facts := await capture_facts(intake_context, client_platform):
+            upload.bind_capture(facts)
         if not session_cohort_contains(uid):
             return sync_unavailable_response('go_cohort_closed')
         journal = {'content_id': content_id} if not step0_session_cohort_contains(uid) else {}

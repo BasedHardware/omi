@@ -1132,6 +1132,7 @@ async def accept_upload(
                 content_id=content_id,
                 **({'backfill': backfill} if routed else {}),
                 byok=byok_enabled,
+                client_platform=client_platform,
             )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark

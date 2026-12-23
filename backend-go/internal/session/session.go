@@ -197,6 +197,8 @@ type Metadata struct {
 	Language          string       `json:"language"`
 	Source            string       `json:"source"`
 	ClientDeviceID    string       `json:"client_device_id"`
+	ClientPlatform    string       `json:"client_platform,omitempty"`
+	Geolocation       *Geolocation `json:"geolocation,omitempty"`
 	ConversationID    string       `json:"conversation_id"`
 	Locked            bool         `json:"is_locked"`
 	Fresh             bool         `json:"fresh"`
@@ -210,6 +212,19 @@ type Metadata struct {
 	// vendor now owns. Only the store sets it. It is separate from VendorSpans so
 	// that a worker built before handovers finds no spans and sends nothing.
 	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
+}
+
+// Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.
+type Geolocation struct {
+	GooglePlaceID *string    `json:"google_place_id"`
+	Latitude      float64    `json:"latitude"`
+	Longitude     float64    `json:"longitude"`
+	Address       *string    `json:"address"`
+	LocationType  *string    `json:"location_type"`
+	CapturedAt    *time.Time `json:"captured_at"`
+	CaptureSource *string    `json:"capture_source"`
+	Accuracy      *float64   `json:"accuracy"`
+	Altitude      *float64   `json:"altitude"`
 }
 
 // SpeechSpan is a strict local VAD interval on a normalized chunk's clock.

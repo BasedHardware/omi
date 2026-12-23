@@ -78,6 +78,7 @@ class Upload:
 
     def __init__(self, uid):
         self.uid = uid
+        self._capture = None
         self._owner = uid.encode()
         self._file = TemporaryFile()
         self._journal = {}
@@ -109,6 +110,14 @@ class Upload:
 
     def handle(self):
         return upload_handle(self.keys())
+
+    def bind_capture(self, facts):
+        """Upload-wide facts for the new conversation. Facts workerd would refuse never cost the audio."""
+        encoded = _json_bytes(facts)
+        self._capture = encoded if len(encoded) <= MAX_CAPTURE_BYTES else None
+
+    def _facts(self):
+        return {'capture': self._capture} if self._capture else {}
 
     def bind_journal(self, bucket, claim):
         self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
@@ -167,6 +176,7 @@ class Upload:
                         allow_staged=True,
                         send_by=send_by,
                         byok=byok,
+                        **self._facts(),
                     )
                     or accepted
                 )
@@ -175,7 +185,10 @@ class Upload:
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
         accepted = (
-            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=byok) or accepted
+            _submit(
+                self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=byok, **self._facts()
+            )
+            or accepted
         )
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
@@ -236,12 +249,24 @@ def _submit_failure(status, phase, error, detail=None):
     return AdmissionFailure.TRANSPORT
 
 
+# A workerd built before these facts ignores the header. Its body decoder would refuse them.
+CAPTURE_HEADER = 'X-Omi-Session-Capture'
+MAX_CAPTURE_BYTES = 4096
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
 PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
 
 
 def _call(
-    method, path, uid, payload=None, *, byok=None, send_by=None, timeout=HTTP_TIMEOUT_SECONDS, token_timeout=None
+    method,
+    path,
+    uid,
+    payload=None,
+    *,
+    byok=None,
+    send_by=None,
+    timeout=HTTP_TIMEOUT_SECONDS,
+    token_timeout=None,
+    capture=None,
 ):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
@@ -286,6 +311,7 @@ def _call(
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 'Content-Type': 'application/json',
+                **({CAPTURE_HEADER: _b64(capture)} if capture else {}),
             },
             timeout=httpx.Timeout(timeout, connect=min(3, timeout)),
             follow_redirects=False,
@@ -372,8 +398,10 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
-def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, capture=None):
     bound = {} if send_by is None else {'send_by': send_by}
+    if capture:
+        bound['capture'] = capture
     reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
