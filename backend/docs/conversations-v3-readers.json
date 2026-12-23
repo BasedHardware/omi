@@ -1182,5 +1182,13 @@
   "backend/utils/screen_frames/writer.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Deletion fence: the screen-frame writer refuses a conversation that is missing, soft-deleted or tombstoned before writing bytes; reads only the deleted field, scoped to its owner."
+  },
+  "backend/database/go_conversation_purge.py:collection": {
+    "policy": "storage",
+    "reason": "Deletion custody: resolves a merged conversation to its live survivor and queues the Go erase in the delete transaction. Reads only deletion and merge fields, scoped to the owner; returns no content."
+  },
+  "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Merge custody: reads only the Go session binding, scoped to the owner, to decide whether a merged source keeps its redirect. Never returned on product reads."
   }
 }

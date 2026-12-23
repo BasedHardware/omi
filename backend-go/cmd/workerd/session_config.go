@@ -20,6 +20,7 @@ type sessionConfig struct {
 	disableAmbientIdleOnly            bool
 	routeMetrics                      bool
 	secondTranscriber                 bool
+	keepStagedAudio                   bool
 	vendorConcurrency                 int
 	summary                           batchfollow.Dispatch
 	// The deployment has no native batch profile binding yet.
@@ -68,6 +69,10 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 		return err
 	}
 	s.secondTranscriber, err = sessionSwitch(lookup, "GO_BATCH_GPU_SECOND_TRANSCRIBER")
+	if err != nil {
+		return err
+	}
+	s.keepStagedAudio, err = sessionSwitch(lookup, "GO_BATCH_KEEP_STAGED_AUDIO")
 	if err != nil {
 		return err
 	}

@@ -772,7 +772,10 @@ async def _registered_record_response(
                 # Python-owned batch_live_v1: settle it on the Python path below.
                 # Each Python WAL writer re-reads that fence in its transaction.
                 response = None
-                if go_recording:
+                if go_recording and replay_pin.engine == 'to_python':
+                    # Go's recording waits for the handback, however old the audio is.
+                    return go_session_intake.record_refusal(owner, 'go_handback_unavailable')
+                elif go_recording:
                     response = await _external_replay(
                         store,
                         replay_pin,
