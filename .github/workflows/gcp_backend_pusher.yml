@@ -624,7 +624,6 @@ jobs:
           cat > "$RUNNER_TEMP/recheck_rollback.sh" <<'SH'
           #!/usr/bin/env bash
           set -euo pipefail
-          EXPECTED_CONFIG="${1:-}"
           PACKET="$RUNNER_TEMP/pusher-rollback-packet.json"
           FORWARD_RUN_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["forward_run_id"])' "$PACKET")"
           RECEIPT="$(find "$RUNNER_TEMP/forward-receipt" -name '*.json' | head -1 || true)"
@@ -648,13 +647,13 @@ jobs:
           if [[ -n "$RECEIPT" ]]; then ARGS+=(--forward-receipt "$RECEIPT"); fi
           if [[ -s "$RUNNER_TEMP/forward-config-sha" ]]; then ARGS+=(--forward-config-sha256 "$(cat "$RUNNER_TEMP/forward-config-sha")"); fi
           if [[ -s "$RUNNER_TEMP/forward-template-sha" ]]; then ARGS+=(--forward-template-sha256 "$(cat "$RUNNER_TEMP/forward-template-sha")"); fi
-          if [[ -n "$EXPECTED_CONFIG" ]]; then ARGS+=(--expected-config-sha256 "$EXPECTED_CONFIG" --after-config-changes); fi
           python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-evidence "${ARGS[@]}"
           SH
           chmod +x "$RUNNER_TEMP/recheck_rollback.sh"
           bash "$RUNNER_TEMP/recheck_rollback.sh"
           python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["config_sha256"])' "$RUNNER_TEMP/live-pusher-receipt.json" > "$RUNNER_TEMP/forward-config-sha"
           python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["live_pod_template_sha256"])' "$RUNNER_TEMP/live-pusher-receipt.json" > "$RUNNER_TEMP/forward-template-sha"
+          python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["live_identity"]["generation"])' "$RUNNER_TEMP/live-pusher-receipt.json" > "$RUNNER_TEMP/forward-generation"
 
       - name: Preflight the active production Listen slot
         if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
@@ -1085,22 +1084,6 @@ jobs:
           kubectl -n prod-omi-backend delete configmap "$PUSHER_CANARY_CONFIG" --ignore-not-found=true --wait=true || cleanup_failed=1
           exit "$cleanup_failed"
 
-      - name: Apply selective pre-roll ConfigMap for rollback
-        if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
-        run: |
-          set -euo pipefail
-          bash "$RUNNER_TEMP/recheck_rollback.sh"
-          kubectl -n prod-omi-backend get configmap prod-omi-backend-config -o json > "$RUNNER_TEMP/live-configmap.json"
-          CONFIG_MAP_NAME_OVERRIDE=prod-omi-backend-config backend/scripts/deploy-backend-config.sh --render-only > "$RUNNER_TEMP/preroll-rendered-config.json"
-          EXPECTED="$(python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --rollback-config-plan \
-            --live-configmap-json "$RUNNER_TEMP/live-configmap.json" \
-            --preroll-rendered-configmap-json "$RUNNER_TEMP/preroll-rendered-config.json" \
-            --patch-output "$RUNNER_TEMP/rollback-config-patch.json")"
-          printf '%s' "$EXPECTED" > "$RUNNER_TEMP/rollback-expected-config-sha"
-          kubectl -n prod-omi-backend patch configmap prod-omi-backend-config --type=merge \
-            --patch-file "$RUNNER_TEMP/rollback-config-patch.json"
-          bash "$RUNNER_TEMP/recheck_rollback.sh" "$EXPECTED"
-
       - name: Apply non-secret pusher runtime config
         if: env.SERVICE == 'pusher' && env.CANARY_ONLY != 'true' && env.PUSHER_ROLLBACK != 'true'
         env:
@@ -1157,7 +1140,7 @@ jobs:
         if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
         run: |
           set -euo pipefail
-          bash "$RUNNER_TEMP/recheck_rollback.sh" "$(cat "$RUNNER_TEMP/rollback-expected-config-sha")"
+          bash "$RUNNER_TEMP/recheck_rollback.sh"
 
       - name: Deploy Pusher to GKE cluster using Helm
         id: deploy-gke
@@ -1214,6 +1197,21 @@ jobs:
 
       # A failed Helm command can leave some resources updated. Run the readbacks
       # after the attempt, and require a successful deploy for final attestation.
+      - name: Verify restored Pusher template, explicit env policy and unchanged shared ConfigMap
+        if: env.PUSHER_ROLLBACK == 'true' && env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
+        run: |
+          set -euo pipefail
+          kubectl -n prod-omi-backend get deployment prod-omi-pusher -o json > "$RUNNER_TEMP/restored-pusher-deployment.json"
+          kubectl -n prod-omi-backend get service prod-omi-pusher -o json > "$RUNNER_TEMP/restored-pusher-service.json"
+          kubectl -n prod-omi-backend get configmap prod-omi-backend-config -o json > "$RUNNER_TEMP/restored-shared-configmap.json"
+          python3 "$RUNNER_TEMP/verify_pusher_promotion_evidence.py" --verify-rollback-restored \
+            --rollback-packet "$RUNNER_TEMP/pusher-rollback-packet.json" \
+            --deployment-json "$RUNNER_TEMP/restored-pusher-deployment.json" \
+            --service-json "$RUNNER_TEMP/restored-pusher-service.json" \
+            --configmap-json "$RUNNER_TEMP/restored-shared-configmap.json" \
+            --forward-generation "$(cat "$RUNNER_TEMP/forward-generation")" \
+            --forward-config-sha256 "$(cat "$RUNNER_TEMP/forward-config-sha")"
+
       - name: Record exact live production Pusher deployment receipt
         id: pusher-prod-receipt
         if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}

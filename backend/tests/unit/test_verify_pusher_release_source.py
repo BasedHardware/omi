@@ -359,6 +359,33 @@ PRIOR_DIGEST = "sha256:" + "1" * 64
 FORWARD_DIGEST = "sha256:" + "2" * 64
 PRIOR_UID = "deploy-uid-1"
 LAYER_REPO = "gcr.io/based-hardware/pusher"
+EXPECTED_ENV = {
+    "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "0",
+    "AUDIO_CANONICAL_REGIONAL_WAL_PERCENT": "1",
+    "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": "true",
+    "BUCKET_AUDIO_CANONICAL_REGIONAL": "omi-audio-canonical-uc1",
+    "BUCKET_AUDIO_DERIVED": "omi-audio-derived-uc1",
+}
+
+
+def _deployment(uid, generation, digest, env, template_marker="t1"):
+    return {
+        "metadata": {"uid": uid, "generation": generation, "name": "prod-omi-pusher"},
+        "spec": {
+            "template": {
+                "metadata": {"annotations": {"marker": template_marker}},
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "pusher",
+                            "image": f"{LAYER_REPO}@{digest}",
+                            "env": [{"name": k, "value": v} for k, v in env.items()],
+                        }
+                    ]
+                },
+            }
+        },
+    }
 
 
 def _rollback_fixture(tmp_path: Path):
@@ -371,20 +398,11 @@ def _rollback_fixture(tmp_path: Path):
     control = repo / "backend/scripts/verify_pusher_cohost_env_diff.py"
     control.parent.mkdir(parents=True, exist_ok=True)
     control.write_text("# control v1\n")
-    values = repo / "backend/charts/pusher/prod_omi_pusher_values.yaml"
-    values.parent.mkdir(parents=True, exist_ok=True)
-    values.write_text("service:\n  trafficDistribution: PreferClose\n")
     manifest = repo / "backend/deploy/runtime_env.yaml"
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    prior_env = {
-        "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": {"value": "0", "category": "rollout"},
-        "AUDIO_CANONICAL_REGIONAL_WAL_PERCENT": {"value": "1", "category": "rollout"},
-        "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": {"value": "true", "category": "rollout"},
-        "BUCKET_AUDIO_CANONICAL_REGIONAL": {"value": "omi-audio-canonical-uc1", "category": "rollout"},
-        "BUCKET_AUDIO_DERIVED": {"value": "omi-audio-derived-uc1", "category": "rollout"},
-    }
     import copy
 
+    prior_env = {k: {"value": v, "category": "rollout"} for k, v in EXPECTED_ENV.items()}
     policy = {
         "schema_version": 1,
         "environments": {
@@ -413,10 +431,9 @@ def _rollback_fixture(tmp_path: Path):
     prior_path = tmp_path / "prior-manifest.yaml"
     prior_path.write_text(_git(repo, "show", f"{prior}:backend/deploy/runtime_env.yaml"))
     prior_policy = verifier.canonical_sha256(verifier.pusher_runtime_env_projection(prior_path))
-    prior_cm = {
-        "metadata": {"name": "prod-omi-backend-config"},
-        "data": {**{k: v["value"] for k, v in prior_env.items()}, "UNRELATED_SETTING": "old"},
-    }
+    # The five policy keys are explicit Deployment container env, never in the shared ConfigMap.
+    prior_cm = {"metadata": {"name": "prod-omi-backend-config"}, "data": {"UNRELATED_SETTING": "old"}}
+    prior_dep = _deployment(PRIOR_UID, 10, PRIOR_DIGEST, EXPECTED_ENV, template_marker="prior")
     packet = {
         "schema": 1,
         "forward_run_id": 51209122376,
@@ -429,7 +446,7 @@ def _rollback_fixture(tmp_path: Path):
         "prior_digest": PRIOR_DIGEST,
         "prior_deployment_uid": PRIOR_UID,
         "prior_generation": 10,
-        "prior_template_sha256": "sha256:" + "a" * 64,
+        "prior_template_sha256": verifier.deployment_template_sha256(prior_dep),
         "prior_live_config_sha256": verifier.config_map_fingerprint(prior_cm),
         "prior_policy_sha256": prior_policy,
         "traffic_distribution": "",
@@ -443,31 +460,20 @@ def _rollback_fixture(tmp_path: Path):
         control=control,
         manifest=manifest,
         prior_cm=prior_cm,
+        prior_dep=prior_dep,
     )
 
 
-def _forward_evidence(packet, *, receipt=True):
-    forward_cm = {
+def _forward_evidence(packet, *, receipt=True, shared_data=None):
+    config_map = {
         "metadata": {"name": "prod-omi-backend-config"},
-        "data": {
-            "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "25",
-            "AUDIO_CANONICAL_REGIONAL_WAL_PERCENT": "1",
-            "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED": "true",
-            "BUCKET_AUDIO_CANONICAL_REGIONAL": "omi-audio-canonical-uc1",
-            "BUCKET_AUDIO_DERIVED": "omi-audio-derived-uc1",
-            "UNRELATED_SETTING": "new-forward-value",
-        },
+        "data": shared_data if shared_data is not None else {"UNRELATED_SETTING": "new-forward-value"},
     }
-    import copy
-
-    forward_cm = copy.deepcopy(forward_cm)
     verifier = SimpleNamespace(**runpy.run_path(str(ROOT / SCRIPT_PATH)))
-    config_sha = verifier.config_map_fingerprint(forward_cm)
+    config_sha = verifier.config_map_fingerprint(config_map)
     template_sha = "sha256:" + "b" * 64
-    deployment = {
-        "metadata": {"uid": PRIOR_UID, "generation": 12, "name": "prod-omi-pusher"},
-        "spec": {"template": {"spec": {"containers": [{"name": "pusher", "image": f"{LAYER_REPO}@{FORWARD_DIGEST}"}]}}},
-    }
+    forward_env = {**EXPECTED_ENV, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "25"}
+    deployment = _deployment(PRIOR_UID, 12, FORWARD_DIGEST, forward_env, template_marker="forward")
     live_identity = {
         "deployment_uid": PRIOR_UID,
         "generation": 12,
@@ -503,12 +509,11 @@ def _forward_evidence(packet, *, receipt=True):
         "Deploy Pusher to GKE cluster using Helm": "success",
         "Record exact live production Pusher deployment receipt": "success",
         "Upload protected production Pusher canary evidence": "success",
-        "Upload exact live production Pusher deployment receipt": "skipped",
+        "Upload exact live production Pusher deployment receipt": "success" if receipt else "skipped",
     }
     jobs = {"jobs": [{"name": "deploy", "steps": [{"name": k, "conclusion": v} for k, v in steps.items()]}]}
     forward_receipt = dict(live_receipt) if receipt else None
-    service = {"spec": {}}
-    return forward_receipt, live_receipt, deployment, service, run, jobs, forward_cm
+    return forward_receipt, live_receipt, deployment, {"spec": {}}, run, jobs
 
 
 def test_rollback_admission_accepts_recorded_preroll_under_independent_current_controls(tmp_path):
@@ -580,32 +585,31 @@ def test_rollback_admission_refuses_stale_forged_or_incompatible_state(tmp_path,
                 expected_qualification_run_id=500,
             )
     else:
-        manifest = Path(f.manifest)
-        data = yaml.safe_load(manifest.read_text())
+        data = yaml.safe_load(Path(f.manifest).read_text())
         data["environments"]["prod"]["gke"]["pusher"]["env"]["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"][
             "value"
         ] = "25"
-        manifest.write_text(yaml.safe_dump(data))
-        errors = f.verifier.rollback_policy_errors(manifest)
-        assert any("RAW_LIVE_PERCENT" in message for message in errors)
+        Path(f.manifest).write_text(yaml.safe_dump(data))
+        assert any("RAW_LIVE_PERCENT" in m for m in f.verifier.rollback_policy_errors(f.manifest))
 
 
-def test_rollback_config_plan_restores_25_to_0_and_preserves_unrelated_shared_settings(tmp_path):
+def test_forward_receipt_missing_receipt_and_equal_shared_config_hash(tmp_path):
     f = _rollback_fixture(tmp_path)
-    _, _, _, _, _, _, forward_cm = _forward_evidence(f.packet)
-    patch, expected = f.verifier.rollback_config_plan(forward_cm, f.prior_cm)
-    assert patch["data"]["AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT"] == "0"
-    restored = {"metadata": forward_cm["metadata"], "data": {**forward_cm["data"], **patch["data"]}}
-    assert restored["data"]["UNRELATED_SETTING"] == "new-forward-value"
-    assert f.verifier.config_map_fingerprint(restored) == expected
-    assert expected != f.verifier.config_map_fingerprint(forward_cm)
-
-
-def test_forward_receipt_path_binds_run_digest_uid_generation_template_config_and_service(tmp_path):
-    f = _rollback_fixture(tmp_path)
-    receipt, live, dep, svc, run, jobs, _ = _forward_evidence(f.packet)
+    receipt, live, dep, svc, run, jobs = _forward_evidence(f.packet)
     assert f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, dep, svc) == []
-    bad_dep = {**dep, "metadata": {"uid": "other", "generation": 12}}
+    assert f.verifier.verify_forward_receipt(f.packet, run, jobs, None, live, dep, svc) == []
+    # Shared ConfigMap unchanged by forward: equality with the recorded pre-roll hash is exact and valid.
+    same_receipt, same_live, same_dep, same_svc, same_run, same_jobs = _forward_evidence(
+        f.packet, shared_data={"UNRELATED_SETTING": "old"}
+    )
+    assert same_receipt["config_sha256"] == f.packet["prior_live_config_sha256"]
+    assert (
+        f.verifier.verify_forward_receipt(f.packet, same_run, same_jobs, same_receipt, same_live, same_dep, same_svc)
+        == []
+    )
+    bad_dep = _deployment(
+        "other-uid", 12, FORWARD_DIGEST, {**EXPECTED_ENV, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "25"}, "forward"
+    )
     assert any("UID" in e for e in f.verifier.verify_forward_receipt(f.packet, run, jobs, receipt, live, bad_dep, svc))
     assert any(
         "trafficDistribution" in e
@@ -615,11 +619,9 @@ def test_forward_receipt_path_binds_run_digest_uid_generation_template_config_an
     )
 
 
-def test_failed_forward_without_receipt_uses_jobs_and_live_render_evidence(tmp_path):
+def test_missing_receipt_requires_helm_mutation_step_and_exact_config_hash(tmp_path):
     f = _rollback_fixture(tmp_path)
-    receipt, live, dep, svc, run, jobs, _ = _forward_evidence(f.packet, receipt=False)
-    assert f.verifier.verify_forward_receipt(f.packet, run, jobs, None, live, dep, svc) == []
-    # Missing Helm success step means the forward run is not independent proof of mutation.
+    _, live, dep, svc, run, jobs = _forward_evidence(f.packet, receipt=False)
     bad_jobs = {
         "jobs": [
             {
@@ -639,72 +641,62 @@ def test_failed_forward_without_receipt_uses_jobs_and_live_render_evidence(tmp_p
     assert any(
         "Deploy Pusher" in e for e in f.verifier.verify_forward_receipt(f.packet, run, bad_jobs, None, live, dep, svc)
     )
+    drifted = dict(live, config_sha256="sha256:" + "7" * 64)
+    assert any(
+        "ConfigMap drifted" in e
+        for e in f.verifier.verify_forward_receipt(f.packet, run, jobs, None, drifted, dep, svc)
+    )
 
 
-def test_after_config_check_requires_exact_result_and_never_skips_config_hash(tmp_path):
+def test_restored_state_restores_0_percent_template_policy_no_preferclose_and_unchanged_shared_map(tmp_path):
     f = _rollback_fixture(tmp_path)
-    receipt, live, dep, svc, run, jobs, forward_cm = _forward_evidence(f.packet)
-    patch, expected = f.verifier.rollback_config_plan(forward_cm, f.prior_cm)
-    restored = {"metadata": forward_cm["metadata"], "data": {**forward_cm["data"], **patch["data"]}}
-    after = dict(live, config_sha256=f.verifier.config_map_fingerprint(restored))
-    assert (
-        f.verifier.verify_forward_receipt(
-            f.packet, run, jobs, receipt, after, dep, svc, expected_config_sha256=expected, after_config_changes=True
-        )
-        == []
+    forward_cm = {"metadata": {"name": "prod-omi-backend-config"}, "data": {"UNRELATED_SETTING": "new-forward-value"}}
+    forward_sha = f.verifier.config_map_fingerprint(forward_cm)
+    restored_dep = _deployment(PRIOR_UID, 14, PRIOR_DIGEST, EXPECTED_ENV, template_marker="prior")
+    restored_cm = {"metadata": {"name": "prod-omi-backend-config"}, "data": {"UNRELATED_SETTING": "new-forward-value"}}
+    errors = f.verifier.verify_rollback_restored(
+        f.packet, restored_dep, {"spec": {}}, restored_cm, forward_generation=12, forward_config_sha256=forward_sha
     )
-    wrong = dict(after, config_sha256="sha256:" + "7" * 64)
-    assert any(
-        "exact expected" in e
-        for e in f.verifier.verify_forward_receipt(
-            f.packet, run, jobs, receipt, wrong, dep, svc, expected_config_sha256=expected, after_config_changes=True
-        )
+    assert errors == []
+    wrong_env = _deployment(
+        PRIOR_UID,
+        14,
+        PRIOR_DIGEST,
+        {**EXPECTED_ENV, "AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT": "25"},
+        template_marker="prior",
     )
     assert any(
-        "exact expected" in e
-        for e in f.verifier.verify_forward_receipt(
-            f.packet, run, jobs, receipt, after, dep, svc, after_config_changes=True
+        "RAW_LIVE_PERCENT" in e
+        for e in f.verifier.verify_rollback_restored(
+            f.packet, wrong_env, {"spec": {}}, restored_cm, forward_generation=12, forward_config_sha256=forward_sha
         )
     )
-
-
-def test_failed_forward_without_receipt_after_config_requires_exact_expected_hash(tmp_path):
-    f = _rollback_fixture(tmp_path)
-    receipt, live, dep, svc, run, jobs, forward_cm = _forward_evidence(f.packet, receipt=False)
-    patch, expected = f.verifier.rollback_config_plan(forward_cm, f.prior_cm)
-    restored = {"metadata": forward_cm["metadata"], "data": {**forward_cm["data"], **patch["data"]}}
-    after = dict(live, config_sha256=f.verifier.config_map_fingerprint(restored))
-    forward_config = f.verifier.config_map_fingerprint(forward_cm)
-    assert (
-        f.verifier.verify_forward_receipt(
+    assert any(
+        "trafficDistribution" in e
+        for e in f.verifier.verify_rollback_restored(
             f.packet,
-            run,
-            jobs,
-            None,
-            after,
-            dep,
-            svc,
-            expected_config_sha256=expected,
-            forward_config_sha256=forward_config,
-            forward_template_sha256=live["live_pod_template_sha256"],
-            after_config_changes=True,
+            restored_dep,
+            {"spec": {"trafficDistribution": "PreferClose"}},
+            restored_cm,
+            forward_generation=12,
+            forward_config_sha256=forward_sha,
         )
-        == []
     )
-    wrong = dict(after, config_sha256="sha256:" + "8" * 64)
     assert any(
-        "exact expected" in e
-        for e in f.verifier.verify_forward_receipt(
+        "shared ConfigMap" in e
+        for e in f.verifier.verify_rollback_restored(
+            f.packet, restored_dep, {"spec": {}}, f.prior_cm, forward_generation=12, forward_config_sha256=forward_sha
+        )
+    )
+    wrong_template = _deployment(PRIOR_UID, 14, PRIOR_DIGEST, EXPECTED_ENV, template_marker="other")
+    assert any(
+        "prior template" in e
+        for e in f.verifier.verify_rollback_restored(
             f.packet,
-            run,
-            jobs,
-            None,
-            wrong,
-            dep,
-            svc,
-            expected_config_sha256=expected,
-            forward_config_sha256=forward_config,
-            forward_template_sha256=live["live_pod_template_sha256"],
-            after_config_changes=True,
+            wrong_template,
+            {"spec": {}},
+            restored_cm,
+            forward_generation=12,
+            forward_config_sha256=forward_sha,
         )
     )

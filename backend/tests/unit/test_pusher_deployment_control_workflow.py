@@ -716,22 +716,28 @@ def test_protected_pusher_rollback_is_pinned_to_recorded_preroll_and_forward_tra
     assert "PUSHER_ROLLBACK == 'true'" in MANUAL
 
 
-def test_protected_pusher_rollback_rechecks_drift_after_canary_before_writes():
+def test_protected_pusher_rollback_restores_via_helm_and_preserves_shared_configmap():
     assert "--verify-rollback-evidence" in MANUAL
-    assert "--after-config-changes" in MANUAL
-    assert "Apply selective pre-roll ConfigMap for rollback" in MANUAL
-    assert "Recheck rollback drift immediately before Helm" in MANUAL
-    config_apply = MANUAL.index("Apply selective pre-roll ConfigMap for rollback")
-    generic_apply = MANUAL.index("Apply non-secret pusher runtime config")
+    assert "--verify-rollback-restored" in MANUAL
+    assert "RollbackConfig" not in MANUAL
+    assert "--rollback-config-plan" not in MANUAL
+    assert "Apply selective pre-roll ConfigMap for rollback" not in MANUAL
+    assert "rollback-config-patch" not in MANUAL
+    assert "rollback-expected-config-sha" not in MANUAL
+    assert "PUSHER_CONFIG_APPLIED" not in MANUAL
+    apply_config = MANUAL.index("Apply non-secret pusher runtime config")
     helm = MANUAL.index('helm -n ${{ vars.ENV }}-omi-backend upgrade --install')
     helm_check = MANUAL.index("Recheck rollback drift immediately before Helm")
-    assert MANUAL.index("Remove isolated production Pusher canary") < config_apply < generic_apply < helm_check < helm
-    assert "env.PUSHER_ROLLBACK != 'true'" in MANUAL[generic_apply - 300 : generic_apply + 300]
-    assert "--rollback-config-plan" in MANUAL
-    assert "forward-src" in MANUAL
-    assert "forward-jobs.json" in MANUAL
-    assert "expected-config-sha256" in MANUAL
-    assert "Forward deployment receipt artifact is absent" in MANUAL
-    # The config step must verify the exact expected post-rollback hash, not skip config identity.
-    assert "never skips" not in MANUAL
-    assert "--win" not in MANUAL
+    restored = MANUAL.index("Verify restored Pusher template, explicit env policy and unchanged shared ConfigMap")
+    assert "env.PUSHER_ROLLBACK != 'true'" in MANUAL[apply_config - 300 : apply_config + 300]
+    assert MANUAL.index("Remove isolated production Pusher canary") < helm_check < helm < restored
+    for token in (
+        "forward-config-sha",
+        "forward-template-sha",
+        "forward-generation",
+        "forward-jobs.json",
+        "forward-src/backend/scripts/pusher_release_receipt.py",
+        "Forward deployment receipt artifact is absent",
+        "service.trafficDistribution=",
+    ):
+        assert token in MANUAL

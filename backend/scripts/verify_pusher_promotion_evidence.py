@@ -1022,32 +1022,6 @@ def admit_rollback(
     return release_sha
 
 
-def rollback_config_plan(live_config: Any, preroll_config: Any) -> tuple[dict[str, Any], str]:
-    """Return (merge-patch, expected-fingerprint) restoring only pre-roll regional/Pusher keys.
-
-    Unrelated shared ConfigMap settings stay at their live forward values.
-    """
-    for label, config in (("live", live_config), ("pre-roll rendered", preroll_config)):
-        if not isinstance(config, dict) or (config.get("metadata") or {}).get("name") != ROLLBACK_CONFIG_MAP:
-            raise SourceAdmissionError(f"{label} ConfigMap is not {ROLLBACK_CONFIG_MAP}")
-        if not isinstance(config.get("data"), dict):
-            raise SourceAdmissionError(f"{label} ConfigMap has no data mapping")
-    preroll_data = preroll_config["data"]
-    for key, expected in ROLLBACK_POLICY_EXPECTED.items():
-        if preroll_data.get(key) != expected:
-            raise SourceAdmissionError(f"pre-roll rendered ConfigMap {key} must be {expected!r}")
-    live_data = live_config["data"]
-    expected_data = dict(live_data)
-    patch_data: dict[str, Any] = {}
-    for key in ROLLBACK_RESTORE_KEYS:
-        if live_data.get(key) != preroll_data[key]:
-            expected_data[key] = preroll_data[key]
-            patch_data[key] = preroll_data[key]
-    binary = live_config.get("binaryData") if isinstance(live_config.get("binaryData"), dict) else {}
-    expected = {"metadata": {"name": ROLLBACK_CONFIG_MAP}, "data": expected_data, "binaryData": binary}
-    return {"data": patch_data}, config_map_fingerprint(expected)
-
-
 def _steps_by_name(jobs_json: Any) -> dict[str, str]:
     if not isinstance(jobs_json, dict) or not isinstance(jobs_json.get("jobs"), list):
         raise ValueError("forward jobs JSON has no jobs list")
@@ -1136,8 +1110,6 @@ def verify_forward_receipt(
                 errors.append("forward deployment receipt lacks a template sha256")
             if not DIGEST_RE.fullmatch(str(receipt.get("config_sha256") or "")):
                 errors.append("forward deployment receipt lacks a ConfigMap sha256")
-            if receipt.get("config_sha256") == packet["prior_live_config_sha256"]:
-                errors.append("forward deployment receipt ConfigMap did not change from prior")
         else:
             identity = live_receipt.get("live_identity") if isinstance(live_receipt.get("live_identity"), dict) else {}
             image = live_receipt.get("image") if isinstance(live_receipt.get("image"), dict) else {}
@@ -1182,20 +1154,81 @@ def verify_forward_receipt(
         if (service.get("spec") or {}).get("trafficDistribution") not in (None, ""):
             errors.append("live Pusher Service trafficDistribution drifted from the recorded empty state")
         config_hash = live_receipt.get("config_sha256")
-        if forward_config == packet["prior_live_config_sha256"]:
-            errors.append("forward ConfigMap equals the recorded prior state (no forward config mutation)")
-        if expected_config_sha256:
-            if config_hash != expected_config_sha256:
-                errors.append("live ConfigMap does not equal the exact expected rollback result")
-            if forward_config == expected_config_sha256:
-                errors.append("rollback expected ConfigMap equals the forward ConfigMap (no intended change)")
-        elif config_hash != forward_config:
+        # The shared ConfigMap is not mutated by the forward or rollback rollout; equality with the
+        # recorded pre-roll hash is expected and still verified exactly, never treated as a skip.
+        if forward_config != packet["prior_live_config_sha256"]:
+            # An authorized forward change to unrelated shared settings is allowed, but rollback
+            # must keep the forward ConfigMap; record exact forward hash for rechecks.
+            pass
+        if config_hash != forward_config:
             errors.append("live ConfigMap drifted from the forward deployment evidence")
-        elif config_hash == packet["prior_live_config_sha256"]:
-            errors.append("live ConfigMap equals the recorded prior state (no forward config mutation)")
+        if expected_config_sha256 and config_hash != expected_config_sha256:
+            errors.append("live ConfigMap does not equal the exact expected rollback result")
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         errors.append(f"could not verify forward deployment evidence: {exc}")
     return errors
+
+
+def verify_rollback_restored(
+    packet: Any, deployment: Any, service: Any, configmap: Any, *, forward_generation: int, forward_config_sha256: str
+) -> list[str]:
+    """Verify the automatic restore: prior image, template and explicit env policy restored; shared map unchanged."""
+    errors: list[str] = []
+    try:
+        meta = deployment.get("metadata") if isinstance(deployment.get("metadata"), dict) else {}
+        if meta.get("uid") != packet["forward_deployment_uid"]:
+            errors.append("restored Deployment UID does not match the recorded prior/forward UID")
+        if meta.get("generation") != packet["prior_generation"] and not (
+            type(meta.get("generation")) is int and meta["generation"] > forward_generation
+        ):
+            errors.append("restored Deployment generation did not advance past the forward generation")
+        if deployment_template_sha256(deployment) != packet["prior_template_sha256"]:
+            errors.append("restored Deployment template does not equal the recorded prior template")
+        containers = (((deployment.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
+        pusher = next((item for item in containers if item.get("name") == "pusher"), None)
+        if not isinstance(pusher, dict) or not str(pusher.get("image", "")).endswith("@" + packet["prior_digest"]):
+            errors.append("restored Deployment image does not match the prior digest")
+        env = {item.get("name"): item.get("value") for item in (pusher or {}).get("env", []) if isinstance(item, dict)}
+        for key, expected in ROLLBACK_POLICY_EXPECTED.items():
+            if env.get(key) != expected:
+                errors.append(f"restored explicit env {key} must be {expected!r}, got {env.get(key)!r}")
+        if (service.get("spec") or {}).get("trafficDistribution") not in (None, ""):
+            errors.append("restored Pusher Service re-added trafficDistribution")
+        if not DIGEST_RE.fullmatch(forward_config_sha256):
+            errors.append("forward ConfigMap hash is not an exact sha256 digest")
+        elif config_map_fingerprint(configmap) != forward_config_sha256:
+            errors.append("restored rollout changed the shared ConfigMap hash")
+    except (AttributeError, KeyError, StopIteration, TypeError, ValueError) as exc:
+        errors.append(f"could not verify restored Pusher state: {exc}")
+    return errors
+
+
+def _verify_rollback_restored_main(arguments: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rollback-packet", type=Path, required=True)
+    parser.add_argument("--deployment-json", type=Path, required=True)
+    parser.add_argument("--service-json", type=Path, required=True)
+    parser.add_argument("--configmap-json", type=Path, required=True)
+    parser.add_argument("--forward-generation", type=int, required=True)
+    parser.add_argument("--forward-config-sha256", required=True)
+    args = parser.parse_args(arguments)
+    try:
+        errors = verify_rollback_restored(
+            load_json(args.rollback_packet),
+            load_json(args.deployment_json),
+            load_json(args.service_json),
+            load_json(args.configmap_json),
+            forward_generation=args.forward_generation,
+            forward_config_sha256=args.forward_config_sha256,
+        )
+    except (OSError, EvidenceError) as exc:
+        errors = [str(exc)]
+    if errors:
+        for failure in errors:
+            print(f"FAIL: {failure}")
+        return 1
+    print("OK: restored Pusher image, template, explicit env policy and shared ConfigMap are exact.")
+    return 0
 
 
 def _verify_rollback_evidence_main(arguments: list[str]) -> int:
@@ -1233,24 +1266,6 @@ def _verify_rollback_evidence_main(arguments: list[str]) -> int:
             print(f"FAIL: {failure}")
         return 1
     print("OK: rollback matches the verified forward transition evidence and live state.")
-    return 0
-
-
-def _rollback_config_plan_main(arguments: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live-configmap-json", type=Path, required=True)
-    parser.add_argument("--preroll-rendered-configmap-json", type=Path, required=True)
-    parser.add_argument("--patch-output", type=Path, required=True)
-    args = parser.parse_args(arguments)
-    try:
-        patch, expected = rollback_config_plan(
-            load_json(args.live_configmap_json), load_json(args.preroll_rendered_configmap_json)
-        )
-        args.patch_output.write_text(__import__("json").dumps(patch, sort_keys=True, separators=(",", ":")))
-    except (OSError, EvidenceError, SourceAdmissionError) as exc:
-        print(f"FAIL: {exc}")
-        return 1
-    print(expected)
     return 0
 
 
@@ -1343,8 +1358,8 @@ def main() -> int:
         return _verify_rollback_live_main(sys.argv[2:])
     if sys.argv[1:2] == ["--verify-rollback-evidence"]:
         return _verify_rollback_evidence_main(sys.argv[2:])
-    if sys.argv[1:2] == ["--rollback-config-plan"]:
-        return _rollback_config_plan_main(sys.argv[2:])
+    if sys.argv[1:2] == ["--verify-rollback-restored"]:
+        return _verify_rollback_restored_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--deployment-receipt", type=Path, required=True)
