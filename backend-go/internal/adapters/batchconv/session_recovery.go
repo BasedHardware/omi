@@ -278,3 +278,19 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 	target = session.Conversation{ID: id, Live: id != row.ID, Protection: value[string](rows[0].Fields, "data_protection_level")}
 	return target, nil
 }
+
+func (s SessionWriter) bindLive(tx *docstore.Tx, path string, row session.Session, live string) error {
+	if row.MatchesDevice() && (row.DeviceTarget == nil || *row.DeviceTarget != live) {
+		// This recording started after the match was saved. Save it first.
+		return session.ErrInitializeRefused
+	}
+	ref, err := docstore.Doc("users", row.UID, "conversations", live)
+	if err != nil {
+		return err
+	}
+	if err = s.bindDevice(tx, row, live); err != nil {
+		return err
+	}
+	s.count(path, "write", 1)
+	return tx.Update(ref, map[string]any{sessionBinding: row.ID})
+}

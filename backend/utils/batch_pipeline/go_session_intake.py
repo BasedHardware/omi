@@ -417,6 +417,8 @@ async def capture_facts(intake_context, client_platform) -> dict:
     facts = {'client_platform': client_platform} if client_platform and len(client_platform) <= 64 else {}
     if place := (intake_context or {}).get('geolocation'):
         resolved = await async_resolve_geolocation(Geolocation.model_validate(place))
+        if resolved is None:
+            return facts
         if resolved.captured_at and resolved.captured_at.tzinfo is None:
             # Firestore stores a naive time as UTC, and workerd requires the zone.
             resolved = resolved.model_copy(update={'captured_at': resolved.captured_at.replace(tzinfo=timezone.utc)})
@@ -598,7 +600,13 @@ async def admit_session_upload(
                 return sync_unavailable_response('go_record_target')
         if not upload:
             return covered_response()
-        if facts := await capture_facts(intake_context, client_platform):
+        facts = await capture_facts(intake_context, client_platform)
+        from utils.conversations.v3 import triggers as v3_triggers
+
+        # Same v3 admission as Python's projection, or admitted owners get legacy duplicates.
+        if await run_blocking(db_executor, v3_triggers.admits_new, uid, {'source': source or 'omi'}):
+            facts['v3'] = True
+        if facts:
             upload.bind_capture(facts)
         if not session_cohort_contains(uid, established=True):
             return sync_unavailable_response('go_cohort_closed')

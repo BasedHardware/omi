@@ -70,6 +70,11 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		if readErr != nil {
 			return readErr
 		}
+		if cid == row.ID && current["recording"] == true && current["v3_speech_landed_at"] != nil {
+			// The session's own v3 row. Publishing it already woke the builder, which owns the notes.
+			settled = session.SummaryAlreadyAccepted
+			return nil
+		}
 		replay = sameSummary(old, row)
 		if disposition, stop := summaryDisposition(row.Kind, current, old, replay); stop {
 			settled = disposition
@@ -293,6 +298,16 @@ func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore
 		path = "summary_replay"
 	}
 	return current, old, nil
+}
+
+// WakeV3 asks Python for a v3 builder pass after a publication committed its pending mark.
+// It travels on the enrichment queue, the one queue the session worker may create tasks on.
+func (s SessionOutbox) WakeV3(ctx context.Context, a queue.Admitting, row session.Session) error {
+	if s.Tasks == nil || !s.Policy.Default.valid() {
+		return ErrConfiguration
+	}
+	name := "v3-" + digest(row.UID + "\x00" + row.ID)[:32] + "-" + strconv.FormatInt(row.Revision, 10)
+	return s.Tasks.send(ctx, a, s.Policy.Default, name, time.Time{}, taskPayload{Kind: "v3_wake", UID: row.UID, Conversation: row.ConversationID})
 }
 
 // SendSessionWake sends a post-commit hint through the existing trusted

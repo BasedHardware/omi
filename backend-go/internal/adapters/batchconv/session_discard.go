@@ -52,12 +52,17 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 			return err
 		}
 		s.count(path, "write", 1)
-		if row.Live || (provisional && !created.Equal(updated)) || !openPlaceholder(fields) || userEdited(fields) {
+		if row.Live || (provisional && !created.Equal(updated)) || !(openPlaceholder(fields) || emptyV3Source(fields)) || userEdited(fields) {
 			return tx.Update(ref, map[string]any{sessionBinding: nil})
 		}
 		return tx.Delete(ref)
 	}
 	return s.tx(ctx, a, path, discard)
+}
+
+// emptyV3Source recognizes a session's hidden v3 row that never got words.
+func emptyV3Source(row map[string]any) bool {
+	return row["recording"] == true && row["status"] == "completed" && !truthy(row["has_content"])
 }
 
 // ProvisionalCleanup retires a fenced session's device witness or named

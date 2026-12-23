@@ -24,6 +24,9 @@ type SessionWriter struct {
 	Clock              clock.Clock
 	Count              func(path, operation string, n int)
 	ObserveAmbientText func(seconds float64)
+	// WakeV3 asks for a builder pass after words reach a v3 source. The pending mark is
+	// already stored, so a lost wake waits for Python's sweep.
+	WakeV3 V3Waker
 }
 
 var _ session.ConversationWriter = SessionWriter{}
@@ -113,24 +116,10 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		}
 		return s.createSessionPlaceholder(tx, path, user, row, fields, &target)
 	})
-	target.Version = version
+	if !row.Metadata.V3 { // The first flush of a v3 source must read the row.
+		target.Version = version
+	}
 	return target, initializationError(attempts, err)
-}
-
-func (s SessionWriter) bindLive(tx *docstore.Tx, path string, row session.Session, live string) error {
-	if row.MatchesDevice() && (row.DeviceTarget == nil || *row.DeviceTarget != live) {
-		// This recording started after the match was saved. Save it first.
-		return session.ErrInitializeRefused
-	}
-	ref, err := docstore.Doc("users", row.UID, "conversations", live)
-	if err != nil {
-		return err
-	}
-	if err = s.bindDevice(tx, row, live); err != nil {
-		return err
-	}
-	s.count(path, "write", 1)
-	return tx.Update(ref, map[string]any{sessionBinding: row.ID})
 }
 
 // A later callback refusing the write says nothing about an earlier
@@ -196,6 +185,9 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 	if row.Metadata.Source == "" {
 		fields["source"] = "omi"
 	}
+	if row.Metadata.V3 && !isPrePairingQuarantined(fields) {
+		rules.AdmitSessionV3(fields, s.Clock.Now())
+	}
 	reader := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
 	if _, err := reader.protect(fields, nil); err != nil {
 		return err
@@ -221,9 +213,11 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 	return s.scanDevice(tx, user, row)
 }
 
+// scanDevice finds the device's live recording. A session's own v3 rows are
+// recordings too, so it looks past them.
 func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row session.Session) (string, map[string]any, error) {
 	const path = "initialize"
-	overlap := docstore.GroupScan{Collection: "conversations", Limit: 1,
+	overlap := docstore.GroupScan{Collection: "conversations", Limit: 16,
 		Filters: []docstore.Filter{
 			{Field: "recording", Operator: "==", Value: true},
 			{Field: "client_device_id", Operator: "==", Value: row.Metadata.ClientDeviceID},
@@ -232,11 +226,21 @@ func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row sessio
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
 		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
 			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding}}
-	matches, err := s.scan(tx, path, user, overlap)
-	if err != nil || len(matches) != 1 || !liveOverlap(matches[0].Fields, row) {
-		return "", nil, err
-	}
-	return relativeConversation(matches[0].Path), matches[0].Fields, nil
+	var id string
+	var fields map[string]any
+	reads := 0
+	err := tx.ScanChildrenEach(user, overlap, func(match docstore.ScanRow) (bool, error) {
+		reads++
+		if found := relativeConversation(match.Path); match.Fields[sessionBinding] != found {
+			if liveOverlap(match.Fields, row) {
+				id, fields = found, match.Fields
+			}
+			return true, nil
+		}
+		return false, nil
+	})
+	s.count(path, "read", max(1, reads))
+	return id, fields, err
 }
 
 func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id string) (string, map[string]any, error) {
@@ -321,7 +325,9 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans, added); handled {
 		return s.observeFlush(chunks, added, updateErr)
 	}
+	v3 := false
 	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
+		v3 = false
 		if fenceErr := s.journal(tx, row, "flush"); fenceErr != nil {
 			return fenceErr
 		}
@@ -344,10 +350,14 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 			return readErr
 		}
 		s.count("flush", "write", 1)
+		v3 = fields["v3_pending"] == true
 		return tx.Update(ref, fields)
 	})
 	if errors.Is(err, docstore.ErrMissing) {
 		return session.ErrDeleted
+	}
+	if err == nil && v3 && s.WakeV3 != nil {
+		s.WakeV3(ctx, a, row)
 	}
 	return s.observeFlush(chunks, added, err)
 }
@@ -453,7 +463,12 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 		"go_batch_last_accepted_at": row.LastChunkAt,
 		"data_protection_level":     value[string](stored, "data_protection_level"),
 	}
-	completeFirstText(fields, row, stored, s.Clock.Now())
+	switch {
+	case stored["recording"] != true:
+		completeFirstText(fields, row, stored, s.Clock.Now())
+	case len(segments) > 0 || row.Live:
+		rules.PublishSessionV3(fields, stored, !row.Live, s.Clock.Now())
+	}
 	if row.Metadata.UntrustedCapture {
 		fields["capture_time_trust"] = "untrusted"
 	}

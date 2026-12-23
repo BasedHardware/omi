@@ -1,13 +1,18 @@
 package batchconv
 
 import (
+	"context"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // Mirrors ENRICHMENT_MAX_AGE_HOURS in backend/config/enrichment.py.
 const summaryRepairWindow = 72 * time.Hour
+
+// V3Waker asks for one v3 builder pass. It uses the capability only during the call.
+type V3Waker func(context.Context, queue.Admitting, session.Session)
 
 // completeFirstText moves this session's own placeholder to completed with its
 // first text, as Python's projection does. Left processing, Python's crash sweep

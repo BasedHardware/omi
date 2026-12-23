@@ -251,6 +251,8 @@ type Metadata struct {
 	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
 	// VendorJob is the Soniox job already paid for this chunk. Only the store sets it.
 	VendorJob string `json:"vendor_job,omitempty"`
+	// V3 is Python's verdict that the owner's new speech feeds the v3 builder.
+	V3 bool `json:"v3,omitempty"`
 }
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
