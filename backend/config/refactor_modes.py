@@ -218,6 +218,11 @@ def raw_live_gapped_packs_enabled() -> bool:
     return default_on('RAW_LIVE_GAPPED_PACKS_ENABLED')
 
 
+def partial_playback_conflict_skip_enabled() -> bool:
+    """Partial batch playback writes the chunks after one that conflicts with stored bytes; off stops there."""
+    return default_on('PARTIAL_PLAYBACK_CONFLICT_SKIP_ENABLED')
+
+
 def inventory_manifest_body_cache_enabled() -> bool:
     return default_on('PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED')
 
