@@ -26,7 +26,11 @@ contributes no PCM. The PCM budget is 256 MiB per timeline.
 With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` the worker also reads
 published owner routes for the recording. It validates the bucket against
 `BUCKET_AUDIO_CANONICAL_REGIONAL`, the owner paths, both generations, both
-digests and the sample count. It never lists that bucket. Playback output
+digests and the sample count. Above 12 routes it lists the recording's media and
+manifest prefixes once each and uses a listed object only when its path,
+generation and digest equal the receipt's. Any other route, or a failed listing,
+reads the object. A listing never publishes a pack.
+`RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED=false` restores one read per object. Playback output
 uses the private or derived bucket according to the regional cache cohort.
 
 ## Implicit state
@@ -51,6 +55,7 @@ The absent case removes the claim. The pending case removes chunk timestamps.
 | Claim missing or pending | Preserve Python hash and render only authorized windows | `TestPythonFingerprints` |
 | Missing or ambiguous outbox | Retry without inventing a continuous span | `TestManifestAmbiguity` |
 | Unpublished regional reservation | Ignore until publication | `TestRegionalDiscovery` |
+| Regional listing fails, truncates or disagrees with a receipt | Read each unmatched object, keeping that read's answer | `TestRegionalListingPages`, `TestRegionalListingInexactObject` |
 | Generation or marker race | Withhold acknowledgement until a fenced verdict | `TestSchemaRetries` |
 | FFmpeg unavailable | Fail registration when the encoder probe fails | `TestEncoder` |
 
