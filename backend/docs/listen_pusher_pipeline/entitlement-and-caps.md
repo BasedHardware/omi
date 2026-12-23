@@ -381,8 +381,7 @@ through workerd (`POST /internal/batch/session-cover-due`, backend identity), up
 those whose held audio expires within a day, or already expired and is still stored. It then resolves
 25 of them a minute, oldest audio first. An owner whose check fails is asked again before anyone
 behind it, once a minute and five times at most, then goes round again at the end of the list. A
-writer that never asked cannot lose audio. Released speech never counts as fresh, so fair use does
-not judge someone who has just paid by days of held audio.
+writer that never asked cannot lose audio. Fair use never counts released speech.
 
 **Expired audio** is a chunk that failed with `settled_at >= allowance_deadline`. It stays closed
 when it failed for another reason, when its stored copy is gone, due for cleanup or within hours
@@ -394,8 +393,8 @@ uncharged; any other storage error fails the call, which is retried. One call lo
 or more until one is found, and the next call takes the rest.
 
 **Bounds.** Released audio starts at 4 seconds per second per owner, at most 8 h per call (a plan
-save asks again for the rest) and about 100 h a day for plan saves and the review together; past
-that it waits for the next day. The review stops at 70 h, so its backlog never makes someone who
-has just paid wait. If Redis cannot be read, nothing is released and every request is kept.
-`BATCH_GO_COVER_RELEASE_ENABLED=false` makes the review a dry run that logs the same
-`event=go_cover_review` totals; a saved plan then releases only what workerd's own plan read allows.
+save asks again for the rest) and about 100 h a day overall; past that it waits for the next day.
+The review stops at 70 h, so its backlog never holds up someone who has just paid. If Redis cannot
+be read, nothing is released and every request is kept. With `BATCH_GO_COVER_RELEASE_ENABLED=false`
+the review only logs its `event=go_cover_review` totals, and a saved plan releases only what
+workerd's own plan read allows.
