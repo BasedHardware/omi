@@ -5168,6 +5168,7 @@ export interface RestoreLegacyConversationItemsResponse {
 
 export interface ResumeCheck {
   conversation_id: string;
+  no_stored_reason?: boolean;
   recording_session_id: string;
 }
 
