@@ -20,6 +20,7 @@ from google.cloud import firestore
 
 
 from config.record_wal_duplicate import (
+    DEVICE_ORIGINAL_FIELD,
     MERGE_PLAN_FIELD,
     MERGE_TARGET_FIELD,
     RETAINED_DONORS_FIELD,
@@ -430,6 +431,7 @@ def test_delete_during_capture_rearms_purge_at_settlement(strict, monkeypatch):
 
 
 CUSTODY = {
+    DEVICE_ORIGINAL_FIELD: 1,
     SETTLED_FIELD: True,
     RETAINED_DONORS_FIELD: ['donor'],
     MERGE_TARGET_FIELD: 'successor',
@@ -2002,6 +2004,27 @@ def test_projection_cannot_absorb_a_card_with_an_original(strict, monkeypatch):
         store.commit_projection('synthetic', token, recordings, existing, [survivor], [], firestore_client=strict)
     assert not strict.rows[_row('later')].get('deleted')
     assert strict.rows[_row('r1')]['claims'][0]['conversation_id'] == 'later'
+
+
+def test_a_conversation_with_saved_phone_audio_is_never_merged_away(strict):
+    from database.record_audio import fence_record_audio_removal
+    from database.record_wal_merge import RetainedMergeDeferred, plan_retention
+
+    strict.rows[R] = {'status': 'completed', DEVICE_ORIGINAL_FIELD: 1}
+    strict.rows[_row('target')] = {'status': 'completed'}
+    before = deepcopy(strict.rows)
+    with pytest.raises(RetainedMergeDeferred):
+        plan_retention({'r': strict.rows[R]})
+    with pytest.raises(RetainedMergeDeferred):
+        fence_record_audio_removal('synthetic', 'r', firestore_client=strict)
+    with pytest.raises(store.Conflict, match='merge_original_unavailable'):
+        store.transfer_claims('synthetic', [{'id': 'r'}], {'id': 'target'}, firestore_client=strict)
+    assert strict.rows == before
+    # Finishing, retry and repair paths ask this instead, and must not stop.
+    assert not has_retained_custody(strict.rows[R])
+    # With the mark cleared, the same conversation may merge.
+    del strict.rows[R][DEVICE_ORIGINAL_FIELD]
+    assert plan_retention({'r': strict.rows[R]}) == {}
 
 
 @pytest.mark.parametrize('change', ['same', 'lost_piece', 'reassigned', 'new_claim'])
