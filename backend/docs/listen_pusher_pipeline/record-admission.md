@@ -827,6 +827,10 @@ from-segments row use the same projection contract and atomically reserve
 `batch_sync_v1`; sync upload metering remains on the existing sync path. Native
 live record projection does not charge the same live speech a second time.
 
+For a closed job backed only by processed chunks, [signed phone original retention](changes/2026-12-22-signed-phone-original.md)
+can keep a verified separate copy without proving transcript coverage. Failed writes can reserve capacity and delay merges.
+Accepted originals have no automatic expiry. Conversation or account erasure covers every generation in both buckets.
+
 Record projection is transactional against the original conversation ID. It waits
 for finalize, replaces unannotated provisional segments within the capture unit,
 and increments the existing sync transcript revision. That revision fences a

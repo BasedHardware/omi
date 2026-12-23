@@ -1973,3 +1973,80 @@ def test_projection_stamps_only_rows_it_moves_onto_completed(strict, prior, live
     store.commit_projection('synthetic', token, {}, existing, [row], [], firestore_client=strict)
     written = strict.rows[cid_path]['terminal_family_at']
     assert written == AT if prior == 'completed' else written != AT
+
+
+def test_projection_cannot_absorb_a_card_with_an_original(strict, monkeypatch):
+    from config.record_wal_duplicate import PROJECTED_ORIGINAL_IDS_FIELD
+
+    monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *a, **kw: False)
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    existing, recordings, claims = {}, {}, {}
+    for index, cid in enumerate(('older', 'later')):
+        rid = f'r{index}'
+        span = dict(start=AT + timedelta(seconds=10 * index), end=AT + timedelta(seconds=10 * (index + 1)))
+        claims[rid] = [span]
+        strict.rows[_row(rid)] = dict(recording=True, claims=[dict(span, conversation_id=cid)], v3_pending=True)
+        recordings[rid] = dict(strict.rows[_row(rid)], id=rid, _v3_revision=1)
+        strict.rows[_row(cid)] = dict(id=cid, status='completed', v3_derived=True, v3_recording_ids=[rid])
+        existing[cid] = dict(strict.rows[_row(cid)], _v3_revision=1)
+    survivor = dict(
+        existing['older'],
+        started_at=AT,
+        finished_at=AT + timedelta(seconds=20),
+        v3_recording_ids=list(recordings),
+        _v3_absorbed=['later'],
+        _v3_claims=claims,
+    )
+    strict.rows[_row('later')][PROJECTED_ORIGINAL_IDS_FIELD] = ['bp_wh_' + 'a' * 64]
+    with pytest.raises(store.Conflict, match='source_changed'):
+        store.commit_projection('synthetic', token, recordings, existing, [survivor], [], firestore_client=strict)
+    assert not strict.rows[_row('later')].get('deleted')
+    assert strict.rows[_row('r1')]['claims'][0]['conversation_id'] == 'later'
+
+
+@pytest.mark.parametrize('change', ['same', 'lost_piece', 'reassigned', 'new_claim'])
+def test_same_card_projection_preserves_original_playback(strict, change):
+    from config.record_wal_duplicate import ORIGINAL_FIELD, ORIGINAL_IDS_FIELD, PROJECTED_ORIGINAL_IDS_FIELD
+    from database.record_wal_handoff import published_ids
+
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    end = AT + timedelta(seconds=10)
+    job = 'bp_wh_' + 'a' * 64
+    claim = dict(conversation_id='c', start=AT, end=end)
+    row = dict(
+        id='c',
+        status='completed',
+        started_at=AT,
+        finished_at=end,
+        v3_derived=True,
+        v3_recording_ids=['r'],
+        recording_pieces=[dict(recording_id='r')],
+    )
+    strict.rows[R] = dict(
+        recording=True, claims=[claim], v3_pending=True, **{ORIGINAL_FIELD: 1, ORIGINAL_IDS_FIELD: [job]}
+    )
+    strict.rows[_row('c')] = {**row, PROJECTED_ORIGINAL_IDS_FIELD: [job]}
+    existing = {'c': dict(strict.rows[_row('c')], _v3_revision=1)}
+    source = dict(strict.rows[R], id='r', _v3_revision=1)
+    planned = dict(row, structured={'title': 'Revised'})
+    rows = [planned]
+    if change == 'lost_piece':
+        planned['recording_pieces'] = []
+    elif change == 'reassigned':
+        planned['v3_recording_ids'] = []
+    elif change == 'new_claim':
+        rows.append(dict(row, id='other'))
+
+    def commit():
+        store.commit_projection('synthetic', token, {'r': source}, existing, rows, [], firestore_client=strict)
+
+    if change == 'same':
+        commit()
+        assert strict.rows[_row('c')]['structured']['title'] == 'Revised'
+        assert strict.rows[R]['v3_pending'] is False
+    else:
+        with pytest.raises(store.Conflict, match='source_changed'):
+            commit()
+        assert _row('other') not in strict.rows
+    assert published_ids(strict.rows[_row('c')]) == [job]
+    assert strict.rows[R]['claims'] == [claim]
