@@ -2441,7 +2441,9 @@
     "omi_cap_hold_redrive_owners_total",
     "omi_sync_bridge_kept_source_total",
     "omi_sync_custody_cohort_signals_total",
-    "omi_sync_custody_telemetry_errors_total"
+    "omi_sync_custody_telemetry_errors_total",
+    "omi_stuck_people",
+    "omi_stuck_people_observed_at_seconds"
   ],
   "legacy_debt": {
     "bfobs1syncenq01": {
