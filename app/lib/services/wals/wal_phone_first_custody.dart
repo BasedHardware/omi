@@ -38,8 +38,10 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// David 2026-12-01: when a fresh subscription read already says this free account has no cloud
   /// minutes left this month ([PhoneFirst.knownOutOfMinutes]), the server could only answer
   /// `kept_on_device`, so the recording is kept without uploading it. Returns whether it was kept.
+  /// A recording that still [WalProcessingPolicy.needsServerRecordAnswer] uploads, and the server decides.
   Future<bool> keepIfKnownOutOfMinutes(List<Wal> wals, int generation) async {
     if (wals.isEmpty || !PhoneFirst.knownOutOfMinutes(_now())) return false;
+    if (wals.any((wal) => wal.needsServerRecordAnswer)) return false;
     for (final wal in wals) {
       wal.holdForUser = false;
     }
