@@ -7,16 +7,18 @@ class ConversationMarkersUnavailable(RuntimeError):
     """The requested set of conversations could not be checked completely."""
 
 
-def deleted_ids(uid: str, ids: Iterable[str], *, client=None, budget=None) -> set[str]:
+def deleted_ids(uid: str, ids: Iterable[object], *, client=None, budget=None) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
 
-    keys = list(ids)
-    if not keys:
+    unique: dict[str, None] = {}
+    for key in ids:
+        if not uid or not isinstance(key, str) or not key or '/' in key:
+            raise ConversationMarkersUnavailable('Invalid conversation reference')
+        unique[key] = None
+    if not unique:
         return set()
-    if not uid or any(not isinstance(key, str) or not key or '/' in key for key in keys):
-        raise ConversationMarkersUnavailable('Invalid conversation reference')
-    keys = list(dict.fromkeys(keys))
+    keys = list(unique)
     client = db if client is None else client
     # A wall timeout during verification must not look like an empty page.
     if budget is not None:
