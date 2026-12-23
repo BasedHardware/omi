@@ -12,6 +12,7 @@ import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 
 /// Import, replace or remove one Bee bracelet's audio key.
 ///
@@ -124,7 +125,10 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
       if (connection is BeeDeviceConnection) {
         try {
           await connection.installKeyOnLiveLink();
-        } catch (_) {}
+          // omi-ux-allow: silent-catch -- the key is already saved and the next connect installs it
+        } catch (e) {
+          Logger.debug('Bee live-link key install failed: ${e.runtimeType}');
+        }
       }
       _sessionToken.clear();
       _passphrase.clear();
@@ -192,19 +196,14 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   }
 
   Future<void> _remove() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(dialogContext.l10n.beeAudioKeyRemoveTitle),
-        content: Text(dialogContext.l10n.beeAudioKeyRemoveBody),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(dialogContext.l10n.cancel)),
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext, true), child: Text(dialogContext.l10n.beeAudioKeyRemove)),
-        ],
-      ),
+    final confirmed = await showOmiConfirm(
+      context,
+      title: context.l10n.beeAudioKeyRemoveTitle,
+      message: context.l10n.beeAudioKeyRemoveBody,
+      confirmLabel: context.l10n.beeAudioKeyRemove,
+      destructive: true,
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     await BeeKeyStore.clear(_deviceId);
     await _reload();
   }
@@ -217,25 +216,21 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   Future<void> _copy() async {
     final stored = _stored;
     if (stored == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(dialogContext.l10n.beeAudioKeyCopyTitle),
-        content: Text(dialogContext.l10n.beeAudioKeyCopyBody),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(dialogContext.l10n.cancel)),
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext, true), child: Text(dialogContext.l10n.beeAudioKeyCopy)),
-        ],
-      ),
+    final confirmed = await showOmiConfirm(
+      context,
+      title: context.l10n.beeAudioKeyCopyTitle,
+      message: context.l10n.beeAudioKeyCopyBody,
+      confirmLabel: context.l10n.beeAudioKeyCopy,
     );
-    if (confirmed != true || !mounted) return;
-    final message = context.l10n.beeAudioKeyCopied;
-    await Clipboard.setData(ClipboardData(text: stored.hex));
+    if (!confirmed || !mounted) return;
+    await OmiClipboard.copy(context, stored.hex);
     // Runs even after the page closes. Clearing is unconditional: reading the
     // clipboard back to compare would make iOS show a paste prompt.
-    unawaited(Future<void>.delayed(clipboardClearDelay, () => Clipboard.setData(const ClipboardData(text: ''))));
-    AppSnackbar.showSnackbarSuccess(message);
+    // OmiClipboard.copy ignores empty text, so the clear writes the clipboard directly.
+    unawaited(Future<void>.delayed(clipboardClearDelay, () {
+      // omi-ux-allow: raw-clipboard -- clears the exported Bee audio key from the clipboard after 60s
+      return Clipboard.setData(const ClipboardData(text: ''));
+    }));
   }
 
   String _storedText(AppLocalizations l10n) {

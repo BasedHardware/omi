@@ -148,6 +148,7 @@ final class OmiBleManager: NSObject {
 
     private func markBeeLink(_ uuid: String, services: [CBUUID]) {
         guard OmiBeeLinkPolicy.isBee(services: services), beeLinks.insert(uuid).inserted else { return }
+        // omi-perf-allow: swift-userdefaults-write-on-main -- tiny set, written only when a new Bee is first discovered
         try? SafeDefaults.store(.array(beeLinks.sorted().map { PlistValue.string($0) }), forKey: Self.beeLinksKey)
         logBle(uuid: uuid, event: "bee_link_detected", detail: "")
     }
