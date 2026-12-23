@@ -761,7 +761,6 @@ def test_stale_claim_reuses_transcript_and_fences_takeover(monkeypatch, segment_
     reclaim = MagicMock(return_value=False)
     delete = MagicMock()
     processor = MagicMock()
-    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 0.0)
     monkeypatch.setattr(conversations_db, 'get_conversation', lambda *_args, **_kwargs: dict(row))
     monkeypatch.setattr(conversations_db, 'delete_conversation', delete)
     monkeypatch.setattr(developer.lifecycle_service, 'reclaim_stale_processing', reclaim)
@@ -784,6 +783,8 @@ def test_stale_claim_reuses_transcript_and_fences_takeover(monkeypatch, segment_
     processor.assert_not_called()
     delete.assert_not_called()
 
+    # Only now: with no wait, the first upload can answer before its worker reaches the claim.
+    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 0.0)
     row['processing_admitted_at'] = datetime.now(timezone.utc)
     assert upload().status_code == 503
     reclaim.assert_called_once()  # A fresh heartbeat wins even with an old claim timestamp.
