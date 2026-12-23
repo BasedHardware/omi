@@ -1202,6 +1202,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     _syncTailSchedule();
     if (state == AppLifecycleState.resumed) {
+      // Protected files may have become readable since background startup.
+      if (_initialIndexAdmissionPending && !_headlessIndexLoad) {
+        unawaited(_logTickFailure('resume index admission', _retryAdmissionOnResume()));
+      }
       invalidateOnDeviceOverflowIntake(this);
       _runNativeIntake();
       _maybeRecoverOrphanAudio();
@@ -1320,6 +1324,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _headlessIndexLoad = true;
     await _initializeWals();
     if (_initialIndexAdmissionPending) throw StateError('WAL index admission unavailable');
+  }
+
+  Future<void> _retryAdmissionOnResume() async {
+    final generation = _sessionGeneration, epoch = _startEpoch;
+    // Unlock can race the failure of the read started in the background.
+    await _initializationInFlight;
+    if (_isCurrent(generation) &&
+        epoch == _startEpoch &&
+        (_flushingTimer?.isActive ?? false) &&
+        !_appBackground &&
+        !_headlessIndexLoad &&
+        _initialIndexAdmissionPending) {
+      await _initializeWals();
+    }
   }
 
   Future<void> _initializeWals() => _initializationInFlight ??= _initializeWalsOnce().whenComplete(() {

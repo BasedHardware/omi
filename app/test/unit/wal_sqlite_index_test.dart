@@ -241,6 +241,78 @@ void main() {
   });
 
   group('one-shot import', () {
+    for (final blocked in ['snapshot', 'journal', 'backup']) {
+      test('temporary $blocked read failure cannot make a stale import authoritative', () async {
+        await boot(sqliteOn: false);
+        final main = file('wals.json');
+        final worker = await WalFileManager.createIndexWorker();
+        await worker.apply({0: _row(0).toJson()}, []);
+        await worker.apply({1: _row(1).toJson()}, [], journal: true);
+        worker.close();
+        expect(File(walIndexJournalPath(main.path)).existsSync(), isTrue);
+        final backup = file('wals_backup.json');
+        writeIndex('wals_backup.json', [_row(0)]);
+        if (blocked == 'backup') main.deleteSync();
+        final locked = switch (blocked) {
+          'journal' => File(walIndexJournalPath(main.path)),
+          'backup' => backup,
+          _ => main,
+        };
+        final before = locked.readAsBytesSync();
+        expect((await Process.run('chmod', ['000', locked.path])).exitCode, 0);
+        try {
+          await expectLater(boot(), throwsA(isA<FileSystemException>()));
+          expect(WalFileManager.sqliteIndexActive, isFalse);
+          await expectLater(WalFileManager.loadWals(), throwsA(isA<FileSystemException>()));
+          expect(locked.existsSync(), isTrue);
+        } finally {
+          if (locked.existsSync()) await Process.run('chmod', ['600', locked.path]);
+        }
+        expect(locked.readAsBytesSync(), before);
+        final expected = [_row(0).filePath, if (blocked != 'backup') _row(1).filePath];
+        expect((await WalFileManager.loadWals()).map((w) => w.filePath), expected);
+        expect(WalFileManager.sqliteIndexActive, isTrue, reason: 'retry must not need another cold launch');
+        await boot();
+        expect(WalFileManager.sqliteIndexActive, isTrue);
+        expect((await WalFileManager.loadWals()).map((w) => w.filePath), expected);
+      }, skip: Platform.isWindows);
+    }
+
+    test('switching accounts while locked keeps unowned legacy rows with the outgoing account', () async {
+      writeIndex('wals.json', [_row(0)..ownerUid = null]);
+      final main = file('wals.json');
+      expect((await Process.run('chmod', ['000', main.path])).exitCode, 0);
+      try {
+        await expectLater(boot(), throwsA(isA<FileSystemException>()));
+        LocalWalSyncImpl(_Listener()).clearUserData(ownerUid: _owner);
+        expect(WalFileManager.pendingOwnerStamp, _owner);
+        SharedPreferencesUtil().uid = 'new-owner';
+        await WalFileManager.stampOwnerlessCold('new-owner', signOut: true);
+        expect(WalFileManager.pendingOwnerStamp, _owner);
+      } finally {
+        await Process.run('chmod', ['600', main.path]);
+      }
+      await boot();
+      final sync = LocalWalSyncImpl(_Listener());
+      await sync.loadForOnDeviceWorker();
+      expect(sync.testWals, isEmpty);
+      expect((await WalFileManager.loadWals()).single.ownerUid, _owner);
+      expect(WalFileManager.pendingOwnerStamp, isEmpty);
+    }, skip: Platform.isWindows);
+
+    test('upgrade preserves every unsent file in a large queue through restart and rollback', () async {
+      final rows = [for (var i = 0; i < 2700; i++) _row(i)];
+      writeIndex('wals.json', rows);
+      writeIndex('wals_backup.json', rows.take(10).toList());
+      for (final sqliteOn in [true, true, false, true]) {
+        await boot(sqliteOn: sqliteOn);
+        expect(WalFileManager.sqliteIndexActive, sqliteOn);
+        final loaded = await WalFileManager.loadWals();
+        expect(loaded.map((w) => w.filePath), rows.map((w) => w.filePath));
+        expect(loaded.every((w) => w.status == WalStatus.miss && w.ownerUid == _owner), isTrue);
+      }
+    });
+
     test('imports wals.json once, verified, and leaves every JSON file byte-identical', () async {
       writeIndex('wals.json', [for (var i = 0; i < 5; i++) _row(i)]);
       writeIndex('wals_backup.json', [for (var i = 0; i < 4; i++) _row(i)]);
