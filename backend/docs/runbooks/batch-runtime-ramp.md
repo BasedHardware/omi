@@ -128,7 +128,7 @@ Deploy in this order:
    `omi_go_session_audio_listings_total` (bucket listings) and
    `omi_go_session_audio_chunks_total{outcome="stored"}` (objects written).
    `omi_go_session_audio_purge_passes_total{result="clear"}` rises about once a minute.
-5. Provision both `omi-go-session-audio-*` alerts. Recordings published before
+5. Provision the `omi-go-session-audio-*` alerts. Recordings published before
    this need a [backfill](../../../backend-go/deploy/workerd/README.md).
 
 To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
@@ -136,6 +136,22 @@ To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
 recordings stay owed with their staged copies until it is on again. Keep the new
 Python services: an older dispatcher does not read `session_audio_purge_jobs`, so
 its rows wait, and audio that landed after a delete waits with them.
+
+**Do not roll `workerd` back to stop saving.** An image without
+`/conversation-close` stalls every v3 audio purge of a Go recording: deleted
+audio stays stored until `workerd` rolls forward again. If another fault forces
+the rollback, keep it short. While it lasts, `go_waiting` rises with the stalled
+purges. After the roll forward they finish by themselves within minutes.
+
+A save ends after about 45 seconds and `workerd` asks for the next one at once, so
+one long recording counts as several saves.
+
+`omi-go-session-audio-unsaved-share` fires when more than 2% of the speech pieces
+handled in 6 hours ended as `no_retained_text`, `conflict` or `staged_missing`, at
+least 100 of them, for 30 minutes. A fault that stops every piece fires within an
+hour or so. One that stays just above 2% fires within 7 hours, and staged copies
+last 7 days or more. A smaller share never fires: read `audio_state` for it. The
+2% is provisional; set it from the first full day of saves.
 
 Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
 hours later. A write that was allowed before the delete and lands after the last of

@@ -6,6 +6,7 @@ out of order. A piece whose audio cannot be saved gets a state on its row, never
 """
 
 import logging
+import time
 from collections import Counter as Tally
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -21,7 +22,7 @@ from database._client import get_firestore_client, run_transactional
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_store import FirestoreStore
-from utils.batch_pipeline import go_session, owner_cloud_sync, piece_audio
+from utils.batch_pipeline import go_session, piece_audio
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
@@ -51,6 +52,8 @@ LISTINGS = Counter(
 # ``no_retained_text``: the conversation holds none of its words now. Both stay owed and are looked at again
 # whenever their session is saved. ``staged_missing`` is final: there is nothing left to save from.
 STATE = {'stored': 'saved', 'present': 'saved'}
+# The states nobody looks at again, so every save that settles one leaves less to do.
+FINAL = ('stored', 'present', 'no_words', 'staged_missing')
 SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'staged_missing')
 # The owed outcomes are asked for again; the others are final. ``merging``: a merge is running on the target.
 # ``target_changed``: the target was merged away or deleted while the audio was written.
@@ -60,6 +63,8 @@ REFUSED = ('gone', 'sync_off', 'unsupported_protection')
 MERGE_HOPS = 16
 # A long save records its progress this often, so one cut short does not start over.
 BATCH = 50
+# A save ends here and workerd asks for the next one, because it holds a pool thread that may be held for 60 s.
+SAVE_SECONDS = 45
 for _outcome in (*SETTLED, 'failed'):
     PIECES.labels(_outcome)
 for _outcome in ('saved', *REFUSED, *OWED):
@@ -134,7 +139,7 @@ def _policy(client, uid, row) -> tuple[str | None, str]:
     user = client.collection('users').document(uid).get(field_paths=fields)
     owner = user.to_dict() or {}
     levels = {row.get('data_protection_level') or 'enhanced', owner.get('data_protection_level') or 'enhanced'}
-    if account_recording_policy_denies(owner):
+    if not user.exists or account_recording_policy_denies(owner):
         return 'sync_off', ''
     if not levels <= {'standard', 'enhanced'}:
         return 'unsupported_protection', ''
@@ -194,7 +199,7 @@ def _parts(retained, segments: int) -> list[tuple[float, float]] | None:
 
 
 def _save_piece(save: '_Save', piece: dict) -> str:
-    """What happened to one piece: a member of ``SETTLED``, ``failed`` or ``sync_off``."""
+    """What happened to one piece: a member of ``SETTLED``, ``failed`` or a refusal by the owner."""
     start, end, key = piece['capture_start'], piece['capture_end'], piece['key']
     if not piece['segments']:
         return 'no_words'
@@ -220,9 +225,11 @@ def _save_piece(save: '_Save', piece: dict) -> str:
         except NotFound:
             return 'staged_missing'
         cuts = piece_audio.slices(wav, start, parts)
-        # Read after the fetch: an owner who turned sync off since the audio was requested gets nothing (SCA-9622).
-        if not owner_cloud_sync.owner_allows(save.client, save.uid):
-            return 'sync_off'
+        # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
+        refusal, level = _policy(save.client, save.uid, save.row)
+        if refusal:
+            return refusal
+        save.level = level
         save.owe()
         results = [piece_audio.store(save.uid, save.target, at, pcm, save.level) for at, pcm in cuts]
     except Exception as error:
@@ -255,9 +262,9 @@ def _would_store(save, item, parts, duration) -> str:
 class _Save:
     """One save of one session into the live conversation that holds its words."""
 
-    def __init__(self, client, uid, session, origin, target, row, level, dry_run):
+    def __init__(self, client, uid, session, origin, target, row, level, dry_run, deadline):
         self.client, self.uid, self.session, self.origin, self.target = client, uid, session, origin, target
-        self.row, self.level, self.dry_run = row, level, dry_run
+        self.row, self.level, self.dry_run, self.deadline = row, level, dry_run, deadline
         self.segments = _segments(uid, row)
         self.artifacts = artifacts_for(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         self.counts: Tally[str] = Tally()
@@ -280,12 +287,18 @@ class _Save:
         return 'merging' if state == 'merging' else 'target_changed'
 
     def run(self, pieces) -> tuple[str, dict[str, str]]:
-        """The outcome, and the piece states that are still to be recorded."""
+        """The outcome, and the piece states that are still to be recorded.
+
+        Out of time, it ends early, but never before a piece is final. Pieces that are only looked at again come
+        back in the next save, so ending on those alone could repeat the same save for ever.
+        """
         states: dict[str, str] = {}
+        advanced = False
         for piece in pieces:
             result = _save_piece(self, piece)
-            if result == 'sync_off':
-                return 'sync_off', {p['key']: 'sync_off' for p in pieces}
+            if result in REFUSED:
+                moved = self._moved()
+                return (moved, {}) if moved else (result, states)
             self.counts[result] += 1
             if result != 'failed':
                 states[piece['key']] = STATE.get(result, result)
@@ -294,6 +307,9 @@ class _Save:
                     return moved, {}
                 go_session.settle_audio(self.uid, self.session, states, finished=False)
                 states = {}
+            advanced = advanced or result in FINAL
+            if advanced and not self.dry_run and time.monotonic() >= self.deadline:
+                break
         if self.dry_run:
             return 'saved', {}
         if moved := self._moved():
@@ -316,6 +332,7 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
 
     ``dry_run`` checks every piece the same way and writes nothing.
     """
+    deadline = time.monotonic() + SAVE_SECONDS
     listed = go_session.unsaved_audio(uid, session)
     if listed is None:
         SESSIONS.labels('gone').inc()
@@ -330,7 +347,7 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
         if outcome is None:
             try:
                 assert_batch_write_allowed(client, None, uid, conversation_ids=(target,))
-                work = _Save(client, uid, session, origin, target, row, level, dry_run)
+                work = _Save(client, uid, session, origin, target, row, level, dry_run, deadline)
                 counts = work.counts
                 outcome, states = work.run(pieces)
             except BatchPrivacyBlocked:
@@ -340,7 +357,7 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
     if dry_run:
         return {**counts, outcome: 1}
     if outcome in REFUSED:
-        states = {piece['key']: outcome for piece in pieces}
+        states = {**{piece['key']: outcome for piece in pieces}, **states}
     for name, count in counts.items():
         PIECES.labels(name).inc(count)
     if outcome not in OWED:
