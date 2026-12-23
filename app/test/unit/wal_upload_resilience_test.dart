@@ -59,6 +59,9 @@ class _UploadGateSpy implements SyncUploadGate {
   bool get hasActiveRecordingWaits => false;
 
   @override
+  bool isDailyProbe(String? filePath) => false;
+
+  @override
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) => false;
 
   @override

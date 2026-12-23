@@ -4317,7 +4317,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     Duration? maxCaptureAge,
     Duration? burstBudget,
   }) async {
-    final drain = SyncUploadDrain();
+    final drain = SyncUploadDrain(refusedBefore: (wal) => _uploadGate.isDailyProbe(wal.filePath));
     try {
       return await _drainUploads(drain, progress, liveCaptureOnly, maxCaptureAge, burstBudget);
     } finally {
@@ -4540,8 +4540,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         scanned = true;
       }
       final clockRecoveryTurn = drain.recoveryDue(pending);
-      bool inTurn(Wal wal) =>
+      bool inClockTurn(Wal wal) =>
           !clockRecoveryTurn || walCaptureTimeClass(wal, batchNowSeconds) == WalCaptureTimeClass.unknown;
+      final lead = drain.pending(pending).where(inClockTurn).firstOrNull;
+      if (lead == null) break;
+      // Refused files sort last. Until their turn they neither join a batch nor
+      // count as recordings waiting behind one.
+      final refusedTurn = drain.refused(lead);
+      bool inTurn(Wal wal) => inClockTurn(wal) && drain.refused(wal) == refusedTurn;
       // Deferred groups rejoin once all other groups in this turn have drained.
       final turn = drain.pending(pending).where(inTurn);
       bool waiting(Wal wal) => !deferredGroups.contains(drain.group(wal));
@@ -4588,7 +4594,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       }
       final drainGroup = drain.group(batch.first);
       if (!clockRecoveryTurn && (_drainGroupBatchCounts[drainGroup] ?? 0) >= maxBatchesPerRecordingPerDrain) {
-        final behind = drain.pending(pending).where((wal) => drain.group(wal) != drainGroup && waiting(wal)).length;
+        final behind = turn.where((wal) => drain.group(wal) != drainGroup && waiting(wal)).length;
         if (behind > 0) {
           deferredGroups.add(drainGroup);
           DebugLogManager.logEvent('local_upload_recording_deferred', {
@@ -4616,7 +4622,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             hasHeldSibling = true;
             break;
           }
-          if (pending(wal) && selected(wal) && (scanned || batch.contains(wal) || admits(wal))) {
+          if (pending(wal) &&
+              (selected(wal) || drain.refused(wal)) &&
+              (scanned || batch.contains(wal) || admits(wal))) {
             conversationCandidates.add(wal);
             if (conversationCandidates.length > batch.length) break;
           }
