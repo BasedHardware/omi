@@ -152,6 +152,11 @@ func TestPublishedSpeechIgnoresTheStoredDecision(t *testing.T) {
 	s.Plans.Clock = clock.System{}
 	speech := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)}
 	admitWithMetadata(t, s, "o", 1000, 100, `{}`, &session.AllowanceClaim{Seconds: 600, Period: thisMonth()})
+	// Nothing has settled: the stored decision (an allowance and a clock time) is the only thing
+	// in the table and none of it is speech.
+	if all, fresh, tagged, err := s.OwnerSpeech(t.Context(), "o"); err != nil || len(all) != 0 || len(fresh) != 0 || len(tagged) != 0 {
+		t.Fatalf("published before any speech settled: all %v fresh %v tagged %v: %v", all, fresh, tagged, err)
+	}
 	settleNext(t, s, "o", speech)
 	// A later admission rewrites the decision rows, so they are the newest tuples in the table.
 	admitWithMetadata(t, s, "o", 2000, 10, `{}`, &session.AllowanceClaim{Seconds: 600, Period: thisMonth()})
