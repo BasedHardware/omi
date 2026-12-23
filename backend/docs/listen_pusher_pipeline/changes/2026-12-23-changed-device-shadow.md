@@ -24,7 +24,9 @@ id, so a shared platform cannot prove one phone. Nothing is archived, appended, 
   files also need the [rollover identity rule](https://github.com/BasedHardware/omi/pull/29719).
 - `omi_record_wal_handoff_device_shadow_audio_seconds_total{outcome}`: `unmatched` is audio not proven to be
   on the server. It is an upper bound on missing audio.
-- Counts are comparisons, not people. A file is compared again after the coverage memo expires (6 hours by
+- `skip_not_ready` means the record was still transcribing or open. It and the errors count every attempt, because
+  the next retry checks again.
+- Other counts are comparisons, not people. A file is compared again after the coverage memo expires (6 hours by
   default). The `record` hash prefix in the log line groups files by recording.
 
 Recordings held by Go never reach this path. `omi_record_wal_handoff_go_mismatch_total{cause="device"}` counts them.

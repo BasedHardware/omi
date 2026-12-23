@@ -171,6 +171,18 @@ def test_errors_are_counted_apart_and_compared_again(phone, monkeypatch, state):
         assert results == {(state, 'rollover'): 1} and not seconds
 
 
+def test_a_record_still_transcribing_is_compared_once_it_is_ready(phone):
+    phone.rows[UNIT].update(state='queued')
+    for _ in range(2):
+        response, results, _ = counted(lambda: phone.post(headers=NEW_ID))
+        assert response.status_code == 409 and results == {('skip_not_ready', 'rollover'): 1}
+    phone.rows[UNIT].update(state='committed')
+    before = deepcopy(phone.rows)
+    response, results, seconds = counted(lambda: phone.post(headers=NEW_ID))
+    refused_unchanged(phone, response, before)
+    assert results == {('full', 'rollover'): 1} and seconds == {('matched',): 0.2}
+
+
 def test_a_broken_or_busy_comparison_never_changes_the_answer(phone, monkeypatch):
     before = deepcopy(phone.rows)
     with monkeypatch.context() as patch:
