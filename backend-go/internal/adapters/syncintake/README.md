@@ -132,3 +132,22 @@ fill, source-position or packet proof, retained formats requiring an
 unsupported decoder, and legacy ownership changes. No routing is enabled
 here. Record artifact reads require BUCKET_BATCH_PIPELINE and a matching
 encrypted, generation-pinned reference.
+
+## Phone retry after a missing GPU upload
+
+Deploy the worker, status readers and apid before enabling retries. Leave
+`GO_BATCH_PHONE_RETRY_ENABLED` off to stop new repairs. Require the second
+transcriber on every worker and apid. Set `GO_BATCH_PHONE_RETRY_PERCENT`
+to 0 for a pilot with `GO_BATCH_PHONE_RETRY_OWNER_SHA256` (hex SHA-256
+of one QA UID). A stable owner percentage and
+`GO_BATCH_PHONE_RETRY_PER_MINUTE` (1 through 128 missing chunks per
+process) limit new attempts. Account for all replicas before increasing traffic.
+
+Only the original owner and exact committed upload can repair a missing
+unsettled GPU chunk. Skip live or ambiguous device matches, refunded usage,
+changed privacy or epoch, and any previous handover. A fresh generation must
+read back byte for byte. Keep the same receipt and send only failed chunks
+through the existing second transcriber. A queued response keeps the phone
+copy. An empty retry result cannot report completion. Check
+`TestIncidentReplay` and `TestMissingRetry*` with the local emulators.
+Verify a full and partial failure on a QA phone before a wider rollout.
