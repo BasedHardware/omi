@@ -41,6 +41,8 @@ MAX_RETRY_WAIT_SECONDS = 3600
 RECONCILE_INTERVAL_SECONDS = 60
 # workerd's PaidReleaseRate: seconds of released audio it makes claimable per second.
 RELEASE_RATE = 4
+# workerd's CoverReleaseSeconds: the most audio one call releases.
+CALL_SECONDS = 8 * 3600
 # workerd fails a held chunk 6 days after staging. The review recovers what an intent could not.
 GIVE_UP_SECONDS = 6 * 24 * 3600
 
@@ -85,11 +87,23 @@ def _day_open(now: float) -> bool:
     return int(redis_db.r.get(_released_key(now)) or 0) < DAILY_SECONDS
 
 
+def _repeated(reply: dict) -> bool:
+    """A key whose first answer was lost gets that answer's state again, without its counts."""
+    return reply['state'] == 'processing' and reply['chunks'] == 0
+
+
+def _released_seconds(reply: dict | None) -> float:
+    if not reply:
+        return 0
+    return CALL_SECONDS if _repeated(reply) else reply['seconds']
+
+
 def _count_released(now: float, reply: dict | None) -> None:
-    if not reply or reply['seconds'] <= 0:
+    seconds = _released_seconds(reply)
+    if seconds <= 0:
         return
     try:
-        redis_db.r.incrby(_released_key(now), int(reply['seconds']))
+        redis_db.r.incrby(_released_key(now), int(seconds))
         redis_db.r.expire(_released_key(now), 2 * 86400)
     except Exception as error:  # noqa: BLE001 - the release is done; only the bound's count is lost
         logger.warning('event=go_paid_release outcome=bound_unwritten error=%s', type(error).__name__)
@@ -133,9 +147,10 @@ def reconcile(limit: int = 4) -> int:
         answered += 1
         state = reply['state'] if reply else 'nothing_owed'
         logger.info('event=go_paid_release outcome=%s uid=%s chunks=%d', state, uid, reply['chunks'] if reply else 0)
-        if reply and reply['seconds'] > 0 and reply.get('over_limit'):
+        seconds = _released_seconds(reply)
+        if reply and seconds > 0 and (reply.get('over_limit') or _repeated(reply)):
             # One call releases 8 h at most. Ask for the rest when workerd has worked through these.
-            store.defer(snapshot, due_at=now + reply['seconds'] / RELEASE_RATE, attempts=0, key=store.new_key())
+            store.defer(snapshot, due_at=now + seconds / RELEASE_RATE, attempts=0, key=store.new_key())
         else:
             store.finish(snapshot)
     try:

@@ -255,6 +255,17 @@ def test_a_long_backlog_is_asked_for_again_until_nothing_more_fits(workerd):
     assert workerd.settled == [('again', 'owner', 7200.0), ('finish', 'owner')]
 
 
+def test_a_release_whose_answer_was_lost_is_asked_for_the_rest_and_counted_in_full(workerd):
+    workerd.rows = [Snapshot('owner')]
+    workerd.reply['owner'] = {'state': 'processing', 'chunks': 0, 'seconds': 0.0}  # the same key, answered again
+    assert go_paid_release.reconcile() == 1
+    assert workerd.settled == [('again', 'owner', 7200.0)]
+    assert workerd.redis[go_paid_release._released_key(NOW)] == 28800
+    workerd.reply['owner'] = {'state': 'none', 'chunks': 0, 'seconds': 0.0}
+    assert go_paid_release.reconcile() == 1
+    assert workerd.settled[-1] == ('finish', 'owner')
+
+
 def test_an_intent_older_than_the_hold_is_given_up_loudly(workerd):
     workerd.rows = [Snapshot('late', age=7 * DAY)]
     assert go_paid_release.reconcile() == 0
