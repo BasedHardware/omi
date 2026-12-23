@@ -178,7 +178,9 @@ PhoneOnlyAlertState? phoneOnlyAlert({
   // Keyed by the episode: a phone that frees space and fills again is a new trigger. The episode
   // start is minted again on launch, so a snoozed card comes back after a restart while recording
   // is still paused, which errs on the side of not losing audio.
-  if (storage != null) add(PhoneOnlyTrigger.storage, 'storage:${storage.engagedAt.millisecondsSinceEpoch}');
+  if (storage != null && !storage.isEarlyWarning) {
+    add(PhoneOnlyTrigger.storage, 'storage:${storage.engagedAt.millisecondsSinceEpoch}');
+  }
   for (final r in kept) {
     if (_canSend(r) && !_inBacklog(r) && phoneOnlyAgeDays(r, now) >= phoneOnlyWarnAgeDays) {
       add(PhoneOnlyTrigger.aging, 'aging:${r.id}');
