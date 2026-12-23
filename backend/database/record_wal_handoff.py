@@ -12,6 +12,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from utils.conversations.fragment_visibility import is_completed_rule_discard
+from utils.request_validation import parse_sync_filename_timestamp
 from utils.sync.recording_session_target import TRAILING_AUDIO_SECONDS
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
@@ -596,6 +597,16 @@ def original_in_target(first, target, entry):
     first_start, first_end, start, end = (t.timestamp() for t in bounds)
     capture = entry.get('capture_start')
     samples = entry.get('sample_count')
+    # Receipt names repeat the capture time after the unique file ID.
+    # The decoder reads the first clock and staging reads the last one.
+    name = entry.get('name')
+    if not isinstance(name, str):
+        return False
+    try:
+        if parse_sync_filename_timestamp(name, enforce_window=False) != capture:
+            return False
+    except (ValueError, ArithmeticError):
+        return False
     return (
         type(capture) in (int, float)
         and type(samples) is int
