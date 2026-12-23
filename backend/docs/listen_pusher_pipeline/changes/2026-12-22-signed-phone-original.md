@@ -68,3 +68,18 @@ Missing, split or inconsistent links refuse admission. Removal of the link
 or its card invalidates later polling and downloads. Quarantine or partial
 deletion on either recording blocks the entire original because a deleted
 time interval cannot safely be mapped to the original packet bytes.
+
+## Keep rollover originals within the recording that owns their erasure
+
+The [separate original](../sync-and-recovery.md#signed-phone-original-retention)
+is stored and erased under the later recording. The manifest freshness check
+allows a file timestamp up to 30 minutes outside that recording. Before
+reserving storage or acknowledging custody, require both recording windows
+in order, the full file duration from its Opus samples inside the later
+window, and a start more than 60 seconds after the first recording ends.
+This leaves room for trailing audio after the last recognized word.
+
+[Both upload routes and status polling](../../../tests/unit/test_record_wal_original.py)
+reject ambiguous intervals, including changes during upload or readback.
+The phone keeps its copy. Existing playback privacy checks, packet replay,
+erasure scope and the default-off writer key are unchanged.

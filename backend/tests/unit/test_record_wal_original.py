@@ -1,6 +1,7 @@
 """Signed chunk-only uploads on both real multipart routes with synthetic stores."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import hashlib
 
@@ -11,7 +12,16 @@ from tests.unit.test_record_wal_handoff import Blob
 from database import record_wal_handoff as receipts
 from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.test_record_wal_handoff import UID, CID, ROW_PATH, NS, world  # noqa: F401
-from tests.unit.test_record_wal_rollover import UNIT, SEGMENT, ORIGIN, OWNER, rollover, outcomes, conflict  # noqa: F401
+from tests.unit.test_record_wal_rollover import (
+    UNIT,
+    SEGMENT,
+    ORIGIN,
+    OWNER,
+    FIRST,
+    rollover,
+    outcomes,
+    conflict,
+)  # noqa: F401
 from tests.unit.test_record_wal_rollover_s1 import archived, selected_s1, claim, evidence  # noqa: F401
 from tests.unit.test_record_wal_packet_diff import (
     _stage_record_job,
@@ -21,6 +31,8 @@ from tests.unit.test_record_wal_packet_diff import (
 )
 from tests.unit.test_sync_capture_time_skew import client  # noqa: F401
 from utils.batch_pipeline import record_wal_original as original
+from utils.sync import provenance
+from utils.sync.lanes import parse_sync_filename_timestamp
 
 KEY = 'RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY'
 
@@ -47,6 +59,13 @@ def chunks(selected_s1, monkeypatch):
 
     monkeypatch.setattr(Blob, 'upload_from_string', write)
     case = selected_s1
+    case.capture = datetime.fromtimestamp(parse_sync_filename_timestamp(case.name), timezone.utc)
+    case.rows[FIRST].update(
+        started_at=case.capture - timedelta(hours=1), finished_at=case.capture - timedelta(minutes=3)
+    )
+    case.rows[ROW_PATH].update(
+        started_at=case.capture - timedelta(minutes=1), finished_at=case.capture + timedelta(minutes=1)
+    )
     ref = dict(
         bucket=case.pack.bucket.name,
         path=f"chunks/{UID}/{CID}/original",
@@ -65,6 +84,68 @@ def chunks(selected_s1, monkeypatch):
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     case.signed = evidence(claim(case.name))
     return case
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+@pytest.mark.parametrize('case', ['first_only', 'first_tail', 'spanning_start', 'spanning_end', 'missing', 'naive'])
+def test_ambiguous_original_never_reserves(chunks, world, route, case, monkeypatch):
+    from routers import sync
+
+    # Exercise the real manifest time check. Its 30-minute allowance cannot assign custody.
+    monkeypatch.setattr(sync, '_capture_matches_server_conversation', provenance.capture_matches_server_conversation)
+    monkeypatch.setattr(
+        provenance, 'read_metadata', lambda db, uid, cid, **kw: chunks.rows['users', uid, 'conversations', cid]
+    )
+    first, target = chunks.rows[FIRST], chunks.rows[ROW_PATH]
+    if case == 'first_only':
+        first['finished_at'] = chunks.capture + timedelta(minutes=1)
+        target.update(
+            started_at=chunks.capture + timedelta(minutes=10), finished_at=chunks.capture + timedelta(minutes=11)
+        )
+    elif case == 'first_tail':
+        first['finished_at'] = chunks.capture - timedelta(seconds=40)
+        target['started_at'] = chunks.capture - timedelta(seconds=20)
+    elif case == 'spanning_start':
+        target['started_at'] = chunks.capture + timedelta(milliseconds=100)
+    elif case == 'spanning_end':
+        target['finished_at'] = chunks.capture + timedelta(milliseconds=199)
+    elif case == 'missing':
+        del first['started_at']
+    else:
+        first['started_at'] = first['started_at'].replace(tzinfo=None)
+    before = deepcopy(chunks.rows)
+    counts = outcomes()
+    conflict(chunks.post(headers=chunks.signed, route=route))
+    assert outcomes() - counts == {(route, 's1_authority_refused'): 1}
+    assert chunks.rows == before and not world.bucket.rows and world.bucket.attempts == 0
+
+
+@pytest.mark.parametrize('route', ['sync', 'receipt'])
+def test_exact_file_bounds_and_retry_after_timing_change(chunks, world, route):
+    chunks.rows[ROW_PATH].update(started_at=chunks.capture, finished_at=chunks.capture + timedelta(milliseconds=200))
+    response = chunks.post(headers=chunks.signed, route=route)
+    assert response.status_code == 202
+    job = response.json()['job_id']
+    assert receipts.read_status(world.client, NS, UID, job, poll=True)['reason_code'] == 'original_stored'
+    chunks.rows[FIRST]['finished_at'] = chunks.capture - timedelta(seconds=20)
+    conflict(chunks.post(headers=chunks.signed, route=route))
+    with pytest.raises(receipts.HandoffConflict, match='interval'):
+        receipts.read_status(world.client, NS, UID, job, poll=True)
+    assert receipts.read_original_audio(world.client, NS, UID, CID, job)
+    assert world.bucket.attempts == 1
+
+
+def test_interval_rechecked_after_poll_download(chunks, world, monkeypatch):
+    job = chunks.post(headers=chunks.signed).json()['job_id']
+    read = Blob.download_as_bytes
+
+    def shorten(self, **opts):
+        chunks.rows[ROW_PATH]['finished_at'] = chunks.capture + timedelta(milliseconds=100)
+        return read(self, **opts)
+
+    monkeypatch.setattr(Blob, 'download_as_bytes', shorten)
+    with pytest.raises(receipts.HandoffConflict, match='interval'):
+        receipts.read_status(world.client, NS, UID, job, poll=True)
 
 
 @pytest.mark.parametrize('route', ['sync', 'receipt'])
@@ -173,7 +254,9 @@ def test_no_archive_outside_signed_trial(chunks, world, monkeypatch, change):
     assert chunks.rows == before
 
 
-@pytest.mark.parametrize('change', ['consent', 'delete', 'session', 'engine', 'uploader', 'revision', 'first'])
+@pytest.mark.parametrize(
+    'change', ['consent', 'delete', 'session', 'engine', 'uploader', 'revision', 'first', 'interval']
+)
 def test_race_during_upload_never_acknowledges(chunks, world, change):
     def mutate():
         if change == 'consent':
@@ -187,6 +270,8 @@ def test_race_during_upload_never_acknowledges(chunks, world, change):
             chunks.rows[ROW_PATH]['client_device_id'] = 'another'
         elif change == 'revision':
             chunks.rows[ROW_PATH]['record_upload_revision'] += 1
+        elif change == 'interval':
+            chunks.rows[FIRST]['finished_at'] = chunks.capture
         else:
             chunks.rows[ROW_PATH]['external_data']['recording_session_id'] = 'new'
 
@@ -469,7 +554,6 @@ def test_play_original_separately_from_live_audio(chunks, world, client, monkeyp
 )
 def test_original_playback_refusals(chunks, world, client, monkeypatch, original_audio, change):
     from routers import sync
-    from tests.unit.test_record_wal_rollover import FIRST
 
     job = chunks.post(headers=chunks.signed).json()['job_id']
     url = original_audio(job)
@@ -523,8 +607,6 @@ def test_original_playback_refusals(chunks, world, client, monkeypatch, original
 def test_partial_deletion_or_quarantine_blocks_acceptance_and_readback(
     chunks, world, original_audio, client, monkeypatch, field, side
 ):
-    from tests.unit.test_record_wal_rollover import FIRST
-
     row = chunks.rows[FIRST if side == 'first' else ROW_PATH]
     value = [{'start': 1, 'end': 2}] if field == 'deleted_spans' else True
     row[field] = value
