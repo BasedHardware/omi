@@ -68,8 +68,9 @@ WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS
 GROUP BY 1;
 ```
 
-`conflict` (other audio has the piece's name) and `no_retained_text` (its text
-is not in the conversation) also have no saved copy. Keep the staged files of
+`conflict` (other audio has the piece's name), `no_retained_text` (its text
+is not in the conversation) and `survivor_sync_off` (merged into a conversation
+with cloud sync off) also have no saved copy. Keep the staged files of
 those pieces: exclude them from any earlier deletion by `audio_state`.
 
 If the backfill cannot finish in time, extend the 14-day exception in code and
