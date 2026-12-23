@@ -633,6 +633,11 @@ def _iter_user_data_export_from_spool(
                     or str(row.get("conversation_id") or "") in quarantined_conv_ids
                 ):
                     continue
+                parent = row.get("conversation_id")
+                if parent and (
+                    not isinstance(parent, str) or '/' in parent or conversations_db.export_deleted_ids(uid, [parent])
+                ):
+                    continue
                 request = dict(row)
                 storage_id = request.get("storage_id")
                 state = request["state"]
