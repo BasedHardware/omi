@@ -111,6 +111,7 @@ for _stage in (
     'raw_pack',
     'raw_capacity',
     'raw_timeout',
+    'raw_held',
     'window_tail',
 ):
     WOULD_DROP.labels(stage=_stage).inc(0)
