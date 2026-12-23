@@ -179,9 +179,10 @@ The third batch HPA signal, `omi_batch_pipeline_scheduled_floor_replicas`, holds
 weekday floor (Mon-Fri 08:00Z to Tue-Sat 04:00Z) and an off-peak floor. The static
 values are 10 and 6. David approved a measured floor on 2026-12-22 (SCA-5987):
 
-- `charts/monitoring/batch-cost/auto-floor-recording-rules.yaml` records HPA demand in
-  L4 workers every 5 minutes. Each floor is the 7-day p95 of its own hours, clamped to
-  4-14 on weekdays and 3-8 off-peak. The 0.56 HPA target is the only headroom.
+- `omi-batch-gpu-auto-floor` under `additionalPrometheusRulesMap` in
+  `charts/monitoring/kube-prometheus-stack/prod_omi_monitoring_values.yaml` records HPA
+  demand in L4 workers every 5 minutes. Each floor is the 7-day p95 of its own hours,
+  clamped to 4-14 on weekdays and 3-8 off-peak. The 0.56 HPA target is the only headroom.
 - The adapter reads `omi:batch_gpu_auto_floor_replicas`. While that series is absent or
   15 minutes old, or its hours have under 24 h of samples, the floor is 10 or 6.
 
@@ -199,12 +200,15 @@ values are 10 and 6. David approved a measured floor on 2026-12-22 (SCA-5987):
 - **A floor above the HPA maximum does nothing.** The live maximum was 12 on 2026-12-22,
   so 13 and 14 hold 12 workers until the pool maximum and then the HPA maximum are raised.
 
-**Holiday rollout:** install the recording rules first. Switch the adapter only after a
-normal weekday is in the window (2027-01-05 to 2027-01-08).
+**Holiday rollout:** install the recording rules first: dispatch
+`gcp_cloud_run_metrics_egress.yml` from `main` with `environment=prod`, `scope=all`,
+`import_grafana=false`, `adapter_only=false`. It does not touch the adapter. Switch
+the adapter only after a normal weekday is in the window (2027-01-05 to 2027-01-08).
 
-**Back to the static floor:** `kubectl -n prod-omi-monitoring delete prometheusrule
-omi-batch-gpu-auto-floor`. The adapter answers 10 or 6 within 15 minutes, with no HPA,
-adapter or pod change. Applying the file again resumes from the samples already recorded.
+**Back to the static floor:** remove the `omi-batch-gpu-auto-floor` entry from
+`additionalPrometheusRulesMap`, merge, and dispatch the same workflow with the same inputs.
+Helm deletes the PrometheusRule and the adapter answers 10 or 6 within 15 minutes, with no
+HPA, adapter or pod change. Restoring the entry resumes from the samples already recorded.
 
 Alerts in `alerts/batch-gpu-capacity.json`: `omi-batch-gpu-ramp-pending` (Pending worker
 in the weekday ramp), `omi-batch-gpu-fresh-wait-rising` (fresh first-lease p95 over 102 s)

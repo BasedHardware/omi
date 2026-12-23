@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, TypeAdapter, Valida
 
 from config.plan_catalog import allocation_limit
 from database import conversations, fair_use, legal_holds, support_actions, user_usage, users
+from database.conversation_disclosure import disclose
 from database.support_actions import ActionContext, ActionRecord
 from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline.owner_cancel import CancelDisabled
@@ -473,6 +474,7 @@ def show_conversation(
         conversation = conversations.get_conversation(
             args.uid, args.conversation_id, include_transcript_decode_status=True
         )
+        conversation = disclose(args.uid, conversation).row
         if not conversation:
             record.summary = {'found': False}
             raise HTTPException(status_code=404, detail='Conversation not found')

@@ -2807,6 +2807,7 @@ def get_public_shared_conversation_bounded(
             [conversation_ref, marker_ref],
             field_paths=[
                 'visibility',
+                'recording',
                 'deleted',
                 'is_locked',
                 'pre_pairing_quarantined',
@@ -2836,7 +2837,7 @@ def get_public_shared_conversation_bounded(
     if not isinstance(raw, dict):
         return None
 
-    if is_soft_deleted(raw) or is_pre_pairing_quarantined(raw):
+    if raw.get('recording') or is_soft_deleted(raw) or is_pre_pairing_quarantined(raw):
         return None
 
     visibility = raw.get('visibility')
