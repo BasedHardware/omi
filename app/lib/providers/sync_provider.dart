@@ -1261,6 +1261,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       final released = await _phoneLedger.releaseLinkedAudioForUpgrade(maxSeconds: maxSeconds);
       if (released > 0 && _isCurrent(generation)) await syncWals(trigger: WakeTrigger.phoneBacklogReady);
     } catch (e) {
+      // omi-ux-allow: silent-catch -- nobody asked for it; the audio stays on the phone
       Logger.debug('SyncProvider: linked audio release after an upgrade failed: ${e.runtimeType}');
     }
   }
