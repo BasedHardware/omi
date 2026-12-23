@@ -233,53 +233,86 @@ void main() {
       await sync.stop();
     });
 
-    group('a record wait on audio kept for the allowance', () {
+    group('a record wait while the account is out of minutes', () {
       Wal waiting(String name) => uploaded(name)
         ..status = WalStatus.miss
         ..jobId = null
         ..noteRecordWait(nowSeconds: nowSeconds, longestServerHint: false);
+      Wal stuck(String name) => waiting(name)
+        ..onDeviceOnly = true
+        ..capturedOnDeviceOnly = false
+        ..keptForAllowance = true;
 
-      test('is cleared when the phone keeps the audio, so renewed minutes can send it', () async {
+      Future<int> drain(Wal wal, UploadFilesResult Function() answer) async {
         SharedPreferencesUtil().uid = 'owner-a';
         PhoneFirst.update(active: true, capable: true);
         await PhoneFirst.recordAllowance(owner: PhoneFirst.captureAllowanceOwner()!, freeOutOfMinutes: true, at: now);
-        final sync = LocalWalSyncImpl(_Listener(), now: () => now, persistWals: (_) async {});
-        final wal = waiting('wait.bin');
+        var uploads = 0;
+        final gate = SyncUploadGate(
+            limiter: SyncRateLimiter.instance,
+            fairUseStatusLoader: () async => {'stage': 'none'},
+            uploader: (files,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async {
+              uploads++;
+              return answer();
+            });
+        final sync = LocalWalSyncImpl(_Listener(), now: () => now, persistWals: (_) async {}, uploadGate: gate);
+        await File('${dir.path}/${wal.filePath}').writeAsBytes([1, 2, 3]);
         sync.testWals = [wal];
-        expect(await sync.keepIfKnownOutOfMinutes([wal], sync.sessionGeneration), isTrue);
+        await sync.syncAll();
+        await sync.stop();
+        return uploads;
+      }
+
+      test('the server is asked, and its kept_on_device answer lets the phone transcribe it', () async {
+        final wal = waiting('kept.bin');
+        expect(await drain(wal, UploadFilesResult.kept), 1);
         expect(wal.recordWaitCopy, isFalse);
         expect(wal.processing, WalProcessing.phoneAllowance);
-        expect(wal.processing.canRunLocally(overflowEnabled: false), isTrue);
-        expect(await sync.releaseKeptAudioForUpload(), 1);
-        await sync.stop();
       });
 
-      test('is cleared when a row already saved in that state loads', () {
-        final stuck = waiting('stuck.bin')
-          ..onDeviceOnly = true
-          ..capturedOnDeviceOnly = false
-          ..keptForAllowance = true;
-        expect(stuck.processing, WalProcessing.phoneBackup);
-        final loaded = Wal.fromJson(stuck.toJson());
-        expect(loaded.recordWaitCopy, isFalse);
+      test('a server that still holds the record keeps it waiting, never transcribed twice', () async {
+        final wal = waiting('held.bin');
+        final uploads = await drain(
+            wal,
+            () => throw const SyncUploadHttpException(503, 'pending',
+                reasonCode: 'record_capture_pending', recordingWaitSeconds: 1800));
+        expect(uploads, 1);
+        expect(wal.recordWaitCopy, isTrue);
+        expect(wal.processing, WalProcessing.cloud);
+        expect(wal.processing.canRunLocally(overflowEnabled: true), isFalse);
+      });
+
+      test('a row an older build left stuck returns to the upload path on load', () async {
+        final row = stuck('stuck.bin')..retryCount = walMaxAutoRetries;
+        expect(row.processing, WalProcessing.phoneBackup);
+        final loaded = Wal.fromJson(row.toJson());
+        expect(loaded.recordWaitCopy, isTrue);
+        expect(isAutoUploadEligible(loaded, nowSeconds: nowSeconds), isTrue);
+        expect(await drain(loaded, UploadFilesResult.kept), 1);
         expect(loaded.processing, WalProcessing.phoneAllowance);
+        expect(Wal.fromJson(loaded.toJson()).processing, WalProcessing.phoneAllowance);
       });
 
-      test('stays on a recording that is only waiting, or is linked to a transcript', () {
+      test('other rows load unchanged', () {
         final plain = Wal.fromJson(waiting('plain.bin').toJson());
-        expect(plain.recordWaitCopy, isTrue);
-        expect(plain.processing, WalProcessing.cloud);
-        for (final link in <void Function(Wal)>[
+        expect((plain.recordWaitCopy, plain.processing), (true, WalProcessing.cloud));
+        for (final change in <void Function(Wal)>[
           (wal) => wal.conversationId = 'conversation',
           (wal) => wal.keptForTranscriptRecovery = true,
+          (wal) => wal.capturedOnDeviceOnly = true,
         ]) {
-          final linked = waiting('linked.bin')
-            ..onDeviceOnly = true
-            ..capturedOnDeviceOnly = false
-            ..keptForAllowance = true;
-          link(linked);
-          final loaded = Wal.fromJson(linked.toJson());
-          expect(loaded.recordWaitCopy, isTrue);
+          final row = stuck('other.bin');
+          change(row);
+          final loaded = Wal.fromJson(row.toJson());
+          expect(loaded.onDeviceOnly, isTrue);
           expect(loaded.processing, WalProcessing.phoneBackup);
         }
       });

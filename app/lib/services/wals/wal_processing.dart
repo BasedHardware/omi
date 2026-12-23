@@ -46,11 +46,22 @@ extension WalProcessingPolicy on Wal {
     repairAllowanceRecordWait();
   }
 
-  /// Audio kept for the monthly allowance has no server record to wait for, unless it is
-  /// linked to a live transcript. A wait left on it would hide it from the on-device runner
-  /// and from "Use this month's minutes", so nothing could ever move it.
+  /// The server last said it may already hold this recording, and no linked conversation on this
+  /// phone can settle that. Only its next answer can: transcribing here could make a duplicate.
+  bool get needsServerRecordAnswer => recordWaitCopy && conversationId == null && !keptForTranscriptRecovery;
+
+  /// Older builds kept such a recording for the monthly allowance without asking the server again,
+  /// and nothing could move it. Send it back to the upload path it came from.
   void repairAllowanceRecordWait() {
-    if (onDeviceOnly && keptForAllowance && conversationId == null && !keptForTranscriptRecovery) clearRecordWait();
+    if (onDeviceOnly &&
+        keptForAllowance &&
+        capturedOnDeviceOnly == false &&
+        onDeviceConversation == null &&
+        needsServerRecordAnswer) {
+      onDeviceOnly = false;
+      keptForAllowance = false;
+      retryCount = 0;
+    }
   }
 
   WalProcessing get processing {
