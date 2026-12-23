@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -202,8 +203,12 @@ class Phone {
     // What main, SyncProvider and UserProvider do once per cold start, before the first pass.
     await gate.reconcileFairUseStatus();
     await sync.resetExhaustedAutoRetries();
-    final cloudSync = await getPrivateCloudSyncEnabled();
-    if (cloudSync != null) waits.confirmAccountSync(owner, cloudSync);
+    // The app's own getter needs a Firebase session, so read its route directly.
+    final setting =
+        await makeApiCall(url: '${Env.apiBaseUrl}v1/users/private-cloud-sync', headers: {}, method: 'GET', body: '');
+    if (setting?.statusCode == 200) {
+      waits.confirmAccountSync(owner, (jsonDecode(setting!.body) as Map)['private_cloud_sync_enabled'] == true);
+    }
     await sync.testWalIoQuiescent;
   }
 
