@@ -25,12 +25,7 @@ import pytest
 
 import utils.conversations.merge_conversations as merge
 
-
-@pytest.fixture(autouse=True)
-def no_regional_routes(monkeypatch):
-    monkeypatch.setattr(
-        merge.lifecycle_service.merge_jobs.raw_live_routes, 'committed_and_pending_routes', lambda *a, **kw: []
-    )
+pytestmark = pytest.mark.usefixtures('no_regional_merge_routes')
 
 
 class _FakeBucket:

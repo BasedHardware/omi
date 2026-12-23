@@ -5,6 +5,13 @@ pending marker. Both can outlive session completion. The [manual merge contract]
 now covers each socket, including reconnects. If registration fails, Listen rolls over to a
 fresh generation with a writer in the create. An ambiguous registration stays blocking.
 
+On ordinary rollover or transcript decode failure, Listen redirects late frames to the
+successor and flushes only the old recording. Its writer retires after the last held pack
+settles and all storage calls return, even if the socket stays open. Shutdown drains held
+packs first, then waits for writer settlements before background cancellation and client
+closure. Settlements share the remaining drain budget with a two-second minimum. A timeout
+leaves unresolved writers protected.
+
 ## Rollout and rollback
 
 1. Drain old manual merge workers and outstanding jobs before switching versions. In particular,

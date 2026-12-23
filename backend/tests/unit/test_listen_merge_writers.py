@@ -1,6 +1,9 @@
 """Manual merge versus active Listen writers. Only synthetic Firestore and storage clients."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
@@ -9,13 +12,16 @@ from database import _client, conversation_tombstones, go_conversation_purge, ra
 from database import conversation_merge_jobs as jobs, listen_audio_writers as writers, recording_sessions
 from database.conversation_merge_policy import UploadPending
 from database.record_audio import fence_record_audio_removal
+from routers.listen.conversations import _LifecyclePlan
 from tests.unit.fixtures.listen_merge import SOURCES, attempt as attempt
 from tests.unit.test_audio_durable_outbox import remote  # noqa: F401
+from tests.unit.test_listen_process_pending_shutdown import _CreateConversationController, _CreateConversationHost
 from tests.unit.test_live_audio_hold import (
     Account,
     gate_down,
     gate_up,
     host,
+    quick as quick,
     settled,
     speak,
     stalled as stalled,
@@ -25,6 +31,7 @@ from tests.unit.test_raw_live_receipt_recovery import CID, UID, _route, world  #
 from utils.conversations import merge_conversations_job as coordinator
 from utils.other import live_audio_hold, storage
 from utils.other.live_audio_archive import LiveAudioArchive
+from utils.transcribe_decisions import ConversationLifecycleAction
 
 LEGACY_GUARD = 'LISTEN_MERGE_LEGACY_GUARD_ENABLED'
 
@@ -131,6 +138,71 @@ async def test_merge_preserves_sources_until_retry_commits(recording, attempt, m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('decode_failure', [False, True])
+async def test_rollover_drains_old_writer_while_successor_keeps_recording(recording, attempt, stalled, decode_failure):
+    h = _CreateConversationHost()
+    h.request.uid = UID
+    h.request.onboarding_mode = False
+    h.private_cloud_sync_enabled = True
+    h.state.current_conversation_id = CID
+    h.transcripts = SimpleNamespace(flush_speaker_assignments=AsyncMock())
+    archive = LiveAudioArchive(host())
+    h.receiver = SimpleNamespace(raw_archive=archive)
+    controller = _CreateConversationController(h)
+    controller.process_conversation = AsyncMock(return_value=True)
+    assert await archive.resume_writer(CID)
+    await speak(archive, 0, 1, CID)
+
+    if decode_failure:
+        await controller.rollover_after_transcript_decode_failure()
+    else:
+        plan = _LifecyclePlan(ConversationLifecycleAction.process_and_create_new, recording.source)
+        assert await controller._lifecycle_act(CID, plan)
+    await until(lambda: stalled.running == 1)
+    controller.process_conversation.assert_awaited_once_with(CID)
+    successor = h.state.current_conversation_id
+    assert successor != CID
+    payload = next(args[1] for name, args, _ in h.calls if name == 'create_in_progress_conversation')
+    successor_ref = recording.ref.parent.document(successor)
+    successor_ref.create(payload)
+    # A frame bound just before the rollover must join the successor, never the retired pack.
+    await speak(archive, 1, 1, CID)
+    assert archive.packs[0].conversation_id == successor
+    job = recording.admit()
+    assert attempt(job) == 'wait'
+    gate_up(recording, UID)
+    try:
+        stalled.release.set()
+        await until(lambda: archive.failed)
+        assert archive.uncommitted and recording.source[writers.WRITERS]
+        assert attempt(job) == 'wait'
+    finally:
+        gate_down(recording, UID)
+        archive._retry_now.set()
+    await until(lambda: not recording.source[writers.WRITERS])
+    assert attempt(job) == 'merged'
+    assert successor_ref.get().to_dict()[writers.WRITERS]
+    assert archive.packs[0].conversation_id == successor
+    await archive.leave()
+    await live_audio_hold.drain_held_audio()
+    assert not successor_ref.get().to_dict()[writers.WRITERS]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('with_pack', [False, True])
+async def test_shutdown_drains_settlements_including_those_started_by_the_last_pack(recording, with_pack):
+    archive = LiveAudioArchive(host())
+    assert await archive.resume_writer(CID)
+    if with_pack:
+        await speak(archive, 0, 1, CID)
+    archive.hand_over()
+    assert recording.source[writers.WRITERS]
+    await live_audio_hold.drain_held_audio()
+    assert not recording.source[writers.WRITERS]
+    assert archive.audio.committed == (16000 if with_pack else 0)
+
+
+@pytest.mark.asyncio
 async def test_startup_failure_releases_only_this_socket(recording):
     archive = LiveAudioArchive(host())
     recording.source.update(writers.initial('prior'))
@@ -161,15 +233,17 @@ async def test_independent_reconnects_and_claim(recording):
 
 
 @pytest.mark.asyncio
-async def test_cancellation_waits_for_storage_thread(recording, stalled, monkeypatch):
-    monkeypatch.setattr(live_audio_hold, 'HOLD_SECONDS', 0.2)
-    monkeypatch.setattr(live_audio_hold, 'SETTLE_WAIT_SECONDS', 0.02)
+async def test_cancellation_waits_for_storage_thread(recording, stalled, quick):
+    quick(HOLD_SECONDS=0.2, SETTLE_WAIT_SECONDS=0.02)
     archive = LiveAudioArchive(host())
     assert await archive.resume_writer(CID)
     await speak(archive, 0, 1, CID)
     await archive.leave()
     await until(lambda: stalled.running == 1)
     await settled(archive)
+    quick(DRAIN_SECONDS_AFTER_SIGTERM=0, DRAIN_FLOOR_SECONDS=0.01, WRITER_DRAIN_FLOOR_SECONDS=0.01)
+    await asyncio.wait_for(live_audio_hold.drain_held_audio(), timeout=1)
+    assert stalled.running == 1
     assert not archive.uncommitted and recording.source[writers.WRITERS]
     job = recording.admit()
     assert jobs.claim(job['job_id'])

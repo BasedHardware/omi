@@ -159,6 +159,15 @@ class LiveConversationController:
             return archive
         return None
 
+    async def _switch_recording(self, cid: str, *, rotating: bool = False) -> None:
+        previous = self.host.state.current_conversation_id
+        self.host.state.current_conversation_id = cid
+        # Explicit rotations already fence and seal the old recording in _rotate_recording.
+        if previous and previous != cid and not rotating:
+            archive = self._writer_archive()
+            if archive is not None:
+                await archive.retire_writer(previous, cid)
+
     async def _resume_writer(self, cid: str) -> bool:
         archive = self._writer_archive()
         return archive is None or await archive.resume_writer(cid)
@@ -400,7 +409,7 @@ class LiveConversationController:
         ):
             return False
         await self._persist_policy_and_arm_quiet_check(binding['conversation_id'])
-        self.host.state.current_conversation_id = binding['conversation_id']
+        await self._switch_recording(binding['conversation_id'])
         self.host.recording_session_ids_by_conversation[binding['conversation_id']] = self.host.recording_session_id
         self._adopt_capture_timeline(binding['conversation_id'], (existing or {}).get('started_at'))
         if self.host.use_custom_stt and not existing.get('uses_custom_stt', False):
@@ -1137,7 +1146,7 @@ class LiveConversationController:
             self._rotation_pointer_confirmed = True
 
         # Switch only after the continuation transaction or its readback confirms the successor.
-        self.host.state.current_conversation_id = conversation_id
+        await self._switch_recording(conversation_id, rotating=bool(supersede))
         if pointer_required:
             await self.host.persistence.call(redis_db.set_in_progress_conversation_id, request.uid, conversation_id)
         # Fresh v2 generation: the origin is pinned by the receiver at the

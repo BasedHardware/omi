@@ -65,6 +65,7 @@ class LiveAudioArchive:
         self.capture_session_id = uuid.uuid4().hex
         self.durable = audio_outbox_enabled()
         self._writers: dict[str, tuple[str, ExecutorFutureTracker]] = {}
+        self._retiring_writers: set[str] = set()
         # Keep refused packs and retry them, instead of ending the session (SCA-10543).
         self.hold = self.durable and live_audio_hold_enabled()
         self.audio = hold.SessionAudio()
@@ -145,7 +146,7 @@ class LiveAudioArchive:
             except Exception as error:
                 logger.warning('event=listen_audio_writer outcome=settlement_uncertain type=%s', type(error).__name__)
 
-        start_background_task(finish(), name='listen_audio_writer_settlement')
+        hold.track_settlement(start_background_task(finish(), name='listen_audio_writer_settlement'))
 
     async def _negotiate_shared_receipts(self) -> bool:
         query = getattr(getattr(self.host.request, 'websocket', None), 'query_params', {})
@@ -211,6 +212,27 @@ class LiveAudioArchive:
                 self.retargets[key] = successor
             while len(self.retargets) > 64:
                 self.retargets.pop(next(iter(self.retargets)))
+
+    async def retire_writer(self, previous: str, successor: str) -> None:
+        """Fence a plain rollover without holding up the successor on a storage retry."""
+        if previous not in self._writers:
+            return
+        await self.retarget(previous, successor)
+        async with self.lock:
+            for channel, pack in list(self.packs.items()):
+                if pack.conversation_id == previous:
+                    await self.flush(channel)
+            self._retiring_writers.add(previous)
+            self._finish_if_retired(previous)
+
+    def _finish_if_retired(self, cid: str | None) -> None:
+        if (
+            cid is not None
+            and cid in self._retiring_writers
+            and not any(pack.conversation_id == cid for pack, _ in self.uncommitted.values())
+        ):
+            self._retiring_writers.remove(cid)
+            self._finish_writer(cid)
 
     async def _append(self, raw, conversation_id, timestamp, samples, channel, decoded, source_frame):
         conversation_id = self.retargets.get(conversation_id, conversation_id)
@@ -445,8 +467,13 @@ class LiveAudioArchive:
             logger.warning('event=live_audio_hold outcome=ack_unsent type=%s', type(error).__name__)
         return None
 
+    def _forget_pending(self, key: int) -> None:
+        pending = self.uncommitted.pop(key, None)
+        if pending:
+            self._finish_if_retired(pending[0].conversation_id)
+
     def _release(self, key: int) -> None:
-        self.uncommitted.pop(key, None)
+        self._forget_pending(key)
         self.frames.pop(key, None)
         self._encoded.pop(key, None)
         self._committed.discard(key)
@@ -676,7 +703,7 @@ class LiveAudioArchive:
     async def _commit(self, pack: CapturePack, channel: int):
         try:
             await self._write(pack, channel)
-            self.uncommitted.pop(id(pack), None)
+            self._forget_pending(id(pack))
             self.frames.pop(id(pack), None)
             self._committed.discard(id(pack))  # A later pack can reuse this id.
         except Exception:
