@@ -53,12 +53,9 @@ fence still governs every transcript write and cursor update.
 
 `PRIVACY_SCRUB_BUDGET_SECONDS` defaults to 15 seconds per owner's scheduled
 transcript scan, excluding checkpoint time, and is capped at 41 seconds.
-Keep scheduled cleanup enabled until all legacy empty maps have been retired.
-Setting the budget to `0` sooner can leave old transcript links in storage
-because the toggle skips empty indexes and legacy discovery stops.
-After migration, setting `0` on both services restores inline cleanup and
-disables the scheduled scan. Pending jobs remain available for later retry.
-See the [rollout and verification steps](changes/2026-12-15-recurring-voice-privacy-scrub.md).
+Only after legacy migration, set `0` on both services to restore inline cleanup
+and pause scheduled scans. Pending jobs remain retryable.
+See [rollout and rollback](changes/2026-12-15-recurring-voice-privacy-scrub.md).
 
 ## Same-provider speaker scope preservation and successor replay deduplication
 
