@@ -2308,3 +2308,25 @@ def test_long_chunk_attempt_and_soniox_fallback_scopes(monkeypatch):
     assert run(same_provider) == []
     deltas = tuple(counter._value.get() - start for counter, start in zip((initial, retry, fallback), before))
     assert deltas == (1, 1, 1)
+
+
+def test_soniox_spend_stop_defers_pass_without_burn_retry_or_fallback(monkeypatch):
+    from utils.stt import soniox_batch, vendor_guard
+
+    calls = []
+
+    def refused(*args, **kwargs):
+        calls.append(1)
+        raise soniox_batch.SonioxBatchError('admission_refused')
+
+    default = _soniox_setup(monkeypatch, refused)
+    monkeypatch.setattr(vendor_guard, 'record_vendor_burn', lambda *a, **kw: pytest.fail('burn'))
+    monkeypatch.setattr(fast_finish._Sent, 'retry', lambda *a: pytest.fail('retry'))
+    assert _soniox_run(*recording(250)) == ('admission_refused', None)
+    assert len(calls) == 1 and not default
+
+    call = fast_finish_soniox.first_then(default.append, MODULATE_ROUTE, time.monotonic() + 30, 16000)
+    for _ in range(3):
+        with pytest.raises(fast_finish_soniox.AdmissionDeferred):
+            call(b'00', 'en')
+    assert len(calls) == 2 and not default

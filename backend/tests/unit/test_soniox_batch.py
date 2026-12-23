@@ -365,3 +365,20 @@ def test_long_finish_billing_at_soniox_attempt_boundary(key, monkeypatch, result
                 module.transcribe(b'fixture', duration, **options)
     for label, counter, starting in zip(('billable', 'unknown'), (billable, unknown), before):
         assert counter._value.get() - starting == (expected[1] if expected and expected[0] == label else 0)
+
+
+def test_sync_admission_refusal_cleans_upload_without_paid_post_or_retry(key, monkeypatch):
+    calls = []
+
+    def refuse(*args):
+        raise module.AdmissionRefused('funds')
+
+    def handler(request):
+        calls.append((request.method, request.url.path))
+        return httpx.Response(201, json={'id': FILE}) if request.method == 'POST' else httpx.Response(204)
+
+    monkeypatch.setattr(module, 'before_post', refuse)
+    with pytest.raises(module.SonioxBatchError) as caught:
+        module.transcribe(b'synthetic', 5, failover=True, client_factory=client(handler), sleep=pytest.fail)
+    assert caught.value.kind == 'admission_refused' and not caught.value.submitted
+    assert calls == [('POST', '/v1/files'), ('DELETE', f'/v1/files/{FILE}')]

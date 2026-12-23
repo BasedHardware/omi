@@ -315,7 +315,7 @@ def transcribe(
                         submitted = True
                     return response.json()
                 except AdmissionRefused:
-                    raise SonioxBatchError('rate_limited', submitted=False) from None
+                    raise SonioxBatchError('admission_refused', submitted=False) from None
                 except Exception as error:
                     if not retry_rate_limits and isinstance(error, SonioxBatchError) and error.kind == 'rate_limited':
                         raise

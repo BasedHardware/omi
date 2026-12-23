@@ -166,6 +166,7 @@ for _outcome in (
     # A long pass's chunk retry skipped because the day's cap had no room for it (or Redis could not
     # answer): the chunk failed and the pass yields to batch, as after a failed retry.
     'retry_cap',
+    'admission_refused',
     'deadline',
     'superseded',
     'not_funded',
@@ -1180,6 +1181,8 @@ def _chunk_job(
             kind = ('initial' if attempt == 1 else 'retry') if path == 'long' else None
             with long_finish_metrics.attempt_scope(kind):
                 return call(pcm, language) or []
+        except fast_finish_soniox.AdmissionDeferred:
+            raise
         except Exception as error:
             if attempt == 2 or stop.is_set() or deadline - time.monotonic() < RETRY_MIN_SECONDS:
                 raise
@@ -1282,6 +1285,8 @@ def _chunked_segments(
                     raw[index] = future.result()
                 except _Refused as error:
                     raise _Stopped('privacy_blocked') from error
+                except fast_finish_soniox.AdmissionDeferred as error:
+                    raise _Stopped('admission_refused') from error
                 except _RetryCapped as error:
                     logger.warning('event=v3_fast_finish outcome=retry_cap')
                     raise _Stopped('retry_cap') from error
