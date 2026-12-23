@@ -6,6 +6,9 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from google.api_core.exceptions import DeadlineExceeded
+from database import conversation_tombstones
+from utils.support import dsar_export
 
 from database import conversations as conversations_db
 from models.pre_pairing_quarantine import QUARANTINE_EXPIRES_FIELD, QUARANTINE_FIELD, QUARANTINE_REASON, RETENTION_DAYS
@@ -185,3 +188,74 @@ def test_post_ttl_deleted_derived_card_still_excludes_raw_receipt_from_export(ex
 
     exported = json.loads(''.join(data_export.iter_user_data_export('owner-synth')))
     assert [c['id'] for c in exported['conversations']] == ['conv-ok-1']
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
+@pytest.mark.parametrize('case', ['partial', 'pending', 'unclaimed', 'unknown', 'full', 'intent', 'timeout', 'clean'])
+def test_export_restricts_source_intervals(export_env, monkeypatch, path, case):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    boundary = start + timedelta(seconds=15)
+    row = _doc('source', started_at=start, quarantined=False, recording=True)
+    row.update(
+        capture_time_trust='trusted',
+        transcript_segments=[
+            dict(start=0, end=12, text='erased sentence'),
+            dict(start=14, end=16, text='overlapping sentence'),
+            dict(start=16, end=19, text='surviving sentence'),
+        ],
+        claims=[dict(conversation_id='survivor', start=boundary, end=start + timedelta(seconds=20))],
+        structured=dict(title='erased title'),
+        audio_files=[{'id': 'unfiltered-attachment'}],
+        v3_pending=case in ('pending', 'unclaimed'),
+    )
+    if case in ('partial', 'unknown', 'full'):
+        end = dict(unknown=None, full=row['finished_at']).get(case, boundary)
+        row['deleted_spans'] = [dict(start=start, end=end)]
+    if case == 'unclaimed':
+        row['claims'] = []
+
+    def deleted(uid, cid):
+        assert (uid, cid) == ('owner-synth', 'survivor')
+        if case == 'timeout':
+            raise DeadlineExceeded('synthetic')
+        return case == 'intent'
+
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', deleted)
+    ordinary = _doc('ordinary', started_at=start, quarantined=False)
+    export_env(start - timedelta(days=1), {}, [ordinary, row])
+    read = dict(
+        app=data_export.iter_user_data_export,
+        stream=data_export.iter_user_data_export_streaming,
+        dsar=dsar_export._export_chunks,
+    )[path]
+    body = ''.join(read('owner-synth'))
+    result = json.loads(body)
+    assert result['conversations'][0]['transcript_segments'] == ordinary['transcript_segments']
+    assert result.get('export_complete', True) == (case in ('clean', 'partial', 'full'))
+    if case == 'clean':
+        assert result['conversations'][1]['transcript_segments'] == row['transcript_segments']
+        assert 'recording_redactions' not in result
+        return
+    assert 'erased' not in body and 'overlapping' not in body and 'unfiltered-attachment' not in body
+    assert ('surviving sentence' in body) == (case in ('partial', 'pending'))
+    assert result['recording_redactions']['applied']
+    assert len(row['transcript_segments']) == 3
+
+
+@pytest.mark.parametrize('include_staging', [False, True])
+def test_partial_recording_stops_raw_audio_before_any_file_is_read(export_env, tmp_path, monkeypatch, include_staging):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('source', started_at=start, quarantined=False, recording=True)
+    row.update(capture_time_trust='trusted', deleted_spans=[dict(start=start, end=start + timedelta(seconds=15))])
+    row['transcript_segments'].append(dict(start=61, end=63, text='retained speech'))
+    export_env(start - timedelta(days=1), {}, [row])
+    monkeypatch.setattr(dsar_export, '_account_metadata', lambda db, uid: {})
+    with pytest.raises(dsar_export.DsarExportError, match='no-audio'):
+        dsar_export._build_zip(
+            'owner-synth',
+            str(tmp_path / 'synthetic.zip'),
+            include_audio=True,
+            include_staging_audio=include_staging,
+            client=object(),
+            firestore_client=object(),
+        )
