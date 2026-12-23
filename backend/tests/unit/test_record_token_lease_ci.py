@@ -58,6 +58,8 @@ def test_emulator_deals_run_every_proof_exactly_once():
     step = next(s for s in workflow['jobs']['emulator-proofs']['steps'] if s.get('name') == 'Run emulator proofs')
     assert 'for deal in 1 2 3; do\n  run_deal "$deal/3"' in step['run']
     assert 'if ! run_deal timing' in step['run']
+    # Deals start together, and firebase-tools shares one hub file per project in the temp directory.
+    assert 'TMPDIR="$RUNNER_TEMP/deal-$name" EMULATOR_PROOF_SHARD=' in step['run']
     dealt = [labels(shard) for shard in ('1/3', '2/3', '3/3', 'timing')]
     assert all(dealt)
     assert sorted(label for deal in dealt for label in deal) == sorted(labels(''))
