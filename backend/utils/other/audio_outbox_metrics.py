@@ -24,10 +24,10 @@ class LiveAudioWindow:
     stored: bool = False
 
     def failed(self, error: BaseException) -> None:
-        from database.legal_holds import DestructiveOperationInProgress
-        from utils.other.audio_packs import CaptureDeleted
-
-        if isinstance(error, (CaptureDeleted, DestructiveOperationInProgress)) or (
+        # Match names: importing database.legal_holds here would pull Cloud Tasks
+        # into the GPU batch worker image, which shares this module.
+        names = {cls.__name__ for cls in type(error).__mro__}
+        if names & {'CaptureDeleted', 'DestructiveOperationInProgress'} or (
             isinstance(error, ValueError) and error.args == ('raw-live reservation refused by conversation deletion',)
         ):
             self.reason = 'deletion_gate'
