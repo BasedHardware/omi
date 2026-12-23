@@ -1,0 +1,108 @@
+package sessionprivacy
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+func TestV3SourceKeepsNeighbourAndSharedOriginal(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	_, err := s.pool.Exec(ctx, `
+    INSERT INTO queue_tenants(uid) VALUES ('owner'), ('other');
+    INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s)
+        VALUES ('owner','s','r',1,2), ('owner','n','neighbour',1,2), ('other','s','r',1,2);
+    INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,result)
+        VALUES ('owner','one','s',1,2,'complete','{}'), ('owner','two','s',1,2,'complete','{}'),
+            ('owner','other-key','n',1,2,'complete','{"preserve":true}'),('other','one','s',1,2,'complete','{}');
+    INSERT INTO session_external_receipts(uid,content_id,epoch,handle,keys,committed)
+        VALUES ('owner',repeat('a',64),3,'shared',ARRAY['one','other-key'],true),
+            ('owner',repeat('b',64),3,'exclusive',ARRAY['two'],true);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.EnqueueV3Source(ctx, "owner", "r"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var removed []string
+	erase := noHold(func(_ context.Context, uid, key string) error {
+		if uid != "owner" {
+			return errors.New("foreign owner")
+		}
+		removed = append(removed, key)
+		return nil
+	})
+	check := func(pending bool, n int) {
+		t.Helper()
+		var valid bool
+		err := s.pool.QueryRow(ctx, `SELECT cancelled AND coalesce(v3_original_pending,false)=$1 AND coalesce(purged_count,0)=$2 FROM session_external_receipts WHERE handle='shared'`, pending, n).Scan(&valid)
+		if err != nil || !valid {
+			t.Fatalf("shared receipt state pending=%t n=%d: %v", pending, n, err)
+		}
+	}
+	check(true, 0)
+	process := func() {
+		t.Helper()
+		for range 2 {
+			if done, err := s.Purge(ctx, erase); !done || err != nil {
+				t.Fatalf("source purge %v %v", done, err)
+			}
+		}
+	}
+	process()
+	shared := string(session.OriginalKey(strings.Repeat("a", 64), 3))
+	exclusive := string(session.OriginalKey(strings.Repeat("b", 64), 3))
+	check(true, 1)
+	if !slices.Equal(removed, []string{"one", exclusive, "two"}) {
+		t.Fatalf("wrong keys %v", removed)
+	}
+	var valid bool
+	err = s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_chunks)=2 AND
+        EXISTS (SELECT FROM session_chunks WHERE uid='owner' AND chunk_key='other-key' AND result='{"preserve":true}') AND
+        EXISTS (SELECT FROM session_chunks WHERE uid='other' AND chunk_key='one' AND result IS NOT NULL) AND
+        NOT EXISTS(SELECT FROM sessions WHERE uid='owner' AND session_id='s')`).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatalf("source result or neighbour changed: %v", err)
+	}
+	if err := s.EnqueueV3Source(ctx, "owner", "r"); err != nil {
+		t.Fatal(err)
+	}
+	if worked, err := s.Purge(ctx, erase); worked || err != nil {
+		t.Fatalf("duplicate %v %v", worked, err)
+	}
+	check(true, 1)
+	if err := s.EnqueueConversation(ctx, "owner", "neighbour"); err != nil {
+		t.Fatal(err)
+	}
+	process()
+	check(false, 2)
+	if !slices.Equal(removed, []string{"one", exclusive, "two", shared, "other-key"}) {
+		t.Fatalf("missing final erase %v", removed)
+	}
+}
+
+func TestV3SourceDefersPartialUpload(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
+        INSERT INTO session_external_receipts(uid,content_id,epoch,handle,keys)
+        VALUES ('owner',repeat('c',64),7,'staging',ARRAY['first','second']);
+        INSERT INTO session_external_parts(uid,content_id,epoch,chunk_key,payload) VALUES ('owner',repeat('c',64),7,'first','{}');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnqueueV3Source(ctx, "owner", "r"); err == nil {
+		t.Fatal("unsettled multipart accepted")
+	}
+	var valid bool
+	if err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM session_privacy_purges) AND EXISTS (SELECT FROM session_external_parts)
+        AND EXISTS (SELECT FROM session_external_receipts WHERE NOT cancelled)`).Scan(&valid); err != nil || !valid {
+		t.Fatalf("partial part lost: %v", err)
+	}
+}

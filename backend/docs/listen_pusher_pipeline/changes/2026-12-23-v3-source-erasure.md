@@ -1,0 +1,9 @@
+# Keep the Go cleanup obligation for a released source
+
+A visible conversation can release several [source recordings](../conversations-v3.md#deleting-the-final-claim-on-a-recording). Go stores the chunks and results under each source ID. A missing session stamp on the visible conversation cannot prove that the sources have no Go data.
+
+The Python producer and dispatcher (`V3_SOURCE_CASCADE`) and the private Go handler (`v3SourcePurge`) are both off. No historical scan runs. Before activation, migrate the nullable columns, replace every older worker, test Firestore and SQL together including late settlement and inferred deletion, then separately review activation. To stop new work, disable production of new markers first and keep both consumers until pending notices drain. Do not downgrade workers while any shared original remains pending.
+
+Unsettled multipart uploads defer enqueue. A committed receipt that names an erased chunk becomes ineligible for replay. Shared originals remain pending in `v3_original_pending` until every referenced chunk has been erased and accounted for. Separate extraction of a surviving chunk from an original is outside this change. Legal holds and the existing erasure gate still apply.
+
+[Python transaction tests](../../../tests/unit/test_go_v3_source_erasure.py) cover partial deletion, transfer, settlement after deletion, and retry. [SQL tests](../../../../backend-go/internal/adapters/sessionprivacy/v3_source_test.go) use synthetic chunks and a simulated object store.

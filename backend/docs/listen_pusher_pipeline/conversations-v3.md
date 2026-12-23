@@ -2,6 +2,10 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outline cache controls](../runbooks/conversation-flex-replay.md#outline-cache-controls) for the gateway wire contract and rollback.
 
+## Deleting the final claim on a recording
+
+The [source cleanup change](changes/2026-12-23-v3-source-erasure.md) is disabled. When enabled, a new cascade tombstone carries `v3_source_cascade`. Only removal of an actual last claim marks the recording with `v3_go_source_release`. Processing may finish later. The audio purge transaction rechecks that the source is complete, unclaimed and outside pending work, then records `v3_source_notice` and a separate `go_source_due_at` obligation. An authenticated POST to `/internal/batch/privacy/v3-source-delete` carries the owner and source ID. Only a 204 acknowledges durable SQL enqueue.
+
 ## Day pagination and reconcile reads
 
 Both Python `FIRESTORE_READ_LEVERS` keys default to 100. Set either key to 0 to restore its previous read path. With `conversation_day_list_cursor` enabled, the day list echoes the client's `X-Omi-Day-Cursor: 1` header. Only then may the app resume with `X-Omi-Next-Cursor`. It also sends the cumulative storage offset for fallback. If the day switch is off, the route ignores cursors from this opt-in client. Home keeps its existing cursor policy.

@@ -37,6 +37,37 @@ func (s Store) EnqueueConversation(ctx context.Context, uid, conversation string
 	})
 }
 
+// EnqueueV3Source is only for a closed recording whose last claim was
+// released. Never split an unfinished upload or infer ownership by time.
+func (s Store) EnqueueV3Source(ctx context.Context, uid, conversation string) error {
+	if !ValidID(uid) || !ValidID(conversation) {
+		return errors.New("invalid source purge identity")
+	}
+	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+ownerLockKey+")", uid); err != nil {
+			return err
+		}
+		var partial bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM session_external_receipts WHERE uid=$1 AND NOT committed)`, uid).Scan(&partial); err != nil {
+			return err
+		}
+		if partial {
+			return errors.New("source cleanup waiting for multipart settlement")
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id,v3_source) VALUES ($1,$2,true)
+            ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false,v3_source=true,retry_at=clock_timestamp(),wait_reason=NULL
+            WHERE session_privacy_purges.finished_at IS NULL AND session_privacy_purges.v3_source IS NOT TRUE`, uid, conversation); err != nil {
+			return err
+		}
+		// A shared original is one indivisible object. Refuse replay immediately,
+		// keeping a durable obligation while any neighbouring key is still live.
+		_, err := tx.Exec(ctx, `WITH target AS (`+sourceKeysSQL+`)
+            UPDATE session_external_receipts r SET cancelled=true,v3_original_pending=true
+            WHERE uid=$1 AND committed AND EXISTS (SELECT FROM target t WHERE t.chunk_key=ANY(r.keys))`, uid, conversation)
+		return err
+	})
+}
+
 // A purge excludes in-progress uploads for the same owner, including GCS
 // staging before the SQL chunk exists. It does not lock any other owner.
 const ownerLockKey = pg.SessionPrivacyLockKey
@@ -295,7 +326,7 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 	_, err = tx.Exec(ctx, `UPDATE session_external_receipts r SET cancelled=true
 		WHERE r.uid=$1 AND NOT r.committed AND EXISTS (
 			SELECT FROM session_external_parts part JOIN session_privacy_purges p USING(uid)
-			WHERE part.uid=r.uid AND part.content_id=r.content_id AND part.epoch=r.epoch AND p.conversation_id=$2
+			WHERE p.v3_source IS NOT TRUE AND part.uid=r.uid AND part.content_id=r.content_id AND part.epoch=r.epoch AND p.conversation_id=$2
 			  AND (part.payload->'metadata'->>'conversation_id'=$2
 			    OR (COALESCE(part.payload->'metadata'->>'conversation_id','')=''
 			      AND (part.payload->>'capture_start')::double precision <= p.capture_end_s+120
@@ -306,12 +337,14 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 // purgeChunksSQL lists one page of a conversation's chunks. Each branch is
 // keyed by the owner, so neither joins nor sorts the whole chunk table; an OR
 // across a LEFT JOIN did both and spilled to disk on every page.
-const purgeChunksSQL = `SELECT chunk_key FROM (
+const sourceKeysSQL = `SELECT chunk_key FROM (
 	SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING (uid,session_id) WHERE s.` + matchesPurge + `
 	UNION
 	SELECT c.chunk_key FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
 		AND c.metadata->>'conversation_id'=$2
-) page ORDER BY chunk_key LIMIT $3`
+) page`
+
+const purgeChunksSQL = sourceKeysSQL + ` ORDER BY chunk_key LIMIT $3`
 
 // Save the debit in the same transaction that removes its only evidence.
 // The session is already fenced, so use its last flushed revision here.
@@ -322,6 +355,7 @@ const savePurgeReceiptSQL = `WITH part AS (
  FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
  WHERE c.uid=$1 AND c.chunk_key=$2)
  UPDATE session_external_receipts r SET cancelled=true,
+ v3_original_pending=CASE WHEN r.v3_original_pending AND ` + lastOriginalKeySQL + ` THEN NULL ELSE r.v3_original_pending END,
  purged_count=COALESCE(purged_count,0)+1,
  purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
  purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)

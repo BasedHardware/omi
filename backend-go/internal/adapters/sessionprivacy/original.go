@@ -36,10 +36,16 @@ func (s Store) DiscardUncommitted(ctx context.Context, uid, content string, keys
 	})
 }
 
+// A missing key alone is not proof of erasure. Require both the per-receipt
+// accounting and absence of any other surviving chunk for that owner.
+const lastOriginalKeySQL = `(COALESCE(r.purged_count,0)+1=cardinality(r.keys)
+ AND NOT EXISTS (SELECT FROM session_chunks live WHERE live.uid=r.uid AND live.chunk_key<>$2 AND live.chunk_key=ANY(r.keys)))`
+
 // A verified conversation purge also owns every original that contributed
 // to its chunks. Keep the SQL receipt until all exact prefixes are gone.
 func purgeOriginals(ctx context.Context, tx pgx.Tx, uid, key string, remove func(context.Context, string, string) error) error {
-	rows, err := tx.Query(ctx, `SELECT content_id,epoch FROM session_external_receipts WHERE uid=$1 AND $2=ANY(keys) AND committed`, uid, key)
+	rows, err := tx.Query(ctx, `SELECT content_id,epoch FROM session_external_receipts r
+        WHERE uid=$1 AND $2=ANY(keys) AND committed AND (v3_original_pending IS NOT TRUE OR `+lastOriginalKeySQL+`)`, uid, key)
 	if err != nil {
 		return err
 	}

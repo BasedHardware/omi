@@ -35,6 +35,9 @@ var publicationParkedSchema string
 //go:embed migrations/008_purge_wait.sql
 var purgeWaitSchema string
 
+//go:embed migrations/009_source_purge.sql
+var sourcePurgeSchema string
+
 // Store maintains session privacy projections and purge requests in Postgres.
 type Store struct {
 	pool *pgxpool.Pool
@@ -52,7 +55,7 @@ func (s Store) Migrate(ctx context.Context) error {
 			return err
 		}
 		// Every run replays all of this. Give up on a busy table instead of queueing uploads behind the lock.
-		return pg.ApplyMigration(ctx, tx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+purgeWaitSchema)
+		return pg.ApplyMigration(ctx, tx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+purgeWaitSchema+sourcePurgeSchema)
 	})
 }
 
@@ -66,9 +69,9 @@ func (s Store) Ready(ctx context.Context) error {
 
 // PurgeReady checks the columns that only the cleanup worker uses. Uploads do not need them.
 func (s Store) PurgeReady(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `SELECT p.wait_reason,c.staging_wait_reason,c.staging_wait_since,e.wait_reason,e.retry_at,
+	_, err := s.pool.Exec(ctx, `SELECT p.v3_source,r.v3_original_pending,p.wait_reason,c.staging_wait_reason,c.staging_wait_since,e.wait_reason,e.retry_at,
 		o.withheld_text,o.withheld_since,o.withheld_retry_at,o.withheld_wait_reason
-		FROM session_privacy_purges p,session_chunks c,session_external_parts e,session_owner_privacy o LIMIT 0`)
+		FROM session_privacy_purges p,session_chunks c,session_external_parts e,session_owner_privacy o,session_external_receipts r LIMIT 0`)
 	return err
 }
 

@@ -126,6 +126,21 @@ func (p sessionPurger) verify(ctx context.Context, uid, id string) (sessionpriva
 	err := p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
 		return p.docs.Fenced(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) (err error) {
 			deleted, err = tx.ConversationDeleted(uid, id)
+			if err != nil || !deleted || !v3SourcePurge {
+				return err
+			}
+			// A source notice can still be waiting in Firestore. Its SQL
+			// transaction must quarantine any shared original before cleanup.
+			tombstone, err := docstore.Doc("users", uid, "deleted_conversations", id)
+			if err != nil {
+				return err
+			}
+			var marker struct {
+				Source bool `firestore:"v3_source_notice"`
+			}
+			if _, err = tx.Get(tombstone, &marker); err == nil && marker.Source {
+				deleted = false
+			}
 			return err
 		})
 	})

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -48,16 +49,26 @@ func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, store
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	})))
-	mux.HandleFunc("POST "+sessionPrivacyPath+"/conversation-delete", auth.authenticate(batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyConversationWire) {
+	mux.HandleFunc("POST "+sessionPrivacyPath+"/conversation-delete", auth.authenticate(conversationDelete(store.EnqueueConversation)))
+	if v3SourcePurge {
+		mux.HandleFunc("POST "+sessionPrivacyPath+"/v3-source-delete", auth.authenticate(conversationDelete(store.EnqueueV3Source)))
+	}
+}
+
+// No activation until every worker recognizes quarantined originals.
+const v3SourcePurge = false
+
+func conversationDelete(enqueue func(context.Context, string, string) error) http.HandlerFunc {
+	return batchRequest(func(w http.ResponseWriter, r *http.Request, body *privacyConversationWire) {
 		if !sessionprivacy.ValidID(body.UID) || !sessionprivacy.ValidID(body.ConversationID) {
 			batchComputeError(w, http.StatusBadRequest)
 			return
 		}
-		if err := store.EnqueueConversation(r.Context(), body.UID, body.ConversationID); err != nil {
+		if err := enqueue(r.Context(), body.UID, body.ConversationID); err != nil {
 			batchComputeError(w, http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
-	})))
+	})
 }

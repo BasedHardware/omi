@@ -73,11 +73,16 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
         _DEFERRED_BATCH_PURGES.reset(token)
 
 
-def _tombstone_payload(conversation_id: str, row: dict) -> dict:
+# No live producer until all readers, senders and erasers have drained old revisions.
+V3_SOURCE_CASCADE = False
+
+
+def _tombstone_payload(conversation_id: str, row: dict, *, cascade=False) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
         'conversation_id': conversation_id,
+        **({'v3_source_cascade': True} if cascade and V3_SOURCE_CASCADE and row.get('v3_derived') else {}),
         'deleted_at': datetime.now(timezone.utc),
         'client_session_id': external.get('from_segments_client_session_id'),
         'created_at': row.get('created_at'),
@@ -132,6 +137,7 @@ def accept_deletion(
                 'created_at',
                 'deleted',
                 'sync_merged_from',
+                'v3_derived',
                 'sync_merged_into',
                 'status',
                 GO_SESSION_BINDING,
@@ -157,7 +163,7 @@ def accept_deletion(
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
         if not tombstone_exists:
-            payload = _tombstone_payload(conversation_id, row)
+            payload = _tombstone_payload(conversation_id, row, cascade=arm_erasure)
             if legal_hold_deferred:
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
@@ -305,7 +311,7 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 
 @cache_writer('tombstone_negative_cache')
-def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False, cascade: bool = False) -> None:
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
 
     user = db.collection('users').document(uid)
@@ -342,14 +348,14 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 if not snapshot.exists and not fields.get('post_window'):
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, cascade=cascade))
             arm_jobs(transaction, row)
             return row
 
         row = _in_transaction(db, body)
     else:
         row = conversation_ref.get().to_dict() or {}
-        tombstone_payload = _tombstone_payload(conversation_id, row)
+        tombstone_payload = _tombstone_payload(conversation_id, row, cascade=cascade)
         if deferred is not None or row.get(GO_SESSION_BINDING):
             try:
                 batch = db.batch()

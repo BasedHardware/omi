@@ -25,14 +25,24 @@ REDIRECT_FIELDS = (
 def arm(writer, client, uid, conversation_id, row):
     if not row.get(GO_SESSION_BINDING):
         return
+    _arm(writer, client, uid, conversation_id, 'go_notice_due_at')
+
+
+def arm_source(writer, client, uid, recording_id):
+    # Old dispatchers must never send a recording as an ordinary conversation.
+    _arm(writer, client, uid, recording_id, 'go_source_due_at')
+
+
+def _arm(writer, client, uid, conversation_id, due):
     from database.conversation_batch_purge_jobs import COLLECTION
 
     # Older dispatchers query due_at/post_window_due_at. Coalescers query uid.
     # This distinct row has none of those fields, so they cannot complete it.
-    key = hashlib.sha256(f'go-conversation-notice\x00{uid}\x00{conversation_id}'.encode()).hexdigest()
+    kind = 'go-conversation-notice' if due == 'go_notice_due_at' else 'go-source-notice'
+    key = hashlib.sha256(f'{kind}\x00{uid}\x00{conversation_id}'.encode()).hexdigest()
     writer.set(
         client.collection(COLLECTION).document(key),
-        {'go_owner': uid, 'conversation_id': conversation_id, 'go_notice_due_at': firestore.SERVER_TIMESTAMP},
+        {'go_owner': uid, 'conversation_id': conversation_id, due: firestore.SERVER_TIMESTAMP},
     )
 
 
@@ -97,7 +107,7 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
     run_transactional(client, commit, transient=True)
 
 
-def reconcile(limit: int = 4) -> int:
+def reconcile(limit: int = 4, *, sources: bool = False) -> int:
     """Only a 204 completes the notice; SQL coalesces duplicate deliveries."""
     if not workerd_url():
         return 0
@@ -109,11 +119,9 @@ def reconcile(limit: int = 4) -> int:
 
     client = get_firestore_client()
     now = datetime.now(timezone.utc)
+    field = 'go_source_due_at' if sources else 'go_notice_due_at'
     due = (
-        client.collection(COLLECTION)
-        .where(filter=firestore.FieldFilter('go_notice_due_at', '<=', now))
-        .order_by('go_notice_due_at')
-        .limit(limit)
+        client.collection(COLLECTION).where(filter=firestore.FieldFilter(field, '<=', now)).order_by(field).limit(limit)
     )
     completed = 0
     for snapshot in list(due.stream(timeout=3, retry=None)):
@@ -123,7 +131,10 @@ def reconcile(limit: int = 4) -> int:
         wait = timedelta(minutes=5)
         try:
             assert_account_deletion_permitted(uid)
-            acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True)
+            if sources:
+                acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True, v3_source=True)
+            else:
+                acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True)
         except LegalHoldActive:
             wait = timedelta(hours=1)
 
@@ -134,7 +145,7 @@ def reconcile(limit: int = 4) -> int:
                 snapshot.reference.delete(option=version, timeout=3, retry=None)
                 completed += 1
             else:
-                snapshot.reference.update({'go_notice_due_at': now + wait}, option=version, timeout=3, retry=None)
+                snapshot.reference.update({field: now + wait}, option=version, timeout=3, retry=None)
         except (FailedPrecondition, NotFound):
             continue
     return completed
