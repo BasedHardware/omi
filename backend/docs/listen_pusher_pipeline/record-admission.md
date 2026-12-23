@@ -945,7 +945,7 @@ siblings through normal projection/client completion. The encrypted artifact
 retains VAD and closed exhaustion evidence; correctness metrics count its captured
 duration under `no_recoverable_speech` and shared fallback telemetry is degraded.
 A completed upload may include `no_recoverable_speech_segments`; it does not claim
-that these spans were silent. With at least two seconds of measured speech it also carries `speech_detected_no_text`, and the phone keeps that copy for 60 days after confirmation. Uncertain/provider/validation failures remain held,
+that these spans were silent. With at least two seconds of measured speech it also carries `speech_detected_no_text`, and the phone does not expire that copy by age for 60 days after confirmation; the storage cap and low-disk cleanup can still evict it, at lower priority. Uncertain/provider/validation failures remain held,
 and no further paid intent is granted. The one-owner historical operator and old
 GPU-canary VAD/explicit-epoch-2 route are documented in
 [`batch-pipeline-serving.md`](../batch-pipeline-serving.md#terminal-empty-recognition-dark).

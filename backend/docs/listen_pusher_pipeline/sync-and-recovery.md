@@ -1154,7 +1154,7 @@ Other 400 refusals expose closed codes for malformed multipart, part count,
 part size, invalid filenames and invalid capture time. Filename/time refusals
 log UID-scoped metadata only; parser failures precede authentication and
 are classified by the client's `WAL Upload Refused` event. An undecodable
-WAL answers 400 `audio_decode_failed`, so it cannot block later uploads; a
+WAL answers 400 `audio_decode_failed` (`SYNC_DECODE_FAILURE_TERMINAL_REFUSAL=false`: 503), so it cannot block later uploads; a
 decodable prefix is refused too, as a 202 would release the tail. The mobile
 ledger retains audio and retries on a persisted daily schedule for seven days,
 then retains it as reported without requesting per-row user action.
