@@ -43,7 +43,7 @@ metric: `held`, `owner_deleting` and `restore` are correct waits and retry hourl
 `storage_error` and `unknown` are failures and retry after a tenth of their age,
 from 30 seconds to 15 minutes. `restore` is an inferred purge whose conversation
 turned out to be live. It erases nothing and keeps its row until the session is
-returned to work. Every unfinished purge keeps the owner's epoch from draining.
+returned to work. Every other unfinished purge keeps the owner's epoch from draining.
 
 A device match commits only the native conversation ID under
 `users/{uid}/sync_device_bindings/{session_id}` alongside its live binding.

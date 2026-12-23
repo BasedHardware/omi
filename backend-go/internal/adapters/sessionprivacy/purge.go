@@ -31,7 +31,7 @@ func (s Store) EnqueueConversation(ctx context.Context, uid, conversation string
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ($1,$2)
-			ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false
+			ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false,retry_at=clock_timestamp(),wait_reason=NULL
 			WHERE session_privacy_purges.inferred`, uid, conversation)
 		return err
 	})

@@ -78,11 +78,12 @@ func inferredPurge(t *testing.T, change func(f *recordFixture)) *recordFixture {
 	return f
 }
 
+// checkKept expects the inferred purge to wait without erasing anything or holding up a handback.
 func (f *recordFixture) checkKept() {
 	f.t.Helper()
-	if f.purges() != 0 || f.count("SELECT count(*) FROM sessions") != 1 ||
+	if f.count("SELECT count(*) FROM session_privacy_purges WHERE wait_reason='restore' AND finished_at IS NULL") != 1 || f.purges() != 1 || f.count("SELECT count(*) FROM sessions") != 1 ||
 		f.count("SELECT count(*) FROM session_chunks WHERE result IS NOT NULL") != 2 {
-		f.t.Fatalf("merged words lost or purge still queued: %d purges", f.purges())
+		f.t.Fatalf("merged words lost or purge not waiting: %d purges", f.purges())
 	}
 }
 
@@ -133,6 +134,9 @@ func TestMergedConversationIsNotPurged(t *testing.T) {
 		})
 		f.passes(1)
 		f.checkKept()
+		if drained, err := f.store.SealEpoch(t.Context(), f.uid, 1<<40); err != nil || !drained {
+			t.Fatalf("a waiting purge holds the epoch open: %t %v", drained, err)
+		}
 	})
 	t.Run("in a loop", func(t *testing.T) {
 		f := inferredPurge(t, func(f *recordFixture) {
